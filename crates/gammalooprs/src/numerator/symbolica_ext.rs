@@ -10,6 +10,9 @@ use spenso::{
     structure::representation::{Minkowski, RepName},
 };
 
+use symbolica::domains::float::Complex;
+use symbolica::domains::rational::{Q, Rational, RationalField};
+use symbolica::poly::PolyVariable;
 use symbolica::{
     atom::{Atom, AtomCore, AtomOrView, AtomType, AtomView, Symbol},
     coefficient::CoefficientView,
@@ -231,6 +234,258 @@ impl ScalarRationalSize {
                 .saturating_add(self.denominator_degree)
                 <= 64)
             .then_some(self)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ProtectedScalarBound {
+    terms: usize,
+    degree: u32,
+    has_imaginary: bool,
+    has_nested_sum: bool,
+}
+
+impl ProtectedScalarBound {
+    const MAX_TERMS: usize = 128;
+    const MAX_DEGREE: u32 = 64;
+
+    const ZERO: Self = Self {
+        terms: 1,
+        degree: 0,
+        has_imaginary: false,
+        has_nested_sum: false,
+    };
+
+    fn complex_rational_polynomial_is_zero(view: AtomView<'_>) -> bool {
+        type RationalPoly = MultivariatePolynomial<RationalField, u32>;
+
+        fn build(
+            view: AtomView<'_>,
+            variables: &mut Arc<Vec<PolyVariable>>,
+        ) -> Option<RationalPoly> {
+            let mut poly = match view {
+                AtomView::Add(sum) => {
+                    let mut acc = RationalPoly::new_zero(&Q);
+                    for term in sum {
+                        acc = acc + build(term, variables)?;
+                    }
+                    acc
+                }
+                AtomView::Mul(product) => {
+                    let mut acc = RationalPoly::new_one(&Q);
+                    for factor in product {
+                        let mut rhs = build(factor, variables)?;
+                        acc.unify_variables(&mut rhs);
+                        acc = &acc * &rhs;
+                    }
+                    acc
+                }
+                AtomView::Pow(power) => {
+                    let (base, exponent) = power.get_base_exp();
+                    let exp = u32::try_from(i64::try_from(exponent).ok()?).ok()?;
+                    if exp > ProtectedScalarBound::MAX_DEGREE {
+                        return None;
+                    }
+                    build(base, variables)?.pow(exp as usize)
+                }
+                AtomView::Var(_) | AtomView::Fun(_) => view.try_to_polynomial(&Q, None).ok()?,
+                AtomView::Num(_) => {
+                    let number = Complex::<Rational>::try_from(view).ok()?;
+                    let imag_var = PolyVariable::Temporary(0);
+                    RationalPoly::new_one(&Q).mul_coeff(number.re)
+                        + RationalPoly::new(&Q, Some(1), Arc::new(vec![imag_var]))
+                            .monomial(number.im, vec![1])
+                }
+            };
+            for variable in poly.variables().iter() {
+                if !variables.contains(variable) {
+                    Arc::make_mut(variables).push(variable.clone());
+                }
+            }
+            RationalPoly::new(&Q, None, Arc::clone(variables)).unify_variables(&mut poly);
+            Some(poly)
+        }
+
+        let mut variables = Arc::new(vec![PolyVariable::Temporary(0)]);
+        let Some(poly) = build(view, &mut variables) else {
+            return false;
+        };
+        if poly.is_zero() {
+            return true;
+        }
+        if poly.degree(0) <= 1 {
+            return false;
+        }
+        let mut real = RationalPoly::new_zero(&Q);
+        let mut imag = RationalPoly::new_zero(&Q);
+        for term in poly.to_polynomial_in(&[0]).into_iter() {
+            let power = term.exponents[0];
+            if power.is_multiple_of(2) {
+                if (power / 2).is_multiple_of(2) {
+                    real = real + term.coefficient.clone();
+                } else {
+                    real = real - term.coefficient.clone();
+                }
+            } else if (power / 2).is_multiple_of(2) {
+                imag = imag + term.coefficient.clone();
+            } else {
+                imag = imag - term.coefficient.clone();
+            }
+        }
+        real.is_zero() && imag.is_zero()
+    }
+
+    /// Collapse bounded exact scalar polynomial zeros among already-protected
+    /// sums without entering any opaque function/power wrapper or modifying any
+    /// surviving expression.
+    fn zero_vanishing_sums(view: AtomView<'_>, tensorial: bool) -> (Option<Self>, Option<Atom>) {
+        let leaf = Self {
+            terms: 1,
+            degree: 1,
+            has_imaginary: false,
+            has_nested_sum: false,
+        };
+        match view {
+            AtomView::Fun(_) | AtomView::Var(_) => (Some(leaf), None),
+            AtomView::Num(number) => match number.get_coeff_view() {
+                CoefficientView::Natural(_, _, im_num, _) => (
+                    Some(Self {
+                        terms: 1 + usize::from(im_num != 0),
+                        degree: 0,
+                        has_imaginary: im_num != 0,
+                        has_nested_sum: false,
+                    }),
+                    None,
+                ),
+                CoefficientView::Large(_, im) => (
+                    Some(Self {
+                        terms: 1 + usize::from(!im.is_zero()),
+                        degree: 0,
+                        has_imaginary: !im.is_zero(),
+                        has_nested_sum: false,
+                    }),
+                    None,
+                ),
+                _ => (None, None),
+            },
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                let (base_bound, rewritten_base) = Self::zero_vanishing_sums(base, tensorial);
+                if rewritten_base.as_ref().is_some_and(Atom::is_zero)
+                    && i64::try_from(exponent).is_ok_and(|exp| exp > 0)
+                {
+                    return (Some(Self::ZERO), Some(Atom::Zero));
+                }
+                let bound = base_bound.and_then(|b| {
+                    let exp = u32::try_from(i64::try_from(exponent).ok()?).ok()?;
+                    if exp > Self::MAX_DEGREE {
+                        return None;
+                    }
+                    let terms = b.terms.checked_pow(exp)?;
+                    let degree = b.degree.checked_mul(exp)?;
+                    (terms <= Self::MAX_TERMS && degree <= Self::MAX_DEGREE).then_some(Self {
+                        terms,
+                        degree,
+                        has_imaginary: b.has_imaginary,
+                        has_nested_sum: b.has_nested_sum
+                            || (exp > 1 && matches!(base, AtomView::Add(_))),
+                    })
+                });
+                (bound, rewritten_base.map(|b| b.pow(exponent)))
+            }
+            AtomView::Mul(product) => {
+                let mut bound = Some(Self::ZERO);
+                let mut changed: Option<Vec<Atom>> = None;
+                for (index, factor) in product.iter().enumerate() {
+                    let (f_bound, f_rewritten) = Self::zero_vanishing_sums(factor, tensorial);
+                    if f_rewritten.as_ref().is_some_and(Atom::is_zero) {
+                        return (Some(Self::ZERO), Some(Atom::Zero));
+                    }
+                    bound = bound.zip(f_bound).and_then(|(acc, f)| {
+                        let terms = acc.terms.checked_mul(f.terms)?;
+                        let degree = acc.degree.checked_add(f.degree)?;
+                        (terms <= Self::MAX_TERMS && degree <= Self::MAX_DEGREE).then_some(Self {
+                            terms,
+                            degree,
+                            has_imaginary: acc.has_imaginary || f.has_imaginary,
+                            has_nested_sum: acc.has_nested_sum
+                                || f.has_nested_sum
+                                || matches!(
+                                    f_rewritten.as_ref().map_or(factor, Atom::as_view),
+                                    AtomView::Add(_)
+                                ),
+                        })
+                    });
+                    match f_rewritten {
+                        Some(rewritten) => {
+                            changed
+                                .get_or_insert_with(|| {
+                                    product.iter().take(index).map(|v| v.to_owned()).collect()
+                                })
+                                .push(rewritten);
+                        }
+                        None if let Some(list) = &mut changed => list.push(factor.to_owned()),
+                        None => {}
+                    }
+                }
+                (bound, changed.map(Atom::mul_many))
+            }
+            AtomView::Add(sum) => {
+                let mut bound = Some(Self {
+                    terms: 0,
+                    degree: 0,
+                    has_imaginary: false,
+                    has_nested_sum: false,
+                });
+                let mut changed: Option<Vec<Atom>> = None;
+                for (index, term) in sum.iter().enumerate() {
+                    let (t_bound, t_rewritten) = Self::zero_vanishing_sums(term, tensorial);
+                    bound = bound.zip(t_bound).and_then(|(acc, t)| {
+                        let terms = acc.terms.checked_add(t.terms)?;
+                        let degree = acc.degree.max(t.degree);
+                        (terms <= Self::MAX_TERMS && degree <= Self::MAX_DEGREE).then_some(Self {
+                            terms,
+                            degree,
+                            has_imaginary: acc.has_imaginary || t.has_imaginary,
+                            has_nested_sum: acc.has_nested_sum || t.has_nested_sum,
+                        })
+                    });
+                    match t_rewritten {
+                        Some(rewritten) => {
+                            changed
+                                .get_or_insert_with(|| {
+                                    sum.iter().take(index).map(|v| v.to_owned()).collect()
+                                })
+                                .push(rewritten);
+                        }
+                        None if let Some(list) = &mut changed => list.push(term.to_owned()),
+                        None => {}
+                    }
+                }
+                let rebuilt = changed.map(Atom::add_many);
+                let candidate = rebuilt.as_ref().map_or(view, Atom::as_view);
+                if candidate.is_zero() {
+                    return (Some(Self::ZERO), Some(Atom::Zero));
+                }
+                if matches!(candidate, AtomView::Add(_))
+                    && let Some(b) = bound
+                    && b.has_nested_sum
+                    && !(tensorial && candidate.is_tensorial(StrictTensorFilter::ContainsReps))
+                {
+                    let vanishes = if b.has_imaginary {
+                        Self::complex_rational_polynomial_is_zero(candidate)
+                    } else {
+                        candidate
+                            .try_to_polynomial::<_, u32>(&Q, None)
+                            .is_ok_and(|poly| poly.is_zero())
+                    };
+                    if vanishes {
+                        return (Some(Self::ZERO), Some(Atom::Zero));
+                    }
+                }
+                (bound, rebuilt)
+            }
+        }
     }
 }
 
@@ -729,6 +984,13 @@ impl NumeratorAtomExt for AtomView<'_> {
                     break;
                 }
                 protected = collected;
+            }
+            if !guarded
+                && !protected.is_zero()
+                && let (_, Some(vanished)) =
+                    ProtectedScalarBound::zero_vanishing_sums(protected.as_view(), tensorial)
+            {
+                protected = vanished;
             }
             let result = protected.replace_map(|view, _, out| {
                 if let AtomView::Fun(fun) = view
@@ -1553,6 +1815,27 @@ mod tests {
             (&spectator * (&difference + 1)).collect_compact_factors(),
             spectator
         );
+    }
+
+    #[test]
+    fn compact_factors_cancel_bounded_partially_horner_factored_scalar_sums() {
+        test_initialise().unwrap();
+        let l: Atom = parse_lit!(log(muv ^ 2 * mur ^ -2));
+        let dim: Atom = parse_lit!(dim);
+        let difference: Atom = (&dim - 1) * (4 + &l) - &dim * (4 + &l) + 4 + &l;
+        let spectator: Atom = parse_lit!((a + b) ^ 11 * g ^ 4 * m * eps * pi ^ -2 / (x + y));
+        let product: Atom = &spectator * &l * &difference;
+        assert!(product.collect_compact_factors().is_zero());
+        let phase_difference: Atom = (Atom::one() + Atom::i()) * (&dim - 1) * (4 + &l)
+            - (Atom::one() + Atom::i()) * &dim * (4 + &l)
+            + (Atom::one() + Atom::i()) * 4
+            + (Atom::one() + Atom::i()) * &l;
+        let phase_product: Atom = &spectator * phase_difference;
+        assert!(phase_product.collect_compact_factors().is_zero());
+        let nonzero: Atom = &spectator * (&difference + 1);
+        let surviving = nonzero.collect_compact_factors();
+        assert!(!surviving.is_zero());
+        assert_eq!(surviving.collect_compact_factors(), surviving);
     }
 
     #[test]

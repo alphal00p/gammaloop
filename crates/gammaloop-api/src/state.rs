@@ -1860,7 +1860,8 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // Version 24 adds the fixed on-shell spatial references, exact subtraction
 // velocities and axis-angle rotations to the shared-model graph layout.
 // States from both version-23 branches require regeneration.
-const CURRENT_STATE_MANIFEST_VERSION: u32 = 24;
+// Version 25 stores regional tensor interfaces and raw leaf ports in tensor archive v2.
+const CURRENT_STATE_MANIFEST_VERSION: u32 = 25;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -5826,7 +5827,7 @@ commands = ["quit -n"]
 
     #[test]
     fn state_load_rejects_previous_branch_layouts_before_deserialization() {
-        for version in [20, 21, 22, 23] {
+        for version in [20, 21, 22, 23, 24] {
             let temp = tempdir().unwrap();
             fs::write(
                 temp.path().join(STATE_MANIFEST_FILE),
@@ -5868,7 +5869,7 @@ commands = ["quit -n"]
 
     #[test]
     fn state_save_rejects_legacy_target_before_writing() {
-        for version in [1, 20, 21, 22, 23] {
+        for version in [1, 20, 21, 22, 23, 24] {
             let temp = tempdir().unwrap();
             let symbolica_state = temp.path().join("symbolica_state.bin");
             fs::write(

@@ -69,7 +69,10 @@ anchor = "load_state_manifest(&save_path)?"
 # Reviewed 2026-11-28. Combined state version 24 preserves the full cut
 # inventory and generated fixed OS frames. The version guard rejects both
 # version-23 predecessors before positional process decoding.
-digest = "edb9f7c865740e76ba64caf8fccd35bc74718889"
+# Reviewed 2026-11-30. Full state version 25 persists authoritative tensor
+# leaf and regional port metadata across saved payloads and requires
+# regeneration of version-24 and earlier states; standalone formats stay unchanged.
+digest = "335a0218f8733b5da0d850627b62031cb18dcbcc"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/integrate.rs"
@@ -262,7 +265,7 @@ anchor = "pub fn generate("
 # Reviewed 2026-11-03: generation and grouping share first-use factor-head
 # registration. The architecture limits reproducibility to controlled fresh
 # initialization histories; numerator admission and transport are unchanged.
-digest = "38ba41d89849e3cdd978c200c75990a6cafebe0c"
+digest = "a0740dee5755eadd6664c45875bd40c252cd766f"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -347,7 +350,7 @@ anchor = "pub struct FeynmanDiagram {"
 # symbols::parse_expression_in_scope with the diagram's model while Symbolica's
 # native symbol lookup preserves registered user data; DiagramSerde stores
 # canonical port strings directly and graph ownership is unchanged.
-digest = "b702c243d45a5fdb803a58532256df9ef818b9dc"
+digest = "e4365da9a47c450258c050e30864d7c8b5639f00"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -518,7 +521,7 @@ anchor = "impl Graph {"
 # checks described in the UV note.
 # Reviewed 2026-11-28. Both UV entry points validate that the graph is bound
 # to the supplied model before constructing the same OS forest operators.
-digest = "1cc8f4d8bd4b66640d121283ff6b676767b15a1c"
+digest = "68750df6334bbf81fdd23fe6bdbeb596c8106663"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -533,7 +536,7 @@ end_anchor = "                coefficient = Atom::from(integrand_vakint).replace
 # before scalar-master evaluation, restoring their reversible native ports only
 # in a checked copy. Projection, dimensional algebra, Laurent depth and settings
 # remain owned by the same production sequence; no coefficient is replaced.
-digest = "6c5428121e1a615f25febf802b11aac36ce2fe58"
+digest = "3238983d67995d7d6aa6362ce24d527e4a8acabf"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -560,7 +563,7 @@ end_anchor = "\n#[debug_instrument]\npub(crate) fn to_vakint_integrand<"
 # owned dot operands restores the documented native-index export contract.
 # Scalar-private metadata, factorization, retained ports and UV phase ordering
 # are unchanged.
-digest = "1782392a9bf29c68bb270a32d5e603113072e796"
+digest = "f1687b3f2b4cbb12525aeab566799677f69c4674"
 
 [[section.note.scope]]
 path = "crates/vakint/src/lib.rs"
@@ -611,7 +614,8 @@ end_anchor = "    fn series_preserving_factors(\n        &self,\n        variabl
 # Reviewed 2026-10-16: Scalar scopes bypass repeated tensor scans; empty positive-power catalogs bypass numeric-content work. Original guards, power ownership, strict-size bounds and all 18 replay expressions are unchanged.
 # Guard-scan review: without guards, numerator families or tensor-bearing inverses, the occurrence-local predicate is identically false. Skipping its traversal preserves every factor and all 18 replay expressions.
 # Reviewed 2026-10-18: UV owners retain IndexedStructure and strictly admit explicit public ports; the UV note preserves logical axes, ranked zeros, formal dimensions and existing Taylor/Vakint boundaries without changing forest or routing algorithms.
-digest = "786808befbd6d68f493db1aeb4ee7e1e8f92b710"
+# Reviewed 2026-11-30: Protected scalar collection collapses bounded exact rational and complex-rational polynomial zeros across nested sums without entering opaque function or power wrappers or altering surviving groupings.
+digest = "859c27bd0b22e669cb74b6b98299b6c681fd0ff6"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/overlap_numerators.rs"
@@ -703,7 +707,7 @@ anchor = "pub enum ShorthandParsing {"
 # domains retain the ordered fold. Parser admission and factor boundaries
 # are unchanged. Registry validation must use the builder for this workspace.
 # Reviewed 2026-10-16: Realized tensor layouts now travel with eager construction; parsing-flow and Spenso architecture describe post-contraction interfaces and lazy scaled results.
-digest = "583f0514c0418a75d13870024bb02a8b42f3ba02"
+digest = "6d9fba1d4e81b0251f2b366f300b41054dc6fa0a"
 
 [[section.note]]
 id = "schoonschip-network"
@@ -833,7 +837,7 @@ anchor = "pub trait IndexTooling {"
 # Baseline review 2026-11-02: the syntax note now states that adjunction requires
 # published index history; mutated parts must pass finish_parts explicitly.
 # This replaces lazy admission, without changing the adjoint's algebra.
-digest = "54d42e2972b1cf09277bc328482a13100988dcfb"
+digest = "79dbc8f06c529603f57613eec3b3e65477aabfb7"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -873,7 +877,7 @@ anchor = "pub trait TensorStructure {"
 # existing logical-interface contract. Symbolic unresolved slots and finite component
 # execution remain distinct.
 # Reviewed 2026-10-18: The Spenso note documents IndexedStructure, strict partial-interface conversion and exact layout-preserving metadata transport; the partial positional interface and canonical-storage trait remain distinct.
-digest = "251fd974e0561467a8cb0f6f5c59a8429920002d"
+digest = "a8ab883ffeb40e79c09db5edc3e5c6f8b4b21f99"
 
 [[section.note.scope]]
 path = "crates/spenso/src/tensors/data.rs"
@@ -915,7 +919,7 @@ anchor = "pub struct Network<S, LibKey, FunKey, Aind = AbstractIndex> {"
 # profile controls remain as described.
 # Reviewed 2026-10-16: eager opaque realization uses result_tensor to resolve lazy
 # scaled leaves; its library bound now uses the existing WithIndices contract.
-digest = "d83e952c42bb9d3af299cb35a065ec5f24e0ff35"
+digest = "df8a7f8d1c59853f1615f214bca81942115dbcc6"
 
 [[section.note.scope]]
 path = "crates/spenso/src/network/parsing/mod.rs"
@@ -939,7 +943,7 @@ anchor = "pub struct ParseSettings {"
 # domains retain the ordered fold. Parser admission and factor boundaries
 # are unchanged. Registry validation must use the builder for this workspace.
 # Reviewed 2026-10-16: Realized tensor layouts now travel with eager construction; parsing-flow and Spenso architecture describe post-contraction interfaces and lazy scaled results.
-digest = "583f0514c0418a75d13870024bb02a8b42f3ba02"
+digest = "6d9fba1d4e81b0251f2b366f300b41054dc6fa0a"
 
 [[section.note.scope]]
 path = "crates/spenso/src/symbolic_parallelism.rs"
@@ -1000,7 +1004,7 @@ anchor = "pub trait IndexTooling {"
 # Baseline review 2026-11-02: the Idenso note now states that adjunction requires
 # published index history; mutated parts must pass finish_parts explicitly.
 # This replaces lazy admission, without changing the adjoint's algebra.
-digest = "54d42e2972b1cf09277bc328482a13100988dcfb"
+digest = "79dbc8f06c529603f57613eec3b3e65477aabfb7"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1033,7 +1037,7 @@ anchor = "pub struct CookSettings {"
 # The Idenso and syntax notes retain the broader AnyFunction behavior and the
 # existing checked component handoff. Callback and reversible-roundtrip controls
 # cover the new guards; source-filter semantics, not only tests, changed.
-digest = "c7eff67d3494ceef2218a5e578de75349e191b98"
+digest = "befefdaafac25d8a8af319233a1a824a7e82212b"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/mod.rs"
@@ -1063,7 +1067,7 @@ anchor = "pub struct SymbolicTensor<S = OrderedStructure<LibraryRep, AbstractInd
 # ordered/scalar intake, invalid-multiplicity rejection (panic for new_scalar),
 # and canonical named result interfaces for wrapping and negation, with positional
 # bindings retained. This source review adds no scientific qualification.
-digest = "b95ee5f1852b22a03b1fe79bfe4342d3c42e831e"
+digest = "cad1e680d34f5e7c94cef4b8fe8d057526055ed6"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/indexed.rs"
@@ -1094,7 +1098,7 @@ end_anchor = "    /// Scope explicit indices"
 # publication precondition and result-history transport; its anchors are retained.
 # The note now requires published input before mapping and distinguishes unchanged
 # payload, interface and oriented history when retaining completed reductions.
-digest = "602ecc787c95ff01a067ed58736127940627a9cb"
+digest = "589829c820dabcb08db960d7ef8bffd90754f63c"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/contract.rs"
@@ -1131,7 +1135,7 @@ anchor = "pub struct ContractSettings<'a> {"
 # It checks opaque tensor-free admission while retaining declared-interface and
 # tensor-present rejection. Contractor production code is unchanged; the Idenso
 # note documents the scalar admission policy and strict declared boundary.
-digest = "14280ba9d3ff8aa77be7d685167886b58f414876"
+digest = "b52c3931f46b525fce899f22bd2617cfd14086c5"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification.rs"
@@ -1162,7 +1166,7 @@ anchor = "pub struct AlgebraSettings {"
 # instead of lazy admission, as documented in the shared algebra precondition.
 # The matching test assertion follows that owner; identity settings and scheduling
 # are unchanged.
-digest = "49ae6d4398bf4decc931f01d09ef49e69f64996f"
+digest = "87201faa57ccdd654518d9f4bf5a8a192f326af2"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
@@ -1179,7 +1183,7 @@ anchor = "pub(crate) struct DomainObservations {"
 # fixture supplies retained history, and the external-incidence fixture explicitly
 # admits its input before expecting no hidden connection. Production observation
 # and sharing code is unchanged; no new performance evidence is claimed.
-digest = "db5acfbe8224f247a5e2d82845c2d5ee4a67c57c"
+digest = "9ca8fcbac0b483b74997562b4d5508c800417bd7"
 
 
 [[section.note.scope]]
@@ -1232,7 +1236,7 @@ anchor = "    fn simplify_product("
 # structure constants only when an existing loop identity reduces the result.
 # The Idenso note records registration-order independence for closed networks,
 # fixed-component and representation guards, and the open-word spelling limit.
-digest = "6add8a9d89b1116f4eb009fba0788fc939fbd15f"
+digest = "928c42be472ae3a06e060f424aa79d25a8088a18"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection/collected.rs"
@@ -1248,7 +1252,10 @@ anchor = "pub(crate) struct CollectedOutput"
 # Baseline review 2026-11-02: the unit coefficient supplies empty history and
 # the refusal fixture preserves its source history under explicit constructor
 # ownership. Polynomial arithmetic and refusal gates are unchanged.
-digest = "ca8c5cb4f9dd9ee5152cbb94df6c8d919e098c35"
+# Reviewed 2026-11-30: Preserved scalar sums with integer powers and exact
+# complex phases cancel cumulatively per tensor sector under bounded term and
+# signed-exponent gates, pruning vanished sectors from the emitted polynomial.
+digest = "d8cb03273be4df94fb500d409b3aa150b1546a9a"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection.rs"
@@ -1262,7 +1269,7 @@ end_anchor = "    fn collection_observations("
 # independently scoped parser-lowered power arms in both collection modes,
 # retained subgraph history and scalar-local versus repeated public power uses.
 # The existing range and frontier/refusal boundaries remain; no new physics claim.
-digest = "37b84613c30ed5c4231681b348081a8b3420d73d"
+digest = "63639129090993f9aed1e0ec0c3999e72351eedc"
 
 [[section.note]]
 id = "idenso-form-color-dirac-source-map"
@@ -2154,7 +2161,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Source ownership scope, 2026-11-29. Use the shared ownTest inventory
 # and keep the gated GammaLoop modules and fixtures in test sources.
 # The examples build script owns the documentation inputs in both build paths.
-digest = "0ae84e44318a46d0eb5f26ec56c21fa424068ced"
+# Reviewed 2026-12-01. Idenso's compile-time test inputs include the GL16 metric
+# simplification and chain precheck expression fixtures embedded by its unit tests;
+# production and runtime source ownership are unchanged.
+digest = "ca64759ee7342f5f0252325a72238e651ff1c50f"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
