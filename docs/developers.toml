@@ -298,7 +298,10 @@ anchor = "pub struct Model {"
 # from parameter callbacks and canonical export, and retains literal expansion.
 # Reviewed 2026-11-23: optional mathmlname is validated and serialized verbatim.
 # Model fingerprints exclude this presentation field, preserving graph and saved-state identities.
-digest = "2b1b71c6cbda56b6083e0582e8bb1c392e788ba4"
+# Reviewed 2026-11-29: Model::scalar_symbol exposes read-only UFO parameter and coupling
+# symbol lookup for diagram expression parsing; model ownership, serialization, and
+# fingerprints are unchanged.
+digest = "26c52a78eff3a8908d0bdf321784faa13ed0549d"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -308,8 +311,6 @@ symbol = "feynkit_graph::FeynmanDiagram"
 anchor = "pub struct FeynmanDiagram {"
 # Reviewed 2026-09-16: the current architecture documents this standalone
 # FeynKit owner, with GammaLoop application state downstream.
-# Reviewed 2026-09-16: JSON and DOT parsing reuse exact registered symbol
-# declarations to preserve Symbolica 3 user data; graph ownership is unchanged.
 # Reviewed 2026-09-16: cut and threshold metadata decode JSON directly after
 # Linnet has removed DOT quoting; physical metadata ownership is unchanged.
 # Reviewed 2026-09-17: the architecture now records graph-owned symbol
@@ -342,7 +343,11 @@ anchor = "pub struct FeynmanDiagram {"
 # composition, canonical named interfaces and the positional multiplication path.
 # The source regression covers positional/ranked-zero reconstruction and JSON/DOT
 # round trips; this review adds no numerical or performance qualification.
-digest = "72aca1032efa8c94411db0ea55f5a886e08c9e27"
+# Reviewed 2026-11-29: JSON and DOT expression and port parsing delegate to
+# symbols::parse_expression_in_scope with the diagram's model while Symbolica's
+# native symbol lookup preserves registered user data; DiagramSerde stores
+# canonical port strings directly and graph ownership is unchanged.
+digest = "b702c243d45a5fdb803a58532256df9ef818b9dc"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -371,7 +376,11 @@ end_anchor = "    pub fn dot_serialize(&self, settings: &DotExportSettings) -> S
 # Reviewed 2026-10-17: Compact annotations validate source graph-edge momentum
 # owners before native admission; graph-wide Q3-first validation borrows retained
 # tensor and scalar-factor payloads. The architecture records this boundary.
-digest = "b56bb214866dfa6110201a2085dc87fd5b2e65ad"
+# Reviewed 2026-11-29: DOT expression and port parsing resolve active-model
+# scalars and canonical graph/tensor heads while preserving graph-local params
+# and edge-local eid/source/sink bindings; dialect dispatch and source-map
+# ownership are unchanged.
+digest = "8879a6a74c839d59524706a6380150b2e5d35c35"
 
 [[section.note.scope]]
 path = "crates/three-dimensional-reps/src/generation/ltd.rs"

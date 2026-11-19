@@ -228,12 +228,12 @@ impl ParseGraph {
                 "cross-section runtime DOT does not carry canonical physical cuts or topology-threshold candidates; import the canonical FeynmanDiagram DOT artifact through FeynKit instead"
             ));
         }
-        let global_data = graph.global_data.try_into()?;
+        let global_data = ParseData::parse(graph.global_data, model)?;
         let graph = graph
             .graph
             .map_data_ref_result(
                 |_, _, v| Ok(v),
-                ParseEdge::parse(model),
+                ParseEdge::parse(model, &global_data),
                 ParseHedgeData::parse(),
             )?
             .map_data_ref_result(
@@ -336,7 +336,7 @@ impl Graph {
                 let parsed = DotGraph { graph, global_data };
                 let attributes = &parsed.global_data.statements;
                 if attributes.contains_key("model_fingerprint") {
-                    let metadata = ParseData::try_from(parsed.global_data.clone())?;
+                    let metadata = ParseData::parse(parsed.global_data.clone(), model)?;
                     let diagram =
                         FeynmanDiagram::from_dot(Arc::clone(model), &parsed.debug_dot())?;
                     let mut graph =
@@ -398,11 +398,16 @@ impl Graph {
         use feynkit_generator::FeynmanDiagramRulesExt;
         let n_edges = parsed.graph.n_edges();
         let name = parsed.global_data.name.clone();
+        let (_, local_names) = ParseData::parse_parameters(&parsed.global_data, model)?;
+        let local_scalars = local_names.iter().map(String::as_str).collect::<Vec<_>>();
+        let mut edge_locals = Vec::with_capacity(local_scalars.len() + 3);
+        edge_locals.extend_from_slice(&local_scalars);
+        edge_locals.extend(["eid", "source", "sink"]);
         let normalize = |value: &mut String| -> Result<()> {
             // Parse in the established GammaLoop namespace before handing the
             // canonical expression to FeynKit. Only represented half-edge
             // indices change chart; momentum and other owner tags stay literal.
-            let atom: Atom = value.strip_parse()?;
+            let atom = string_utils::parse_expression_in_scope(value, model, &local_scalars)?;
             Self::validate_spatial_momentum_expressions(&[&atom], n_edges, &name)?;
             let atom = Aind::native_hedge_slots(&atom)?;
             *value = atom.to_canonical_string();
@@ -413,6 +418,26 @@ impl Graph {
                 normalize(value)?;
             }
         }
+        for key in [
+            "num_interface",
+            "numerator_prefactor_interface",
+            "projector_interface",
+        ] {
+            if let Some(value) = parsed.global_data.statements.get_mut(key) {
+                let interface = NumeratorInterface::parse_in_scope(
+                    value,
+                    "gammalooprs",
+                    Some(model),
+                    &local_scalars,
+                )?;
+                let ports = interface
+                    .0
+                    .into_iter()
+                    .map(|port| Aind::native_hedge_slots(&port))
+                    .collect::<Result<Vec<_>, _>>()?;
+                *value = NumeratorInterface(ports).to_json();
+            }
+        }
         parsed.graph = parsed.graph.map_data_ref_result(
             |_, _, vertex| {
                 let mut vertex = vertex.clone();
@@ -421,16 +446,20 @@ impl Graph {
                 }
                 Ok(vertex)
             },
-            |_, _, _, edge| {
+            |_, edge_id, pair, edge| {
                 let mut edge = edge.map(Clone::clone);
                 if let Some(value) = edge.data.statements.get_mut("num") {
-                    normalize(value)?;
+                    let atom = string_utils::parse_expression_in_scope(value, model, &edge_locals)?;
+                    let atom = ParseEdge::localize_ainds(atom, edge_id, pair);
+                    Self::validate_spatial_momentum_expressions(&[&atom], n_edges, &name)?;
+                    let atom = Aind::native_hedge_slots(&atom)?;
+                    *value = atom.to_canonical_string();
                 }
                 Ok(edge)
             },
             |(_, hedge)| Ok(hedge.clone()),
         )?;
-        let mut metadata = ParseData::try_from(parsed.global_data.clone())?;
+        let mut metadata = ParseData::parse(parsed.global_data.clone(), model)?;
         let vertex_overrides = parsed
             .iter_nodes()
             .filter_map(|(node, _, data)| data.statements.contains_key("num").then_some(node.0))
@@ -504,6 +533,8 @@ impl Graph {
         edge_metadata: impl IntoIterator<Item = (EdgeIndex, BTreeMap<String, String>)>,
         model: &Model,
     ) -> Result<()> {
+        let local_names = metadata.local_scalar_names();
+        let local_scalars = local_names.iter().map(String::as_str).collect::<Vec<_>>();
         self.group_id = metadata.group_id;
         self.is_group_master = metadata.is_group_master;
         self.threshold_counterterms =
@@ -518,12 +549,16 @@ impl Graph {
                 edge.dod = Autogen::explicit(dod.strip_parse()?);
             }
             if let Some(mass) = attributes.get("mass") {
-                let mass: Atom = mass.strip_parse()?;
+                let mass = string_utils::parse_expression_in_scope(mass, model, &local_scalars)?;
                 edge.particle = edge.particle.clone().override_mass(Some(mass.clone()));
                 overridden_masses.push((target, mass));
             }
             if let Some(power) = attributes.get("momtrop_edge_power") {
-                edge.extra_data.momtrop_edge_power = Some(power.strip_parse()?);
+                edge.extra_data.momtrop_edge_power = Some(string_utils::parse_expression_in_scope(
+                    power,
+                    model,
+                    &local_scalars,
+                )?);
             }
             if let Some(power) = attributes.get("vakint_edge_power") {
                 edge.extra_data.vakint_edge_power = Some(power.trim().parse()?);

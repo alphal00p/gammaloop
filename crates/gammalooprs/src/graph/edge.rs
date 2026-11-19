@@ -27,7 +27,7 @@ use crate::{
     uv::uv_graph::UVE,
 };
 
-use super::parse::string_utils::consistent_dot_identity;
+use super::parse::string_utils::{self, consistent_dot_identity};
 use super::parse::{NumeratorInterface, StripParse, ToQuoted};
 use crate::graph::Autogen;
 use color_eyre::Result;
@@ -627,16 +627,22 @@ impl ParseEdge {
     #[allow(clippy::type_complexity)]
     pub(crate) fn parse<'a>(
         model: &'a Model,
+        parse_data: &'a super::global::ParseData,
     ) -> impl FnMut(
         &'a HedgeGraph<DotEdgeData, DotVertexData, DotHedgeData>,
         EdgeIndex,
         HedgePair,
         EdgeData<&'a DotEdgeData>,
     ) -> Result<EdgeData<Self>> {
-        |_: &'a HedgeGraph<DotEdgeData, DotVertexData, DotHedgeData>,
-         eid: EdgeIndex,
-         p: HedgePair,
-         e_data: EdgeData<&'a DotEdgeData>| {
+        let local_names = parse_data.local_scalar_names();
+        move |_: &'a HedgeGraph<DotEdgeData, DotVertexData, DotHedgeData>,
+              eid: EdgeIndex,
+              p: HedgePair,
+              e_data: EdgeData<&'a DotEdgeData>| {
+            let local_scalars = local_names.iter().map(String::as_str).collect::<Vec<_>>();
+            let mut edge_locals = Vec::with_capacity(local_scalars.len() + 3);
+            edge_locals.extend_from_slice(&local_scalars);
+            edge_locals.extend(["eid", "source", "sink"]);
             let e = e_data.data;
             let label = e.get::<_, String>("name").transpose()?;
 
@@ -663,13 +669,24 @@ impl ParseEdge {
                 .get::<_, String>("num")
                 .transpose()?
                 .map(|a| -> Result<Atom> {
-                    Ok(Self::localize_ainds(a.strip_parse::<Atom>()?, eid, p))
+                    Ok(Self::localize_ainds(
+                        string_utils::parse_expression_in_scope(&a, model, &edge_locals)?,
+                        eid,
+                        p,
+                    ))
                 })
                 .transpose()?;
             let num_interface = e
                 .get::<_, String>("num_interface")
                 .transpose()?
-                .map(|value| NumeratorInterface::parse(&value))
+                .map(|value| {
+                    NumeratorInterface::parse_in_scope(
+                        &value,
+                        "gammalooprs",
+                        Some(model),
+                        &edge_locals,
+                    )
+                })
                 .transpose()?
                 .map(|interface| {
                     NumeratorInterface(
@@ -684,13 +701,14 @@ impl ParseEdge {
             let mass = e
                 .get::<_, String>("mass")
                 .transpose()?
-                .map(|a| a.strip_parse::<Atom>())
+                .map(|a| string_utils::parse_expression_in_scope(&a, model, &local_scalars))
                 .transpose()?;
 
             let momtrop_edge_power: Option<Atom> = e
                 .get::<_, String>("momtrop_edge_power")
                 .transpose()?
-                .map(|a| parse!(&a));
+                .map(|a| string_utils::parse_expression_in_scope(&a, model, &local_scalars))
+                .transpose()?;
             let vakint_edge_power: Option<isize> =
                 e.get::<_, isize>("vakint_edge_power").transpose()?;
 

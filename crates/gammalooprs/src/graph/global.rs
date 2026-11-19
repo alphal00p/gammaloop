@@ -1,10 +1,13 @@
+use color_eyre::Result;
 use eyre::Context;
 use feynkit_graph::{NumeratorInterface, expressions::evaluate_overall_factor};
+use feynkit_model::Model;
 use linnet::parser::GlobalData;
-use symbolica::atom::Atom;
+use symbolica::atom::{Atom, AtomView};
 
 use crate::graph::{GroupId, threshold_counterterms::ThresholdCountertermSpec};
 
+use super::parse::string_utils;
 use super::{
     Graph,
     parse::{ParseGraph, StripParse, ToQuoted},
@@ -58,35 +61,97 @@ impl ParseData {
         self.num_interface = None;
         self
     }
-}
 
-impl TryFrom<linnet::parser::GlobalData> for ParseData {
-    type Error = color_eyre::Report;
+    pub(crate) fn parse_parameters(
+        value: &GlobalData,
+        model: &Model,
+    ) -> Result<(Vec<Atom>, Vec<String>)> {
+        let Some(params) = value.statements.get("params") else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let params: String = params.strip_parse().context("params")?;
+        let entries = params
+            .split(';')
+            .map(str::trim)
+            .filter(|param| !param.is_empty())
+            .collect::<Vec<_>>();
+        let local_names = entries
+            .iter()
+            .filter_map(|entry| string_utils::declared_local_scalar_name(entry))
+            .collect::<Vec<_>>();
+        let local_scalars = local_names.iter().map(String::as_str).collect::<Vec<_>>();
+        let parameters = entries
+            .into_iter()
+            .map(|param| {
+                string_utils::parse_expression_in_scope(param, model, &local_scalars)
+                    .with_context(|| format!("params entry {param}"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok((parameters, local_names))
+    }
 
-    fn try_from(value: linnet::parser::GlobalData) -> color_eyre::Result<Self> {
+    pub(crate) fn scalar_names_for(parameters: &[Atom]) -> Vec<String> {
+        parameters
+            .iter()
+            .filter_map(|param| match param.as_view() {
+                AtomView::Var(var) => {
+                    let symbol = var.get_symbol();
+                    (symbol.get_namespace() == "gammalooprs")
+                        .then(|| symbol.get_stripped_name().to_owned())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn local_scalar_names(&self) -> Vec<String> {
+        Self::scalar_names_for(&self.parameters)
+    }
+
+    pub(crate) fn parse(value: GlobalData, model: &Model) -> Result<Self> {
+        let (parameters, local_names) = Self::parse_parameters(&value, model)?;
+        let local_scalars = local_names.iter().map(String::as_str).collect::<Vec<_>>();
         let mut parse_data = ParseData {
             name: value.name,
+            parameters,
             ..Default::default()
         };
 
         if let Some(factor) = value.statements.get("overall_factor") {
-            parse_data = parse_data
-                .with_overall_factor(factor.strip_parse().context("overall_factor").unwrap());
+            parse_data = parse_data.with_overall_factor(
+                string_utils::parse_expression_in_scope(factor, model, &local_scalars)
+                    .context("overall_factor")?,
+            );
         }
 
         if let Some(polarizations) = value.statements.get("projector") {
-            parse_data = parse_data
-                .with_projectors(polarizations.strip_parse().context("projector").unwrap());
+            parse_data = parse_data.with_projectors(
+                string_utils::parse_expression_in_scope(polarizations, model, &local_scalars)
+                    .context("projector")?,
+            );
         }
 
         if let Some(factor) = value.statements.get("num") {
-            parse_data = parse_data.with_num(factor.strip_parse().context("num").unwrap());
+            parse_data = parse_data.with_num(
+                string_utils::parse_expression_in_scope(factor, model, &local_scalars)
+                    .context("num")?,
+            );
         }
         if let Some(interface) = value.statements.get("numerator_prefactor_interface") {
-            parse_data.num_interface = Some(NumeratorInterface::parse(interface)?);
+            parse_data.num_interface = Some(NumeratorInterface::parse_in_scope(
+                interface,
+                "gammalooprs",
+                Some(model),
+                &local_scalars,
+            )?);
         }
         if let Some(interface) = value.statements.get("projector_interface") {
-            parse_data.projector_interface = Some(NumeratorInterface::parse(interface)?);
+            parse_data.projector_interface = Some(NumeratorInterface::parse_in_scope(
+                interface,
+                "gammalooprs",
+                Some(model),
+                &local_scalars,
+            )?);
         }
 
         if let Some(is_group_master) = value.statements.get("is_group_master") {
@@ -99,21 +164,6 @@ impl TryFrom<linnet::parser::GlobalData> for ParseData {
         if let Some(group_id) = value.statements.get("group_id") {
             parse_data.group_id =
                 Some(GroupId(group_id.strip_parse().context("group_id").unwrap()));
-        }
-
-        if let Some(params) = value.statements.get("params") {
-            let params: String = params.strip_parse().context("params").unwrap();
-            parse_data.parameters = params
-                .split(';')
-                .map(str::trim)
-                .filter(|param| !param.is_empty())
-                .map(|param| {
-                    param
-                        .strip_parse()
-                        .with_context(|| format!("params entry {param}"))
-                        .unwrap()
-                })
-                .collect();
         }
 
         if let Some(threshold_counterterms) = value.statements.get("threshold_counterterms") {
@@ -309,7 +359,7 @@ mod tests {
     #[test]
     fn params_roundtrip_in_global_data() {
         test_initialise().unwrap();
-        match finalized_runtime_dot!(digraph params_roundtrip {
+        let graph: Graph = finalized_runtime_dot!(digraph params_roundtrip {
             graph [
                 overall_factor = 1;
                 multiplicity_factor = 1;
@@ -326,22 +376,13 @@ mod tests {
             v6 -> v5 [source="{ufo_order:1}" sink="{ufo_order:2}"];
             v4 -> v6 [source="{ufo_order:2}" sink="{ufo_order:2}"];
         },"scalars")
-        {
-            Ok(g) => {
-                let g: Graph = g;
-                // g.to_dot_graph_with_settings().dot()
-                let serialized = g.dot_serialize(&DotExportSettings::default());
-                let parsed: DotGraph<NodeStorageVec<DotVertexData>> =
-                    DotGraph::from_string(serialized).unwrap();
-
-                assert_eq!(
-                    parsed.global_data.statements.get("params"),
-                    Some(&"a;b;c".to_string())
-                );
-            }
-            Err(e) => {
-                eprintln!("Graph parsing failed: {:?}", e);
-            }
-        }
+        .unwrap();
+        let serialized = graph.dot_serialize(&DotExportSettings::default());
+        let parsed: DotGraph<NodeStorageVec<DotVertexData>> =
+            DotGraph::from_string(serialized).unwrap();
+        assert_eq!(
+            parsed.global_data.statements["params"],
+            "gammalooprs::a;gammalooprs::b;gammalooprs::c"
+        );
     }
 }
