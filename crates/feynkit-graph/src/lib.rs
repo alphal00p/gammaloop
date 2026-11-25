@@ -42,6 +42,7 @@ pub mod symbols;
 pub mod thresholds;
 mod uv;
 
+pub use display::AMBER_HIGHLIGHT_PAINT;
 pub use dot::{
     DotAttributes, DotDiagram, DotDialect, DotEntity, DotKey, DotKeyInference, DotKeys,
     DotNumerator, DotSpelling, ExplicitFactors,
