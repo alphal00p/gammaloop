@@ -239,7 +239,9 @@ pub fn validate_massive_routes() -> Result<MassiveRoutes> {
 /// ([`RStarPlan::dirac_counterterm`]): a child with one open Dirac line whose
 /// counterterm has a unique Dirac structure (a degree-0 vertex `c gamma^mu`,
 /// a degree-1 self-energy `c slash(p)`) is computed as a closed trace, and the
-/// isotropic closure as well when `isotropic` is set. Exact either way; both
+/// isotropic closure as well when `isotropic` is set. Which closure a child
+/// takes is a classification of the child ([`ChildRoute`], counted per use
+/// as `route:uv_child:<route>:<kind>`), never a decline. Exact either way; both
 /// together (`isotropic,dirac`) are the production setting (the Dirac closure
 /// since r5m-nf1, with the isotropic one since r6, whose closed children take
 /// the remainder boundary), so they are the default.
@@ -488,6 +490,109 @@ fn child_key_taylor_order(graph: &Graph, support: &SuBitGraph) -> i32 {
 #[cfg(test)]
 fn child_key_taylor_order(graph: &Graph, support: &SuBitGraph) -> i32 {
     forced_child_taylor_order(graph, support).unwrap_or_else(|| graph.local_dod(support))
+}
+
+/// What an R* child is (beta results/skeleton-mode, orchestrator B.4): the
+/// fields of its legs (the particles of its crown edges, antiparticles named
+/// by their particle, sorted), its open slots in the numerator over its
+/// support (Minkowski, bispinor, any other representation) and its Taylor
+/// degree. Printed `<legs>:m<M>s<S>[o<O>]:w<degree>`, e.g. `QQ:m2s0:w2` (a
+/// gluon self-energy), `Qcc:m1s0:w1`, `qq:m0s2:w1` (a quark self-energy); a
+/// zero-momentum operator leg has a Minkowski slot without a crown edge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ChildKind {
+    pub legs: String,
+    pub minkowski: usize,
+    pub bispinor: usize,
+    pub other: usize,
+    pub degree: i32,
+}
+
+impl std::fmt::Display for ChildKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:m{}s{}", self.legs, self.minkowski, self.bispinor)?;
+        if self.other != 0 {
+            write!(f, "o{}", self.other)?;
+        }
+        write!(f, ":w{}", self.degree)
+    }
+}
+
+/// The route of an R* child, fixed by what the child is (orchestrator B.4:
+/// a classification, never a decline): the isotropic closure for a
+/// degree-0 child with four open Minkowski slots (three scalar metric
+/// channels, [`RStarPlan::isotropic_counterterm`]); the Dirac closure for a
+/// child with one open Dirac line of unique structure (a degree-0 vertex
+/// `c gamma^mu`, a degree-1 self-energy `c slash(p)`,
+/// [`RStarPlan::dirac_counterterm`]); the open tensor for every other child
+/// until a closure exists for its kind. Each use of a child is counted as
+/// `route:uv_child:<route>:<kind>` ([`ChildKind`]); the R* root of a
+/// decorated IR quotient as `route:uv_child_quotient:<route>:<kind>`.
+#[derive(Clone, Debug)]
+pub(crate) enum ChildRoute {
+    Isotropic([Atom; 3]),
+    Dirac(DiracClosure, super::expression::DiracBoundary),
+    Open,
+}
+
+impl ChildRoute {
+    pub(crate) fn as_str(&self) -> &'static str {
+        match self {
+            Self::Isotropic(_) => "isotropic",
+            Self::Dirac(_, boundary) => match boundary.kind {
+                super::expression::DiracKind::Vertex => "dirac_vertex",
+                super::expression::DiracKind::SelfEnergy => "dirac_self_energy",
+            },
+            Self::Open => "open",
+        }
+    }
+}
+
+/// A child's [`ChildKind`] and [`ChildRoute`].
+#[derive(Clone, Debug)]
+pub(crate) struct ChildClass {
+    pub kind: ChildKind,
+    pub route: ChildRoute,
+}
+
+thread_local! {
+    /// Set by [`mark_quotient_child`] for the next
+    /// [`RStarPlan::rstar_child_counterterm`] on this thread only (taken at
+    /// its entry, so the quotient root's own children are ordinary children).
+    static QUOTIENT_CHILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The next child counterterm of this thread is the R* root of a decorated
+/// IR quotient (`quotient_rstar`): counted as `uv_child_quotient:`.
+pub(super) fn mark_quotient_child() {
+    QUOTIENT_CHILD.with(|slot| slot.set(true));
+}
+
+/// The legs of the child `support`: the particle names of its crown edges
+/// (antiparticles by their particle's name), sorted and concatenated; `?` for
+/// an edge without a particle.
+fn child_legs(graph: &Graph, support: &SuBitGraph, model: &Model) -> String {
+    use crate::model::ParticleIdGammaLoopExt;
+    let crown = graph.dummy_less_full_crown(support);
+    let mut names = crown
+        .included_iter()
+        .map(|hedge| {
+            let edge = graph[&hedge];
+            match graph[edge].particle() {
+                Some(particle) => {
+                    let resolved = particle.resolve(model);
+                    if resolved.is_antiparticle() {
+                        resolved.antiparticle.resolve(model).name.clone()
+                    } else {
+                        resolved.name.clone()
+                    }
+                }
+                None => "?".to_owned(),
+            }
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names.concat()
 }
 
 /// `GAMMALOOP_UV_CHILDREN_LOG` (default on; `0`, `off` or `false` turn it
@@ -1368,8 +1473,9 @@ impl RStarPlan {
             } else {
                 "rstar"
             };
+            let mut class = None;
             let polynomial = if route == "rstar" || route == "rstar_mark" {
-                Self::rstar_child_counterterm(
+                let (delta, classified) = Self::rstar_child_counterterm_classified(
                     &cache,
                     graph,
                     support,
@@ -1378,7 +1484,9 @@ impl RStarPlan {
                     settings,
                     self.uv_children,
                     self.uv_child_closure,
-                )?
+                )?;
+                class = Some(classified);
+                delta
             } else {
                 request
                     .evaluate(&cache, vakint)?
@@ -1441,8 +1549,12 @@ impl RStarPlan {
             if uv_children_log() {
                 let seconds = started.elapsed().as_secs_f64();
                 let reduction = counted.elapsed().fields();
+                // B.4: the child's closure route and kind (rstar routes only).
+                let closure = class.as_ref().map_or_else(String::new, |class| {
+                    format!(" closure={} child={}", class.route.as_str(), class.kind)
+                });
                 eprintln!(
-                    "UV_CHILD graph={} route={route} loops={} degree={} parent_loops={} seconds={:.3}{reduction} edges={}{}",
+                    "UV_CHILD graph={} route={route} loops={} degree={} parent_loops={} seconds={:.3}{reduction} edges={}{}{closure}",
                     graph.name,
                     call.argument.loops,
                     call.taylor_order,
@@ -1513,6 +1625,98 @@ impl RStarPlan {
         route: UvChildrenRoute,
         closure: UvChildClosure,
     ) -> Result<Atom> {
+        Self::rstar_child_counterterm_classified(
+            cache, graph, support, model, vakint, settings, route, closure,
+        )
+        .map(|(delta, _)| delta)
+    }
+
+    /// What the child `support` is and its route under `closure`
+    /// ([`ChildClass`]) at the Taylor degree `degree`: the isotropic closure
+    /// when it applies to the child's loops, the degree is 0 and the
+    /// numerator has exactly four open Minkowski slots of one representation
+    /// and no parity-odd symbol ([`super::expression::RStarIntegrand::isotropic_boundary`]);
+    /// else the Dirac closure when it applies and the child has one open Dirac
+    /// line of unique structure ([`super::expression::RStarIntegrand::dirac_boundary`]);
+    /// else the open tensor. A pure function of the child's numerator and
+    /// degree, decided on every use (hits of the Δ cache included).
+    pub(crate) fn classify_child(
+        graph: &Graph,
+        support: &SuBitGraph,
+        model: &Model,
+        degree: i32,
+        closure: UvChildClosure,
+    ) -> Result<ChildClass> {
+        let [minkowski, bispinor, other] =
+            super::expression::RStarIntegrand::open_slot_counts(graph, support)?;
+        let kind = ChildKind {
+            legs: child_legs(graph, support, model),
+            minkowski,
+            bispinor,
+            other,
+            degree,
+        };
+        let loops = graph.n_loops(support);
+        // A logarithmically divergent child with four open Lorentz slots is a
+        // constant isotropic tensor: its three scalar channels in its own root
+        // scope instead of the open tensor.
+        if degree == 0 && minkowski == 4 && bispinor == 0 && other == 0 && closure.applies(loops)
+        {
+            if let Some(pairings) =
+                super::expression::RStarIntegrand::isotropic_boundary(graph, support)?
+            {
+                return Ok(ChildClass {
+                    kind,
+                    route: ChildRoute::Isotropic(pairings),
+                });
+            }
+        }
+        // One open Dirac line with a unique Dirac structure (degree-0 vertex,
+        // degree-1 self-energy): a closed trace.
+        if bispinor == 2
+            && let Some(mode) = closure.dirac(loops)
+            && let Some(boundary) =
+                super::expression::RStarIntegrand::dirac_boundary(graph, support, degree)?
+        {
+            return Ok(ChildClass {
+                kind,
+                route: ChildRoute::Dirac(mode, boundary),
+            });
+        }
+        Ok(ChildClass {
+            kind,
+            route: ChildRoute::Open,
+        })
+    }
+
+    /// [`Self::rstar_child_counterterm`] with the child's [`ChildClass`]. The
+    /// route is a classification, counted on every use (hits of the Δ cache
+    /// included) as `route:uv_child:<route>:<kind>` (the R* root of a decorated
+    /// IR quotient: `route:uv_child_quotient:<route>:<kind>`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn rstar_child_counterterm_classified(
+        cache: &Arc<CountertermCache>,
+        graph: &Graph,
+        support: &SuBitGraph,
+        model: &Model,
+        vakint: &Vakint,
+        settings: &UVgenerationSettings,
+        route: UvChildrenRoute,
+        closure: UvChildClosure,
+    ) -> Result<(Atom, ChildClass)> {
+        let quotient = QUOTIENT_CHILD.with(|slot| slot.replace(false));
+        let degree = child_key_taylor_order(graph, support);
+        let class = Self::classify_child(graph, support, model, degree, closure)?;
+        super::strict::route(&format!(
+            "{}:{}:{}",
+            if quotient {
+                "uv_child_quotient"
+            } else {
+                "uv_child"
+            },
+            class.route.as_str(),
+            class.kind
+        ));
         // GAMMALOOP_UV_CHILD_TRUNCATE (when on): the child's Taylor order, in
         // the key as `#uv-child-truncate={mode}@{d}`.
         let mut truncation_degree = None;
@@ -1527,7 +1731,8 @@ impl RStarPlan {
         // GAMMALOOP_UNCONTRACTED_NUMERATOR on / check: the fill is a frame of the
         // diagram ledger and a hit counts the fill's records (U7a delta); off:
         // `cache.counterterm_with`
-        super::uncontracted_ledger::through_cache(cache, graph, support, model, key, || {
+        let fill_class = &class;
+        let delta = super::uncontracted_ledger::through_cache(cache, graph, support, model, key, || {
             let started = Instant::now();
             let plan = Self::for_support(graph, model, support, settings)?
                 .with_uv_children(route)
@@ -1539,50 +1744,45 @@ impl RStarPlan {
                 truncation_degree.is_none_or(|degree| degree == plan.taylor_order),
                 "the truncation degree of the child key differs from the plan's Taylor order"
             );
-            // A logarithmically divergent child with four open Lorentz slots
-            // is a constant isotropic tensor: compute its three scalar
-            // channels in its own root scope instead of the open tensor.
-            // Decided on a cache miss only.
-            let isotropic = if plan.taylor_order == 0 && closure.applies(graph.n_loops(support)) {
-                super::expression::RStarIntegrand::isotropic_boundary(graph, support)?
-            } else {
-                None
-            };
-            // A child with one open Dirac line and a unique Dirac structure
-            // (degree-0 vertex, degree-1 self-energy): a closed trace.
-            let dirac = match closure.dirac(graph.n_loops(support)) {
-                Some(mode) if isotropic.is_none() => {
-                    super::expression::RStarIntegrand::dirac_boundary(
-                        graph,
-                        support,
-                        plan.taylor_order,
-                    )?
-                    .map(|boundary| (mode, boundary))
-                }
-                _ => None,
-            };
-            let delta = super::expression::in_uv_child_scope(plan.taylor_order, || match isotropic
-                .as_ref()
+            ensure!(
+                plan.taylor_order == degree,
+                "the classified degree {degree} of the UV child {} differs from its plan's Taylor order {}",
+                support.string_label(),
+                plan.taylor_order
+            );
+            let class = fill_class;
+            let delta = super::expression::in_uv_child_scope(plan.taylor_order, || match &class
+                .route
             {
-                Some(pairings) => {
+                ChildRoute::Isotropic(pairings) => {
                     #[cfg(test)]
                     ISOTROPIC_CHILDREN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if uv_children_log() {
                         eprintln!(
-                            "UV_CHILD_CLOSURE graph={} loops={} closure=isotropic edges={}",
+                            "UV_CHILD_CLOSURE graph={} loops={} closure=isotropic edges={} child={}",
                             graph.name,
                             graph.n_loops(support),
-                            join_edge_ids(&uv_child_edge_ids(graph, support))
+                            join_edge_ids(&uv_child_edge_ids(graph, support)),
+                            class.kind
                         );
                     }
                     plan.isotropic_counterterm(graph, model, vakint, settings, pairings)
                 }
-                None => match dirac.as_ref() {
-                    Some((mode, boundary)) => Self::dirac_child_counterterm(
-                        &plan, graph, support, model, vakint, settings, *mode, boundary,
-                    ),
-                    None => plan.counterterm(graph, model, vakint, settings),
-                },
+                ChildRoute::Dirac(mode, boundary) => Self::dirac_child_counterterm(
+                    &plan, graph, support, model, vakint, settings, *mode, boundary, &class.kind,
+                ),
+                ChildRoute::Open => {
+                    if uv_children_log() {
+                        eprintln!(
+                            "UV_CHILD_CLOSURE graph={} loops={} closure=open edges={} child={}",
+                            graph.name,
+                            graph.n_loops(support),
+                            join_edge_ids(&uv_child_edge_ids(graph, support)),
+                            class.kind
+                        );
+                    }
+                    plan.counterterm(graph, model, vakint, settings)
+                }
             })
             .wrap_err_with(|| {
                 format!(
@@ -1605,7 +1805,8 @@ impl RStarPlan {
                 "Computed a proper UV child with R*"
             );
             Ok(literal_zero_if_vanishing(delta))
-        })
+        })?;
+        Ok((delta, class))
     }
 
     /// `Delta` of a child through [`Self::dirac_counterterm`]; under
@@ -1622,6 +1823,7 @@ impl RStarPlan {
         settings: &UVgenerationSettings,
         mode: DiracClosure,
         boundary: &super::expression::DiracBoundary,
+        child: &ChildKind,
     ) -> Result<Atom> {
         #[cfg(test)]
         {
@@ -1639,8 +1841,9 @@ impl RStarPlan {
         };
         if uv_children_log() {
             eprintln!(
-                "UV_CHILD_CLOSURE graph={} loops={loops} closure=dirac kind={kind}",
-                graph.name
+                "UV_CHILD_CLOSURE graph={} loops={loops} closure=dirac kind={kind} edges={} child={child}",
+                graph.name,
+                join_edge_ids(&uv_child_edge_ids(graph, support)),
             );
         }
         let started = Instant::now();
@@ -1658,6 +1861,18 @@ impl RStarPlan {
         let started = Instant::now();
         let open = plan.counterterm(graph, model, vakint, settings)?;
         let open_seconds = started.elapsed().as_secs_f64();
+        // A closed self-energy is `c slash(p)` in one crown momentum `p`
+        // (momentum conservation through the child, B.4): the open tensor is
+        // compared in the same crown momentum.
+        let open = match super::evaluate::child_crown_routing(plan, graph)? {
+            Some((_, routing))
+                if boundary.kind == super::expression::DiracKind::SelfEnergy
+                    && super::evaluate::self_energy_closes(plan)? =>
+            {
+                open.replace_multiple(&routing)
+            }
+            _ => open,
+        };
         let (identical, equal) = Self::dirac_closure_agrees(graph, support, model, &closed, &open)?;
         #[cfg(test)]
         {

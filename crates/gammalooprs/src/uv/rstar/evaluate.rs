@@ -800,6 +800,9 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         boundary: &DiracBoundary,
     ) -> Result<Atom> {
+        if boundary.kind == DiracKind::SelfEnergy && self_energy_closes(self)? {
+            return self.dirac_self_energy_closed(graph, model, vakint, uv_settings, boundary);
+        }
         // Repair RC-S1: the callback IS the typed form (one object).
         let typed = TypedRoot::scalar(&boundary.normalization);
         let normalize = |tensor: &Atom| -> Result<Atom> { Ok(typed.apply(tensor)) };
@@ -839,6 +842,97 @@ impl RStarPlan {
         );
         let trace = evaluation.counterterm()?;
         Ok(trace * &boundary.structure)
+    }
+
+    /// The degree-1 Dirac self-energy child as a closed child (beta
+    /// results/skeleton-mode, orchestrator B.4, formerly `child_open_index`).
+    ///
+    /// Its counterterm is `Delta = V_nu gamma^nu` with
+    /// `V_nu = Tr[gamma_nu Delta] / Tr[1]`, linear in the two crown momenta
+    /// ([`Self::dirac_counterterm`]). Momentum is conserved through the
+    /// child, so with `p = Q(x0)` the momentum of the first crown edge and
+    /// `σ: Q(x1) -> ±Q(x0)` ([`child_crown_routing`]) `V_nu` is a vector
+    /// linear in `p` alone with momentum-free coefficients: `V_nu = c p_nu`
+    /// and `c = p^nu V_nu / p^2`. The index `nu` is closed with `p` after the
+    /// Taylor step: `p` is homogeneous of degree one in the outer Taylor
+    /// scaling, so `p^nu T^1[Tr[gamma_nu X]] = T^2[Tr[pslash X]]` term by
+    /// term, i.e. the root closure `gamma(column, row, nu) Q(x0, nu)` with
+    /// the root Taylor degree raised by one (as the quark root's
+    /// [`RootClosure::DiracSlash`]) and the normalisation `1/(Tr[1] p^2)`
+    /// (with `σ`) after Taylor. `K` and the Taylor operator are linear and
+    /// `p^nu / p^2` is a constant of the loop integrations, so
+    ///
+    /// `Delta = c pslash`, `c = K Rbar[ Tr[pslash X] ] σ / (Tr[1] p^2)`,
+    ///
+    /// equal to `V_nu gamma^nu` wherever `Delta` is inserted (every
+    /// remainder that contracts the child routes its crown edges through one
+    /// vertex, where `σ` holds). Every remainder is a closed scalar: the
+    /// child is a closed child (`dirac_self_energy`) whose admitted
+    /// remainders take the remainder-boundary path with `p = Q(x0)` as the
+    /// physical external momentum, as a closed quark root. `c` must come out
+    /// free of every momentum (checked: an error otherwise).
+    fn dirac_self_energy_closed(
+        &self,
+        graph: &Graph,
+        model: &Model,
+        vakint: &Vakint,
+        uv_settings: &UVgenerationSettings,
+        boundary: &DiracBoundary,
+    ) -> Result<Atom> {
+        let (external, external_routing) = child_crown_routing(self, graph)?.ok_or_else(|| {
+            eyre!(
+                "the Dirac self-energy child of {} needs exactly two crown edges, each with one end on the child",
+                graph.name
+            )
+        })?;
+        use spenso::structure::representation::{Minkowski, RepName};
+        let x0 = usize::from(external);
+        let compact = symbolica::function!(
+            GS.emr_mom,
+            x0,
+            Minkowski {}.new_rep(GS.dim).to_symbolic([])
+        );
+        let p_squared = symbolica::function!(
+            spenso::network::tags::SPENSO_TAG.dot,
+            &compact,
+            &compact
+        );
+        let child_root: Option<std::result::Result<ClosedRootNormalization, &'static str>> =
+            Some(Ok(ClosedRootNormalization {
+            external,
+            external_routing,
+                factor: &boundary.normalization / &p_squared,
+            }));
+        let Some(Ok(closed)) = child_root.as_ref() else {
+            unreachable!("constructed above")
+        };
+        // gammaloop's own closed root: `factor · σ` on every input.
+        let typed = TypedRoot::everywhere(closed);
+        let normalize = |tensor: &Atom| -> Result<Atom> { Ok(typed.apply(tensor)) };
+        let slash = GS.emr_mom.call((x0, &boundary.index));
+        let mut evaluation = Evaluation::new(
+            self,
+            graph,
+            model,
+            vakint,
+            uv_settings,
+            Some(&normalize),
+            None,
+            ChildMass::Reference,
+        )?;
+        evaluation.root_closure = Some(&boundary.closure * &slash);
+        evaluation.closure_degree = 1;
+        evaluation.typed_root = Some(typed.clone());
+        evaluation.channel = ("dirac self-energy pslash", "1/(Tr[1] p^2)");
+        evaluation.close_child(child_root.as_ref(), "dirac_self_energy");
+        let value = evaluation.counterterm()?;
+        let coefficient = momentum_free_coefficient(&value, &p_squared).wrap_err_with(|| {
+            format!(
+                "the closed Dirac self-energy child of {} (crown edge {x0})",
+                graph.name
+            )
+        })?;
+        Ok(coefficient * &boundary.structure * slash)
     }
 
     /// Reconstruct all poles of the bare, infrared-finite massless propagator
@@ -4635,6 +4729,9 @@ impl<'a> Evaluation<'a> {
         // GAMMALOOP_UNCONTRACTED_NUMERATOR: records inside are of kind
         // quotient (a plain call with the switch off).
         let delta = super::uncontracted::scoped(super::uncontracted::Scope::Quotient, || {
+            // B.4: the route of the quotient's R* root is counted as
+            // `uv_child_quotient:<route>:<kind>`.
+            super::plan::mark_quotient_child();
             RStarPlan::rstar_child_counterterm(
                 &cache,
                 &graph,
@@ -5668,8 +5765,11 @@ fn child_closed_root(
         return Ok(Some(Err("child_isotropic_off")));
     }
     if plan.taylor_order != 0 {
-        // The Dirac self-energy (degree 1): `Tr[gamma_nu X]` keeps the open
-        // Lorentz index `nu`, outside the vakint boundary contract.
+        // The Dirac self-energy (degree 1) on today's open-index path
+        // (`GAMMALOOP_UNCONTRACTED_NUMERATOR` on): `Tr[gamma_nu X]` keeps the
+        // open Lorentz index `nu`, outside the vakint boundary contract.
+        // Otherwise it is a closed child of its own normalisation
+        // ([`RStarPlan::dirac_self_energy_closed`], B.4) and never comes here.
         return Ok(Some(Err("child_open_index")));
     }
     let root_edges = root_edges_of(plan, graph);
@@ -5691,6 +5791,97 @@ fn child_closed_root(
         external_routing,
         factor: factor.clone(),
     })))
+}
+
+/// B.4: whether a degree-1 Dirac self-energy child of `plan` is computed as
+/// a closed child ([`RStarPlan::dirac_self_energy_closed`]): a support root,
+/// `GAMMALOOP_CHILD_BOUNDARY=dirac|closed`, the remainder boundary on, and no
+/// uncontracted hand-over records (whose closure data describe the open
+/// index). Otherwise its trace keeps the open index `nu` (today's path, not
+/// admitted to the boundary path: `child_open_index`).
+pub(super) fn self_energy_closes(plan: &RStarPlan) -> Result<bool> {
+    Ok(plan.root_boundary.is_some()
+        && boundary::child_boundary_mode()? >= boundary::ChildBoundary::Dirac
+        && boundary::remainder_boundary_mode()? != BoundaryMode::Off
+        && super::uncontracted::switch().mode == super::uncontracted::Mode::Off)
+}
+
+/// B.4: the crown momentum `p = Q(x0)` of a support root with exactly two
+/// crown edges, each with one end on the support (a two-point child), and
+/// `σ`: `Q(x1, ..) -> -s0 s1 Q(x0, ..)` with `s = +1` for an edge whose sink
+/// is on the support (momentum flowing in) and `-1` otherwise, i.e.
+/// momentum conservation `s0 Q(x0) + s1 Q(x1) = 0` through the support.
+/// `x0` is the smaller edge index. `None` for a diagram root, another number
+/// of crown edges, or a crown edge with both ends on the support.
+pub(super) fn child_crown_routing(
+    plan: &RStarPlan,
+    graph: &Graph,
+) -> Result<Option<(EdgeIndex, Vec<symbolica::id::Replacement>)>> {
+    use linnet::half_edge::involution::{Flow, HedgePair};
+    let Some(crown) = &plan.root_boundary else {
+        return Ok(None);
+    };
+    let mut inflow = BTreeMap::<EdgeIndex, i64>::new();
+    for (pair, edge, _) in graph.iter_edges_of(crown) {
+        let sign = match pair {
+            HedgePair::Split {
+                split: Flow::Sink, ..
+            }
+            | HedgePair::Unpaired {
+                flow: Flow::Sink, ..
+            } => 1,
+            HedgePair::Split {
+                split: Flow::Source,
+                ..
+            }
+            | HedgePair::Unpaired {
+                flow: Flow::Source,
+                ..
+            } => -1,
+            HedgePair::Paired { .. } => return Ok(None),
+        };
+        if inflow.insert(edge, sign).is_some() {
+            return Ok(None);
+        }
+    }
+    if inflow.len() != 2 {
+        return Ok(None);
+    }
+    let mut edges = inflow.into_iter();
+    let (x0, s0) = edges.next().expect("two crown edges");
+    let (x1, s1) = edges.next().expect("two crown edges");
+    let routing = vec![symbolica::id::Replacement::new(
+        symbolica::function!(GS.emr_mom, usize::from(x1), crate::utils::W_.x___).to_pattern(),
+        Atom::num(-s0 * s1)
+            * symbolica::function!(GS.emr_mom, usize::from(x0), crate::utils::W_.x___),
+    )];
+    Ok(Some((x0, routing)))
+}
+
+/// B.4: the coefficient `c` of a closed Dirac self-energy child, which must be
+/// free of every momentum: `p^2` (`p_squared`, the compact `dot(p, p)`) may
+/// remain only as a power that cancels (it is replaced by a marker that must
+/// drop out); any other momentum is an error.
+fn momentum_free_coefficient(value: &Atom, p_squared: &Atom) -> Result<Atom> {
+    let expanded = value.expand();
+    if !expanded.contains_symbol(GS.emr_mom) {
+        return Ok(expanded);
+    }
+    let marker = symbol!("gammalooprs::uv_dirac_self_energy_p_squared");
+    let replaced = expanded
+        .replace(p_squared.to_pattern())
+        .with(Atom::var(marker))
+        .expand();
+    ensure!(
+        !replaced.contains_symbol(GS.emr_mom),
+        "a momentum other than p^2 remains in the closed self-energy coefficient: {replaced}"
+    );
+    let cancelled = replaced.together().expand();
+    ensure!(
+        !cancelled.contains_symbol(marker),
+        "the closed self-energy coefficient depends on p^2: {cancelled}"
+    );
+    Ok(cancelled)
 }
 
 /// The momentum degree of a homogeneous insertion polynomial: the common

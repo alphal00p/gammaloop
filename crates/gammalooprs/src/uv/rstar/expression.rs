@@ -1674,6 +1674,41 @@ impl RStarIntegrand {
         }
     }
 
+    /// The open slots of the numerator over `support` by representation:
+    /// `[Minkowski, bispinor, other]` (implicit slots count as other). The
+    /// shape part of a UV child's kind ([`super::plan::ChildKind`]).
+    pub(super) fn open_slot_counts(graph: &Graph, support: &SuBitGraph) -> Result<[usize; 3]> {
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let numerator = graph
+            .numerator(support, &graph.empty_subgraph())
+            .to_d_dim(GS.dim)
+            .get_single_atom()?;
+        let tensor = SymbolicTensor::infer(cooking.try_cook(numerator.as_view())?)?;
+        let bispinor: spenso::structure::representation::LibraryRep =
+            idenso::representations::Bispinor {}.into();
+        let minkowski: spenso::structure::representation::LibraryRep = Minkowski {}.into();
+        let mut counts = [0_usize; 3];
+        for slot in tensor.structure().logical_slots() {
+            let spenso::structure::partial::PartialIndex::Explicit(index) = slot.aind else {
+                counts[2] += 1;
+                continue;
+            };
+            let slot = slot
+                .rep()
+                .slot::<spenso::structure::abstract_index::AbstractIndex, _>(index);
+            if slot.rep().rep == minkowski {
+                counts[0] += 1;
+            } else if slot.rep().rep == bispinor {
+                counts[1] += 1;
+            } else {
+                counts[2] += 1;
+            }
+        }
+        Ok(counts)
+    }
+
     /// The three metric pairings `g12 g34`, `g13 g24`, `g14 g23` of the four
     /// open slots of the numerator over `support`, when they are exactly four
     /// Minkowski slots of one representation; `None` otherwise. They span the
