@@ -81,6 +81,7 @@ workspace-members = [
     "feynkit-observables",
     "feynkit-tensor",
     "feynkit-ufo",
+    "feynkit-uv",
     "gammaloop-tracing-filter-macros",
     "kurvst",
     "linnet",
