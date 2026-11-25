@@ -501,6 +501,7 @@ pub(crate) fn skeleton_scene(
         ..Sketch::default()
     };
     let drawing = |label, details| EdgeDrawing {
+        highlight_strokes: Vec::new(),
         stroke: Stroke {
             paint: INK.to_owned(),
             width,
