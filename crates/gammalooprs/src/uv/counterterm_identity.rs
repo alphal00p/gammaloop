@@ -577,7 +577,15 @@ impl CountertermIdentity {
         let private_marker = *DELTA_PRIVATE;
         let port_marker = *DELTA_PORT;
         let value = Self::edge_momenta(value, &self.coordinates)?;
-        let scoped = SymbolicTensor::infer(cooking.try_cook(value.as_view())?)?
+        let scoped = SymbolicTensor::infer(cooking.try_cook(value.as_view())?)
+            .map_err(|error| {
+                let text = value.to_canonical_string();
+                eyre!(
+                    "canonicalizing a counterterm for the cache: {error}; value ({} bytes): {}",
+                    text.len(),
+                    &text[..text.len().min(6000)]
+                )
+            })?
             .wrap_indices(private_marker, true)?;
         let raw = cooking.uncook(scoped.expression().as_view());
         let mut unknown = false;

@@ -191,8 +191,14 @@ fn half_edge_slot(diagram: &FeynmanDiagram, half_edge: DiagramHalfEdge, rep: imp
         .find(|(id, _, _)| *id == half_edge.edge)
         .ok_or_else(|| eyre!("missing hole edge"))?
         .2;
+    // Colour factoring leaves the residual rules in their reversible cooked
+    // encoding; compare with the uncooked spelling, which R* uses.
+    let uncooked = CookSettings::indices()
+        .with_mode(CookMode::ReversibleEncoding)
+        .with_representation_payloads(true, true)
+        .uncook(edge.numerator.expression().as_view());
     ensure!(
-        edge.numerator.expression().contains(slot.as_view()),
+        edge.numerator.expression().contains(slot.as_view()) || uncooked.contains(slot.as_view()),
         "hole edge {} does not carry the owner slot {slot} in its numerator {}",
         half_edge.edge.0,
         edge.numerator.expression()
