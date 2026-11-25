@@ -183,6 +183,7 @@
       ]
     },
     "ApproximationType": {
+      "description": "Renormalization scheme applied to one UV subgraph.",
       "type": "string",
       "enum": [
         "MUV",
@@ -381,7 +382,7 @@
       "additionalProperties": false
     },
     "CTIdentifier": {
-      "description": "Particle content and topology of a UV component, or a pattern for it.\n\nThe boundary codes form a multiset. They are kept sorted, so equality and\nmatching never depend on the order in which they were given.",
+      "description": "Particle content and topology of a UV component, or a pattern for it.",
       "type": "object",
       "properties": {
         "external_pdg_set": {
@@ -419,6 +420,7 @@
       "additionalProperties": false
     },
     "CTRenormalizationRule": {
+      "description": "Scheme override for the counterterms matching an identifier.",
       "type": "object",
       "properties": {
         "ct_identifier": {
@@ -4321,6 +4323,7 @@
       ]
     },
     "RenormalizationPrescriptionSettings": {
+      "description": "Default and counterterm-specific renormalization schemes.",
       "type": "object",
       "properties": {
         "log_divergent": {

@@ -717,7 +717,7 @@ mod tests {
     use crate::uv::approx::local_4d::{FourDSector, Full4dCts, on_shell_forest_tests, uv_limit};
     use crate::uv::approx::{OrientationProjection, Rooted, UVCtx};
     use crate::uv::hedge_poset::OwnedForestNode;
-    use crate::uv::{Spinney, UltravioletGraph};
+    use crate::uv::{Spinney, UvGraph};
     use idenso::tensor::SymbolicTensor;
     use linnet::half_edge::involution::EdgeIndex;
     use linnet::half_edge::subgraph::{InternalSubGraph, SuBitGraph, SubSetOps};
@@ -2342,7 +2342,7 @@ mod tests {
                 (
                     inner_subgraph.filter.clone(),
                     inner_subgraph.filter.clone(),
-                    inner_spinney.lmb.clone(),
+                    inner_spinney.lmb().clone(),
                 ),
                 (
                     graph.get_edge_subgraph(EdgeIndex(2)),
@@ -2395,7 +2395,7 @@ mod tests {
             &inner_denominators,
             inner_edges,
             [],
-            &inner_spinney.lmb,
+            inner_spinney.lmb(),
             ExactUvSubLmbFrame::TaylorVacuum,
             &cutset,
             &options,

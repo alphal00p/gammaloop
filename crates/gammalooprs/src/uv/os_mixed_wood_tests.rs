@@ -15,6 +15,7 @@ use crate::uv::settings::FinalIntegrandDimension;
 use crate::uv::{CTIdentifier, CTRenormalizationRule};
 use idenso::color::ColorSimplifySettings;
 use idenso::tensor::AlgebraSettings;
+use std::collections::BTreeSet;
 use std::slice;
 use symbolica::atom::AtomView;
 
@@ -123,8 +124,11 @@ impl ProjectedWood {
         };
         for (compatible_subset, cutset) in forests.cuts.clone() {
             let localizer = Localizer::new(&cutset, orientation);
-            for node in forests.compatible_topological_order(&compatible_subset)? {
-                let operation = forests.graph[node].clone();
+            for node in forests
+                .forests()
+                .compatible_topological_order(&compatible_subset)?
+            {
+                let operation = forests.graph()[node].clone();
                 let computed = forests.local_3d_for_node(
                     node,
                     &mut graph,
@@ -167,17 +171,17 @@ impl ProjectedWood {
     /// Operation histories as source-edge lists, one per forest node.
     fn histories(&self) -> BTreeMap<NodeIndex, Vec<Vec<usize>>> {
         self.forests
-            .graph
+            .graph()
             .iter_nodes()
             .map(|(node, _, _)| {
                 let mut history = Vec::new();
                 let mut cursor = node;
-                while !self.forests.graph[cursor].key.is_empty() {
+                while !self.forests.graph()[cursor].key.is_empty() {
                     history.push(edges(
                         &self.graph,
                         self.forests.source_spinney(cursor).filter(),
                     ));
-                    match self.forests.graph.unique_parent(cursor) {
+                    match self.forests.graph().unique_parent(cursor) {
                         Some((previous, _)) => cursor = previous,
                         None => break,
                     }
@@ -205,7 +209,7 @@ impl ProjectedWood {
     fn computed(&self, node: NodeIndex) -> Result<&ComputeNode> {
         self.forests
             .compute_store
-            .require(&self.forests.graph[node])
+            .require(&self.forests.graph()[node])
     }
 
     /// The summed integrated poles of every history ending in one connected
@@ -218,9 +222,9 @@ impl ProjectedWood {
     ) -> Result<()> {
         let mut sum: Option<SymbolicTensor<IndexedStructure>> = None;
         let mut histories = 0;
-        for (node, _, operation) in self.forests.graph.iter_nodes() {
+        for (node, _, operation) in self.forests.graph().iter_nodes() {
             if operation.key.is_empty()
-                || self.forests.graph.is_disjoint_union(node)
+                || self.forests.graph().is_disjoint_union(node)
                 || edges(&self.graph, self.forests.source_spinney(node).filter()) != parent
             {
                 continue;
@@ -259,7 +263,7 @@ impl ProjectedWood {
         // sum is local. This rejects a vacuous derivative certificate.
         let single = self
             .forests
-            .graph
+            .graph()
             .iter_nodes()
             .find(|(node, _, operation)| {
                 operation.key.op_count() == 1
@@ -267,7 +271,7 @@ impl ProjectedWood {
             })
             .map(|(node, _, _)| node)
             .expect("the bare parent history");
-        let operation = &self.forests.graph[single];
+        let operation = &self.forests.graph()[single];
         let alone = self
             .computed(single)?
             .integrated(operation)?
@@ -296,27 +300,27 @@ impl ProjectedWood {
     ) -> Result<()> {
         let union = self
             .forests
-            .graph
+            .graph()
             .iter_nodes()
             .find_map(|(node, _, operation)| {
-                (self.forests.graph.is_disjoint_union(node) && operation.key.op_count() == 2)
+                (self.forests.graph().is_disjoint_union(node) && operation.key.op_count() == 2)
                     .then_some(node)
             })
             .expect("the primitive disconnected union");
-        let mut nodes = self.forests.disconnected_component_nodes(union)?;
+        let mut nodes = self.forests.forests().disconnected_component_nodes(union)?;
         nodes.sort_by_key(|node| edges(&self.graph, self.forests.source_spinney(*node).filter()));
         let mut expected = components.to_vec();
         expected.sort_by_key(|(edges, _)| edges.to_vec());
         for (node, (edges_expected, scheme)) in nodes.iter().zip(&expected) {
             let source = self.forests.source_spinney(*node);
             assert_eq!(&edges(&self.graph, source.filter()), edges_expected);
-            assert_eq!(source.renormalization_scheme, *scheme);
+            assert_eq!(source.renormalization_scheme(), *scheme);
         }
         let completed = nodes
             .iter()
             .map(|node| self.forests.recursion_input_4d(*node))
             .collect::<Result<Vec<_>>>()?;
-        let operation = &self.forests.graph[union];
+        let operation = &self.forests.graph()[union];
         let actual = self.computed(union)?.local_4d(operation)?;
         let forward = Local4dCts::from_full_product(completed.clone())?;
         let reverse = Local4dCts::from_full_product(completed.iter().rev().cloned())?;
@@ -401,7 +405,7 @@ impl ProjectedWood {
             })?,
         )?;
         for node in nodes {
-            let operation = &self.forests.graph[node];
+            let operation = &self.forests.graph()[node];
             let computed = self.computed(node)?;
             let integrated = computed.integrated(operation)?;
             let finite = integrated.finite_counterterm()?;
@@ -425,7 +429,7 @@ impl ProjectedWood {
                 .any(|sector| sector.integration_atom().expression() != sector.atom.expression());
             assert_eq!(
                 differs,
-                self.forests.source_spinney(node).renormalization_scheme == ApproximationType::OS,
+                self.forests.source_spinney(node).renormalization_scheme() == ApproximationType::OS,
                 "only OS integrates its vacuum remainder instead of the complete local term"
             );
         }
@@ -467,16 +471,16 @@ fn projected_os_self_energy_over_muv_gluon_bubbles_has_local_parent_poles() -> R
         assert!(rejection.contains("direct 3D OS replay has no MUV child prefix"));
         let child = wood.node_with_history(&[&[3, 4]]);
         assert_eq!(
-            wood.forests.source_spinney(child).renormalization_scheme,
+            wood.forests.source_spinney(child).renormalization_scheme(),
             ApproximationType::MUV
         );
-        assert_eq!(wood.forests.source_spinney(child).dod, 2);
+        assert_eq!(wood.forests.source_spinney(child).dod(), 2);
         let nested = wood.node_with_history(&[&[3, 4], &[2, 3, 4, 5, 6]]);
         assert_eq!(
-            wood.forests.source_spinney(nested).renormalization_scheme,
+            wood.forests.source_spinney(nested).renormalization_scheme(),
             ApproximationType::OS
         );
-        let operation = &wood.forests.graph[nested];
+        let operation = &wood.forests.graph()[nested];
         let local = wood.computed(nested)?.local_4d(operation)?;
         // O_v, U_1 and U_1 O_v act on the local child and on its frozen
         // finite addback; the OS parent integrates only U_1 - U_1 O_v.
@@ -488,7 +492,7 @@ fn projected_os_self_energy_over_muv_gluon_bubbles_has_local_parent_poles() -> R
         assert_eq!(frozen.len(), 1);
         assert_eq!(
             frozen[0].frozen_lmbs(),
-            slice::from_ref(&wood.forests.source_spinney(child).lmb)
+            slice::from_ref(wood.forests.source_spinney(child).lmb())
         );
         assert!(local.active_sectors().iter().all(|sector| {
             sector.integration_atom().expression() != sector.atom.expression()
@@ -532,9 +536,9 @@ fn projected_logarithmic_muv_vertex_over_os_self_energy_has_local_parent_poles()
     let parent = [3, 4, 5, 6, 7, 8];
     let nested = wood.node_with_history(&[&[4, 5], &parent]);
     let source = wood.forests.source_spinney(nested);
-    assert_eq!(source.renormalization_scheme, ApproximationType::MUV);
-    assert_eq!(source.dod, 0);
-    let operation = &wood.forests.graph[nested];
+    assert_eq!(source.renormalization_scheme(), ApproximationType::MUV);
+    assert_eq!(source.dod(), 0);
+    let operation = &wood.forests.graph()[nested];
     let local = wood.computed(nested)?.local_4d(operation)?;
     // The MUV parent integrates its complete local expansion of both the
     // physical OS child branch and the child's frozen vacuum addback.
@@ -547,11 +551,11 @@ fn projected_logarithmic_muv_vertex_over_os_self_energy_has_local_parent_poles()
             .active_sectors()
             .iter()
             .filter(|sector| sector.frozen_lmbs()
-                == slice::from_ref(&wood.forests.source_spinney(child).lmb))
+                == slice::from_ref(wood.forests.source_spinney(child).lmb()))
             .count(),
         1
     );
-    let child_operation = &wood.forests.graph[child];
+    let child_operation = &wood.forests.graph()[child];
     let child_integrated = wood.computed(child)?.integrated(child_operation)?;
     assert!(
         child_integrated

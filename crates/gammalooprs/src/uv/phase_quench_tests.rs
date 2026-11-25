@@ -118,7 +118,7 @@ fn phase_quenched_difference_commutes_with_local_and_integrated_forests() -> Res
                 // only difference is the stage at which the weights change.
                 let wood = Wood::new(CutStructure::empty(&graph), &graph, &graph.model, &settings)?;
                 assert!(
-                    wood.graph
+                    wood.graph()
                         .iter_nodes()
                         .any(|(_, _, spinney)| spinney.n_components() > 1),
                     "{} must exercise disconnected UV composition",
@@ -127,7 +127,7 @@ fn phase_quenched_difference_commutes_with_local_and_integrated_forests() -> Res
                 let mut forests = wood.unfold();
                 if graph.name == "nested" {
                     assert!(
-                        forests.graph.iter_nodes().any(|(_, _, operation)| {
+                        forests.graph().iter_nodes().any(|(_, _, operation)| {
                             operation.key.iter_levels_top_down().count() > 1
                         }),
                         "nested fixture must contain dependent UV operations"

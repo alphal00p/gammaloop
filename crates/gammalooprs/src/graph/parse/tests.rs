@@ -6,6 +6,7 @@ use feynkit_graph::{
     DiagramEdge, DiagramError, DotDiagram, DotDialect, DotKeys, EdgeEndpoints, EdgeId,
     FeynmanDiagram, NumeratorInterface, VertexId, symbols,
 };
+use feynkit_uv::UvGraph;
 use idenso::representations::{Bispinor, ColorAdjoint};
 use idenso::tensor::SymbolicTensor;
 use idenso::tensor::inference::TensorInferenceError;

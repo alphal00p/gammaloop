@@ -45,7 +45,7 @@ use crate::uv::approx::{ForestNodeLike, Rooted, UVCtx};
 use crate::uv::marker::{UvMarker, UvOperation};
 use crate::uv::settings::VakintSettings;
 use crate::uv::uv_graph::UVE;
-use crate::uv::{ApproximationType, PrivateIndexOwner, UltravioletGraph};
+use crate::uv::{ApproximationType, PrivateIndexOwner, UvGraph};
 
 /// Laurent projections of an integrated counterterm.
 ///
@@ -693,8 +693,8 @@ impl Integrated<'_> {
     }
 
     #[debug_instrument(
-        current = %current.log_display(),
-        given = %given.log_display(),
+        current = %current,
+        given = %given,
         reduced,
     )]
     fn integrate<S: ForestNodeLike>(
@@ -2960,6 +2960,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::uv::UltravioletGraph;
 
     fn exact_one_loop_constants(atom: &Atom) -> Atom {
         // MATAD's symbolic mode retains Gamma/PolyGamma atoms, whereas AlphaLoop
@@ -5261,7 +5262,7 @@ mod tests {
         use crate::graph::Graph;
         use crate::numerator::AppliedFeynmanRule;
         use crate::uv::hedge_poset::OwnedForestNode;
-        use crate::uv::{Spinney, UVgenerationSettings};
+        use crate::uv::{Spinney, UVgenerationSettings, UltravioletGraph};
         use linnet::half_edge::subgraph::InternalSubGraph;
 
         test_initialise()?;
@@ -6295,6 +6296,7 @@ mod tests {
     fn vakint_conversion_rejects_a_lost_active_loop() {
         use crate::dot;
         use crate::graph::Graph;
+        use crate::uv::UltravioletGraph;
 
         test_initialise().unwrap();
         let graph: Graph = dot!(digraph cancelled_tadpole_loop { graph [projector=1]
