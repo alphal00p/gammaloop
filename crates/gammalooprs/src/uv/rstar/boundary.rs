@@ -2413,7 +2413,18 @@ pub(super) fn build_boundary(
 
     // assemble: the blocks in grade order (every block is used by some
     // pattern or kept for the record), the patterns in key order.
-    let blocks = blocks.into_values().collect::<Vec<_>>();
+    // Each block is handed over expanded: a loop-free sum nested in a product
+    // (e.g. `(c1 i + (4-2ε) c2 i)·i·gs⁴`) would reach vakint's direct reader
+    // as ONE spectator atom whose imaginary unit lands in the spectator
+    // monomial, while a top-level number lands in the phase bit; two such
+    // buckets of one pattern can then fold to the same channel coefficient
+    // and the reader declines ("two spectator classes share a channel and
+    // basis"; an error in strict mode). Expanded, every summand's number is
+    // top-level. Exact (same polynomial); the blocks are small.
+    let blocks = blocks
+        .into_values()
+        .map(|block| block.expand())
+        .collect::<Vec<_>>();
     stats.blocks = blocks.len();
     for block in &blocks {
         let size = (
