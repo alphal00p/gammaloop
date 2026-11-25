@@ -580,6 +580,7 @@
       "crates/feynkit-py/tests/installed_offline_rendering.py"
       "crates/feynkit-py/tests/installed_graph_highlighting.py"
       "crates/clinnet/tests/resources/feynkit-casings.typ"
+      "crates/clinnet/tests/resources/feynkit-bands.typ"
       "crates/feynkit-py/tests/native_forwarding.py"
       "crates/feynkit-py/tests/request_decorator_contract.py"
       "crates/spynso3/tests/installed_tensor_network_display.py"
