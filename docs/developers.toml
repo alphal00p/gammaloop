@@ -2223,7 +2223,9 @@ end_anchor = "\nin\n{\n  inherit"
 # that GitHub Actions exports on main. It exercises channel selection at runtime.
 # The reusable producer stages generated WASM. The check installs the prebuilt host wheel.
 # Static documentation launchers reject references to the Cargo vendor tree.
-digest = "2d6c3f5aca45af95f42c2f718dde1772e67188ab"
+# No-impact attestation 2026-11-25: the publication check also requires the new
+# feynkit_uv Rustdoc component page; producers and cache reuse are unchanged.
+digest = "9c9727797035a9a811e336ecdf34124fb0a948c5"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
