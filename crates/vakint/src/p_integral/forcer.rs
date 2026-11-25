@@ -990,7 +990,7 @@ pub(crate) fn reduce_p(
                 external,
                 settings,
             )? {
-                *values.entry(value.scale_power).or_default() += value.reduced;
+                *values.entry(value.scale_power).or_default() += value.value().into_owned();
             }
         }
         return Ok(values

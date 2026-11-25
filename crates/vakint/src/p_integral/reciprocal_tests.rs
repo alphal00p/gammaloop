@@ -247,6 +247,57 @@ fn an_unmatched_reciprocal_is_refused_by_name() {
     }
 }
 
+/// The degree of the expanded base fixes the one power `m` of a line square
+/// that is tried: a five-loop refusal expands no square beyond that power
+/// (it used to expand `dot(q,q)^m` for every `m <= 8` and every line, tens of
+/// seconds per refusal), and a base of odd or no degree expands none.
+#[test]
+fn a_refusal_expands_only_the_squares_of_the_base_degree() {
+    let five = P_FAMILIES
+        .iter()
+        .find(|family| family.loops == 5)
+        .expect("a five-loop family");
+    let external = parse("p(1)");
+    // The base, and the powers `m` its terms allow (the first term decides).
+    for (text, allowed) in [
+        ("1/dot(k(1),p(1))", &[1][..]),
+        ("x/(dot(k(1),k(2))+dot(k(3),k(3)))", &[1]),
+        // A product base is matched factor by factor.
+        ("x/(dot(k(1),k(2))*dot(k(3),k(3)))", &[1]),
+        ("x/(dot(k(1),k(1))*dot(k(2),k(2))+dot(k(1),p(1)))", &[1, 2]),
+        ("x/(dot(k(1),k(1))-mUV^2)", &[1]),
+        ("x/(k(1,1)*dot(k(1),k(1)))", &[1]),
+        ("x/(k(1,1)+dot(k(1),k(1)))", &[1]),
+    ] {
+        let started = std::time::Instant::now();
+        let numerator = parse(text);
+        let mut absorber = Absorber::for_family(five, &external).unwrap();
+        let error = absorber
+            .decompose(numerator.as_view())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("reciprocal numerator factor"),
+            "{text}: {error}"
+        );
+        assert!(error.contains(five.name), "{text}: {error}");
+        let tried = absorber
+            .powers
+            .keys()
+            .map(|(_, m)| *m)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(
+            tried.len() <= 1 && tried.iter().all(|m| allowed.contains(m)),
+            "{text}: powers tried {tried:?}"
+        );
+        eprintln!(
+            "{} {text}: refused in {:.3} s, powers tried {tried:?}",
+            five.name,
+            started.elapsed().as_secs_f64()
+        );
+    }
+}
+
 /// A reciprocal of a line at power zero raises it to one, and numerator
 /// factors of the same square stay in the numerator of their term.
 #[test]

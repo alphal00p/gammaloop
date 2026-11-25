@@ -889,7 +889,13 @@ pub(crate) struct MatchedCut {
 
 /// Normalize and match the cut graph `topology` once, as the ordinary path
 /// does for every closure term. `Ok(None)` when the normalized graph is
-/// scaleless (an exact zero).
+/// scaleless and stays so with its pinched lines restored (an exact zero for
+/// any numerator). A graph that is scaleless only through pinched lines
+/// (power `<= 0`) can be lifted by a reciprocal line square of the closure
+/// numerator: its cut is that of the graph with those lines at power 1,
+/// marked `scaleless`, so that [`lower_closure_source`] reads no more than
+/// whether the numerator holds a reciprocal (zero without one, a decline to
+/// the ordinary path, which absorbs it, with one).
 pub(crate) fn match_cut(
     vakint: &Vakint,
     settings: &VakintSettings,
@@ -903,7 +909,33 @@ pub(crate) fn match_cut(
         vectors: Vec::new(),
     };
     if !term.normalize_propagator()? {
-        return Ok(Ok(None));
+        let Ok(mut graph) = crate::p_integral::PGraph::parse(topology.as_view()) else {
+            return Ok(Ok(None));
+        };
+        let mut pinched = false;
+        for line in &mut graph.lines {
+            if line.power <= 0 && line.momentum.contains_symbol(S.k) {
+                line.power = 1;
+                pinched = true;
+            }
+        }
+        if !pinched
+            || matches!(
+                graph.clone().normalize()?,
+                crate::p_integral::Normalized::Zero
+            )
+        {
+            return Ok(Ok(None));
+        }
+        return Ok(
+            match match_cut(vakint, settings, &graph.to_atom(), closure_head) {
+                Ok(Ok(Some(mut cut))) => {
+                    cut.scaleless = true;
+                    Ok(Some(cut))
+                }
+                _ => Err(Declined("a scaleless cut with pinched lines")),
+            },
+        );
     }
     vakint.validate_settings(settings)?;
     let external = term.propagator_external()?.ok_or_else(|| {

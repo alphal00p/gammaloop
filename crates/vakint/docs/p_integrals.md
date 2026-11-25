@@ -39,6 +39,9 @@ numerator * topo(prop(id, edge(a, b), momentum, 0, power) * ...)
     collected: the numerator is split by its vector of reciprocal powers and each part becomes a request on the same
     family with that line raised by `n·m`, times `λ^-n` (`p_integral::reciprocal`; with propagators `1/dot(q,q)^a` no
     sign arises). A loop-dependent reciprocal that is no line square, or a non-integer power, is refused by name.
+    A graph scaleless by its line powers alone is not zero when such a reciprocal raises a pinched line out of the
+    scaleless sector: normalization raises the graph by the largest shift of the terms that are not scaleless and
+    multiplies each term by the line squares it lacks (`reciprocal::lift_scaleless`); terms that stay scaleless vanish.
 - Metric: vakint's Minkowski metric (+,-,-,-). Propagators are `1/(k_e^2)^a`. The Euclidean scale is
   `Q^2 = -dot(p(i),p(i))`, which is positive for spacelike `p(i)`.
 - Short form: `topo(NAME(±p(i), a_1, ..., a_N))`.

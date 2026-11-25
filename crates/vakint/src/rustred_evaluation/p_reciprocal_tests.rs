@@ -455,6 +455,106 @@ fn a_reciprocal_lifts_a_scaleless_sector() {
     );
 }
 
+/// The same lift through the public API: `PGraph::normalize` decides
+/// scalelessness from the line powers before any request exists, so the
+/// numerator's reciprocal line squares must be seen there
+/// (`reciprocal::lift_scaleless`). Terms that stay scaleless vanish, terms
+/// with different shifts are kept exactly, a reciprocal that cannot lift the
+/// graph leaves it zero, and an unmatched reciprocal is refused by name.
+#[test]
+fn the_public_api_lifts_a_scaleless_graph() {
+    let engine = engine();
+    let settings = settings();
+    let evaluate = |text: &str| engine.evaluate(&settings, parse(text).as_view());
+    let bubble = |a: i64, b: i64| evaluate(&format!("topo(P1L(p(1),{a},{b}))")).unwrap();
+    let lifted = evaluate("topo(P1L(p(1),1,0))/dot(k(1)-p(1),k(1)-p(1))").unwrap();
+    assert!(!lifted.expand().is_zero(), "the lifted bubble is not zero");
+    assert!(
+        is_exact_zero(&lifted - &bubble(1, 1)),
+        "lifted:\n{lifted}\n{}",
+        bubble(1, 1)
+    );
+    // Flipped momentum, a λ, two shifts and a scaleless term.
+    let mixed = evaluate(
+        "topo(P1L(p(1),1,0))*(x + y/(2*dot(p(1)-k(1),p(1)-k(1))) \
+         + z/(dot(k(1),k(1))-2*dot(k(1),p(1))+dot(p(1),p(1)))^2)",
+    )
+    .unwrap();
+    let expected = parse("y/2") * bubble(1, 1) + parse("z") * bubble(1, 2);
+    assert!(
+        is_exact_zero(&mixed - &expected),
+        "mixed:\n{mixed}\n{expected}"
+    );
+    // Raising the only massless line of a tadpole leaves it scaleless.
+    assert!(
+        evaluate("topo(P1L(p(1),0,0))*x/dot(k(1),k(1))")
+            .unwrap()
+            .is_zero()
+    );
+    // A negative power: 1/dot^2 on power -1 is power 1.
+    let negative = evaluate("topo(P1L(p(1),1,-1))/dot(k(1)-p(1),k(1)-p(1))^2").unwrap();
+    assert!(is_exact_zero(&negative - &bubble(1, 1)), "{negative}");
+    let error = evaluate("topo(P1L(p(1),1,0))/dot(k(1)+2*p(1),k(1)+2*p(1))")
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("reciprocal numerator factor"), "{error}");
+    // The base is named (as parsed, expanded) with the graph and its lines.
+    assert!(error.contains("4*dot(p(1),k(1))"), "{error}");
+    assert!(
+        error.contains("is not the reciprocal of a power of a line square of the graph"),
+        "{error}"
+    );
+}
+
+/// The direct reader's cut match (`p_lowering::match_cut`, used for massive
+/// closures and boundary blocks) sees only the topology: a graph scaleless
+/// through a pinched line is matched with that line restored and marked
+/// scaleless, so that a closure numerator with a reciprocal is declined to
+/// the ordinary path (which lifts it) while a polynomial one stays zero.
+#[test]
+fn a_pinched_scaleless_cut_is_declined_only_with_a_reciprocal() {
+    let engine = engine();
+    let settings = settings();
+    let head = parse("p(1)");
+    let handle = engine.p_library().unwrap();
+    let mut stats = super::p_lowering::DirectStats::default();
+    let cut =
+        super::p_lowering::match_cut(&engine, &settings, &parse("topo(P1L(p(1),1,0))"), &head)
+            .unwrap()
+            .unwrap()
+            .expect("a pinched scaleless cut has a cut");
+    assert!(cut.scaleless);
+    for (numerator, declined) in [
+        ("x*dot(k(1),p(1))", false),
+        ("x/dot(k(1)-p(1),k(1)-p(1))", true),
+    ] {
+        let lowered = super::p_lowering::lower_closure(
+            &settings,
+            &handle,
+            &cut,
+            &[],
+            parse(numerator).as_view(),
+            &mut stats,
+        )
+        .unwrap();
+        match lowered {
+            Ok(folded) => assert!(!declined && folded.is_empty(), "{numerator}"),
+            Err(reason) => {
+                assert!(declined, "{numerator}: {}", reason.0);
+                assert_eq!(reason.0, "a reciprocal loop factor in a scaleless cut");
+            }
+        }
+    }
+    // Both lines pinched: restoring them gives the bubble, so the cut is
+    // matched and marked scaleless too.
+    let both =
+        super::p_lowering::match_cut(&engine, &settings, &parse("topo(P1L(p(1),0,0))"), &head)
+            .unwrap()
+            .unwrap()
+            .expect("restoring both lines gives the bubble");
+    assert!(both.scaleless);
+}
+
 /// Replay of a dumped split input with reciprocal line squares
 /// (`VAKINT_DUMP_SPLIT_INPUTS` record: `family`, `powers`, `external`,
 /// `numerator` lines), skipped unless `VAKINT_TEST_P_RECIPROCAL_FILE` names

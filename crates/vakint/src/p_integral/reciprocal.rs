@@ -39,7 +39,7 @@ use symbolica::atom::{Atom, AtomCore, AtomView};
 use symbolica::function;
 
 use super::parts::{CanonicalLine, canonical_lines, split_rational};
-use super::{PFamilyData, PropagatorRequest, external_head};
+use super::{Normalized, PFamilyData, PGraph, PropagatorRequest, external_head};
 use crate::symbols::S;
 use crate::{Vakint, VakintError};
 
@@ -71,16 +71,16 @@ pub(crate) fn absorb(
     if !has_reciprocal_loop_factor(numerator) {
         return Ok(None);
     }
-    let mut absorber = Absorber::new(family, external)?;
+    let mut absorber = Absorber::for_family(family, external)?;
     let Some(terms) = absorber.decompose(numerator)? else {
         return Ok(None);
     };
-    if powers.len() != absorber.lines.len() {
+    if powers.len() != absorber.squares.len() {
         return Err(VakintError::InvalidGenericExpression(format!(
             "{}: {} powers for {} lines",
             family.name,
             powers.len(),
-            absorber.lines.len()
+            absorber.squares.len()
         )));
     }
     Ok(Some(
@@ -188,10 +188,13 @@ type Terms = BTreeMap<Vec<i64>, Atom>;
 
 /// The decomposition of one numerator: the family's line squares and the
 /// matches of the reciprocal bases met so far.
-struct Absorber<'f> {
-    family: &'f PFamilyData,
-    lines: Vec<CanonicalLine>,
-    /// `dot(q,q)` of every line, in the user's head, expanded.
+struct Absorber {
+    /// The family or graph named in a refusal.
+    label: String,
+    /// The momentum of every line, named in a refusal.
+    names: Vec<String>,
+    /// `dot(q,q)` of every line, in the user's head, expanded; zero for a
+    /// line without loop momentum (never matched).
     squares: Vec<Atom>,
     /// `(line, m) -> dot(q,q)^m` expanded.
     powers: HashMap<(usize, i64), Atom>,
@@ -199,8 +202,8 @@ struct Absorber<'f> {
     matches: HashMap<Atom, (usize, i64, Atom)>,
 }
 
-impl<'f> Absorber<'f> {
-    fn new(family: &'f PFamilyData, external: &Atom) -> Result<Self, VakintError> {
+impl Absorber {
+    fn for_family(family: &PFamilyData, external: &Atom) -> Result<Self, VakintError> {
         Vakint::initialize_vakint_symbols();
         let lines = canonical_lines(family)?;
         // The canonical `p(1)` is `external = σ·p(i)`: every line momentum in
@@ -228,8 +231,41 @@ impl<'f> Absorber<'f> {
             })
             .collect();
         Ok(Self {
-            family,
-            lines,
+            label: family.name.to_string(),
+            names: lines
+                .iter()
+                .map(|line| line_momentum(line).to_string())
+                .collect(),
+            squares,
+            powers: HashMap::new(),
+            matches: HashMap::new(),
+        })
+    }
+
+    /// The lines of a user graph, in the user's momenta (lines that merge in
+    /// [`PGraph::normalize`] have equal squares).
+    fn for_graph(graph: &PGraph) -> Result<Self, VakintError> {
+        Vakint::initialize_vakint_symbols();
+        let mut squares = Vec::with_capacity(graph.lines.len());
+        for line in &graph.lines {
+            let mut square = Atom::Zero;
+            if line.momentum.contains_symbol(S.k) {
+                let momentum = crate::routing::linear_momentum(line.momentum.as_view())?;
+                for (a, ca) in &momentum {
+                    for (b, cb) in &momentum {
+                        square += function!(S.dot, a, b) * Atom::num(ca * cb);
+                    }
+                }
+            }
+            squares.push(square.expand());
+        }
+        Ok(Self {
+            label: format!("the graph {}", graph.to_atom()),
+            names: graph
+                .lines
+                .iter()
+                .map(|line| line.momentum.to_string())
+                .collect(),
             squares,
             powers: HashMap::new(),
             matches: HashMap::new(),
@@ -237,7 +273,7 @@ impl<'f> Absorber<'f> {
     }
 
     fn zero_shift(&self) -> Vec<i64> {
-        vec![0; self.lines.len()]
+        vec![0; self.squares.len()]
     }
 
     /// The terms of `view` by shift vector, or `None` when it holds no
@@ -262,7 +298,7 @@ impl<'f> Absorber<'f> {
                                 let earlier = earlier.collect::<Vec<_>>();
                                 let mut pending = BTreeMap::new();
                                 if !earlier.is_empty() {
-                                    pending.insert(vec![0; self.lines.len()], earlier);
+                                    pending.insert(vec![0; self.squares.len()], earlier);
                                 }
                                 pending
                             });
@@ -357,15 +393,33 @@ impl<'f> Absorber<'f> {
     }
 
     /// The line `l`, power `m` and rational `λ` with `base = λ·dot(q_l,q_l)^m`.
+    /// Every term of `dot(q,q)^m` holds exactly `m` scalar products, so the
+    /// first term of the expanded base fixes the only `m` to try.
     fn matched(&mut self, base: AtomView) -> Result<(usize, i64, Atom), VakintError> {
         let key = base.to_owned();
         if let Some(found) = self.matches.get(&key) {
             return Ok(found.clone());
         }
         let expanded = key.expand();
-        let mut found = Vec::new();
-        for m in 1..=MAX_SQUARE_POWER {
-            for line in 0..self.lines.len() {
+        let first = match expanded.as_view() {
+            AtomView::Add(sum) => sum.iter().next().map(|term| term.to_owned()),
+            _ => Some(expanded.clone()),
+        };
+        let degree = first
+            .and_then(|term| dot_degree(term.as_view()))
+            .filter(|m| (1..=MAX_SQUARE_POWER).contains(m));
+        let mut found: Vec<(usize, i64, Atom)> = Vec::new();
+        if let Some(m) = degree {
+            for line in 0..self.squares.len() {
+                if self.squares[line].is_zero()
+                    || found
+                        .iter()
+                        .any(|(other, ..)| self.squares[*other] == self.squares[line])
+                {
+                    // No loop momentum, or the quadric of a line matched
+                    // already (lines of a user graph that merge).
+                    continue;
+                }
                 let square = self
                     .powers
                     .entry((line, m))
@@ -375,9 +429,6 @@ impl<'f> Absorber<'f> {
                     found.push((line, m, lambda));
                 }
             }
-            if !found.is_empty() {
-                break;
-            }
         }
         match found.as_slice() {
             [single] => {
@@ -386,21 +437,106 @@ impl<'f> Absorber<'f> {
             }
             [] => Err(refused(format!(
                 "1/({key}) is not the reciprocal of a power of a line square of {} (lines {})",
-                self.family.name,
-                self.lines
+                self.label,
+                self.names
                     .iter()
                     .enumerate()
-                    .map(|(i, line)| format!("{}: {}", i + 1, line_momentum(line)))
+                    .map(|(i, name)| format!("{}: {name}", i + 1))
                     .collect::<Vec<_>>()
                     .join(", ")
             ))),
             several => Err(refused(format!(
                 "1/({key}) matches the lines {:?} of {}",
                 several.iter().map(|(l, ..)| l + 1).collect::<Vec<_>>(),
-                self.family.name
+                self.label
             ))),
         }
     }
+}
+
+/// The number of scalar products in a term, with multiplicity; `None` when
+/// it holds a momentum outside a scalar product.
+fn dot_degree(term: AtomView) -> Option<i64> {
+    let momentum = |view: AtomView| view.contains_symbol(S.k) || view.contains_symbol(S.p);
+    match term {
+        AtomView::Fun(function) if function.get_symbol() == S.dot => Some(1),
+        AtomView::Pow(power) => match power.get_base_exp() {
+            (AtomView::Fun(function), exponent) if function.get_symbol() == S.dot => {
+                positive_integer(exponent)
+            }
+            _ if momentum(term) => None,
+            _ => Some(0),
+        },
+        AtomView::Mul(product) => product.iter().map(dot_degree).sum(),
+        _ if momentum(term) => None,
+        _ => Some(0),
+    }
+}
+
+/// A p-integral graph that is scaleless by its line powers alone
+/// ([`PGraph::normalize`] returns [`Normalized::Zero`]) with a numerator
+/// holding reciprocal line squares: a term whose shift `v` raises the graph
+/// out of the scaleless sector does not vanish. `None` when every term stays
+/// scaleless (or none holds a reciprocal): the term is an exact zero.
+/// Otherwise the graph raised by `M = max v` over the terms that are not
+/// scaleless, and the numerator `Σ_v N_v·Π_l dot(q_l,q_l)^(M_l-v_l)` of those
+/// terms, which equals them exactly (the scaleless terms are dropped; the
+/// numerator is then polynomial in the graph's line squares and the ordinary
+/// path takes it). A reciprocal that is no line square of the graph is
+/// refused, as in [`absorb`].
+pub(crate) fn lift_scaleless(
+    graph: &PGraph,
+    numerator: AtomView,
+) -> Result<Option<(PGraph, Atom)>, VakintError> {
+    if !has_reciprocal_loop_factor(numerator) {
+        return Ok(None);
+    }
+    let mut absorber = Absorber::for_graph(graph)?;
+    let Some(terms) = absorber.decompose(numerator)? else {
+        return Ok(None);
+    };
+    let raised = |shift: &[i64]| {
+        let mut raised = graph.clone();
+        for (line, v) in raised.lines.iter_mut().zip(shift) {
+            line.power += v;
+        }
+        raised
+    };
+    let mut kept = Vec::new();
+    for (shift, value) in terms {
+        if value.is_zero() || matches!(raised(&shift).normalize()?, Normalized::Zero) {
+            continue;
+        }
+        kept.push((shift, value));
+    }
+    if kept.is_empty() {
+        return Ok(None);
+    }
+    let mut top = absorber.zero_shift();
+    for (shift, _) in &kept {
+        for (m, v) in top.iter_mut().zip(shift) {
+            *m = (*m).max(*v);
+        }
+    }
+    let mut cleared = Vec::with_capacity(kept.len());
+    for (shift, value) in kept {
+        let mut term = value;
+        for ((line, m), v) in graph.lines.iter().zip(&top).zip(&shift) {
+            if m > v {
+                term *= function!(S.dot, &line.momentum, &line.momentum).pow(Atom::num(m - v));
+            }
+        }
+        cleared.push(term);
+    }
+    let lifted = raised(&top);
+    if matches!(lifted.clone().normalize()?, Normalized::Zero) {
+        // Raising the union of the lines left the graph scaleless.
+        return Err(refused(format!(
+            "the reciprocal line squares of {numerator} lift {} only term by term",
+            absorber.label
+        )));
+    }
+    Ok(Some((lifted, Atom::add_many(cleared.iter()))))
 }
 
 /// The canonical momentum of a line, as the family writes it.

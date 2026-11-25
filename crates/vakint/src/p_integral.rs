@@ -1669,7 +1669,21 @@ impl VakintTerm {
             }
             return Ok(true);
         }
-        match PGraph::parse(self.integral.as_view())?.normalize()? {
+        let mut normalized = PGraph::parse(self.integral.as_view())?.normalize()?;
+        if matches!(normalized, Normalized::Zero)
+            && reciprocal::has_reciprocal_loop_factor(self.numerator.as_view())
+        {
+            // Reciprocal line squares can raise pinched lines out of the
+            // scaleless sector (`reciprocal::lift_scaleless`).
+            let graph = PGraph::parse(self.integral.as_view())?;
+            if let Some((lifted, numerator)) =
+                reciprocal::lift_scaleless(&graph, self.numerator.as_view())?
+            {
+                self.numerator = numerator;
+                normalized = lifted.normalize()?;
+            }
+        }
+        match normalized {
             Normalized::Zero => {
                 self.numerator = Atom::Zero;
                 Ok(false)
