@@ -1056,6 +1056,21 @@ pub(crate) fn lower_closure_source(
 ) -> Result<Result<BTreeMap<Channel, FoldedInputs>, Declined>, VakintError> {
     let _timing = crate::timing::lower();
     if cut.scaleless {
+        // A reciprocal line square can raise a pinched line out of the
+        // scaleless sector: the ordinary path absorbs it per term
+        // (p_integral::reciprocal) before deciding scalelessness.
+        let reciprocal = match &source {
+            NumeratorSource::Single(numerator) => {
+                crate::p_integral::reciprocal::has_reciprocal_loop_factor(*numerator)
+            }
+            NumeratorSource::Blocks { blocks, terms, .. } => terms.iter().any(|(block, c)| {
+                crate::p_integral::reciprocal::has_reciprocal_loop_factor(blocks[*block].as_view())
+                    || crate::p_integral::reciprocal::has_reciprocal_loop_factor(c.as_view())
+            }),
+        };
+        if reciprocal {
+            return Ok(Err(Declined("a reciprocal loop factor in a scaleless cut")));
+        }
         return Ok(Ok(BTreeMap::new()));
     }
     // vk5l-physrun: a negative line power is a numerator factor of the

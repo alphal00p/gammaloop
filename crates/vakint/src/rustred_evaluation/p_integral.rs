@@ -1514,9 +1514,12 @@ pub(crate) fn reduce_requests_unfolded(
     with_stats(|stats| *stats = PReduceStats::default());
     let started = std::time::Instant::now();
     let handle = vakint.p_library()?;
+    // Reciprocal line squares raise their lines term by term (p_integral::reciprocal).
+    let absorbed = crate::p_integral::reciprocal::Absorbed::of(requests)?;
+    let requests = absorbed.requests(requests);
     let mut forms = BTreeMap::new();
     let mut channels = PendingChannels::new();
-    for request in requests {
+    for request in requests.iter() {
         split_request(&handle, request, &mut forms, &mut channels)?;
     }
     with_stats(|stats| {
@@ -1834,6 +1837,10 @@ pub(crate) fn fold_requests(
     let _timing = crate::timing::lower();
     let epsilon = vk_symbol!(&settings.epsilon_symbol);
     let mut forms = BTreeMap::new();
+    // Reciprocal line squares raise their lines term by term before any key
+    // is collected (p_integral::reciprocal); polynomial batches pass as they are.
+    let absorbed = crate::p_integral::reciprocal::Absorbed::of(requests)?;
+    let requests = absorbed.requests(requests);
     // Every request split, lowered and folded (or taken from the request
     // memo); the batch's folded inputs are the sums of the requests' (rational
     // sums are exact: the order of the requests does not change them).

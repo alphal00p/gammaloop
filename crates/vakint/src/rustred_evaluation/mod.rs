@@ -56,6 +56,8 @@ pub mod p_gate;
 pub mod p_handover;
 pub(crate) mod p_integral;
 pub(crate) mod p_lowering;
+#[cfg(test)]
+mod p_reciprocal_tests;
 pub(crate) mod p_relations;
 pub(crate) mod p_shipped_cache;
 #[cfg(test)]

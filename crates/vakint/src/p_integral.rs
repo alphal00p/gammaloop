@@ -32,6 +32,7 @@ pub(crate) mod masters;
 pub(crate) mod mzv;
 pub(crate) mod parts;
 pub(crate) mod phases;
+pub(crate) mod reciprocal;
 #[cfg(test)]
 mod rustred_battery_tests;
 

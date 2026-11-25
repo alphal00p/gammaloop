@@ -34,6 +34,11 @@ numerator * topo(prop(id, edge(a, b), momentum, 0, power) * ...)
 - Numerator: a polynomial in `dot(k(j),k(l))`, `dot(k(j),p(i))`, `dot(p(i),p(i))` (or the contracted index form
   `k(j,mu)*p(i,mu)`), with any ε- or parameter-dependent scalar coefficients.
   - Other external vectors `p(m)`, `m != i`, may appear only in loop-momentum-free factors.
+  - Reciprocal line squares: a factor `1/(λ·dot(q,q)^m)^n` (any written form whose expansion is that, `λ` rational,
+    `q` a line momentum up to sign, any current power of that line) is absorbed term by term before keys are
+    collected: the numerator is split by its vector of reciprocal powers and each part becomes a request on the same
+    family with that line raised by `n·m`, times `λ^-n` (`p_integral::reciprocal`; with propagators `1/dot(q,q)^a` no
+    sign arises). A loop-dependent reciprocal that is no line square, or a non-integer power, is refused by name.
 - Metric: vakint's Minkowski metric (+,-,-,-). Propagators are `1/(k_e^2)^a`. The Euclidean scale is
   `Q^2 = -dot(p(i),p(i))`, which is positive for spacelike `p(i)`.
 - Short form: `topo(NAME(±p(i), a_1, ..., a_N))`.
