@@ -1,3 +1,4 @@
+use crate::uv::UvGraph;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Neg,
@@ -32,7 +33,7 @@ use crate::{
     integrands::process::param_builder::FnMapEntry,
     utils::{GS, W_},
     uv::{
-        Integrands, UVgenerationSettings, UltravioletGraph,
+        Integrands, Spinney, UVgenerationSettings, UltravioletGraph,
         approx::{
             ForestNodeLike, UVCtx,
             integrated::IntegratedCts,
@@ -45,7 +46,6 @@ use crate::{
         },
         hedge_poset::OwnedForestNode,
         marker::{UvMarker, UvOperation},
-        spinney::Spinney,
         uv_graph::UVE,
     },
 };
@@ -1061,7 +1061,7 @@ impl<'a> Direct3dApproximation<'a> {
             step.dod,
         )?
         .ok_or_else(|| eyre!("the recorded direct prefix is not divergent"))?;
-        spinney.lmb = frame.lmb.clone();
+        spinney.set_lmb(frame.lmb.clone());
         Ok(OwnedForestNode {
             spinney,
             topo_order: step.topo_order,
@@ -1433,8 +1433,8 @@ impl<'a> Direct3dApproximation<'a> {
                     .as_millis(),
             )?,
             graph = %self.graph.name,
-            current = %current.log_display(),
-            given = %given.log_display(),
+            current = %current,
+            given = %given,
             elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
             "Constructed direct local-3D Taylor sectors"
         );
@@ -1601,8 +1601,8 @@ impl<'a> Direct3dApproximation<'a> {
         crate::debug_tags!(#generation, #uv, #local, #three_d, #profile, #summary;
             stage = "direct_3d_finite_prefix_construction",
             graph = %self.graph.name,
-            current = %current.log_display(),
-            given = %given.log_display(),
+            current = %current,
+            given = %given,
             elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
             finished_unix_milliseconds = u64::try_from(
                 std::time::SystemTime::now()

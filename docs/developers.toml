@@ -469,9 +469,9 @@ lifecycle = "current"
 owner = "unassigned"
 reviewed_at = "2026-10-19"
 review_ref = "64a6addef1e65ba453356538fa977379341c2009"
-products = ["gammaloop"]
+products = ["gammaloop", "feynkit"]
 topics = ["uv", "renormalization"]
-review_triggers = ["crates/gammalooprs/src/uv/**", "crates/gammalooprs/src/graph/**"]
+review_triggers = ["crates/gammalooprs/src/uv/**", "crates/gammalooprs/src/graph/**", "crates/feynkit-uv/src/**"]
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/orchestrator.rs"
@@ -513,12 +513,21 @@ anchor = "impl Graph {"
 # supplied settings, eliminating the duplicate orchestrator selector while
 # retaining the explicit model, validation order and first-orientation shared
 # preparation described in uv-renormalization.typ.
+# No-impact attestation 2026-11-25: only the scope's tests changed, importing
+# feynkit-uv's UvGraph and passing the moved prescription settings explicitly;
+# dispatch, validation order and shared preparation are unchanged.
+# No-impact attestation 2026-11-25: the scope's tests unwrap the now fallible
+# particle queries; production code in the scope is unchanged.
 # Reviewed 2026-11-19. Graph-owned representation dispatch and shared
 # preparation retain the component-local OS admission and source and frame
 # checks described in the UV note.
 # Reviewed 2026-11-28. Both UV entry points validate that the graph is bound
 # to the supplied model before constructing the same OS forest operators.
-digest = "1cc8f4d8bd4b66640d121283ff6b676767b15a1c"
+# No-impact attestation 2026-11-29: the local scheme validation reads the
+# spinney scheme, degree and routing through feynkit-uv's accessors and
+# propagates the now fallible boundary-mass query; dispatch, validation order
+# and shared preparation are unchanged.
+digest = "028f364e132b7e47a5fa7bd0bbe06c2ab1c6ba76"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -660,7 +669,10 @@ anchor = "impl Localizer<'_> {"
 # outside/global products; the retained integrated coefficient is cloned explicitly.
 # Coefficient interfaces, localization, routing and numerical assertions are unchanged.
 # Reviewed 2026-11-17: UV note records CFF allowed-key localization and LTD actual source-order localization, with model-aware tree denominators.
-digest = "c1fa5732e2d762c373645be01fed09616ad63996"
+# No-impact attestation 2026-11-25: n_loops now comes from feynkit-uv's UvGraph and
+# the localization log prints the integrated forest node through Display; the
+# localization itself is unchanged.
+digest = "5d08869b59cb52d7d4955936fe979f8079ae94b6"
 
 [[section.note]]
 id = "spenso-parsing-flow"

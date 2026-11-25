@@ -293,13 +293,13 @@ impl EmittedVectorIntegral {
         let cuts = CutStructure::empty(&graph);
         validate_local_counterterm_schemes(&graph, &cuts, &settings.uv)?;
         let mut forests = Wood::new(cuts, &graph, &model, &settings)?.unfold();
-        ensure!(forests.graph.n_nodes() == if loops == 1 { 2 } else { 4 });
+        ensure!(forests.graph().n_nodes() == if loops == 1 { 2 } else { 4 });
         let mut histories = BTreeSet::new();
-        for (node, _, _) in forests.graph.iter_nodes() {
+        for (node, _, _) in forests.graph().iter_nodes() {
             let mut history = Vec::new();
             let mut cursor = node;
-            while !forests.graph[cursor].key.is_empty() {
-                let covered = forests.graph[cursor]
+            while !forests.graph()[cursor].key.is_empty() {
+                let covered = forests.graph()[cursor]
                     .covers()
                     .ok_or_else(|| eyre!("nonempty native forest history lost its cover"))?;
                 history.push(
@@ -310,7 +310,7 @@ impl EmittedVectorIntegral {
                         .collect::<Vec<_>>(),
                 );
                 cursor = forests
-                    .graph
+                    .graph()
                     .unique_parent(cursor)
                     .ok_or_else(|| eyre!("connected native rainbow history lost its parent"))?
                     .0;
