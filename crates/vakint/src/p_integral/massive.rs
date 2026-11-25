@@ -86,21 +86,71 @@ impl LoweredClosure {
         if other.closing_key() != self.closing_key() {
             return Err(other);
         }
-        for (channel, inputs) in other.folded {
-            let target = self.folded.entry(channel).or_default();
-            target.integrals.extend(inputs.integrals);
-            for (basis, values) in inputs.by_basis {
-                let bucket = target.by_basis.entry(basis).or_default();
-                for (key, value) in values {
-                    let entry = bucket
-                        .entry(key)
-                        .or_insert_with(symbolica::domains::rational::Rational::zero);
-                    *entry += &value;
-                }
-                bucket.retain(|_, value| !value.is_zero());
-            }
-        }
+        absorb_folded(&mut self.folded, other.folded);
         Ok(())
+    }
+
+    /// The parts of this input: closing line, head and folded channels
+    /// (stage capture, [`crate::p_integral::stages`]).
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        MassiveClosure,
+        Atom,
+        std::collections::BTreeMap<
+            crate::rustred_evaluation::p_integral::Channel,
+            crate::rustred_evaluation::p_integral::FoldedInputs,
+        >,
+    ) {
+        (self.closure, self.head, self.folded)
+    }
+
+    /// The input with these parts (the inverse of [`Self::into_parts`]).
+    pub(crate) fn from_parts(
+        closure: MassiveClosure,
+        head: Atom,
+        folded: std::collections::BTreeMap<
+            crate::rustred_evaluation::p_integral::Channel,
+            crate::rustred_evaluation::p_integral::FoldedInputs,
+        >,
+    ) -> Self {
+        Self {
+            closure,
+            head,
+            folded,
+        }
+    }
+
+    /// This key plan as a stage-c) capture
+    /// ([`crate::p_integral::stages::LoweredCapture`]): one group with the
+    /// context `{Closure(closure), head, None, 0, 0}` at the depth of
+    /// `settings`, and one `Rows` leaf. Its [`crate::p_integral::stages::evaluate`]
+    /// equals [`Self::evaluate`].
+    pub fn into_capture(
+        self,
+        vakint: &Vakint,
+        settings: &crate::VakintSettings,
+    ) -> Result<super::stages::LoweredCapture, super::stages::StageError> {
+        use super::stages;
+        let header = stages::StageHeader::of(vakint, settings)?;
+        let options = stages::LowerOptions::default();
+        let mut builder = stages::CaptureBuilder::new(header, &options, 1);
+        builder.expect(0, 1);
+        builder
+            .record(
+                stages::InputPath::unit(0),
+                stages::Outcome::Rows,
+                None,
+                String::new(),
+            )
+            .map_err(|error| builder.take_refusal(error))?;
+        let (closure, head, folded) = self.into_parts();
+        builder.absorb(
+            stages::TerminalContext::closure(&closure, head),
+            settings.number_of_terms_in_epsilon_expansion,
+            folded,
+        );
+        Ok(builder.finish()?.0)
     }
 
     /// A canonical text of the folded RustRed input (closing line, channels,
@@ -353,11 +403,40 @@ impl LoweredClosure {
     }
 }
 
+/// Add the folded inputs `from` into `into`: exact rational sums per channel,
+/// ε-basis and key; entries that cancel are removed (the merge of
+/// [`LoweredClosure::absorb`] and of the stage captures).
+pub(crate) fn absorb_folded(
+    into: &mut std::collections::BTreeMap<
+        crate::rustred_evaluation::p_integral::Channel,
+        crate::rustred_evaluation::p_integral::FoldedInputs,
+    >,
+    from: std::collections::BTreeMap<
+        crate::rustred_evaluation::p_integral::Channel,
+        crate::rustred_evaluation::p_integral::FoldedInputs,
+    >,
+) {
+    for (channel, inputs) in from {
+        let target = into.entry(channel).or_default();
+        target.integrals.extend(inputs.integrals);
+        for (basis, values) in inputs.by_basis {
+            let bucket = target.by_basis.entry(basis).or_default();
+            for (key, value) in values {
+                let entry = bucket
+                    .entry(key)
+                    .or_insert_with(symbolica::domains::rational::Rational::zero);
+                *entry += &value;
+            }
+            bucket.retain(|_, value| !value.is_zero());
+        }
+    }
+}
+
 /// `VAKINT_LOWERING`: `legacy` evaluates direct closure inputs through the
 /// ordinary path; `check` lowers them directly and also through the ordinary
 /// path, compares the values (`LOWERING_CHECK` on stderr) and returns the
 /// direct value.
-fn lowering_mode() -> &'static str {
+pub(crate) fn lowering_mode() -> &'static str {
     static MODE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         std::env::var("VAKINT_LOWERING").unwrap_or_else(|_| "direct".to_owned())
     });
@@ -444,7 +523,7 @@ fn dump_slow_rustred_requests(requests: &[super::PropagatorRequest], elapsed: st
 /// `VAKINT_P_FOLD_CHECK=<file>`: run every RustRed closure job today's way
 /// and folded (`VAKINT_P_FOLD_CHECK_MODE`, default `basis`), compare the
 /// finalized values and append one JSON line per job to the file.
-fn fold_check_log() -> Option<&'static std::path::PathBuf> {
+pub(crate) fn fold_check_log() -> Option<&'static std::path::PathBuf> {
     static LOG: std::sync::LazyLock<Option<std::path::PathBuf>> =
         std::sync::LazyLock::new(|| std::env::var_os("VAKINT_P_FOLD_CHECK").map(Into::into));
     LOG.as_ref()
@@ -541,6 +620,50 @@ fn stage_mark(stage: &'static str, started: &mut std::time::Instant) {
         eprintln!("vakint-massive-stage {stage} {seconds:.3}");
     }
     *started = std::time::Instant::now();
+}
+
+/// One decision of [`MassiveClosure::plan_batch`], reported to its observer
+/// BEFORE the action it leads to. `owner` is the index of the input in the
+/// planned slice, `part` the index of its topology factor and `term` the index
+/// of the `VakintTerm` in that part's expression.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlanEvent {
+    /// The input is zero (no part is formed).
+    ZeroInput(usize),
+    /// The input has this many topology parts.
+    Parts(usize, usize),
+    /// The part `(owner, part)` has this many terms.
+    Terms(usize, u32, usize),
+    /// A loop-free part, finalised at once.
+    Local(usize, u32),
+    /// A scaleless term (`normalize_propagator` false), dropped.
+    Scaleless(usize, u32, u32),
+    /// A term routed to Forcer; `empty` when its Forcer input has no part.
+    Forcer {
+        owner: usize,
+        part: u32,
+        term: u32,
+        empty: bool,
+    },
+    /// A term that becomes a RustRed job.
+    RustRed(usize, u32, u32),
+}
+
+/// What [`MassiveClosure::plan_batch`] leaves for the reductions: the values
+/// already finalised (loop-free and raised parts), the heads, the Forcer
+/// requests and the RustRed jobs per input, and the census counters.
+pub(crate) struct BatchPlan {
+    pub(crate) results: Vec<Atom>,
+    pub(crate) numerical: Vec<Atom>,
+    pub(crate) heads: Vec<Atom>,
+    pub(crate) forcer_requests: Vec<forcer::ForcerInput>,
+    pub(crate) forcer_owners: Vec<(usize, usize)>,
+    pub(crate) rustred_jobs: Vec<Vec<(crate::ReplacementRules, Atom)>>,
+    pub(crate) rustred_mode: Option<RustRedMasterMode>,
+    pub(crate) census: bool,
+    pub(crate) census_started: std::time::Instant,
+    pub(crate) census_counts: [usize; 6],
+    pub(crate) census_families: std::collections::BTreeSet<(&'static str, Vec<i64>)>,
 }
 
 impl MassiveClosure {
@@ -1276,13 +1399,10 @@ impl MassiveClosure {
         Ok(results)
     }
 
-    fn evaluate_batch_inner(
-        vakint: &Vakint,
-        settings: &crate::VakintSettings,
-        inputs: &[(Self, Atom)],
-    ) -> Result<Vec<Atom>, VakintError> {
-        let _stage = crate::stage_timing::StageSpan::new("vakint.massive.closure_batch");
-        let mode = settings
+    /// The master mode of a closure batch: that of the first RustRed or
+    /// Forcer method of the evaluation order, else `Symbolic`.
+    pub(crate) fn batch_mode(settings: &crate::VakintSettings) -> RustRedMasterMode {
+        settings
             .evaluation_order
             .0
             .iter()
@@ -1291,7 +1411,31 @@ impl MassiveClosure {
                 EvaluationMethod::Forcer(options) => Some(options.master_mode),
                 _ => None,
             })
-            .unwrap_or(RustRedMasterMode::Symbolic);
+            .unwrap_or(RustRedMasterMode::Symbolic)
+    }
+
+    /// The matching loop of [`Self::evaluate_batch_inner`]: every input is
+    /// split by topology; loop-free parts are finalised into `results`
+    /// (`numerical`), analytic parts go to `raised` (the control evaluates
+    /// [`Self::raised_cut`]), and every term of the other parts becomes a
+    /// RustRed job, a Forcer request, or nothing (scaleless). `observe` sees
+    /// every decision BEFORE its action ([`PlanEvent`]); an error from it
+    /// stops the plan. The control passes a no-op observer.
+    pub(crate) fn plan_batch(
+        vakint: &Vakint,
+        settings: &crate::VakintSettings,
+        inputs: &[(Self, Atom)],
+        mode: RustRedMasterMode,
+        raised: &mut dyn FnMut(
+            usize,
+            u32,
+            &Self,
+            &Atom,
+            &Atom,
+            &Atom,
+        ) -> Result<Option<Atom>, VakintError>,
+        observe: &mut dyn FnMut(PlanEvent) -> Result<(), VakintError>,
+    ) -> Result<BatchPlan, VakintError> {
         let mut results = vec![Atom::Zero; inputs.len()];
         let mut numerical = vec![Atom::Zero; inputs.len()];
         let mut heads = Vec::with_capacity(inputs.len());
@@ -1310,6 +1454,7 @@ impl MassiveClosure {
             let head = closure.validated_head(settings)?;
             heads.push(head.clone());
             if input.is_zero() {
+                observe(PlanEvent::ZeroInput(owner))?;
                 continue;
             }
             settings.validate_execution()?;
@@ -1336,8 +1481,11 @@ impl MassiveClosure {
                 None => input.coefficient_list::<i16>(&topologies),
             };
             stage_mark("topology_split", &mut clock);
-            for (topology, numerator) in by_topology {
+            observe(PlanEvent::Parts(owner, by_topology.len()))?;
+            for (part, (topology, numerator)) in by_topology.into_iter().enumerate() {
+                let part = part as u32;
                 if topology == Atom::one() {
+                    observe(PlanEvent::Local(owner, part))?;
                     let value = closure.finalize(
                         vakint,
                         &[ReducedPropagatorValue {
@@ -1357,9 +1505,7 @@ impl MassiveClosure {
                     }
                     continue;
                 }
-                if let Some(value) =
-                    closure.raised_cut(vakint, settings, &topology, &numerator, &head, mode)?
-                {
+                if let Some(value) = raised(owner, part, closure, &topology, &numerator, &head)? {
                     if mode == RustRedMasterMode::Numerical {
                         numerical[owner] += value;
                     } else {
@@ -1387,8 +1533,11 @@ impl MassiveClosure {
                     census_counts[1] += expression.0.len();
                 }
                 stage_mark("expression", &mut clock);
-                for term in &mut expression.0 {
+                observe(PlanEvent::Terms(owner, part, expression.0.len()))?;
+                for (index, term) in expression.0.iter_mut().enumerate() {
+                    let index = index as u32;
                     if !term.normalize_propagator()? {
+                        observe(PlanEvent::Scaleless(owner, part, index))?;
                         continue;
                     }
                     stage_mark("normalize", &mut clock);
@@ -1425,14 +1574,21 @@ impl MassiveClosure {
                                     "batched massive closures need one master mode",
                                 ));
                             }
-                            if let Some(input) = forcer::forcer_input_with_epsilon(
+                            let forcer_input = forcer::forcer_input_with_epsilon(
                                 request.family,
                                 request.powers,
                                 request.canonical_numerator,
                                 &request.external,
                                 vk_symbol!(&settings.epsilon_symbol),
-                            )? && !input.parts.is_empty()
-                            {
+                            )?
+                            .filter(|input| !input.parts.is_empty());
+                            observe(PlanEvent::Forcer {
+                                owner,
+                                part,
+                                term: index,
+                                empty: forcer_input.is_none(),
+                            })?;
+                            if let Some(input) = forcer_input {
                                 forcer_requests.push(input);
                                 forcer_owners.push((owner, request.family.loops));
                             }
@@ -1447,14 +1603,21 @@ impl MassiveClosure {
                                     "batched massive closures need one master mode",
                                 ));
                             }
-                            if let Some(input) = forcer::forcer_input_with_epsilon(
+                            let forcer_input = forcer::forcer_input_with_epsilon(
                                 request.family,
                                 request.powers,
                                 request.canonical_numerator,
                                 &request.external,
                                 vk_symbol!(&settings.epsilon_symbol),
-                            )? && !input.parts.is_empty()
-                            {
+                            )?
+                            .filter(|input| !input.parts.is_empty());
+                            observe(PlanEvent::Forcer {
+                                owner,
+                                part,
+                                term: index,
+                                empty: forcer_input.is_none(),
+                            })?;
+                            if let Some(input) = forcer_input {
                                 forcer_requests.push(input);
                                 forcer_owners.push((owner, request.family.loops));
                             }
@@ -1467,6 +1630,7 @@ impl MassiveClosure {
                                     "batched massive closures need one master mode",
                                 ));
                             }
+                            observe(PlanEvent::RustRed(owner, part, index))?;
                             drop(request);
                             let numerator = term.numerator.clone();
                             rustred_jobs[owner].push((matched, numerator));
@@ -1482,6 +1646,50 @@ impl MassiveClosure {
                 }
             }
         }
+        Ok(BatchPlan {
+            results,
+            numerical,
+            heads,
+            forcer_requests,
+            forcer_owners,
+            rustred_jobs,
+            rustred_mode,
+            census,
+            census_started,
+            census_counts,
+            census_families,
+        })
+    }
+
+    fn evaluate_batch_inner(
+        vakint: &Vakint,
+        settings: &crate::VakintSettings,
+        inputs: &[(Self, Atom)],
+    ) -> Result<Vec<Atom>, VakintError> {
+        let _stage = crate::stage_timing::StageSpan::new("vakint.massive.closure_batch");
+        let mode = Self::batch_mode(settings);
+        let BatchPlan {
+            mut results,
+            mut numerical,
+            heads,
+            forcer_requests,
+            forcer_owners,
+            rustred_jobs,
+            rustred_mode,
+            census,
+            census_started,
+            census_counts,
+            census_families,
+        } = Self::plan_batch(
+            vakint,
+            settings,
+            inputs,
+            mode,
+            &mut |_, _, closure, topology, numerator, head| {
+                closure.raised_cut(vakint, settings, topology, numerator, head, mode)
+            },
+            &mut |_| Ok(()),
+        )?;
         let census_matching = census_started.elapsed().as_secs_f64();
         if let Some(rustred_mode) = rustred_mode {
             for (owner, jobs) in rustred_jobs.iter().enumerate() {
@@ -1894,9 +2102,7 @@ impl MassiveClosure {
         input: &DirectClosureInput,
     ) -> Result<Option<Atom>, VakintError> {
         let eps = vk_symbol!(&settings.epsilon_symbol);
-        if !super::epsilon_raising::has_marker(input.topology.as_view())
-            && !Self::has_analytic_momentum(&input.numerator, eps)
-        {
+        if !Self::has_analytic_weight(&input.topology, &input.numerator, eps) {
             return Ok(None);
         }
         let head = self.validated_head(settings)?;
@@ -1917,6 +2123,14 @@ impl MassiveClosure {
             }
             (value, _) => Ok(value),
         }
+    }
+
+    /// The cheap predicate that opens [`Self::raised_cut`] and
+    /// [`Self::evaluate_raised_direct`]: an `ep(..)` marker in the topology,
+    /// or an analytic (ε-dependent) power of a momentum in the numerator.
+    pub(crate) fn has_analytic_weight(topology: &Atom, numerator: &Atom, eps: Symbol) -> bool {
+        super::epsilon_raising::has_marker(topology.as_view())
+            || Self::has_analytic_momentum(numerator, eps)
     }
 
     fn has_analytic_momentum(numerator: &Atom, eps: Symbol) -> bool {
@@ -1947,11 +2161,9 @@ impl MassiveClosure {
         head: &Atom,
         mode: RustRedMasterMode,
     ) -> Result<Option<Atom>, VakintError> {
-        use super::epsilon_raising::{
-            has_marker, lifted, mark_internal_powers, marked_graph, marker_terms,
-        };
+        use super::epsilon_raising::{lifted, mark_internal_powers, marked_graph, marker_terms};
         let eps = vk_symbol!(&settings.epsilon_symbol);
-        if !has_marker(topology.as_view()) && !Self::has_analytic_momentum(numerator, eps) {
+        if !Self::has_analytic_weight(topology, numerator, eps) {
             return Ok(None);
         }
         if !matches!(
@@ -2054,7 +2266,7 @@ impl MassiveClosure {
     /// count's p master catalogue BEFORE the Laurent expansion, and refuse a
     /// terminal without a row, naming it. (Before, a residual was expanded as
     /// an order-zero symbol and the truncation dropped orders its poles need.)
-    fn finalize(
+    pub(crate) fn finalize(
         &self,
         vakint: &crate::Vakint,
         values: &[ReducedPropagatorValue],
@@ -2309,6 +2521,286 @@ impl MassiveClosure {
                 * gamma_ratio)
                 .as_view(),
         ))
+    }
+}
+
+/// Stage c) twins of the inline closure entry points
+/// ([`super::stages`]): the same matching and lowering, with the folded rows
+/// captured instead of reduced and finalised.
+impl MassiveClosure {
+    /// The twin of [`Self::evaluate_direct_batch`] (of the SUM of its
+    /// values): every closure is lowered by the direct reader
+    /// ([`Self::lower_direct_explained`]) into the group
+    /// `{Closure(closure), head, None, 0, 0}` with one `Rows` leaf; a closure
+    /// the reader declines goes through the ordinary twin
+    /// ([`Self::lower_batch_staged`]) on `(closure, input.ordinary())`, with
+    /// `via_ordinary` set to the reason, as the control evaluates it.
+    pub fn lower_direct_staged(
+        vakint: &Vakint,
+        settings: &crate::VakintSettings,
+        inputs: &[(Self, DirectClosureInput)],
+        lower: &super::stages::LowerOptions,
+    ) -> Result<(super::stages::LoweredCapture, super::stages::LowerStats), super::stages::StageError>
+    {
+        use super::stages::{self, InputPath, Outcome, TerminalContext};
+        let _timing = crate::timing::lower();
+        stages::check_staged_here(settings)?;
+        // Lowering returns no value: nothing is refused here; the remnant is
+        // evaluated with the UNKNOWN symbols carried.
+        let _boundary = crate::public_result_boundary();
+        let inner = crate::unknown_master_coefficients_carried(settings);
+        let terms = inner.number_of_terms_in_epsilon_expansion;
+        let mut run = stages::StagedRun::start(vakint, &inner, lower, inputs.len())?;
+        for (index, (closure, input)) in inputs.iter().enumerate() {
+            let index = index as u32;
+            let builder = &mut run.builder;
+            let outcome = inner.with_resource_budget(|| {
+                let mut stats = crate::rustred_evaluation::p_lowering::DirectStats::default();
+                match closure.lower_direct_explained(vakint, &inner, input, &mut stats)? {
+                    Ok(lowered) => {
+                        builder.expect(index, 1);
+                        builder.record(InputPath::unit(index), Outcome::Rows, None, String::new())?;
+                        let (closure, head, folded) = lowered.into_parts();
+                        builder.absorb(TerminalContext::closure(&closure, head), terms, folded);
+                        Ok(())
+                    }
+                    Err(reason) => Self::lower_ordinary_into(
+                        vakint,
+                        &inner,
+                        &[(closure.clone(), input.ordinary())],
+                        &[(index, Some(reason.to_string()))],
+                        builder,
+                    ),
+                }
+            });
+            if let Err(error) = outcome {
+                return Err(run.builder.take_refusal(error));
+            }
+        }
+        run.finish(None)
+    }
+
+    /// The twin of [`Self::evaluate_batch`] (of the SUM of its values), in
+    /// chunks of 32 as the control: the matching loop ([`Self::plan_batch`])
+    /// with every RustRed job folded into rows of the group
+    /// `{Closure(closure), head, None, 0, 0}`; loop-free parts, analytic parts
+    /// and Forcer requests are evaluated as the control does into the remnant
+    /// (unless the policy refuses them, before they are evaluated).
+    pub fn lower_batch_staged(
+        vakint: &Vakint,
+        settings: &crate::VakintSettings,
+        inputs: &[(Self, Atom)],
+        lower: &super::stages::LowerOptions,
+    ) -> Result<(super::stages::LoweredCapture, super::stages::LowerStats), super::stages::StageError>
+    {
+        use super::stages;
+        let _timing = crate::timing::lower();
+        stages::check_staged_here(settings)?;
+        let _boundary = crate::public_result_boundary();
+        let inner = crate::unknown_master_coefficients_carried(settings);
+        let mut run = stages::StagedRun::start(vakint, &inner, lower, inputs.len())?;
+        for (chunk_index, chunk) in inputs.chunks(32).enumerate() {
+            let units = (0..chunk.len())
+                .map(|owner| ((chunk_index * 32 + owner) as u32, None))
+                .collect::<Vec<_>>();
+            let builder = &mut run.builder;
+            let outcome = inner.with_resource_budget(|| {
+                Self::lower_ordinary_into(vakint, &inner, chunk, &units, builder)
+            });
+            if let Err(error) = outcome {
+                return Err(run.builder.take_refusal(error));
+            }
+        }
+        run.finish(None)
+    }
+
+    /// The body of the ordinary twin: [`Self::plan_batch`] on `inputs`, whose
+    /// owner `i` is the unit `units[i].0` of the call (with the decline reason
+    /// `units[i].1` when it comes from a direct or boundary decline), every
+    /// leaf recorded in `builder`, then the RustRed jobs folded into rows
+    /// (`fold_requests`, as `reduce_requests_factored` folds them) and the
+    /// remnant parts evaluated as [`Self::evaluate_batch_inner`] does.
+    pub(crate) fn lower_ordinary_into(
+        vakint: &Vakint,
+        settings: &crate::VakintSettings,
+        inputs: &[(Self, Atom)],
+        units: &[(u32, Option<String>)],
+        builder: &mut super::stages::CaptureBuilder,
+    ) -> Result<(), VakintError> {
+        use super::stages::{
+            InputPath, Outcome, RemnantReason, TerminalContext, ZeroReason, cut_loop_count,
+        };
+        use crate::rustred_evaluation::p_integral as rr;
+        let mode = Self::batch_mode(settings);
+        let terms = settings.number_of_terms_in_epsilon_expansion;
+        let epsilon = vk_symbol!(&settings.epsilon_symbol);
+        let cell = std::cell::RefCell::new(builder);
+        let mut local = std::collections::BTreeSet::new();
+        let plan = Self::plan_batch(
+            vakint,
+            settings,
+            inputs,
+            mode,
+            &mut |owner, part, closure, topology, numerator, head| {
+                if !Self::has_analytic_weight(topology, numerator, epsilon) {
+                    return Ok(None);
+                }
+                let (input, via) = &units[owner];
+                {
+                    // Recorded (and refused by the policy) before it runs.
+                    let mut builder = cell.borrow_mut();
+                    builder.expect(*input, 1);
+                    builder.record(
+                        InputPath::part(*input, part),
+                        Outcome::Remnant(RemnantReason::Analytic),
+                        via.clone(),
+                        topology.to_canonical_string(),
+                    )?;
+                }
+                let value = closure
+                    .raised_cut(vakint, settings, topology, numerator, head, mode)?
+                    .ok_or_else(|| super::invalid("an analytic weight without a raised cut"))?;
+                let physical = cut_loop_count(topology.as_view()) as i64;
+                cell.borrow_mut()
+                    .add_remnant(value, terms - physical - 2, RemnantReason::Analytic);
+                Ok(Some(Atom::Zero))
+            },
+            &mut |event| {
+                let mut builder = cell.borrow_mut();
+                let unit = |owner: usize| (units[owner].0, units[owner].1.clone());
+                match event {
+                    PlanEvent::ZeroInput(owner) => {
+                        let (input, via) = unit(owner);
+                        builder.expect(input, 1);
+                        builder.record(
+                            InputPath::unit(input),
+                            Outcome::Zero(ZeroReason::ZeroInput),
+                            via,
+                            "zero input".to_owned(),
+                        )
+                    }
+                    PlanEvent::Parts(owner, parts) => {
+                        builder.parts(units[owner].0, parts);
+                        Ok(())
+                    }
+                    PlanEvent::Terms(owner, part, 0) => {
+                        let (input, via) = unit(owner);
+                        builder.expect(input, 1);
+                        builder.record(
+                            InputPath::part(input, part),
+                            Outcome::Zero(ZeroReason::ZeroInput),
+                            via,
+                            "a topology factor without terms".to_owned(),
+                        )
+                    }
+                    PlanEvent::Terms(owner, _, count) => {
+                        builder.expect(units[owner].0, count);
+                        Ok(())
+                    }
+                    PlanEvent::Local(owner, part) => {
+                        let (input, via) = unit(owner);
+                        builder.expect(input, 1);
+                        builder.record(
+                            InputPath::part(input, part),
+                            Outcome::Remnant(RemnantReason::Local),
+                            via,
+                            "loop-free term".to_owned(),
+                        )?;
+                        local.insert(owner);
+                        Ok(())
+                    }
+                    PlanEvent::Scaleless(owner, part, term) => {
+                        let (input, via) = unit(owner);
+                        builder.record(
+                            InputPath::term(input, part, term),
+                            Outcome::Zero(ZeroReason::Scaleless),
+                            via,
+                            "scaleless p-integral".to_owned(),
+                        )
+                    }
+                    PlanEvent::Forcer {
+                        owner,
+                        part,
+                        term,
+                        empty,
+                    } => {
+                        let (input, via) = unit(owner);
+                        let (outcome, detail) = if empty {
+                            (
+                                Outcome::Zero(ZeroReason::EmptyForcerInput),
+                                "empty Forcer input",
+                            )
+                        } else {
+                            (Outcome::Remnant(RemnantReason::Forcer), "Forcer request")
+                        };
+                        builder.record(
+                            InputPath::term(input, part, term),
+                            outcome,
+                            via,
+                            detail.to_owned(),
+                        )
+                    }
+                    PlanEvent::RustRed(owner, part, term) => {
+                        let (input, via) = unit(owner);
+                        builder.record(
+                            InputPath::term(input, part, term),
+                            Outcome::Rows,
+                            via,
+                            String::new(),
+                        )
+                    }
+                }
+            },
+        )?;
+        let builder = cell.into_inner();
+        let BatchPlan {
+            results,
+            heads,
+            forcer_requests,
+            forcer_owners,
+            rustred_jobs,
+            ..
+        } = plan;
+        // Loop-free parts (finalised in the plan): `results` holds nothing
+        // else, the raised parts having returned zero.
+        for owner in local {
+            builder.add_remnant(results[owner].clone(), terms - 2, RemnantReason::Local);
+        }
+        if rustred_jobs.iter().any(|jobs| !jobs.is_empty()) {
+            let handle = vakint.p_library()?;
+            for (owner, jobs) in rustred_jobs.iter().enumerate() {
+                if jobs.is_empty() {
+                    continue;
+                }
+                let requests = jobs
+                    .iter()
+                    .map(|(matched, numerator)| {
+                        matched
+                            .propagator_request(numerator.as_view())
+                            .expect("a p-integral match has a propagator request")
+                    })
+                    .collect::<Vec<_>>();
+                let folded = rr::fold_requests(&handle, settings, &requests)?;
+                builder.propagator_requests += requests.len();
+                crate::rustred_evaluation::p_gate::observe_folded(&handle, epsilon, &folded);
+                builder.absorb(
+                    TerminalContext::closure(&inputs[owner].0, heads[owner].clone()),
+                    terms,
+                    folded,
+                );
+            }
+        }
+        if !forcer_requests.is_empty() {
+            let values = forcer::reduce_inputs(&forcer_requests, settings)?;
+            for ((owner, loops), values) in forcer_owners.iter().copied().zip(values) {
+                let value =
+                    inputs[owner]
+                        .0
+                        .finalize(vakint, &values, loops, &heads[owner], settings, mode)?;
+                builder.add_remnant(value, terms - loops as i64 - 2, RemnantReason::Forcer);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -3161,7 +3653,7 @@ fn direct_sum_reduce_line(
 /// Version of [`MassiveClosure::finalize`]'s output, part of the key of the
 /// finalised-plan checkpoints (gl-gate13: v2 resolves `PResidual` terminals
 /// through the p master catalogue before the Laurent expansion).
-const MASSIVE_FINALIZER_VERSION: &str = "massive-finalize.v2";
+pub(crate) const MASSIVE_FINALIZER_VERSION: &str = "massive-finalize.v2";
 
 /// Everything the finalisation of one mode reads from `settings`, for the
 /// key of a finalised-plan checkpoint (gl-gate13). The worker count and the

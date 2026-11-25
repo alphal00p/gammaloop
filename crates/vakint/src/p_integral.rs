@@ -34,6 +34,7 @@ pub(crate) mod parts;
 pub(crate) mod phases;
 #[cfg(test)]
 mod rustred_battery_tests;
+pub mod stages;
 
 use std::sync::OnceLock;
 
