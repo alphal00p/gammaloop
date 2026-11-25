@@ -1778,6 +1778,13 @@ impl<'a> Evaluation<'a> {
         };
         let closed_seconds = closed_started.elapsed().as_secs_f64();
         let closed_reduction = closed_counted.elapsed().fields();
+        if mode == super::closed::ClosedMode::On
+            && let Some(Err(reason)) = &closed
+        {
+            super::strict::fallback("ir_closed_declined", || {
+                format!("graph {} IR correction {correction_index} term {term_index}: {reason}", self.graph.name)
+            })?;
+        }
         let use_closed = mode == super::closed::ClosedMode::On && matches!(closed, Some(Ok(_)));
         let (mut taylor_seconds, mut taylor_bytes, mut project_seconds, mut project_bytes) =
             (0.0, 0, 0.0, 0);
@@ -4920,6 +4927,7 @@ impl<'a> Evaluation<'a> {
                     self.graph.name
                 ));
             }
+            super::strict::route(&format!("boundary_not_admitted:{reason}"));
             *self.summary.not_admitted.entry(reason).or_default() += 1;
             if let Some(result) = self.integrate_streamed(&remainder)? {
                 return Ok(result);
@@ -5006,6 +5014,12 @@ impl<'a> Evaluation<'a> {
                     stats.p_bytes,
                     large.is_some()
                 );
+                super::strict::fallback("boundary_declined", || {
+                    format!(
+                        "graph {} remainder {id} loops {}: {}:{}",
+                        self.graph.name, remainder.region.loops, decline.stage, decline.reason
+                    )
+                })?;
                 self.summary.declined(&decline);
                 self.summary.contracted(&stats);
                 self.boundary_elapsed += started.elapsed();
@@ -5105,7 +5119,9 @@ impl<'a> Evaluation<'a> {
                 // A large remainder runs vakint strict: a pattern decline is
                 // an error, never an `ordinary()` expansion (DESIGN 10c).
                 let options = vakint::p_integral::BoundaryOptions {
-                    strict: boundary::boundary_strict() || boundary::is_large(&stats, loops),
+                    strict: boundary::boundary_strict()
+                        || boundary::is_large(&stats, loops)
+                        || super::strict::strict(),
                 };
                 let (evaluated, reads, hits, phases) =
                     boundary::evaluate_boundary(&built.boundary, self.vakint, settings, options)

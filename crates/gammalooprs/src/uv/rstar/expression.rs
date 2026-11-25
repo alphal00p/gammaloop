@@ -948,6 +948,10 @@ pub(super) enum UvStream {
 }
 
 pub(super) fn uv_stream() -> UvStream {
+    // Skeleton mode: no size-dependent choice of the integration route.
+    if super::strict::strict() {
+        return UvStream::Off;
+    }
     static MODE: LazyLock<UvStream> = LazyLock::new(|| {
         match std::env::var("GAMMALOOP_UV_STREAM")
             .as_deref()
@@ -2998,6 +3002,9 @@ impl RStarIntegrand {
             std::panic::resume_unwind(payload);
         }
         drop(payload);
+        super::strict::fallback("edge_contraction_budget", || {
+            format!("loops {}: {message}", self.region.loops)
+        })?;
         eprintln!(
             "EDGE_FALLBACK loops={} taylor_bytes={} after={:.1}s reason={message}",
             self.region.loops,
