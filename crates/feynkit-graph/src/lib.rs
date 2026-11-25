@@ -23,6 +23,7 @@ pub mod symbols;
 pub mod thresholds;
 mod uv;
 
+pub use display::AMBER_HIGHLIGHT_PAINT;
 pub use forward_partition::{ForwardGraph, ForwardGraphError, ForwardPartition, LegSeededCut};
 pub use integrals::{
     IntegralFamily, IntegralFamilyError, IntegralMapping, PropagatorMapping, QuadraticMomentum,
