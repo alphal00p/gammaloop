@@ -10,7 +10,7 @@ use linnet::half_edge::{
     subgraph::Inclusion,
 };
 use spenso::structure::partial::PartialStructure;
-use symbolica::atom::Atom;
+use symbolica::atom::{Atom, AtomCore};
 
 use crate::{
     DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge, DiagramRelabeling, DiagramVertex,
@@ -90,15 +90,6 @@ impl FeynmanDiagram {
         if !particle.is_massless(&self.model) {
             return Err(error("the scalar denominator carrier must be massless"));
         }
-        // Unit numerators do not remove the carrier's model flow metadata.
-        let directed = !self.model.particle_is_self_conjugate(carrier);
-        let orientation = if !directed {
-            Orientation::Undirected
-        } else if particle.is_antiparticle() {
-            Orientation::Reversed
-        } else {
-            Orientation::Default
-        };
         if !self.propagator_insertions()?.contains(insertion) {
             return Err(error(
                 "the selected region is not a proper protected two-point insertion",
@@ -109,6 +100,109 @@ impl FeynmanDiagram {
             .nodes(&insertion.support)
             .into_iter()
             .collect::<BTreeSet<_>>();
+        self.replace_region_with_chain(
+            &removed,
+            &insertion.support,
+            insertion.boundary,
+            insertion.loops,
+            carrier,
+            length,
+        )
+    }
+
+    /// Replace a two-valent vertex (a dressed-skeleton hole) by a chain of
+    /// `length` scalar bubbles, exactly as
+    /// [`Self::scalar_bubble_surrogate_with_length`] replaces a region: here
+    /// the region is the single vertex, with no internal propagator and no
+    /// loop, and its boundary is its two half-edges in `DiagramHalfEdge`
+    /// order (`boundary[0]` attaches to the coefficient vertex `chain[0]`,
+    /// `boundary[1]` to `chain[length]`). Length zero rebuilds the hole as one
+    /// fresh two-valent vertex with a unit numerator. The hole's own numerator
+    /// is dropped; attach the coefficient with
+    /// [`ScalarBubbleSurrogate::with_coefficient`].
+    pub fn hole_necklace(
+        &self,
+        hole: VertexId,
+        carrier: ParticleId,
+        length: usize,
+    ) -> Result<ScalarBubbleSurrogate, DiagramError> {
+        let error = |message: &str| DiagramError::Invariant {
+            operation: "constructing a necklace on a skeleton hole",
+            message: message.into(),
+        };
+        self.validate()?;
+        if !self.cuts.is_empty() {
+            return Err(error("physical cuts are unsupported on skeleton holes"));
+        }
+        let particle = self.model.particle_by_id(carrier)?;
+        if !particle.is_massless(&self.model) {
+            return Err(error("the scalar denominator carrier must be massless"));
+        }
+        let boundary = self.hole_boundary(hole)?;
+        let removed = BTreeSet::from([NodeIndex(hole.0)]);
+        let support = self
+            .graph
+            .empty_subgraph::<linnet::half_edge::subgraph::SuBitGraph>();
+        self.replace_region_with_chain(&removed, &support, boundary, 0, carrier, length)
+    }
+
+    /// The two half-edges at a two-valent hole vertex, in `DiagramHalfEdge`
+    /// order. Both must belong to distinct internal, non-dummy propagators.
+    pub fn hole_boundary(&self, hole: VertexId) -> Result<[DiagramHalfEdge; 2], DiagramError> {
+        let error = |message: &str| DiagramError::Invariant {
+            operation: "reading a skeleton hole",
+            message: message.into(),
+        };
+        let mut boundary = self
+            .half_edges()
+            .filter(|half_edge| {
+                self.half_edge_id(*half_edge)
+                    .is_some_and(|hedge| self.graph.node_id(hedge).0 == hole.0)
+            })
+            .collect::<Vec<_>>();
+        boundary.sort();
+        let boundary: [DiagramHalfEdge; 2] = boundary
+            .try_into()
+            .map_err(|_| error("a skeleton hole must be a two-valent vertex"))?;
+        if boundary[0].edge == boundary[1].edge {
+            return Err(error("a skeleton hole cannot carry a self-loop"));
+        }
+        for half_edge in boundary {
+            let edge = self
+                .edges()
+                .find(|(id, _, _)| *id == half_edge.edge)
+                .ok_or_else(|| error("missing hole edge"))?
+                .2;
+            if edge.external.is_some() || edge.is_dummy {
+                return Err(error("a skeleton hole must join two internal propagators"));
+            }
+        }
+        Ok(boundary)
+    }
+
+    fn replace_region_with_chain(
+        &self,
+        removed: &BTreeSet<NodeIndex>,
+        support: &linnet::half_edge::subgraph::SuBitGraph,
+        region_boundary: [DiagramHalfEdge; 2],
+        region_loops: usize,
+        carrier: ParticleId,
+        length: usize,
+    ) -> Result<ScalarBubbleSurrogate, DiagramError> {
+        let error = |message: &str| DiagramError::Invariant {
+            operation: "constructing a scalar insertion representative",
+            message: message.into(),
+        };
+        let particle = self.model.particle_by_id(carrier)?;
+        // Unit numerators do not remove the carrier's model flow metadata.
+        let directed = !self.model.particle_is_self_conjugate(carrier);
+        let orientation = if !directed {
+            Orientation::Undirected
+        } else if particle.is_antiparticle() {
+            Orientation::Reversed
+        } else {
+            Orientation::Default
+        };
         let one = SymbolicTensor::infer(Atom::one())?;
         let mut builder =
             Self::builder(self.model_arc(), format!("{}_scalar_insertion", self.name))
@@ -133,7 +227,7 @@ impl FeynmanDiagram {
         let mut half_edges = BTreeMap::new();
         let mut orientations = Vec::new();
         for (pair, id, data) in self.graph.iter_edges() {
-            if insertion.support.includes(&pair) {
+            if support.includes(&pair) {
                 continue;
             }
             let old_ends = match pair {
@@ -172,9 +266,9 @@ impl FeynmanDiagram {
                         edge: crate::EdgeId(id.0),
                         endpoint,
                     };
-                    let index = if boundary == insertion.boundary[0] {
+                    let index = if boundary == region_boundary[0] {
                         0
-                    } else if boundary == insertion.boundary[1] {
+                    } else if boundary == region_boundary[1] {
                         length
                     } else if data.data.is_dummy {
                         0
@@ -280,7 +374,7 @@ impl FeynmanDiagram {
             relabeling.translate_tensor(&self.numerator_prefactor, None)?;
         diagram.projector = relabeling.translate_tensor(&self.projector, None)?;
         diagram.numerator = Self::fragment_numerator(&diagram.graph)?;
-        if diagram.loop_count() != self.loop_count() - insertion.loops + length {
+        if diagram.loop_count() != self.loop_count() - region_loops + length {
             return Err(error("the scalar representative changed the loop count"));
         }
         diagram.validate()?;
@@ -289,6 +383,150 @@ impl FeynmanDiagram {
             relabeling,
             coefficient_vertex: chain[0],
         })
+    }
+
+    /// Remove one external leg that carries zero momentum (an operator leg of
+    /// a vertex function at zero momentum, contracted with its projector at
+    /// the vertex it attaches to). `vertex_numerator` replaces the numerator
+    /// of that vertex, in this diagram's owners, and must no longer reference
+    /// the removed half-edge or the removed edge's momentum. Every other
+    /// vertex, edge, slot, external leg and global factor is kept and
+    /// transported. The loop count is unchanged.
+    pub fn without_external_leg(
+        &self,
+        leg: crate::EdgeId,
+        vertex_numerator: SymbolicTensor<PartialStructure>,
+    ) -> Result<(FeynmanDiagram, DiagramRelabeling, VertexId), DiagramError> {
+        let error = |message: &str| DiagramError::Invariant {
+            operation: "removing a zero-momentum external leg",
+            message: message.into(),
+        };
+        self.validate()?;
+        let mut attached = None;
+        let mut removed_hedge = None;
+        for (pair, id, data) in self.graph.iter_edges() {
+            if id.0 != leg.0 {
+                continue;
+            }
+            if data.data.external.is_none() {
+                return Err(error("the removed leg must be an external edge"));
+            }
+            let HedgePair::Unpaired { hedge, .. } = pair else {
+                return Err(error("the removed leg must be a dangling external edge"));
+            };
+            attached = Some(VertexId(self.graph.node_id(hedge).0));
+            removed_hedge = Some(hedge);
+        }
+        let (attached, removed_hedge) = attached
+            .zip(removed_hedge)
+            .ok_or_else(|| error("unknown external leg"))?;
+        let owner = symbolica::function!(crate::symbols::hedge_index(), removed_hedge.0, 1);
+        if vertex_numerator.expression().contains(owner.as_view()) {
+            return Err(error("the operator vertex numerator still references the removed leg"));
+        }
+        let mut builder = Self::builder(self.model_arc(), format!("{}_zero_leg", self.name))
+            .symmetry_factor(self.symmetry_factor);
+        let mut vertices = BTreeMap::new();
+        for (id, vertex) in self.vertices() {
+            let mut vertex = vertex.clone();
+            if id == attached {
+                // An operator vertex: its rule no longer matches its arity.
+                vertex.numerator = vertex_numerator.clone();
+                vertex.interaction = None;
+            }
+            vertices.insert(id.0, builder.add_vertex(vertex).0);
+        }
+        let mut edges = BTreeMap::new();
+        let mut half_edges = BTreeMap::new();
+        let mut orientations = Vec::new();
+        for (pair, id, data) in self.graph.iter_edges() {
+            if id.0 == leg.0 {
+                continue;
+            }
+            let old_ends = match pair {
+                HedgePair::Paired { source, sink } => vec![source, sink],
+                HedgePair::Unpaired { hedge, .. } => vec![hedge],
+                HedgePair::Split { .. } => unreachable!("a full graph has no split edges"),
+            };
+            let mut source = None;
+            let mut target = None;
+            for &hedge in &old_ends {
+                let vertex = VertexId(vertices[&self.graph.node_id(hedge).0]);
+                match self.graph.flow(hedge) {
+                    Flow::Source => source = Some(vertex),
+                    Flow::Sink => target = Some(vertex),
+                }
+            }
+            let new = builder.add_edge_with_slots(
+                source,
+                target,
+                data.data.clone(),
+                data.data.source_slot(),
+                data.data.target_slot(),
+            )?;
+            edges.insert(id.0, vec![new.0]);
+            orientations.push(data.orientation);
+            for hedge in old_ends {
+                half_edges.insert(
+                    hedge,
+                    DiagramHalfEdge {
+                        edge: new,
+                        endpoint: match self.graph.flow(hedge) {
+                            Flow::Source => DiagramEndpoint::Source,
+                            Flow::Sink => DiagramEndpoint::Target,
+                        },
+                    },
+                );
+            }
+        }
+        builder.edge_orientations = Some(orientations);
+        let mut diagram = builder.build()?;
+        let hedges = half_edges
+            .into_iter()
+            .map(|(old, new)| {
+                (
+                    old.0,
+                    diagram.half_edge_id(new).expect("retained endpoint").0,
+                )
+            })
+            .collect();
+        let relabeling = DiagramRelabeling::new(
+            self,
+            &diagram,
+            vertices.clone(),
+            edges,
+            hedges,
+            BTreeMap::new(),
+        );
+        let originals = vertices
+            .iter()
+            .map(|(old, new)| (*new, VertexId(*old)))
+            .collect::<BTreeMap<_, _>>();
+        diagram.graph = diagram.graph.map_result(
+            |_, id, mut vertex| {
+                if let Some(original) = originals.get(&id.0) {
+                    vertex.numerator =
+                        relabeling.translate_tensor(&vertex.numerator, Some(*original))?;
+                }
+                Ok::<_, DiagramError>(vertex)
+            },
+            |_, _, _, _, mut data| {
+                data.data.numerator = relabeling.translate_tensor(&data.data.numerator, None)?;
+                Ok(data)
+            },
+            |_, data| Ok(data),
+        )?;
+        diagram.overall_factor = relabeling.translate_atom(&self.overall_factor, None)?;
+        diagram.numerator_prefactor =
+            relabeling.translate_tensor(&self.numerator_prefactor, None)?;
+        diagram.projector = relabeling.translate_tensor(&self.projector, None)?;
+        diagram.numerator = Self::fragment_numerator(&diagram.graph)?;
+        if diagram.loop_count() != self.loop_count() {
+            return Err(error("removing an external leg changed the loop count"));
+        }
+        diagram.validate()?;
+        let operator = VertexId(vertices[&attached.0]);
+        Ok((diagram, relabeling, operator))
     }
 }
 

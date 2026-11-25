@@ -16,7 +16,7 @@ type ReplacementTerm = (
 );
 
 impl PropagatorInsertionEvaluator {
-    fn insertion_coefficients(
+    pub(super) fn insertion_coefficients(
         &self,
         insertion: &FeynmanDiagram,
         vakint: &Vakint,

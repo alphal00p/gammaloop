@@ -43,6 +43,8 @@ use super::{
 };
 
 mod renormalized;
+mod skeleton;
+pub use skeleton::{HoleField, SkeletonHole, TwoPointRow};
 mod r_table;
 pub use r_table::RTableRequest;
 
