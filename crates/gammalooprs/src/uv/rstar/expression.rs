@@ -1626,6 +1626,10 @@ impl RStarIntegrand {
                     );
                     let a = cooking.uncook(slots[0].to_atom().as_view());
                     let b = cooking.uncook(slots[1].to_atom().as_view());
+                    let pair = momentum(&a) * momentum(&b);
+                    if kind == RootClosure::Longitudinal {
+                        return Ok(pair);
+                    }
                     let metric = cooking.uncook(
                         ETS.metric(slots[0].to_atom(), slots[1].to_atom()).as_view(),
                     );
@@ -1660,10 +1664,6 @@ impl RStarIntegrand {
                         eyre!("the {} root closure does not fit the root numerator: {reason}", kind.as_str())
                     })?;
                 Ok(if kind == RootClosure::DiracVertex {
-                    let pair = momentum(&a) * momentum(&b);
-                    if kind == RootClosure::Longitudinal {
-                        return Ok(pair);
-                    }
                     // Tr[γ_μ X^μ]: γ(column, row, μ) on the open Lorentz slot.
                     boundary.closure
                 } else {
