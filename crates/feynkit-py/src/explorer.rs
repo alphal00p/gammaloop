@@ -2634,7 +2634,7 @@ fn estimated_svg(scene: &Scene) -> Result<String, String> {
         .typeset_mathml(&metrics)
         .map_err(|error| error.to_string())?;
     let svg = Scene::interactive_svg(&scene.render(&typeset)?)?;
-    Ok(display::themed_svg(svg, false))
+    Ok(display::themed_svg(svg, &[]))
 }
 
 /// The bundled font rules of labelled drawings, from the shared diagram view, so a
@@ -2768,7 +2768,7 @@ pub(crate) fn themed_view(
     scene: Scene,
     config: Option<&PyRenderSettings>,
 ) -> PyResult<PyDiagramView> {
-    PyDiagramView::from_scene(py, scene, config)?.map_svg(|svg| display::themed_svg(svg, false))
+    PyDiagramView::from_scene(py, scene, config)?.map_svg(|svg| display::themed_svg(svg, &[]))
 }
 
 /// Draw one staged object above a strip with its kind and essential facts.
