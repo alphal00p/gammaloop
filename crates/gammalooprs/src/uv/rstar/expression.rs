@@ -95,6 +95,87 @@ pub struct DiracBoundary {
 pub(super) static DIRAC_CLOSURE_INDEX: LazyLock<Symbol> =
     LazyLock::new(|| symbol!("gammalooprs::uv_dirac_closure_nu"));
 
+/// The fresh Minkowski index of the root's `p̸` closure
+/// ([`RootClosure::DiracSlash`]): distinct from [`DIRAC_CLOSURE_INDEX`], so
+/// that it never meets the dummy of an inserted child closure.
+pub(super) static ROOT_CLOSURE_INDEX: LazyLock<Symbol> =
+    LazyLock::new(|| symbol!("gammalooprs::uv_root_closure_rho"));
+
+/// The closure that makes every root-scope remainder of a diagram root a
+/// closed scalar (beta results/skeleton-mode, DESIGN §15): the smart
+/// projector of the Green function, applied before the remainder algebra and
+/// inside the root `K` only. The caller's closed-root normalisation
+/// ([`super::ClosedRootNormalization`]) supplies the rest of the projector
+/// after Taylor.
+///
+/// A closure that carries `p` (the physical external momentum, the edge
+/// `ClosedRootNormalization::external`) is homogeneous of degree one in the
+/// outer Taylor scaling, so the root Taylor degree is raised by
+/// [`Self::degree`]: `T^{ω+1}(p̸ X) = p̸ T^ω(X)` term by term, and the
+/// counterterm is the same polynomial projected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootClosure {
+    /// `g_{μν}` on two open slots of one representation
+    /// ([`RStarIntegrand::root_closure`]): background and gluon two-point.
+    Metric,
+    /// No open slot: the root numerator is already a scalar (closure `1`):
+    /// ghost two-point.
+    Scalar,
+    /// `γ_μ` traced with the open spinor line and contracted with the one
+    /// open Lorentz slot, `Tr[γ_μ X^μ]`: quark–gluon vertex at zero gluon
+    /// momentum (degree 0).
+    DiracVertex,
+    /// `p̸` traced with the open spinor line, `Tr[p̸ X]`: quark two-point
+    /// (degree raised by one).
+    DiracSlash,
+    /// `p_μ` on the one open Lorentz slot, `p_μ X^μ`: ghost–gluon vertex at
+    /// zero gluon momentum (degree raised by one).
+    Momentum,
+    /// The transverse and longitudinal pair on two open Minkowski slots,
+    /// `transverse · (p² g_{μν} − p_μ p_ν)/(d − 1) + longitudinal · p_μ p_ν`,
+    /// the markers momentum-free scalar spectators: gluon two-point, both
+    /// form factors in one evaluation (degree raised by two; the caller's
+    /// normalisation is `1/(i p⁴)`).
+    TransversePair {
+        transverse: Symbol,
+        longitudinal: Symbol,
+    },
+}
+
+impl RootClosure {
+    /// The powers of `p` the closure carries: added to the root Taylor degree.
+    pub fn degree(self) -> i32 {
+        match self {
+            RootClosure::Metric | RootClosure::Scalar | RootClosure::DiracVertex => 0,
+            RootClosure::DiracSlash | RootClosure::Momentum => 1,
+            RootClosure::TransversePair { .. } => 2,
+        }
+    }
+
+    /// The closure dump channel and the normalisation it expects after Taylor.
+    pub(super) fn channel(self) -> (&'static str, &'static str) {
+        match self {
+            RootClosure::Metric => ("projection metric", "1/(i p^2 d_A (d-1))"),
+            RootClosure::Scalar => ("projection scalar", "1/(i p^2)"),
+            RootClosure::DiracVertex => ("projection gamma_mu trace", "1/(Tr[1] d i)"),
+            RootClosure::DiracSlash => ("projection pslash trace", "1/(Tr[1] i p^2)"),
+            RootClosure::Momentum => ("projection p_mu", "1/(i p^2)"),
+            RootClosure::TransversePair { .. } => ("projection transverse pair", "1/(i p^4)"),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RootClosure::Metric => "metric",
+            RootClosure::Scalar => "scalar",
+            RootClosure::DiracVertex => "dirac_vertex",
+            RootClosure::DiracSlash => "dirac_slash",
+            RootClosure::Momentum => "momentum",
+            RootClosure::TransversePair { .. } => "transverse_pair",
+        }
+    }
+}
+
 /// The parity of the number of gamma matrices in every term of `view` (the
 /// `Z_2` grading of the Clifford algebra, `gamma -> -gamma`): `Some(1)` odd,
 /// `Some(0)` even, `None` when terms of both parities are summed or a Dirac
@@ -1493,6 +1574,101 @@ impl RStarIntegrand {
             slots.len()
         );
         Ok(cooking.uncook(ETS.metric(slots[0].to_atom(), slots[1].to_atom()).as_view()))
+    }
+
+    /// The root closure of `kind` ([`RootClosure`]) of the graph numerator
+    /// over `support`, `external` the edge of the physical momentum `p` of
+    /// the caller's normalisation. Every shape the kind does not fit is a
+    /// hard error (skeleton mode has no alternative route).
+    pub fn root_closure_of(
+        graph: &Graph,
+        support: &SuBitGraph,
+        kind: RootClosure,
+        external: EdgeIndex,
+    ) -> Result<Atom> {
+        let momentum = |index: &Atom| GS.emr_mom.call((usize::from(external), index));
+        match kind {
+            RootClosure::Metric => Self::root_closure(graph, support),
+            RootClosure::Scalar | RootClosure::Momentum | RootClosure::TransversePair { .. } => {
+                let cooking = CookSettings::indices()
+                    .with_mode(CookMode::ReversibleEncoding)
+                    .with_representation_payloads(true, true);
+                let numerator = graph
+                    .numerator(support, &graph.empty_subgraph())
+                    .to_d_dim(GS.dim)
+                    .get_single_atom()?;
+                let tensor = SymbolicTensor::infer(cooking.try_cook(numerator.as_view())?)?;
+                let minkowski: spenso::structure::representation::LibraryRep =
+                    Minkowski {}.into();
+                let slots = tensor
+                    .structure()
+                    .logical_slots()
+                    .into_iter()
+                    .map(|slot| match slot.aind {
+                        spenso::structure::partial::PartialIndex::Explicit(index) => Ok(slot
+                            .rep()
+                            .slot::<spenso::structure::abstract_index::AbstractIndex, _>(index)),
+                        _ => Err(eyre!("the root closure needs explicitly named external slots")),
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                if let RootClosure::TransversePair {
+                    transverse,
+                    longitudinal,
+                } = kind
+                {
+                    ensure!(
+                        slots.len() == 2 && slots.iter().all(|slot| slot.rep().rep == minkowski),
+                        "the transverse-pair root closure needs exactly two open Minkowski slots, found {} slots",
+                        slots.len()
+                    );
+                    let a = cooking.uncook(slots[0].to_atom().as_view());
+                    let b = cooking.uncook(slots[1].to_atom().as_view());
+                    let metric = cooking.uncook(
+                        ETS.metric(slots[0].to_atom(), slots[1].to_atom()).as_view(),
+                    );
+                    let rho = Minkowski {}.new_rep(GS.dim).to_symbolic([Atom::from(
+                        crate::numerator::aind::Aind::Symbol(*ROOT_CLOSURE_INDEX),
+                    )]);
+                    let p_squared = momentum(&rho) * momentum(&rho);
+                    let pair = momentum(&a) * momentum(&b);
+                    return Ok(Atom::var(transverse) * (p_squared * metric - &pair)
+                        / (Atom::var(GS.dim) - Atom::one())
+                        + Atom::var(longitudinal) * pair);
+                }
+                if kind == RootClosure::Scalar {
+                    ensure!(
+                        slots.is_empty(),
+                        "the scalar root closure needs a numerator without open slots, found {}",
+                        slots.len()
+                    );
+                    return Ok(Atom::one());
+                }
+                ensure!(
+                    slots.len() == 1 && slots[0].rep().rep == minkowski,
+                    "the p_mu root closure needs exactly one open Minkowski slot, found {} slots",
+                    slots.len()
+                );
+                Ok(momentum(&cooking.uncook(slots[0].to_atom().as_view())))
+            }
+            RootClosure::DiracVertex | RootClosure::DiracSlash => {
+                let (order, index) = if kind == RootClosure::DiracVertex {
+                    (0, *DIRAC_CLOSURE_INDEX)
+                } else {
+                    (1, *ROOT_CLOSURE_INDEX)
+                };
+                let boundary = Self::dirac_boundary_with(graph, support, order, index, false)?
+                    .map_err(|reason| {
+                        eyre!("the {} root closure does not fit the root numerator: {reason}", kind.as_str())
+                    })?;
+                Ok(if kind == RootClosure::DiracVertex {
+                    // Tr[γ_μ X^μ]: γ(column, row, μ) on the open Lorentz slot.
+                    boundary.closure
+                } else {
+                    // Tr[p̸ X]: γ(column, row, ρ) Q(p, ρ) with the fresh ρ.
+                    &boundary.closure * momentum(&boundary.index)
+                })
+            }
+        }
     }
 
     /// The three metric pairings `g12 g34`, `g13 g24`, `g14 g23` of the four

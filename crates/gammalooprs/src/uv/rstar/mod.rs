@@ -148,7 +148,9 @@ pub use boundary::{
     remainder_boundary_mode, remainder_boundary_provenance, startup_line,
     validate_remainder_boundary,
 };
-pub use expression::{ClosedSkipMode, closed_dot_scalar, closed_skip_mode, set_memory_release};
+pub use expression::{
+    ClosedSkipMode, RootClosure, closed_dot_scalar, closed_skip_mode, set_memory_release,
+};
 pub use insertion_identity::{InsertionSkeletonIdentity, InsertionSkeletonKey};
 pub use insertions::{
     RTableRequest, HoleField, SkeletonHole, TwoPointRow,

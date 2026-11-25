@@ -328,27 +328,18 @@ impl PropagatorInsertionEvaluator {
             if let Some(cache) = &self.counterterm_cache {
                 plan = plan.with_counterterm_cache(cache.clone());
             }
-            // GAMMALOOP_SKELETON_SCOPE=dressed (default, as the renormalized
-            // route) or plain: necklace graphs are ordinary integer-power graphs,
-            // so the plain scope lets the uncontracted root/child hand-over act on
-            // them (the dressed scope classifies every record as `surrogate`).
-            let dressed = !matches!(
-                std::env::var("GAMMALOOP_SKELETON_SCOPE").as_deref(),
-                Ok("plain")
-            );
+            // Always the dressed scope, as the renormalized route (the plain
+            // scope experiment, SKELETON_SCOPE=plain, is withdrawn by the
+            // owners' decision: legacy uncontracted lanes are not supported).
             let mut tagged = crate::uv::rstar::uncontracted::k5::scoped(
                 None,
                 &graph.name,
                 closing && plan.closes_root(&graph),
                 &self.settings,
                 || {
-                    if dressed {
-                        crate::uv::rstar::expression::in_dressed_scope(|| {
-                            project(&graph, term.model(), &plan)
-                        })
-                    } else {
+                    crate::uv::rstar::expression::in_dressed_scope(|| {
                         project(&graph, term.model(), &plan)
-                    }
+                    })
                 },
             )?;
             for map in maps.iter().rev() {

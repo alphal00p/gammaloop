@@ -32,7 +32,9 @@ use super::{
     ChildMass, CountertermCall, IrCorrection, IrForestTerm, MassiveUvEvaluator, RStarPlan,
     UvChildrenRoute, UvPreparationTerm,
     boundary::{self, BoundaryMode, BoundaryRequest, Built, ClosedRootNormalization},
-    expression::{DiracBoundary, DiracKind, IntegrationTimings, RStarIntegrand, RootProjector},
+    expression::{
+        DiracBoundary, DiracKind, IntegrationTimings, RStarIntegrand, RootClosure, RootProjector,
+    },
     ir_dirac::IrDiracMode,
     moments::hard_moments,
     physical::PreparedPhysicalUvTerm,
@@ -504,6 +506,41 @@ impl RStarPlan {
             Some(&projection),
         )?
         .closing_root()?;
+        evaluation.closed_root = Some(closed_root);
+        evaluation.typed_root = Some(typed.clone());
+        evaluation.counterterm()
+    }
+
+    /// Skeleton mode (beta results/skeleton-mode, DESIGN §15): the root
+    /// closed by the smart projector `closure` ([`RootClosure`]: metric,
+    /// scalar, `γ_μ` trace, `p̸` trace, `p_μ`) in every root-scope remainder,
+    /// with the closed-root normalisation `closed_root` as data (its
+    /// `external` is the `p` of a momentum-carrying closure). As
+    /// [`Self::projected_counterterm_closing_root_scalar`] otherwise; the
+    /// admitted root-scope remainders take the remainder-boundary path.
+    /// `root_normalization` must agree with `closed_root` on closed scalars
+    /// (it is called only on inputs that are not closed scalars).
+    pub fn projected_counterterm_closing_root_with(
+        &self,
+        graph: &Graph,
+        model: &Model,
+        vakint: &Vakint,
+        uv_settings: &UVgenerationSettings,
+        root_normalization: &dyn Fn(&Atom) -> Result<Atom>,
+        closed_root: &ClosedRootNormalization,
+        closure: RootClosure,
+    ) -> Result<Atom> {
+        let typed = TypedRoot::on_closed_scalars(closed_root);
+        let projection = |tensor: &Atom| typed.project(tensor, root_normalization);
+        let mut evaluation = Evaluation::new_counterterm(
+            self,
+            graph,
+            model,
+            vakint,
+            uv_settings,
+            Some(&projection),
+        )?
+        .closing_root_with(closure, closed_root.external)?;
         evaluation.closed_root = Some(closed_root);
         evaluation.typed_root = Some(typed.clone());
         evaluation.counterterm()
@@ -1256,6 +1293,10 @@ struct Evaluation<'a> {
     root_projector: Option<&'a RootProjector<'a>>,
     /// The root metric closure of a closing evaluation (root scope only).
     root_closure: Option<Atom>,
+    /// The powers of the root momentum the root closure carries
+    /// ([`RootClosure::degree`]), added to the plan's Taylor order for every
+    /// root-scope outer Taylor step.
+    closure_degree: i32,
     /// The root projection channel and its normalisation, recorded in the
     /// closure dump headers (`PINT6_CLOSURE_DUMP`).
     channel: (&'static str, &'static str),
@@ -1448,6 +1489,7 @@ impl<'a> Evaluation<'a> {
             integration_id: 0,
             root_projector,
             root_closure: None,
+            closure_degree: 0,
             channel: if root_projector.is_some() {
                 (
                     "projection open-root",
@@ -1498,7 +1540,7 @@ impl<'a> Evaluation<'a> {
                 "RSTAR_TOP graph={} marked_edge={} taylor_order={} rstar_terms={} top_mass_terms={} skipped_terms={}",
                 self.graph.name,
                 usize::from(self.plan.marked_edge),
-                self.plan.taylor_order,
+                self.root_taylor_order(),
                 self.rstar_terms.as_str(),
                 self.top_mass.map_or("child", TopMassTerms::as_str),
                 self.skipped_terms
@@ -1532,6 +1574,28 @@ impl<'a> Evaluation<'a> {
         )?);
         self.channel = ("projection metric", "1/(i p^2 d_A (d-1))");
         Ok(self)
+    }
+
+    /// Close the root with the smart projector `kind` in every root-scope
+    /// remainder of this evaluation ([`RootClosure`]); `external` is the edge
+    /// of the physical momentum of the caller's normalisation. A closure
+    /// carrying `p` raises the root Taylor degree ([`Self::root_taylor_order`]).
+    fn closing_root_with(mut self, kind: RootClosure, external: EdgeIndex) -> Result<Self> {
+        self.root_closure = Some(RStarIntegrand::root_closure_of(
+            self.graph,
+            &self.plan.support,
+            kind,
+            external,
+        )?);
+        self.closure_degree = kind.degree();
+        self.channel = kind.channel();
+        Ok(self)
+    }
+
+    /// The Taylor order of every root-scope outer Taylor step: the plan's
+    /// superficial degree plus the powers of `p` in the root closure.
+    fn root_taylor_order(&self) -> i32 {
+        self.plan.taylor_order + self.closure_degree
     }
 
     fn counterterm(&mut self) -> Result<Atom> {
@@ -3390,7 +3454,7 @@ impl<'a> Evaluation<'a> {
         #[cfg(test)]
         super::uncontracted_ledger::outer_panic();
         let mode = self.top_mass.unwrap_or(TopMassTerms::Keep);
-        let degree = usize::try_from(self.plan.taylor_order)?;
+        let degree = usize::try_from(self.root_taylor_order())?;
         let mass = top_mass::auxiliary_mass_squared();
         let mut powers = Vec::with_capacity(rows.len());
         for (h, _, _) in rows {
@@ -3673,7 +3737,7 @@ impl<'a> Evaluation<'a> {
             return Ok(Err("epsilon_symbol".into()));
         }
         let mode = self.top_mass.unwrap_or(TopMassTerms::Keep);
-        let degree = usize::try_from(self.plan.taylor_order)?;
+        let degree = usize::try_from(self.root_taylor_order())?;
         let loops = hard.region.loops;
         let started = Instant::now();
         // The quotient factors' orders, per use of a distinct coefficient.
@@ -4069,7 +4133,7 @@ impl<'a> Evaluation<'a> {
                     .is_scaleless(self.graph, self.plan.marked_edge))
                 .count(),
             self.plan.ir.len(),
-            self.plan.taylor_order,
+            self.root_taylor_order(),
         );
         for (correction_index, correction) in self.plan.ir.iter().enumerate() {
             let boundary = self.graph.dummy_less_full_crown(&correction.hard);
@@ -4161,7 +4225,7 @@ impl<'a> Evaluation<'a> {
                 "CHILD_BOUNDARY graph={} kind={kind} loops={} degree={} edges={} remainders={} boundary={} zero={} fallback={} errors={} checks={} reduce_calls_boundary={} reduce_calls_today={} reduce_boundary_s={:.3} lower_boundary_s={:.3} seconds_boundary={:.3} seconds_today={:.3} outcome={outcome}",
                 self.graph.name,
                 self.graph.n_loops(&self.plan.support),
-                self.plan.taylor_order,
+                self.root_taylor_order(),
                 self.edges(&self.plan.support),
                 self.summary.remainders,
                 self.summary.boundary,
@@ -4392,7 +4456,7 @@ impl<'a> Evaluation<'a> {
                 remainder.with_root_truncation(
                     self.plan.root_boundary.is_some(),
                     &self.root_edges,
-                    self.plan.taylor_order,
+                    self.root_taylor_order(),
                 )
             })
     }
@@ -4971,7 +5035,7 @@ impl<'a> Evaluation<'a> {
         let counted = vakint::timing::Snapshot::now();
         let mut settings = self.settings.clone();
         settings.number_of_terms_in_epsilon_expansion = i64::try_from(remainder.region.loops)?;
-        let degree = usize::try_from(self.plan.taylor_order)?;
+        let degree = usize::try_from(self.root_taylor_order())?;
         let built = boundary::build_boundary(
             remainder,
             &BoundaryRequest {
@@ -5346,11 +5410,11 @@ impl<'a> Evaluation<'a> {
         let counted = vakint::timing::Snapshot::now();
         let channel = super::pint6_dump::ClosureChannel {
             channel: self.channel.0,
-            taylor_order: i64::from(self.plan.taylor_order),
+            taylor_order: i64::from(self.root_taylor_order()),
             normalisation: self.channel.1,
             uv_child_truncate: remainder.truncation_dump_label(),
         };
-        let degree = usize::try_from(self.plan.taylor_order)?;
+        let degree = usize::try_from(self.root_taylor_order())?;
         let (graph, root_edges, reference, auxiliary, vakint, uv_settings, projector) = (
             self.graph,
             &self.root_edges,
@@ -5411,7 +5475,7 @@ impl<'a> Evaluation<'a> {
         let counted = vakint::timing::Snapshot::now();
         let channel = super::pint6_dump::ClosureChannel {
             channel: self.channel.0,
-            taylor_order: i64::from(self.plan.taylor_order),
+            taylor_order: i64::from(self.root_taylor_order()),
             normalisation: self.channel.1,
             uv_child_truncate: remainder.truncation_dump_label(),
         };
@@ -5421,7 +5485,7 @@ impl<'a> Evaluation<'a> {
                     expression,
                     self.graph,
                     &self.root_edges,
-                    usize::try_from(self.plan.taylor_order)?,
+                    usize::try_from(self.root_taylor_order())?,
                     self.reference_mass_squared,
                     &self.auxiliary_mass_squared,
                     self.vakint,
@@ -5456,7 +5520,7 @@ impl<'a> Evaluation<'a> {
             None if super::pint6_dump::boundary_v1() => {
                 let channel = super::pint6_dump::ClosureChannel {
                     channel: self.channel.0,
-                    taylor_order: i64::from(self.plan.taylor_order),
+                    taylor_order: i64::from(self.root_taylor_order()),
                     normalisation: self.channel.1,
                     uv_child_truncate: super::expression::untruncated_dump_label(),
                 };
