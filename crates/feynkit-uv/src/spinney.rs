@@ -237,6 +237,18 @@ impl<B> Spinney<B> {
         self.renormalization_scheme
     }
 
+    /// Route the spinney in `lmb` instead, for a host that fixed the frame
+    /// elsewhere, such as a recorded parent frame. The basis is not checked
+    /// against the subgraph.
+    pub fn set_lmb(&mut self, lmb: B) {
+        self.lmb = lmb;
+    }
+
+    /// Subtract the spinney with `scheme` instead.
+    pub fn set_renormalization_scheme(&mut self, scheme: ApproximationType) {
+        self.renormalization_scheme = scheme;
+    }
+
     /// The half-edges of the subgraph.
     pub fn filter(&self) -> &SuBitGraph {
         &self.subgraph.filter

@@ -338,7 +338,7 @@ fn rainbow_hierarchy_coordinates_resolve_all_three_soft_normals_exactly() -> Res
     use crate::{
         utils::GS,
         uv::{
-            UVgenerationSettings, UltravioletGraph,
+            UVgenerationSettings, UvGraph,
             approx::{ForestNodeLike, local_4d::on_shell_forest_tests::nested_quark_fixture},
             uv_graph::UVE,
         },

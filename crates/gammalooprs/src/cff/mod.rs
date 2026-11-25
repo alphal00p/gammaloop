@@ -1625,7 +1625,7 @@ mod tests {
     use crate::processes::EvaluatorSettings;
     use crate::settings::RuntimeSettings;
     use crate::utils::{ArbPrec, F, FloatLike, W_, cut_energy};
-    use crate::uv::UltravioletGraph;
+    use crate::uv::UvGraph;
     use crate::uv::approx::OrientationProjection;
     use crate::uv::approx::local_3d::Localizer;
     use crate::uv::approx::local_4d::Full4dCts;

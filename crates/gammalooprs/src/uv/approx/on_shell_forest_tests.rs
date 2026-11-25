@@ -1501,8 +1501,8 @@ fn full_three_loop_os_forests_match_independent_component_jets() -> Result<()> {
         .iter()
         .filter(|spinney| spinney.n_components() == 1)
         .map(|spinney| {
-            assert_eq!(spinney.dod, 1);
-            assert_eq!(spinney.renormalization_scheme, ApproximationType::OS);
+            assert_eq!(spinney.dod(), 1);
+            assert_eq!(spinney.renormalization_scheme(), ApproximationType::OS);
             oracle
                 .graph
                 .paired_edges(spinney.filter())

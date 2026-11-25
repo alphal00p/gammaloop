@@ -4251,8 +4251,8 @@ impl QcdMassReference {
                 .into_iter()
                 .filter(|spinney| {
                     spinney.n_components() == 1
-                        && spinney.dod == 1
-                        && spinney.renormalization_scheme == ApproximationType::OS
+                        && spinney.dod() == 1
+                        && spinney.renormalization_scheme() == ApproximationType::OS
                         && graph.n_loops(spinney.filter()) == 2
                         && spinney.filter().includes(child.subgraph())
                 })

@@ -1,4 +1,5 @@
 use crate::processes::GraphGenerationStats;
+use crate::uv::UvGraph;
 use crate::uv::approx::projected_4d::Local4dProjectionContext;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -179,30 +180,31 @@ pub(crate) fn validate_local_counterterm_schemes(
             })?;
         let ir_components = spinneys.iter().filter(|spinney| {
             spinney.n_components() == 1
-                && spinney.renormalization_scheme == crate::uv::ApproximationType::IR
+                && spinney.renormalization_scheme() == crate::uv::ApproximationType::IR
         });
         let os_components = spinneys.iter().filter(|spinney| {
             spinney.n_components() == 1
-                && spinney.renormalization_scheme == crate::uv::ApproximationType::OS
+                && spinney.renormalization_scheme() == crate::uv::ApproximationType::OS
         });
         // The subtraction point is set by the boundary fermion mass. A
         // massive internal bubble cannot give a massless OS parent a frame:
         // its two points both vanish and the projectors sum to the identity.
-        has_massive_on_shell_component |= os_components
-            .clone()
-            .any(|component| graph.has_massive_boundary_external(component.filter(), &graph.model));
+        for component in os_components.clone() {
+            has_massive_on_shell_component |=
+                graph.has_massive_boundary_external(component.filter(), &graph.model)?;
+        }
         let pole_components = spinneys.iter().filter(|spinney| {
             spinney.n_components() == 1
-                && spinney.renormalization_scheme == crate::uv::ApproximationType::PolePart
+                && spinney.renormalization_scheme() == crate::uv::ApproximationType::PolePart
         });
         if let Some((child, parent)) = ir_components.clone().find_map(|child| {
-            (child.dod > 0).then(|| {
+            (child.dod() > 0).then(|| {
                 spinneys
                     .iter()
                     .find(|parent| {
                         parent.n_components() == 1
-                            && parent.dod > 0
-                            && parent.renormalization_scheme == crate::uv::ApproximationType::MUV
+                            && parent.dod() > 0
+                            && parent.renormalization_scheme() == crate::uv::ApproximationType::MUV
                             && parent.filter().includes(child.filter())
                             && parent.filter() != child.filter()
                     })
@@ -213,9 +215,9 @@ pub(crate) fn validate_local_counterterm_schemes(
                 "graph '{}' cut {cut_index}: positive-degree MUV component {} (d={}) cannot contain local soft/IR component {} (d={}) in phase 1; its reduced-cograph subtraction is not local without the containing soft branch, so assign IR to the containing component or wait for the deferred finite scheme-change/integrated policy",
                 graph.name,
                 parent.filter().string_label(),
-                parent.dod,
+                parent.dod(),
                 child.filter().string_label(),
-                child.dod,
+                child.dod(),
             ));
         }
         let ir_pole_wood = ir_components.clone().find_map(|ir| {
@@ -272,7 +274,7 @@ pub(crate) fn validate_local_counterterm_schemes(
             ));
         }
         for component in os_components {
-            if component.dod != 1 {
+            if component.dod() != 1 {
                 return Err(eyre!(
                     "graph '{}' cut {cut_index}: on-shell/OS component {} requires a degree-one massive-fermion self-energy",
                     graph.name,
@@ -297,32 +299,27 @@ pub(crate) fn validate_local_counterterm_schemes(
                     } else {
                         (other, component)
                     };
-                    let supported =
-                        match (parent.renormalization_scheme, child.renormalization_scheme) {
-                            (
-                                crate::uv::ApproximationType::OS,
-                                crate::uv::ApproximationType::OS,
-                            )
-                            | (
-                                crate::uv::ApproximationType::OS,
-                                crate::uv::ApproximationType::IR,
-                            ) => true,
-                            (
-                                crate::uv::ApproximationType::IR,
-                                crate::uv::ApproximationType::OS,
-                            ) => {
-                                parent.dod == 2
-                                    && graph.has_qcd_self_energy_insertion_ward_identity(
-                                        &graph.model,
-                                        parent.filter(),
-                                        child.filter(),
-                                    )
-                            }
-                            _ => false,
-                        };
+                    let supported = match (
+                        parent.renormalization_scheme(),
+                        child.renormalization_scheme(),
+                    ) {
+                        (crate::uv::ApproximationType::OS, crate::uv::ApproximationType::OS)
+                        | (crate::uv::ApproximationType::OS, crate::uv::ApproximationType::IR) => {
+                            true
+                        }
+                        (crate::uv::ApproximationType::IR, crate::uv::ApproximationType::OS) => {
+                            parent.dod() == 2
+                                && graph.has_qcd_self_energy_insertion_ward_identity(
+                                    &graph.model,
+                                    parent.filter(),
+                                    child.filter(),
+                                )
+                        }
+                        _ => false,
+                    };
                     !supported
                 } else {
-                    disjoint && other.renormalization_scheme != crate::uv::ApproximationType::OS
+                    disjoint && other.renormalization_scheme() != crate::uv::ApproximationType::OS
                 }
             });
             if let Some(other) = related {
@@ -342,7 +339,7 @@ pub(crate) fn validate_local_counterterm_schemes(
                 && loops > 1
                 && let Some(other) = spinneys.iter().find(|other| {
                     other.n_components() == 1
-                        && other.renormalization_scheme == crate::uv::ApproximationType::OS
+                        && other.renormalization_scheme() == crate::uv::ApproximationType::OS
                         && !component.filter().intersects(other.filter())
                         && spinneys.iter().any(|union| {
                             union.n_components() > 1
@@ -368,8 +365,8 @@ pub(crate) fn validate_local_counterterm_schemes(
             // mixed-prescription checks above still apply independently.
             let certified_proper_history = loops == 2
                 && proper_descendants.next().is_some_and(|child| {
-                    child.renormalization_scheme == crate::uv::ApproximationType::OS
-                        && child.dod == 1
+                    child.renormalization_scheme() == crate::uv::ApproximationType::OS
+                        && child.dod() == 1
                         && graph.n_loops(child.filter()) == 1
                 })
                 && proper_descendants.next().is_none();
@@ -843,7 +840,7 @@ mod tests {
     use crate::initialisation::test_initialise;
     use crate::utils::load_generic_model;
     use crate::uv::{
-        ApproximationType, CTRenormalizationRule, RenormalizationPrescriptionSettings,
+        ApproximationType, CTRenormalizationRule, RenormalizationPrescriptionSettings, UvGraph,
     };
     use idenso::{bis, gamma};
     use linnet::half_edge::involution::EdgeIndex;
@@ -1021,6 +1018,7 @@ mod tests {
         uncut.subtract_with(&graph.initial_state_cut.left);
         let component = graph
             .spinneys(&uncut)
+            .unwrap()
             .into_iter()
             .find(|spinney| {
                 !spinney.is_empty()
@@ -1031,7 +1029,14 @@ mod tests {
         let component_label = component.string_label();
         let dod = graph.compute_dod(&component.filter);
         assert_eq!(
-            graph.approximation_scheme(&component.filter, &graph.model, &settings, dod),
+            graph
+                .approximation_scheme(
+                    &component.filter,
+                    &graph.model,
+                    &settings.renormalization_prescription,
+                    dod
+                )
+                .unwrap(),
             ApproximationType::IR
         );
 
@@ -1115,11 +1120,13 @@ mod tests {
                 .unwrap();
             let overrides = components
                 .iter()
-                .filter(|component| component.n_components() == 1 && component.dod > 0)
+                .filter(|component| component.n_components() == 1 && component.dod() > 0)
                 .map(|component| {
                     CTRenormalizationRule::new(
-                        graph.ct_identifier(component.filter(), &graph.model),
-                        if component.dod == 1 {
+                        graph
+                            .ct_identifier(component.filter(), &graph.model)
+                            .unwrap(),
+                        if component.dod() == 1 {
                             ApproximationType::OS
                         } else {
                             ApproximationType::IR
@@ -1148,7 +1155,7 @@ mod tests {
             assert!(
                 selected
                     .iter()
-                    .any(|component| component.renormalization_scheme == ApproximationType::OS)
+                    .any(|component| component.renormalization_scheme() == ApproximationType::OS)
             );
             for projected in [true, false] {
                 settings.local_uv_cts_from_expanded_4d_integrands = projected;
@@ -1305,11 +1312,13 @@ mod tests {
             )?;
             let overrides = components
                 .iter()
-                .filter(|component| component.n_components() == 1 && component.dod > 0)
+                .filter(|component| component.n_components() == 1 && component.dod() > 0)
                 .map(|component| {
                     CTRenormalizationRule::new(
-                        graph.ct_identifier(component.filter(), &graph.model),
-                        if component.dod == 1 {
+                        graph
+                            .ct_identifier(component.filter(), &graph.model)
+                            .unwrap(),
+                        if component.dod() == 1 {
                             ApproximationType::OS
                         } else {
                             ApproximationType::IR
@@ -1335,16 +1344,18 @@ mod tests {
             )?;
             let parent = selected
                 .iter()
-                .find(|component| component.renormalization_scheme == ApproximationType::OS)
+                .find(|component| component.renormalization_scheme() == ApproximationType::OS)
                 .expect("the external quark self-energy is assigned OS");
             let child = selected
                 .iter()
-                .find(|component| component.renormalization_scheme == ApproximationType::IR)
+                .find(|component| component.renormalization_scheme() == ApproximationType::IR)
                 .expect("the massive quark-loop gluon self-energy is assigned IR");
             assert!(parent.filter().includes(child.filter()));
             assert_ne!(parent.filter(), child.filter());
             assert_eq!(
-                graph.has_massive_boundary_external(parent.filter(), &graph.model),
+                graph
+                    .has_massive_boundary_external(parent.filter(), &graph.model)
+                    .unwrap(),
                 expected_frame
             );
             for projected in [false, true] {
@@ -1393,7 +1404,7 @@ mod tests {
             )
             .unwrap();
         assert!(components.iter().any(|component| {
-            component.renormalization_scheme == ApproximationType::OS
+            component.renormalization_scheme() == ApproximationType::OS
                 && component.n_components() == 1
         }));
         validate_local_counterterm_schemes(&graph, &CutStructure::empty(&graph), &settings)
@@ -1458,14 +1469,14 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(children.len(), 1);
         assert_eq!(graph.n_loops(children[0].filter()), 1);
-        assert_eq!(children[0].renormalization_scheme, ApproximationType::OS);
+        assert_eq!(children[0].renormalization_scheme(), ApproximationType::OS);
         let sibling = classified
             .iter()
             .find(|node| node.n_components() == 1 && !parent.filter().intersects(node.filter()))
             .expect("the right bubble is independent of the nested left component");
         assert_eq!(graph.n_loops(sibling.filter()), 1);
-        assert_eq!(parent.renormalization_scheme, ApproximationType::OS);
-        assert_eq!(sibling.renormalization_scheme, ApproximationType::OS);
+        assert_eq!(parent.renormalization_scheme(), ApproximationType::OS);
+        assert_eq!(sibling.renormalization_scheme(), ApproximationType::OS);
         assert!(classified.iter().any(|node| {
             node.n_components() == 2 && node.filter() == &parent.filter().union(sibling.filter())
         }));
@@ -1520,7 +1531,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(children.len(), 1);
         assert_eq!(graph.n_loops(children[0].filter()), 1);
-        assert_eq!(children[0].renormalization_scheme, ApproximationType::OS);
+        assert_eq!(children[0].renormalization_scheme(), ApproximationType::OS);
         validate_local_counterterm_schemes(&graph, &cuts, &baseline).expect(
             "bare, completed and finite proper OS sources are certified in both direct routes",
         );
@@ -1553,12 +1564,12 @@ mod tests {
             .find(|node| node.n_components() == 1 && graph.n_loops(node.filter()) == 2)
             .expect("the proper parent still has two loops");
         assert_ne!(
-            graph.ct_identifier(child.filter(), &graph.model),
-            graph.ct_identifier(parent.filter(), &graph.model)
+            graph.ct_identifier(child.filter(), &graph.model).unwrap(),
+            graph.ct_identifier(parent.filter(), &graph.model).unwrap()
         );
         let mut settings = baseline.clone();
         settings.renormalization_prescription.overrides = vec![CTRenormalizationRule::new(
-            graph.ct_identifier(child.filter(), &graph.model),
+            graph.ct_identifier(child.filter(), &graph.model).unwrap(),
             ApproximationType::IR,
         )];
         let selected = graph
@@ -1570,9 +1581,9 @@ mod tests {
             )
             .unwrap();
         assert!(selected.iter().any(|node| node.filter() == child.filter()
-            && node.renormalization_scheme == ApproximationType::IR));
+            && node.renormalization_scheme() == ApproximationType::IR));
         assert!(selected.iter().any(|node| node.filter() == parent.filter()
-            && node.renormalization_scheme == ApproximationType::OS));
+            && node.renormalization_scheme() == ApproximationType::OS));
         let error = validate_local_counterterm_schemes(&graph, &cuts, &settings)
             .expect_err("a proper IR prefix is outside the certified direct history");
         assert!(error.to_string().contains("one primitive OS child"));
@@ -1581,7 +1592,7 @@ mod tests {
             .expect("the direct history limit does not restrict the projected route");
         settings.local_uv_cts_from_expanded_4d_integrands = false;
         settings.renormalization_prescription.overrides = vec![CTRenormalizationRule::new(
-            graph.ct_identifier(child.filter(), &graph.model),
+            graph.ct_identifier(child.filter(), &graph.model).unwrap(),
             ApproximationType::MUV,
         )];
         let error = validate_local_counterterm_schemes(&graph, &cuts, &settings)
@@ -1686,12 +1697,12 @@ mod tests {
         let (child, parent) = spinneys
             .iter()
             .find_map(|child| {
-                if child.n_components() == 1 && child.dod > 0 {
+                if child.n_components() == 1 && child.dod() > 0 {
                     spinneys
                         .iter()
                         .find(|parent| {
                             parent.n_components() == 1
-                                && parent.dod > 0
+                                && parent.dod() > 0
                                 && parent.filter() != child.filter()
                                 && parent.filter().includes(child.filter())
                         })
@@ -1702,15 +1713,15 @@ mod tests {
             })
             .expect("the fixture must contain a positive-degree child and parent");
         assert_ne!(
-            graph.ct_identifier(child.filter(), &graph.model),
-            graph.ct_identifier(parent.filter(), &graph.model),
+            graph.ct_identifier(child.filter(), &graph.model).unwrap(),
+            graph.ct_identifier(parent.filter(), &graph.model).unwrap(),
             "the fixture must allow the child and parent schemes to be selected independently"
         );
         let settings = UVgenerationSettings {
             generate_integrated: false,
             renormalization_prescription: RenormalizationPrescriptionSettings {
                 overrides: vec![CTRenormalizationRule::new(
-                    graph.ct_identifier(child.filter(), &graph.model),
+                    graph.ct_identifier(child.filter(), &graph.model).unwrap(),
                     ApproximationType::IR,
                 )],
                 ..Default::default()
@@ -1727,11 +1738,11 @@ mod tests {
             .unwrap();
         assert!(classified.iter().any(|spinney| {
             spinney.filter() == child.filter()
-                && spinney.renormalization_scheme == ApproximationType::IR
+                && spinney.renormalization_scheme() == ApproximationType::IR
         }));
         assert!(classified.iter().any(|spinney| {
             spinney.filter() == parent.filter()
-                && spinney.renormalization_scheme == ApproximationType::MUV
+                && spinney.renormalization_scheme() == ApproximationType::MUV
         }));
         // Appendix B.15--B.16 needs the parent's S-US branch to cancel the
         // reduced-cograph limit of the finite child refinement. A positive-
@@ -1765,12 +1776,13 @@ mod tests {
         .unwrap();
         let identifiers = graph
             .spinneys(&graph.full_filter())
+            .unwrap()
             .into_iter()
             .filter(|spinney| {
                 graph.compute_dod(&spinney.filter) >= 0
                     && graph.underlying.connected_components(spinney).len() == 1
             })
-            .map(|spinney| graph.ct_identifier(&spinney.filter, &graph.model))
+            .map(|spinney| graph.ct_identifier(&spinney.filter, &graph.model).unwrap())
             .collect::<BTreeSet<_>>();
         assert!(
             identifiers.len() >= 2,
@@ -1839,6 +1851,7 @@ mod tests {
         };
         let union = graph
             .spinneys(&graph.full_filter())
+            .unwrap()
             .into_iter()
             .find(|spinney| graph.underlying.connected_components(spinney).len() == 2)
             .expect("the asymmetric spectacles fixture must contain one disconnected spinney");
@@ -1862,8 +1875,8 @@ mod tests {
         );
         assert_eq!(union.filter, left.union(right));
 
-        let left_identifier = graph.ct_identifier(left, &graph.model);
-        let right_identifier = graph.ct_identifier(right, &graph.model);
+        let left_identifier = graph.ct_identifier(left, &graph.model).unwrap();
+        let right_identifier = graph.ct_identifier(right, &graph.model).unwrap();
         assert_ne!(
             left_identifier, right_identifier,
             "different internal scalar species must make the two component rules independent"
@@ -1906,13 +1919,16 @@ mod tests {
             .iter()
             .find(|spinney| spinney.filter() == &union.filter)
             .expect("the disconnected union must remain selected when both factors are selected");
-        assert_eq!(selected_left.renormalization_scheme, ApproximationType::IR);
         assert_eq!(
-            selected_right.renormalization_scheme,
+            selected_left.renormalization_scheme(),
+            ApproximationType::IR
+        );
+        assert_eq!(
+            selected_right.renormalization_scheme(),
             ApproximationType::PolePart
         );
         assert_eq!(
-            selected_union.renormalization_scheme,
+            selected_union.renormalization_scheme(),
             ApproximationType::MUV,
             "the disconnected union must retain only its neutral aggregate scheme"
         );

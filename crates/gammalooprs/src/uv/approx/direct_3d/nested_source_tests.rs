@@ -1,6 +1,7 @@
 //! Exact source boundary for a completed OS component with a live spectator.
 
 use super::*;
+use crate::uv::UvGraph;
 use crate::{
     initialisation::test_initialise,
     uv::approx::local_4d::on_shell_forest_tests::three_loop_quark_fixture,

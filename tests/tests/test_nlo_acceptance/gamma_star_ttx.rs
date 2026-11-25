@@ -24,7 +24,7 @@ use gammalooprs::{
     settings::global::{RepresentationMode, VectorPolarizationSumGauge},
     utils::{ArbPrec, F, FloatLike},
     uv::{
-        CTIdentifier, CTRenormalizationRule, UltravioletGraph,
+        CTIdentifier, CTRenormalizationRule, UltravioletGraph, UvGraph,
         settings::{ApproximationType, FinalIntegrandDimension},
     },
 };
@@ -499,7 +499,7 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                         1,
                         "NLO has no nested virtual loops"
                     );
-                    let identifier = graph.ct_identifier(spinney.filter(), &graph.model);
+                    let identifier = graph.ct_identifier(spinney.filter(), &graph.model)?;
                     if matches!(
                         case,
                         GammaStarTtxCase::OsFiniteAddbackDensity | GammaStarTtxCase::OsLuSoft
@@ -514,7 +514,7 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                         };
                         assert_eq!(
                             spinney
-                                .lmb
+                                .lmb()
                                 .loop_edges
                                 .iter()
                                 .copied()
@@ -527,9 +527,9 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                             .into_iter()
                             .map(usize::from)
                             .collect::<BTreeSet<_>>();
-                        if spinney.dod == 0 {
+                        if spinney.dod() == 0 {
                             let external_edges = spinney
-                                .lmb
+                                .lmb()
                                 .ext_edges
                                 .iter()
                                 .copied()
@@ -548,9 +548,9 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                             .or_default()
                             .push(edges);
                     }
-                    if spinney.dod == 1 {
+                    if spinney.dod() == 1 {
                         assert_eq!(
-                            spinney.renormalization_scheme,
+                            spinney.renormalization_scheme(),
                             if on_shell {
                                 ApproximationType::OS
                             } else {
@@ -582,8 +582,8 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                         }
                         roles.insert("self-energy");
                     } else {
-                        assert_eq!(spinney.dod, 0);
-                        assert_eq!(spinney.renormalization_scheme, ApproximationType::MUV);
+                        assert_eq!(spinney.dod(), 0);
+                        assert_eq!(spinney.renormalization_scheme(), ApproximationType::MUV);
                         roles.insert("vertex");
                     }
                 }

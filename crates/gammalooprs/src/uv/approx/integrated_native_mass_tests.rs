@@ -1,6 +1,7 @@
 //! Exact native QCD mass projections and independent integrated reference checks.
 use crate::numerator::aind::Aind;
 use crate::utils::GS;
+use crate::uv::UvGraph;
 use crate::{
     model::{InputParamCard, ModelGammaLoopExt},
     numerator::symbolica_ext::NumeratorAtomExt,
@@ -2550,15 +2551,15 @@ impl QcdMassReference {
                 graph.classified_spinneys(&uncut, model, &settings, &graph.loop_momentum_basis)?
             {
                 if spinney.n_components() != 1
-                    || spinney.dod != 0
+                    || spinney.dod() != 0
                     || graph.n_loops(spinney.filter()) != 1
                     || !selectors.iter().any(|selector| {
-                        selector.matches(&graph.ct_identifier(spinney.filter(), model))
+                        selector.matches(&graph.ct_identifier(spinney.filter(), model).unwrap())
                     })
                 {
                     continue;
                 }
-                eyre::ensure!(spinney.renormalization_scheme == ApproximationType::MUV);
+                eyre::ensure!(spinney.renormalization_scheme() == ApproximationType::MUV);
                 let current = OwnedForestNode {
                     spinney,
                     topo_order: 1,
@@ -2927,8 +2928,8 @@ impl QcdMassReference {
                 .into_iter()
                 .filter(|node| {
                     node.n_components() == 1
-                        && node.dod == 1
-                        && node.renormalization_scheme == ApproximationType::OS
+                        && node.dod() == 1
+                        && node.renormalization_scheme() == ApproximationType::OS
                         && graph.n_loops(node.filter()) == 2
                         && node.filter().includes(child.subgraph())
                 })
@@ -3271,7 +3272,7 @@ fn native_two_loop_proper_prefix_sum_matches_the_independent_mass_reference() ->
 
 impl QcdMassReference {
     fn certified_mass_prefixes(&self) -> Result<CertifiedMassPrefixes> {
-        use crate::uv::{UltravioletGraph, approx::ForestNodeLike};
+        use crate::uv::{UvGraph, approx::ForestNodeLike};
         let reference = self;
         let mut prefixes = CertifiedMassPrefixes::new();
         for (kind, expected_count, certified) in [
@@ -3543,7 +3544,7 @@ impl QcdMassReference {
         use crate::{
             numerator::{aind::Aind, symbolica_ext::NumeratorAtomExt},
             utils::GS,
-            uv::{UltravioletGraph, approx::ForestNodeLike},
+            uv::{UvGraph, approx::ForestNodeLike},
         };
         use idenso::tensor::{SymbolicNetExt, SymbolicNetParse};
         use linnet::half_edge::{involution::Flow, subgraph::SubSetLike};
@@ -4006,8 +4007,8 @@ impl QcdMassReference {
             .into_iter()
             .filter(|component| {
                 component.n_components() == 1
-                    && component.dod == 1
-                    && component.renormalization_scheme == ApproximationType::OS
+                    && component.dod() == 1
+                    && component.renormalization_scheme() == ApproximationType::OS
                     && graph.n_loops(component.filter()) == 2
                     && component.filter().includes(record.given.subgraph())
             })
@@ -4061,7 +4062,7 @@ impl QcdMassReference {
     ) -> Result<()> {
         use crate::{
             utils::GS,
-            uv::{UltravioletGraph, approx::ForestNodeLike},
+            uv::{UvGraph, approx::ForestNodeLike},
         };
         use linnet::half_edge::{
             involution::{EdgeIndex, Flow},
@@ -4477,7 +4478,7 @@ impl QcdMassReference {
                 .map(|e| e.0)
                 .collect::<Vec<_>>();
             let mut found = BTreeSet::new();
-            for (node, _, operation) in forests.graph.iter_nodes() {
+            for (node, _, operation) in forests.graph().iter_nodes() {
                 node_count += 1;
                 let Some(cover) = operation.covers() else {
                     ensure!(operation.key.op_count() == 0);
@@ -4492,12 +4493,12 @@ impl QcdMassReference {
                 {
                     continue;
                 }
-                ensure!(!forests.graph.is_disjoint_union(node));
+                ensure!(!forests.graph().is_disjoint_union(node));
                 let (prior, _) = forests
-                    .graph
+                    .graph()
                     .unique_parent(node)
                     .ok_or_else(|| eyre!("overall operation lacks one native given owner"))?;
-                let given = forests.graph[prior]
+                let given = forests.graph()[prior]
                     .covers()
                     .map(|filter| {
                         graph
@@ -5892,8 +5893,8 @@ fn native_d09_positive_gluon_mass_preserves_all_three_vacuum_inputs() -> Result<
         .into_iter()
         .filter(|component| {
             component.n_components() == 1
-                && component.dod == 1
-                && component.renormalization_scheme == ApproximationType::OS
+                && component.dod() == 1
+                && component.renormalization_scheme() == ApproximationType::OS
                 && graph.n_loops(component.filter()) == 2
                 && component.filter().includes(child.subgraph())
         })

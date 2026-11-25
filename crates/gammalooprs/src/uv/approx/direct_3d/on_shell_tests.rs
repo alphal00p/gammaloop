@@ -519,7 +519,7 @@ impl DirectForestFixture {
         let complete_forest = matches!(terms, DirectForestTerms::CompleteForest);
         let bare_parent = matches!(terms, DirectForestTerms::BareParent);
         let parent_operation = !matches!(terms, DirectForestTerms::Child);
-        use crate::uv::{hedge_poset::OwnedForestNode, spinney::Spinney};
+        use crate::uv::{Spinney, hedge_poset::OwnedForestNode};
         use crate::{
             cff::expression::OrientationID,
             uv::approx::{
@@ -1390,8 +1390,8 @@ impl DirectForestFixture {
                 .iter()
                 .filter(|spinney| spinney.n_components() == 1)
                 .map(|spinney| {
-                    assert_eq!(spinney.dod, 1);
-                    assert_eq!(spinney.renormalization_scheme, ApproximationType::OS);
+                    assert_eq!(spinney.dod(), 1);
+                    assert_eq!(spinney.renormalization_scheme(), ApproximationType::OS);
                     graph
                         .paired_edges(spinney.filter())
                         .into_iter()
@@ -1451,11 +1451,13 @@ impl DirectForestFixture {
                     })
                     .expect("the certified OS component is present");
                 let hard = component
-                    .lmb
+                    .lmb()
                     .loop_atom::<Atom>(gluon, GS.emr_mom, &[], true);
                 let expected_hard = function!(GS.emr_mom, carrier);
                 assert!(hard == expected_hard || hard == -&expected_hard);
-                let soft = component.lmb.ext_atom::<Atom>(gluon, GS.emr_mom, &[], true);
+                let soft = component
+                    .lmb()
+                    .ext_atom::<Atom>(gluon, GS.emr_mom, &[], true);
                 let crown = graph.dummy_less_full_crown(component.filter());
                 let boundary = crown.included_iter().collect::<Vec<_>>();
                 assert_eq!(boundary.len(), 2);
@@ -1495,7 +1497,7 @@ impl DirectForestFixture {
             assert_eq!(
                 Wood::new(CutStructure::empty(&graph), &graph, &model, &settings)?
                     .unfold()
-                    .graph
+                    .graph()
                     .n_live(),
                 8,
                 "the complete local chain has all eight ordered forest families",
@@ -3543,7 +3545,9 @@ fn primitive_direct_massless_os_equals_soft_refined_operation() -> Result<()> {
         spinney: current.spinney.clone(),
         topo_order: current.topo_order,
     };
-    soft_node.spinney.renormalization_scheme = ApproximationType::IR;
+    soft_node
+        .spinney
+        .set_renormalization_scheme(ApproximationType::IR);
     for explicit in [false, true] {
         let orientation =
             OrientationProjection::exact_expression(&production, &options, &pattern, explicit);
