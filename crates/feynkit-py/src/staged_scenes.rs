@@ -151,6 +151,7 @@ impl Sketch {
                 details.insert("node", index);
                 details.insert("edges", incident);
                 NodeDrawing {
+                    highlight_ring: Vec::new(),
                     radius: VERTEX_RADIUS,
                     label_padding: Some(0.25),
                     label: None,

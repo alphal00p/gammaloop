@@ -5,8 +5,8 @@ use std::f64::consts::{PI, TAU};
 
 use feynkit_model::{LineKind, Model, Particle, ParticleId};
 use linnest::svg::{
-    Config, Dash, Details, EdgeDrawing, HighlightPalette, HighlightRegion, HighlightStyle,
-    LabelSource, NodeDrawing, Pattern, Scene, Stroke,
+    Config, Dash, Details, EdgeDrawing, HighlightOverlap, HighlightPalette, HighlightRegion,
+    HighlightStyle, LabelSource, NodeDrawing, Pattern, Scene, Stroke,
 };
 use linnest::{TypstEdgeSpec, TypstEndpointSpec, TypstGraphSpec, TypstNodeSpec};
 use linnet::half_edge::EdgeAccessors;
@@ -75,6 +75,8 @@ pub struct SceneOptions {
     pub split_initial_state: bool,
     /// Fade and dot drawing elements outside all highlights.
     pub mute_outside: bool,
+    /// Overlap geometry for highlighted regions.
+    pub overlap: HighlightOverlap,
     /// Refine the layout around drawn labels in short warm passes.
     pub label_feedback: bool,
     /// Explicit `impred-*` layout options.
@@ -92,6 +94,7 @@ impl Default for SceneOptions {
             show_node_index: false,
             split_initial_state: true,
             mute_outside: true,
+            overlap: HighlightOverlap::Casings,
             label_feedback: false,
             layout: Map::new(),
         }
@@ -204,6 +207,7 @@ impl FeynmanDiagram {
                             .into(),
                     },
                     NodeDrawing {
+                        highlight_ring: Vec::new(),
                         radius: 0.16,
                         label_padding: Some(0.25),
                         label: None,
@@ -556,10 +560,11 @@ impl FeynmanDiagram {
             layout_edges: None,
             label_feedback: options.label_feedback,
         };
-        scene.apply_highlights(
+        scene.apply_highlights_with_overlap(
             &regions,
             &HighlightPalette::new(AMBER_HIGHLIGHT_PAINT),
             options.mute_outside,
+            options.overlap,
         );
         Ok(scene)
     }
@@ -704,6 +709,7 @@ impl SceneOptions {
                 edges: vec![],
             },
             nodes: vec![NodeDrawing {
+                highlight_ring: Vec::new(),
                 // A compact interaction region: about 1.15 drawing units
                 // (≈ 15.5pt at 13.5pt per unit), so the schematic reads as
                 // legs meeting a blob rather than a blob with stubs.
