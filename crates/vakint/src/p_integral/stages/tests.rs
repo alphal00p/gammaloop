@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use symbolica::atom::{Atom, AtomCore};
 
 use super::*;
-use crate::p_integral::BoundaryPattern;
+use crate::p_integral::{BoundaryPattern, LoweredClosure};
 use crate::utils::vakint_macros::vk_parse;
 use crate::{EvaluationOrder, RustRedEvaluationOptions};
 
@@ -1251,4 +1251,721 @@ fn stage_header_and_capture_helpers() {
     assert!(matches!(error, VakintError::EvaluationError(_)));
     let inner = VakintError::from(StageError::Vakint(VakintError::FormUnavailable));
     assert!(matches!(inner, VakintError::FormUnavailable));
+}
+
+// ================================================================ WP2
+
+/// The input of a fixture, owned, with its inline control.
+enum FixtureInput {
+    Direct(Vec<(MassiveClosure, DirectClosureInput)>),
+    Closures(Vec<(MassiveClosure, Atom)>),
+    Boundary(RemainderBoundary),
+}
+
+impl FixtureInput {
+    fn input(&self) -> StageInput<'_> {
+        match self {
+            FixtureInput::Direct(inputs) => StageInput::Direct(inputs),
+            FixtureInput::Closures(inputs) => StageInput::Closures(inputs),
+            FixtureInput::Boundary(boundary) => {
+                StageInput::Boundary(boundary, BoundaryOptions::default())
+            }
+        }
+    }
+
+    /// The sum of the inline entry point's values.
+    fn control(&self, settings: &VakintSettings) -> Result<Atom, VakintError> {
+        match self {
+            FixtureInput::Direct(inputs) => {
+                MassiveClosure::evaluate_direct_batch(&VAKINT, settings, inputs).map(sum)
+            }
+            FixtureInput::Closures(inputs) => {
+                MassiveClosure::evaluate_batch(&VAKINT, settings, inputs).map(sum)
+            }
+            FixtureInput::Boundary(boundary) => boundary
+                .evaluate_with_stats(&VAKINT, settings, BoundaryOptions::default())
+                .map(|(value, _)| value),
+        }
+    }
+}
+
+/// Every WP1 fixture (direct, batch, boundary) with its settings.
+fn all_fixtures() -> Vec<(String, VakintSettings, FixtureInput)> {
+    let mut fixtures = Vec::new();
+    for (name, settings, inputs, _) in direct_fixtures() {
+        fixtures.push((format!("direct {name}"), settings, FixtureInput::Direct(inputs)));
+    }
+    for (name, settings, inputs) in batch_fixtures() {
+        fixtures.push((format!("batch {name}"), settings, FixtureInput::Closures(inputs)));
+    }
+    for (name, settings, boundary, _) in boundary_fixtures() {
+        fixtures.push((
+            format!("boundary {name}"),
+            settings,
+            FixtureInput::Boundary(boundary),
+        ));
+    }
+    fixtures
+}
+
+/// The fixtures that lower, with their captures.
+fn lowered_fixtures() -> Vec<(String, VakintSettings, FixtureInput, LoweredCapture)> {
+    all_fixtures()
+        .into_iter()
+        .filter_map(|(name, settings, input)| {
+            match lower(&VAKINT, &settings, input.input(), &LowerOptions::default()) {
+                Ok((capture, _)) => Some((name, settings, input, capture)),
+                Err(error) => {
+                    eprintln!("fixture {name} does not lower: {error}");
+                    None
+                }
+            }
+        })
+        .collect()
+}
+
+/// The values of the inline reduction of `folded` (factored), by
+/// `(loops, head)`, as `(scale_power, reduced, spectator)`.
+type Reduced = BTreeMap<(usize, Atom), Vec<(i64, Atom, Option<Atom>)>>;
+
+fn inline_reduced(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    folded: &BTreeMap<Channel, FoldedInputs>,
+) -> Result<Reduced, VakintError> {
+    let handle = vakint.p_library()?;
+    let values = rr::reduce_folded_channels(
+        vakint,
+        settings,
+        &handle,
+        folded.clone(),
+        None,
+        rr::fold_mode(),
+        true,
+    )?;
+    Ok(values
+        .into_iter()
+        .map(|(key, values)| {
+            (
+                key,
+                values
+                    .into_iter()
+                    .map(|value| (value.scale_power, value.reduced, value.spectator))
+                    .collect(),
+            )
+        })
+        .collect())
+}
+
+/// The captured reduction of `folded`, rendered and grouped as the inline
+/// reduction groups it (zero renderings skipped).
+fn captured_reduced(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    folded: &BTreeMap<Channel, FoldedInputs>,
+) -> Result<(Reduced, Vec<(Channel, ReducedChannel)>), VakintError> {
+    let handle = vakint.p_library()?;
+    let mut stats = Vec::new();
+    let channels = rr::reduce_folded_channels_captured(
+        vakint,
+        settings,
+        &handle,
+        folded.clone(),
+        &mut stats,
+    )?;
+    assert_eq!(stats.len(), channels.len());
+    let epsilon = settings_symbol(&settings.epsilon_symbol);
+    let mut values = Reduced::new();
+    for (channel, reduced) in &channels {
+        let rendered = rr::render_captured(reduced, &handle.dimension, epsilon)?;
+        if rendered.is_zero() {
+            continue;
+        }
+        values
+            .entry((channel.loops, channel.head.clone()))
+            .or_default()
+            .push((channel.scale_power, rendered, Some(channel.coefficient.clone())));
+    }
+    Ok((values, channels))
+}
+
+/// massive.rs `:2365` with RustRed's own residual terminals: a doubly dotted
+/// kite key that the boxed kite library refuses, kept by the Retain policy
+/// as `PResidual(KITE, ..)` (p_integral_tests.rs, the retain test), as a
+/// folded channel of an engine with that library.
+fn retained_residual_fixture() -> (Vakint, VakintSettings, BTreeMap<Channel, FoldedInputs>) {
+    let mut engine = Vakint::new().unwrap();
+    engine
+        .inject_p_library(rustred::propagator::testing::boxed_kite_library().unwrap())
+        .unwrap();
+    let mut settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    settings.evaluation_order = EvaluationOrder(vec![EvaluationMethod::RustRed(
+        RustRedEvaluationOptions {
+            master_mode: RustRedMasterMode::Retain,
+        },
+    )]);
+    settings.rustred_p_uncovered = crate::RustRedPUncoveredPolicy::Retain;
+    let handle = engine.p_library().unwrap();
+    let family = super::super::P_FAMILIES
+        .iter()
+        .position(|family| family.name == "P2L")
+        .unwrap();
+    let top = handle.top(family).unwrap();
+    assert_eq!(top.arity, 5);
+    let mut keys = BTreeMap::new();
+    keys.insert((top.presentation, vec![3, 1, 1, 1, 1]), Rational::from(3));
+    keys.insert((top.presentation, vec![1, 1, 1, 1, 1]), Rational::from(-2));
+    let mut by_basis = BTreeMap::new();
+    by_basis.insert(parse("1"), keys.clone());
+    by_basis.insert(parse("ε/(3-2*ε)"), keys);
+    let mut folded = BTreeMap::new();
+    folded.insert(
+        Channel {
+            loops: 2,
+            head: parse("p(1)"),
+            scale_power: 0,
+            coefficient: parse("zeta(3)"),
+        },
+        FoldedInputs {
+            by_basis,
+            integrals: ["P2L(3,1,1,1,1)".to_owned()].into(),
+        },
+    );
+    drop(handle);
+    (engine, settings, folded)
+}
+
+#[test]
+fn captured_render_equals_inline_render() {
+    let mut maps = 0;
+    let mut channels = 0;
+    for (name, settings, _, capture) in lowered_fixtures() {
+        for (context, group) in capture.groups() {
+            let inline = inline_reduced(&VAKINT, &settings, &group.folded);
+            let captured = captured_reduced(&VAKINT, &settings, &group.folded);
+            match (inline, captured) {
+                (Ok(inline), Ok((captured, reduced))) => {
+                    assert_eq!(inline, captured, "{name}: {}", context.canonical());
+                    channels += reduced.len();
+                }
+                (Err(inline), Err(captured)) => {
+                    assert_eq!(inline.to_string(), captured.to_string(), "{name}");
+                }
+                (inline, captured) => panic!("{name}: inline {inline:?} captured {captured:?}"),
+            }
+            maps += 1;
+        }
+    }
+    assert!(maps > 30 && channels > 30, "{maps} maps, {channels} channels");
+    // RustRed's residual terminals (Retain): the rendered values agree, and
+    // every native residual renders as the library handle names it.
+    let (engine, settings, folded) = retained_residual_fixture();
+    let inline = inline_reduced(&engine, &settings, &folded).unwrap();
+    let (captured, reduced) = captured_reduced(&engine, &settings, &folded).unwrap();
+    assert_eq!(inline, captured, "retained residuals");
+    let handle = engine.p_library().unwrap();
+    let names = crate::p_integral::masters::p_master_names().unwrap();
+    let mut residuals = 0;
+    let mut retained = 0;
+    for (channel, channel_reduced) in &reduced {
+        let inputs = rr::rustred_channel_inputs(
+            handle.library.coefficient_context(),
+            folded[channel].by_basis.clone(),
+            settings_symbol(&settings.epsilon_symbol),
+            &rr::epsilon_at_d(
+                handle.library.coefficient_context(),
+                &handle,
+                settings
+                    .rustred_application_options
+                    .reduction_limits
+                    .exact_algebra,
+            )
+            .unwrap(),
+            settings
+                .rustred_application_options
+                .reduction_limits
+                .exact_algebra,
+        )
+        .unwrap();
+        let (digest, bases) = rr::direct_reduction_digest(
+            &engine,
+            &settings,
+            &handle,
+            channel,
+            inputs,
+            &channel_reduced.integrals,
+        )
+        .unwrap();
+        assert_eq!(digest, channel_reduced.digest);
+        assert_eq!(rr::native_terms_digest(&channel_reduced.terms), digest);
+        assert_eq!(bases.len(), channel_reduced.terms.len());
+        for (basis, term) in bases.iter().zip(&channel_reduced.terms) {
+            let native = rr::native_terminal(&handle, basis).unwrap();
+            assert_eq!(native, term.terminal);
+            let rendered = rr::terminal_atom(&native, &names).unwrap();
+            if let rustred::propagator::library::PBasis::Residual(id) = basis {
+                residuals += 1;
+                assert_eq!(rendered, handle.residual_atom(*id).unwrap(), "{native:?}");
+                assert!(
+                    matches!(&native, ReducedTerminal::Residual { .. }),
+                    "{native:?}"
+                );
+                if matches!(&native, ReducedTerminal::Residual { retained: Some(_), .. }) {
+                    retained += 1;
+                }
+            }
+        }
+    }
+    assert!(residuals > 0, "the Retain fixture produced no residual terminal");
+    assert!(retained > 0, "the Retain fixture kept no refused key");
+    eprintln!("captured render: {maps} folded maps, {channels} channels, {residuals} residuals");
+}
+
+#[test]
+fn captured_digest_matches_p_output_digest() {
+    let mut checked = 0;
+    for (name, settings, _, capture) in lowered_fixtures() {
+        let Ok((reduced, _)) = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default())
+        else {
+            continue;
+        };
+        let inputs = capture.rustred_inputs(&VAKINT).unwrap();
+        assert_eq!(inputs.len(), reduced.entries().len(), "{name}");
+        let handle = VAKINT.p_library().unwrap();
+        for (channel, entry) in inputs.into_iter().zip(reduced.entries()) {
+            assert_eq!(channel.context, entry.context, "{name}");
+            assert_eq!(
+                (channel.loops, &channel.head, channel.scale_power, &channel.spectator),
+                (entry.loops, &entry.head, entry.scale_power, &entry.spectator),
+                "{name}"
+            );
+            let key = Channel {
+                loops: channel.loops,
+                head: channel.head.clone(),
+                scale_power: channel.scale_power,
+                coefficient: channel.spectator.clone(),
+            };
+            let (digest, bases) = rr::direct_reduction_digest(
+                &VAKINT,
+                &settings,
+                &handle,
+                &key,
+                channel.inputs,
+                &entry.channel.integrals,
+            )
+            .unwrap();
+            assert_eq!(entry.channel.digest, digest, "{name}");
+            assert_eq!(rr::native_terms_digest(&entry.channel.terms), digest, "{name}");
+            assert_eq!(bases.len(), entry.channel.terms.len(), "{name}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 30, "{checked} channels");
+    eprintln!("captured digests: {checked} channels");
+}
+
+#[test]
+fn rustred_inputs_equal_sent_requests() {
+    let mut requests = 0;
+    let mut pairs = 0;
+    for (name, settings, _, capture) in lowered_fixtures() {
+        let inputs = capture.rustred_inputs(&VAKINT).unwrap();
+        let expected = inputs
+            .iter()
+            .map(|channel| rr::request_input_digest(&channel.inputs))
+            .collect::<Vec<_>>();
+        // The inline key plan of every group sends exactly these requests ...
+        let (inline, sent) = rr::record_sent_requests(|| {
+            capture
+                .groups()
+                .values()
+                .map(|group| inline_reduced(&VAKINT, &settings, &group.folded).map(|_| ()))
+                .collect::<Result<Vec<_>, _>>()
+        });
+        if inline.is_ok() {
+            assert_eq!(sent, expected, "{name}: the inline requests");
+        } else {
+            // A failed reduction stops after the request that failed.
+            eprintln!("rustred_inputs {name}: the inline reduction fails");
+            assert!(sent.len() <= expected.len(), "{name}");
+            assert_eq!(sent[..], expected[..sent.len()], "{name}: the inline requests");
+        }
+        // ... and so does stage d).
+        let (staged, sent) = rr::record_sent_requests(|| {
+            reduce(&VAKINT, &settings, &capture, &ReduceOptions::default())
+        });
+        if staged.is_ok() {
+            assert_eq!(sent, expected, "{name}: the staged requests");
+        }
+        // The flat view's coefficients read back from their expressions in d.
+        let handle = VAKINT.p_library().unwrap();
+        let context = handle.library.coefficient_context();
+        let AtomView::Var(d) = handle.dimension.as_view() else {
+            panic!("the dimension is not a symbol: {}", handle.dimension);
+        };
+        let exact = settings
+            .rustred_application_options
+            .reduction_limits
+            .exact_algebra;
+        for channel in &inputs {
+            for (_, _, coefficient) in &channel.inputs {
+                let back = rr::d_coefficient(
+                    context,
+                    coefficient.to_expression().as_view(),
+                    d.get_symbol(),
+                    exact,
+                )
+                .unwrap();
+                assert_eq!(&back, coefficient, "{name}");
+            }
+            pairs += channel.inputs.len();
+        }
+        requests += expected.len();
+    }
+    assert!(requests > 30, "{requests} requests");
+    eprintln!("rustred_inputs: {requests} requests, {pairs} pairs");
+}
+
+/// The order through which the inline value of a capture is exact,
+/// computed from its rows: `epsilon_terms − loops − 2` per channel, and the
+/// remnant's order.
+fn rows_bound(capture: &LoweredCapture) -> Option<i64> {
+    capture
+        .rows()
+        .map(|row| match row.context.cut_loops {
+            Some(cut) => row.epsilon_terms - i64::from(cut) - 2,
+            None => row.epsilon_terms - row.loops as i64 - 2,
+        })
+        .chain(capture.remnant().exact_through)
+        .min()
+}
+
+#[test]
+fn staged_chain_d_e_equals_control() {
+    let mut equal = 0;
+    for (name, settings, input, capture) in lowered_fixtures() {
+        let control = input.control(&settings);
+        let bound = capture.exact_through_bound();
+        assert_eq!(bound, rows_bound(&capture), "{name}");
+        let staged = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).and_then(
+            |(reduced, _)| {
+                finalize(
+                    &VAKINT,
+                    &settings,
+                    &reduced,
+                    &FinalizeOptions::new(bound.unwrap_or(i64::MIN)),
+                )
+            },
+        );
+        if let Ok((series, _)) = &staged {
+            assert_eq!(series.exact_through, bound.unwrap_or(i64::MAX), "{name}");
+            // The series reads back from its Atom, and its digest is stable.
+            let back = SeriesCapture::from_atom(
+                series.header().clone(),
+                &series.to_atom(),
+                series.epsilon,
+                series.exact_through,
+            )
+            .unwrap();
+            assert_eq!(&back, series, "{name}");
+            assert_eq!(back.digest(), series.digest(), "{name}");
+            assert!(
+                series
+                    .coefficients
+                    .iter()
+                    .all(|coefficient| !coefficient.contains_symbol(series.epsilon)),
+                "{name}: a coefficient depends on ε"
+            );
+        }
+        if assert_same_outcome(&name, control, staged.map(|(series, _)| series.to_atom())) {
+            equal += 1;
+        }
+    }
+    assert!(equal > 40, "{equal} fixtures EQ");
+    eprintln!("staged chain d) e): {equal} fixtures EQ");
+}
+
+#[test]
+fn finalize_refuses_below_required_order() {
+    let (_, settings, inputs, _) = direct_fixtures()
+        .into_iter()
+        .find(|(name, ..)| name == "mass scaling")
+        .unwrap();
+    let (capture, _) = lower(
+        &VAKINT,
+        &settings,
+        StageInput::Direct(&inputs),
+        &LowerOptions::default(),
+    )
+    .unwrap();
+    let (reduced, _) = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).unwrap();
+    let exact_through = capture.exact_through_bound().unwrap();
+    assert_eq!(exact_through, settings.number_of_terms_in_epsilon_expansion - 1 - 2);
+    // Too deep a requirement: refused before any rendering or finalisation.
+    let before = crate::timing::Snapshot::now();
+    match finalize(
+        &VAKINT,
+        &settings,
+        &reduced,
+        &FinalizeOptions::new(exact_through + 1),
+    ) {
+        Err(StageError::DepthBelowRequired {
+            required,
+            exact_through: bound,
+        }) => assert_eq!((required, bound), (exact_through + 1, exact_through)),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(delta(&before), (0, 0.0), "the refused call finalised");
+    // −1 (a counterterm bucket) and the captured order succeed and agree.
+    let control = sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &settings, &inputs).unwrap());
+    for required in [-1, exact_through] {
+        let (series, stats) =
+            finalize(&VAKINT, &settings, &reduced, &FinalizeOptions::new(required)).unwrap();
+        assert_eq_exact("required order", &control, &series.to_atom());
+        assert_eq!(stats.required_order, required);
+        assert_eq!(stats.exact_through, exact_through);
+    }
+    // AbsoluteOrder: below the required order or above the capture's bound
+    // is invalid; a lower order equals the inline value at that depth.
+    let mut below = FinalizeOptions::new(0);
+    below.target = EpsilonTarget::AbsoluteOrder(-1);
+    assert!(matches!(
+        finalize(&VAKINT, &settings, &reduced, &below),
+        Err(StageError::Invalid(_))
+    ));
+    let mut above = FinalizeOptions::new(-1);
+    above.target = EpsilonTarget::AbsoluteOrder(exact_through + 1);
+    assert!(matches!(
+        finalize(&VAKINT, &settings, &reduced, &above),
+        Err(StageError::Invalid(_))
+    ));
+    let mut lower_order = FinalizeOptions::new(-1);
+    lower_order.target = EpsilonTarget::AbsoluteOrder(exact_through - 1);
+    let (series, stats) = finalize(&VAKINT, &settings, &reduced, &lower_order).unwrap();
+    assert_eq!(series.exact_through, exact_through - 1);
+    assert_eq!(stats.exact_through, exact_through - 1);
+    let shallower = VakintSettings {
+        number_of_terms_in_epsilon_expansion: settings.number_of_terms_in_epsilon_expansion - 1,
+        ..settings.clone()
+    };
+    let control =
+        sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &shallower, &inputs).unwrap());
+    assert_eq_exact("absolute order", &control, &series.to_atom());
+    // The series operations: adding a series doubles it, truncation drops
+    // the orders above.
+    let mut doubled = series.clone();
+    doubled.add(&series).unwrap();
+    assert_eq_exact(
+        "series add",
+        &(series.to_atom() * Atom::num(2)),
+        &doubled.to_atom(),
+    );
+    let truncated = series.truncated(series.valuation);
+    assert_eq!(truncated.coefficients.len(), 1);
+    assert_eq!(truncated.exact_through, series.valuation);
+    // The numerical master mode is refused at e).
+    let numerical = VakintSettings {
+        evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(
+            RustRedEvaluationOptions {
+                master_mode: RustRedMasterMode::Numerical,
+            },
+        )]),
+        ..settings.clone()
+    };
+    assert!(matches!(
+        finalize(&VAKINT, &numerical, &reduced, &FinalizeOptions::new(-1)),
+        Err(StageError::Precondition(_))
+    ));
+    // Settings with another normalisation are refused at d) and e).
+    let other = VakintSettings {
+        integral_normalization_factor: LoopNormalizationFactor::MSbar,
+        ..settings.clone()
+    };
+    assert!(matches!(
+        finalize(&VAKINT, &other, &reduced, &FinalizeOptions::new(-1)),
+        Err(StageError::Incompatible {
+            field: "normalization",
+            ..
+        })
+    ));
+    assert!(matches!(
+        reduce(&VAKINT, &other, &capture, &ReduceOptions::default()),
+        Err(StageError::Incompatible { .. })
+    ));
+}
+
+#[test]
+fn lifted_group_finalizes_with_cut_loops() {
+    let mut lifted_fixtures = 0;
+    for (name, settings, inputs, must) in direct_fixtures() {
+        if !must {
+            continue;
+        }
+        let (capture, _) = lower(
+            &VAKINT,
+            &settings,
+            StageInput::Direct(&inputs),
+            &LowerOptions::default(),
+        )
+        .unwrap();
+        // One key-plan group whose channels share one loop count L.
+        if capture.groups().len() != 1 || !capture.remnant().value.is_zero() {
+            continue;
+        }
+        let (context, group) = capture.groups().iter().next().unwrap();
+        let loops = group.folded.keys().map(|channel| channel.loops).collect::<BTreeSet<_>>();
+        if loops.len() != 1 {
+            continue;
+        }
+        let cut = *loops.first().unwrap();
+        let control = sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &settings, &inputs).unwrap());
+        let (reduced, _) = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).unwrap();
+        let mut lifted = context.clone();
+        lifted.cut_loops = Some(cut as u32);
+        lifted.validate().unwrap();
+        let entries = reduced
+            .entries()
+            .iter()
+            .cloned()
+            .map(|mut entry| {
+                entry.context = lifted.clone();
+                entry
+            })
+            .collect::<Vec<_>>();
+        let groups = reduced
+            .groups()
+            .values()
+            .map(|group| (lifted.clone(), group.clone()))
+            .collect();
+        let relabelled = ReducedCapture::from_parts(
+            reduced.header().clone(),
+            entries,
+            groups,
+            reduced.remnant().clone(),
+        );
+        let (series, _) = finalize(
+            &VAKINT,
+            &settings,
+            &relabelled,
+            &FinalizeOptions::new(capture.exact_through_bound().unwrap()),
+        )
+        .unwrap();
+        assert_eq_exact(&format!("lifted {name}"), &control, &series.to_atom());
+        lifted_fixtures += 1;
+    }
+    assert!(lifted_fixtures >= 5, "{lifted_fixtures} fixtures");
+}
+
+#[test]
+fn stage_stats_are_complete() {
+    let mut fixtures = lowered_fixtures()
+        .into_iter()
+        .filter(|(name, ..)| name.contains("2713") || name.contains("two loops"))
+        .collect::<Vec<_>>();
+    assert_eq!(fixtures.len(), 2);
+    for (name, settings, _, capture) in fixtures.drain(..) {
+        let inputs = capture.rustred_inputs(&VAKINT).unwrap();
+        let (reduced, stats) =
+            reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).unwrap();
+        let size = capture.size();
+        assert_eq!(stats.contexts, size.contexts, "{name}");
+        assert_eq!(stats.channels, size.channels, "{name}");
+        assert_eq!(stats.requests, inputs.len(), "{name}: nonempty channels");
+        assert_eq!(stats.requests, stats.per_request.len(), "{name}");
+        assert_eq!(stats.requests, reduced.entries().len(), "{name}");
+        assert_eq!(stats.empty_channels, stats.channels - stats.requests, "{name}");
+        assert_eq!(
+            stats.input_pairs,
+            inputs.iter().map(|channel| channel.inputs.len()).sum::<usize>(),
+            "{name}"
+        );
+        assert_eq!(
+            stats.output_terms,
+            reduced
+                .entries()
+                .iter()
+                .map(|entry| entry.channel.terms.len())
+                .sum::<usize>(),
+            "{name}"
+        );
+        let contexts = capture.groups().keys().collect::<Vec<_>>();
+        for (request, entry) in stats.per_request.iter().zip(reduced.entries()) {
+            assert_eq!(request.digest, entry.channel.digest, "{name}");
+            assert_eq!(contexts[request.context], &entry.context, "{name}");
+            assert_eq!(
+                (request.loops, request.scale_power, request.output_terms),
+                (entry.loops, entry.scale_power, entry.channel.terms.len()),
+                "{name}"
+            );
+            assert_eq!(
+                request.nonzero_conditions,
+                entry.channel.nonzero_conditions.len(),
+                "{name}"
+            );
+            assert!(request.seconds > 0.0, "{name}: {request:?}");
+        }
+        assert_eq!(
+            stats.remnant_dispositions,
+            capture.remnant().dispositions.len(),
+            "{name}"
+        );
+        assert!(stats.library_seconds > 0.0, "{name}: {stats:?}");
+        let required = capture.exact_through_bound().unwrap() - 1;
+        let (series, finalized) =
+            finalize(&VAKINT, &settings, &reduced, &FinalizeOptions::new(required)).unwrap();
+        assert_eq!(finalized.contexts, reduced.groups().len(), "{name}");
+        assert_eq!(finalized.contexts, capture.size().contexts, "{name}");
+        assert_eq!(finalized.entries, reduced.entries().len(), "{name}");
+        assert_eq!(finalized.exact_through, series.exact_through, "{name}");
+        assert_eq!(finalized.required_order, required, "{name}");
+        assert_eq!(
+            finalized.remnant_dispositions,
+            capture.remnant().dispositions.len(),
+            "{name}"
+        );
+        assert!(finalized.finalize_calls > 0, "{name}");
+        assert!(finalized.output_terms > 0, "{name}");
+        for resources in [&stats.resources, &finalized.resources] {
+            assert!(resources.wall_seconds > 0.0, "{name}: {resources:?}");
+            if cfg!(target_os = "linux") {
+                assert!(resources.thread_cpu_seconds.is_some(), "{resources:?}");
+                assert!(resources.process_cpu_seconds.is_some(), "{resources:?}");
+                assert!(resources.peak_rss_before_bytes.is_some(), "{resources:?}");
+                assert!(resources.rss_after_bytes.is_some(), "{resources:?}");
+            }
+            // VmHWM is monotone unless something writes /proc/self/clear_refs:
+            // other tests of this process do (refpath.rs, massive.rs), so a
+            // lower peak after is accepted only together with the high-water
+            // mark still at least the resident set.
+            if resources.peak_rss_after_bytes < resources.peak_rss_before_bytes {
+                eprintln!("stage stats {name}: VmHWM was reset during the call: {resources:?}");
+                assert!(
+                    resources.peak_rss_after_bytes >= resources.rss_after_bytes,
+                    "{resources:?}"
+                );
+            }
+        }
+        // Both round-trip through JSON (compared as JSON values).
+        let text = serde_json::to_string(&stats).unwrap();
+        let back: ReduceStats = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            serde_json::to_value(&stats).unwrap(),
+            serde_json::to_value(&back).unwrap()
+        );
+        let text = serde_json::to_string(&finalized).unwrap();
+        let back: FinalizeStats = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            serde_json::to_value(&finalized).unwrap(),
+            serde_json::to_value(&back).unwrap()
+        );
+        eprintln!(
+            "stage stats {name}: reduce {} finalize {}",
+            serde_json::to_string(&ReduceStats {
+                per_request: stats.per_request.iter().take(1).cloned().collect(),
+                ..stats.clone()
+            })
+            .unwrap(),
+            serde_json::to_string(&finalized).unwrap()
+        );
+    }
 }

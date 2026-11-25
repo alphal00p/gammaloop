@@ -16,15 +16,22 @@
 //! ([`Disposition`]): as rows, as an already-evaluated remnant value, as a
 //! certified zero, or as an explicit refusal ([`RemnantPolicy`]).
 //!
+//! Stage d) ([`reduce`]) keeps RustRed's native output per channel
+//! ([`ReducedCapture`]: terminal keys, Γ tags, coefficients exact in `d`);
+//! stage e) ([`finalize`]) renders it at `d = 4 − 2ε`, substitutes the
+//! masters and expands in ε ([`SeriesCapture`]), refusing a result that is not
+//! exact through the order the caller requires ([`FinalizeOptions`]).
+//!
 //! The binding design is `STAGES-DESIGN.md` of the stage lane (work packages
-//! WP1-WP6); this file holds WP1: capture 1 on the integer-power paths.
+//! WP1-WP6); this file holds WP1 (capture 1 on the integer-power paths) and
+//! WP2 (stages d) and e) as separate captured stages).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::domains::rational::Rational;
 
 pub use rustred::algebra::Coefficient;
@@ -32,10 +39,10 @@ pub use rustred::family::IntegralKey;
 pub use rustred::propagator::PresentationId;
 
 use super::{
-    BoundaryOptions, BoundaryStats, DirectClosureInput, LoweredClosure, MassiveClosure,
+    BoundaryOptions, BoundaryStats, DirectClosureInput, MassiveClosure, ReducedPropagatorValue,
     RemainderBoundary,
 };
-use crate::rustred_evaluation::p_integral::{Channel, FoldMode, FoldedInputs};
+use crate::rustred_evaluation::p_integral::{self as rr, Channel, FoldMode, FoldedInputs};
 use crate::symbols::S;
 use crate::utils::vakint_macros::vk_symbol;
 use crate::{
@@ -419,9 +426,15 @@ fn parse_normalization(spelling: &str) -> Option<LoopNormalizationFactor> {
     })
 }
 
+/// The symbol of a settings name (`ε`, `gammalooprs::{}::ε`, or a full name
+/// as a header stores it).
+pub(crate) fn settings_symbol(name: &str) -> Symbol {
+    vk_symbol!(name)
+}
+
 /// The full name of a settings symbol (`ε` → `vakint::ε`).
 fn symbol_name(name: &str) -> String {
-    vk_symbol!(name).get_name().to_string()
+    settings_symbol(name).get_name().to_string()
 }
 
 /// `<finalizer version> catalogue <blake3 of the catalogue's Debug form, or
@@ -790,7 +803,7 @@ pub struct CaptureSize {
 }
 
 /// The flat RustRed inputs of one channel of a capture: exactly what stage
-/// d) sends ([`LoweredCapture::rustred_inputs`] arrives in WP2).
+/// d) sends ([`LoweredCapture::rustred_inputs`]).
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct RustRedChannelInputs {
@@ -946,6 +959,56 @@ impl LoweredCapture {
             take(order);
         }
         bound
+    }
+
+    /// The flat RustRed inputs of every channel, in context and channel
+    /// order: exactly the `(presentation, key, coefficient in d)` triples
+    /// [`reduce`] sends (the per-key coefficient `Σ_basis value · basis(d)`
+    /// built by the inline coefficient fold, zero values dropped). Channels
+    /// without a nonzero input, which [`reduce`] does not send, are left out.
+    /// The capture must belong to the loaded p library. The exact-algebra
+    /// limits are the default settings' (they bound the work, not the values).
+    pub fn rustred_inputs(&self, vakint: &Vakint) -> Result<Vec<RustRedChannelInputs>, StageError> {
+        let handle = vakint.p_library()?;
+        let identity = handle.library.identity();
+        if identity != self.header.library {
+            return Err(StageError::Incompatible {
+                field: "library",
+                left: self.header.library.clone(),
+                right: identity,
+            });
+        }
+        let context = handle.library.coefficient_context();
+        let exact = VakintSettings::default()
+            .rustred_application_options
+            .reduction_limits
+            .exact_algebra;
+        let epsilon_at_d = rr::epsilon_at_d(context, &handle, exact)?;
+        let epsilon = settings_symbol(&self.header.epsilon);
+        let mut channels = Vec::new();
+        for (terminal, group) in &self.groups {
+            for (channel, inputs) in &group.folded {
+                let inputs = rr::rustred_channel_inputs(
+                    context,
+                    inputs.by_basis.clone(),
+                    epsilon,
+                    &epsilon_at_d,
+                    exact,
+                )?;
+                if inputs.is_empty() {
+                    continue;
+                }
+                channels.push(RustRedChannelInputs {
+                    context: terminal.clone(),
+                    loops: channel.loops,
+                    head: channel.head.clone(),
+                    scale_power: channel.scale_power,
+                    spectator: channel.coefficient.clone(),
+                    inputs,
+                });
+            }
+        }
+        Ok(channels)
     }
 }
 
@@ -1357,46 +1420,894 @@ pub(crate) fn cut_loop_count(topology: AtomView) -> usize {
     momenta.len()
 }
 
+
+// ---------------------------------------------------------------- capture 2
+
+/// RustRed's own name of a terminal of a reduction (capture after d)): no
+/// Atom and nothing process-local. A residual is stored by its node and key,
+/// never by its `PTerminalId`.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ReducedTerminal {
+    /// `PBasis::Unit`.
+    Unit,
+    /// `PBasis::Master(name)`, a `Masters.prc` name such as `no` or `t105`.
+    Master(String),
+    /// `PBasis::Residual(id)` as `PLibrary::residual_terminal(id)` names it:
+    /// the owner node (or family), the key in its slots, whether the owner
+    /// is boxed, and the refusal text of a key kept by the Retain policy.
+    Residual {
+        node: String,
+        powers: Vec<i64>,
+        boxed: bool,
+        retained: Option<String>,
+    },
+}
+
+/// One term of a reduction: terminal, Γ tag (`GammaTag::exponents`) and
+/// coefficient in the library's `d`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReducedTerm {
+    pub terminal: ReducedTerminal,
+    pub tag: Vec<(i8, i16)>,
+    pub coefficient: Coefficient,
+}
+
+/// RustRed's reduction of one channel, as it returned it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReducedChannel {
+    /// In RustRed's order (`PReduction.terms`).
+    pub terms: Vec<ReducedTerm>,
+    pub nonzero_conditions: Vec<Coefficient>,
+    /// The vakint integrals of the channel (diagnostics).
+    pub integrals: BTreeSet<String>,
+    /// `terms_blake3` of the p output digest (equal to
+    /// `native_terms_digest(&terms)`).
+    pub digest: String,
+}
+
+/// One reduced channel with its context and channel key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReducedEntry {
+    pub context: TerminalContext,
+    pub loops: usize,
+    pub head: Atom,
+    pub scale_power: i64,
+    /// The channel's spectator monomial.
+    pub spectator: Atom,
+    pub channel: ReducedChannel,
+}
+
+/// Capture 2: the output of stage d) ([`reduce`]): one entry per reduced
+/// channel, the depth of every context and the remnant of capture 1.
+#[derive(Clone, Debug)]
+pub struct ReducedCapture {
+    header: StageHeader,
+    entries: Vec<ReducedEntry>,
+    groups: BTreeMap<TerminalContext, ReducedGroup>,
+    remnant: Remnant,
+}
+
+/// The depth of one context of a reduced capture and the loop counts of all
+/// its lowered channels (also those without a nonzero input, which have no
+/// entry): the order the context is exact through does not depend on
+/// which channels cancelled before d).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReducedGroup {
+    pub(crate) epsilon_terms: i64,
+    pub(crate) truncate: Option<i64>,
+    pub(crate) loops: BTreeSet<usize>,
+}
+
+impl ReducedGroup {
+    /// The absolute order this group is exact through (`None` without
+    /// channels).
+    fn bound(&self, context: &TerminalContext) -> Option<i64> {
+        self.loops
+            .iter()
+            .map(|&loops| {
+                let loops = loops as i64;
+                let value = match (&context.finalizer, context.cut_loops) {
+                    (Finalizer::Plain, _) => self.epsilon_terms - loops - 1,
+                    (_, Some(cut)) => self.epsilon_terms - i64::from(cut) - 2,
+                    (_, None) => self.epsilon_terms - loops - 2,
+                };
+                self.truncate.map_or(value, |t| t.min(value))
+            })
+            .min()
+    }
+}
+
+impl ReducedCapture {
+    /// The identity of the capture (that of the lowered capture).
+    pub fn header(&self) -> &StageHeader {
+        &self.header
+    }
+
+    /// The reduced channels, in context and channel order.
+    pub fn entries(&self) -> &[ReducedEntry] {
+        &self.entries
+    }
+
+    /// The remnant, carried unchanged from the lowered capture.
+    pub fn remnant(&self) -> &Remnant {
+        &self.remnant
+    }
+
+    /// blake3 over the canonical text of the contexts and depths, the
+    /// entries (channel key, terms digest, nonzero conditions) and the
+    /// remnant value and order. Audit data (dispositions, integral names) is
+    /// left out: equal fingerprints mean equal values.
+    pub fn fingerprint(&self) -> String {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(STAGE_SEMANTICS.as_bytes());
+        hasher.update(b"\nreduced\n");
+        for (context, group) in &self.groups {
+            hasher.update(
+                format!(
+                    "context {} terms {} truncate {:?} loops {:?}\n",
+                    context.canonical(),
+                    group.epsilon_terms,
+                    group.truncate,
+                    group.loops
+                )
+                .as_bytes(),
+            );
+        }
+        for entry in &self.entries {
+            hasher.update(
+                format!(
+                    "entry {} {} {} {} {} {} {}\n",
+                    entry.context.canonical(),
+                    entry.loops,
+                    entry.head.to_canonical_string(),
+                    entry.scale_power,
+                    entry.spectator.to_canonical_string(),
+                    entry.channel.terms.len(),
+                    entry.channel.digest
+                )
+                .as_bytes(),
+            );
+            for condition in &entry.channel.nonzero_conditions {
+                hasher.update(
+                    format!(
+                        "nonzero {}\n",
+                        condition.to_expression().to_canonical_string()
+                    )
+                    .as_bytes(),
+                );
+            }
+        }
+        hasher.update(
+            format!(
+                "remnant {:?} {}\n",
+                self.remnant.exact_through,
+                self.remnant.value.expand().to_canonical_string()
+            )
+            .as_bytes(),
+        );
+        hasher.finalize().to_hex().to_string()
+    }
+
+    /// The absolute ε order through which [`finalize`] of this capture is
+    /// exact at the captured depths: the minimum over the lowered channels
+    /// of every context (`epsilon_terms − cut − 2`, cut = `cut_loops` or the
+    /// channel's loops; plain `epsilon_terms − L − 1`; at most a group's
+    /// `truncate`) and the remnant: [`LoweredCapture::exact_through_bound`]
+    /// of the capture it was reduced from. `None` for an empty capture.
+    pub(crate) fn exact_through_bound(&self) -> Option<i64> {
+        self.groups
+            .iter()
+            .filter_map(|(context, group)| group.bound(context))
+            .chain(self.remnant.exact_through)
+            .min()
+    }
+
+    /// Tests: a capture with the given parts.
+    #[cfg(test)]
+    pub(crate) fn from_parts(
+        header: StageHeader,
+        entries: Vec<ReducedEntry>,
+        groups: BTreeMap<TerminalContext, ReducedGroup>,
+        remnant: Remnant,
+    ) -> Self {
+        Self {
+            header,
+            entries,
+            groups,
+            remnant,
+        }
+    }
+
+    /// Tests: the depth and truncation of every context.
+    #[cfg(test)]
+    pub(crate) fn groups(&self) -> &BTreeMap<TerminalContext, ReducedGroup> {
+        &self.groups
+    }
+}
+
+// ---------------------------------------------------------------- capture 3
+
+/// Capture 3: the output of stage e) ([`finalize`]), the Laurent polynomial
+/// `Σ_i coefficients[i] · ε^(valuation + i)` and the absolute order it is
+/// exact through. Under `RustRedMasterMode::Symbolic` every coefficient is
+/// free of ε; under `Retain` a coefficient may hold unexpanded ε-dependent
+/// master factors (the inline Retain value is not a Laurent polynomial
+/// either), and only the explicit powers of ε are split off.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeriesCapture {
+    header: StageHeader,
+    pub epsilon: Symbol,
+    pub valuation: i64,
+    pub coefficients: Vec<Atom>,
+    pub exact_through: i64,
+}
+
+/// The explicit power of `epsilon` of one factor (`ε`, `ε^k`), if it is one.
+fn epsilon_power_of(factor: AtomView, epsilon: Symbol) -> Option<i64> {
+    match factor {
+        AtomView::Var(var) if var.get_symbol() == epsilon => Some(1),
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            match base {
+                AtomView::Var(var) if var.get_symbol() == epsilon => {
+                    i64::try_from(exponent).ok()
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+impl SeriesCapture {
+    /// A series from its coefficients by power (zero coefficients dropped,
+    /// gaps filled with zeros).
+    fn from_powers(
+        header: StageHeader,
+        epsilon: Symbol,
+        powers: BTreeMap<i64, Atom>,
+        exact_through: i64,
+    ) -> Self {
+        let powers = powers
+            .into_iter()
+            .filter(|(_, coefficient)| !coefficient.is_zero())
+            .collect::<BTreeMap<_, _>>();
+        let valuation = powers.keys().next().copied().unwrap_or(0);
+        let top = powers.keys().next_back().copied().unwrap_or(valuation - 1);
+        let coefficients = (valuation..=top)
+            .map(|power| powers.get(&power).cloned().unwrap_or(Atom::Zero))
+            .collect();
+        Self {
+            header,
+            epsilon,
+            valuation,
+            coefficients,
+            exact_through,
+        }
+    }
+
+    /// The coefficients by power.
+    fn powers(&self) -> BTreeMap<i64, Atom> {
+        self.coefficients
+            .iter()
+            .enumerate()
+            .filter(|(_, coefficient)| !coefficient.is_zero())
+            .map(|(index, coefficient)| (self.valuation + index as i64, coefficient.clone()))
+            .collect()
+    }
+
+    /// The identity of the capture (that of the reduced capture).
+    pub fn header(&self) -> &StageHeader {
+        &self.header
+    }
+
+    /// `Σ_i coefficients[i] · ε^(valuation + i)`, expanded.
+    pub fn to_atom(&self) -> Atom {
+        let epsilon = Atom::var(self.epsilon);
+        self.coefficients
+            .iter()
+            .enumerate()
+            .fold(Atom::Zero, |total, (index, coefficient)| {
+                total + coefficient * epsilon.pow(Atom::num(self.valuation + index as i64))
+            })
+            .expand()
+    }
+
+    /// blake3 over the canonical text of the series (ε, valuation, the order
+    /// it is exact through and every coefficient).
+    pub fn digest(&self) -> String {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(
+            format!(
+                "series {} {} {}\n",
+                self.epsilon.get_name(),
+                self.valuation,
+                self.exact_through
+            )
+            .as_bytes(),
+        );
+        for (index, coefficient) in self.coefficients.iter().enumerate() {
+            hasher.update(
+                format!(
+                    "coeff {} {}\n",
+                    self.valuation + index as i64,
+                    coefficient.to_canonical_string()
+                )
+                .as_bytes(),
+            );
+        }
+        hasher.finalize().to_hex().to_string()
+    }
+
+    /// The series of `value` in `epsilon`: `value` is expanded and each term
+    /// is split into its explicit power of ε and the rest. Exact:
+    /// `from_atom(h, x, ε, t).to_atom() == x.expand()`.
+    pub fn from_atom(
+        header: StageHeader,
+        value: &Atom,
+        epsilon: Symbol,
+        exact_through: i64,
+    ) -> Result<Self, StageError> {
+        let expanded = value.expand();
+        let mut powers = BTreeMap::<i64, Atom>::new();
+        let mut add = |term: AtomView| -> Result<(), StageError> {
+            let mut power = 0i64;
+            let mut rest = Atom::num(1);
+            let factors = match term {
+                AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+                other => vec![other],
+            };
+            for factor in factors {
+                match epsilon_power_of(factor, epsilon) {
+                    Some(exponent) => {
+                        power = power.checked_add(exponent).ok_or_else(|| {
+                            StageError::Invalid(format!("an ε power overflows in {term}"))
+                        })?;
+                    }
+                    None => rest *= factor.to_owned(),
+                }
+            }
+            *powers.entry(power).or_insert(Atom::Zero) += rest;
+            Ok(())
+        };
+        match expanded.as_view() {
+            AtomView::Add(sum) => {
+                for term in sum.iter() {
+                    add(term)?;
+                }
+            }
+            other if !expanded.is_zero() => add(other)?,
+            _ => {}
+        }
+        Ok(Self::from_powers(header, epsilon, powers, exact_through))
+    }
+
+    /// Add `other` (same ε and a compatible header): coefficients add,
+    /// `exact_through` is the minimum.
+    pub fn add(&mut self, other: &SeriesCapture) -> Result<(), StageError> {
+        self.header.check_compatible(&other.header)?;
+        if self.epsilon != other.epsilon {
+            return Err(StageError::Incompatible {
+                field: "epsilon",
+                left: self.epsilon.get_name().to_string(),
+                right: other.epsilon.get_name().to_string(),
+            });
+        }
+        let mut powers = self.powers();
+        for (power, coefficient) in other.powers() {
+            let entry = powers.entry(power).or_insert(Atom::Zero);
+            *entry = (&*entry + coefficient).expand();
+        }
+        *self = Self::from_powers(
+            self.header.clone(),
+            self.epsilon,
+            powers,
+            self.exact_through.min(other.exact_through),
+        );
+        Ok(())
+    }
+
+    /// The series without the powers above `order`, exact through
+    /// `min(exact_through, order)`.
+    pub fn truncated(&self, order: i64) -> SeriesCapture {
+        let powers = self
+            .powers()
+            .into_iter()
+            .filter(|(power, _)| *power <= order)
+            .collect();
+        Self::from_powers(
+            self.header.clone(),
+            self.epsilon,
+            powers,
+            self.exact_through.min(order),
+        )
+    }
+}
+
 // ---------------------------------------------------------------- d) + e)
 
-/// The control of the stage chain (WP1): every group reduced and finalised
-/// as the inline key plan [`LoweredClosure::evaluate`] does, at the group's
-/// own depth, plus the remnant, expanded; unknown master coefficients are
-/// refused once, on the sum (as the inline public entries do). WP2 replaces
-/// the body by `finalize(reduce(..))`; the signature stays.
-pub fn evaluate(
+/// Options of stage d) ([`reduce`]); reserved (channel replay, risk R5).
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct ReduceOptions {}
+
+/// The ε order stage e) finalises to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EpsilonTarget {
+    /// Every context at its own captured depth (the inline result).
+    #[default]
+    AsCaptured,
+    /// Every context finalised through this absolute order (at most what
+    /// the capture allows, at least the required order); the series is
+    /// truncated there.
+    AbsoluteOrder(i64),
+}
+
+/// Options of stage e) ([`finalize`]). No `Default`: every call states the
+/// order its result must be exact through (−1 for counterterm buckets, a
+/// non-negative order for finite parts).
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct FinalizeOptions {
+    /// [`StageError::DepthBelowRequired`] when the result is not exact
+    /// through this absolute ε order.
+    pub required_order: i64,
+    pub target: EpsilonTarget,
+}
+
+impl FinalizeOptions {
+    /// Required through `required_order`, finalised as captured.
+    pub fn new(required_order: i64) -> Self {
+        Self {
+            required_order,
+            target: EpsilonTarget::AsCaptured,
+        }
+    }
+}
+
+/// RustRed's own statistics of one p request of stage d) (A7 of the design),
+/// copied from `PReduction`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct RustRedRequestStats {
+    /// The index of the request's context in the capture's context order.
+    pub context: usize,
+    pub loops: usize,
+    pub scale_power: i64,
+    /// Nonzero `(key, coefficient)` pairs sent.
+    pub input_pairs: usize,
+    /// Terms returned.
+    pub output_terms: usize,
+    pub nonzero_conditions: usize,
+    /// Wall seconds of the request.
+    pub seconds: f64,
+    /// `terms_blake3` of the output (the entry's digest).
+    pub digest: String,
+    /// `PReduction.statistics.work`.
+    pub cache_hits: usize,
+    pub rule_applications: usize,
+    pub coalescing_additions: usize,
+    pub cached_integrals: usize,
+    pub cached_coefficient_terms: usize,
+    pub cached_coefficient_bytes: usize,
+    /// `PReduction.statistics.progress`.
+    pub completed_phases: usize,
+    pub total_phases: usize,
+    pub input_keys: usize,
+    pub peak_frontier_keys: usize,
+    pub terminal_keys: usize,
+    /// `PReduction.outside_certified.len()` and `PReduction.relation_cache`.
+    pub outside_certified: usize,
+    pub relation_shipped_hits: u64,
+    pub relation_cache_hits: u64,
+    pub relation_misses: u64,
+    pub relation_inserts: u64,
+}
+
+/// What one stage d) call did (A7 of the design).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct ReduceStats {
+    pub resources: ResourceRecord,
+    pub contexts: usize,
+    /// Channels of the lowered capture.
+    pub channels: usize,
+    /// Channels without a nonzero input (not sent).
+    pub empty_channels: usize,
+    /// RustRed requests (= nonempty channels = `per_request.len()`).
+    pub requests: usize,
+    /// Nonzero input pairs over all requests.
+    pub input_pairs: usize,
+    /// Terms over all reductions.
+    pub output_terms: usize,
+    /// Seconds building the coefficients in d and in the library.
+    pub prepare_seconds: f64,
+    pub library_seconds: f64,
+    /// Dispositions of the remnant carried along.
+    pub remnant_dispositions: usize,
+    pub per_request: Vec<RustRedRequestStats>,
+}
+
+/// What one stage e) call did (A7 of the design).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct FinalizeStats {
+    pub resources: ResourceRecord,
+    pub contexts: usize,
+    pub entries: usize,
+    /// Closure finalisations (one per `(loops, head)` of a key-plan context,
+    /// one per lifted context).
+    pub finalize_calls: usize,
+    /// Additive terms of the finalised value.
+    pub output_terms: usize,
+    pub remnant_dispositions: usize,
+    /// The series' order and the order the call required.
+    pub exact_through: i64,
+    pub required_order: i64,
+    /// Seconds rendering the native reductions at `d = 4 − 2ε`.
+    pub render_seconds: f64,
+}
+
+/// The master mode of the first RustRed method of `settings` (Symbolic when
+/// none), as the inline key plan reads it.
+fn master_mode(settings: &VakintSettings) -> RustRedMasterMode {
+    settings
+        .evaluation_order
+        .0
+        .iter()
+        .find_map(|method| match method {
+            EvaluationMethod::RustRed(options) => Some(options.master_mode),
+            _ => None,
+        })
+        .unwrap_or(RustRedMasterMode::Symbolic)
+}
+
+/// Stage d): reduce every channel of `input` with RustRed, one request per
+/// (context, channel) in context and channel order, and keep RustRed's
+/// native output ([`ReducedCapture`]). The inputs and requests are those of
+/// the inline key plan ([`crate::p_integral::LoweredClosure::evaluate`]:
+/// the coefficient fold and the ordered step cache); the relation cache is
+/// installed first, as the inline request path does. Contexts never share a
+/// request. Refused: a header that differs from the settings' and the
+/// preconditions of the staged path.
+pub fn reduce(
     vakint: &Vakint,
     settings: &VakintSettings,
     input: &LoweredCapture,
-) -> Result<Atom, StageError> {
+    options: &ReduceOptions,
+) -> Result<(ReducedCapture, ReduceStats), StageError> {
+    let ReduceOptions {} = options;
+    let probe = ResourceProbe::start();
+    StageHeader::of(vakint, settings)?.check_compatible(&input.header)?;
+    check_staged_here(settings)?;
+    let handle = vakint.p_library()?;
+    let mut entries = Vec::new();
+    let mut stats = ReduceStats {
+        contexts: input.groups.len(),
+        remnant_dispositions: input.remnant.dispositions.len(),
+        ..ReduceStats::default()
+    };
+    {
+        let _timing = crate::timing::reduce();
+        crate::rustred_evaluation::p_relations::install(
+            settings,
+            handle.relations_root.as_deref(),
+        );
+        for (index, (context, group)) in input.groups.iter().enumerate() {
+            let mut requests = Vec::new();
+            let reduced = rr::reduce_folded_channels_captured(
+                vakint,
+                settings,
+                &handle,
+                group.folded.clone(),
+                &mut requests,
+            )?;
+            let last = rr::last_stats();
+            stats.prepare_seconds += last.prepare_seconds;
+            stats.library_seconds += last.library_seconds;
+            stats.channels += group.folded.len();
+            stats.empty_channels += group.folded.len() - reduced.len();
+            for mut request in requests {
+                request.context = index;
+                stats.input_pairs += request.input_pairs;
+                stats.output_terms += request.output_terms;
+                stats.per_request.push(request);
+            }
+            for (channel, reduced) in reduced {
+                let Channel {
+                    loops,
+                    head,
+                    scale_power,
+                    coefficient,
+                } = channel;
+                entries.push(ReducedEntry {
+                    context: context.clone(),
+                    loops,
+                    head,
+                    scale_power,
+                    spectator: coefficient,
+                    channel: reduced,
+                });
+            }
+        }
+    }
+    stats.requests = stats.per_request.len();
+    let capture = ReducedCapture {
+        header: input.header.clone(),
+        entries,
+        groups: input
+            .groups
+            .iter()
+            .map(|(context, group)| {
+                (
+                    context.clone(),
+                    ReducedGroup {
+                        epsilon_terms: group.epsilon_terms,
+                        truncate: group.truncate,
+                        loops: group.folded.keys().map(|channel| channel.loops).collect(),
+                    },
+                )
+            })
+            .collect(),
+        remnant: input.remnant.clone(),
+    };
+    stats.resources = probe.finish();
+    Ok((capture, stats))
+}
+
+/// The number of additive terms of `value`.
+fn additive_terms(value: &Atom) -> usize {
+    match value.as_view() {
+        AtomView::Add(sum) => sum.get_nargs(),
+        _ if value.is_zero() => 0,
+        _ => 1,
+    }
+}
+
+/// Stage e): render every reduced channel at `d = 4 − 2ε`, substitute the
+/// masters and expand in ε, per context exactly as the inline code does,
+/// each context at its own depth (the group's `epsilon_terms`, or the
+/// depth of [`EpsilonTarget::AbsoluteOrder`]):
+/// - a key-plan context (`cut_loops` `None`): the values `{scale_power,
+///   reduced, spectator}` grouped by `(loops, head)`, one closure
+///   finalisation each ([`crate::p_integral::LoweredClosure::evaluate`]);
+///   zero renderings are skipped as the inline reduction skips them;
+/// - a lifted context (`Some(p)`): every spectator times
+///   `ε^eps_power · ep(head, radial_shift)` (no `ep` when the shift is zero),
+///   one finalisation at cut loop count `p` (the raised cut);
+///
+/// then the remnant is added, the sum expanded, and unknown master
+/// coefficients refused once, on the sum (as the inline public entries do).
+///
+/// Refused before any rendering: settings whose ε, μ², normalisation, dot
+/// notation or finaliser differ from the header (`Incompatible`), the
+/// numerical master mode (`Precondition`), a capture not exact through
+/// `options.required_order` (`DepthBelowRequired`), an
+/// `AbsoluteOrder(k)` below the required order or above the capture's
+/// bound, and plain or truncated contexts (WP6) (`Invalid`). The series is
+/// checked against the required order again at the end.
+pub fn finalize(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    input: &ReducedCapture,
+    options: &FinalizeOptions,
+) -> Result<(SeriesCapture, FinalizeStats), StageError> {
+    let probe = ResourceProbe::start();
+    let own = StageHeader::of(vakint, settings)?;
+    let fields: [(&'static str, String, String); 5] = [
+        ("epsilon", input.header.epsilon.clone(), own.epsilon),
+        ("mu_r_sq", input.header.mu_r_sq.clone(), own.mu_r_sq),
+        (
+            "normalization",
+            input.header.normalization.clone(),
+            own.normalization,
+        ),
+        (
+            "dot_notation",
+            input.header.dot_notation.to_string(),
+            own.dot_notation.to_string(),
+        ),
+        ("finalizer", input.header.finalizer.clone(), own.finalizer),
+    ];
+    for (field, left, right) in fields {
+        if left != right {
+            return Err(StageError::Incompatible { field, left, right });
+        }
+    }
+    let mode = master_mode(settings);
+    if mode == RustRedMasterMode::Numerical {
+        return Err(StageError::Precondition(
+            "the RustRed master mode is numerical; the stages finalise symbolic or retain"
+                .to_owned(),
+        ));
+    }
+    let required = options.required_order;
+    let bound = input.exact_through_bound();
+    if let Some(bound) = bound
+        && bound < required
+    {
+        return Err(StageError::DepthBelowRequired {
+            required,
+            exact_through: bound,
+        });
+    }
+    let target = match options.target {
+        EpsilonTarget::AsCaptured => None,
+        EpsilonTarget::AbsoluteOrder(order) => {
+            if order < required {
+                return Err(StageError::Invalid(format!(
+                    "the target order {order} is below the required order {required}"
+                )));
+            }
+            if let Some(bound) = bound
+                && order > bound
+            {
+                return Err(StageError::Invalid(format!(
+                    "the target order {order} is above the order {bound} the capture is exact through"
+                )));
+            }
+            Some(order)
+        }
+    };
+    for (context, ReducedGroup { truncate, .. }) in &input.groups {
+        if matches!(context.finalizer, Finalizer::Plain) {
+            return Err(StageError::Invalid(
+                "plain contexts are finalised from WP6 on".to_owned(),
+            ));
+        }
+        if truncate.is_some() {
+            return Err(StageError::Invalid(
+                "truncated contexts are finalised from WP6 on".to_owned(),
+            ));
+        }
+    }
+    let handle = vakint.p_library()?;
+    let epsilon = settings_symbol(&settings.epsilon_symbol);
     let boundary = crate::public_result_boundary();
     let inner = if boundary.is_some() {
         crate::unknown_master_coefficients_carried(settings)
     } else {
         settings.clone()
     };
+    // The entries of every context, in capture order.
+    let mut by_context = BTreeMap::<&TerminalContext, Vec<&ReducedEntry>>::new();
+    for entry in &input.entries {
+        by_context.entry(&entry.context).or_default().push(entry);
+    }
     let mut value = input.remnant.value.clone();
-    for (context, group) in &input.groups {
-        let Some(closure) = context.closing_line() else {
-            return Err(StageError::Invalid(
-                "plain contexts are finalised from WP6 on".to_owned(),
-            ));
+    let mut finalize_calls = 0;
+    let mut render_seconds = 0.0;
+    {
+        let _timing = crate::timing::reduce();
+        let _step = crate::timing::finalize();
+        let mut render = |entry: &ReducedEntry| -> Result<Atom, StageError> {
+            let rendering = Instant::now();
+            let rendered = rr::render_captured(&entry.channel, &handle.dimension, epsilon)?;
+            render_seconds += rendering.elapsed().as_secs_f64();
+            Ok(rendered)
         };
-        if context.cut_loops.is_some() {
-            return Err(StageError::Invalid(
-                "lifted contexts are finalised from WP2 on".to_owned(),
-            ));
+        for (context, entries) in by_context {
+            let Some(&ReducedGroup { epsilon_terms, .. }) = input.groups.get(context) else {
+                return Err(StageError::Invalid(format!(
+                    "an entry of a context without group: {}",
+                    context.canonical()
+                )));
+            };
+            let Some(closure) = context.closing_line() else {
+                return Err(StageError::Invalid(
+                    "plain contexts are finalised from WP6 on".to_owned(),
+                ));
+            };
+            // The depth that finalises through `target` at cut loop count `cut`.
+            let depth = |cut: i64| target.map_or(epsilon_terms, |order| order + cut + 2);
+            match context.cut_loops {
+                None => {
+                    let mut values = BTreeMap::<(usize, Atom), Vec<ReducedPropagatorValue>>::new();
+                    for entry in entries {
+                        let reduced = render(entry)?;
+                        if reduced.is_zero() {
+                            continue;
+                        }
+                        values
+                            .entry((entry.loops, entry.head.clone()))
+                            .or_default()
+                            .push(ReducedPropagatorValue {
+                                scale_power: entry.scale_power,
+                                reduced,
+                                spectator: Some(entry.spectator.clone()),
+                            });
+                    }
+                    for ((loops, _), values) in values {
+                        let mut local = inner.clone();
+                        local.number_of_terms_in_epsilon_expansion = depth(loops as i64);
+                        value += closure.finalize(
+                            vakint,
+                            &values,
+                            loops,
+                            &context.head,
+                            &local,
+                            mode,
+                        )?;
+                        finalize_calls += 1;
+                    }
+                }
+                Some(cut) => {
+                    let weight = Atom::var(epsilon).pow(u64::from(context.eps_power))
+                        * if context.radial_shift == 0 {
+                            Atom::num(1)
+                        } else {
+                            S.ep.call((&context.head, context.radial_shift))
+                        };
+                    let mut values = Vec::new();
+                    for entry in entries {
+                        let reduced = render(entry)?;
+                        if reduced.is_zero() {
+                            continue;
+                        }
+                        values.push(ReducedPropagatorValue {
+                            scale_power: entry.scale_power,
+                            reduced,
+                            spectator: Some(entry.spectator.clone() * &weight),
+                        });
+                    }
+                    let mut local = inner.clone();
+                    local.number_of_terms_in_epsilon_expansion = depth(i64::from(cut));
+                    value += closure.finalize(
+                        vakint,
+                        &values,
+                        cut as usize,
+                        &context.head,
+                        &local,
+                        mode,
+                    )?;
+                    finalize_calls += 1;
+                }
+            }
         }
-        let mut local = inner.clone();
-        local.number_of_terms_in_epsilon_expansion = group.epsilon_terms;
-        value += LoweredClosure::from_parts(closure, context.head.clone(), group.folded.clone())
-            .evaluate(vakint, &local)?;
     }
     let value = value.expand();
     if boundary.is_some() {
         vakint.refuse_unknown_master_coefficients(settings, &value)?;
     }
-    Ok(value)
+    let exact_through = target.or(bound).unwrap_or(i64::MAX);
+    let mut series = SeriesCapture::from_atom(input.header.clone(), &value, epsilon, exact_through)?;
+    if let Some(order) = target {
+        series = series.truncated(order);
+    }
+    if series.exact_through < required {
+        return Err(StageError::DepthBelowRequired {
+            required,
+            exact_through: series.exact_through,
+        });
+    }
+    let stats = FinalizeStats {
+        resources: probe.finish(),
+        contexts: input.groups.len(),
+        entries: input.entries.len(),
+        finalize_calls,
+        output_terms: additive_terms(&value),
+        remnant_dispositions: input.remnant.dispositions.len(),
+        exact_through: series.exact_through,
+        required_order: required,
+        render_seconds,
+    };
+    Ok((series, stats))
+}
+
+/// The stage chain d) + e) of a lowered capture at its own depths:
+/// `finalize(reduce(input))` with the capture's bound as the required order
+/// (it never refuses on depth), as an Atom. Equal to the sum of the inline
+/// entry points the capture's inputs came from.
+pub fn evaluate(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    input: &LoweredCapture,
+) -> Result<Atom, StageError> {
+    let (reduced, _) = reduce(vakint, settings, input, &ReduceOptions::default())?;
+    let options = FinalizeOptions::new(input.exact_through_bound().unwrap_or(i64::MIN));
+    Ok(finalize(vakint, settings, &reduced, &options)?.0.to_atom())
 }
 
 #[cfg(test)]
