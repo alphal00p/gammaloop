@@ -27,7 +27,7 @@ const LARGE_NUMERATOR: &str =
     "123456789012345678901234567890123/7*dot(k(1),p(1))*dot(k(2),k(2))+dot(k(1),k(2))";
 const NESTED: &str = "topo(prop(1,edge(0,3),k(1),0,1)*prop(2,edge(0,1),p(1)-k(1),0,1)*prop(3,edge(3,1),k(2),0,1)*prop(4,edge(3,1),k(1)-k(2),0,1))";
 
-fn parse(text: &str) -> Atom {
+pub(super) fn parse(text: &str) -> Atom {
     Vakint::initialize_vakint_symbols();
     vk_parse!(text).unwrap()
 }
@@ -70,7 +70,7 @@ fn direct(topology: &str, numerator: &str, loops: usize) -> DirectClosureInput {
 }
 
 /// EQ (module documentation).
-fn assert_eq_exact(what: &str, control: &Atom, staged: &Atom) {
+pub(super) fn assert_eq_exact(what: &str, control: &Atom, staged: &Atom) {
     let control = control.expand();
     let staged = staged.expand();
     let difference = (&control - &staged).expand();
@@ -85,7 +85,7 @@ fn assert_eq_exact(what: &str, control: &Atom, staged: &Atom) {
     );
 }
 
-fn sum(values: Vec<Atom>) -> Atom {
+pub(super) fn sum(values: Vec<Atom>) -> Atom {
     values
         .into_iter()
         .fold(Atom::Zero, |total, value| total + value)
@@ -1968,4 +1968,1057 @@ fn stage_stats_are_complete() {
             serde_json::to_string(&finalized).unwrap()
         );
     }
+}
+
+// ================================================================ WP3
+
+use super::codec;
+
+/// The rows of a capture without their context, as comparable tuples.
+type RowTuple = (usize, i64, Atom, Atom, u32, Vec<i64>, Rational);
+
+fn row_tuples(capture: &LoweredCapture) -> Vec<RowTuple> {
+    capture
+        .rows()
+        .map(|row| {
+            (
+                row.loops,
+                row.scale_power,
+                row.spectator.clone(),
+                row.basis.clone(),
+                row.presentation,
+                row.powers.to_vec(),
+                row.value.clone(),
+            )
+        })
+        .collect()
+}
+
+fn written(capture: &LoweredCapture) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    capture.write(&mut bytes).unwrap();
+    bytes
+}
+
+fn read_back(bytes: &[u8]) -> Result<LoweredCapture, StageError> {
+    LoweredCapture::read(&VAKINT, &mut &bytes[..])
+}
+
+fn lowered(
+    settings: &VakintSettings,
+    input: StageInput<'_>,
+    origin: &str,
+) -> LoweredCapture {
+    lower(
+        &VAKINT,
+        settings,
+        input,
+        &LowerOptions {
+            origin: origin.into(),
+            ..LowerOptions::default()
+        },
+    )
+    .unwrap()
+    .0
+}
+
+/// The accounting batch of `staged_accounting_is_exact` (rows, a loop-free
+/// remnant and certified zeros), with its settings.
+fn accounting_batch() -> (VakintSettings, Vec<(MassiveClosure, Atom)>) {
+    let c = closure(2, "1");
+    (
+        rustred(4, LoopNormalizationFactor::FMFTandMATAD),
+        vec![
+            (c.clone(), Atom::Zero),
+            (c.clone(), parse("topo(prop(1,edge(1,2),k(1),0,1))*dot(k(1),k(1))")),
+            (c.clone(), parse("dot(p(1),p(1))")),
+            (c.clone(), parse(BUBBLE) * parse("dot(k(1),p(1))")),
+            (c.clone(), parse(BUBBLE) + parse("dot(p(1),p(1))^2")),
+        ],
+    )
+}
+
+/// The series of `value`, truncated at `order` (EQ after truncation).
+fn truncated_value(header: &StageHeader, value: &Atom, epsilon: Symbol, order: i64) -> Atom {
+    SeriesCapture::from_atom(header.clone(), value, epsilon, order)
+        .unwrap()
+        .truncated(order)
+        .to_atom()
+}
+
+/// `d) + e)` of a capture at its own bound, as a series.
+fn chain(settings: &VakintSettings, capture: &LoweredCapture) -> Result<SeriesCapture, StageError> {
+    let (reduced, _) = reduce(&VAKINT, settings, capture, &ReduceOptions::default())?;
+    let options = FinalizeOptions::new(capture.exact_through_bound().unwrap_or(i64::MIN));
+    Ok(finalize(&VAKINT, settings, &reduced, &options)?.0)
+}
+
+#[test]
+fn lowered_round_trips_byte_for_byte() {
+    let mut fixtures = lowered_fixtures()
+        .into_iter()
+        .map(|(name, _, _, capture)| (name, capture))
+        .collect::<Vec<_>>();
+    // A capture with remnant dispositions, an origin and provenance that
+    // need escaping.
+    let (settings, inputs) = accounting_batch();
+    let (annotated, _) = lower(
+        &VAKINT,
+        &settings,
+        StageInput::Closures(&inputs),
+        &LowerOptions {
+            origin: "graph=7\tterm=1\nnext \\ line".into(),
+            provenance: [
+                ("key=with\tescapes".to_owned(), "value;a=b\nc".to_owned()),
+                ("graph".to_owned(), "7".to_owned()),
+            ]
+            .into(),
+            ..LowerOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(!annotated.remnant().dispositions.is_empty());
+    fixtures.push(("annotated accounting batch".into(), annotated));
+    let (mut rows, mut uncompressed, mut compressed) = (0, 0, 0);
+    for (name, capture) in &fixtures {
+        let bytes = written(capture);
+        let back = read_back(&bytes).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(back.fingerprint(), capture.fingerprint(), "{name}");
+        assert_eq!(back.groups(), capture.groups(), "{name}");
+        assert_eq!(back.remnant(), capture.remnant(), "{name}");
+        assert_eq!(back.header(), capture.header(), "{name}");
+        assert_eq!(written(&back), bytes, "{name}: a second write differs");
+        assert_eq!(written(capture), bytes, "{name}: write is not stable");
+        // The text twin.
+        let text = capture.write_text();
+        let twin = LoweredCapture::read_text(&VAKINT, &text)
+            .unwrap_or_else(|error| panic!("{name} (text): {error}"));
+        assert_eq!(twin.fingerprint(), capture.fingerprint(), "{name} (text)");
+        assert_eq!(twin.groups(), capture.groups(), "{name} (text)");
+        assert_eq!(twin.remnant(), capture.remnant(), "{name} (text)");
+        assert_eq!(twin.header(), capture.header(), "{name} (text)");
+        assert_eq!(twin.write_text(), text, "{name} (text): a second write differs");
+        // A4: measured bytes per row.
+        let (body, deflated) = codec::body_sizes(&bytes);
+        let size = capture.size();
+        let per_row = |bytes: usize| bytes as f64 / size.rows.max(1) as f64;
+        eprintln!(
+            "A4 bytes per row {name}: rows {} body {body} B ({:.1} B/row) deflated {deflated} B ({:.1} B/row) file {} B",
+            size.rows,
+            per_row(body),
+            per_row(deflated),
+            bytes.len()
+        );
+        rows += size.rows;
+        uncompressed += body;
+        compressed += deflated;
+    }
+    eprintln!(
+        "A4 bytes per row, all {} fixtures: rows {rows} body {uncompressed} B ({:.1} B/row) deflated {compressed} B ({:.1} B/row)",
+        fixtures.len(),
+        uncompressed as f64 / rows as f64,
+        compressed as f64 / rows as f64
+    );
+    assert!(fixtures.len() > 40 && rows > 100, "{} fixtures, {rows} rows", fixtures.len());
+}
+
+#[test]
+fn reduced_round_trips() {
+    let mut checked = 0;
+    for (index, (name, settings, _, capture)) in lowered_fixtures().into_iter().enumerate() {
+        let Ok((reduced, _)) = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default())
+        else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        reduced.write(&mut bytes).unwrap();
+        let back = ReducedCapture::read(&VAKINT, &mut bytes.as_slice())
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(back.fingerprint(), reduced.fingerprint(), "{name}");
+        assert_eq!(back.entries(), reduced.entries(), "{name}: native terminals");
+        assert_eq!(back.groups(), reduced.groups(), "{name}");
+        assert_eq!(back.remnant(), reduced.remnant(), "{name}: remnant and dispositions");
+        assert_eq!(back.header(), reduced.header(), "{name}");
+        assert_eq!(back.reduction, reduced.reduction, "{name}");
+        let mut again = Vec::new();
+        back.write(&mut again).unwrap();
+        assert_eq!(again, bytes, "{name}: a second write differs");
+        // The read capture finalises to the same series (every fifth fixture).
+        if index % 5 == 0 {
+            let options = FinalizeOptions::new(capture.exact_through_bound().unwrap_or(i64::MIN));
+            let original = finalize(&VAKINT, &settings, &reduced, &options);
+            let read = finalize(&VAKINT, &settings, &back, &options);
+            match (original, read) {
+                (Ok((original, _)), Ok((read, _))) => {
+                    assert_eq_exact(&name, &original.to_atom(), &read.to_atom())
+                }
+                (Err(original), Err(read)) => {
+                    assert_eq!(original.to_string(), read.to_string(), "{name}")
+                }
+                (original, read) => panic!("{name}: {original:?} versus {read:?}"),
+            }
+        }
+        checked += 1;
+    }
+    assert!(checked > 40, "{checked} reduced captures");
+    // RustRed's residual terminals with a retained refusal survive.
+    let (engine, settings, folded) = retained_residual_fixture();
+    let header = StageHeader::of(&engine, &settings).unwrap();
+    let capture = LoweredCapture {
+        header,
+        groups: [(
+            TerminalContext::closure(&closure(2, "1"), parse("p(1)")),
+            LoweredGroup {
+                epsilon_terms: 4,
+                truncate: None,
+                folded,
+            },
+        )]
+        .into(),
+        remnant: Remnant::default(),
+    };
+    let (reduced, _) = reduce(&engine, &settings, &capture, &ReduceOptions::default()).unwrap();
+    assert_eq!(reduced.reduction, "uncovered=Retain onto_masters=true");
+    let mut bytes = Vec::new();
+    reduced.write(&mut bytes).unwrap();
+    let back = ReducedCapture::read(&engine, &mut bytes.as_slice()).unwrap();
+    assert_eq!(back.entries(), reduced.entries());
+    assert!(back.entries().iter().any(|entry| entry.channel.terms.iter().any(|term| matches!(
+        &term.terminal,
+        ReducedTerminal::Residual {
+            retained: Some(_),
+            ..
+        }
+    ))));
+    // Another library refuses it.
+    assert!(matches!(
+        ReducedCapture::read(&VAKINT, &mut bytes.as_slice()),
+        Err(StageError::Incompatible {
+            field: "library",
+            ..
+        })
+    ));
+    eprintln!("reduced round trips: {checked} captures and the retained residuals");
+}
+
+#[test]
+fn series_round_trips() {
+    let mut checked = 0;
+    for (name, settings, _, capture) in lowered_fixtures().into_iter().step_by(3) {
+        let Ok(series) = chain(&settings, &capture) else {
+            continue;
+        };
+        for series in [
+            series.clone(),
+            SeriesCapture::from_atom(
+                series.header().clone(),
+                &series.to_atom(),
+                series.epsilon,
+                series.exact_through,
+            )
+            .unwrap(),
+        ] {
+            let text = series.write_text();
+            let back =
+                SeriesCapture::read_text(&text).unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(back, series, "{name}");
+            assert_eq!(back.digest(), series.digest(), "{name}");
+            assert_eq!(back.required_order, series.required_order, "{name}");
+            assert_eq!(back.master_mode, series.master_mode, "{name}");
+            assert_eq!(back.write_text(), text, "{name}: a second write differs");
+            assert_eq_exact(&name, &series.to_atom(), &back.to_atom());
+            // A read series adds to a computed one.
+            let mut doubled = back.clone();
+            doubled.add(&series).unwrap();
+            assert_eq_exact(&name, &(series.to_atom() * Atom::num(2)), &doubled.to_atom());
+        }
+        assert!(series.required_order.is_some() && series.master_mode.is_some());
+        checked += 1;
+    }
+    assert!(checked > 10, "{checked} series");
+    // A changed coefficient is refused.
+    let (_, settings, _, capture) = lowered_fixtures().into_iter().next().unwrap();
+    let text = chain(&settings, &capture).unwrap().write_text();
+    let line = text.lines().find(|line| line.starts_with("coeff ")).unwrap();
+    let damaged_text = text.replace(line, &format!("{line}+1"));
+    assert!(matches!(
+        SeriesCapture::read_text(&damaged_text),
+        Err(StageError::Damaged { .. })
+    ));
+}
+
+#[test]
+fn merge_is_additive_and_order_independent() {
+    let mut merged_fixtures = 0;
+    for (name, settings, boundary, _) in boundary_fixtures() {
+        if boundary.patterns.len() < 2 {
+            continue;
+        }
+        let half = boundary.patterns.len() / 2;
+        let split = |patterns: &[BoundaryPattern]| {
+            RemainderBoundary::new(
+                boundary.label.clone(),
+                boundary.momentum.clone(),
+                boundary.mass_squared.clone(),
+                boundary.routing.clone(),
+                boundary.blocks.clone(),
+                patterns.to_vec(),
+            )
+            .unwrap()
+        };
+        let (left, right) = (
+            split(&boundary.patterns[..half]),
+            split(&boundary.patterns[half..]),
+        );
+        let options = |origin: &str| LowerOptions {
+            origin: origin.into(),
+            ..LowerOptions::default()
+        };
+        let lower_one = |boundary: &RemainderBoundary, origin: &str| {
+            lower(
+                &VAKINT,
+                &settings,
+                StageInput::Boundary(boundary, BoundaryOptions::default()),
+                &options(origin),
+            )
+            .map(|(capture, _)| capture)
+        };
+        let (Ok(left), Ok(right), Ok(whole)) = (
+            lower_one(&left, "half=left"),
+            lower_one(&right, "half=right"),
+            lower_one(&boundary, "whole"),
+        ) else {
+            eprintln!("merge {name}: does not lower");
+            continue;
+        };
+        let mut ab = left.clone();
+        let report = ab.absorb(right.clone()).unwrap();
+        let mut ba = right.clone();
+        let reverse = ba.absorb(left.clone()).unwrap();
+        assert_eq!(ab.fingerprint(), ba.fingerprint(), "{name}");
+        assert_eq!(written(&ab), written(&ba), "{name}: the bytes depend on the order");
+        assert_eq!(ab.fingerprint(), whole.fingerprint(), "{name}: not additive");
+        assert_eq!(report.rows_in, left.size().rows + right.size().rows, "{name}");
+        assert_eq!(report.rows_out, ab.size().rows, "{name}");
+        assert_eq!(
+            (report.rows_in, report.rows_out, report.cancelled, report.depth_lowered),
+            (reverse.rows_in, reverse.rows_out, reverse.cancelled, reverse.depth_lowered),
+            "{name}"
+        );
+        assert_eq!(report.contexts_only_left, reverse.contexts_only_right, "{name}");
+        assert_eq!(ab.header().origin, "merged");
+        // Absorbing an empty capture changes nothing.
+        let empty = LoweredCapture {
+            header: ab.header().clone(),
+            groups: BTreeMap::new(),
+            remnant: Remnant::default(),
+        };
+        let before = ab.fingerprint();
+        ab.absorb(empty).unwrap();
+        assert_eq!(ab.fingerprint(), before, "{name}");
+        // merge_all agrees.
+        let (all, _) = LoweredCapture::merge_all([left.clone(), right.clone()]).unwrap();
+        assert_eq!(all.fingerprint(), before, "{name}");
+        // The chain through a file: EQ the inline value of the whole.
+        let read = read_back(&written(&ab)).unwrap();
+        let control = boundary
+            .evaluate_with_stats(&VAKINT, &settings, BoundaryOptions::default())
+            .map(|(value, _)| value);
+        let staged = chain(&settings, &read).map(|series| series.to_atom());
+        assert_same_outcome(&name, control, staged);
+        merged_fixtures += 1;
+    }
+    assert!(merged_fixtures > 10, "{merged_fixtures} split fixtures");
+    // Incompatible headers are refused.
+    let (settings, inputs) = accounting_batch();
+    let mut capture = lowered(&settings, StageInput::Closures(&inputs), "a");
+    let other = VakintSettings {
+        integral_normalization_factor: LoopNormalizationFactor::MSbar,
+        ..settings.clone()
+    };
+    let foreign = lowered(&other, StageInput::Closures(&inputs), "b");
+    assert!(matches!(
+        capture.absorb(foreign),
+        Err(StageError::Incompatible {
+            field: "normalization",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn scaled_copies_cancel() {
+    let (settings, inputs) = accounting_batch();
+    let original = lowered(&settings, StageInput::Closures(&inputs), "graph=1");
+    assert!(original.rows().next().is_some() && !original.remnant().value.is_zero());
+    let mut x = original.clone();
+    let mut half = original.clone();
+    half.scale(&Rational::from((-1, 2))).unwrap();
+    let first = x.absorb(half.clone()).unwrap();
+    assert_eq!(first.cancelled, 0);
+    let second = x.absorb(half).unwrap();
+    assert_eq!(second.rows_out, 0);
+    assert_eq!(second.cancelled, 2 * original.size().rows - original.size().rows);
+    assert!(x.rows().next().is_none(), "rows left");
+    assert!(x.remnant().value.is_zero(), "remnant {}", x.remnant().value);
+    assert!(x.is_empty());
+    assert_eq!(x.remnant().dispositions, original.remnant().dispositions);
+    // The empty merge writes and reads back.
+    assert_eq!(read_back(&written(&x)).unwrap().fingerprint(), x.fingerprint());
+    // scale(0) empties the values and keeps the audit data.
+    let mut zero = original.clone();
+    zero.scale(&Rational::zero()).unwrap();
+    assert!(zero.rows().next().is_none() && zero.remnant().value.is_zero());
+    assert_eq!(zero.remnant().dispositions, original.remnant().dispositions);
+    assert_eq!(zero.remnant().counts, original.remnant().counts);
+    // scale(3/2) multiplies the value.
+    let mut scaled = original.clone();
+    scaled.scale(&Rational::from((3, 2))).unwrap();
+    let control = sum(MassiveClosure::evaluate_batch(&VAKINT, &settings, &inputs).unwrap());
+    assert_eq_exact(
+        "scale 3/2",
+        &(control * Atom::num(Rational::from((3, 2)))),
+        &evaluate(&VAKINT, &settings, &scaled).unwrap(),
+    );
+}
+
+/// `atom` with `p(1)` renamed to `p(2)`.
+fn on_p2(atom: &Atom) -> Atom {
+    atom.replace(parse("p(1)").to_pattern())
+        .with(parse("p(2)").to_pattern())
+}
+
+#[test]
+fn heads_renamed_merge() {
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let one = vec![
+        (closure(3, "mass_squared"), direct(BUBBLE, "dot(k(1),p(1))^2", 1)),
+        (closure(2, "mass_squared"), direct(BUBBLE, "dot(p(1),p(1))", 1)),
+    ];
+    let two = one
+        .iter()
+        .map(|(closure, input)| {
+            (
+                MassiveClosure {
+                    momentum: on_p2(&closure.momentum),
+                    ..closure.clone()
+                },
+                DirectClosureInput {
+                    topology: on_p2(&input.topology),
+                    routing: input
+                        .routing
+                        .iter()
+                        .map(|(from, to)| (on_p2(from), on_p2(to)))
+                        .collect(),
+                    numerator: on_p2(&input.numerator),
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    let control_one = sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &settings, &one).unwrap());
+    let control_two = sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &settings, &two).unwrap());
+    let expected = (&control_one
+        + control_two
+            .replace(parse("p(2)").to_pattern())
+            .with(parse("p(1)").to_pattern()))
+    .expand();
+    let first = lowered(&settings, StageInput::Direct(&one), "graph=1");
+    let mut second = lowered(&settings, StageInput::Direct(&two), "graph=2");
+    assert!(second.groups().keys().all(|context| context.head == parse("p(2)")));
+    second.rename_head(&parse("p(2)"), &parse("p(1)")).unwrap();
+    assert!(second.groups().keys().all(|context| context.head == parse("p(1)")));
+    let mut merged = first.clone();
+    let report = merged.absorb(second).unwrap();
+    assert_eq!(merged.size().contexts, first.size().contexts, "the contexts merge");
+    assert_eq!(report.contexts_only_right, 0);
+    assert_eq_exact("heads renamed", &expected, &chain(&settings, &merged).unwrap().to_atom());
+    // Refused when the new head already occurs in a spectator or the remnant.
+    let mut spectator = lowered(&settings, StageInput::Direct(&two), "graph=2");
+    let (context, group) = spectator.groups.pop_first().unwrap();
+    let folded = group
+        .folded
+        .into_iter()
+        .map(|(channel, inputs)| {
+            (
+                Channel {
+                    coefficient: &channel.coefficient * parse("dot(p(1),p(1))"),
+                    ..channel
+                },
+                inputs,
+            )
+        })
+        .collect();
+    spectator
+        .groups
+        .insert(context, LoweredGroup { folded, ..group });
+    assert!(matches!(
+        spectator.rename_head(&parse("p(2)"), &parse("p(1)")),
+        Err(StageError::Invalid(_))
+    ));
+    let mut remnant = lowered(&settings, StageInput::Direct(&two), "graph=2");
+    remnant.remnant.value = parse("zeta(3)*dot(p(1),p(1))");
+    assert!(matches!(
+        remnant.rename_head(&parse("p(2)"), &parse("p(1)")),
+        Err(StageError::Invalid(_))
+    ));
+}
+
+#[test]
+fn depth_min_on_merge() {
+    let terms = 4;
+    let shallow = rustred(terms, LoopNormalizationFactor::FMFTandMATAD);
+    let deep = rustred(terms + 1, LoopNormalizationFactor::FMFTandMATAD);
+    let input = vec![(closure(3, "mass_squared"), direct(BUBBLE, "dot(k(1),p(1))^2", 1))];
+    // The same context at two depths: the smaller one.
+    let a = lowered(&shallow, StageInput::Direct(&input), "terms");
+    let b = lowered(&deep, StageInput::Direct(&input), "terms+1");
+    let mut merged = b.clone();
+    let report = merged.absorb(a.clone()).unwrap();
+    assert_eq!(report.depth_lowered, 1);
+    assert_eq!(merged.size().contexts, 1);
+    assert!(merged.groups().values().all(|group| group.epsilon_terms == terms));
+    let mut other_order = a.clone();
+    assert_eq!(other_order.absorb(b.clone()).unwrap().depth_lowered, 1);
+    assert_eq!(other_order.fingerprint(), merged.fingerprint());
+    let series = chain(&shallow, &merged).unwrap();
+    let bound = merged.exact_through_bound().unwrap();
+    assert_eq!(series.exact_through, bound);
+    let control = sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &shallow, &input).unwrap());
+    assert_eq_exact(
+        "depth min",
+        &truncated_value(merged.header(), &(control * Atom::num(2)), series.epsilon, bound),
+        &series.truncated(bound).to_atom(),
+    );
+    // Different contexts keep their own depths.
+    let other = vec![(closure(2, "mass_squared"), direct(BUBBLE, "dot(k(1),p(1))^2", 1))];
+    let c = lowered(&deep, StageInput::Direct(&other), "other");
+    let mut separate = a.clone();
+    let report = separate.absorb(c).unwrap();
+    assert_eq!(report.depth_lowered, 0);
+    assert_eq!(
+        separate
+            .groups()
+            .values()
+            .map(|group| group.epsilon_terms)
+            .collect::<BTreeSet<_>>(),
+        [terms, terms + 1].into()
+    );
+    let control = (sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &shallow, &input).unwrap())
+        + sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &deep, &other).unwrap()))
+    .expand();
+    assert_eq_exact("own depths", &control, &evaluate(&VAKINT, &shallow, &separate).unwrap());
+    // A required order above the bound.
+    let (reduced, _) = reduce(&VAKINT, &shallow, &separate, &ReduceOptions::default()).unwrap();
+    let bound = separate.exact_through_bound().unwrap();
+    assert!(matches!(
+        finalize(&VAKINT, &shallow, &reduced, &FinalizeOptions::new(bound + 1)),
+        Err(StageError::DepthBelowRequired { required, exact_through }) if required == bound + 1 && exact_through == bound
+    ));
+}
+
+#[test]
+fn equal_keys_different_closing_powers_stay_separate() {
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let input = direct(BUBBLE, "dot(k(1),p(1))^2", 1);
+    let one = vec![(closure(1, "mass_squared"), input.clone())];
+    let two = vec![(closure(2, "mass_squared"), input)];
+    let first = lowered(&settings, StageInput::Direct(&one), "power=1");
+    let second = lowered(&settings, StageInput::Direct(&two), "power=2");
+    assert!(!row_tuples(&first).is_empty());
+    assert_eq!(row_tuples(&first), row_tuples(&second), "the rows differ beyond the context");
+    assert_ne!(first.groups().keys().next(), second.groups().keys().next());
+    let (merged, _) = LoweredCapture::merge_all([first.clone(), second.clone()]).unwrap();
+    assert_eq!(merged.size().contexts, 2);
+    let channels = first.rustred_inputs(&VAKINT).unwrap().len();
+    let (_, stats) = reduce(&VAKINT, &settings, &merged, &ReduceOptions::default()).unwrap();
+    assert_eq!(stats.requests, 2 * channels);
+    let control = (sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &settings, &one).unwrap())
+        + sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &settings, &two).unwrap()))
+    .expand();
+    let bucket = reduce_and_finalize_bucket(
+        &VAKINT,
+        &settings,
+        [Ok(first.clone()), Ok(second.clone())],
+        &ReduceOptions::default(),
+        &FinalizeOptions::new(merged.exact_through_bound().unwrap()),
+    )
+    .unwrap();
+    assert_eq_exact("closing powers apart", &control, &bucket.series.to_atom());
+    assert_eq!(bucket.stats.reduce.requests, 2 * channels);
+    assert_eq!(bucket.stats.captures, 2);
+    // The naive merge across contexts: one map, finalised with power 1.
+    let mut naive = first.groups().values().next().unwrap().folded.clone();
+    super::super::massive::absorb_folded(
+        &mut naive,
+        second.groups().values().next().unwrap().folded.clone(),
+    );
+    let naive = LoweredClosure::from_parts(closure(1, "mass_squared"), parse("p(1)"), naive)
+        .evaluate(&VAKINT, &settings)
+        .unwrap();
+    assert!(
+        !(&naive - &control).expand().is_zero(),
+        "the naive cross-context merge gives the right value: the test proves nothing"
+    );
+    eprintln!("closing powers: {channels} channels, naive {naive}, buckets {control}");
+}
+
+/// The symbols of `names`.
+fn symbols(names: &[&str]) -> Vec<Symbol> {
+    names
+        .iter()
+        .map(|name| match parse(name).as_view() {
+            AtomView::Var(var) => var.get_symbol(),
+            other => panic!("{other} is no symbol"),
+        })
+        .collect()
+}
+
+/// The summands of the expanded `value` by their monomial in `symbols`.
+fn by_monomial(value: &Atom, symbols: &[Symbol]) -> BTreeMap<Vec<u32>, Atom> {
+    let value = value.expand();
+    let mut parts = BTreeMap::<Vec<u32>, Atom>::new();
+    let summands = match value.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|term| term.to_owned()).collect(),
+        _ if value.is_zero() => Vec::new(),
+        _ => vec![value.clone()],
+    };
+    for summand in summands {
+        let (exponents, rest) = split_monomial(&summand, symbols).unwrap();
+        *parts.entry(exponents).or_insert(Atom::Zero) += rest;
+    }
+    parts.into_iter().map(|(key, value)| (key, value.expand())).collect()
+}
+
+#[test]
+fn partition_spectators_is_exact_for_polynomial_colour() {
+    let colour = parse("(C_A+2*n_f*T_F)^2");
+    let sigma = symbols(&["C_A", "n_f", "T_F"]);
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let graph_one = vec![
+        (closure(2, "1"), parse(BUBBLE) * parse("dot(k(1),p(1))") * &colour),
+        (
+            closure(1, "mUV^2"),
+            parse(KITE) * parse("dot(k(1),k(2))") * &colour + parse(BUBBLE) * parse("ε") * &colour,
+        ),
+        // A loop-free term (remnant) with C_A.
+        (closure(2, "1"), parse("C_A^2*dot(p(1),p(1))")),
+    ];
+    let graph_two = vec![
+        (closure(3, "1"), parse(BUBBLE) * parse("dot(k(1),p(1))^2") * &colour),
+        (closure(2, "1"), parse("n_f^2*T_F^2*dot(p(1),p(1))^2")),
+    ];
+    let mut merged_parts = BTreeMap::<Vec<u32>, LoweredCapture>::new();
+    let mut controls = Atom::Zero;
+    for (graph, inputs) in [("one", &graph_one), ("two", &graph_two)] {
+        let control = sum(MassiveClosure::evaluate_batch(&VAKINT, &settings, inputs).unwrap());
+        let whole = lowered(&settings, StageInput::Closures(inputs), graph);
+        assert!(!whole.remnant().value.is_zero(), "{graph}: no remnant");
+        let value = evaluate(&VAKINT, &settings, &whole).unwrap();
+        assert_eq_exact(&format!("{graph}: whole"), &control, &value);
+        let parts = whole.clone().partition_spectators(&sigma).unwrap();
+        let exponents = parts.iter().map(|part| part.exponents.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            exponents,
+            vec![vec![0, 2, 2], vec![1, 1, 1], vec![2, 0, 0]],
+            "{graph}: the parts"
+        );
+        let mut recombined = Atom::Zero;
+        for part in &parts {
+            for row in part.capture.rows() {
+                assert!(
+                    sigma.iter().all(|symbol| !row.spectator.contains_symbol(*symbol)),
+                    "{graph}: {}",
+                    row.spectator
+                );
+            }
+            assert!(
+                sigma
+                    .iter()
+                    .all(|symbol| !part.capture.remnant().value.contains_symbol(*symbol)),
+                "{graph}: remnant"
+            );
+            assert_eq!(part.capture.remnant().dispositions, whole.remnant().dispositions);
+            recombined += &part.monomial * evaluate(&VAKINT, &settings, &part.capture).unwrap();
+        }
+        assert_eq_exact(&format!("{graph}: Σ monomial · part"), &value, &recombined);
+        for part in parts {
+            match merged_parts.entry(part.exponents) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(part.capture);
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    entry.get_mut().absorb(part.capture).unwrap();
+                }
+            }
+        }
+        controls += control;
+    }
+    // Per monomial: the merged parts of both graphs EQ the controls' parts.
+    let expected = by_monomial(&controls, &sigma);
+    assert_eq!(
+        expected.keys().collect::<Vec<_>>(),
+        merged_parts.keys().collect::<Vec<_>>()
+    );
+    for (exponents, capture) in &merged_parts {
+        assert_eq_exact(
+            &format!("monomial {exponents:?}"),
+            &expected[exponents],
+            &evaluate(&VAKINT, &settings, capture).unwrap(),
+        );
+    }
+}
+
+#[test]
+fn partition_refuses_non_polynomial_symbols() {
+    let sigma = symbols(&["C_A", "n_f", "T_F"]);
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let input = vec![(closure(2, "1"), direct(BUBBLE, "dot(k(1),p(1))^2", 1))];
+    let capture = lowered(&settings, StageInput::Direct(&input), "x");
+    let with_spectator = |factor: &str| {
+        let mut capture = capture.clone();
+        for group in capture.groups.values_mut() {
+            group.folded = std::mem::take(&mut group.folded)
+                .into_iter()
+                .map(|(channel, inputs)| {
+                    (
+                        Channel {
+                            coefficient: &channel.coefficient * parse(factor),
+                            ..channel
+                        },
+                        inputs,
+                    )
+                })
+                .collect();
+        }
+        capture
+    };
+    for factor in ["1/C_A", "zeta(3)*f(C_A)", "1/(C_A+n_f)", "C_A^(1/2)", "exp(n_f)"] {
+        match with_spectator(factor).partition_spectators(&sigma) {
+            Err(StageError::Invalid(message)) => {
+                assert!(
+                    message.contains("C_A") || message.contains("n_f"),
+                    "{factor}: {message}"
+                );
+                eprintln!("partition refuses {factor}: {message}");
+            }
+            other => panic!("{factor}: {other:?}"),
+        }
+    }
+    // A remnant with a non-polynomial occurrence.
+    let mut remnant = capture.clone();
+    remnant.remnant.value = parse("log(C_A)*zeta(3)");
+    assert!(matches!(
+        remnant.partition_spectators(&sigma),
+        Err(StageError::Invalid(message)) if message.contains("C_A")
+    ));
+    // A closing mass with C_A.
+    let massive = vec![(closure(2, "C_A*mUV^2"), direct(BUBBLE, "dot(k(1),p(1))^2", 1))];
+    let capture = lowered(&settings, StageInput::Direct(&massive), "mass");
+    match capture.partition_spectators(&sigma) {
+        Err(StageError::Invalid(message)) => assert!(message.contains("C_A"), "{message}"),
+        other => panic!("closing mass: {other:?}"),
+    }
+    // A polynomial spectator is accepted (control of the refusals above).
+    assert!(with_spectator("C_A^2*n_f").partition_spectators(&sigma).is_ok());
+}
+
+#[test]
+fn damaged_captures_are_refused() {
+    let (settings, inputs) = accounting_batch();
+    let capture = lowered(&settings, StageInput::Closures(&inputs), "graph=d");
+    assert!(capture.remnant().dispositions.len() >= 2);
+    let bytes = written(&capture);
+    let is_damaged = |result: Result<LoweredCapture, StageError>, what: &str| match result {
+        Err(StageError::Damaged { location, detail }) => {
+            eprintln!("damaged {what}: {location}: {detail}");
+        }
+        other => panic!("{what}: {other:?}"),
+    };
+    // One flipped body byte.
+    let (header, body) = codec::split_lowered(&bytes);
+    let offset = header.len() + bytes[header.len()..].iter().position(|b| *b == b'\n').unwrap() + 1;
+    let (_, compressed) = codec::body_sizes(&bytes);
+    for position in [offset, offset + 1, offset + compressed / 2] {
+        let mut flipped = bytes.clone();
+        flipped[position] ^= 0x10;
+        is_damaged(read_back(&flipped), "flipped body byte");
+    }
+    // The last compressed byte may end in the padding bits of the final
+    // deflate block: a flip there either is refused or decodes to the very
+    // same body (the digest covers the uncompressed body).
+    for mask in [0x01, 0x10, 0x80] {
+        let mut flipped = bytes.clone();
+        flipped[offset + compressed - 1] ^= mask;
+        match read_back(&flipped) {
+            Err(StageError::Damaged { .. }) => {}
+            Ok(read) => {
+                assert_eq!(read.fingerprint(), capture.fingerprint());
+                assert_eq!(written(&read), bytes, "a padding flip changed the data");
+            }
+            Err(other) => panic!("last byte flip {mask:#x}: {other:?}"),
+        }
+    }
+    // Header lines.
+    let replace = |from: &str, to: &str| {
+        let text = String::from_utf8_lossy(&bytes[..offset]).into_owned();
+        let line = text.lines().find(|line| line.starts_with(from)).unwrap().to_owned();
+        let to = if to.is_empty() { String::new() } else { format!("{to}\n") };
+        let mut changed = text.replacen(&format!("{line}\n"), &to, 1).into_bytes();
+        changed.extend_from_slice(&bytes[offset..]);
+        changed
+    };
+    assert!(matches!(
+        read_back(&replace("library ", "library p-library:scope=1-3:other")),
+        Err(StageError::Incompatible {
+            field: "library",
+            ..
+        })
+    ));
+    assert!(matches!(
+        read_back(&replace("families ", "families 0000")),
+        Err(StageError::Incompatible {
+            field: "families",
+            ..
+        })
+    ));
+    is_damaged(read_back(&replace("semantics ", "semantics vakint.p-stages.semantics.0")), "semantics");
+    is_damaged(read_back(&replace("schema ", "schema vakint.p-lowered.v0")), "schema");
+    is_damaged(read_back(&replace("fold ", "")), "missing key");
+    is_damaged(read_back(&replace("origin ", "origin changed")), "digest over the header");
+    // Body sections, resealed with a valid digest.
+    let reseal = |header: &str, body: &codec::LoweredBody| codec::seal_lowered_for_tests(header, body);
+    assert_eq!(reseal(&header, &body), bytes, "the test reseal is not the writer's");
+    let changed = |change: &dyn Fn(&mut codec::LoweredBody)| {
+        let mut body = body.clone();
+        change(&mut body);
+        read_back(&reseal(&header, &body))
+    };
+    is_damaged(changed(&|body| body.contexts[0].head = 99_999), "atom id out of range");
+    is_damaged(changed(&|body| body.channels[0].context = 77), "context id out of range");
+    is_damaged(changed(&|body| body.blocks[0].channel = 77), "channel id out of range");
+    is_damaged(
+        changed(&|body| body.presentations[0].1 = (body.presentations[0].1 + 1) % 80),
+        "foreign family",
+    );
+    is_damaged(changed(&|body| body.presentations[0].0 += 100_000), "foreign presentation");
+    is_damaged(
+        changed(&|body| {
+            body.contexts[0].extra = 1;
+            body.contexts[0].cut = -1;
+        }),
+        "context invariant",
+    );
+    is_damaged(changed(&|body| body.basis_d[0].1 = "7".into()), "d-form");
+    is_damaged(
+        changed(&|body| {
+            let basis = body.atoms.len() as u64;
+            body.atoms.push("vakint::f(vakint::ε)".into());
+            body.basis_d.push((basis, "1".into()));
+            body.blocks[0].basis = basis;
+        }),
+        "non-ε basis",
+    );
+    is_damaged(changed(&|body| body.blocks[0].rows[0].1 = Rational::zero()), "zero row");
+    is_damaged(
+        changed(&|body| {
+            let block = body.blocks[0].clone();
+            body.blocks.push(block);
+        }),
+        "repeated row",
+    );
+    is_damaged(changed(&|body| body.dispositions[0].outcome = 7), "unknown outcome code");
+    is_damaged(changed(&|body| body.dispositions[0].reason = 9), "unknown reason code");
+    is_damaged(changed(&|body| body.dispositions.swap(0, 1)), "unsorted dispositions");
+    is_damaged(
+        changed(&|body| {
+            let leaf = body.dispositions[0].clone();
+            body.dispositions.insert(0, leaf);
+        }),
+        "repeated disposition",
+    );
+    is_damaged(changed(&|body| body.remnant_counts.push((9, 1))), "unknown remnant reason");
+    is_damaged(
+        changed(&|body| body.tensors.push((0, "tensor".into()))),
+        "nonempty tensors section",
+    );
+    // A counts line that disagrees with the body.
+    let counted = header.replacen("rows=", "rows=1", 1);
+    is_damaged(read_back(&reseal(&counted, &body)), "counts");
+    // The text twin.
+    let text = capture.write_text();
+    let row = text.lines().find(|line| line.starts_with("row\t")).unwrap();
+    let mut fields = row.split('\t').map(str::to_owned).collect::<Vec<_>>();
+    fields[1] = "42".into();
+    let changed_text = text.replacen(row, &fields.join("\t"), 1);
+    is_damaged(LoweredCapture::read_text(&VAKINT, &changed_text), "text: digest");
+    // Reduced and series captures.
+    let (reduced, _) = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).unwrap();
+    let mut reduced_bytes = Vec::new();
+    reduced.write(&mut reduced_bytes).unwrap();
+    let start = reduced_bytes
+        .windows(13)
+        .position(|window| window == b"body deflate ")
+        .unwrap();
+    let start = start + reduced_bytes[start..].iter().position(|b| *b == b'\n').unwrap() + 1;
+    let mut flipped = reduced_bytes.clone();
+    flipped[start + 3] ^= 0x01;
+    assert!(matches!(
+        ReducedCapture::read(&VAKINT, &mut flipped.as_slice()),
+        Err(StageError::Damaged { .. })
+    ));
+    // The preconditions of the staged path.
+    assert!(matches!(
+        check_staged(&settings, FoldMode::Basis, "direct", false),
+        Err(StageError::Precondition(_))
+    ));
+    assert!(matches!(
+        check_staged(&settings, FoldMode::Coefficient, "legacy", false),
+        Err(StageError::Precondition(_))
+    ));
+    assert!(matches!(
+        check_staged(&settings, FoldMode::Coefficient, "direct", true),
+        Err(StageError::Precondition(_))
+    ));
+}
+
+#[test]
+fn bucket_directory_job() {
+    let base = rustred(4, LoopNormalizationFactor::MSbar);
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let (_, direct_settings, direct_inputs, _) = direct_fixtures()
+        .into_iter()
+        .find(|(name, ..)| name == "mass scaling")
+        .unwrap();
+    assert_eq!(
+        direct_settings.integral_normalization_factor,
+        settings.integral_normalization_factor
+    );
+    let (_, boundary_settings, boundary, _) = boundary_fixtures()
+        .into_iter()
+        .find(|(name, ..)| name.starts_with(":1583"))
+        .unwrap();
+    assert_eq!(
+        boundary_settings.number_of_terms_in_epsilon_expansion,
+        settings.number_of_terms_in_epsilon_expansion
+    );
+    let direct_capture = lowered(&settings, StageInput::Direct(&direct_inputs), "direct");
+    let boundary_capture = lowered(
+        &settings,
+        StageInput::Boundary(&boundary, BoundaryOptions::default()),
+        "boundary",
+    );
+    let control = (sum(
+        MassiveClosure::evaluate_direct_batch(&VAKINT, &settings, &direct_inputs).unwrap(),
+    ) + boundary
+        .evaluate_with_stats(&VAKINT, &settings, BoundaryOptions::default())
+        .unwrap()
+        .0)
+        .expand();
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("in");
+    let output = directory.path().join("out");
+    std::fs::create_dir_all(&input).unwrap();
+    for (name, capture) in [("a-direct", &direct_capture), ("b-boundary", &boundary_capture)] {
+        std::fs::write(input.join(format!("{name}.lowered.vks")), written(capture)).unwrap();
+    }
+    // Not a capture file: ignored.
+    std::fs::write(input.join("notes.txt"), "not a capture").unwrap();
+    let (merged, _) =
+        LoweredCapture::merge_all([direct_capture.clone(), boundary_capture.clone()]).unwrap();
+    let bound = merged.exact_through_bound().unwrap();
+    let finalize_options = FinalizeOptions::new(bound);
+    let stats = run_bucket_directory(
+        &VAKINT,
+        &base,
+        &input,
+        &output,
+        "bucket",
+        &ReduceOptions::default(),
+        &finalize_options,
+    )
+    .unwrap();
+    let series_text = std::fs::read_to_string(output.join("bucket.series.txt")).unwrap();
+    let series = SeriesCapture::read_text(&series_text).unwrap();
+    assert_eq!(series.exact_through, bound);
+    assert_eq_exact(
+        "bucket directory",
+        &truncated_value(merged.header(), &control, series.epsilon, bound),
+        &series.truncated(bound).to_atom(),
+    );
+    let in_memory = reduce_and_finalize_bucket(
+        &VAKINT,
+        &settings,
+        [Ok(direct_capture.clone()), Ok(boundary_capture.clone())],
+        &ReduceOptions::default(),
+        &finalize_options,
+    )
+    .unwrap();
+    let reduced = ReducedCapture::read(
+        &VAKINT,
+        &mut std::fs::File::open(output.join("bucket.reduced.vks")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reduced.fingerprint(), in_memory.reduced.fingerprint());
+    assert_eq!(stats.reduced_fingerprint, reduced.fingerprint());
+    assert_eq!(stats.series_digest, series.digest());
+    assert_eq!(in_memory.series.digest(), series.digest());
+    let json = std::fs::read_to_string(output.join("bucket.stats.json")).unwrap();
+    let parsed: BucketStats = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed.schema, "vakint.p-stage-stats.v1");
+    assert_eq!(parsed.captures, 2);
+    assert_eq!(parsed.lowered, merged.size());
+    assert_eq!(parsed.merge.rows_in, direct_capture.size().rows + boundary_capture.size().rows);
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let keys = value.as_object().unwrap().keys().cloned().collect::<BTreeSet<_>>();
+    let expected = [
+        "schema",
+        "captures",
+        "merge",
+        "merge_resources",
+        "lowered",
+        "reduce",
+        "finalize",
+        "resources",
+        "reduced_fingerprint",
+        "series_digest",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect::<BTreeSet<_>>();
+    assert_eq!(keys, expected);
+    for (section, fields) in [
+        ("merge", &["rows_in", "rows_out", "cancelled", "depth_lowered", "contexts_only_left", "contexts_only_right"][..]),
+        ("resources", &["wall_seconds", "thread_cpu_seconds", "process_cpu_seconds", "peak_rss_before_bytes", "peak_rss_after_bytes", "rss_after_bytes"][..]),
+        ("reduce", &["resources", "contexts", "channels", "empty_channels", "requests", "input_pairs", "output_terms", "prepare_seconds", "library_seconds", "remnant_dispositions", "per_request"][..]),
+        ("finalize", &["resources", "contexts", "entries", "finalize_calls", "output_terms", "remnant_dispositions", "exact_through", "required_order", "render_seconds"][..]),
+    ] {
+        for field in fields {
+            assert!(value[section].get(field).is_some(), "{section}.{field} missing");
+        }
+    }
+    let mut files = std::fs::read_dir(&output)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    files.sort();
+    assert_eq!(files, ["bucket.reduced.vks", "bucket.series.txt", "bucket.stats.json"]);
+    // An empty directory, and a required order above the bound: refused,
+    // nothing written.
+    let empty = directory.path().join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let nothing = directory.path().join("nothing");
+    assert!(matches!(
+        run_bucket_directory(&VAKINT, &base, &empty, &nothing, "bucket", &ReduceOptions::default(), &finalize_options),
+        Err(StageError::Invalid(message)) if message.contains("empty bucket")
+    ));
+    assert!(matches!(
+        run_bucket_directory(&VAKINT, &base, &input, &nothing, "bucket", &ReduceOptions::default(), &FinalizeOptions::new(bound + 1)),
+        Err(StageError::DepthBelowRequired { .. })
+    ));
+    assert!(!nothing.exists(), "a refused job wrote {}", nothing.display());
+    assert!(matches!(
+        reduce_and_finalize_bucket(&VAKINT, &settings, std::iter::empty(), &ReduceOptions::default(), &finalize_options),
+        Err(StageError::Invalid(message)) if message == "invalid stage input: empty bucket" || message == "empty bucket"
+    ));
+    eprintln!("bucket stats: {json}");
 }

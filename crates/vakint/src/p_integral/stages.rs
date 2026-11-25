@@ -395,13 +395,38 @@ pub struct StageHeader {
     zero_prune: String,
     fold: String,
     finalizer: String,
-    /// Informational (never compared); written by the capture codec (WP3).
-    #[allow(dead_code)]
+    /// Informational (never compared); written by the capture codec.
     vakint: String,
     provenance: BTreeMap<String, String>,
-    /// Informational (never compared); written by the capture codec (WP3).
-    #[allow(dead_code)]
+    /// Informational (never compared); written by the capture codec.
     origin: String,
+    /// The library the header was made from or checked against (the
+    /// coefficient context of the basis d-forms the codec writes); never
+    /// compared.
+    handle: LibraryRef,
+}
+
+/// A loaded p library, held by a header for the codec; equal to every
+/// other (headers compare by the library identity).
+#[derive(Clone, Default)]
+pub(crate) struct LibraryRef(pub(crate) Option<Arc<crate::rustred_evaluation::p_data::PLibraryHandle>>);
+
+impl PartialEq for LibraryRef {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for LibraryRef {}
+
+impl std::fmt::Debug for LibraryRef {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(if self.0.is_some() {
+            "LibraryRef(loaded)"
+        } else {
+            "LibraryRef(none)"
+        })
+    }
 }
 
 /// The spelling of a normalisation in a header.
@@ -430,6 +455,13 @@ fn parse_normalization(spelling: &str) -> Option<LoopNormalizationFactor> {
 /// as a header stores it).
 pub(crate) fn settings_symbol(name: &str) -> Symbol {
     vk_symbol!(name)
+}
+
+/// An atom of a capture file or form (a canonical string), parsed in
+/// vakint's namespace after [`Vakint::initialize_vakint_symbols`].
+pub(crate) fn parse_stage_atom(text: &str) -> Result<Atom, String> {
+    Vakint::initialize_vakint_symbols();
+    crate::utils::vakint_macros::vk_parse!(text)
 }
 
 /// The full name of a settings symbol (`ε` → `vakint::ε`).
@@ -465,28 +497,36 @@ fn finalizer_line(vakint: &Vakint) -> String {
     )
 }
 
+/// The `families` hash of a library (blake3 over `index name loops arity` of
+/// every [`super::P_FAMILIES`] entry, `-` for a top it does not hold) and its
+/// presentation id → family name table.
+pub(crate) fn library_tables(
+    handle: &crate::rustred_evaluation::p_data::PLibraryHandle,
+) -> Result<(String, BTreeMap<u32, &'static str>), StageError> {
+    let mut families = blake3::Hasher::new();
+    let mut presentations = BTreeMap::new();
+    for (index, family) in super::P_FAMILIES.iter().enumerate() {
+        let arity = if handle.holds(index) {
+            let top = handle.top(index)?;
+            presentations.insert(top.presentation.0, family.name);
+            top.arity.to_string()
+        } else {
+            "-".to_owned()
+        };
+        families.update(format!("{index} {} {} {arity}\n", family.name, family.loops).as_bytes());
+    }
+    Ok((families.finalize().to_hex().to_string(), presentations))
+}
+
 impl StageHeader {
     /// The header of a capture lowered with `settings` by `vakint` (its p
     /// library, master catalogue and the process's fold and prune modes).
     pub fn of(vakint: &Vakint, settings: &VakintSettings) -> Result<Self, StageError> {
         let handle = vakint.p_library()?;
-        let mut families = blake3::Hasher::new();
-        let mut presentations = BTreeMap::new();
-        for (index, family) in super::P_FAMILIES.iter().enumerate() {
-            let arity = if handle.holds(index) {
-                let top = handle.top(index)?;
-                presentations.insert(top.presentation.0, family.name);
-                top.arity.to_string()
-            } else {
-                "-".to_owned()
-            };
-            families.update(
-                format!("{index} {} {} {arity}\n", family.name, family.loops).as_bytes(),
-            );
-        }
+        let (families, presentations) = library_tables(&handle)?;
         Ok(Self {
             library: handle.library.identity(),
-            families: families.finalize().to_hex().to_string(),
+            families,
             presentations,
             semantics: STAGE_SEMANTICS.to_owned(),
             epsilon: symbol_name(&settings.epsilon_symbol),
@@ -502,6 +542,7 @@ impl StageHeader {
             vakint: env!("CARGO_PKG_VERSION").to_owned(),
             provenance: BTreeMap::new(),
             origin: String::new(),
+            handle: LibraryRef(Some(handle)),
         })
     }
 
@@ -1012,6 +1053,514 @@ impl LoweredCapture {
     }
 }
 
+// ---------------------------------------------------------------- merging
+
+/// What a merge of lowered captures did (section 6 of the design).
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeReport {
+    /// Rows of the merged captures before the merge.
+    pub rows_in: usize,
+    /// Rows of the result.
+    pub rows_out: usize,
+    /// Rows that met a row with the same key and cancelled to zero (both
+    /// rows are gone: `rows_in = rows_out + overlaps + cancelled`).
+    pub cancelled: usize,
+    /// Contexts present on both sides with different depths (the result
+    /// keeps the smaller depth).
+    pub depth_lowered: usize,
+    /// Contexts present on one side only.
+    pub contexts_only_left: usize,
+    pub contexts_only_right: usize,
+}
+
+/// One part of [`LoweredCapture::partition_spectators`]: the rows whose
+/// spectators carry the monomial `Π symbols[i]^exponents[i]`, with that
+/// monomial removed from their spectators.
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub struct SpectatorPart {
+    /// Aligned with the partition's symbols.
+    pub exponents: Vec<u32>,
+    /// `Π symbols[i]^exponents[i]` (`1` for the all-zero exponents).
+    pub monomial: Atom,
+    pub capture: LoweredCapture,
+}
+
+/// Drop empty bases, then empty channels, then empty groups.
+fn prune(groups: &mut BTreeMap<TerminalContext, LoweredGroup>) {
+    for group in groups.values_mut() {
+        for inputs in group.folded.values_mut() {
+            inputs.by_basis.retain(|_, keys| !keys.is_empty());
+        }
+        group.folded.retain(|_, inputs| !inputs.by_basis.is_empty());
+    }
+    groups.retain(|_, group| !group.folded.is_empty());
+}
+
+/// The smaller of two optional orders, a `None` side ignored.
+fn min_order(left: Option<i64>, right: Option<i64>) -> Option<i64> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left.min(right)),
+        (order, None) | (None, order) => order,
+    }
+}
+
+/// Merge `from` into the group `into` of the same context: the smaller depth
+/// and truncation, rows added ([`super::massive::absorb_folded`]). Returns
+/// whether the depths differed and the number of row keys present on both
+/// sides.
+fn absorb_group(into: &mut LoweredGroup, from: LoweredGroup) -> (bool, usize) {
+    let lowered = into.epsilon_terms != from.epsilon_terms;
+    into.epsilon_terms = into.epsilon_terms.min(from.epsilon_terms);
+    into.truncate = min_order(into.truncate, from.truncate);
+    let mut overlaps = 0;
+    for (channel, inputs) in &from.folded {
+        let Some(target) = into.folded.get(channel) else {
+            continue;
+        };
+        for (basis, keys) in &inputs.by_basis {
+            if let Some(present) = target.by_basis.get(basis) {
+                overlaps += keys.keys().filter(|key| present.contains_key(*key)).count();
+            }
+        }
+    }
+    super::massive::absorb_folded(&mut into.folded, from.folded);
+    (lowered, overlaps)
+}
+
+/// Add `group` to the group of `context` in `groups` ([`absorb_group`]).
+fn add_group(
+    groups: &mut BTreeMap<TerminalContext, LoweredGroup>,
+    context: TerminalContext,
+    group: LoweredGroup,
+) {
+    match groups.entry(context) {
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            let LoweredGroup {
+                epsilon_terms,
+                truncate,
+                folded,
+            } = group;
+            let target = entry.insert(LoweredGroup {
+                epsilon_terms,
+                truncate,
+                folded: BTreeMap::new(),
+            });
+            super::massive::absorb_folded(&mut target.folded, folded);
+        }
+        std::collections::btree_map::Entry::Occupied(mut entry) => {
+            absorb_group(entry.get_mut(), group);
+        }
+    }
+}
+
+/// Merge the provenance of `other` into `into`: equal keys keep the sorted
+/// union of their `;`-separated values (independent of the merge order).
+fn merge_provenance(into: &mut BTreeMap<String, String>, other: &BTreeMap<String, String>) {
+    for (key, value) in other {
+        match into.get_mut(key) {
+            None => {
+                into.insert(key.clone(), value.clone());
+            }
+            Some(present) if present != value => {
+                let values = present
+                    .split(';')
+                    .chain(value.split(';'))
+                    .map(str::to_owned)
+                    .collect::<BTreeSet<_>>();
+                *present = values.into_iter().collect::<Vec<_>>().join(";");
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+impl Remnant {
+    /// Add `other`: values summed, the smaller order (a `None` side ignored),
+    /// counts summed per reason, dispositions concatenated, sorted and
+    /// deduplicated (an identical record audits the same leaf of the same
+    /// call, e.g. after merging a capture with a scaled copy of itself).
+    fn absorb(&mut self, other: Remnant) {
+        self.value = (&self.value + &other.value).expand();
+        self.exact_through = min_order(self.exact_through, other.exact_through);
+        for (reason, count) in other.counts {
+            *self.counts.entry(reason).or_default() += count;
+        }
+        self.dispositions.extend(other.dispositions);
+        self.dispositions.sort();
+        self.dispositions.dedup();
+    }
+}
+
+/// `atom = Π symbols[i]^e_i · rest` with integer `e_i ≥ 0` and `rest` free
+/// of every symbol, for a monomial `atom` (a product or a single factor).
+/// `Invalid` (naming the atom) when a symbol has a negative or non-integer
+/// exponent or occurs inside a function argument, a sum or another power.
+fn split_monomial(atom: &Atom, symbols: &[Symbol]) -> Result<(Vec<u32>, Atom), StageError> {
+    let mut exponents = vec![0u32; symbols.len()];
+    let mut rest = Atom::num(1);
+    let factors = match atom.as_view() {
+        AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+        other => vec![other],
+    };
+    let index_of = |view: AtomView| match view {
+        AtomView::Var(var) => symbols.iter().position(|symbol| *symbol == var.get_symbol()),
+        _ => None,
+    };
+    for factor in factors {
+        if let Some(index) = index_of(factor) {
+            exponents[index] += 1;
+            continue;
+        }
+        if let AtomView::Pow(power) = factor {
+            let (base, exponent) = power.get_base_exp();
+            if let Some(index) = index_of(base) {
+                let exponent = crate::get_integer_from_atom(exponent)
+                    .filter(|exponent| *exponent >= 1)
+                    .and_then(|exponent| u32::try_from(exponent).ok())
+                    .ok_or_else(|| {
+                        StageError::Invalid(format!(
+                            "the partition symbol {base} has a negative or non-integer exponent in {factor} (spectator {atom})"
+                        ))
+                    })?;
+                exponents[index] += exponent;
+                continue;
+            }
+        }
+        if symbols.iter().any(|symbol| factor.contains_symbol(*symbol)) {
+            return Err(StageError::Invalid(format!(
+                "a partition symbol inside {factor} (spectator {atom}): not a polynomial factor"
+            )));
+        }
+        rest *= factor.to_owned();
+    }
+    Ok((exponents, rest))
+}
+
+/// The atoms of a context (closing momentum and mass², head).
+fn context_atoms(context: &TerminalContext) -> Vec<&Atom> {
+    let mut atoms = vec![&context.head];
+    if let Finalizer::Closure {
+        momentum,
+        mass_squared,
+        ..
+    } = &context.finalizer
+    {
+        atoms.push(momentum);
+        atoms.push(mass_squared);
+    }
+    atoms
+}
+
+impl LoweredCapture {
+    /// Add `other` to this capture (a bucket merge, section 6 of the
+    /// design). Refused ([`StageError::Incompatible`], the first differing
+    /// field) unless the headers agree on everything but the vakint version,
+    /// the provenance and the origin. Rows merge only on equal (context,
+    /// channel, basis, presentation, powers), by exact rational addition;
+    /// zero rows, then empty bases, channels and groups are dropped.
+    /// Different contexts stay separate groups; the same context keeps the
+    /// smaller depth and truncation. Remnants add ([`Remnant`]); the
+    /// provenance is merged and the origin becomes `merged`. Commutative and
+    /// associative: the fingerprint and the written bytes do not depend on
+    /// the merge order.
+    pub fn absorb(&mut self, other: LoweredCapture) -> Result<MergeReport, StageError> {
+        self.header.check_compatible(&other.header)?;
+        let left_rows = self.size().rows;
+        let right_rows = other.size().rows;
+        let LoweredCapture {
+            header,
+            groups,
+            remnant,
+        } = other;
+        let mut report = MergeReport {
+            rows_in: left_rows + right_rows,
+            contexts_only_left: self
+                .groups
+                .keys()
+                .filter(|context| !groups.contains_key(*context))
+                .count(),
+            ..MergeReport::default()
+        };
+        let mut overlaps = 0;
+        for (context, group) in groups {
+            match self.groups.entry(context) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    report.contexts_only_right += 1;
+                    entry.insert(group);
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    let (lowered, common) = absorb_group(entry.get_mut(), group);
+                    report.depth_lowered += usize::from(lowered);
+                    overlaps += common;
+                }
+            }
+        }
+        prune(&mut self.groups);
+        self.remnant.absorb(remnant);
+        merge_provenance(&mut self.header.provenance, &header.provenance);
+        self.header.origin = "merged".to_owned();
+        report.rows_out = self.size().rows;
+        report.cancelled = report.rows_in - report.rows_out - overlaps;
+        Ok(report)
+    }
+
+    /// Merge every capture of `captures` into the first ([`Self::absorb`],
+    /// one at a time). The report sums the steps; `rows_in` counts the rows
+    /// of every input capture. `Invalid` for no capture.
+    pub fn merge_all(
+        captures: impl IntoIterator<Item = LoweredCapture>,
+    ) -> Result<(LoweredCapture, MergeReport), StageError> {
+        let (merged, report, _) = merge_stream(captures.into_iter().map(Ok))?;
+        Ok((merged, report))
+    }
+
+    /// Multiply every row value and the remnant value by the exact rational
+    /// `factor` (the colour or multiplicity a caller applies outside). A zero
+    /// factor empties the rows and the remnant value and keeps the
+    /// dispositions, counts and order (audit data).
+    pub fn scale(&mut self, factor: &Rational) -> Result<(), StageError> {
+        if factor.is_zero() {
+            self.groups.clear();
+            self.remnant.value = Atom::Zero;
+            return Ok(());
+        }
+        for group in self.groups.values_mut() {
+            for inputs in group.folded.values_mut() {
+                for keys in inputs.by_basis.values_mut() {
+                    for value in keys.values_mut() {
+                        *value *= factor;
+                    }
+                }
+            }
+        }
+        self.remnant.value = (&self.remnant.value * Atom::num(factor.clone())).expand();
+        Ok(())
+    }
+
+    /// Rename the closing head `from` to `to` in the contexts (head, closing
+    /// momentum and mass²), the channels (head and spectator) and the
+    /// remnant value, so that graphs closed on different heads merge
+    /// (section 6). Refused (`Invalid`) when `to` already occurs in a
+    /// spectator or in the remnant: the rename would not be invertible.
+    /// Contexts that become equal merge as in [`Self::absorb`].
+    pub fn rename_head(&mut self, from: &Atom, to: &Atom) -> Result<(), StageError> {
+        if from == to {
+            return Ok(());
+        }
+        for group in self.groups.values() {
+            for channel in group.folded.keys() {
+                if channel.coefficient.contains(to.as_view()) {
+                    return Err(StageError::Invalid(format!(
+                        "rename_head: {to} already occurs in the spectator {}",
+                        channel.coefficient
+                    )));
+                }
+            }
+        }
+        if self.remnant.value.contains(to.as_view()) {
+            return Err(StageError::Invalid(format!(
+                "rename_head: {to} already occurs in the remnant"
+            )));
+        }
+        let rename = |atom: &Atom| atom.replace(from.to_pattern()).with(to.to_pattern());
+        for (context, group) in std::mem::take(&mut self.groups) {
+            let renamed = TerminalContext {
+                finalizer: match &context.finalizer {
+                    Finalizer::Closure {
+                        momentum,
+                        mass_squared,
+                        power,
+                    } => Finalizer::Closure {
+                        momentum: rename(momentum),
+                        mass_squared: rename(mass_squared),
+                        power: *power,
+                    },
+                    Finalizer::Plain => Finalizer::Plain,
+                },
+                head: rename(&context.head),
+                ..context
+            };
+            renamed.validate()?;
+            let mut folded = BTreeMap::new();
+            for (channel, inputs) in group.folded {
+                let channel = Channel {
+                    head: rename(&channel.head),
+                    coefficient: rename(&channel.coefficient),
+                    ..channel
+                };
+                super::massive::absorb_folded(&mut folded, BTreeMap::from([(channel, inputs)]));
+            }
+            add_group(&mut self.groups, renamed, LoweredGroup { folded, ..group });
+        }
+        prune(&mut self.groups);
+        self.remnant.value = rename(&self.remnant.value).expand();
+        Ok(())
+    }
+
+    /// Split the capture by the monomials of `symbols` (colour invariants,
+    /// `n_f`) in its spectators (A2 of the design). Every channel spectator
+    /// is a monomial; it is written `m · r` with `m = Π σ^e` (integer `e ≥ 0`)
+    /// and `r` free of every σ, and the channel's rows move unchanged to the
+    /// part of `m` under the spectator `r`. The remnant value is expanded and
+    /// split summand by summand the same way. Exact:
+    /// `Σ monomial · value(part) = value(whole)`.
+    ///
+    /// The parts are sorted by exponents; monomial `1` is a part when some
+    /// spectator or remnant summand is free of every σ. Every part keeps the
+    /// header, the remnant's order, counts and dispositions (they audit the
+    /// call; a truncated remnant is exact only through its order in every
+    /// part). A capture without rows and remnant value gives one part,
+    /// monomial `1`.
+    ///
+    /// `Invalid` (naming the atom) for a σ with a negative or non-integer
+    /// exponent, a σ inside a function argument, a sum or another power, and
+    /// a σ in a context (closing momentum, mass², head).
+    pub fn partition_spectators(self, symbols: &[Symbol]) -> Result<Vec<SpectatorPart>, StageError> {
+        for context in self.groups.keys() {
+            for atom in context_atoms(context) {
+                if symbols.iter().any(|symbol| atom.contains_symbol(*symbol)) {
+                    return Err(StageError::Invalid(format!(
+                        "a partition symbol in the context atom {atom}"
+                    )));
+                }
+            }
+        }
+        #[derive(Default)]
+        struct Part {
+            groups: BTreeMap<TerminalContext, LoweredGroup>,
+            remnant: Atom,
+        }
+        let mut parts = BTreeMap::<Vec<u32>, Part>::new();
+        for (context, group) in self.groups {
+            for (channel, inputs) in group.folded {
+                let (exponents, rest) = split_monomial(&channel.coefficient, symbols)?;
+                let channel = Channel {
+                    coefficient: rest,
+                    ..channel
+                };
+                add_group(
+                    &mut parts.entry(exponents).or_default().groups,
+                    context.clone(),
+                    LoweredGroup {
+                        epsilon_terms: group.epsilon_terms,
+                        truncate: group.truncate,
+                        folded: BTreeMap::from([(channel, inputs)]),
+                    },
+                );
+            }
+        }
+        let value = self.remnant.value.expand();
+        let summands = match value.as_view() {
+            AtomView::Add(sum) => sum.iter().map(|term| term.to_owned()).collect::<Vec<_>>(),
+            _ if value.is_zero() => Vec::new(),
+            _ => vec![value.clone()],
+        };
+        for summand in summands {
+            let (exponents, rest) = split_monomial(&summand, symbols)?;
+            parts.entry(exponents).or_default().remnant += rest;
+        }
+        if parts.is_empty() {
+            parts.insert(vec![0; symbols.len()], Part::default());
+        }
+        Ok(parts
+            .into_iter()
+            .map(|(exponents, part)| {
+                let monomial = symbols
+                    .iter()
+                    .zip(&exponents)
+                    .filter(|(_, exponent)| **exponent > 0)
+                    .fold(Atom::num(1), |monomial, (symbol, exponent)| {
+                        monomial * Atom::var(*symbol).pow(Atom::num(i64::from(*exponent)))
+                    });
+                let mut groups = part.groups;
+                prune(&mut groups);
+                SpectatorPart {
+                    exponents,
+                    monomial,
+                    capture: LoweredCapture {
+                        header: self.header.clone(),
+                        groups,
+                        remnant: Remnant {
+                            value: part.remnant.expand(),
+                            exact_through: self.remnant.exact_through,
+                            counts: self.remnant.counts.clone(),
+                            dispositions: self.remnant.dispositions.clone(),
+                        },
+                    },
+                }
+            })
+            .collect())
+    }
+}
+
+/// Merge a stream of captures into the first, one at a time (the memory peak
+/// is the merged capture plus one). Returns the merge, the summed report and
+/// the number of captures; `Invalid("empty bucket")` for none.
+fn merge_stream(
+    mut captures: impl Iterator<Item = Result<LoweredCapture, StageError>>,
+) -> Result<(LoweredCapture, MergeReport, usize), StageError> {
+    let Some(first) = captures.next() else {
+        return Err(StageError::Invalid("empty bucket".to_owned()));
+    };
+    let mut merged = first?;
+    let mut report = MergeReport {
+        rows_in: merged.size().rows,
+        ..MergeReport::default()
+    };
+    let mut count = 1;
+    for capture in captures {
+        let capture = capture?;
+        let rows = capture.size().rows;
+        let step = merged.absorb(capture)?;
+        report.rows_in += rows;
+        report.cancelled += step.cancelled;
+        report.depth_lowered += step.depth_lowered;
+        report.contexts_only_left += step.contexts_only_left;
+        report.contexts_only_right += step.contexts_only_right;
+        count += 1;
+    }
+    report.rows_out = merged.size().rows;
+    Ok((merged, report, count))
+}
+
+impl ReducedCapture {
+    /// Add `other` (a bucket merge of reduced captures, D13): the entries
+    /// are concatenated (finalisation is linear and per entry); the same
+    /// context keeps the smaller depth and truncation and the union of its
+    /// lowered loop counts; the remnants add. Refused (`Incompatible`) unless
+    /// the headers and the reduction lines agree.
+    pub fn absorb(&mut self, other: ReducedCapture) -> Result<(), StageError> {
+        self.header.check_compatible(&other.header)?;
+        if self.reduction != other.reduction {
+            return Err(StageError::Incompatible {
+                field: "reduction",
+                left: self.reduction.clone(),
+                right: other.reduction,
+            });
+        }
+        self.entries.extend(other.entries);
+        for (context, group) in other.groups {
+            match self.groups.entry(context) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(group);
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    let target = entry.get_mut();
+                    target.epsilon_terms = target.epsilon_terms.min(group.epsilon_terms);
+                    target.truncate = min_order(target.truncate, group.truncate);
+                    target.loops.extend(group.loops);
+                }
+            }
+        }
+        self.remnant.absorb(other.remnant);
+        merge_provenance(&mut self.header.provenance, &other.header.provenance);
+        self.header.origin = "merged".to_owned();
+        Ok(())
+    }
+}
+
 // ---------------------------------------------------------------- builder
 
 /// The message of the sentinel error a policy refusal travels as through the
@@ -1207,15 +1756,7 @@ impl CaptureBuilder {
         }
         // Rows that cancelled leave empty bases, channels and groups: drop them.
         let mut groups = std::mem::take(&mut self.groups);
-        for group in groups.values_mut() {
-            for inputs in group.folded.values_mut() {
-                inputs.by_basis.retain(|_, keys| !keys.is_empty());
-            }
-            group
-                .folded
-                .retain(|_, inputs| !inputs.by_basis.is_empty());
-        }
-        groups.retain(|_, group| !group.folded.is_empty());
+        prune(&mut groups);
         for (context, group) in &groups {
             context.validate_with(group.folded.keys())?;
         }
@@ -1483,9 +2024,29 @@ pub struct ReducedEntry {
 #[derive(Clone, Debug)]
 pub struct ReducedCapture {
     header: StageHeader,
+    /// The header line of d) (`uncovered=<Reject|Retain> onto_masters=true`).
+    reduction: String,
     entries: Vec<ReducedEntry>,
     groups: BTreeMap<TerminalContext, ReducedGroup>,
     remnant: Remnant,
+}
+
+/// The `reduction` header line of a capture reduced with `settings`: the
+/// coverage policy of its requests (Retain only for `rustred_p_uncovered =
+/// Retain` with the Retain master mode, as the p requests choose it) and
+/// `onto_masters=true`.
+fn reduction_line(settings: &VakintSettings) -> String {
+    let retain = settings.rustred_p_uncovered == crate::RustRedPUncoveredPolicy::Retain
+        && master_mode(settings) == RustRedMasterMode::Retain
+        && settings
+            .evaluation_order
+            .0
+            .iter()
+            .any(|method| matches!(method, EvaluationMethod::RustRed(_)));
+    format!(
+        "uncovered={} onto_masters=true",
+        if retain { "Retain" } else { "Reject" }
+    )
 }
 
 /// The depth of one context of a reduced capture and the loop counts of all
@@ -1613,6 +2174,7 @@ impl ReducedCapture {
     ) -> Self {
         Self {
             header,
+            reduction: "uncovered=Reject onto_masters=true".to_owned(),
             entries,
             groups,
             remnant,
@@ -1634,13 +2196,32 @@ impl ReducedCapture {
 /// free of ε; under `Retain` a coefficient may hold unexpanded ε-dependent
 /// master factors (the inline Retain value is not a Laurent polynomial
 /// either), and only the explicit powers of ε are split off.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// Equality compares the values (header, ε, valuation, coefficients and
+/// `exact_through`), not the audit lines of the finalisation (the order the
+/// finalising call required and its master mode).
+#[derive(Clone, Debug)]
 pub struct SeriesCapture {
     header: StageHeader,
     pub epsilon: Symbol,
     pub valuation: i64,
     pub coefficients: Vec<Atom>,
     pub exact_through: i64,
+    /// The order the finalising call required (audit; `None` for a series
+    /// built from an Atom).
+    required_order: Option<i64>,
+    /// The master mode of the finalising call (audit).
+    master_mode: Option<String>,
+}
+
+impl PartialEq for SeriesCapture {
+    fn eq(&self, other: &Self) -> bool {
+        self.header == other.header
+            && self.epsilon == other.epsilon
+            && self.valuation == other.valuation
+            && self.coefficients == other.coefficients
+            && self.exact_through == other.exact_through
+    }
 }
 
 /// The explicit power of `epsilon` of one factor (`ε`, `ε^k`), if it is one.
@@ -1684,6 +2265,8 @@ impl SeriesCapture {
             valuation,
             coefficients,
             exact_through,
+            required_order: None,
+            master_mode: None,
         }
     }
 
@@ -1799,12 +2382,21 @@ impl SeriesCapture {
             let entry = powers.entry(power).or_insert(Atom::Zero);
             *entry = (&*entry + coefficient).expand();
         }
+        let required_order = match (self.required_order, other.required_order) {
+            (Some(left), Some(right)) => Some(left.min(right)),
+            _ => None,
+        };
+        let master_mode = (self.master_mode == other.master_mode)
+            .then(|| self.master_mode.clone())
+            .flatten();
         *self = Self::from_powers(
             self.header.clone(),
             self.epsilon,
             powers,
             self.exact_through.min(other.exact_through),
         );
+        self.required_order = required_order;
+        self.master_mode = master_mode;
         Ok(())
     }
 
@@ -1816,12 +2408,15 @@ impl SeriesCapture {
             .into_iter()
             .filter(|(power, _)| *power <= order)
             .collect();
-        Self::from_powers(
+        let mut truncated = Self::from_powers(
             self.header.clone(),
             self.epsilon,
             powers,
             self.exact_through.min(order),
-        )
+        );
+        truncated.required_order = self.required_order.map(|required| required.min(order));
+        truncated.master_mode = self.master_mode.clone();
+        truncated
     }
 }
 
@@ -2036,6 +2631,7 @@ pub fn reduce(
     stats.requests = stats.per_request.len();
     let capture = ReducedCapture {
         header: input.header.clone(),
+        reduction: reduction_line(settings),
         entries,
         groups: input
             .groups
@@ -2276,6 +2872,8 @@ pub fn finalize(
     if let Some(order) = target {
         series = series.truncated(order);
     }
+    series.required_order = Some(required);
+    series.master_mode = Some(format!("{mode:?}"));
     if series.exact_through < required {
         return Err(StageError::DepthBelowRequired {
             required,
@@ -2310,6 +2908,200 @@ pub fn evaluate(
     Ok(finalize(vakint, settings, &reduced, &options)?.0.to_atom())
 }
 
+// ---------------------------------------------------------------- buckets
+
+/// The schema of [`BucketStats`] as JSON.
+const STAGE_STATS_SCHEMA: &str = "vakint.p-stage-stats.v1";
+
+/// What one bucket job did (A7/A8 of the design), ready for a database
+/// (JSON schema `vakint.p-stage-stats.v1`).
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct BucketStats {
+    /// `vakint.p-stage-stats.v1`.
+    pub schema: String,
+    /// Lowered captures merged.
+    pub captures: usize,
+    pub merge: MergeReport,
+    /// The merge (reading the captures included when they stream from files).
+    pub merge_resources: ResourceRecord,
+    /// The merged lowered capture.
+    pub lowered: CaptureSize,
+    pub reduce: ReduceStats,
+    pub finalize: FinalizeStats,
+    /// The whole job.
+    pub resources: ResourceRecord,
+    /// [`ReducedCapture::fingerprint`] and [`SeriesCapture::digest`] of the
+    /// results.
+    pub reduced_fingerprint: String,
+    pub series_digest: String,
+}
+
+/// The results of one bucket: the capture after d), the series after e)
+/// and the statistics.
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub struct BucketOutput {
+    pub reduced: ReducedCapture,
+    pub series: SeriesCapture,
+    pub stats: BucketStats,
+}
+
+/// One bucket (A8 of the design): merge the lowered captures one at a time
+/// into the first ([`LoweredCapture::absorb`]; the memory peak is the merged
+/// capture plus one), reduce once ([`reduce`]), drop the lowered capture,
+/// finalise once ([`finalize`]). `Invalid("empty bucket")` for no capture;
+/// the first error of the stream, a merge refusal or a stage refusal
+/// (`DepthBelowRequired` included) is returned as is.
+pub fn reduce_and_finalize_bucket(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    captures: impl IntoIterator<Item = Result<LoweredCapture, StageError>>,
+    reduce_options: &ReduceOptions,
+    finalize_options: &FinalizeOptions,
+) -> Result<BucketOutput, StageError> {
+    let job = ResourceProbe::start();
+    let merging = ResourceProbe::start();
+    let (merged, merge, captures) = merge_stream(captures.into_iter())?;
+    let merge_resources = merging.finish();
+    let lowered = merged.size();
+    let (reduced, reduce_stats) = reduce(vakint, settings, &merged, reduce_options)?;
+    drop(merged);
+    let (series, finalize_stats) = finalize(vakint, settings, &reduced, finalize_options)?;
+    let stats = BucketStats {
+        schema: STAGE_STATS_SCHEMA.to_owned(),
+        captures,
+        merge,
+        merge_resources,
+        lowered,
+        reduce: reduce_stats,
+        finalize: finalize_stats,
+        resources: job.finish(),
+        reduced_fingerprint: reduced.fingerprint(),
+        series_digest: series.digest(),
+    };
+    Ok(BucketOutput {
+        reduced,
+        series,
+        stats,
+    })
+}
+
+/// The suffix of the lowered capture files of a bucket directory.
+const LOWERED_SUFFIX: &str = ".lowered.vks";
+
+/// A lowered capture file, read with its file name prefixed to a codec
+/// refusal's location.
+fn read_capture_file(vakint: &Vakint, path: &std::path::Path) -> Result<LoweredCapture, StageError> {
+    let file = std::fs::File::open(path)
+        .map_err(|error| StageError::Invalid(format!("cannot open {}: {error}", path.display())))?;
+    LoweredCapture::read(vakint, &mut std::io::BufReader::new(file)).map_err(|error| match error {
+        StageError::Damaged { location, detail } => StageError::Damaged {
+            location: format!("{}: {location}", path.display()),
+            detail,
+        },
+        other => other,
+    })
+}
+
+/// The bucket job on a directory (A8 of the design): every
+/// `*.lowered.vks` file of `input_dir` in file-name order (the merge does not
+/// depend on the order, which only fixes the logs), with the settings `base`
+/// takes from the first capture's header ([`StageHeader::bucket_settings`]),
+/// through [`reduce_and_finalize_bucket`]. Writes `<bucket>.reduced.vks`
+/// ([`ReducedCapture::write`]), `<bucket>.series.txt`
+/// ([`SeriesCapture::write_text`]) and `<bucket>.stats.json` into
+/// `output_dir` (created if missing), each through a temporary name and a
+/// rename, only after every stage succeeded: a refusal writes nothing.
+/// `Invalid` for an empty directory or a bucket name that is not a plain
+/// file name.
+pub fn run_bucket_directory(
+    vakint: &Vakint,
+    base: &VakintSettings,
+    input_dir: &std::path::Path,
+    output_dir: &std::path::Path,
+    bucket: &str,
+    reduce_options: &ReduceOptions,
+    finalize_options: &FinalizeOptions,
+) -> Result<BucketStats, StageError> {
+    if bucket.is_empty()
+        || bucket.starts_with('.')
+        || bucket.contains(['/', '\\', '\0'])
+    {
+        return Err(StageError::Invalid(format!(
+            "the bucket name {bucket:?} is not a plain file name"
+        )));
+    }
+    let entries = std::fs::read_dir(input_dir).map_err(|error| {
+        StageError::Invalid(format!("cannot list {}: {error}", input_dir.display()))
+    })?;
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            StageError::Invalid(format!("cannot list {}: {error}", input_dir.display()))
+        })?;
+        let name = entry.file_name();
+        if name.to_string_lossy().ends_with(LOWERED_SUFFIX) && entry.path().is_file() {
+            files.push(entry.path());
+        }
+    }
+    files.sort_by(|left, right| left.file_name().cmp(&right.file_name()));
+    let Some((first, rest)) = files.split_first() else {
+        return Err(StageError::Invalid(format!(
+            "empty bucket: no *{LOWERED_SUFFIX} file in {}",
+            input_dir.display()
+        )));
+    };
+    let first = read_capture_file(vakint, first)?;
+    let settings = first.header().bucket_settings(base)?;
+    let captures = std::iter::once(Ok(first))
+        .chain(rest.iter().map(|path| read_capture_file(vakint, path)));
+    let output = reduce_and_finalize_bucket(
+        vakint,
+        &settings,
+        captures,
+        reduce_options,
+        finalize_options,
+    )?;
+    let mut reduced = Vec::new();
+    output.reduced.write(&mut reduced)?;
+    let series = output.series.write_text();
+    let stats = serde_json::to_string_pretty(&output.stats)
+        .map_err(|error| StageError::Invalid(format!("bucket statistics: {error}")))?;
+    let outputs = [
+        (format!("{bucket}.reduced.vks"), reduced),
+        (format!("{bucket}.series.txt"), series.into_bytes()),
+        (format!("{bucket}.stats.json"), (stats + "\n").into_bytes()),
+    ];
+    let io = |what: &std::path::Path, error: std::io::Error| {
+        StageError::Invalid(format!("cannot write {}: {error}", what.display()))
+    };
+    std::fs::create_dir_all(output_dir).map_err(|error| io(output_dir, error))?;
+    let temporary = |name: &str| output_dir.join(format!(".{name}.tmp-{}", std::process::id()));
+    let mut written = Vec::new();
+    for (name, bytes) in &outputs {
+        let path = temporary(name);
+        if let Err(error) = std::fs::write(&path, bytes) {
+            for path in written.iter().chain([&path]) {
+                let _ = std::fs::remove_file(path);
+            }
+            return Err(io(&path, error));
+        }
+        written.push(path);
+    }
+    for ((name, _), path) in outputs.iter().zip(&written) {
+        let target = output_dir.join(name);
+        std::fs::rename(path, &target).map_err(|error| io(&target, error))?;
+    }
+    Ok(output.stats)
+}
+
+mod codec;
+
 #[cfg(test)]
 #[path = "stages/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "stages/fixture_tests.rs"]
+mod fixture_tests;

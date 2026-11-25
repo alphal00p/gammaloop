@@ -1122,7 +1122,7 @@ fn after() { let _ = symbol!("witness::kept_b"); }
     /// as that constructor). A site missing here, a count that differs and an
     /// entry no site matches all fail.
     #[rustfmt::skip]
-    const REVIEWED_SITES: [(&str, &str, &str, usize, &str); 173] = [
+    const REVIEWED_SITES: [(&str, &str, &str, usize, &str); 174] = [
         ("display.rs", "NamespacedSymbol::parse", "&self.name", 1, "data"),
         ("display.rs", "NamespacedSymbol::parse", "full_name", 1, "data"),
         ("display.rs", "SymbolBuilder::new", "NamespacedSymbol::parse(&self.name)", 1, "data"),
@@ -1238,6 +1238,7 @@ fn after() { let _ = symbol!("witness::kept_b"); }
         ("p_integral/masters.rs", "vk_symbol!", "name", 1, "data"),
         ("p_integral/parts.rs", "vk_parse!", "family.lines", 1, "data"),
         ("p_integral/parts.rs", "vk_symbol!", "name", 1, "data"),
+        ("p_integral/stages.rs", "vk_parse!", "text", 1, "caller"),
         ("p_integral/stages.rs", "vk_symbol!", "name", 1, "settings"),
         ("precision.rs", "vk_parse!", "name", 2, "caller"),
         ("precision.rs", "vk_symbol!", "&settings.epsilon_symbol", 2, "settings"),
