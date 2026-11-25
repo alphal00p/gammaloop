@@ -46,10 +46,12 @@ pub use dot::{DotAttributes, DotDiagram, ExplicitFactors};
 pub use integrals::{
     IntegralFamily, IntegralFamilyError, IntegralMapping, PropagatorMapping, QuadraticMomentum,
 };
+#[cfg(feature = "svg")]
+pub use linnest::svg::HighlightStyle;
 pub use numerator_interface::{NumeratorInterface, NumeratorSourceLabels, SourceNotationCache};
 pub use power_counting::DOD;
 #[cfg(feature = "svg")]
-pub use scene::SceneOptions;
+pub use scene::{HighlightLayer, SceneOptions};
 
 // Symbolica does not permit adding tags after a bare symbol with the same name
 // has been registered. Claim graph index, wavefunction and Lorentz heads during global state
