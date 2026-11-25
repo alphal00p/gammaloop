@@ -131,15 +131,16 @@ pub enum RootClosure {
     /// `p_μ` on the one open Lorentz slot, `p_μ X^μ`: ghost–gluon vertex at
     /// zero gluon momentum (degree raised by one).
     Momentum,
-    /// The transverse and longitudinal pair on two open Minkowski slots,
-    /// `transverse · (p² g_{μν} − p_μ p_ν)/(d − 1) + longitudinal · p_μ p_ν`,
-    /// the markers momentum-free scalar spectators: gluon two-point, both
-    /// form factors in one evaluation (degree raised by two; the caller's
-    /// normalisation is `1/(i p⁴)`).
-    TransversePair {
-        transverse: Symbol,
-        longitudinal: Symbol,
-    },
+    /// `p² g_{μν} − p_μ p_ν` on two open Minkowski slots: the gluon's
+    /// transverse form factor (degree raised by two; the caller's
+    /// normalisation is `1/((d − 1) i p⁴)`). One closure per evaluation: the
+    /// channel markers live in the caller's normalisation, never in the
+    /// closure (vakint's direct reader refuses two spectator classes in one
+    /// channel and basis).
+    Transverse,
+    /// `p_μ p_ν` on two open Minkowski slots: the gluon's longitudinal form
+    /// factor (degree raised by two; normalisation `1/(i p⁴)`).
+    Longitudinal,
 }
 
 impl RootClosure {
@@ -148,7 +149,7 @@ impl RootClosure {
         match self {
             RootClosure::Metric | RootClosure::Scalar | RootClosure::DiracVertex => 0,
             RootClosure::DiracSlash | RootClosure::Momentum => 1,
-            RootClosure::TransversePair { .. } => 2,
+            RootClosure::Transverse | RootClosure::Longitudinal => 2,
         }
     }
 
@@ -160,7 +161,8 @@ impl RootClosure {
             RootClosure::DiracVertex => ("projection gamma_mu trace", "1/(Tr[1] d i)"),
             RootClosure::DiracSlash => ("projection pslash trace", "1/(Tr[1] i p^2)"),
             RootClosure::Momentum => ("projection p_mu", "1/(i p^2)"),
-            RootClosure::TransversePair { .. } => ("projection transverse pair", "1/(i p^4)"),
+            RootClosure::Transverse => ("projection transverse", "1/((d-1) i p^4)"),
+            RootClosure::Longitudinal => ("projection longitudinal", "1/(i p^4)"),
         }
     }
 
@@ -171,7 +173,8 @@ impl RootClosure {
             RootClosure::DiracVertex => "dirac_vertex",
             RootClosure::DiracSlash => "dirac_slash",
             RootClosure::Momentum => "momentum",
-            RootClosure::TransversePair { .. } => "transverse_pair",
+            RootClosure::Transverse => "transverse",
+            RootClosure::Longitudinal => "longitudinal",
         }
     }
 }
@@ -1589,7 +1592,10 @@ impl RStarIntegrand {
         let momentum = |index: &Atom| GS.emr_mom.call((usize::from(external), index));
         match kind {
             RootClosure::Metric => Self::root_closure(graph, support),
-            RootClosure::Scalar | RootClosure::Momentum | RootClosure::TransversePair { .. } => {
+            RootClosure::Scalar
+            | RootClosure::Momentum
+            | RootClosure::Transverse
+            | RootClosure::Longitudinal => {
                 let cooking = CookSettings::indices()
                     .with_mode(CookMode::ReversibleEncoding)
                     .with_representation_payloads(true, true);
@@ -1611,14 +1617,11 @@ impl RStarIntegrand {
                         _ => Err(eyre!("the root closure needs explicitly named external slots")),
                     })
                     .collect::<Result<Vec<_>>>()?;
-                if let RootClosure::TransversePair {
-                    transverse,
-                    longitudinal,
-                } = kind
-                {
+                if matches!(kind, RootClosure::Transverse | RootClosure::Longitudinal) {
                     ensure!(
                         slots.len() == 2 && slots.iter().all(|slot| slot.rep().rep == minkowski),
-                        "the transverse-pair root closure needs exactly two open Minkowski slots, found {} slots",
+                        "the {} root closure needs exactly two open Minkowski slots, found {} slots",
+                        kind.as_str(),
                         slots.len()
                     );
                     let a = cooking.uncook(slots[0].to_atom().as_view());
@@ -1629,11 +1632,7 @@ impl RStarIntegrand {
                     let rho = Minkowski {}.new_rep(GS.dim).to_symbolic([Atom::from(
                         crate::numerator::aind::Aind::Symbol(*ROOT_CLOSURE_INDEX),
                     )]);
-                    let p_squared = momentum(&rho) * momentum(&rho);
-                    let pair = momentum(&a) * momentum(&b);
-                    return Ok(Atom::var(transverse) * (p_squared * metric - &pair)
-                        / (Atom::var(GS.dim) - Atom::one())
-                        + Atom::var(longitudinal) * pair);
+                    return Ok(momentum(&rho) * momentum(&rho) * metric - pair);
                 }
                 if kind == RootClosure::Scalar {
                     ensure!(
@@ -1661,6 +1660,10 @@ impl RStarIntegrand {
                         eyre!("the {} root closure does not fit the root numerator: {reason}", kind.as_str())
                     })?;
                 Ok(if kind == RootClosure::DiracVertex {
+                    let pair = momentum(&a) * momentum(&b);
+                    if kind == RootClosure::Longitudinal {
+                        return Ok(pair);
+                    }
                     // Tr[γ_μ X^μ]: γ(column, row, μ) on the open Lorentz slot.
                     boundary.closure
                 } else {
