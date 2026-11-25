@@ -2483,7 +2483,9 @@ end_anchor = "\nin\n{\n  inherit"
 # The reusable producer stages generated WASM. The check installs the prebuilt host wheel.
 # Static documentation launchers reject references to the Cargo vendor tree.
 # Reviewed 2026-12-07: the publication check also requires the packaged Typst manuals and examples to compile.
-digest = "8a5d5fc9524fa9a27176ae19629d48654301270b"
+# No-impact attestation 2026-11-25: the publication check also requires the new
+# feynkit_uv Rustdoc component page; producers and cache reuse are unchanged.
+digest = "530056c1671339da78924d5398accd3b106cd22f"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
