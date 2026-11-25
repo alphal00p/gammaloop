@@ -49,6 +49,7 @@ gammalooprs = [
   "crates/gammalooprs/src/uv/approx/on_shell_forest_tests.rs",
   "crates/gammalooprs/src/uv/approx/on_shell_tests.rs",
   "crates/gammalooprs/src/uv/approx/projected_assembly_certificate.rs",
+  "crates/gammalooprs/src/uv/feynkit_parity_tests.rs",
   "crates/gammalooprs/src/uv/native_mass_inventory_tests.rs",
   "crates/gammalooprs/src/uv/overlap_control.rs",
   "crates/gammalooprs/src/uv/overlap_numerators.rs",
