@@ -319,6 +319,10 @@ pub struct RootStats {
     /// (not yet record calls on the factorised pipeline: they reach vakint
     /// through GammaLoop's IR boundary); 0 = the root captures completely.
     pub ir_outer_immediate: u32,
+    /// The root's ordinary remainders whose record the builder declined by
+    /// design (`one_loop_tree_cut`): evaluated immediately on today's path,
+    /// as without a request (one disposition each for R16).
+    pub ordinary_immediate: u32,
     pub rows: usize,
 }
 
@@ -1192,6 +1196,13 @@ impl RootSlot {
             remnant_exact_through,
         });
         Ok(())
+    }
+
+    /// An ordinary remainder whose record was declined by design: evaluated
+    /// immediately (one disposition, R16).
+    pub(super) fn note_ordinary_immediate(&mut self) {
+        self.stats.ordinary_immediate += 1;
+        self.stats.boundary_terms += 1;
     }
 
     /// An IR outer integral of `loops` loops of this root, evaluated

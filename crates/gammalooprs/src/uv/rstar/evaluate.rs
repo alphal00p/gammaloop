@@ -4379,6 +4379,14 @@ impl<'a> Evaluation<'a> {
                         slot.note_built_zero();
                     }
                 }
+                // a designed decline of the record builder (e.g.
+                // `one_loop_tree_cut`): the term takes today's path below,
+                // immediately, on both legs (main's route for it); counted
+                uncontracted::Outcome::Declined(_) => {
+                    if let Some(slot) = self.terminal.as_mut() {
+                        slot.note_ordinary_immediate();
+                    }
+                }
                 _ => {
                     return Err(super::sink::error(format!(
                         "graph {} id {id}: the captured root record was not captured: {} (R5)",
@@ -4475,7 +4483,11 @@ impl<'a> Evaluation<'a> {
                 Ok(value)
             }
             None => {
+                // a declined record's term is evaluated immediately, outside
+                // the claimed root's capture (the slot is set aside)
+                let slot = self.terminal.take();
                 let value = self.integrate_ordinary_today(term);
+                self.terminal = slot;
                 finish_hook(hook, &attempt.outcome_name());
                 value
             }
