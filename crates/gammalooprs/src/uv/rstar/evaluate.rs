@@ -1061,6 +1061,7 @@ impl RStarPlan {
         vakint: &Vakint,
         uv_settings: &UVgenerationSettings,
         terms: usize,
+        line_powers: usize,
     ) -> Result<BTreeMap<usize, Atom>> {
         super::sink::refuse_if_requested("physical_uv_terms_by_loops")?;
         let (_, external_routing) = RStarIntegrand::physical_external_routing(
@@ -1088,16 +1089,47 @@ impl RStarPlan {
             let mut settings = evaluation.settings.clone();
             settings.number_of_terms_in_epsilon_expansion =
                 i64::try_from(terms.max(term.remainder.loops))?;
-            let value = remainder.integrate_physical(
-                vakint,
-                uv_settings,
-                &settings,
-                evaluation.integration_id,
-            )?;
-            let entry = groups
-                .entry(term.remainder.loops)
-                .or_insert_with(|| Atom::Zero);
-            *entry += value.replace_multiple(&external_routing);
+            if line_powers == 0 {
+                let value = remainder.integrate_physical(
+                    vakint,
+                    uv_settings,
+                    &settings,
+                    evaluation.integration_id,
+                )?;
+                let entry = groups
+                    .entry(term.remainder.loops)
+                    .or_insert_with(|| Atom::Zero);
+                *entry += value.replace_multiple(&external_routing);
+                continue;
+            }
+            // lane-onegraph DESIGN §9: a remainder carrying tagged line weights
+            // x^m scales as X^(-(k+m) eps). Split by the total power m BEFORE
+            // integrating: integrate the numerator with every x^m scaled by
+            // t^m at t = 0..M and invert exactly; each part is keyed by k + m.
+            let numerator = remainder.physical_numerator()?;
+            let mut values = Vec::with_capacity(line_powers + 1);
+            for t in 0..=line_powers {
+                if t > 0 {
+                    evaluation.integration_id += 1;
+                }
+                values.push(remainder.integrate_physical_numerator(
+                    super::insertions::scale_line_weights(&numerator, t as i64),
+                    vakint,
+                    uv_settings,
+                    &settings,
+                    evaluation.integration_id,
+                )?);
+            }
+            for (m, part) in super::insertions::power_parts(&values).into_iter().enumerate() {
+                let part = part.expand();
+                if part.is_zero() {
+                    continue;
+                }
+                let entry = groups
+                    .entry(term.remainder.loops + m)
+                    .or_insert_with(|| Atom::Zero);
+                *entry += part.replace_multiple(&external_routing);
+            }
         }
         evaluation.close_ledger(Ok(groups))
     }

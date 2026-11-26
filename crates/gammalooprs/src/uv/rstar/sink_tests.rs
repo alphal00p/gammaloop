@@ -470,7 +470,7 @@ fn u3_row_and_top_level_entries_are_refused_under_a_request() -> Result<()> {
     expect_refusal(
         under(&|| {
             root.plan
-                .physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2)
+                .physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2, 0)
                 .map(|_| ())
         }),
         &["physical_uv_terms_by_loops", "R8"],
