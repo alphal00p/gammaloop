@@ -156,7 +156,9 @@ impl CachedError {
     /// A transient failure, never kept by the cache: an exhausted resource
     /// budget (a `ResourceLimitError` in the chain, also one replayed).
     pub(crate) fn is_transient(&self) -> bool {
-        is_resource_limit(&self.0)
+        // A terminal-sink refusal is a property of the request that was
+        // installed, never of the cached computation: never stored.
+        is_resource_limit(&self.0) || crate::uv::rstar::sink::is_sink_refusal(&self.0)
     }
 }
 
