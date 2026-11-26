@@ -406,16 +406,21 @@ impl Case {
         let Run { hook, start, test } = run;
         depth::with_depth_test(test, || {
             let children = self.children.clone();
+            // lane irlin: the IR corrections on THE route, the linear form of
+            // the K3 records (records on): the certificate's measured need is
+            // read on the soft side's coefficients C_j
             let evaluate = || {
                 depth::with_start_extra(start, || {
-                    with_ir_hard("child", || {
-                        self.plan.counterterm_with_children(
-                            &self.graph,
-                            self.model(),
-                            &self.vakint,
-                            &self.settings,
-                            children,
-                        )
+                    super::uncontracted::with_switch(records_on(), || {
+                        with_ir_hard("child", || {
+                            self.plan.counterterm_with_children(
+                                &self.graph,
+                                self.model(),
+                                &self.vakint,
+                                &self.settings,
+                                children,
+                            )
+                        })
                     })
                 })
             };
@@ -430,6 +435,11 @@ impl Case {
             })
         })
     }
+}
+
+/// The record switch of the depth tests: every kind of the main profile on.
+fn records_on() -> super::uncontracted::Switch {
+    super::uncontracted::Switch::parse(Some("on:root,child,ir-hard")).expect("switch")
 }
 
 fn mass() -> Atom {
@@ -669,17 +679,15 @@ fn a_nested_alarm_is_fatal_under_both_guard_settings() -> Result<()> {
     Ok(())
 }
 
-/// Every row of the root's child-route corrections vanishes (a hook), so the
-/// decorated quotients are computed only while the vanished rows are valued
-/// (`ir_quotient_valuation`); the nested breach is forced there only. With
-/// STRICT the run fails under both guard settings (on 307ac11f2f the
-/// valuation turned the forest's error into "no measurement" and the run
-/// succeeded).
+/// lane irlin (the linear form): nothing is valued from a hard part's value,
+/// so a vanished moment does not skip its soft side. Every value-path row of
+/// the root's corrections is zeroed (a hook; the K3 records' structures are
+/// never valued at all) and the nested breach is forced inside the root's
+/// child attempt: the coefficients are still computed and the alarm is fatal
+/// with STRICT off AND on, under both guard settings (before: the vanished
+/// rows were valued only under STRICT, `ir_quotient_valuation`, removed).
 #[test]
 fn a_nested_alarm_while_valuing_a_vanished_row_is_fatal() -> Result<()> {
-    // Round 8b: the vanished rows are valued only under STRICT (a
-    // cross-check); without it nothing is valued and no nested evaluation
-    // runs there (before: valued always, the breach refused without STRICT).
     let case = Case::new(L3_006, Some(9))?;
     let vanish = || -> RowHook {
         Box::new(|site: &HookSite, rows: &mut Vec<(Atom, Atom, usize)>| {
@@ -691,23 +699,16 @@ fn a_nested_alarm_while_valuing_a_vanished_row_is_fatal() -> Result<()> {
         })
     };
     for guard in [false, true] {
-        let label = format!("c0-m9 vanished rows guard={guard}");
-        let unvalued = case.child(Run {
-            hook: Some(vanish()),
-            ..nested_breach(depth::Within::ZeroRow, guard, false)
-        })?;
-        ensure!(
-            unvalued.root.exceeded == 0,
-            "{label}: a vanished row was valued without STRICT: {:?}",
-            unvalued.root
-        );
-        ensure_alarm(
-            &label,
-            case.child(Run {
-                hook: Some(vanish()),
-                ..nested_breach(depth::Within::ZeroRow, guard, true)
-            }),
-        )?;
+        for strict in [false, true] {
+            let label = format!("c0-m9 vanished rows guard={guard} strict={strict}");
+            ensure_alarm(
+                &label,
+                case.child(Run {
+                    hook: Some(vanish()),
+                    ..nested_breach(depth::Within::ChildAttempt, guard, strict)
+                }),
+            )?;
+        }
     }
     Ok(())
 }

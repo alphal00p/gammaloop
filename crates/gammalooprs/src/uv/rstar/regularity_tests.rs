@@ -978,3 +978,28 @@ fn round8a_a_non_finite_or_undecidable_weight_is_refused() -> Result<()> {
     ensure!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }
+
+/// lane irlin (lane-preq finding at row depth 7): vakint's multiple zeta value
+/// `MZV(5,3)` in a deep inserted row coefficient is a real constant like
+/// `zeta(3)`: a quotient vertex numerator holding it is regular (k = 0), and a
+/// pole in front of it is still read; an MZV with a symbolic argument stays
+/// an opaque function.
+#[test]
+fn a_multiple_zeta_value_is_a_constant() -> Result<()> {
+    crate::initialisation::test_initialise()?;
+    let mzv = "vakint::MZV(5,3)";
+    for (text, expected) in [
+        (format!("{mzv}*{EPS}^2+zeta(3)"), Ok(Some(0))),
+        (format!("{mzv}/{EPS}"), Ok(Some(1))),
+    ] {
+        let atom = symbolica::try_parse!(&text).map_err(|error| eyre::eyre!("{error}"))?;
+        for factor in [Factor::QuotientVertexNumerator, Factor::HardNumerator] {
+            let outcome = regularity::certified_excess(factor, &atom).map_err(|r| r.class);
+            ensure!(outcome == expected, "{factor:?} {text}: {outcome:?}");
+        }
+    }
+    let symbolic = symbolica::try_parse!("vakint::MZV(5,x)").map_err(|error| eyre::eyre!("{error}"))?;
+    let outcome = regularity::certified_excess(Factor::QuotientVertexNumerator, &symbolic).map_err(|r| r.class);
+    ensure!(outcome == Err(regularity::Refusal::OpaqueFunction), "symbolic MZV: {outcome:?}");
+    Ok(())
+}

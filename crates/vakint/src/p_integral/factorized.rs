@@ -73,7 +73,8 @@ pub(crate) use closure::closure_settings;
 pub(crate) use closure::{raised_cut_reference, record_cut_graphs};
 pub use closure::{
     ClosureRecordValue, ClosureValue, evaluate_factorized_closure, lower_factorized_closure_staged,
-    evaluate_validated_closure,
+    evaluate_validated_closure, evaluate_validated_closure_linear,
+    lower_factorized_closure_staged_linear,
 };
 pub use colour::{
     ColourMode, ColourRow, MergedColourTerm, colour_coefficient, merge_colour_channels,

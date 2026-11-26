@@ -331,6 +331,26 @@ fn typed_pair(
     Ok((value?, counts, calls))
 }
 
+/// lane irlin (the off route is removed; a decline is a hard error, there is
+/// no other IR route): `result` must be the decline `reason` of the child
+/// route — an error naming it, or (guards off) the counted decline.
+fn ensure_declined_to_error<T>(label: &str, result: &Result<(Atom, DepthCounts, T)>, reason: &str) -> Result<()> {
+    match result {
+        Err(error) => {
+            let text = format!("{error:#}");
+            ensure!(
+                text.contains(reason) && text.contains("declined"),
+                "{label}: not the decline {reason}: {text}"
+            );
+        }
+        Ok((_, counts, _)) => ensure!(
+            counts.taken == 0 && counts.declined >= 1 && counts.reason == Some(reason),
+            "{label}: a traced typed factor must decline ({reason}): {counts:?}"
+        ),
+    }
+    Ok(())
+}
+
 /// `typed_root` with the declared factor multiplied by `extra`.
 fn typed_root_times(graph: &Graph, extra: &Atom) -> Result<ClosedRootNormalization> {
     let mut root = typed_root(graph)?;
@@ -346,20 +366,14 @@ fn typed_root_times(graph: &Graph, extra: &Atom) -> Result<ClosedRootNormalizati
 /// the child took it (taken=1).
 #[test]
 fn repair_rc_b1_a_traced_typed_factor_is_never_taken() -> Result<()> {
+    // lane irlin: the comparison with the removed off route is gone; the
+    // decline (now a hard error) is what this guards
     let case = Case::new(L3_006, None)?;
     let spelled = symbolica::try_parse!(&dirac_trace_pole()).map_err(|error| eyre!("{error}"))?;
     let data = typed_root_times(&case.graph, &spelled)?;
-    let (off, _, _) = typed_pair(&case, "off", false, &data, &data.factor)?;
     for strict in [false, true] {
-        let (child, counts, _) = typed_pair(&case, "child", strict, &data, &data.factor)?;
-        ensure!(
-            counts.taken == 0 && counts.declined >= 1 && counts.reason == Some("opaque_projector"),
-            "strict={strict}: a traced typed factor must decline: {counts:?}"
-        );
-        ensure!(
-            same_scalar(&child, &off)?,
-            "strict={strict}: the child differs from off"
-        );
+        let result = typed_pair(&case, "child", strict, &data, &data.factor);
+        ensure_declined_to_error(&format!("strict={strict}"), &result, "opaque_projector")?;
     }
     Ok(())
 }
@@ -373,16 +387,20 @@ fn repair_rc_b1_a_traced_typed_factor_is_never_taken() -> Result<()> {
 /// value. On 81a8ceab3b the child applied the raw data.
 #[test]
 fn repair_rc_b1_a_traced_prefactor_in_the_typed_data_declines() -> Result<()> {
+    // lane irlin: the literal −1 is taken on the child route; the raw traced
+    // data declines (a hard error: no route reads it, the off route that
+    // reproduced the literal through the callback is removed)
     let literal_dot = times(L3_006, "graph", "numerator_prefactor", "-1");
     let literal_case = Case::new(&literal_dot, None)?;
     let literal_data = typed_root(&literal_case.graph)?;
-    let (literal, _, _) = typed_pair(
+    let (_, literal_counts, _) = typed_pair(
         &literal_case,
-        "off",
+        "child",
         false,
         &literal_data,
         &literal_data.factor,
     )?;
+    ensure!(literal_counts.taken >= 1, "the literal is not taken: {literal_counts:?}");
     drop(literal_case);
     let spelling = format!("1/(1+(({})-4)/{EPS})", metric_trace());
     let dot = times(L3_006, "graph", "numerator_prefactor", &spelling);
@@ -394,27 +412,10 @@ fn repair_rc_b1_a_traced_prefactor_in_the_typed_data_declines() -> Result<()> {
     )
     .map_err(|refused| eyre!("{refused}"))?;
     let callback_factor = contracted.replace_multiple(&data.external_routing);
-    let mut failures = Vec::new();
-    for (route, strict) in [("off", false), ("child", false), ("child", true)] {
-        match typed_pair(&case, route, strict, &data, &callback_factor) {
-            Ok((value, counts, _)) => {
-                if !same_scalar(&value, &literal)? {
-                    failures.push(format!(
-                        "{route} strict={strict}: differs from the literal −1"
-                    ));
-                }
-                if route == "child"
-                    && (counts.taken > 0 || counts.reason != Some("opaque_projector"))
-                {
-                    failures.push(format!(
-                        "{route} strict={strict}: raw traced data taken: {counts:?}"
-                    ));
-                }
-            }
-            Err(error) => failures.push(format!("{route} strict={strict}: error {error:#}")),
-        }
+    for strict in [false, true] {
+        let result = typed_pair(&case, "child", strict, &data, &callback_factor);
+        ensure_declined_to_error(&format!("strict={strict}"), &result, "opaque_projector")?;
     }
-    ensure!(failures.is_empty(), "{failures:#?}");
     Ok(())
 }
 
@@ -426,11 +427,12 @@ fn repair_rc_b1_a_traced_prefactor_in_the_typed_data_declines() -> Result<()> {
 /// 81a8ceab3b: child_equals_off=false, taken=1, declined=0.
 #[test]
 fn repair_rc_s1_one_projection_object() -> Result<()> {
+    // lane irlin: against the consistent callback on the same route (the off
+    // route is removed): the closed scalars never take the callback
     let case = Case::new(L3_006, None)?;
     let data = typed_root(&case.graph)?;
     let twice = &data.factor * Atom::num(2);
-    let (off, _, off_calls) = typed_pair(&case, "off", false, &data, &twice)?;
-    let (consistent, _, _) = typed_pair(&case, "off", false, &data, &data.factor)?;
+    let (consistent, _, _) = typed_pair(&case, "child", false, &data, &data.factor)?;
     for strict in [false, true] {
         let (child, counts, calls) = typed_pair(&case, "child", strict, &data, &twice)?;
         ensure!(
@@ -438,22 +440,14 @@ fn repair_rc_s1_one_projection_object() -> Result<()> {
             "strict={strict}: {counts:?}"
         );
         ensure!(
-            same_scalar(&child, &off)?,
-            "strict={strict}: the child differs from off"
+            same_scalar(&child, &consistent)?,
+            "strict={strict}: the inconsistent callback changed the value"
         );
         ensure!(
             calls == 0,
             "strict={strict}: the callback was called on {calls} closed scalar(s)"
         );
     }
-    ensure!(
-        off_calls == 0,
-        "off: the callback was called on {off_calls} closed scalar(s)"
-    );
-    ensure!(
-        same_scalar(&off, &consistent)?,
-        "off: the closed scalars took the callback"
-    );
     Ok(())
 }
 
@@ -507,64 +501,35 @@ fn attack_scalar(case: &Case, route: &'static str, factor: &Atom) -> Result<(Ato
 /// cells y-pt-*/a-tr-pf-*, 20261122T1343Z-attack-r8b-repair).
 #[test]
 fn irh_attack_typed_root_with_a_traced_prefactor_declines() -> Result<()> {
+    // lane irlin: the off route is removed; the literal is taken, the traced
+    // spellings decline (a hard error) or are refused
     let t = attack_trace();
     let cells = [
         ("literal+1", "1".to_owned()),
         ("trace-cross", format!("1/(1+({t}-4)/{EPS})")),
         ("trace-one", format!("-2*{EPS}/({t}-4)")),
     ];
-    let mut literal_plus_one = None::<Atom>;
     let mut failures = Vec::new();
     for (name, factor) in cells.iter() {
         let dot = times(L3_006, "graph", "numerator_prefactor", factor);
         let case = Case::new(&dot, None)?;
-        let off = typed(&case, "off", false);
-        let child = typed(&case, "child", false);
+        let child = typed(&case, "child", false).map(|(value, counts)| (value, counts, ()));
         eprintln!(
-            "IRH_ATTACK_CELL typed prefactor {name} off={:?} child={:?}",
-            off.as_ref()
-                .map(|(v, _)| v.to_string())
-                .map_err(|e| format!("{e:#}")),
+            "IRH_ATTACK_CELL typed prefactor {name} child={:?}",
             child
                 .as_ref()
-                .map(|(v, c)| (v.to_string(), format!("{c:?}")))
+                .map(|(v, c, _)| (v.to_string(), format!("{c:?}")))
                 .map_err(|e| format!("{e:#}")),
         );
-        match (off, child) {
-            (Ok((off, _)), Ok((child, counts))) => {
-                if *name == "literal+1" {
-                    if counts.taken == 0 {
-                        failures.push(format!("{name}: the literal is not taken: {counts:?}"));
-                    }
-                    literal_plus_one = Some(off.clone());
-                } else {
-                    if !(counts.taken == 0
-                        && counts.declined >= 1
-                        && counts.reason == Some("opaque_projector"))
-                    {
-                        failures.push(format!(
-                            "{name}: a traced typed factor must decline: {counts:?}"
-                        ));
-                    }
-                    if *name == "trace-cross"
-                        && let Some(reference) = &literal_plus_one
-                        && !same_scalar(&off, reference)?
-                    {
-                        failures.push(format!(
-                            "{name}: off is not the T = 4 reading (the +1 literal's value)"
-                        ));
-                    }
-                }
-                if !same_scalar(&child, &off)? {
-                    failures.push(format!("{name}: the child differs from off"));
-                }
+        if *name == "literal+1" {
+            match &child {
+                Ok((_, counts, _)) if counts.taken > 0 => {}
+                other => failures.push(format!("{name}: the literal is not taken: {:?}", other.as_ref().map(|(_, c, _)| c).map_err(|e| format!("{e:#}")))),
             }
-            (Err(_), Err(_)) if *name == "trace-one" => {}
-            (off, child) => failures.push(format!(
-                "{name}: off ok={} child ok={}: the routes disagree on refusing",
-                off.is_ok(),
-                child.is_ok()
-            )),
+        } else if *name == "trace-one" && child.is_err() {
+            // refused before the IR route (vakint's invalid input), or declined
+        } else if let Err(error) = ensure_declined_to_error(name, &child, "opaque_projector") {
+            failures.push(format!("{error:#}"));
         }
     }
     ensure!(failures.is_empty(), "{failures:#?}");
@@ -577,34 +542,24 @@ fn irh_attack_typed_root_with_a_traced_prefactor_declines() -> Result<()> {
 /// the +1 value for both spellings). Listed limit as above: the caller passes a normalised factor (beta does).
 #[test]
 fn irh_attack_typed_scalar_api_with_a_traced_factor_declines() -> Result<()> {
+    // lane irlin: the off route is removed; the +1 factor is taken, the traced
+    // spellings decline (a hard error)
     let t = attack_trace();
     let case = Case::new(L3_006, None)?;
     let parse = |text: &str| -> Result<Atom> {
         symbolica::try_parse!(text).map_err(|error| eyre!("{text}: {error}"))
     };
-    let (plus_one, _) = attack_scalar(&case, "off", &Atom::num(1))?;
+    let (_, plus_one) = attack_scalar(&case, "child", &Atom::num(1))?;
+    ensure!(plus_one.taken >= 1, "the +1 factor is not taken: {plus_one:?}");
     let mut failures = Vec::new();
     for (name, text) in [
         ("trace-cross", format!("1/(1+({t}-4)/{EPS})")),
         ("trace-form", format!("{EPS}/({EPS}+{t}-4)")),
     ] {
         let factor = parse(&text)?;
-        let (off, _) = attack_scalar(&case, "off", &factor)?;
-        let (child, counts) = attack_scalar(&case, "child", &factor)?;
-        eprintln!("IRH_ATTACK_CELL scalar api {name} off={off} child={child} counts={counts:?}");
-        if !(counts.taken == 0 && counts.declined >= 1 && counts.reason == Some("opaque_projector"))
-        {
-            failures.push(format!(
-                "{name}: a traced typed factor must decline: {counts:?}"
-            ));
-        }
-        if !same(&child, &off)? {
-            failures.push(format!("{name}: the child differs from off"));
-        }
-        if !same(&off, &plus_one)? {
-            failures.push(format!(
-                "{name}: off is not the T = 4 reading (the +1 value)"
-            ));
+        let child = attack_scalar(&case, "child", &factor).map(|(value, counts)| (value, counts, ()));
+        if let Err(error) = ensure_declined_to_error(name, &child, "opaque_projector") {
+            failures.push(format!("{error:#}"));
         }
     }
     ensure!(failures.is_empty(), "{failures:#?}");

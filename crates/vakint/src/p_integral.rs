@@ -61,7 +61,7 @@ pub(crate) use catalogue::{PMatch, match_graph_preferring};
 pub use dot::to_dot;
 pub use factorized::{
     FACTORIZED_SCHEMA, FactorizedError, FactorizedNumerator, FactorizedParts,
-    lower_factorized_closure_staged,
+    lower_factorized_closure_staged, lower_factorized_closure_staged_linear,
 };
 /// FORM run record for the benchmark harness (not part of the API).
 #[cfg(feature = "experimental-rustred")]

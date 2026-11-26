@@ -179,20 +179,22 @@ fn a_panic_after_the_k3_records_fails_on_and_check() -> Result<()> {
     })
 }
 
-/// Finding 4 at the full hook (L3 36, mode on): every K3 value changed
-/// ABOVE its valid order by a term the route's moment split refuses
-/// (`with_k3_mutation`): the route declines after taking the values, which
-/// fails the diagram with `error=ir_hard_route:moments`. Unchanged, the same
-/// run passes and its K3 records are taken. At 86de2ec899 the mutated run
-/// passed with `declined=ir_hard_route:moments` (the closed path computed
-/// the correction).
+/// Finding 4 at the full hook (L3 36, mode on), in THE LINEAR FORM (lane
+/// irlin): no step of the IR route reads a K3 value any more (the soft side's
+/// coefficients C_j are computed from the structures before the blocks are
+/// lowered; the record's value Σ C_j S_j only enters the sum). So every K3
+/// value changed ABOVE its valid order (`with_k3_mutation`, a term the old
+/// moment split refused: `ir_hard_route:moments`) changes nothing the poles
+/// see: the mutated run passes with the clean run's value and its K3 records
+/// taken. (Before the linear form the route declined after taking the values
+/// and the diagram failed.)
 #[test]
 fn mode_on_fails_when_the_route_refuses_the_k3_values() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         let on = Switch::new(Mode::On, &ALL_KINDS);
         let clean = run(L3_36, on, None, Some("000036"))?;
-        let _ = clean.value?;
+        let clean_value = clean.value?;
         let line = disposition(&clean.lines, Kind::IrHard)?;
         ensure!(
             field(line, "outcome") == Some("ok")
@@ -201,14 +203,15 @@ fn mode_on_fails_when_the_route_refuses_the_k3_values() -> Result<()> {
             "the unchanged on run: {line}"
         );
         let mutated = ledger::with_k3_mutation(|| run(L3_36, on, None, Some("000036")))?;
-        let (line, error) = failed_ir_hard(&mutated);
+        let line = disposition(&mutated.lines, Kind::IrHard)?.to_owned();
+        let mutated_value = mutated.value?;
         ensure!(
-            mutated.value.is_err()
-                && error.contains("declined after it took the uncontracted K3 values")
-                && field(&line, "error").is_some_and(|e| e.starts_with("ir_hard_route:moments:"))
-                && field(&line, "declined") == Some("none")
-                && field(&line, "outcome") == Some("error"),
-            "a route decline on the new values fell back: {line}\n{error}"
+            field(&line, "outcome") == Some("ok") && field(&line, "error") == Some("none"),
+            "the mutated on run: {line}"
+        );
+        ensure!(
+            symbolica::atom::AtomCore::expand(&(&clean_value - &mutated_value)).is_zero(),
+            "a change above the valid order reached the value: {clean_value} vs {mutated_value}"
         );
         Ok(())
     })

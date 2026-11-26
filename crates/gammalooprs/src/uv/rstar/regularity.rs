@@ -463,7 +463,10 @@ fn constant(symbol: Symbol) -> bool {
         Symbol::CONJ,
     ]
     .contains(&symbol)
-        || symbol.get_stripped_name() == "zeta"
+        // a zeta value and vakint's multiple zeta value MZV(n_1, ..., n_k)
+        // (with numeric arguments: a real number; it appears in the deep
+        // coefficients of inserted two-point rows, e.g. MZV(5,3) at depth 7)
+        || matches!(symbol.get_stripped_name(), "zeta" | "MZV")
 }
 
 fn short(view: AtomView<'_>) -> String {
