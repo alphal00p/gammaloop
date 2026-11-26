@@ -840,26 +840,20 @@ pub(crate) fn expand_with(
     Ok(total.expand())
 }
 
-// DIAGNOSTIC (lane vsr-d): the reason of the last factored-finalisation decline
-// on this thread, read by `massive::dump_finalize_decline`.
-thread_local! {
-    pub(crate) static LAST_DECLINE: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
-}
-pub(crate) fn note_decline(reason: &'static str) {
-    LAST_DECLINE.with(|cell| cell.set(reason));
-}
-
 /// A spectator of [`expand_factored`]: an exact rational function of `ε`
 /// (spectator symbols allowed) without Γ functions or exponentials, prepared
-/// once for its exact valuation and series.
+/// once for its exact valuation and series. Its denominators are polynomials
+/// in `ε` with numeric coefficients times monomials in ε-free symbols and
+/// ε-free calls (`𝜋^-2`, `dot(p(0),p(0))^-1`: the loop measure and the outer
+/// external square of a ladder spectator).
 pub(crate) struct Spectator(rational_series::RationalSeries);
 
 impl Spectator {
     /// `None` when `spectator` is not such a rational function, or a
-    /// denominator depends on another symbol (the caller expands the product).
+    /// denominator has a symbolic sum (`(3*nf-6)^-1`, `(muvsq-ε)^-1`); the
+    /// caller refuses the value then (no other finalisation is tried).
     pub(crate) fn new(spectator: &Atom, epsilon: Symbol) -> Option<Self> {
         if !Self::epsilon_denominators(spectator.as_view(), epsilon) {
-            note_decline("spectator:epsilon_denominators");
             return None;
         }
         let split = split(
@@ -867,10 +861,8 @@ impl Spectator {
             epsilon,
         );
         if !split.exponent.is_empty() {
-            note_decline("spectator:exponent");
             return None;
         }
-        note_decline("spectator:rational_series");
         let _stage = crate::stage_timing::StageSpan::new("vakint.p_integral.spectator_prepare");
         rational_series::RationalSeries::new(&split.rational, epsilon).map(Self)
     }
@@ -878,18 +870,25 @@ impl Spectator {
     /// A conservative guard for atom identity, not merely algebraic equality.
     /// RationalSeries keeps the ε-free denominator content as one atom:
     /// expanding a product can produce `(3*nf-6)^-1`, while separately
-    /// expanding its factors produces `1/3*(nf-2)^-1`. Admit only rational
-    /// denominators in ε, whose ε-free content is numeric. This also declines
-    /// harmless symbolic monomial denominators rather than assuming a more
-    /// general normalization identity.
+    /// expanding its factors produces `1/3*(nf-2)^-1`. Admit rational
+    /// denominators in ε and symbolic MONOMIAL denominator content (integer
+    /// powers of ε-free symbols and calls, times numbers): an integer inverse
+    /// of `c*x^a*f^b` normalizes to `c^-1*x^-a*f^-b`, so it combines
+    /// identically before or after factorization, as for the inner factors
+    /// ([`Self::scalar_denominators`]). A symbolic sum has no such rule and
+    /// stays out. (lane vsr-d: before, the monomials `𝜋^-2` and
+    /// `dot(p(0),p(0))^-1` of every ladder spectator were declined here and
+    /// the product was expanded jointly instead.)
     fn epsilon_denominators(expression: AtomView, epsilon: Symbol) -> bool {
-        Self::scalar_denominators(expression, epsilon, false)
+        Self::scalar_denominators(expression, epsilon, true)
     }
 
-    /// Inner factors also admit symbolic monomial denominator content. An
-    /// integer inverse of `c*x^a*y^b` normalizes to `c^-1*x^-a*y^-b`, so its
-    /// numerical content combines identically before or after factorization.
-    /// A symbolic sum such as `3*nf-6` has no such normalization rule.
+    /// With `symbolic_monomials`, also admit symbolic monomial denominator
+    /// content. An integer inverse of `c*x^a*f^b` (symbols `x`, ε-free calls
+    /// `f`, which the rational conversion treats as coordinates) normalizes
+    /// to `c^-1*x^-a*f^-b`, so its numerical content combines identically
+    /// before or after factorization. A symbolic sum such as `3*nf-6` has no
+    /// such normalization rule.
     fn scalar_denominators(
         expression: AtomView,
         epsilon: Symbol,
@@ -907,12 +906,24 @@ impl Spectator {
             });
             only
         }
+        // A coordinate of the rational conversion: a symbol, or a call free
+        // of ε (kept whole, `dot(p(0),p(0))`).
+        fn coordinate(factor: AtomView, epsilon: Symbol) -> bool {
+            match factor {
+                AtomView::Var(_) => true,
+                AtomView::Fun(_) => !factor.contains_symbol(epsilon),
+                _ => false,
+            }
+        }
         fn monomial_factor(factor: AtomView, epsilon: Symbol) -> bool {
             match factor {
-                AtomView::Num(_) | AtomView::Var(_) => true,
+                AtomView::Num(_) => true,
+                AtomView::Var(_) | AtomView::Fun(_) => {
+                    coordinate(factor, epsilon) || epsilon_only(factor, epsilon)
+                }
                 AtomView::Pow(power) => {
                     let (base, exponent) = power.get_base_exp();
-                    (matches!(base, AtomView::Var(_)) && get_integer_from_atom(exponent).is_some())
+                    (coordinate(base, epsilon) && get_integer_from_atom(exponent).is_some())
                         || epsilon_only(factor, epsilon)
                 }
                 _ => epsilon_only(factor, epsilon),
@@ -963,7 +974,7 @@ impl Spectator {
 /// through every order the product needs and the result equals the exact
 /// expansion of the product.
 ///
-/// `None` (the caller then uses [`expand`] on the product) when a
+/// `None` (the caller refuses the value, naming it) when a
 /// rational denominator of `prefactor` or a master coefficient has
 /// non-monomial content in symbols other than ε, when a term of the inner series ends
 /// below `ε^(order - v_S)`, which only a tabulated master's unknown tail
@@ -982,7 +993,6 @@ pub(crate) fn expand_factored(
     // split, not mistaken for symbolic rational denominators.
     if !Spectator::scalar_denominators(split(prefactor, epsilon).rational.as_view(), epsilon, true)
     {
-        note_decline("factored:prefactor_denominators");
         return Ok(None);
     }
     let inner_order = order - spectator_valuation;
@@ -993,7 +1003,6 @@ pub(crate) fn expand_factored(
     let mut inner = std::collections::BTreeMap::<i64, Vec<Atom>>::new();
     for (monomial, coefficient) in expanded.coefficient_list::<i16>(&masters) {
         if !Spectator::scalar_denominators(coefficient.as_view(), epsilon, true) {
-            note_decline("factored:master_coefficient_denominators");
             return Ok(None);
         }
         let Some(term) = monomial_term(
@@ -1010,7 +1019,6 @@ pub(crate) fn expand_factored(
             continue;
         };
         if term.order() < inner_order {
-            note_decline("factored:inner_tail");
             return Ok(None);
         }
         for (index, coefficient) in term.coefficients.into_iter().enumerate() {
@@ -1050,7 +1058,6 @@ pub(crate) fn expand_factored(
         let _stage = crate::stage_timing::StageSpan::new("vakint.p_integral.spectator_series");
         spectator.0.series(order - inner_valuation)
     }) else {
-        note_decline("factored:spectator_series");
         return Ok(None);
     };
     Ok(Some(inner.mul(&outer, order).to_atom(epsilon).expand()))

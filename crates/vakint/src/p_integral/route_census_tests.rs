@@ -536,12 +536,13 @@ fn an_expanded_split_is_counted_and_refused_when_strict() {
     take();
 }
 
-/// massive.rs `finalize_with_catalogue` (V17) and laurent.rs
-/// `monomial_term` (V19): a spectator with a symbolic denominator in ε is
-/// finalised jointly with Symbolica's generic series; strict refuses it at
-/// the first of the two sites. A rational spectator is finalised factored.
+/// massive.rs `finalize_with_catalogue` (V17; lane vsr-d): a value with a
+/// spectator has ONE route, the factored finalisation, in and out of a strict
+/// scope. A spectator with a symbolic sum in an ε denominator is outside its
+/// domain: an error naming the request in both modes (before lane vsr-d it
+/// was expanded jointly and counted as `fallback:vakint_finalize_joint_expansion`).
 #[test]
-fn a_joint_finalisation_is_counted_and_refused_when_strict() {
+fn a_spectator_has_one_finalisation_route() {
     if environment_strict() {
         return;
     }
@@ -556,27 +557,65 @@ fn a_joint_finalisation_is_counted_and_refused_when_strict() {
     };
     let c = closure();
     let topology = "topo(prop(1,edge(0,1),k(1),0,1)*prop(2,edge(0,1),p(1)-k(1),0,1))";
-    let factored = parse(&format!("dot(k(1),p(1))/(3-2*ε)*{topology}"));
-    let joint = parse(&format!("dot(k(1),p(1))/(muvsq-ε)*{topology}"));
+    let factored = parse(&format!("dot(k(1),p(1))/(3-2*ε)/nf^2*{topology}"));
+    let outside = parse(&format!("dot(k(1),p(1))/(muvsq-ε)*{topology}"));
     take();
-    MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), factored.clone())]).unwrap();
+    let value =
+        MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), factored.clone())]).unwrap();
     let counts = take();
     eprintln!("ROUTE_CENSUS factored {counts:?}");
     assert!(count(&counts, Site::FinalizeFactored) >= 1);
-    assert_eq!(count(&counts, Site::FinalizeJointExpansion), 0);
-    in_strict_scope(|| MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), factored)]))
-        .unwrap();
-    take();
-    let value = MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), joint.clone())]).unwrap();
-    assert!(!value[0].is_zero());
+    assert_no_fallback(&counts);
+    let strict =
+        in_strict_scope(|| MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), factored)]))
+            .unwrap();
+    assert_eq!(value, strict);
     let counts = take();
-    eprintln!("ROUTE_CENSUS joint {counts:?}");
-    assert!(count(&counts, Site::FinalizeJointExpansion) >= 1);
+    assert!(count(&counts, Site::FinalizeFactored) >= 1);
+    assert_no_fallback(&counts);
+    for outcome in [
+        MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), outside.clone())]),
+        in_strict_scope(|| MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), outside)])),
+    ] {
+        let error = outcome.unwrap_err();
+        assert!(
+            matches!(error, VakintError::InvalidIntegralFormat(_)),
+            "{error:?}"
+        );
+        assert!(
+            error.to_string().contains("a massive closure of")
+                && error.to_string().contains("is not an admitted rational series"),
+            "{error}"
+        );
+    }
+    let counts = take();
+    eprintln!("ROUTE_CENSUS outside {counts:?}");
+    assert_eq!(count(&counts, Site::FinalizeFactored), 0);
+    assert_no_fallback(&counts);
+}
+
+/// laurent.rs `monomial_term` (V19): a rational factor with a symbolic
+/// denominator in ε is expanded with Symbolica's generic series; strict
+/// refuses it.
+#[test]
+fn a_generic_series_is_counted_and_refused_when_strict() {
+    if environment_strict() {
+        return;
+    }
+    let epsilon = crate::utils::vakint_macros::vk_symbol!("ε");
+    let expand = || {
+        crate::p_integral::laurent::expand(&Atom::num(1), &parse("1/(muvsq-ε)"), epsilon, 2)
+    };
+    take();
+    let value = expand().unwrap();
+    assert!(!value.is_zero());
+    let counts = take();
+    eprintln!("ROUTE_CENSUS generic {counts:?}");
     assert!(count(&counts, Site::SeriesGeneric) >= 1);
     assert_refused(
-        in_strict_scope(|| MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), joint)])),
-        Site::FinalizeJointExpansion,
-        "factored finalisation",
+        in_strict_scope(expand),
+        Site::SeriesGeneric,
+        "exact rational series declined",
     );
     take();
 }
@@ -774,17 +813,10 @@ fn every_site_test_fails_with_its_site_removed() {
             Site::PartsExpanded,
             an_expanded_split_is_counted_and_refused_when_strict,
         ),
-        (
-            Site::FinalizeJointExpansion,
-            a_joint_finalisation_is_counted_and_refused_when_strict,
-        ),
-        (
-            Site::FinalizeFactored,
-            a_joint_finalisation_is_counted_and_refused_when_strict,
-        ),
+        (Site::FinalizeFactored, a_spectator_has_one_finalisation_route),
         (
             Site::SeriesGeneric,
-            a_joint_finalisation_is_counted_and_refused_when_strict,
+            a_generic_series_is_counted_and_refused_when_strict,
         ),
     ];
     // Green first: each test passes with every site in place.

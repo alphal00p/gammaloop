@@ -2320,7 +2320,11 @@ impl MassiveClosure {
                 && !value.spectator.as_ref().is_some_and(has_epsilon_tag)
                 && let Some(spectator) = &value.spectator
             {
-                if let Some(finalized) = self.finalize_factored(
+                // The only route of a value with a spectator (decided by the
+                // form above, before any attempt): masters and spectator
+                // expanded apart. A decline is an error naming the request;
+                // the product is never expanded jointly instead.
+                result += self.finalize_factored(
                     &value.reduced,
                     spectator,
                     value.scale_power,
@@ -2328,16 +2332,10 @@ impl MassiveClosure {
                     head,
                     settings,
                     &mut prefactors,
-                )? {
-                    route_census::route(Site::FinalizeFactored);
-                    result += finalized;
-                    continue;
-                }
-                route_census::fallback(Site::FinalizeJointExpansion, || {
-                    format!(
-                        "the factored finalisation of {request} declined (a spectator that is not an admitted rational series, or an expansion of the masters that declined)"
-                    )
-                })?;
+                    &request,
+                )?;
+                route_census::route(Site::FinalizeFactored);
+                continue;
             }
             // The backend has already reduced a scalar numerator. Its PG(x,y)
             // factors are scalar master tags, not two-index vectors for the
@@ -2395,9 +2393,17 @@ impl MassiveClosure {
     /// The Laurent expansion of one factored value `masters · spectator`,
     /// with the masters and every radial coefficient of the spectator
     /// expanded apart ([`laurent::expand_factored`]); the same atom as the
-    /// expansion of the product. `None` when a radial coefficient is not an
-    /// admitted rational spectator or an expansion declines, and the caller
-    /// expands the product.
+    /// expansion of the product. An error naming `request` when a radial
+    /// coefficient is not an admitted rational spectator
+    /// ([`laurent::Spectator::new`]) or the factored expansion declines; no
+    /// other finalisation is tried.
+    ///
+    /// Depth: [`laurent::expand_factored`] is exact through
+    /// `ε^(number_of_terms_in_epsilon_expansion - loops - 1)`, the order the
+    /// joint expansion of the product delivered: the masters (with the radial
+    /// prefactor) are expanded through `ε^(target - v_S)` and the spectator
+    /// through `ε^(target - v_R)`, `v_S`, `v_R` lower bounds of the
+    /// valuations; an ε-free spectator coefficient has `v_S = 0`.
     ///
     /// Zero masters give zero before any check, as the product does. For
     /// nonzero invalid inputs, checking the factors separately can report
@@ -2412,29 +2418,29 @@ impl MassiveClosure {
         head: &Atom,
         settings: &crate::VakintSettings,
         prefactors: &mut std::collections::BTreeMap<(i64, i64), Atom>,
-    ) -> Result<Option<Atom>, VakintError> {
+        request: &str,
+    ) -> Result<Atom, VakintError> {
         let _timing = crate::timing::reduce();
         let _step = crate::timing::finalize();
         let epsilon = vk_symbol!(&settings.epsilon_symbol);
         let loops = cut_loops as i64 + 1;
         let target = settings.number_of_terms_in_epsilon_expansion - loops - 1;
         if masters.is_zero() {
-            return Ok(Some(Atom::Zero));
+            return Ok(Atom::Zero);
         }
         let terms = Self::analytic_radial_terms(&spectator.expand(), head, settings)?;
         if terms.is_empty() {
-            return Ok(Some(Atom::Zero));
+            return Ok(Atom::Zero);
         }
         Self::check_scalar(masters, head)?;
         let mut spectators = Vec::with_capacity(terms.len());
-        let mut prepared_atoms = std::collections::BTreeMap::<(i64, i64), Atom>::new();
         for (radial_power, shift, coefficient) in terms {
             let coefficient = Atom::num(self.radial_sign(radial_power)) * coefficient;
             let Some(prepared) = laurent::Spectator::new(&coefficient, epsilon) else {
-                dump_finalize_decline("spectator", cut_loops, &coefficient, masters, spectator);
-                return Ok(None);
+                return Err(super::invalid(format!(
+                    "{request}: the spectator coefficient {coefficient} (radial power {radial_power}) is not an admitted rational series in {epsilon} (admitted: Γ-free rational functions of {epsilon} whose denominators are polynomials in {epsilon} times monomials in ε-free symbols and calls); the product is not expanded jointly instead"
+                )));
             };
-            prepared_atoms.insert((radial_power, shift), coefficient.clone());
             spectators.push((radial_power, shift, prepared));
         }
         let mut result = Atom::Zero;
@@ -2449,13 +2455,13 @@ impl MassiveClosure {
             let Some(value) =
                 laurent::expand_factored(prefactor, masters, &prepared, epsilon, target)?
             else {
-                let coefficient = prepared_atoms.get(&(radial_power, shift)).cloned().unwrap_or_default();
-                dump_finalize_decline("expand_factored", cut_loops, &coefficient, masters, spectator);
-                return Ok(None);
+                return Err(super::invalid(format!(
+                    "{request}: the factored expansion of the masters {masters} through {epsilon}^{target} declined (a symbolic sum in a denominator of the radial prefactor or of a master coefficient, a tabulated master's unknown tail below the needed order, or a spectator series beyond its caps); the product is not expanded jointly instead"
+                )));
             };
             result += value;
         }
-        Ok(Some(result))
+        Ok(result)
     }
 
     /// The sign `(-1)^(power + radial_power)` of a radial term.
@@ -2911,6 +2917,155 @@ mod tests {
         }
     }
 
+    /// lane vsr-d: a ladder spectator coefficient with `pi` and `zeta(3)` as
+    /// the constants they are in a ladder (`Symbol::PI`, Symbolica's zeta).
+    fn ladder_atom(text: &str) -> Atom {
+        parse(text)
+            .replace(Atom::var(vk_symbol!("pi")).to_pattern())
+            .with(Atom::var(Symbol::PI).to_pattern())
+            .replace(
+                vk_symbol!("zeta")
+                    .call(&[Atom::var(crate::symbols::S.x_)][..])
+                    .to_pattern(),
+            )
+            .with(
+                symbolica::transcendental::zeta()
+                    .call(&[Atom::var(crate::symbols::S.x_)][..])
+                    .to_pattern(),
+            )
+    }
+
+    /// lane vsr-d: every decline of `fallback:vakint_finalize_joint_expansion`
+    /// in the ladder at L = 2 (178) and L = 3 (14,802) was ONE class:
+    /// `Spectator::new` refused an ε-free spectator coefficient whose only
+    /// denominators are the monomials `𝜋^-n` (loop measures of integrated
+    /// insertions) and `dot(p(0),p(0))^-1` (the outer external square), with
+    /// or without a phase `±𝑖`, `zeta(3)` and `rstar_mass_squared` in the
+    /// numerator. Each sub-form is finalised factored inside a strict scope
+    /// (on 5cdd5c787e: refused at the joint-expansion site) and equals, atom
+    /// for atom, the joint expansion of the product that produced the
+    /// reference values (the value without a spectator, `masters·spectator`).
+    #[test]
+    fn ladder_spectator_classes_are_finalised_factored_and_equal_the_joint_expansion() {
+        use super::super::route_census::{in_strict_scope, take};
+        let settings = settings(6);
+        let head = parse("p(1)");
+        // Masters as the ladder delivers them: a one-loop cut (Γ-expanded
+        // rational) and a two-loop cut with Forcer tags.
+        let masters = [
+            (1usize, "(-2+ε)^(-1)*(-3+2*ε)*5/32"),
+            (2usize, "(3-2*ε)^(-1)*PG(1,0)^2*PG(2,0)/ε"),
+        ];
+        let classes = [
+            // 𝜋 only
+            "-gs^2*gs_minus^4*cA*longitudinal*pi^(-2)",
+            // 𝜋 with a phase, a radial power of the head
+            "dot(p(1),p(1))^(-2)*(𝑖)*gs_i^6*gs_minus*transverse*pi^(-2)",
+            // the outer square only, with rstar_mass_squared
+            "dot(p(0),p(0))^(-1)*-1*gs_minus^4*transverse*rstar_mass_squared",
+            // the outer square with a phase and a radial power
+            "dot(p(0),p(0))^(-1)*dot(p(1),p(1))^(-1)*(𝑖)*gs2_minus_i^2*gs_minus^2*transverse",
+            // both, with zeta(3)
+            "dot(p(0),p(0))^(-1)*-1*gs^4*gs_minus^2*cA^2*transverse*zeta(3)*pi^(-2)",
+            // both, with a phase and nf
+            "(-𝑖)*dot(p(0),p(0))^(-1)*gs2_i*gs_minus^2*I2R*nf*transverse*pi^(-2)",
+        ];
+        let closure = closure(2);
+        for (cut_loops, masters) in masters {
+            let masters = parse(masters);
+            for class in classes {
+                let spectator = ladder_atom(class);
+                take();
+                let factored = in_strict_scope(|| {
+                    closure.finalize_with_catalogue(
+                        None,
+                        &[ReducedPropagatorValue {
+                            scale_power: 0,
+                            reduced: masters.clone(),
+                            spectator: Some(spectator.clone()),
+                        }],
+                        cut_loops,
+                        &head,
+                        &settings,
+                        RustRedMasterMode::Symbolic,
+                    )
+                })
+                .unwrap_or_else(|error| panic!("{class} (cut loops {cut_loops}): {error}"));
+                let counts = take();
+                assert_eq!(
+                    counts.get(Site::FinalizeFactored.key()),
+                    Some(&1),
+                    "{class}: {counts:?}"
+                );
+                assert!(
+                    counts.keys().all(|key| !key.starts_with("fallback:")),
+                    "{class}: {counts:?}"
+                );
+                let joint = closure
+                    .finalize_with_catalogue(
+                        None,
+                        &[ReducedPropagatorValue {
+                            scale_power: 0,
+                            reduced: &masters * &spectator,
+                            spectator: None,
+                        }],
+                        cut_loops,
+                        &head,
+                        &settings,
+                        RustRedMasterMode::Symbolic,
+                    )
+                    .unwrap();
+                take();
+                assert!(!joint.is_zero(), "{class}");
+                assert_eq!(factored, joint, "{class} (cut loops {cut_loops})");
+            }
+        }
+    }
+
+    /// lane vsr-d: a spectator outside the factored domain (a symbolic sum in
+    /// a denominator) is an error naming the request, in and out of a strict
+    /// scope; the product is not expanded jointly instead (on 5cdd5c787e it
+    /// was, outside a strict scope).
+    #[test]
+    fn a_spectator_outside_the_factored_domain_is_an_error_naming_the_request() {
+        use super::super::route_census::{in_strict_scope, take};
+        let settings = settings(6);
+        let head = parse("p(1)");
+        let closure = closure(2);
+        for spectator in ["gs^2/(muvsq-ε)", "gs^2/(3*nf-6)", "gs^2/(nf+pi)"] {
+            let run = || {
+                closure.finalize_with_catalogue(
+                    None,
+                    &[ReducedPropagatorValue {
+                        scale_power: 0,
+                        reduced: parse("(3-2*ε)^(-1)*PG(1,0)^2*PG(2,0)/ε"),
+                        spectator: Some(ladder_atom(spectator)),
+                    }],
+                    2,
+                    &head,
+                    &settings,
+                    RustRedMasterMode::Symbolic,
+                )
+            };
+            take();
+            for outcome in [run(), in_strict_scope(run)] {
+                let error = outcome.unwrap_err();
+                assert!(
+                    matches!(error, VakintError::InvalidIntegralFormat(_)),
+                    "{spectator}: {error:?}"
+                );
+                let text = error.to_string();
+                assert!(
+                    text.contains("a massive closure of 2-loop p-integrals of external p(1)")
+                        && text.contains("is not an admitted rational series"),
+                    "{spectator}: {text}"
+                );
+            }
+            let counts = take();
+            assert!(counts.is_empty(), "{spectator}: {counts:?}");
+        }
+    }
+
     #[test]
     fn factored_zero_masters_do_not_validate_the_spectator() {
         let settings = settings(3);
@@ -3040,10 +3195,15 @@ mod tests {
     }
 
     /// Folded input poles and cancellations must survive the extra radial
-    /// pole. Spectators outside the rational fast path must give the same
-    /// Laurent series as multiplying the whole coefficient before finalizing.
+    /// pole. A spectator with a symbolic monomial denominator (`nf^-2`) is
+    /// finalised factored. Spectators outside the factored domain (an
+    /// exponential, a symbolic sum in an ε denominator) are an error naming
+    /// the request on the folded paths, where they are spectators; unfolded
+    /// they are part of the reduced value and finalised as before (lane
+    /// vsr-d: before, folded, they were expanded jointly, the fallback
+    /// `fallback:vakint_finalize_joint_expansion`).
     #[test]
-    fn folded_closures_preserve_poles_cancellations_and_fallback_spectators() {
+    fn folded_closures_preserve_poles_cancellations_and_refuse_outside_spectators() {
         use crate::rustred_evaluation::p_integral as rr;
 
         let mut engine = Vakint::new().unwrap();
@@ -3057,9 +3217,15 @@ mod tests {
             &["T/ε^2+L/(ε*(3-2*ε))"],
             &["T/(3-2*ε)"],
             &["T/(1-ε)", "-T*ε/(1-ε)", "-T"],
+            &["T/(nf^2*(3-2*ε))"],
             &["T*exp(ε)/(3-2*ε)"],
             &["T/(muvsq-ε)"],
         ];
+        let outside = |coefficients: &[&str]| {
+            coefficients
+                .iter()
+                .any(|text| text.contains("exp") || text.contains("muvsq"))
+        };
         for epsilon_symbol in ["ε", "gammalooprs::{}::ε"] {
             let settings = VakintSettings {
                 epsilon_symbol: epsilon_symbol.into(),
@@ -3095,28 +3261,52 @@ mod tests {
                 >| {
                     values
                         .into_iter()
-                        .fold(Atom::Zero, |sum, ((loops, _), values)| {
-                            sum + massive
-                                .finalize(
+                        .try_fold(Atom::Zero, |sum, ((loops, _), values)| {
+                            Ok::<_, VakintError>(
+                                sum + massive.finalize(
                                     &VAKINT,
                                     &values,
                                     loops,
                                     &head,
                                     &settings,
                                     RustRedMasterMode::Symbolic,
-                                )
-                                .unwrap()
+                                )?,
+                            )
                         })
                 };
                 let reference = finalize(
                     rr::reduce_requests_unfolded(&engine, &settings, &requests, None, false)
                         .unwrap(),
                 );
+                if outside(coefficients) {
+                    let refused = |result: Result<Atom, VakintError>| {
+                        let error = result.unwrap_err().to_string();
+                        assert!(
+                            error.contains("a massive closure of 1-loop p-integrals of external p(1)")
+                                && error.contains("is not an admitted rational series"),
+                            "{coefficients:?}: {error}"
+                        );
+                    };
+                    // Unfolded, the whole coefficient is the reduced value (no
+                    // spectator): the ordinary finalisation, unchanged.
+                    assert!(!reference.unwrap().is_zero(), "{coefficients:?}");
+                    for mode in [rr::FoldMode::Basis, rr::FoldMode::Coefficient] {
+                        refused(finalize(
+                            rr::reduce_requests_folded(
+                                &engine, &settings, &requests, None, mode, true,
+                            )
+                            .unwrap(),
+                        ));
+                    }
+                    continue;
+                }
+                let reference = reference.unwrap();
                 for mode in [rr::FoldMode::Basis, rr::FoldMode::Coefficient] {
                     let actual = finalize(
                         rr::reduce_requests_folded(&engine, &settings, &requests, None, mode, true)
                             .unwrap(),
-                    );
+                    )
+                    .unwrap();
                     assert_equal(&actual, &reference);
                 }
                 if coefficients.len() == 3 {
@@ -3446,31 +3636,4 @@ fn has_residual(expression: &Atom) -> bool {
         !found
     });
     found
-}
-
-/// DIAGNOSTIC (lane vsr-d): with `VAKINT_FINALIZE_DECLINE_DUMP=<file>`, append
-/// one JSON line per declined factored finalisation. Off by default.
-fn dump_finalize_decline(
-    site: &str,
-    cut_loops: usize,
-    coefficient: &Atom,
-    masters: &Atom,
-    spectator: &Atom,
-) {
-    let Some(path) = std::env::var_os("VAKINT_FINALIZE_DECLINE_DUMP") else {
-        return;
-    };
-    let reason = laurent::LAST_DECLINE.with(|cell| cell.get());
-    let line = serde_json::json!({
-        "site": site,
-        "reason": reason,
-        "cut_loops": cut_loops,
-        "coefficient": coefficient.to_canonical_string(),
-        "spectator": spectator.to_canonical_string(),
-        "masters": masters.to_canonical_string(),
-    });
-    use std::io::Write;
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{line}");
-    }
 }
