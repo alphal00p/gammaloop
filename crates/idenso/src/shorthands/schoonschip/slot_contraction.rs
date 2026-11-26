@@ -2,6 +2,8 @@
 
 mod components;
 pub(crate) use components::{FactorizedContraction, FactorizedOutcome, ReductionStatus};
+#[cfg(test)]
+pub(crate) use components::forced_refusal;
 
 use spenso::{
     network::{

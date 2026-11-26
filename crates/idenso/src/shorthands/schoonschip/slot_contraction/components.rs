@@ -2,6 +2,8 @@
 
 mod factorized;
 pub(crate) use factorized::{FactorizedContraction, FactorizedOutcome, ReductionStatus};
+#[cfg(test)]
+pub(crate) use factorized::forced_refusal;
 
 use super::{Endpoint, SlotContraction};
 use crate::{

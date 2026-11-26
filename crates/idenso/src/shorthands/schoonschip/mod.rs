@@ -20,4 +20,6 @@ pub(crate) use api::Schoonschip;
 pub(crate) use normalize_dots::DotNormalizer;
 pub(crate) use settings::SchoonschipSettings;
 pub(crate) use slot_contraction::{FactorizedContraction, FactorizedOutcome, ReductionStatus, SlotContraction};
+#[cfg(test)]
+pub(crate) use slot_contraction::forced_refusal as slot_contraction_forced_refusal;
 pub(crate) use with_settings::SchoonschipWithSettings;

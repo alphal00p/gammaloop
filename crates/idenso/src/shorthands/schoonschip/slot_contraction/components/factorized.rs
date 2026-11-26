@@ -1104,6 +1104,48 @@ impl<'src> ContractionScope<'src> {
 }
 
 
+/// Test-only: refuse chosen components of the next plans on this thread, as
+/// `contract_component` refuses an unsupported component, so that the mixed
+/// and the all-refused paths have deterministic fixtures (beta R2 audit
+/// finding 4).
+#[cfg(test)]
+pub(crate) mod forced_refusal {
+    use std::cell::Cell;
+
+    /// Which components are refused.
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum Refuse {
+        /// The component at this position of its plan.
+        Component(usize),
+        /// Every component.
+        All,
+    }
+
+    thread_local! {
+        static REFUSE: Cell<Option<Refuse>> = const { Cell::new(None) };
+    }
+
+    /// Refuse `which` while `f` runs on this thread.
+    pub(crate) fn with<T>(which: Refuse, f: impl FnOnce() -> T) -> T {
+        struct Restore(Option<Refuse>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                REFUSE.with(|slot| slot.set(self.0));
+            }
+        }
+        let _restore = Restore(REFUSE.with(|slot| slot.replace(Some(which))));
+        f()
+    }
+
+    pub(super) fn refuses(position: usize) -> bool {
+        match REFUSE.with(Cell::get) {
+            None => false,
+            Some(Refuse::All) => true,
+            Some(Refuse::Component(chosen)) => chosen == position,
+        }
+    }
+}
+
 /// The outcome of a factorized contraction attempt
 /// ([`SlotContraction::contract_factorized_outcome`]).
 pub(crate) enum FactorizedOutcome {
@@ -2104,6 +2146,12 @@ impl SlotContraction {
                 .collect::<Vec<_>>();
             let result =
                 self.contract_component(scope, &component, &selected, &exposed_sums, rank_one);
+            #[cfg(test)]
+            let result = if forced_refusal::refuses(roots.len()) {
+                None
+            } else {
+                result
+            };
             let (result, component_changed, open_slots) = match result {
                 Some(result) => result,
                 None => {
