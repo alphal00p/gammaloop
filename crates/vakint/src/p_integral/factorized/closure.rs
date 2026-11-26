@@ -94,30 +94,39 @@ pub(super) fn projector_momenta(value: &FactorizedNumerator, projector: &Atom) -
     let mut count = None;
     for summand in &summands {
         let mut n = 0_u32;
-        summand.as_view().visitor(&mut |part| {
-            match part {
-                AtomView::Pow(p) => {
-                    let (base, exponent) = p.get_base_exp();
-                    if let AtomView::Fun(f) = base
-                        && f.get_symbol().get_name() == names::MOMENTUM
-                        && f.iter().next().and_then(|a| i64::try_from(a).ok()).and_then(|a| usize::try_from(a).ok())
-                            .and_then(|e| value.edge(e)).is_some_and(|e| e.is_external())
-                    {
-                        n += i64::try_from(exponent).ok().and_then(|x| u32::try_from(x).ok()).unwrap_or(0);
-                        return false;
-                    }
-                    true
+        summand.as_view().visitor(&mut |part| match part {
+            AtomView::Pow(p) => {
+                let (base, exponent) = p.get_base_exp();
+                if let AtomView::Fun(f) = base
+                    && f.get_symbol().get_name() == names::MOMENTUM
+                    && f.iter()
+                        .next()
+                        .and_then(|a| i64::try_from(a).ok())
+                        .and_then(|a| usize::try_from(a).ok())
+                        .and_then(|e| value.edge(e))
+                        .is_some_and(|e| e.is_external())
+                {
+                    n += i64::try_from(exponent)
+                        .ok()
+                        .and_then(|x| u32::try_from(x).ok())
+                        .unwrap_or(0);
+                    return false;
                 }
-                AtomView::Fun(f) if f.get_symbol().get_name() == names::MOMENTUM => {
-                    if f.iter().next().and_then(|a| i64::try_from(a).ok()).and_then(|a| usize::try_from(a).ok())
-                        .and_then(|e| value.edge(e)).is_some_and(|e| e.is_external())
-                    {
-                        n += 1;
-                    }
-                    false
-                }
-                _ => true,
+                true
             }
+            AtomView::Fun(f) if f.get_symbol().get_name() == names::MOMENTUM => {
+                if f.iter()
+                    .next()
+                    .and_then(|a| i64::try_from(a).ok())
+                    .and_then(|a| usize::try_from(a).ok())
+                    .and_then(|e| value.edge(e))
+                    .is_some_and(|e| e.is_external())
+                {
+                    n += 1;
+                }
+                false
+            }
+            _ => true,
         });
         match count {
             None => count = Some(n),
@@ -1038,6 +1047,10 @@ struct Prepared {
     reduced_monomials: usize,
     contract_seconds: f64,
     split_seconds: f64,
+    /// The part of `split_seconds` spent in the vacuum tensor reduction of
+    /// the q-monomials (stage b); the rest is the graded split and the
+    /// denominator expansion.
+    tensor_seconds: f64,
 }
 
 /// The edge id whose `Q(id, ..)` stands for the loop momentum `k(i+1)` in the
@@ -1427,6 +1440,7 @@ fn prepare(
             reduced_monomials: 0,
             contract_seconds,
             split_seconds: started.elapsed().as_secs_f64(),
+            tensor_seconds: 0.0,
         });
     }
     // step 3: the denominator terms (or the sector as it is)
@@ -1501,10 +1515,12 @@ fn prepare(
             ));
         }
     };
+    let mut tensor_seconds = 0.0;
     let mut reduce = |monomial: &Atom| -> Result<Vec<(Atom, Atom)>> {
         if let Some(found) = memo.get(monomial) {
             return Ok(found.clone());
         }
+        let reducing = Instant::now();
         let input = monomial * &base_topology;
         let Some(cut) = &base_cut else {
             return Err(internal(
@@ -1519,6 +1535,7 @@ fn prepare(
             .map(|(tensor, (_, input))| (tensor, input.numerator))
             .collect::<Vec<_>>();
         memo.insert(monomial.clone(), reduced.clone());
+        tensor_seconds += reducing.elapsed().as_secs_f64();
         Ok(reduced)
     };
     let mut boundary_patterns = Vec::new();
@@ -1617,6 +1634,7 @@ fn prepare(
             reduced_monomials: memo.len(),
             contract_seconds,
             split_seconds,
+            tensor_seconds,
         });
     }
     let boundary = injected(
@@ -1639,6 +1657,7 @@ fn prepare(
         reduced_monomials: memo.len(),
         contract_seconds,
         split_seconds,
+        tensor_seconds,
     })
 }
 
@@ -1753,6 +1772,29 @@ pub(super) fn evaluate_validated(
     spec: &ClosureSpec,
     prefactor: &Atom,
 ) -> Result<ClosureRecordValue> {
+    let (local, pole_order, returned_terms) = closure_settings(settings, value, spec)?;
+    let epsilon_symbol = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
+    let prepared = prepare(vakint, &local, value, spec, prefactor)?;
+    evaluate_prepared(
+        vakint,
+        settings,
+        &local,
+        value,
+        prepared,
+        pole_order,
+        returned_terms,
+        epsilon_symbol,
+    )
+}
+
+/// The settings a closure record is evaluated with (the entry's pinning and
+/// depth rule), the insertions' pole order `n` and the requested (returned)
+/// number of terms: the record's depth (else the settings'), raised by `n`.
+pub(crate) fn closure_settings(
+    settings: &VakintSettings,
+    value: &FactorizedNumerator,
+    spec: &ClosureSpec,
+) -> Result<(VakintSettings, u64, i64)> {
     // the value must not depend on the caller's tensor-reduction method or
     // notation (the record format, section 7): pinned to what the R*
     // boundary path uses (FeynKit, dot notation)
@@ -1783,7 +1825,24 @@ pub(super) fn evaluate_validated(
                 super::MARKED_MAX_TERMS
             ))
         })?;
-    let prepared = prepare(vakint, &local, value, spec, prefactor)?;
+    Ok((local, pole_order, returned_terms))
+}
+
+/// The immediate evaluation of a prepared record (stages c)–e) through the
+/// boundary path, the tensors substituted, the insertion product truncated,
+/// the caller's notation).
+#[allow(clippy::too_many_arguments)]
+fn evaluate_prepared(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    local: &VakintSettings,
+    value: &FactorizedNumerator,
+    prepared: Prepared,
+    pole_order: u64,
+    returned_terms: i64,
+    epsilon_symbol: Symbol,
+) -> Result<ClosureRecordValue> {
+    let local = local.clone();
     let started = Instant::now();
     let mut counts = (0, 0, 0);
     let (mut vakint_value, lower_seconds, reduce_seconds, patterns) = match &prepared.boundary {
@@ -1934,6 +1993,227 @@ pub(super) fn evaluate_validated(
         lowered_entries: counts.1,
         distinct_monomials: counts.2,
     })
+}
+
+/// The view a record's value is mapped to the caller's notation with (its
+/// open slots as ports; with no open slot a placeholder `mink(D, 0)` port
+/// names the representation of the scalar products).
+fn caller_view(value: &FactorizedNumerator) -> Result<FactorizedNumerator> {
+    let mut caller_view = opened(value)?;
+    if caller_view.ports.is_empty() {
+        caller_view.ports.push(function!(
+            symbolica::symbol!(names::MINK),
+            Atom::var(value.dimension),
+            Atom::num(0)
+        ));
+    }
+    Ok(caller_view)
+}
+
+/// THE STAGED TWIN of [`evaluate_factorized_closure`] (stages a)–c), the
+/// capture after c); merge note r3 §6): every record is checked as the
+/// entry checks it, evaluated with the entry's settings (FeynKit, dot
+/// notation, its depth raised by the insertions' pole order `n`), contracted
+/// and tensor-reduced by [`prepare`] (stages a and b), and its boundary
+/// lowered by the staged twin of the immediate evaluation
+/// ([`RemainderBoundary::lower_staged`]; a loop-free cut:
+/// [`crate::p_integral::MassiveClosure::lower_batch_staged`] of its ordinary
+/// inputs); the record captures are merged. Each external tensor becomes a
+/// content-addressed placeholder `vakint::fc_tensor_<blake3>` of its
+/// caller-notation form (a pure number is substituted directly); the table
+/// rides in the header and [`super::super::stages::finalize`] substitutes it
+/// after stage e). `options.inputs` states the validity of each record's
+/// coefficient (`PerInput`: one certificate per record, applied to every
+/// pattern of its boundary); the remnant policy and every refusal are those
+/// of the staged boundary twin. The value of capture → d) → e) equals the
+/// SUM of the immediate values (`value`, the caller's notation), each
+/// truncated as the immediate entry truncates it when finalised through
+/// that order (the insertions' raise makes the capture deeper, never
+/// shallower). The per-record backstop check of the immediate entry needs
+/// the value and is not run here.
+pub fn lower_factorized_closure_staged(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    records: &[FactorizedNumerator],
+    prefactors: &[Atom],
+    options: &crate::p_integral::stages::LowerOptions,
+) -> std::result::Result<
+    (
+        crate::p_integral::stages::LoweredCapture,
+        crate::p_integral::stages::LowerStats,
+    ),
+    crate::p_integral::stages::StageError,
+> {
+    use crate::p_integral::stages::{
+        FactorizedRecordStats, InputValidity, LowerOptions, LowerStats, LoweredCapture,
+        ResourceProbe, StageError, settings_symbol,
+    };
+    let probe = ResourceProbe::start();
+    if records.len() != prefactors.len() {
+        return Err(StageError::Invalid(format!(
+            "{} records and {} prefactors",
+            records.len(),
+            prefactors.len()
+        )));
+    }
+    let per_record = |r: usize| -> std::result::Result<InputValidity, StageError> {
+        Ok(match &options.inputs {
+            InputValidity::PerInput(certificates) => {
+                if certificates.len() != records.len() {
+                    return Err(StageError::Invalid(format!(
+                        "{} input certificates for {} records",
+                        certificates.len(),
+                        records.len()
+                    )));
+                }
+                InputValidity::PerInput(vec![certificates[r].clone()])
+            }
+            other => other.clone(),
+        })
+    };
+    let epsilon_symbol = settings_symbol(&settings.epsilon_symbol);
+    let mut pinned = settings.clone();
+    pinned.tensor_reduction_method = crate::TensorReductionMethod::FeynKit;
+    pinned.use_dot_product_notation = true;
+    let mut merged: Option<LoweredCapture> = None;
+    let mut total = LowerStats::default();
+    for (r, (value, prefactor)) in records.iter().zip(prefactors).enumerate() {
+        let record_probe = ResourceProbe::start();
+        let refused = |error: FactorizedError| {
+            StageError::Precondition(format!("record {r} ({}): {error}", value.label))
+        };
+        let FactorizedKind::Closure(spec) = &value.kind else {
+            return Err(StageError::Precondition(format!(
+                "record {r} ({}): not a closure record",
+                value.label
+            )));
+        };
+        value.validate().map_err(refused)?;
+        if super::is_marked(value) {
+            super::check_master_modes(settings).map_err(refused)?;
+        }
+        super::check_marked_entry(value, prefactor, epsilon_symbol, None).map_err(refused)?;
+        super::check_entry_names(value, prefactor, settings).map_err(refused)?;
+        super::check_data_atoms_catalogue(value, vakint).map_err(refused)?;
+        let (local, pole_order, _) = closure_settings(settings, value, spec).map_err(refused)?;
+        let prepared = prepare(vakint, &local, value, spec, prefactor).map_err(refused)?;
+        // The external tensors: content-addressed placeholders.
+        let view = caller_view(value).map_err(refused)?;
+        let mut table = BTreeMap::new();
+        let mut renames = Vec::new();
+        for (placeholder, tensor) in &prepared.tensors {
+            let caller = vacuum::to_caller_notation(&view, tensor).expand();
+            if matches!(caller.as_view(), AtomView::Num(_)) {
+                renames.push((placeholder.clone(), caller));
+                continue;
+            }
+            let digest = blake3::hash(caller.to_canonical_string().as_bytes()).to_hex();
+            let name = format!("vakint::fc_tensor_{}", &digest[..16]);
+            renames.push((placeholder.clone(), Atom::var(settings_symbol(&name))));
+            table.insert(name, caller);
+        }
+        let replacements = renames
+            .iter()
+            .map(|(from, to)| symbolica::id::Replacement::new(from.to_pattern(), to.to_pattern()))
+            .collect::<Vec<_>>();
+        let mut stats = FactorizedRecordStats {
+            label: value.label.clone(),
+            contract_seconds: prepared.contract_seconds,
+            split_seconds: (prepared.split_seconds - prepared.tensor_seconds).max(0.0),
+            tensor_reduce_seconds: prepared.tensor_seconds,
+            patterns: 0,
+            blocks: prepared.blocks,
+            reduced_monomials: prepared.reduced_monomials,
+            tensors: table.len(),
+            insertion_pole_order: pole_order,
+            lowering_terms: local.number_of_terms_in_epsilon_expansion,
+            ..FactorizedRecordStats::default()
+        };
+        let lowering = Instant::now();
+        let record_options = |units: usize| -> std::result::Result<LowerOptions, StageError> {
+            let mut lower = options.clone();
+            lower.inputs = match per_record(r)? {
+                InputValidity::PerInput(certificate) => {
+                    InputValidity::PerInput(vec![certificate[0].clone(); units])
+                }
+                other => other,
+            };
+            lower.origin = if options.origin.is_empty() {
+                value.label.clone()
+            } else {
+                format!("{}/{}", options.origin, value.label)
+            };
+            Ok(lower)
+        };
+        let lowered = match prepared.boundary {
+            // exactly zero (no pattern survives): nothing to capture
+            None => None,
+            Some(mut boundary) => {
+                for pattern in &mut boundary.patterns {
+                    for (_, coefficient) in &mut pattern.terms {
+                        *coefficient = coefficient.replace_multiple(&replacements);
+                    }
+                }
+                stats.patterns = boundary.patterns.len();
+                let direct = boundary.patterns.iter().all(
+                    |p| matches!(p.topology.as_view(), AtomView::Fun(f) if f.get_symbol() == S.topo),
+                );
+                let lower = record_options(boundary.patterns.len())?;
+                Some(if direct {
+                    boundary.lower_staged(vakint, &local, BoundaryOptions::default(), &lower)?
+                } else {
+                    let ordinary = boundary.ordinary();
+                    crate::p_integral::MassiveClosure::lower_batch_staged(
+                        vakint, &local, &ordinary, &lower,
+                    )?
+                })
+            }
+        };
+        stats.lower_seconds = lowering.elapsed().as_secs_f64();
+        let resources = record_probe.finish();
+        stats.wall_seconds = resources.wall_seconds;
+        stats.peak_rss_bytes = resources.peak_rss_after_bytes;
+        if let Some((mut capture, record_stats)) = lowered {
+            capture.add_tensors(table)?;
+            total.propagator_requests += record_stats.propagator_requests;
+            total.accounting.inputs += record_stats.accounting.inputs;
+            total.accounting.leaves += record_stats.accounting.leaves;
+            total.accounting.rows += record_stats.accounting.rows;
+            total.accounting.remnant += record_stats.accounting.remnant;
+            total.accounting.zero += record_stats.accounting.zero;
+            total.accounting.via_ordinary += record_stats.accounting.via_ordinary;
+            for (reason, count) in record_stats.remnant_counts {
+                *total.remnant_counts.entry(reason).or_default() += count;
+            }
+            total.remnant_seconds += record_stats.remnant_seconds;
+            total.dispositions.extend(record_stats.dispositions);
+            merged = Some(match merged {
+                None => capture,
+                Some(mut sum) => {
+                    sum.absorb(capture)?;
+                    sum
+                }
+            });
+        }
+        total.factorized.push(stats);
+    }
+    let capture = match merged {
+        Some(capture) => capture,
+        // every record exactly zero: an empty capture of these settings
+        None => {
+            crate::p_integral::MassiveClosure::lower_batch_staged(vakint, &pinned, &[], options)?.0
+        }
+    };
+    let size = capture.size();
+    total.contexts = size.contexts;
+    total.channels = size.channels;
+    total.bases = size.bases;
+    total.rows = size.rows;
+    total
+        .dispositions
+        .sort_by(|a, b| (a.origin.as_str(), a.path).cmp(&(b.origin.as_str(), b.path)));
+    total.resources = probe.finish();
+    Ok((capture, total))
 }
 
 /// THE POLYNOMIAL PATH of the truncation of the insertion product:

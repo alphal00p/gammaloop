@@ -34,10 +34,10 @@ use serde::{Deserialize, Serialize};
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::domains::rational::Rational;
 
+pub use crate::rustred_evaluation::p_data::p_package_source as package_library_source;
 pub use rustred::algebra::Coefficient;
 pub use rustred::family::IntegralKey;
 pub use rustred::propagator::PresentationId;
-pub use crate::rustred_evaluation::p_data::p_package_source as package_library_source;
 
 use super::{
     BoundaryOptions, BoundaryStats, DirectClosureInput, MassiveClosure, ReducedPropagatorValue,
@@ -516,11 +516,43 @@ pub struct LowerStats {
     pub dispositions: Vec<Disposition>,
     /// The boundary statistics of a [`StageInput::Boundary`] lowering.
     pub boundary: Option<BoundaryStats>,
+    /// Per record of a [`StageInput::FactorizedClosure`] lowering: the stage
+    /// seconds of a) contraction, b) tensor reduction and c) lowering and the
+    /// memory high-water mark after the record (added 2026-11-26).
+    pub factorized: Vec<FactorizedRecordStats>,
+}
+
+/// What one record of a [`StageInput::FactorizedClosure`] lowering did.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct FactorizedRecordStats {
+    pub label: String,
+    /// Stage a): idenso contraction of `projector · factors · insertions`.
+    pub contract_seconds: f64,
+    /// Between a) and b): the graded split and the denominator expansion.
+    pub split_seconds: f64,
+    /// Stage b): the vacuum tensor reduction of the q-monomials.
+    pub tensor_reduce_seconds: f64,
+    /// Stage c): the staged lowering of the record's boundary.
+    pub lower_seconds: f64,
+    /// The whole record (a) to c)), and the process's resident high-water
+    /// mark (`VmHWM`) after it.
+    pub wall_seconds: f64,
+    pub peak_rss_bytes: Option<u64>,
+    /// Power patterns of the boundary, blocks, distinct q-monomials reduced,
+    /// external tensors (placeholders), the insertions' pole order and the
+    /// ε terms the record was lowered with.
+    pub patterns: usize,
+    pub blocks: usize,
+    pub reduced_monomials: usize,
+    pub tensors: usize,
+    pub insertion_pole_order: u64,
+    pub lowering_terms: i64,
 }
 
 /// A wall clock, the thread and process CPU and the memory high-water mark,
 /// read at the start and at the end of a stage call.
-struct ResourceProbe {
+pub(crate) struct ResourceProbe {
     started: Instant,
     thread_cpu0: Option<u64>,
     process_cpu0: Option<f64>,
@@ -544,7 +576,7 @@ fn process_cpu_seconds() -> Option<f64> {
 }
 
 impl ResourceProbe {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         Self {
             started: Instant::now(),
             thread_cpu0: crate::timing::thread_cpu_ns(),
@@ -553,7 +585,7 @@ impl ResourceProbe {
         }
     }
 
-    fn finish(&self) -> ResourceRecord {
+    pub(crate) fn finish(&self) -> ResourceRecord {
         let wall_seconds = self.started.elapsed().as_secs_f64();
         let thread_cpu_seconds = match (self.thread_cpu0, crate::timing::thread_cpu_ns()) {
             (Some(before), Some(after)) => Some(after.saturating_sub(before) as f64 * 1e-9),
@@ -608,6 +640,14 @@ pub struct StageHeader {
     /// Informational (never compared); written by the capture codec.
     vakint: String,
     provenance: BTreeMap<String, String>,
+    /// The external tensors of a factorised closure capture
+    /// ([`StageInput::FactorizedClosure`]): placeholder symbol name →
+    /// tensor in the caller's notation. The rows carry the placeholders as
+    /// spectator symbols; [`finalize`] substitutes the tensors after stage
+    /// e). Names are content addressed (a blake3 of the tensor's canonical
+    /// text), so captures of different records and graphs merge; merging
+    /// unites the tables and refuses one name with two tensors.
+    tensors: BTreeMap<String, Atom>,
     /// Informational (never compared); written by the capture codec.
     origin: String,
     /// The library the header was made from or checked against (the
@@ -744,6 +784,7 @@ impl StageHeader {
             input_validity: INPUTS_UNSTATED.to_owned(),
             vakint: env!("CARGO_PKG_VERSION").to_owned(),
             provenance: BTreeMap::new(),
+            tensors: BTreeMap::new(),
             origin: String::new(),
             handle: LibraryRef(Some(handle)),
         })
@@ -763,6 +804,7 @@ impl StageHeader {
     /// Otherwise [`StageError::Incompatible`] names the first difference.
     pub fn check_compatible(&self, other: &Self) -> Result<(), StageError> {
         self.check_fields(other, true)?;
+        self.check_tensors(other)?;
         self.combined_remnant_mode(other).map(|_| ())
     }
 
@@ -821,20 +863,88 @@ impl StageHeader {
     /// 3, finding 10). The audit fields, the input-validity label and the
     /// lowering-only modes are left out.
     pub(crate) fn semantic_identity(&self) -> String {
-        format!(
-            "header library {} source {} families {} presentations {:?} epsilon {} mu_r_sq {} \
+        let tensors = self
+            .tensors
+            .iter()
+            .map(|(name, tensor)| format!("tensor {name} {}\n", tensor.to_canonical_string()))
+            .collect::<String>();
+        tensors
+            + format!(
+                "header library {} source {} families {} presentations {:?} epsilon {} mu_r_sq {} \
              normalization {} dot_notation {} finalizer {} remnant_mode {}\n",
-            self.library,
-            self.library_source,
-            self.families,
-            self.presentations,
-            self.epsilon,
-            self.mu_r_sq,
-            self.normalization,
-            self.dot_notation,
-            self.finalizer,
-            self.remnant_mode
-        )
+                self.library,
+                self.library_source,
+                self.families,
+                self.presentations,
+                self.epsilon,
+                self.mu_r_sq,
+                self.normalization,
+                self.dot_notation,
+                self.finalizer,
+                self.remnant_mode
+            )
+            .as_str()
+    }
+
+    /// `Incompatible` when a placeholder name of both tables stands for two
+    /// different tensors.
+    fn check_tensors(&self, other: &Self) -> Result<(), StageError> {
+        for (name, tensor) in &other.tensors {
+            if let Some(present) = self.tensors.get(name)
+                && present != tensor
+            {
+                return Err(StageError::Incompatible {
+                    field: "tensors",
+                    left: format!("{name} = {}", present.to_canonical_string()),
+                    right: format!("{name} = {}", tensor.to_canonical_string()),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// The external tensors of a factorised closure capture (placeholder
+    /// name → tensor in the caller's notation; empty for every other capture).
+    pub fn tensors(&self) -> &BTreeMap<String, Atom> {
+        &self.tensors
+    }
+
+    /// Add `tensors` to the table (a factorised closure lowering).
+    pub(crate) fn add_tensors(
+        &mut self,
+        tensors: BTreeMap<String, Atom>,
+    ) -> Result<(), StageError> {
+        for (name, tensor) in tensors {
+            if let Some(present) = self.tensors.get(&name)
+                && *present != tensor
+            {
+                return Err(StageError::Incompatible {
+                    field: "tensors",
+                    left: format!("{name} = {}", present.to_canonical_string()),
+                    right: format!("{name} = {}", tensor.to_canonical_string()),
+                });
+            }
+            self.tensors.insert(name, tensor);
+        }
+        Ok(())
+    }
+
+    /// `value` with every placeholder of the table replaced by its tensor.
+    pub(crate) fn substitute_tensors(&self, value: Atom) -> Atom {
+        if self.tensors.is_empty() {
+            return value;
+        }
+        let replacements = self
+            .tensors
+            .iter()
+            .map(|(name, tensor)| {
+                symbolica::id::Replacement::new(
+                    Atom::var(settings_symbol(name)).to_pattern(),
+                    tensor.to_pattern(),
+                )
+            })
+            .collect::<Vec<_>>();
+        value.replace_multiple(&replacements).expand()
     }
 
     /// The remnant mode of a merge of captures with these headers: equal
@@ -855,6 +965,10 @@ impl StageHeader {
     /// Merge `other` into this header: remnant modes combined
     /// ([`Self::combined_remnant_mode`]), provenance united, origin `merged`.
     fn merge_from(&mut self, other: &Self) -> Result<(), StageError> {
+        self.check_tensors(other)?;
+        for (name, tensor) in &other.tensors {
+            self.tensors.insert(name.clone(), tensor.clone());
+        }
         self.remnant_mode = self.combined_remnant_mode(other)?;
         self.input_validity = weaker_inputs(&self.input_validity, &other.input_validity);
         self.vakint = merged_versions(&self.vakint, &other.vakint);
@@ -1386,6 +1500,15 @@ impl LoweredCapture {
     }
 
     /// Contexts, channels, distinct bases, rows and remnant dispositions.
+    /// Add the external tensors of a factorised closure record to the header
+    /// ([`StageHeader::tensors`]).
+    pub(crate) fn add_tensors(
+        &mut self,
+        tensors: BTreeMap<String, Atom>,
+    ) -> Result<(), StageError> {
+        self.header.add_tensors(tensors)
+    }
+
     pub fn size(&self) -> CaptureSize {
         let mut bases = BTreeSet::new();
         let mut channels = 0;
@@ -2219,11 +2342,7 @@ impl CaptureBuilder {
     fn input_order(&self, input: Option<u32>) -> Option<i64> {
         match input {
             Some(input) => self.input_orders.get(input as usize).copied().flatten(),
-            None => self
-                .input_orders
-                .iter()
-                .copied()
-                .fold(None, min_order),
+            None => self.input_orders.iter().copied().fold(None, min_order),
         }
     }
 
@@ -2288,7 +2407,11 @@ impl CaptureBuilder {
     /// input or topology factor of unit `input` whose coefficient is
     /// certified truncated, met where its integral is unknown (the ordinary
     /// entry's Atom inputs): its tail cannot be bound to a context.
-    pub(crate) fn refuse_certified_zero(&mut self, input: u32, what: &str) -> Result<(), VakintError> {
+    pub(crate) fn refuse_certified_zero(
+        &mut self,
+        input: u32,
+        what: &str,
+    ) -> Result<(), VakintError> {
         let Some(order) = self.input_order(Some(input)) else {
             return Ok(());
         };
@@ -2530,6 +2653,7 @@ impl StagedRun {
             remnant_seconds,
             dispositions,
             boundary,
+            factorized: Vec::new(),
         };
         Ok((capture, stats))
     }
@@ -2550,6 +2674,15 @@ pub enum StageInput<'a> {
     /// V1 ordinary: the twin of the SUM of [`MassiveClosure::evaluate_batch`]
     /// (when every control value succeeds, as for `Direct`).
     Closures(&'a [(MassiveClosure, Atom)]),
+    /// Stages a)–c) of the factorised closure entry: the twin of the SUM of
+    /// [`crate::p_integral::factorized::evaluate_factorized_closure`] (`records`, each
+    /// times `prefactors[r]`), contracted and tensor-reduced by vakint, then
+    /// lowered (added 2026-11-26; see
+    /// [`crate::p_integral::lower_factorized_closure_staged`]).
+    FactorizedClosure {
+        records: &'a [crate::p_integral::FactorizedNumerator],
+        prefactors: &'a [Atom],
+    },
 }
 
 /// Stage c): lower `input` into a [`LoweredCapture`] with its statistics
@@ -2571,6 +2704,12 @@ pub fn lower(
         StageInput::Closures(inputs) => {
             MassiveClosure::lower_batch_staged(vakint, settings, inputs, options)
         }
+        StageInput::FactorizedClosure {
+            records,
+            prefactors,
+        } => crate::p_integral::lower_factorized_closure_staged(
+            vakint, settings, records, prefactors, options,
+        ),
     }
 }
 
@@ -2756,7 +2895,16 @@ fn reduction_line(settings: &VakintSettings) -> String {
 #[allow(clippy::type_complexity)]
 fn entry_order_key(
     entry: &ReducedEntry,
-) -> (String, usize, String, i64, String, String, Vec<String>, Vec<String>) {
+) -> (
+    String,
+    usize,
+    String,
+    i64,
+    String,
+    String,
+    Vec<String>,
+    Vec<String>,
+) {
     (
         entry.context.canonical(),
         entry.loops,
@@ -3771,6 +3919,9 @@ pub fn finalize(
     if boundary.is_some() {
         vakint.refuse_unknown_master_coefficients(settings, &value)?;
     }
+    // The external tensors of a factorised closure capture, after e) (they
+    // are ε-free: the series below is that of the substituted value).
+    let value = input.header.substitute_tensors(value);
     let exact_through = target.or(bound).unwrap_or(i64::MAX);
     let mut series =
         SeriesCapture::from_atom(input.header.clone(), &value, epsilon, exact_through)?;
@@ -4056,18 +4207,27 @@ pub fn run_bucket_manifest(
 ) -> Result<BucketStats, StageError> {
     check_bucket_name(bucket)?;
     let text = std::fs::read_to_string(manifest).map_err(|error| {
-        StageError::Invalid(format!("cannot read the manifest {}: {error}", manifest.display()))
+        StageError::Invalid(format!(
+            "cannot read the manifest {}: {error}",
+            manifest.display()
+        ))
     })?;
     let directory = manifest
         .parent()
         .map(std::path::Path::to_path_buf)
         .unwrap_or_default();
     let bad = |line: usize, detail: String| {
-        StageError::Invalid(format!("manifest {} line {line}: {detail}", manifest.display()))
+        StageError::Invalid(format!(
+            "manifest {} line {line}: {detail}",
+            manifest.display()
+        ))
     };
     let mut lines = text.lines();
     if lines.next() != Some(BUCKET_MANIFEST_SCHEMA) {
-        return Err(bad(1, format!("the first line is not {BUCKET_MANIFEST_SCHEMA}")));
+        return Err(bad(
+            1,
+            format!("the first line is not {BUCKET_MANIFEST_SCHEMA}"),
+        ));
     }
     let mut listed = BTreeMap::<String, String>::new();
     for (offset, line) in lines.enumerate() {
@@ -4075,14 +4235,22 @@ pub fn run_bucket_manifest(
         let Some((name, digest)) = line.split_once('\t') else {
             return Err(bad(number, format!("not <name>\\t<blake3>: {line:?}")));
         };
-        if !name.ends_with(LOWERED_SUFFIX) || name.contains(['/', '\\', '\0']) || name.starts_with('.')
+        if !name.ends_with(LOWERED_SUFFIX)
+            || name.contains(['/', '\\', '\0'])
+            || name.starts_with('.')
         {
-            return Err(bad(number, format!("{name:?} is not a plain *{LOWERED_SUFFIX} name")));
+            return Err(bad(
+                number,
+                format!("{name:?} is not a plain *{LOWERED_SUFFIX} name"),
+            ));
         }
         if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(bad(number, format!("{digest:?} is not a blake3 digest")));
         }
-        if listed.insert(name.to_owned(), digest.to_ascii_lowercase()).is_some() {
+        if listed
+            .insert(name.to_owned(), digest.to_ascii_lowercase())
+            .is_some()
+        {
             return Err(bad(number, format!("{name} is listed twice")));
         }
     }
@@ -4233,8 +4401,9 @@ fn publish_bucket(
         }
         match std::fs::rename(&temporary, &target) {
             Ok(()) => Ok(()),
-            Err(_) if std::fs::read(target.join(&receipt_name))
-                .is_ok_and(|existing| existing == receipt.as_bytes()) =>
+            Err(_)
+                if std::fs::read(target.join(&receipt_name))
+                    .is_ok_and(|existing| existing == receipt.as_bytes()) =>
             {
                 // The same generation was published before (or by a
                 // concurrent attempt): keep it.
@@ -4279,3 +4448,7 @@ mod integrity_tests;
 #[cfg(test)]
 #[path = "stages/verify_tests.rs"]
 mod verify_tests;
+
+#[cfg(test)]
+#[path = "stages/factorized_tests.rs"]
+mod factorized_tests;

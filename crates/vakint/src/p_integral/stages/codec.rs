@@ -108,6 +108,13 @@ fn header_lines(schema: &str, header: &StageHeader) -> String {
     for (key, value) in &header.provenance {
         text.push_str(&format!("provenance {}={}\n", escape(key), escape(value)));
     }
+    for (name, tensor) in &header.tensors {
+        text.push_str(&format!(
+            "tensor {} {}\n",
+            escape(name),
+            escape(&tensor.to_canonical_string())
+        ));
+    }
     text.push_str(&format!("origin {}\n", escape(&header.origin)));
     text
 }
@@ -118,6 +125,7 @@ fn header_lines(schema: &str, header: &StageHeader) -> String {
 struct HeaderText<'a> {
     single: BTreeMap<&'a str, (usize, &'a str)>,
     provenance: Vec<(usize, &'a str)>,
+    tensors: Vec<(usize, &'a str)>,
 }
 
 impl<'a> HeaderText<'a> {
@@ -162,10 +170,13 @@ impl<'a> HeaderText<'a> {
         ];
         let mut single = BTreeMap::new();
         let mut provenance = Vec::new();
+        let mut tensors = Vec::new();
         for (index, line) in lines.iter().enumerate().skip(1) {
             let (key, value) = line.split_once(' ').unwrap_or((line, ""));
             if key == "provenance" {
                 provenance.push((index + 1, value));
+            } else if key == "tensor" {
+                tensors.push((index + 1, value));
             } else if keys.contains(&key) || extra.contains(&key) {
                 if single.insert(key, (index + 1, value)).is_some() {
                     return Err(damaged(
@@ -185,7 +196,11 @@ impl<'a> HeaderText<'a> {
                 return Err(damaged("header", format!("missing header key {key}")));
             }
         }
-        let header = Self { single, provenance };
+        let header = Self {
+            single,
+            provenance,
+            tensors,
+        };
         let (line, semantics) = header.get("semantics")?;
         if semantics != STAGE_SEMANTICS {
             return Err(damaged(
@@ -243,6 +258,20 @@ impl<'a> HeaderText<'a> {
             let value = unescape(&value[split + 1..]).ok_or_else(bad)?;
             provenance.insert(key, value);
         }
+        let mut tensors = BTreeMap::new();
+        for (line, value) in &self.tensors {
+            let bad = |detail: String| damaged(format!("line {line}"), detail);
+            let (name, tensor) = value
+                .split_once(' ')
+                .ok_or_else(|| bad("bad tensor line".to_owned()))?;
+            let name = unescape(name).ok_or_else(|| bad("bad tensor name".to_owned()))?;
+            let tensor = unescape(tensor).ok_or_else(|| bad("bad tensor".to_owned()))?;
+            let tensor = parse_stage_atom(&tensor)
+                .map_err(|error| bad(format!("tensor {name}: {error}")))?;
+            if tensors.insert(name.clone(), tensor).is_some() {
+                return Err(bad(format!("repeated tensor {name}")));
+            }
+        }
         Ok(StageHeader {
             library: self.get("library")?.1.to_owned(),
             library_source: self.text("library_source")?,
@@ -269,6 +298,7 @@ impl<'a> HeaderText<'a> {
             },
             vakint: self.text("vakint")?,
             provenance,
+            tensors,
             origin: self.text("origin")?,
             handle: LibraryRef(None),
         })
@@ -498,7 +528,12 @@ fn parse_witnesses(location: &str, text: &str) -> Result<Witnesses, StageError> 
         let bad = || damaged(location, format!("bad precision witness {entry:?}"));
         let (loops, order) = entry.split_once(':').ok_or_else(bad)?;
         let loops: usize = loops.parse().map_err(|_| bad())?;
-        if loops > 5 || witnesses.keys().next_back().is_some_and(|last| *last >= loops) {
+        if loops > 5
+            || witnesses
+                .keys()
+                .next_back()
+                .is_some_and(|last| *last >= loops)
+        {
             return Err(bad());
         }
         witnesses.insert(loops, parse_order(location, order)?);
@@ -1763,9 +1798,10 @@ impl LoweredCapture {
                     }
                     let context: usize = fields[1].parse().map_err(|_| bad("context id"))?;
                     let terms: i64 = fields[2].parse().map_err(|_| bad("terms"))?;
-                    let (_, epsilon_terms, _, _) = parts.contexts.get(context).ok_or_else(|| {
-                        damaged(&location, format!("context id {context} out of range"))
-                    })?;
+                    let (_, epsilon_terms, _, _) =
+                        parts.contexts.get(context).ok_or_else(|| {
+                            damaged(&location, format!("context id {context} out of range"))
+                        })?;
                     if terms != *epsilon_terms {
                         return Err(bad("terms (the context's depth differs)"));
                     }
@@ -2326,13 +2362,15 @@ impl ReducedCapture {
                     // External review 3, finding 6: a closing-line context
                     // holds p-integrals of one to five loops.
                     if matches!(context.finalizer, Finalizer::Closure { .. })
-                        && let Some(loops) = loops
-                            .keys()
-                            .find(|loops| !crate::p_integral::P_INTEGRAL_LOOP_COUNTS.contains(*loops))
+                        && let Some(loops) = loops.keys().find(|loops| {
+                            !crate::p_integral::P_INTEGRAL_LOOP_COUNTS.contains(*loops)
+                        })
                     {
                         return Err(damaged(
                             &location,
-                            format!("a witness of {loops} loops outside the p-integral loop counts"),
+                            format!(
+                                "a witness of {loops} loops outside the p-integral loop counts"
+                            ),
                         ));
                     }
                     let group = ReducedGroup {
@@ -2440,7 +2478,10 @@ impl ReducedCapture {
             {
                 return Err(damaged(
                     &location,
-                    format!("an entry of {} loops in a context of {cut} cut loops", entry.loops),
+                    format!(
+                        "an entry of {} loops in a context of {cut} cut loops",
+                        entry.loops
+                    ),
                 ));
             }
             if !groups
@@ -2708,11 +2749,7 @@ pub(crate) fn reseal_for_tests(
         .collect::<String>();
     let (header, body) = mutate(&header, std::str::from_utf8(&body).unwrap());
     let compressed = deflate(body.as_bytes()).unwrap();
-    let text = format!(
-        "{header}body deflate {} {}\n",
-        compressed.len(),
-        body.len()
-    );
+    let text = format!("{header}body deflate {} {}\n", compressed.len(), body.len());
     let mut hasher = blake3::Hasher::new();
     hasher.update(text.as_bytes());
     hasher.update(body.as_bytes());
@@ -2720,4 +2757,10 @@ pub(crate) fn reseal_for_tests(
     out.extend_from_slice(&compressed);
     out.extend_from_slice(format!("\ndigest blake3 {}\n", hasher.finalize().to_hex()).as_bytes());
     out
+}
+
+/// Tests: the header lines of `header` (any schema).
+#[cfg(test)]
+pub(crate) fn header_text_for_tests(header: &StageHeader) -> String {
+    header_lines("vakint.p-lowered.v2", header)
 }

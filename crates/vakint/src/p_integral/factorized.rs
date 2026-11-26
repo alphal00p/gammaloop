@@ -68,8 +68,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::coefficient::CoefficientView;
 
+pub(crate) use closure::closure_settings;
 pub use closure::{
-    ClosureRecordValue, ClosureValue, evaluate_factorized_closure,
+    ClosureRecordValue, ClosureValue, evaluate_factorized_closure, lower_factorized_closure_staged,
     evaluate_validated_closure,
 };
 pub use colour::{
