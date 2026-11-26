@@ -46,7 +46,7 @@ use super::{
 mod b4_children_tests;
 mod renormalized;
 mod skeleton;
-pub use skeleton::{HoleField, SkeletonHole, TwoPointRow};
+pub use skeleton::{HoleField, SkeletonHole, SkeletonVertex, TwoPointRow};
 mod r_table;
 pub use r_table::RTableRequest;
 
