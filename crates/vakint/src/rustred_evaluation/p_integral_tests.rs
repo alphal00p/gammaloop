@@ -6468,3 +6468,295 @@ fn one_to_four_loop_integrals_through_the_1_5_package_equal_the_1_4_library() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(unreached.is_empty(), "rows not reached: {unreached:?}");
 }
+
+// lane vsr-a: the imaginary unit in the direct reader's spectator classes. An
+// `𝑖` read as a top-level number is the phase bit of a term; an `𝑖` inside a
+// loop-free spectator sum used to stay in the spectator monomial, so that
+// `(𝑖·x, real)` and `(x, imaginary)` were two buckets of the one channel
+// coefficient `𝑖·x` and the direct lowering declined ("two spectator classes
+// share a channel and basis"; skeleton-mode spectator-decline investigation).
+
+/// The one-loop request `P1L(1,1)` of external `p(1)` with `numerator`.
+fn vsr_a_request(numerator: &Atom) -> PropagatorRequest<'_> {
+    PropagatorRequest {
+        family: registry_family("P1L").unwrap(),
+        powers: &[1, 1],
+        canonical_numerator: numerator.as_view(),
+        external: parse("p(1)"),
+    }
+}
+
+/// The direct lowering of `numerator` on `P1L(1,1)` (`Err`: the decline).
+fn vsr_a_lower(
+    settings: &VakintSettings,
+    handle: &PLibraryHandle,
+    numerator: &Atom,
+) -> Result<BTreeMap<Channel, FoldedInputs>, &'static str> {
+    let mut stats = super::super::p_lowering::DirectStats::default();
+    super::super::p_lowering::lower_request(settings, handle, &vsr_a_request(numerator), &mut stats)
+        .unwrap()
+        .map_err(|declined| declined.0)
+}
+
+/// Folded channels through the reduction and the finalisation.
+fn vsr_a_value(
+    engine: &Vakint,
+    settings: &VakintSettings,
+    handle: &PLibraryHandle,
+    folded: BTreeMap<Channel, FoldedInputs>,
+) -> Atom {
+    let reduced = reduce_folded_channels(
+        engine,
+        settings,
+        handle,
+        folded,
+        None,
+        FoldMode::Coefficient,
+        true,
+    )
+    .unwrap();
+    finalize_reduced(
+        engine,
+        settings,
+        reduced,
+        &BTreeMap::new(),
+        RustRedMasterMode::Symbolic,
+    )
+    .unwrap()
+}
+
+/// The value of `numerator` through the direct lowering, which must take it.
+fn vsr_a_direct(
+    engine: &Vakint,
+    settings: &VakintSettings,
+    handle: &PLibraryHandle,
+    numerator: &Atom,
+) -> Atom {
+    let folded = vsr_a_lower(settings, handle, numerator)
+        .unwrap_or_else(|reason| panic!("{numerator}: declined: {reason}"));
+    vsr_a_value(engine, settings, handle, folded)
+}
+
+/// No channel coefficient carries a number other than the unit `𝑖`.
+fn vsr_a_assert_canonical(folded: &BTreeMap<Channel, FoldedInputs>) {
+    for channel in folded.keys() {
+        let numbers = match channel.coefficient.as_view() {
+            symbolica::atom::AtomView::Mul(product) => product
+                .iter()
+                .filter(|factor| matches!(factor, symbolica::atom::AtomView::Num(_)))
+                .map(|factor| factor.to_owned())
+                .collect::<Vec<_>>(),
+            symbolica::atom::AtomView::Num(_) => vec![channel.coefficient.clone()],
+            _ => Vec::new(),
+        };
+        assert!(
+            numbers.is_empty() || numbers == vec![Atom::i()],
+            "a number in the channel coefficient {}",
+            channel.coefficient
+        );
+    }
+}
+
+fn vsr_a_same(left: &Atom, right: &Atom) -> bool {
+    (left - right).expand().is_zero()
+}
+
+/// Reproducer: `(𝑖x + 𝑖y)·dot(k1,p) + 𝑖x·dot(k1,p)`; the first `𝑖x` hides in
+/// a loop-free sum, the second is a top-level number. The base revision
+/// declines it with "two spectator classes share a channel and basis"; now
+/// it lowers, the two `𝑖x` classes are one channel and the inputs of that
+/// channel are twice those of `𝑖y`.
+#[test]
+fn vsr_a_hidden_and_top_level_unit_share_one_bucket() {
+    let engine = library_engine();
+    let settings = settings(RustRedMasterMode::Symbolic, None);
+    let handle = engine.p_library().unwrap();
+    let (i, x, y, dot) = (
+        Atom::i(),
+        parse("vsr_x"),
+        parse("vsr_y"),
+        parse("dot(k(1),p(1))"),
+    );
+    let numerator = (&i * &x + &i * &y) * &dot + &i * &x * &dot;
+    let folded = vsr_a_lower(&settings, &handle, &numerator)
+        .unwrap_or_else(|reason| panic!("declined: {reason}"));
+    vsr_a_assert_canonical(&folded);
+    assert_eq!(folded.len(), 2, "{folded:?}");
+    let inputs = |coefficient: &Atom| {
+        folded
+            .iter()
+            .find(|(channel, _)| &channel.coefficient == coefficient)
+            .map(|(_, inputs)| inputs.by_basis.clone())
+            .unwrap_or_else(|| panic!("no channel {coefficient} in {folded:?}"))
+    };
+    let (ix, iy) = (inputs(&(&i * &x)), inputs(&(&i * &y)));
+    let doubled = iy
+        .iter()
+        .map(|(basis, keys)| {
+            let keys = keys
+                .iter()
+                .map(|(key, value)| (key.clone(), value * &Rational::from(2)))
+                .collect::<BTreeMap<_, _>>();
+            (basis.clone(), keys)
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(ix, doubled);
+}
+
+/// Merged against separate: the colliding numerator lowered, reduced and
+/// finalized as one request equals the sum of its two spectator terms
+/// evaluated as two requests (each taken by the direct lowering on the base
+/// revision too), and equals the expanded numerator (every `𝑖` top level).
+/// The same for the shape of the c_L4_0658 collision fed as remainder blocks
+/// (`Σ blocks[t]·R_t`, [`NumeratorSource::Blocks`]): a counterterm sum of
+/// purely imaginary terms times `−𝑖` against its collapsed twin.
+#[test]
+fn vsr_a_merged_classes_equal_separate_requests() {
+    use super::super::p_lowering::{
+        BlockReadCache, DirectStats, MatchedCut, NumeratorSource, lower_closure_source,
+    };
+    let engine = library_engine();
+    let settings = settings(RustRedMasterMode::Symbolic, None);
+    let handle = engine.p_library().unwrap();
+    let epsilon = Atom::var(vk_symbol!(&settings.epsilon_symbol));
+    let (i, x, y, dot) = (
+        Atom::i(),
+        parse("vsr_x"),
+        parse("vsr_y"),
+        parse("dot(k(1),p(1))"),
+    );
+    let first = (&i * &x + &i * &y) * &dot;
+    let second = &i * &x * &dot;
+    let merged = vsr_a_direct(&engine, &settings, &handle, &(&first + &second));
+    let separate = vsr_a_direct(&engine, &settings, &handle, &first)
+        + vsr_a_direct(&engine, &settings, &handle, &second);
+    assert!(vsr_a_same(&merged, &separate), "{merged} != {separate}");
+    let expanded = vsr_a_direct(&engine, &settings, &handle, &(&first + &second).expand());
+    assert!(vsr_a_same(&merged, &expanded), "{merged} != {expanded}");
+    assert!(!merged.is_zero());
+
+    // c_L4_0658 remainder 2, pattern 0, in one loop: block A
+    // `((4−2ε)·9𝑖/16·g + (−9𝑖/8)·g)·(−𝑖)·h`, block B `9/8·g·h`, both with
+    // `R = (4−2ε)⁻¹·(−𝑖)·dot(k1,p)`.
+    let (g, h) = (parse("vsr_g"), parse("vsr_h"));
+    let four = Atom::num(4) - Atom::num(2) * &epsilon;
+    let counterterm =
+        &four * (Atom::num(9) / Atom::num(16)) * &i * &g + (Atom::num(-9) / Atom::num(8)) * &i * &g;
+    let blocks = vec![
+        counterterm * Atom::num(-1) * &i * &h,
+        (Atom::num(9) / Atom::num(8)) * &g * &h,
+    ];
+    let r = Atom::num(-1) * &i * &dot / &four;
+    let terms = vec![(0usize, r.clone()), (1usize, r.clone())];
+    let request = vsr_a_request(&dot);
+    let (head, sigma) = crate::p_integral::external_head(&request.external).unwrap();
+    let cut = MatchedCut {
+        request_family: request.family,
+        powers: request.powers.to_vec(),
+        external: request.external.clone(),
+        head: head.clone(),
+        sigma,
+        factor: Atom::num(1),
+        rules: crate::ReplacementRules::default(),
+        scaleless: false,
+    };
+    let routing = vec![(parse("k(1)"), parse("k(1)")), (head.clone(), head)];
+    let mut cache = BlockReadCache::default();
+    let folded = lower_closure_source(
+        &settings,
+        &handle,
+        &cut,
+        &routing,
+        NumeratorSource::Blocks {
+            blocks: &blocks,
+            terms: &terms,
+            cache: &mut cache,
+        },
+        &mut DirectStats::default(),
+    )
+    .unwrap()
+    .unwrap_or_else(|declined| panic!("blocks declined: {}", declined.0));
+    vsr_a_assert_canonical(&folded);
+    let merged = vsr_a_value(&engine, &settings, &handle, folded);
+    let separate = blocks
+        .iter()
+        .map(|block| vsr_a_direct(&engine, &settings, &handle, &(block * &r)))
+        .fold(Atom::Zero, |sum, value| sum + value);
+    assert!(vsr_a_same(&merged, &separate), "{merged} != {separate}");
+    let expanded = vsr_a_direct(
+        &engine,
+        &settings,
+        &handle,
+        &(&blocks[0] * &r + &blocks[1] * &r).expand(),
+    );
+    assert!(vsr_a_same(&merged, &expanded), "{merged} != {expanded}");
+    assert!(!merged.is_zero());
+}
+
+/// Opposite signs: `(𝑖x + 𝑖y)·dot(k1,p) − 𝑖x·dot(k1,p)`, the `𝑖x` at both
+/// placements, cancels exactly: the folded inputs are those of `𝑖y·dot(k1,p)`
+/// (no `𝑖x` channel, no zero entries), and so is the value.
+#[test]
+fn vsr_a_units_at_both_placements_cancel_exactly() {
+    let engine = library_engine();
+    let settings = settings(RustRedMasterMode::Symbolic, None);
+    let handle = engine.p_library().unwrap();
+    let (i, x, y, dot) = (
+        Atom::i(),
+        parse("vsr_x"),
+        parse("vsr_y"),
+        parse("dot(k(1),p(1))"),
+    );
+    let numerator = (&i * &x + &i * &y) * &dot - &i * &x * &dot;
+    let folded = vsr_a_lower(&settings, &handle, &numerator)
+        .unwrap_or_else(|reason| panic!("declined: {reason}"));
+    let alone = vsr_a_lower(&settings, &handle, &(&i * &y * &dot)).unwrap();
+    assert_eq!(folded_text(&folded), folded_text(&alone));
+    assert_eq!(folded, alone);
+    let value = vsr_a_value(&engine, &settings, &handle, folded);
+    let expected = vsr_a_value(&engine, &settings, &handle, alone);
+    assert!(vsr_a_same(&value, &expected), "{value} != {expected}");
+}
+
+/// Three channels from four spectator classes, two of which coincide after
+/// the unit is a phase: `(𝑖x·(1−2ε) + z)·dot(k1,p) + 3𝑖x·dot(k1,p) +
+/// 𝑖z·dot(k1,p)` gives the channels `𝑖x` (hidden and top-level `𝑖x`), `z`
+/// and `𝑖z` (the real and the imaginary part of one canonical term); the
+/// value equals the sum of the three terms evaluated apart.
+#[test]
+fn vsr_a_three_channels_from_four_classes() {
+    let engine = library_engine();
+    let settings = settings(RustRedMasterMode::Symbolic, None);
+    let handle = engine.p_library().unwrap();
+    let epsilon = Atom::var(vk_symbol!(&settings.epsilon_symbol));
+    let (i, x, z, dot) = (
+        Atom::i(),
+        parse("vsr_x"),
+        parse("vsr_z"),
+        parse("dot(k(1),p(1))"),
+    );
+    let parts = [
+        (&i * &x * (Atom::num(1) - Atom::num(2) * &epsilon) + &z) * &dot,
+        Atom::num(3) * &i * &x * &dot,
+        &i * &z * &dot,
+    ];
+    let numerator = parts.iter().fold(Atom::Zero, |sum, part| sum + part);
+    let folded = vsr_a_lower(&settings, &handle, &numerator)
+        .unwrap_or_else(|reason| panic!("declined: {reason}"));
+    vsr_a_assert_canonical(&folded);
+    let coefficients = folded
+        .keys()
+        .map(|channel| channel.coefficient.clone())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        coefficients,
+        BTreeSet::from([&i * &x, z.clone(), &i * &z]),
+        "{folded:?}"
+    );
+    let merged = vsr_a_value(&engine, &settings, &handle, folded);
+    let separate = parts
+        .iter()
+        .map(|part| vsr_a_direct(&engine, &settings, &handle, part))
+        .fold(Atom::Zero, |sum, value| sum + value);
+    assert!(vsr_a_same(&merged, &separate), "{merged} != {separate}");
+}
