@@ -56,6 +56,7 @@ use symbolica::function;
 use super::p_data::{PLibraryHandle, PTop};
 use super::p_integral::{Channel, FoldedInputs, spectator_terms};
 use super::p_zero::{ZeroPrune, ZeroSectors, zero_prune};
+use crate::p_integral::reciprocal::Bound;
 use crate::p_integral::{P_FAMILIES, PropagatorRequest, external_head, parts};
 use crate::symbols::S;
 use crate::utils::vakint_macros::vk_symbol;
@@ -885,6 +886,9 @@ pub(crate) struct MatchedCut {
     pub factor: Atom,
     pub rules: ReplacementRules,
     pub scaleless: bool,
+    /// The loop momenta the cut graph binds (the labels of its lines' `k(j)`),
+    /// against which a scaleless cut certifies its numerator.
+    pub bound: crate::p_integral::reciprocal::Bound,
 }
 
 /// Normalize and match the cut graph `topology` once, as the ordinary path
@@ -915,6 +919,7 @@ pub(crate) fn match_cut(
             "the cut graph uses {external}, but the closing line uses {closure_head}"
         )));
     }
+    let bound = crate::p_integral::reciprocal::bound_loop_momenta(topology.as_view())?;
     let factor = term.numerator.clone();
     term.numerator = Atom::num(1);
     let matched = term.prepare_integral_specs(vakint, settings, None)?;
@@ -947,6 +952,7 @@ pub(crate) fn match_cut(
         factor,
         rules: matched,
         scaleless,
+        bound,
     })))
 }
 
@@ -979,6 +985,7 @@ pub(crate) fn lower_request(
         factor: Atom::num(1),
         rules: ReplacementRules::default(),
         scaleless,
+        bound: (1..=request.family.loops as i64).collect(),
     };
     let mut routing = (1..=request.family.loops as i64)
         .map(|index| (function!(S.k, index), function!(S.k, index)))
@@ -1027,50 +1034,134 @@ pub(crate) struct BlockReadCache {
     /// Block reads served from the cache / performed.
     pub hits: usize,
     pub reads: usize,
-    /// Per block, whether it is a certified polynomial in the loop momenta
-    /// (asked on scaleless cuts only; each block is scanned once).
-    certified: HashMap<usize, bool>,
+    /// Per block and set of admissible loop labels, whether it certifies a
+    /// zero decided from the topology (asked on scaleless cuts only; each
+    /// block is scanned once per set).
+    certified: HashMap<(usize, Vec<i64>), bool>,
 }
 
-/// Whether every part of `source` is a polynomial in the loop momenta with
-/// loop-free spectators ([`reciprocal::polynomial_in_loop_momenta`]).
+/// The loop labels `j` of the source momenta `k(j)` that a scaleless cut may
+/// certify: those `routing` maps onto momenta made of the cut's bound loop
+/// momenta `cut` alone, and those it does not map that `cut` binds itself.
+/// `None` when the routing could turn a loop-free source factor into a
+/// loop-dependent one (an external head routed onto a loop momentum) or holds
+/// an invalid momentum: then only the routed numerator decides.
+fn source_bound(routing: &[(Atom, Atom)], cut: &Bound) -> Option<Bound> {
+    use crate::p_integral::reciprocal::{domain_valid, loop_labels};
+    let mut bound = Bound::new();
+    let mut routed = Bound::new();
+    for (head, image) in routing {
+        if !domain_valid(image.as_view()) {
+            return None;
+        }
+        let labels = loop_labels(image.as_view())?;
+        match loop_labels(head.as_view())?
+            .into_iter()
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            [] => {
+                if !labels.is_empty() {
+                    return None;
+                }
+            }
+            [label] if head.contains_symbol(S.k) => {
+                routed.insert(*label);
+                if labels.is_subset(cut) {
+                    bound.insert(*label);
+                }
+            }
+            _ => return None,
+        }
+    }
+    bound.extend(cut.difference(&routed));
+    Some(bound)
+}
+
+/// Whether every part of `source` certifies a zero decided from the topology
+/// ([`reciprocal::certified`]: domain-valid, a polynomial in the loop momenta
+/// that the routing maps onto the cut's bound ones, loop-free spectators).
 ///
-/// [`reciprocal::polynomial_in_loop_momenta`]: crate::p_integral::reciprocal::polynomial_in_loop_momenta
-fn certified_source(source: &mut NumeratorSource<'_>) -> bool {
-    use crate::p_integral::reciprocal::polynomial_in_loop_momenta as polynomial;
+/// [`reciprocal::certified`]: crate::p_integral::reciprocal::certified
+fn certified_source(
+    source: &mut NumeratorSource<'_>,
+    routing: &[(Atom, Atom)],
+    cut: &Bound,
+) -> bool {
+    use crate::p_integral::reciprocal::certified;
+    let Some(bound) = source_bound(routing, cut) else {
+        return false;
+    };
     match source {
-        NumeratorSource::Single(numerator) => polynomial(*numerator).is_ok(),
+        NumeratorSource::Single(numerator) => certified(*numerator, &bound),
         NumeratorSource::Blocks {
             blocks,
             terms,
             cache,
-        } => terms.iter().all(|(block, coefficient)| {
-            *cache
-                .certified
-                .entry(*block)
-                .or_insert_with(|| polynomial(blocks[*block].as_view()).is_ok())
-                && polynomial(coefficient.as_view()).is_ok()
-        }),
+        } => {
+            let key = bound.iter().copied().collect::<Vec<_>>();
+            terms.iter().all(|(block, coefficient)| {
+                *cache
+                    .certified
+                    .entry((*block, key.clone()))
+                    .or_insert_with(|| certified(blocks[*block].as_view(), &bound))
+                    && certified(coefficient.as_view(), &bound)
+            })
+        }
     }
 }
 
+/// Whether `topology` or a part of `source` carries vakint's analytic line
+/// marker (`ep(q,m)` or its explicit power `(-dot(q,q)/μ²)^(-m·ε)`): such a
+/// closure belongs to the raised-cut evaluator, never to the polynomial
+/// certificate of a scaleless cut.
+fn analytic_marker(
+    topology: &Atom,
+    source: &NumeratorSource<'_>,
+    settings: &VakintSettings,
+) -> bool {
+    use crate::p_integral::MassiveClosure;
+    let epsilon = vk_symbol!(&settings.epsilon_symbol);
+    let marked = |view: AtomView| MassiveClosure::has_analytic_momentum(view, epsilon);
+    crate::p_integral::epsilon_raising::has_marker(topology.as_view())
+        || match source {
+            NumeratorSource::Single(numerator) => marked(*numerator),
+            NumeratorSource::Blocks { blocks, terms, .. } => {
+                terms.iter().any(|(block, coefficient)| {
+                    marked(blocks[*block].as_view()) || marked(coefficient.as_view())
+                })
+            }
+        }
+}
+
+/// The decline of a closure with an analytic line marker on a scaleless cut.
+const ANALYTIC_MARKER: Declined =
+    Declined("an analytic line marker on a scaleless cut (the raised-cut evaluator decides)");
+
 /// The closure of a numerator on a cut graph that is scaleless by its line
-/// powers ([`match_cut`] returned `Ok(None)`). `Ok(Ok(()))`: an exact zero,
-/// either because every part of the numerator is a certified polynomial in
-/// the loop momenta with loop-free spectators (no backend is selected, so no
-/// setting such as the rank limit is involved), or because the ordinary
-/// normalization certifies it term by term. Otherwise the routed numerator
-/// takes exactly the ordinary path's normalization
-/// ([`VakintTerm::normalize_propagator`]): its refusal (an unmatched or
-/// non-polynomial factor) is returned as the error, as on the ordinary path,
-/// and a reciprocal line square that lifts the graph is declined to the
-/// ordinary path, which absorbs it.
+/// powers ([`match_cut`] returned `Ok(None)`). An analytic line marker is
+/// recognised first and declined to its designated evaluator (the ordinary
+/// path's raised cut, the strict boundary's `evaluate_raised_direct`).
+/// `Ok(Ok(()))`: an exact zero, either because every part of the numerator
+/// certifies it ([`certified_source`]; no backend is selected, so no setting
+/// such as the rank limit is involved), or because the ordinary normalization
+/// certifies the routed numerator. Otherwise the routed numerator takes
+/// exactly the ordinary path's normalization
+/// ([`VakintTerm::normalize_propagator`]): its refusal (an unmatched,
+/// non-polynomial, unbound or singular factor) is returned as the error, as
+/// on the ordinary path, and a reciprocal line square that lifts the graph is
+/// declined to the ordinary path, which absorbs it.
 pub(crate) fn scaleless_cut(
+    settings: &VakintSettings,
     topology: &Atom,
     routing: &[(Atom, Atom)],
     mut source: NumeratorSource<'_>,
 ) -> Result<Result<(), Declined>, VakintError> {
-    if certified_source(&mut source) {
+    if analytic_marker(topology, &source, settings) {
+        return Ok(Err(ANALYTIC_MARKER));
+    }
+    let cut = crate::p_integral::reciprocal::bound_loop_momenta(topology.as_view())?;
+    if certified_source(&mut source, routing, &cut) {
         return Ok(Ok(()));
     }
     let numerator = match source {
@@ -1130,10 +1221,14 @@ pub(crate) fn lower_closure_source(
 ) -> Result<Result<BTreeMap<Channel, FoldedInputs>, Declined>, VakintError> {
     let _timing = crate::timing::lower();
     if cut.scaleless {
-        // A zero from the sector alone needs a certified polynomial numerator;
-        // anything else (a reciprocal line square that can lift the sector, an
-        // opaque loop-dependent factor) is decided by the ordinary path.
-        if certified_source(&mut source) {
+        // A zero from the sector alone needs a certified numerator; an analytic
+        // line marker goes to its evaluator, anything else (a reciprocal line
+        // square that can lift the sector, an opaque loop-dependent factor) is
+        // decided by the ordinary path.
+        if analytic_marker(&Atom::num(1), &source, settings) {
+            return Ok(Err(ANALYTIC_MARKER));
+        }
+        if certified_source(&mut source, routing, &cut.bound) {
             return Ok(Ok(BTreeMap::new()));
         }
         return Ok(Err(Declined(

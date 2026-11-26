@@ -34,34 +34,49 @@ numerator * topo(prop(id, edge(a, b), momentum, 0, power) * ...)
 - Numerator: a polynomial in `dot(k(j),k(l))`, `dot(k(j),p(i))`, `dot(p(i),p(i))` (or the contracted index form
   `k(j,mu)*p(i,mu)`), with any ε- or parameter-dependent scalar coefficients.
   - Other external vectors `p(m)`, `m != i`, may appear only in loop-momentum-free factors.
-  - Reciprocal line squares: a factor `1/(λ·dot(q,q)^m)^n` (any written form whose expansion is that, dot or
-    contracted-index spelling, `λ` an exact rational of any size, `q` a line momentum up to sign, any `m >= 1`, any
-    current power of that line) is absorbed term by term before keys are collected: the numerator is split by its
-    vector of reciprocal powers and each part becomes a request on the same family with that line raised by `n·m`,
-    times `λ^-n` (`p_integral::reciprocal`; with propagators `1/dot(q,q)^a` no sign arises). A reciprocal whose base
-    expands to a nonzero loop-free value is that value's reciprocal (a spectator); an identically zero base, a
-    loop-dependent reciprocal that is no line square, or a non-integer power is refused by name. Lines with equal
-    squares (equal or opposite momenta, merged by normalization) count as one line. Exponents, shifts and derived
-    powers are checked: an absolute line power above `2^20` is refused as out of range.
-  - Pinched lines and scaleless graphs: before normalization contracts a line of power `<= 0` (or decides from the
-    powers alone that the graph is scaleless), the numerator's reciprocal line squares are matched to the graph's own
-    lines (`reciprocal::lift_graph`): a term whose raised graph is scaleless vanishes, the pinched lines are raised by
-    the largest shift of the other terms and each term is multiplied by the line squares it lacks. A zero decided from
-    the topology (normalization, a scaleless sector of the split, the direct reader's scaleless cut) requires a
-    numerator that is a polynomial in the loop momenta with loop-free spectators; anything else (an exponential of a
-    loop momentum, a reciprocal inside a function, an unmatched reciprocal) is refused with the factor named, on the
-    ordinary and the direct closure paths alike (`p_lowering::scaleless_cut`). A non-finite number (`⧞`, what an
-    identically zero denominator such as `1/((1+s)^2-s^2-2s-1)` or `1/(k(1,mu)*p(1,mu)-dot(k(1),p(1)))` becomes
-    once expanded or written in dot notation) is refused at the scalar admission and is never certified, on every
-    route. A massless vacuum graph has no scale at all, so it vanishes for any numerator homogeneous in the loop
-    momenta term by term: polynomials, loop-free spectators and reciprocals of homogeneous quadrics of the loop
-    momenta alone (a line square, `dot(k(1),k(1))+dot(k(2),k(2))`); a reciprocal holding an external momentum or a
-    constant (`1/dot(k-p,k-p)`, `1/(dot(k,k)+x)`) is refused (`reciprocal::certify_vacuum`).
-  - Unsupported: a reciprocal of the square of a momentum that is no line of the user's graph, even when it is a line
-    of a family completion. The completion is chosen from the graph's lines alone, so the square may or may not become
-    a family line; such an input is refused by name, never evaluated wrongly. Write the line into the graph at power 0
-    instead (`P2L(p(1),1,1,0,1,1)`, not the three-line sunset `k(1), k(2), k(1)+k(2)+p(1)` times
-    `1/dot(k(1)+p(1),k(1)+p(1))`).
+  - Reciprocal line squares (`p_integral::reciprocal`). Supported, and only this: a reciprocal of a product of powers
+    of squares of lines of the family or of the user's graph, `1/(λ·dot(q,q)^m)^n` (any written form whose expansion is
+    that, dot or contracted-index spelling, `λ` an exact rational of any size, `q` a line momentum up to sign, any
+    `m >= 1`, any current power of that line). It is absorbed term by term before keys are collected: the numerator is
+    split by its vector of reciprocal powers and each part becomes a request on the same family with that line raised
+    by `n·m`, times `λ^-n` (with propagators `1/dot(q,q)^a` no sign arises). A reciprocal whose base expands to a
+    nonzero loop-free value is that value's reciprocal (a spectator). Lines with equal squares (equal or opposite
+    momenta, merged by normalization) are one class: its aggregate initial power and aggregate shift decide, in either
+    order of the lines. Everything else is a typed refusal (`InvalidNumerator`, naming the factor), never a value: an
+    identically zero base, a loop-dependent reciprocal that is no line square, a loop-dependent base to a non-integer
+    power. Every line power of a request is checked at the request boundary (the absorption and the split): an absolute
+    power above `2^20` is refused as out of range, never wrapped or negated.
+  - Zeros decided from the topology (normalization of a graph scaleless by its powers or of a massless vacuum graph, a
+    scaleless sector of the split, the direct reader's scaleless cut, on the public, ordinary-closure, direct-closure
+    and strict-boundary entries alike). Such a zero is returned only when all of the following hold; otherwise the
+    input is refused with a typed error:
+    - the graph data are validated: integer ids, vertices and powers, line momenta integer combinations of `k(j)` and
+      (p-integrals) one `p(i)` with integer labels; a massless vacuum line carries loop momenta alone (momentum
+      conservation is not required there: the scaling argument does not use it);
+    - every loop momentum of the numerator is bound: a `k(j)` carried by a line of that graph (on a closure, routed
+      onto the cut's lines);
+    - the numerator is domain-valid: no non-finite number anywhere (coefficients, exponents, function and vector
+      arguments), and no base of a power that is not a positive integer is identically zero over a common denominator
+      in the rational algebra (`1/((1+t)^2-t^2-2t-1)`, `1/(s/(x+1)-s(x-1)/(x^2-1))` are refused; a generic symbol
+      such as `1/x` is an admissible denominator);
+    - the residual is a polynomial in the bound loop momenta with loop-free spectators (a reciprocal of a pinched line
+      can lift the graph first, `reciprocal::lift_graph`: a term whose raised graph is scaleless vanishes, the pinched
+      classes are raised by the largest shift of the other terms and each term is multiplied by the line squares it
+      lacks), or, on a massless vacuum graph, its only loop-dependent denominators are products of powers of squares
+      of that graph's own lines (`reciprocal::certify_vacuum`). A general homogeneous denominator (`1/dot(k(1),k(2))^2`
+      on the sunset, `1/(dot(k(1),k(1))+dot(k(2),k(2)))`) is refused: homogeneity alone does not define such an
+      integral. (Review 4 narrowed the vacuum rule to line squares; homogeneous non-line quadrics evaluated to zero at
+      `b58c8c7a95`.)
+  - Analytic line markers: `ep(q,m)` and its explicit power `(-dot(q,q)/μ²)^(-m ε)` (section "Epsilon-raised
+    propagators") are recognised before the polynomial certificate of a scaleless cut and go to their evaluator
+    (`raised_cut` on the ordinary path, `evaluate_raised_direct` on the strict boundary; the direct reader declines
+    them), with the same value on the direct batch, the evaluated strict boundary and block sources.
+  - No guaranteed support: a reciprocal of the square of a momentum that is no line of the user's graph. At the
+    request level it matches when the family completion that normalization selects (from the graph's lines alone)
+    has that line, and is refused by name otherwise, so of two symmetric inputs one may evaluate and the other be
+    refused; a completion-only match that evaluates is a correct value. To guarantee the match, declare the line in
+    the graph at power 0 (`P2L(p(1),1,1,0,0,1)` times `1/dot(k(1)+p(1),k(1)+p(1))`, not the three-line sunset
+    `k(1), k(2), k(1)+k(2)+p(1)` times the same reciprocal).
   - A loop-dependent factor to a non-integer power (for example `dot(k(1),p(1))^(1/2)`) is refused as a
     "reciprocal numerator factor ... non-integer power" (before this feature: "tensor p-integrals are not supported
     yet"); the error variant (`InvalidNumerator`) is unchanged.

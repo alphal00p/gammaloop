@@ -584,6 +584,9 @@ fn split_with(
             lines.len()
         )));
     }
+    // The request boundary: no power arithmetic (negation, sums) runs on a
+    // power outside the supported range.
+    super::reciprocal::check_powers(format_args!("a {} request", family.name), powers)?;
     let (head, sigma) = external_head(external)?;
     let loops = family.loops;
 
@@ -610,11 +613,13 @@ fn split_with(
         .map(|(index, _)| &lines[*index])
         .collect::<Vec<_>>();
     // A sector scaleless by its powers alone is an exact zero only for a
-    // certified polynomial numerator (`reciprocal::certify_polynomial`).
+    // domain-valid numerator polynomial in the family's loop momenta
+    // (`reciprocal::certify_polynomial`).
     let scaleless = || {
         super::reciprocal::certify_polynomial(
             format_args!("{} at powers {powers:?}", family.name),
             canonical_numerator,
+            &(1..=loops as i64).collect(),
         )
         .map(|()| None)
     };

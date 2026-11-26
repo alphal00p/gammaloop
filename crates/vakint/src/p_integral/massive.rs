@@ -931,6 +931,7 @@ impl MassiveClosure {
                 // Scaleless by the line powers: zero only as the numerator allows.
                 return Ok(
                     match direct::scaleless_cut(
+                        settings,
                         &input.topology,
                         &input.routing,
                         direct::NumeratorSource::Single(input.numerator.as_view()),
@@ -997,6 +998,7 @@ impl MassiveClosure {
                 // Scaleless by the line powers: zero only as the numerator allows.
                 return Ok(
                     match direct::scaleless_cut(
+                        settings,
                         topology,
                         routing,
                         direct::NumeratorSource::Blocks {
@@ -1084,6 +1086,7 @@ impl MassiveClosure {
                 // Scaleless by the line powers: zero only as the numerator allows.
                 return Ok(
                     match direct::scaleless_cut(
+                        settings,
                         &input.topology,
                         &input.routing,
                         direct::NumeratorSource::Single(input.numerator.as_view()),
@@ -1976,7 +1979,7 @@ impl MassiveClosure {
     ) -> Result<Option<Atom>, VakintError> {
         let eps = vk_symbol!(&settings.epsilon_symbol);
         if !super::epsilon_raising::has_marker(input.topology.as_view())
-            && !Self::has_analytic_momentum(&input.numerator, eps)
+            && !Self::has_analytic_momentum(input.numerator.as_view(), eps)
         {
             return Ok(None);
         }
@@ -2000,8 +2003,10 @@ impl MassiveClosure {
         }
     }
 
-    fn has_analytic_momentum(numerator: &Atom, eps: Symbol) -> bool {
-        if super::epsilon_raising::has_marker(numerator.as_view()) {
+    /// Whether `numerator` carries an analytic line marker: `ep(q,m)` or a power
+    /// with an ε-dependent exponent of a momentum-dependent base.
+    pub(crate) fn has_analytic_momentum(numerator: AtomView, eps: Symbol) -> bool {
+        if super::epsilon_raising::has_marker(numerator) {
             return true;
         }
         let mut found = false;
@@ -2032,7 +2037,8 @@ impl MassiveClosure {
             has_marker, lifted, mark_internal_powers, marked_graph, marker_terms,
         };
         let eps = vk_symbol!(&settings.epsilon_symbol);
-        if !has_marker(topology.as_view()) && !Self::has_analytic_momentum(numerator, eps) {
+        if !has_marker(topology.as_view()) && !Self::has_analytic_momentum(numerator.as_view(), eps)
+        {
             return Ok(None);
         }
         if !matches!(

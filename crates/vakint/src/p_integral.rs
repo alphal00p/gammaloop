@@ -1618,6 +1618,17 @@ pub(crate) fn admit_numerator(
             return true;
         };
         if function.get_symbol() == S.dot {
+            // A non-finite vector argument (`dot(k(1),p(1/0))`): scalar
+            // products are small, so this inner pass costs nothing.
+            view.visitor(&mut |part| {
+                if non_finite.is_none() && reciprocal::non_finite_number(part) {
+                    non_finite = Some(part.to_owned());
+                }
+                non_finite.is_none()
+            });
+            if non_finite.is_some() {
+                return false;
+            }
             if tensor.is_none() && view.contains_symbol(S.k) {
                 let mut foreign = None;
                 view.visitor(&mut |part| {
@@ -1675,15 +1686,11 @@ impl VakintTerm {
         if infer_kind(self.integral.as_view())? != IntegralKind::Propagator {
             // The same scaleless rule makes a massless vacuum integral zero.
             if input::is_massless_vacuum(self.integral.as_view()) {
-                // Zero only for a numerator homogeneous in the loop momenta
-                // term by term (a polynomial, with reciprocals of homogeneous
-                // loop-only quadrics such as a line square): a reciprocal
-                // with an external momentum or a constant could carry a
-                // scale.
-                reciprocal::certify_vacuum(
-                    format_args!("the vacuum graph {}", self.integral),
-                    self.numerator.as_view(),
-                )?;
+                // Zero only for validated graph data and a numerator whose
+                // only loop-dependent denominators are the graph's own line
+                // squares, leaving polynomials in its bound loop momenta
+                // (`reciprocal::certify_vacuum`).
+                reciprocal::certify_vacuum(self.integral.as_view(), self.numerator.as_view())?;
                 self.numerator = Atom::Zero;
                 return Ok(false);
             }
@@ -1702,6 +1709,7 @@ impl VakintTerm {
             match reciprocal::lift_graph(&graph, self.numerator.as_view())? {
                 reciprocal::GraphLift::Unchanged => {}
                 reciprocal::GraphLift::Zero => {
+                    // Every term was certified on its raised graph.
                     self.numerator = Atom::Zero;
                     return Ok(false);
                 }
@@ -1713,11 +1721,13 @@ impl VakintTerm {
         }
         match normalized {
             Normalized::Zero => {
-                // A zero from the topology alone needs a certified polynomial
-                // numerator (loop-free spectators are arbitrary).
+                // A zero from the topology alone needs a domain-valid
+                // numerator polynomial in the graph's bound loop momenta
+                // (loop-free spectators are arbitrary).
                 reciprocal::certify_polynomial(
                     format_args!("the graph {}", self.integral),
                     self.numerator.as_view(),
+                    &graph.loop_labels(),
                 )?;
                 self.numerator = Atom::Zero;
                 Ok(false)

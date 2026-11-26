@@ -535,6 +535,7 @@ fn a_pinched_scaleless_cut_is_declined_only_with_a_reciprocal() {
         let decide = |numerator: &str| {
             let numerator = parse(numerator);
             super::p_lowering::scaleless_cut(
+                &settings,
                 &topology,
                 &routing,
                 super::p_lowering::NumeratorSource::Single(numerator.as_view()),

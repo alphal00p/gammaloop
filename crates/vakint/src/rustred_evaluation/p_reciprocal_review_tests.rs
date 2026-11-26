@@ -21,17 +21,17 @@ use crate::{
     VakintSettings,
 };
 
-fn parse(text: &str) -> Atom {
+pub(super) fn parse(text: &str) -> Atom {
     Vakint::initialize_vakint_symbols();
     vk_parse!(text).unwrap()
 }
 
-fn is_exact_zero(difference: Atom) -> bool {
+pub(super) fn is_exact_zero(difference: Atom) -> bool {
     let difference = difference.expand();
     difference.is_zero() || difference.together().expand().is_zero()
 }
 
-fn assert_equal_nonzero(left: &Atom, right: &Atom, what: &str) {
+pub(super) fn assert_equal_nonzero(left: &Atom, right: &Atom, what: &str) {
     assert!(
         is_exact_zero(left - right),
         "{what}: values differ:\n{left}\n{right}"
@@ -43,7 +43,7 @@ fn assert_equal_nonzero(left: &Atom, right: &Atom, what: &str) {
 }
 
 /// Public evaluation settings (RustRed, symbolic masters, G scheme).
-fn settings() -> VakintSettings {
+pub(super) fn settings() -> VakintSettings {
     VakintSettings {
         evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(
             RustRedEvaluationOptions {
@@ -74,7 +74,7 @@ fn form5() -> Option<String> {
 /// The closure settings of the reviewer's probes (as the closure-file tests:
 /// retained masters, MSbar, three ε terms); `forcer_first` puts Forcer before
 /// RustRed in the evaluation order.
-fn closure_settings(forcer_first: bool, form: Option<String>) -> VakintSettings {
+pub(super) fn closure_settings(forcer_first: bool, form: Option<String>) -> VakintSettings {
     let rustred = EvaluationMethod::RustRed(RustRedEvaluationOptions {
         master_mode: RustRedMasterMode::Retain,
     });
@@ -100,7 +100,7 @@ fn closure_settings(forcer_first: bool, form: Option<String>) -> VakintSettings 
     }
 }
 
-fn closing(power: i64) -> MassiveClosure {
+pub(super) fn closing(power: i64) -> MassiveClosure {
     MassiveClosure {
         momentum: parse("p(1)"),
         mass_squared: parse("M2"),
@@ -108,7 +108,7 @@ fn closing(power: i64) -> MassiveClosure {
     }
 }
 
-fn identity_routing(loops: i64) -> Vec<(Atom, Atom)> {
+pub(super) fn identity_routing(loops: i64) -> Vec<(Atom, Atom)> {
     let mut routing = (1..=loops)
         .map(|i| (parse(&format!("k({i})")), parse(&format!("k({i})"))))
         .collect::<Vec<_>>();
@@ -116,7 +116,7 @@ fn identity_routing(loops: i64) -> Vec<(Atom, Atom)> {
     routing
 }
 
-fn direct_input(topology: &str, numerator: &str, loops: i64) -> DirectClosureInput {
+pub(super) fn direct_input(topology: &str, numerator: &str, loops: i64) -> DirectClosureInput {
     DirectClosureInput {
         topology: parse(topology),
         routing: identity_routing(loops),
@@ -125,7 +125,7 @@ fn direct_input(topology: &str, numerator: &str, loops: i64) -> DirectClosureInp
 }
 
 /// The closure value through the ordinary closure batch.
-fn ordinary(
+pub(super) fn ordinary(
     engine: &Vakint,
     settings: &VakintSettings,
     input: &DirectClosureInput,
@@ -137,7 +137,7 @@ fn ordinary(
 
 /// The closure value through the direct path (declines go to the ordinary
 /// path).
-fn direct(
+pub(super) fn direct(
     engine: &Vakint,
     settings: &VakintSettings,
     input: &DirectClosureInput,
@@ -149,7 +149,7 @@ fn direct(
 
 /// The closure value through the strict remainder boundary (no ordinary
 /// fallback).
-fn strict(
+pub(super) fn strict(
     engine: &Vakint,
     settings: &VakintSettings,
     input: &DirectClosureInput,
@@ -197,9 +197,10 @@ fn in_child(name: &str, env: &[(&str, Option<&str>)]) {
 // ---------------------------------------------------------------- finding 1
 
 /// The cut of finding 1: a massless tadpole `k(1)` and the tree line `p(1)`.
-const TADPOLE_CUT: &str = "topo(prop(1,edge(1,1),k(1),0,1)*prop(2,edge(1,2),p(1),0,1))";
+pub(super) const TADPOLE_CUT: &str = "topo(prop(1,edge(1,1),k(1),0,1)*prop(2,edge(1,2),p(1),0,1))";
 /// P1L with its second line pinched, in long form.
-const PINCHED_CUT: &str = "topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(1,2),p(1)-k(1),0,0))";
+pub(super) const PINCHED_CUT: &str =
+    "topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(1,2),p(1)-k(1),0,0))";
 
 /// Finding 1, direct closure with a rational input: the extra denominator
 /// `1/dot(k(1)-p(1),k(1)-p(1))` is no line of the cut, so the cut is not
@@ -733,11 +734,12 @@ fn identically_zero_denominators_are_refused_on_every_route() {
 }
 
 /// Verifier finding 2: a massless vacuum graph has no scale, so a numerator
-/// homogeneous in the loop momenta term by term vanishes, reciprocals of line
-/// squares and of other loop-only quadrics included (the base revision gave
-/// these zeros). A reciprocal that carries an external momentum or a
-/// constant, an exponential of a loop momentum and an identically zero
-/// denominator are refused.
+/// whose loop-dependent denominators are its own line squares vanishes term
+/// by term (the base revision gave these zeros). A reciprocal that carries an
+/// external momentum or a constant, an exponential of a loop momentum, an
+/// identically zero denominator and (narrowed in review 4, astra-impl-2b
+/// finding 2) a homogeneous loop-only quadric that is no line square are
+/// refused.
 #[test]
 fn massless_vacua_with_homogeneous_reciprocals_vanish() {
     let engine = Vakint::new().unwrap();
@@ -760,25 +762,22 @@ fn massless_vacua_with_homogeneous_reciprocals_vanish() {
         format!("{tadpole}*(1/{s}+y)^2"),
         format!("{sunset}/{s}"),
         format!("{sunset}/(dot(k(1),k(1))+dot(k(2),k(2))+2*dot(k(1),k(2)))^2"),
-        format!("{sunset}/(x*dot(k(1),k(1))+dot(k(2),k(2)))"),
     ] {
         let value = evaluate(&text).unwrap_or_else(|error| panic!("{text}: {error}"));
         assert!(value.expand().is_zero(), "{text}: {value}");
     }
     for (text, named) in [
         (
+            format!("{sunset}/(x*dot(k(1),k(1))+dot(k(2),k(2)))"),
+            "vacuum graph",
+        ),
+        (
             format!("{tadpole}/dot(k(1)-p(1),k(1)-p(1))"),
-            "massless vacuum",
+            "vacuum graph",
         ),
-        (format!("{tadpole}/({s}+x)"), "massless vacuum"),
-        (
-            format!("{sunset}/({s}*dot(k(2),k(2))+{s})"),
-            "massless vacuum",
-        ),
-        (
-            format!("{tadpole}*exp(x*dot(k(1),p(1)))"),
-            "massless vacuum",
-        ),
+        (format!("{tadpole}/({s}+x)"), "vacuum graph"),
+        (format!("{sunset}/({s}*dot(k(2),k(2))+{s})"), "vacuum graph"),
+        (format!("{tadpole}*exp(x*dot(k(1),p(1)))"), "vacuum graph"),
         (
             format!("{tadpole}/((1+{s})^2-{s}^2-2*{s}-1)"),
             "identically zero",
