@@ -210,7 +210,7 @@ fn mode_on_fails_when_the_route_refuses_the_k3_values() -> Result<()> {
             "the mutated on run: {line}"
         );
         ensure!(
-            (&clean_value - &mutated_value).expand().is_zero(),
+            symbolica::atom::AtomCore::expand(&(&clean_value - &mutated_value)).is_zero(),
             "a change above the valid order reached the value: {clean_value} vs {mutated_value}"
         );
         Ok(())
