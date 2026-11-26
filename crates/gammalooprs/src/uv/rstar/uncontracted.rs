@@ -1423,7 +1423,9 @@ pub(super) fn attempt_build<R: std::borrow::Borrow<RStarIntegrand>>(
         ))
     } else if !kind.implemented() {
         Err(Decline::new("kind_not_built", kind.as_str()))
-    } else if region.loops == 0 {
+    } else if region.loops == 0 && kind != Kind::IrHard {
+        // an IR hard part's zero-loop term (Δ(γ) alone) is vakint's zero-loop
+        // closure record (closure/tree.rs); no other kind has one
         Err(Decline::new("zero_loops", "a zero-loop remainder"))
     } else {
         // terminal sink (capture point): the build (routing, children Δ,
