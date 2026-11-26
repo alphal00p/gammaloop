@@ -406,7 +406,10 @@ impl LoweredClosure {
 
 /// Add the folded inputs `from` into `into`: exact rational sums per channel,
 /// ε-basis and key; entries that cancel are removed (the merge of
-/// [`LoweredClosure::absorb`] and of the stage captures).
+/// [`LoweredClosure::absorb`] and of the stage captures). Only the keys of
+/// `from` are visited (external review 3: the former scan of the whole
+/// accumulated basis map made a merge of n single-key captures quadratic);
+/// zero values of `from` are not inserted.
 pub(crate) fn absorb_folded(
     into: &mut std::collections::BTreeMap<
         crate::rustred_evaluation::p_integral::Channel,
@@ -423,12 +426,20 @@ pub(crate) fn absorb_folded(
         for (basis, values) in inputs.by_basis {
             let bucket = target.by_basis.entry(basis).or_default();
             for (key, value) in values {
-                let entry = bucket
-                    .entry(key)
-                    .or_insert_with(symbolica::domains::rational::Rational::zero);
-                *entry += &value;
+                match bucket.entry(key) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        if !value.is_zero() {
+                            entry.insert(value);
+                        }
+                    }
+                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                        *entry.get_mut() += &value;
+                        if entry.get().is_zero() {
+                            entry.remove();
+                        }
+                    }
+                }
             }
-            bucket.retain(|_, value| !value.is_zero());
         }
     }
 }
