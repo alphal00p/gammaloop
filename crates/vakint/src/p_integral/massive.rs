@@ -2971,12 +2971,14 @@ mod tests {
             "(-𝑖)*dot(p(0),p(0))^(-1)*gs2_i*gs_minus^2*I2R*nf*transverse*pi^(-2)",
         ];
         let closure = closure(2);
+        // Every class is tried; the failures are listed together.
+        let mut failures = Vec::new();
         for (cut_loops, masters) in masters {
             let masters = parse(masters);
             for class in classes {
                 let spectator = ladder_atom(class);
                 take();
-                let factored = in_strict_scope(|| {
+                let factored = match in_strict_scope(|| {
                     closure.finalize_with_catalogue(
                         None,
                         &[ReducedPropagatorValue {
@@ -2989,8 +2991,14 @@ mod tests {
                         &settings,
                         RustRedMasterMode::Symbolic,
                     )
-                })
-                .unwrap_or_else(|error| panic!("{class} (cut loops {cut_loops}): {error}"));
+                }) {
+                    Ok(factored) => factored,
+                    Err(error) => {
+                        take();
+                        failures.push(format!("{class} (cut loops {cut_loops}): {error}"));
+                        continue;
+                    }
+                };
                 let counts = take();
                 assert_eq!(
                     counts.get(Site::FinalizeFactored.key()),
@@ -3020,6 +3028,12 @@ mod tests {
                 assert_eq!(factored, joint, "{class} (cut loops {cut_loops})");
             }
         }
+        assert!(
+            failures.is_empty(),
+            "{} of 12 refused:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
     }
 
     /// lane vsr-d: a spectator outside the factored domain (a symbolic sum in
