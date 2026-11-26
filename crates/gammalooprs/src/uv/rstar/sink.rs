@@ -256,6 +256,17 @@ pub struct TermCapture {
     pub remnant_exact_through: Option<i64>,
 }
 
+/// Why an IR hard term of a claimed root is evaluated immediately.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IrImmediate {
+    /// The correction is not on the linear route.
+    OffLinear,
+    /// The record builder declined the record.
+    Declined,
+    /// The soft-side coefficient is not a scalar (counted in `ir_non_scalar`).
+    NonScalar,
+}
+
 /// Wall, CPU and memory of one root evaluation (R* + stages a, b, c) and
 /// its vakint stage split (exclusive wall seconds, `vakint::timing`).
 #[derive(Clone, Debug, Default, Serialize)]
@@ -304,19 +315,23 @@ pub struct RootStats {
     pub fc_tensor_reduce_s: f64,
     pub fc_lower_s: f64,
     /// The root's IR work evaluated immediately: every IR hard term that is
-    /// not captured (since the linear form, lane-sink cp: zero-loop terms
-    /// without a record, terms off the linear route, declined records). With
+    /// not captured (since the linear form, lane-sink cp: terms off the
+    /// linear route, declined records, non-scalar C_j). With
     /// `ordinary_immediate`, 0 means the root captures completely. (The
     /// soft-side coefficients C_j are immediate by design and not counted.)
     pub ir_corrections_immediate: u32,
     /// The root's IR hard records captured (linear form, lane-sink cp).
     pub ir_records_captured: u32,
-    /// The root's IR hard terms evaluated immediately: zero-loop terms (no
-    /// record), and any term whose correction is not on the linear route.
+    /// The root's IR hard terms evaluated immediately (the sum of the
+    /// reasons below).
     pub ir_terms_immediate: u32,
     /// Of `ir_terms_immediate`: terms with a non-scalar soft-side coefficient
     /// (not admitted by vakint's staged linear entry).
     pub ir_non_scalar: u32,
+    /// Of `ir_terms_immediate`, by reason: terms off the linear route,
+    /// records declined (zero-loop terms have a record since lane sites).
+    pub ir_immediate_off_linear: u32,
+    pub ir_immediate_declined: u32,
     /// The root's ordinary remainders whose record the builder declined by
     /// design (`one_loop_tree_cut`): evaluated immediately on today's path,
     /// as without a request (one disposition each for R16).
@@ -1170,7 +1185,12 @@ impl RootSlot {
     /// the linear route, or a declined record). Counted in
     /// `ir_corrections_immediate` too (the interface beta's schema-5 terminal
     /// share reads: complete capture = it and `ordinary_immediate` are 0).
-    pub(super) fn note_ir_term_immediate(&mut self) {
+    pub(super) fn note_ir_term_immediate(&mut self, why: IrImmediate) {
+        match why {
+            IrImmediate::OffLinear => self.stats.ir_immediate_off_linear += 1,
+            IrImmediate::Declined => self.stats.ir_immediate_declined += 1,
+            IrImmediate::NonScalar => {}
+        }
         self.stats.ir_terms_immediate += 1;
         self.stats.ir_corrections_immediate += 1;
     }
@@ -1671,7 +1691,8 @@ fn nested_from_capture<T>(f: impl FnOnce() -> T) -> T {
 /// through ε^-1 after the product with C_j.
 /// Policy `capture_only().allowing(Local)`, strict scope, capture owner,
 /// guarded window (suspended while C_j is computed); R10 on spectators and
-/// remnant summands; flavour placeholders renamed back. Kind K3, hook `ir`.
+/// remnant summands, and no renamed open index of the record in them;
+/// flavour placeholders renamed back. Kind K3, hook `ir`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn capture_record_linear(
     slot: &mut RootSlot,

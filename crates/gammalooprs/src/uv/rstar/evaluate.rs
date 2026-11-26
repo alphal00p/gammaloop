@@ -3129,7 +3129,7 @@ impl<'a> Evaluation<'a> {
         let attempt = if !linear {
             // terminal sink: off the linear route the term is immediate
             if let Some(slot) = self.terminal.as_mut() {
-                slot.note_ir_term_immediate();
+                slot.note_ir_term_immediate(super::sink::IrImmediate::OffLinear);
             }
             let site = self.uncontracted_ir_hard_site(term, &call, &hard);
             uncontracted::attempt(&site, kind, id, switch.mode, || Ok(&remainder))?
@@ -3199,7 +3199,7 @@ impl<'a> Evaluation<'a> {
                     }
                     let captured = captured?;
                     if captured.is_none() && let Some(slot) = self.terminal.as_mut() {
-                        slot.note_ir_term_immediate();
+                        slot.note_ir_term_immediate(super::sink::IrImmediate::NonScalar);
                     }
                     captured
                     } else {
@@ -3333,7 +3333,7 @@ impl<'a> Evaluation<'a> {
             }
             None => {
                 if let Some(slot) = self.terminal.as_mut() {
-                    slot.note_ir_term_immediate();
+                    slot.note_ir_term_immediate(super::sink::IrImmediate::Declined);
                 }
                 let value = self.integrate_ir_hard_today(&call, remainder, soft);
                 finish_hook(hook, &attempt.outcome_name());
