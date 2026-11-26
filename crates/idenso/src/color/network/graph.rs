@@ -427,6 +427,12 @@ pub(crate) struct Canonical {
 
 /// Upper bound on explored leaves; beyond it the best leaf so far is used,
 /// which is still an exact relabelling, only possibly not canonical.
+/// Skeleton mode (`crate::strict`, B27 of its census) takes one route
+/// whatever the size: the search is never capped, so the labelling is always
+/// canonical and every odd automorphism is found (counted as
+/// `route:colour_canonical_beyond_leaf_limit` when the cap would have acted;
+/// outside the strict scope the capped search counts
+/// `fallback:colour_canonical_leaf_limit`).
 const LEAF_LIMIT: usize = 20000;
 
 pub(crate) fn canonical(graph: &NodeGraph) -> Canonical {
@@ -440,8 +446,18 @@ pub(crate) fn canonical(graph: &NodeGraph) -> Canonical {
         *c = kinds.binary_search(c).unwrap() as u32;
     }
     graph.refine(&mut colors);
-    let mut state = Search { best: None, zero: false, leaves: 0, orbits: (0..n as u32).collect() };
+    let strict = crate::strict::strict();
+    let limit = if strict { usize::MAX } else { LEAF_LIMIT };
+    let mut state = Search { best: None, zero: false, leaves: 0, limit, orbits: (0..n as u32).collect() };
     search(graph, colors, n, &mut state, true);
+    if state.leaves >= LEAF_LIMIT {
+        if strict {
+            crate::strict::route("colour_canonical_beyond_leaf_limit");
+        } else {
+            // Outside the strict scope this only counts.
+            let _ = crate::strict::fallback("colour_canonical_leaf_limit", String::new);
+        }
+    }
     let (certificate, sign, labels) = state.best.unwrap();
     Canonical { certificate, sign: if state.zero { 0 } else { sign }, labels }
 }
@@ -450,6 +466,8 @@ struct Search {
     best: Option<(Vec<u32>, i8, Vec<u32>)>,
     zero: bool,
     leaves: usize,
+    /// The leaf cap of this search ([`LEAF_LIMIT`], none in the strict scope).
+    limit: usize,
     /// Union-find of the orbits of the automorphisms found so far.
     orbits: Vec<u32>,
 }
@@ -469,7 +487,7 @@ fn orbit(orbits: &mut [u32], x: u32) -> u32 {
 }
 
 fn search(graph: &NodeGraph, colors: Vec<u32>, n: usize, state: &mut Search, root: bool) {
-    if state.leaves >= LEAF_LIMIT {
+    if state.leaves >= state.limit {
         return;
     }
     // First non-singleton cell.

@@ -45,11 +45,17 @@ fn env_bytes(name: &str) -> Option<usize> {
 
 /// Selected sums of at least this many bytes are compiled summand by summand
 /// (`IDENSO_SUMMAND_OPEN_BYTES`, default 1 MiB; every sum in tests).
+///
+/// Skeleton mode (`crate::strict`) takes one route whatever the size: every
+/// selected sum summand by summand, as in tests. Exact: both compilations
+/// register the same leaves in the same order and distribute to the same
+/// rows (see `CollectionInput::compile_large_sum`; asserted for every sum
+/// of the test suite).
 fn summand_open_bytes() -> usize {
     static BYTES: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
         env_bytes("IDENSO_SUMMAND_OPEN_BYTES").unwrap_or(1 << 20)
     });
-    if cfg!(test) { 0 } else { *BYTES }
+    if cfg!(test) || crate::strict::strict() { 0 } else { *BYTES }
 }
 
 /// Also compile a summand-wise sum of at most this many bytes as one network

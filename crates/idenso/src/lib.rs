@@ -78,6 +78,7 @@ pub mod reference_cases;
 pub mod rep_symbols;
 pub mod representations;
 pub mod shorthands;
+pub mod strict;
 #[cfg(test)]
 pub(crate) mod test_support;
 

@@ -416,7 +416,10 @@ impl SymbolicTensor<PartialStructure> {
                 graph,
                 result.root.proofs.leaf_interfaces.get().cloned(),
             ),
-            Err(_) => contractor,
+            Err(error) => {
+                unplanned_contractor(&error)?;
+                contractor
+            }
         };
         let Some((expression, interface, mut spectators)) = contractor.prerequisite_factors(
             result.root.expression.as_view(),
@@ -526,7 +529,10 @@ impl SymbolicTensor<PartialStructure> {
                     graph,
                     result.root.proofs.leaf_interfaces.get().cloned(),
                 ),
-                Err(_) => contractor,
+                Err(error) => {
+                    unplanned_contractor(&error)?;
+                    contractor
+                }
             };
             let expression = contractor
                 .collect_matrix_notation(
@@ -694,7 +700,10 @@ impl SymbolicTensor<PartialStructure> {
                 graph,
                 domain.proofs.leaf_interfaces.get().cloned(),
             ),
-            Err(_) => contractor,
+            Err(error) => {
+                unplanned_contractor(&error)?;
+                contractor
+            }
         };
         if let Some(contracted) =
             contractor.contract_factorized(domain.expression.as_view(), order, settings.rank_one)
@@ -715,6 +724,10 @@ impl SymbolicTensor<PartialStructure> {
         // The typed interface includes ports inside chain/trace words. Their
         // builtin projectors can decline intrinsic graph admission; the ordered
         // reducer must still apply substitutions to those established ports.
+        // B22 of the skeleton-mode census: a route chosen by the kind of
+        // input (normalisation needed, metric callbacks, non-intrinsic
+        // interfaces), counted only.
+        crate::strict::route("idenso_contract_ordered");
         let rewritten = contractor.contract_ordered(
             domain.expression.as_view(),
             settings.rank_one,
@@ -738,7 +751,10 @@ impl SymbolicTensor<PartialStructure> {
                     graph,
                     root.proofs.leaf_interfaces.get().cloned(),
                 ),
-                Err(_) => contractor,
+                Err(error) => {
+                    unplanned_contractor(&error)?;
+                    contractor
+                }
             };
             if let Some(contracted) =
                 contractor.contract_factorized(root.expression.as_view(), None, settings.rank_one)
@@ -772,6 +788,15 @@ impl SymbolicTensor<PartialStructure> {
             },
         })
     }
+}
+
+/// B23 of the skeleton-mode census: the contraction planner needs the
+/// shallow network of its input; when that is refused, the unplanned
+/// contractor runs instead. Counted as `fallback:idenso_unplanned_contractor`
+/// (`crate::strict`); a hard error inside the strict scope.
+fn unplanned_contractor(error: &TensorInferenceError) -> Result<(), TensorInferenceError> {
+    crate::strict::fallback("idenso_unplanned_contractor", || error.to_string())
+        .map_err(|strict| TensorInferenceError::invalid(strict.to_string()))
 }
 
 #[cfg(test)]
