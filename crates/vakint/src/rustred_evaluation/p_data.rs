@@ -258,11 +258,19 @@ pub fn p_package_source(directory: &Path) -> Result<String, crate::VakintError> 
     files.sort();
     let mut hasher = blake3::Hasher::new();
     for (relative, path) in files {
-        let bytes = std::fs::read(&path).map_err(failure)?;
+        // Streamed: a package holds files of several GB.
+        let mut file = std::fs::File::open(&path).map_err(failure)?;
+        let length = file.metadata().map_err(failure)?.len();
         hasher.update(relative.as_bytes());
         hasher.update(b"\0");
-        hasher.update(&(bytes.len() as u64).to_le_bytes());
-        hasher.update(&bytes);
+        hasher.update(&length.to_le_bytes());
+        let copied = std::io::copy(&mut file, &mut hasher).map_err(failure)?;
+        if copied != length {
+            return Err(failure(std::io::Error::other(format!(
+                "{} changed while it was read",
+                path.display()
+            ))));
+        }
     }
     Ok(format!("package:{}", hasher.finalize().to_hex()))
 }
