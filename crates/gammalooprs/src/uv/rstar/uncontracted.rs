@@ -242,7 +242,7 @@ impl Kind {
     pub(crate) fn implemented(self) -> bool {
         matches!(
             self,
-            Self::Root | Self::Child | Self::IrHard | Self::Surrogate
+            Self::Root | Self::Child | Self::IrHard | Self::Quotient | Self::Surrogate
         )
     }
 
@@ -3691,6 +3691,10 @@ fn build(
             }
         }
         Kind::Child => child_frame(site, remainder)?,
+        // lane nocontract: the R* of a decorated IR quotient is a support-root
+        // evaluation; its remainders are K2-shaped records whose decorated
+        // vertex carries the hard part's moment as its factor
+        Kind::Quotient if site.plan.root_boundary.is_some() => child_frame(site, remainder)?,
         Kind::IrHard => ir_hard_frame(site, remainder)?,
         Kind::Surrogate => k5::frame(site, remainder)?,
         other => return Err(Decline::new("kind_not_built", other.as_str())),

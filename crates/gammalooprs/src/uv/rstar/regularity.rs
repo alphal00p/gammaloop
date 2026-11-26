@@ -345,6 +345,32 @@ fn structural(symbol: Symbol) -> bool {
         || symbol.has_tag(&tags.lower)
 }
 
+/// Lane nocontract: a product / power of scalar products of momenta only,
+/// `dot(Q(e, mink), Q(f, mink))` (no metric, no gamma, no trace): a kinematic
+/// invariant, which cannot hide an ε pole (only a trace of a metric or of the
+/// unit can) and needs no contraction to be read. E.g. the 1/p² of a skeleton
+/// necklace's hole coefficient inside an IR hard part.
+fn momentum_invariant(view: AtomView<'_>) -> bool {
+    let dot = SPENSO_TAG.dot;
+    let mut has_dot = false;
+    let mut only = true;
+    view.visitor(&mut |view| {
+        match view {
+            AtomView::Fun(f) if f.get_symbol() == dot => {
+                has_dot = true;
+                only &= f.iter().all(|a| matches!(a, AtomView::Fun(q) if q.get_symbol() == GS.emr_mom));
+                false
+            }
+            AtomView::Fun(_) => {
+                only = false;
+                false
+            }
+            _ => true,
+        }
+    });
+    has_dot && only
+}
+
 fn holds_structure(view: AtomView<'_>) -> bool {
     let mut found = false;
     view.visitor(&mut |view| {
@@ -536,6 +562,9 @@ fn walk_inner(view: AtomView<'_>, denominator: bool, hard: bool, finite: bool) -
         AtomView::Fun(function) => {
             let symbol = function.get_symbol();
             if structural(symbol) {
+                if denominator && momentum_invariant(view) {
+                    return Ok(view.to_owned());
+                }
                 if denominator {
                     return Err((Refusal::UnresolvedTensor, short(view)));
                 }
@@ -587,7 +616,7 @@ fn walk_inner(view: AtomView<'_>, denominator: bool, hard: bool, finite: bool) -
                 _ => false,
             };
             let inside = denominator != inverted;
-            if inverted && hard && holds_structure(base) {
+            if inverted && hard && holds_structure(base) && !momentum_invariant(base) {
                 return Err((Refusal::UnresolvedTensor, short(base)));
             }
             if inverted && hard && base.contains_symbol(GS.dim) {
@@ -605,7 +634,7 @@ fn walk_inner(view: AtomView<'_>, denominator: bool, hard: bool, finite: bool) -
                     ));
                 }
             }
-            let base = if inverted && holds_structure(base) {
+            let base = if inverted && holds_structure(base) && !momentum_invariant(base) {
                 // A tensor structure in a denominator: only a closed trace,
                 // contracted, is admitted.
                 contract_closed(&base.to_owned())

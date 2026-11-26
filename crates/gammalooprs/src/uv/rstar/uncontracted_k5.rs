@@ -1161,6 +1161,11 @@ fn finish_with(
             if insertion.hedges.contains(&h) {
                 continue;
             }
+            // skeleton mode (lane nocontract): vakint takes a `ct:` insertion
+            // carrying the far end's slot (contracted with its partner factor)
+            if record_hedges.contains(&h) && contracted && super::super::expression::skeleton_scope() {
+                continue;
+            }
             if record_hedges.contains(&h) {
                 // a ct: that contracts a hole's anchor while the record keeps
                 // its far end: C_H's far slot is a half-edge of the record
