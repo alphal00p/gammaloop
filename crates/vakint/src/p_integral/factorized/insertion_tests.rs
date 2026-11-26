@@ -1588,14 +1588,20 @@ fn a_contracted_child_in_the_vacuum_entry_equals_the_contracted_route() {
         "INSERTION_IDENTITY label=\"{}\" loops=2 identical=true value={}",
         value.label, got.value
     );
-    // a non-local slot is refused by the vacuum entry too
+    // a slot no other factor pairs is refused by the vacuum entry too: since a
+    // contracted child (`ct:`) may carry the slot of a half-edge of another
+    // location (lane nocontract, a5ca69de3d / 46ed66d8ba: a child holding a
+    // skeleton hole's anchor but not its far end), the refusal of an unpaired
+    // slot is the exactly-once rule (`IndexUncontracted`) rather than locality
     let mut bad = value.clone();
     bad.insertions[0].factor = atom(&q(1, &mink(2)));
     let error = evaluate_factorized_vacuum(&vakint, &settings, &bad, &Atom::num(1)).unwrap_err();
     assert!(
         matches!(
             error,
-            FactorizedError::IndexNotLocal { .. } | FactorizedError::Insertion { .. }
+            FactorizedError::IndexNotLocal { .. }
+                | FactorizedError::IndexUncontracted { .. }
+                | FactorizedError::Insertion { .. }
         ),
         "{error}"
     );
