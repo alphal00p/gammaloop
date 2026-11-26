@@ -1342,9 +1342,69 @@ pub(crate) fn lower_closure_source(
     let mut head_vector = vec![Rational::zero(); loops + 1];
     head_vector[loops] = Rational::one();
     cut_momenta.insert(cut.head.clone(), head_vector);
+    let integral = super::p_integral::integral_name(&PropagatorRequest {
+        family: cut.request_family,
+        powers: &cut.powers,
+        canonical_numerator: Atom::num(1).as_view(),
+        external: cut.external.clone(),
+    });
+    let frame = CutFrame {
+        top,
+        loops,
+        cut_momenta,
+        powers: cut.powers.clone(),
+        head: cut.head.clone(),
+        sigma: cut.sigma,
+        factor: cut.factor.clone(),
+        rules: Some(&cut.rules),
+        integral,
+        absorbed_power: 0,
+    };
+    lower_frame(settings, handle, &frame, routing, source, stats)
+}
+
+/// What the generic body of the direct lowering ([`lower_frame`]) reads of a
+/// cut: the presentation (`top`: id, line slots, arity) and its loop count,
+/// the cut momenta (`k(i)` and the head) over the presentation's
+/// `(k_1, .., k_L, head)` with `q = sigma · head`, the line powers in slot
+/// order, the normalisation factor, the matcher's rules (spectator images;
+/// `None`: none apply) and the integral's diagnostic name. Built from a
+/// vakint family match ([`lower_closure_source`]) or from an ε-shifted
+/// RustRed family ([`crate::p_integral::eps_family`]).
+pub(crate) struct CutFrame<'a> {
+    pub top: PTop,
+    pub loops: usize,
+    pub cut_momenta: HashMap<Atom, Vec<Rational>>,
+    pub powers: Vec<i64>,
+    pub head: Atom,
+    pub sigma: i64,
+    pub factor: Atom,
+    pub rules: Option<&'a ReplacementRules>,
+    pub integral: String,
+    /// The powers of lines that carried the head alone and are factors
+    /// `(−q²)^(−n)` of the result (an ε-family frame): they count in the
+    /// scale power like the slot powers.
+    pub absorbed_power: i64,
+}
+
+/// The body of the direct lowering on a [`CutFrame`]: the numerator read in
+/// the frame's coordinates, classified, and lowered onto the presentation's
+/// slots (as [`lower_closure_source`] lowers a matched cut).
+pub(crate) fn lower_frame(
+    settings: &VakintSettings,
+    handle: &PLibraryHandle,
+    frame: &CutFrame<'_>,
+    routing: &[(Atom, Atom)],
+    source: NumeratorSource<'_>,
+    stats: &mut DirectStats,
+) -> Result<Result<BTreeMap<Channel, FoldedInputs>, Declined>, VakintError> {
+    let top = frame.top;
+    let presentation = handle.library.presentation(top.presentation);
+    let loops = frame.loops;
+    let cut_momenta = &frame.cut_momenta;
     let mut vacuum_momenta = HashMap::new();
     for (vacuum, image) in routing {
-        let reader_momenta = &cut_momenta;
+        let reader_momenta = cut_momenta;
         let expanded = image.expand();
         let mut total = vec![Rational::zero(); loops + 1];
         let mut add = |term: AtomView| -> Result<(), Declined> {
@@ -1393,11 +1453,11 @@ pub(crate) fn lower_closure_source(
                 &vacuum_momenta,
                 &cut_momenta,
                 loops,
-                cut.sigma,
+                frame.sigma,
                 count,
                 &mut local_spectators,
                 numerator,
-                &cut.factor,
+                &frame.factor,
                 stats,
             ) {
                 Ok(polynomial) if !OVERFLOW.with(|flag| flag.replace(false)) => polynomial,
@@ -1407,11 +1467,11 @@ pub(crate) fn lower_closure_source(
                         &vacuum_momenta,
                         &cut_momenta,
                         loops,
-                        cut.sigma,
+                        frame.sigma,
                         count,
                         &mut local_spectators,
                         numerator,
-                        &cut.factor,
+                        &frame.factor,
                         stats,
                     ) {
                         Ok(polynomial) => {
@@ -1432,7 +1492,7 @@ pub(crate) fn lower_closure_source(
             terms,
             cache,
         } => {
-            let mut prefix = format!("{loops}|{}|", cut.sigma);
+            let mut prefix = format!("{loops}|{}|", frame.sigma);
             let mut images = vacuum_momenta.iter().collect::<Vec<_>>();
             images.sort_by_key(|(momentum, _)| momentum.to_canonical_string());
             for (momentum, vector) in images {
@@ -1460,7 +1520,7 @@ pub(crate) fn lower_closure_source(
                         let mut reader = Reader::<Rational> {
                             momenta: &vacuum_momenta,
                             loops,
-                            sigma: cut.sigma,
+                            sigma: frame.sigma,
                             count,
                             spectators: table,
                             cache: HashMap::new(),
@@ -1478,7 +1538,7 @@ pub(crate) fn lower_closure_source(
                 let mut reader = Reader::<Rational> {
                     momenta: &vacuum_momenta,
                     loops,
-                    sigma: cut.sigma,
+                    sigma: frame.sigma,
                     count,
                     spectators: table,
                     cache: HashMap::new(),
@@ -1495,19 +1555,19 @@ pub(crate) fn lower_closure_source(
                 }
             }
             total.retain(|_, value| !value.is_zero());
-            let polynomial = if cut.factor == Atom::num(1) {
+            let polynomial = if frame.factor == Atom::num(1) {
                 total
             } else {
                 let mut reader = Reader::<Rational> {
                     momenta: &cut_momenta,
                     loops,
-                    sigma: cut.sigma,
+                    sigma: frame.sigma,
                     count,
                     spectators: table,
                     cache: HashMap::new(),
                     terms: 0,
                 };
-                let factor_poly = match reader.read(cut.factor.as_view()) {
+                let factor_poly = match reader.read(frame.factor.as_view()) {
                     Ok(poly) => poly,
                     Err(declined) => return Ok(Err(declined)),
                 };
@@ -1528,7 +1588,7 @@ pub(crate) fn lower_closure_source(
     // (monomial, ε-basis, value) terms, times `dot(head, head)^j`, merged per
     // canonical loop monomial and symbolic part.
     let epsilon = vk_symbol!(&settings.epsilon_symbol);
-    let head_square = function!(S.dot, &cut.head, &cut.head);
+    let head_square = function!(S.dot, &frame.head, &frame.head);
     let mut images = HashMap::<u32, Rc<Vec<(Atom, Atom, Rational, bool)>>>::new();
     let mut monomials = Spectators::new();
     let mut bases = Spectators::new();
@@ -1543,7 +1603,7 @@ pub(crate) fn lower_closure_source(
             Some(image) => Rc::clone(image),
             None => {
                 let atom = &spectators.atoms[id as usize];
-                let transformed = match spectator_image(settings, &cut.rules, &cut.head, atom)? {
+                let transformed = match spectator_image(settings, frame.rules, &frame.head, atom)? {
                     Ok(transformed) => transformed,
                     Err(declined) => return Ok(Err(declined)),
                 };
@@ -1585,11 +1645,12 @@ pub(crate) fn lower_closure_source(
 
     // Lower every distinct loop monomial once and accumulate the folded
     // channels.
-    let total_power: i64 = cut.powers.iter().filter(|power| **power > 0).sum();
+    let total_power: i64 =
+        frame.powers.iter().filter(|power| **power > 0).sum::<i64>() + frame.absorbed_power;
     let base = (0..top.arity)
         .map(|slot| {
             if slot < top.line_count {
-                cut.powers[slot].max(0)
+                frame.powers[slot].max(0)
             } else {
                 0
             }
@@ -1779,12 +1840,7 @@ pub(crate) fn lower_closure_source(
     stats.slot_products += work.products.get() - work.dropped.get();
     stats.scatter_seconds += phase.elapsed().as_secs_f64();
     let phase = std::time::Instant::now();
-    let integral = super::p_integral::integral_name(&PropagatorRequest {
-        family: cut.request_family,
-        powers: &cut.powers,
-        canonical_numerator: Atom::num(1).as_view(),
-        external: cut.external.clone(),
-    });
+    let integral = frame.integral.clone();
     let mut folded = BTreeMap::<Channel, FoldedInputs>::new();
     for ((monomial_id, phase, scale_power, basis_id), bucket) in bucket_ids {
         let inputs = std::mem::take(&mut buckets[bucket])
@@ -1804,7 +1860,7 @@ pub(crate) fn lower_closure_source(
         let target = folded
             .entry(Channel {
                 loops,
-                head: cut.head.clone(),
+                head: frame.head.clone(),
                 scale_power,
                 coefficient,
             })
@@ -2232,7 +2288,7 @@ fn unit_phases(terms: Vec<(Atom, Atom, Rational)>) -> Vec<(Atom, Atom, Rational,
 /// and expansion).
 fn spectator_image(
     settings: &VakintSettings,
-    rules: &ReplacementRules,
+    rules: Option<&ReplacementRules>,
     head: &Atom,
     spectator: &Atom,
 ) -> Result<Result<Atom, Declined>, VakintError> {
@@ -2255,7 +2311,9 @@ fn spectator_image(
         numerator: crate::p_integral::scalar_numerator(spectator.as_view(), head)?,
         vectors: Vec::new(),
     };
-    term.apply_numerator_replacement_rules(rules, settings)?;
+    if let Some(rules) = rules {
+        term.apply_numerator_replacement_rules(rules, settings)?;
+    }
     let image = Vakint::convert_to_dot_notation(term.numerator.as_view()).expand();
     if image.contains_symbol(S.k) {
         return Ok(Err(Declined("a spectator acquired a loop momentum")));

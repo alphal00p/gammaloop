@@ -548,6 +548,12 @@ pub struct FactorizedRecordStats {
     pub tensors: usize,
     pub insertion_pole_order: u64,
     pub lowering_terms: i64,
+    /// The analytic line markers (lane-stages/ep): seconds splitting the
+    /// boundary by marker monomial, finding each marked pattern's ε-shifted
+    /// RustRed family and lowering it (included in `lower_seconds` too), and
+    /// the number of marked patterns (one per pattern and marker monomial).
+    pub lift_seconds: f64,
+    pub lifted_patterns: usize,
 }
 
 /// A wall clock, the thread and process CPU and the memory high-water mark,
@@ -1485,7 +1491,7 @@ impl LoweredCapture {
                                     .presentations
                                     .get(&presentation.0)
                                     .copied()
-                                    .unwrap_or("?"),
+                                    .unwrap_or("eps-family"),
                                 powers: powers.as_slice(),
                                 value,
                             })
@@ -2660,6 +2666,50 @@ impl StagedRun {
 }
 
 // ---------------------------------------------------------------- stage c)
+
+/// One marked pattern of a factorised closure record, lowered on its
+/// ε-shifted RustRed family (lane-stages/ep, option (iii)): the pattern's cut
+/// graph with every marked line `e` at `n_e + m_e ε` (the marker
+/// `(−q_e²/μ²)^(−m_e ε)`), its rows in that family's presentation, finalised
+/// in the context `{Closure(closure), head, Some(loops), 0, Σm}` (weight
+/// `ep(head, Σm)`: the scale and `μ^(2Σm ε)` of the shifted powers, the
+/// physical loops' measure).
+#[derive(Clone, Debug)]
+pub(crate) struct LiftedInput {
+    pub(crate) closure: MassiveClosure,
+    pub(crate) head: Atom,
+    pub(crate) folded: BTreeMap<Channel, FoldedInputs>,
+    pub(crate) loops: u32,
+    pub(crate) radial_shift: i64,
+}
+
+/// Stage c) of marked patterns ([`LiftedInput`], already lowered onto their
+/// ε-families): one `Rows` leaf per input, its rows in its context. The units
+/// of the call are the inputs: `lower.inputs` states one certificate per input.
+pub(crate) fn lower_lifted_staged(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    inputs: Vec<LiftedInput>,
+    lower: &LowerOptions,
+) -> Result<(LoweredCapture, LowerStats), StageError> {
+    check_staged_here(settings)?;
+    let terms = settings.number_of_terms_in_epsilon_expansion;
+    let mut run = StagedRun::start(vakint, settings, lower, inputs.len())?;
+    for (index, lifted) in inputs.into_iter().enumerate() {
+        let index = index as u32;
+        let builder = &mut run.builder;
+        builder.expect(index, 1);
+        if let Err(error) = builder.record(InputPath::unit(index), Outcome::Rows, None, String::new()) {
+            return Err(run.builder.take_refusal(error));
+        }
+        let mut context = TerminalContext::closure(&lifted.closure, lifted.head);
+        context.cut_loops = Some(lifted.loops);
+        context.eps_power = 0;
+        context.radial_shift = lifted.radial_shift;
+        builder.absorb(context, terms, lifted.folded, Some(index));
+    }
+    run.finish(None)
+}
 
 /// The input of a staged lowering: one variant per existing hand-over, each
 /// the twin of an inline entry point.
@@ -4452,3 +4502,7 @@ mod verify_tests;
 #[cfg(test)]
 #[path = "stages/factorized_tests.rs"]
 mod factorized_tests;
+
+#[cfg(test)]
+#[path = "stages/marker_tests.rs"]
+mod marker_tests;
