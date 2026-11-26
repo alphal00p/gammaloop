@@ -3859,6 +3859,19 @@ pub fn run_bucket_directory(
     Ok(output.stats)
 }
 
+/// RED STUB (external review 3, finding 7): replaced by the fix.
+pub fn run_bucket_manifest(
+    _vakint: &Vakint,
+    _base: &VakintSettings,
+    _manifest: &std::path::Path,
+    _output_dir: &std::path::Path,
+    _bucket: &str,
+    _reduce_options: &ReduceOptions,
+    _finalize_options: &FinalizeOptions,
+) -> Result<BucketStats, StageError> {
+    Err(StageError::Invalid("not implemented".to_owned()))
+}
+
 mod codec;
 
 #[cfg(test)]
@@ -3872,3 +3885,7 @@ mod certificate_tests;
 #[cfg(test)]
 #[path = "stages/fixture_tests.rs"]
 mod fixture_tests;
+
+#[cfg(test)]
+#[path = "stages/integrity_tests.rs"]
+mod integrity_tests;

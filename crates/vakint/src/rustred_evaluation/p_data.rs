@@ -1065,6 +1065,16 @@ impl Vakint {
         Ok(())
     }
 
+    /// RED STUB (external review 3, finding 4): replaced by the fix.
+    #[doc(hidden)]
+    pub fn inject_p_library_with_source(
+        &mut self,
+        library: Arc<PLibrary>,
+        _source: &str,
+    ) -> Result<(), crate::VakintError> {
+        self.inject_p_library(library)
+    }
+
     /// vk5l WP4: reduce the p-integrals of this engine (and its later clones)
     /// with the RustRed p package in `directory` (the layout `rustred
     /// p-package` or `p5l_library assemble` writes, e.g. a one-to-five-loop

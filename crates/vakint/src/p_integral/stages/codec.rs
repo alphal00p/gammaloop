@@ -2634,3 +2634,37 @@ pub(crate) fn body_sizes(bytes: &[u8]) -> (usize, usize) {
     let fields = lines.last().unwrap().split(' ').collect::<Vec<_>>();
     (fields[3].parse().unwrap(), fields[2].parse().unwrap())
 }
+
+/// Tests: `bytes` (a lowered or reduced file) with its header text (the
+/// lines before the body line) and uncompressed body text replaced by
+/// `mutate(header, body)`, re-sealed with a valid body line and digest, as a
+/// faulty producer could write it (external review 3, finding 6).
+#[cfg(test)]
+pub(crate) fn reseal_for_tests(
+    bytes: &[u8],
+    mutate: impl FnOnce(&str, &str) -> (String, String),
+) -> Vec<u8> {
+    let (lines, offset) = split_header(bytes).unwrap();
+    let fields = lines.last().unwrap().split(' ').collect::<Vec<_>>();
+    let compressed: usize = fields[2].parse().unwrap();
+    let uncompressed: usize = fields[3].parse().unwrap();
+    let body = inflate("test", &bytes[offset..offset + compressed], uncompressed).unwrap();
+    let header = lines[..lines.len() - 1]
+        .iter()
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
+    let (header, body) = mutate(&header, std::str::from_utf8(&body).unwrap());
+    let compressed = deflate(body.as_bytes()).unwrap();
+    let text = format!(
+        "{header}body deflate {} {}\n",
+        compressed.len(),
+        body.len()
+    );
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(text.as_bytes());
+    hasher.update(body.as_bytes());
+    let mut out = text.into_bytes();
+    out.extend_from_slice(&compressed);
+    out.extend_from_slice(format!("\ndigest blake3 {}\n", hasher.finalize().to_hex()).as_bytes());
+    out
+}
