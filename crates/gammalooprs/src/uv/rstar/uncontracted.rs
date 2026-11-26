@@ -1501,7 +1501,11 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
         return Ok(attempt);
     };
     let finish_started = Instant::now();
-    let finished = match RStarIntegrand::finish_tensor(record.value.clone(), id) {
+    let mut value_back = record.value.clone();
+    for (original, placeholder) in &built.flavour {
+        value_back = value_back.replace(Atom::var(*placeholder)).with(Atom::var(*original));
+    }
+    let finished = match RStarIntegrand::finish_tensor(value_back, id) {
         Ok(finished) => finished,
         Err(error) => {
             attempt.outcome = Outcome::refused(Decline::new("finish_tensor", format!("{error:#}")));
@@ -2345,6 +2349,9 @@ pub(super) struct Built {
     pub insertions: usize,
     /// Insertions rewritten by the momentum-conservation step.
     pub conserved: usize,
+    /// Flavour symbols renamed in the record `(original, placeholder)`, renamed
+    /// back in the value (skeleton mode).
+    pub flavour: Vec<(Symbol, Symbol)>,
 }
 
 /// One edge of the diagram, for the line kinds and the closed cycles.
@@ -4055,7 +4062,11 @@ fn build(
         }
     }
     // K5 (U7c): coefficient vertices -> `ins:`, bubble lines, cycles
-    let k5_cycles = if kind == Kind::Surrogate {
+    // a skeleton necklace term's coefficient vertices take the K5 chain form
+    // in every record kind (lane nocontract)
+    let k5_cycles = if kind == Kind::Surrogate
+        || (super::expression::skeleton_scope() && k5::has_context())
+    {
         Some(k5::finish(
             graph,
             &table,
@@ -4068,6 +4079,15 @@ fn build(
         )?)
     } else {
         None
+    };
+    // skeleton mode: a hole row's n_f (and a child Delta's) is a scalar
+    // parameter of the record; vakint's reader reserves the name `nf` for its
+    // own n_f bookkeeping, so it is renamed to an opaque symbol in the record
+    // and back in the value (`Built::flavour`; a symbol substitution only)
+    let flavour = if super::expression::skeleton_scope() {
+        rename_flavour(&mut edges, &mut vertices, &mut insertions)
+    } else {
+        Vec::new()
     };
     // ports, projector, prefactor
     let factor_atoms = edges
@@ -4326,5 +4346,63 @@ fn build(
         externals: n_externals,
         insertions: n_insertions,
         conserved,
+        flavour,
     }))
+}
+
+/// The opaque record name of a flavour symbol (see [`rename_flavour`]).
+fn flavour_placeholder(index: usize) -> Symbol {
+    symbolica::symbol!(&format!("gammalooprs::skeleton_flavour_{index}"))
+}
+
+/// Rename every flavour symbol (`nf`, `<ns>::nf`) of the record's factors and
+/// insertions to [`flavour_placeholder`]s; the pairs `(original, placeholder)`.
+fn rename_flavour(
+    edges: &mut [FactorizedEdge],
+    vertices: &mut [FactorizedVertex],
+    insertions: &mut [Insertion],
+) -> Vec<(Symbol, Symbol)> {
+    let mut found = BTreeSet::<String>::new();
+    let mut symbols = Vec::<Symbol>::new();
+    {
+        let mut visit = |atom: &Atom| {
+            atom.as_view().visitor(&mut |part| {
+                if let AtomView::Var(v) = part {
+                    let symbol = v.get_symbol();
+                    let name = symbol.get_name().to_owned();
+                    if (name == "nf" || name.ends_with("::nf")) && found.insert(name) {
+                        symbols.push(v.get_symbol());
+                    }
+                }
+                true
+            });
+        };
+        edges.iter().for_each(|e| visit(&e.factor));
+        vertices.iter().for_each(|v| visit(&v.factor));
+        insertions.iter().for_each(|i| {
+            visit(&i.factor);
+            visit(&i.coefficient);
+        });
+    }
+    let pairs = symbols
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| (s, flavour_placeholder(i)))
+        .collect::<Vec<_>>();
+    let rename = |atom: &Atom| {
+        let mut out = atom.clone();
+        for (from, to) in &pairs {
+            out = out.replace(Atom::var(*from)).with(Atom::var(*to));
+        }
+        out
+    };
+    if !pairs.is_empty() {
+        edges.iter_mut().for_each(|e| e.factor = rename(&e.factor));
+        vertices.iter_mut().for_each(|v| v.factor = rename(&v.factor));
+        insertions.iter_mut().for_each(|i| {
+            i.factor = rename(&i.factor);
+            i.coefficient = rename(&i.coefficient);
+        });
+    }
+    pairs
 }

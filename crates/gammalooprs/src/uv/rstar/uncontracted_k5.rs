@@ -165,6 +165,53 @@ fn context() -> Option<Arc<Provenance>> {
     CONTEXT.with(|slot| slot.borrow().clone())
 }
 
+/// Whether this thread has a surrogate context (a K5 surrogate or a skeleton
+/// necklace term).
+pub(super) fn has_context() -> bool {
+    CONTEXT.with(|slot| slot.borrow().is_some())
+}
+
+/// Skeleton mode (lane nocontract): the provenance of a native skeleton's
+/// necklace term `diagram`, whose holes are `(coefficient vertex chain[0],
+/// chain length j)`. The holes carry complete renormalized two-point rows
+/// whose closed-loop signs, n_f and colour are already in the coefficient
+/// (beta applies them to the row), so their region cycles are (0, 0); the
+/// original cycles are the term graph's own (the skeleton's weights are
+/// applied by the caller, as for every root record).
+pub(crate) fn skeleton_provenance(
+    diagram: &feynkit_graph::FeynmanDiagram,
+    holes: &[(usize, usize)],
+) -> Result<Arc<Provenance>> {
+    let graph = diagram.to_gamma_loop_graph(None, true)?;
+    let table = edge_table(&graph, diagram.model());
+    let internal = table
+        .iter()
+        .filter(|(_, info)| info.source.is_some() && info.target.is_some())
+        .map(|(edge, _)| *edge)
+        .collect::<BTreeSet<_>>();
+    Ok(Arc::new(Provenance {
+        original: diagram.name().to_owned(),
+        original_cycles: (
+            closed_cycles(&table, &internal, LineKind::Fermion),
+            closed_cycles(&table, &internal, LineKind::Ghost),
+        ),
+        holes: holes
+            .iter()
+            .map(|&(vertex, loops)| Hole {
+                vertex,
+                loops,
+                cycles: (0, 0),
+            })
+            .collect(),
+    }))
+}
+
+/// Run `f` in the skeleton necklace term's context `provenance` (the K5
+/// chain form of its coefficient vertices in every record).
+pub(crate) fn in_skeleton_context<T>(provenance: Arc<Provenance>, f: impl FnOnce() -> T) -> T {
+    with_context(provenance, f)
+}
+
 /// Run `f` with `provenance` as this thread's surrogate context (restored
 /// on unwinding too).
 fn with_context<T>(provenance: Arc<Provenance>, f: impl FnOnce() -> T) -> T {
