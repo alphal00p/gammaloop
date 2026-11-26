@@ -33,6 +33,24 @@
 //! no sampling thread. Bytes freed by another thread are not subtracted from
 //! the allocating thread's count (see below), so they stay in its peak.
 //!
+//! What the peak does not see, and how to read it per job:
+//!
+//! * Only the registered thread's own calls count. Work it hands to other
+//!   threads is not in its peak unless those threads are registered and read
+//!   themselves; vakint's own workers (`rustred_evaluation::map_ordered`,
+//!   used when `VakintSettings::n_cores > 1`) are not registered.
+//! * The count drifts: memory the thread frees that another thread allocated
+//!   (e.g. results handed to it) lowers its count, possibly below zero, and
+//!   memory it allocated that is still alive (caches, results of earlier
+//!   jobs) stays in it. [`reset_peak`] starts the new peak from that drifted
+//!   count, so `peak_live_bytes()` after a job includes the drift of earlier
+//!   jobs. For the bytes of one job, either call [`reset_current`] when the
+//!   job starts (count and peak start at 0; the frees of earlier jobs'
+//!   memory then count negative and can only lower the peak), or record the
+//!   count at [`reset_peak`] ([`reset_peak`] returns it) and subtract it:
+//!   `peak_live_bytes() - live_at_reset` is the growth of live bytes during
+//!   the job.
+//!
 //! # Cost
 //!
 //! Every allocation, reallocation and deallocation through [`Counting`] makes
@@ -268,12 +286,21 @@ pub fn reset_current() {
 
 /// Start a new peak on the calling job thread: [`peak_live_bytes`] reads the
 /// largest count from now on (the current count to begin with). The count
-/// itself is left alone.
-pub fn reset_peak() {
-    if let Some(line) = own_line() {
-        line.peak
-            .store(line.live.load(Ordering::Relaxed), Ordering::Relaxed);
-    }
+/// itself is left alone, and returned: `peak_live_bytes() - returned` is the
+/// growth of the live bytes since this call (see "Peak" in the module
+/// documentation for the drift it removes). `None` as [`peak_live_bytes`].
+pub fn reset_peak() -> Option<i64> {
+    let live = reset_registered_peak();
+    if counting_installed() { live } else { None }
+}
+
+/// [`reset_peak`], whether or not [`Counting`] counts into the line.
+fn reset_registered_peak() -> Option<i64> {
+    own_line().map(|line| {
+        let live = line.live.load(Ordering::Relaxed);
+        line.peak.store(live, Ordering::Relaxed);
+        live
+    })
 }
 
 /// The calling thread's largest live-byte count since its last
@@ -1002,8 +1029,8 @@ mod tests {
                 assert_eq!(registered_peak(), Some(peak));
                 assert_eq!(published(), live);
             }
-            // A window: reset_peak starts at the current count.
-            reset_peak();
+            // A window: reset_peak starts at the current count (returned).
+            assert_eq!(reset_registered_peak(), Some(live));
             assert_eq!(registered_peak(), Some(live));
             grow(t);
             grow(5);
@@ -1013,8 +1040,8 @@ mod tests {
             assert_eq!(published(), live - 100);
             // realloc: growth raises the peak by the size change.
             let counting = Counting(NoMemory);
-            reset_peak();
-            let start = published();
+            let start = reset_registered_peak().unwrap();
+            assert_eq!(start, published());
             let pointer = unsafe { counting.alloc(bytes(10)) };
             let pointer = unsafe { counting.realloc(pointer, bytes(10), 1000) };
             let pointer = unsafe { counting.realloc(pointer, bytes(1000), 10) };
@@ -1038,7 +1065,7 @@ mod tests {
         std::thread::spawn(|| {
             grow(T as usize);
             assert_eq!(registered_peak(), None);
-            reset_peak();
+            assert_eq!(reset_peak(), None);
         })
         .join()
         .unwrap();
@@ -1051,8 +1078,8 @@ mod tests {
     fn the_public_peak_is_none_without_counting() {
         let peak = on_registered_thread(|| {
             let _held = std::hint::black_box(vec![0u8; 1 << 20]);
-            peak_live_bytes()
+            (peak_live_bytes(), reset_peak())
         });
-        assert_eq!(peak, None);
+        assert_eq!(peak, (None, None));
     }
 }

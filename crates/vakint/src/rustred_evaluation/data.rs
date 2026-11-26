@@ -1214,6 +1214,41 @@ mod tests {
         let text = expected.to_canonical_string();
         let present = load(vec![record("vakint::K5Moment(1)", Some(&text))]).unwrap();
         assert_eq!(present.constant_definitions[&moment], expected);
+        // Route census (fallback:vakint_constant_definition_legacy): the
+        // legacy reconstruction is a fallback when the definition is asked
+        // for, not at load: a strict load succeeds, the definition is refused.
+        {
+            use crate::p_integral::route_census::{self as census, Site};
+            assert!(absent.legacy_constant_definitions.contains(&moment));
+            assert!(present.legacy_constant_definitions.is_empty());
+            census::reset();
+            let absent =
+                census::in_strict_scope(|| load(vec![record("vakint::K5Moment(1)", None)]))
+                    .unwrap();
+            assert!(census::take().is_empty());
+            if !census::strict() {
+                assert_eq!(
+                    absent.constant_definition(moment.as_view()).unwrap(),
+                    expected
+                );
+                assert_eq!(
+                    census::take().get(Site::ConstantDefinitionLegacy.key()),
+                    Some(&1)
+                );
+            }
+            match census::in_strict_scope(|| absent.constant_definition(moment.as_view())) {
+                Err(crate::VakintError::StrictFallback { site, reason }) => {
+                    assert_eq!(site, Site::ConstantDefinitionLegacy.key());
+                    assert!(reason.contains("K5Moment"), "{reason}");
+                }
+                other => panic!("expected the strict refusal, got {other:?}"),
+            }
+            assert_eq!(
+                census::in_strict_scope(|| present.constant_definition(moment.as_view())).unwrap(),
+                expected
+            );
+            census::reset();
+        }
         assert_ne!(
             absent.coefficient_snapshot_tag(),
             present.coefficient_snapshot_tag()

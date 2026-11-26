@@ -34,7 +34,15 @@ fn count(counts: &BTreeMap<&'static str, u64>, site: Site) -> u64 {
 /// Whether the environment makes every thread strict (the tests of the
 /// non-strict behaviour do not apply then).
 fn environment_strict() -> bool {
-    std::env::var_os("VAKINT_P_DIRECT_STRICT").is_some_and(|value| value == "1")
+    super::strict_environment() || std::env::var_os("VAKINT_P_DIRECT_STRICT").is_some()
+}
+
+/// No `fallback:` key among `counts`.
+fn assert_no_fallback(counts: &BTreeMap<&'static str, u64>) {
+    assert!(
+        counts.keys().all(|key| !key.starts_with("fallback:")),
+        "{counts:?}"
+    );
 }
 
 fn assert_refused<T: std::fmt::Debug>(result: Result<T, VakintError>, site: Site, reason: &str) {
@@ -131,16 +139,83 @@ fn a_declined_direct_closure_is_counted_and_refused_when_strict() {
     );
     assert_eq!(count(&take(), Site::DirectClosureDeclined), 1);
 
-    // The direct sum of both: one decline.
+    // The direct sum of both: one decline, named with its reason.
     let sum = MassiveClosure::evaluate_direct_sum(&VAKINT, &s, &inputs).unwrap();
-    assert_eq!(count(&take(), Site::DirectSumDeclined), 1);
+    let counts = take();
+    assert_eq!(count(&counts, Site::DirectSumDeclined), 1);
+    assert_eq!(count(&counts, Site::DirectSumDirect), 1);
     assert_equal(&sum, &(&values[0] + &values[1]));
     assert_refused(
         in_strict_scope(|| MassiveClosure::evaluate_direct_sum(&VAKINT, &s, &inputs)),
         Site::DirectSumDeclined,
-        "closure 1",
+        "closure 1 of a direct sum: a complex, large or inexact number",
     );
     take();
+    // The same for several modes at once.
+    let modes = MassiveClosure::evaluate_direct_sum_modes(&VAKINT, &[&s, &s], &inputs).unwrap();
+    assert_eq!(count(&take(), Site::DirectSumDeclined), 1);
+    assert_equal(&modes[0], &sum);
+    assert_equal(&modes[1], &sum);
+    assert_refused(
+        in_strict_scope(|| MassiveClosure::evaluate_direct_sum_modes(&VAKINT, &[&s, &s], &inputs)),
+        Site::DirectSumDeclined,
+        "large",
+    );
+    take();
+}
+
+/// massive.rs `evaluate_direct_batch` / `evaluate_direct_sum(_modes)`
+/// (review finding 1): a closure with an analytic weight takes the analytic
+/// path (`evaluate_raised_direct`, as `RemainderBoundary`), a route in both
+/// modes: the same value as the boundary and as `evaluate_batch`, no
+/// `fallback:` count, and strict accepts it.
+#[test]
+fn an_analytic_direct_closure_is_a_route_in_both_modes() {
+    if environment_strict() {
+        return;
+    }
+    let s = closure_settings();
+    let c = closure();
+    for numerator in ["ep(k(2),1)*ep(k(1),1)/ε^4", "ep(k(1),1)*dot(k(1),p(1))/ε^2"] {
+        let inputs = [(c.clone(), input(numerator))];
+        take();
+        let reference = MassiveClosure::evaluate_batch(
+            &VAKINT,
+            &s,
+            &[(c.clone(), input(numerator).ordinary())],
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert!(!reference.is_zero());
+        let boundary = RemainderBoundary::from_direct(&c, &input(numerator))
+            .evaluate(&VAKINT, &s, BoundaryOptions::default())
+            .unwrap();
+        assert_equal(&boundary, &reference);
+        take();
+        for strict in [false, true] {
+            let _scope = StrictScope::set(strict);
+            let batch = MassiveClosure::evaluate_direct_batch(&VAKINT, &s, &inputs).unwrap();
+            let counts = take();
+            eprintln!("ROUTE_CENSUS analytic closure strict={strict} {numerator}: {counts:?}");
+            assert_equal(&batch[0], &reference);
+            assert_eq!(count(&counts, Site::DirectClosureAnalytic), 1, "{counts:?}");
+            assert_eq!(count(&counts, Site::DirectClosure), 0, "{counts:?}");
+            assert_no_fallback(&counts);
+            let sum = MassiveClosure::evaluate_direct_sum(&VAKINT, &s, &inputs).unwrap();
+            let counts = take();
+            assert_equal(&sum, &reference);
+            assert_eq!(count(&counts, Site::DirectClosureAnalytic), 1, "{counts:?}");
+            assert_no_fallback(&counts);
+            let modes =
+                MassiveClosure::evaluate_direct_sum_modes(&VAKINT, &[&s, &s], &inputs).unwrap();
+            let counts = take();
+            assert_equal(&modes[0], &reference);
+            assert_equal(&modes[1], &reference);
+            assert_eq!(count(&counts, Site::DirectClosureAnalytic), 1, "{counts:?}");
+            assert_no_fallback(&counts);
+        }
+    }
 }
 
 /// boundary.rs (V6/vakint-02): a declined pattern is counted and expanded on
@@ -197,7 +272,9 @@ fn a_declined_boundary_pattern_is_counted_and_refused_when_strict() {
 
 /// boundary.rs (V5/vakint-01): a pattern with an analytic weight takes the
 /// analytic path, counted as a route; under strict it is classified before
-/// any attempt of the direct reader, with the same value.
+/// any attempt of the direct reader, with the same value. (The reader
+/// declines these patterns anyway, so the strict order only skips one failing
+/// attempt; what this shows is that strict does not refuse them.)
 #[test]
 fn an_analytic_boundary_pattern_is_a_route_in_both_modes() {
     if environment_strict() {
@@ -227,10 +304,86 @@ fn an_analytic_boundary_pattern_is_a_route_in_both_modes() {
     let counts = take();
     assert_eq!(count(&counts, Site::BoundaryAnalyticWeight), 1);
     assert_eq!(count(&counts, Site::BoundaryPatternDirect), 0);
-    assert!(
-        counts.keys().all(|key| !key.starts_with("fallback:")),
-        "{counts:?}"
+    assert_no_fallback(&counts);
+}
+
+/// A plain request on a fresh library (empty request memo): the closure
+/// that reduces one request through `reduce_requests`.
+fn request_engine() -> Vakint {
+    let mut engine = Vakint::new().unwrap();
+    engine
+        .inject_p_library(rustred::propagator::testing::one_loop_reference_library().unwrap())
+        .unwrap();
+    engine
+}
+
+fn p1l() -> &'static crate::p_integral::PFamilyData {
+    P_FAMILIES
+        .iter()
+        .find(|family| family.name == "P1L")
+        .unwrap()
+}
+
+/// rustred p_integral.rs (V7, review findings 2 and 8): strict refuses a
+/// declined plain request on its first route (an empty memo), and a memo
+/// entry made by the ordinary split after a decline is counted at every hit
+/// and never served under strict, also through `fold_requests`, which looks
+/// the memo up itself on beta/vakint-reciprocal-lines.
+#[test]
+fn a_declined_request_is_refused_on_its_first_route_and_from_the_memo() {
+    if environment_strict() {
+        return;
+    }
+    let engine = request_engine();
+    let settings = closure_settings();
+    let handle = engine.p_library().unwrap();
+    let numerator = parse(&format!("{LARGE}*dot(k(1),p(1))"));
+    let request = PropagatorRequest {
+        family: p1l(),
+        powers: &[1, 1],
+        canonical_numerator: numerator.as_view(),
+        external: parse("p(1)"),
+    };
+    let fold = || {
+        crate::rustred_evaluation::p_integral::fold_requests(
+            &handle,
+            &settings,
+            std::slice::from_ref(&request),
+        )
+    };
+    take();
+    // First route, nothing memoised: the decline itself is refused.
+    assert_refused(
+        in_strict_scope(|| {
+            crate::rustred_evaluation::p_integral::reduce_requests(
+                &engine,
+                &settings,
+                std::slice::from_ref(&request),
+                None,
+            )
+        }),
+        Site::RequestDeclined,
+        "the direct reader declined",
     );
+    assert_eq!(count(&take(), Site::RequestDeclined), 1);
+    assert_eq!(handle.request_memo().hits, 0);
+    // Not strict: the ordinary split, memoised; the next fold is a memo hit,
+    // counted at the same site.
+    let first = fold().unwrap();
+    assert_eq!(count(&take(), Site::RequestDeclined), 1);
+    let hits = handle.request_memo().hits;
+    let second = fold().unwrap();
+    assert_eq!(handle.request_memo().hits, hits + 1);
+    assert_eq!(count(&take(), Site::RequestDeclined), 1);
+    assert_eq!(first, second);
+    // Strict, through fold_requests: the memoised entry is not served.
+    assert_refused(
+        in_strict_scope(fold),
+        Site::RequestDeclined,
+        "the direct reader declined",
+    );
+    assert_eq!(handle.request_memo().hits, hits + 1);
+    take();
 }
 
 /// rustred p_integral.rs `fold_request` (V7): a plain request the direct
@@ -403,4 +556,203 @@ fn workers_inherit_the_scope_and_return_their_counts() {
     })
     .join()
     .unwrap();
+}
+
+/// Run the test `name` of this binary again in a child process with the
+/// environment variable `variable=1` (and without the other strict variable),
+/// and check that it passed there.
+fn rerun_with(name: &str, variable: &str) {
+    let other = if variable == super::STRICT_ENV {
+        "VAKINT_P_DIRECT_STRICT"
+    } else {
+        super::STRICT_ENV
+    };
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--nocapture", "--test-threads", "1"])
+        .env(variable, "1")
+        .env_remove(other)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{name} with {variable}=1:\n{stdout}\n{stderr}"
+    );
+    eprintln!("ROUTE_CENSUS rerun {name} with {variable}=1: passed");
+}
+
+/// Review finding 4: `VAKINT_P_DIRECT_STRICT=1` keeps its old meaning. It
+/// makes the boundary's pattern decline an error with the old error type
+/// (`InvalidIntegralFormat`), and nothing else: a declined direct closure
+/// still takes the ordinary path (counted), the thread is not strict.
+#[test]
+fn the_old_environment_variable_keeps_its_boundary_meaning() {
+    if std::env::var_os("VAKINT_P_DIRECT_STRICT").is_none() {
+        return rerun_with(
+            "p_integral::route_census::site_tests::the_old_environment_variable_keeps_its_boundary_meaning",
+            "VAKINT_P_DIRECT_STRICT",
+        );
+    }
+    assert!(!super::strict());
+    let s = closure_settings();
+    let c = closure();
+    take();
+    match RemainderBoundary::from_direct(&c, &input(LARGE)).evaluate(
+        &VAKINT,
+        &s,
+        BoundaryOptions::default(),
+    ) {
+        Err(VakintError::InvalidIntegralFormat(text)) => {
+            assert!(text.contains("(strict mode)"), "{text}")
+        }
+        other => panic!("expected the old boundary error, got {other:?}"),
+    }
+    assert_eq!(count(&take(), Site::BoundaryPatternDeclined), 1);
+    let values =
+        MassiveClosure::evaluate_direct_batch(&VAKINT, &s, &[(c.clone(), input(LARGE))]).unwrap();
+    assert!(!values[0].is_zero());
+    assert_eq!(count(&take(), Site::DirectClosureDeclined), 1);
+}
+
+/// `VAKINT_STRICT=1` makes every thread strict (the scope's meaning), and a
+/// scope lifted with `StrictScope::set(false)` does not lift it.
+#[test]
+fn the_strict_environment_variable_makes_every_thread_strict() {
+    if !super::strict_environment() {
+        return rerun_with(
+            "p_integral::route_census::site_tests::the_strict_environment_variable_makes_every_thread_strict",
+            super::STRICT_ENV,
+        );
+    }
+    assert!(super::strict());
+    assert!(!super::in_scope());
+    assert!(std::thread::spawn(super::strict).join().unwrap());
+    let _lifted = StrictScope::set(false);
+    assert!(super::strict());
+    let s = closure_settings();
+    let c = closure();
+    assert_refused(
+        MassiveClosure::evaluate_direct_batch(&VAKINT, &s, &[(c.clone(), input(LARGE))]),
+        Site::DirectClosureDeclined,
+        "large",
+    );
+    assert_refused(
+        RemainderBoundary::from_direct(&c, &input(LARGE)).evaluate(
+            &VAKINT,
+            &s,
+            BoundaryOptions::default(),
+        ),
+        Site::BoundaryPatternDeclined,
+        "large",
+    );
+    // A first route stays fine.
+    MassiveClosure::evaluate_direct_batch(&VAKINT, &s, &[(c, input("1"))]).unwrap();
+    take();
+}
+
+/// Review finding 8: each site test fails when its site alone is removed
+/// from the sources (`with_site_removed`: no count, no refusal there), so
+/// every listed site is shown to be what its test detects.
+#[test]
+fn every_site_test_fails_with_its_site_removed() {
+    if environment_strict() {
+        return;
+    }
+    let cases: &[(Site, fn())] = &[
+        (
+            Site::DirectClosureDeclined,
+            a_declined_direct_closure_is_counted_and_refused_when_strict,
+        ),
+        (
+            Site::DirectClosure,
+            a_declined_direct_closure_is_counted_and_refused_when_strict,
+        ),
+        (
+            Site::DirectSumDeclined,
+            a_declined_direct_closure_is_counted_and_refused_when_strict,
+        ),
+        (
+            Site::DirectSumDirect,
+            a_declined_direct_closure_is_counted_and_refused_when_strict,
+        ),
+        (
+            Site::DirectClosureAnalytic,
+            an_analytic_direct_closure_is_a_route_in_both_modes,
+        ),
+        (
+            Site::BoundaryPatternDeclined,
+            a_declined_boundary_pattern_is_counted_and_refused_when_strict,
+        ),
+        (
+            Site::BoundaryPatternDirect,
+            a_declined_boundary_pattern_is_counted_and_refused_when_strict,
+        ),
+        (
+            Site::BoundaryAnalyticWeight,
+            an_analytic_boundary_pattern_is_a_route_in_both_modes,
+        ),
+        (
+            Site::RaisedCut,
+            an_analytic_boundary_pattern_is_a_route_in_both_modes,
+        ),
+        (
+            Site::RequestDeclined,
+            a_declined_request_is_refused_on_its_first_route_and_from_the_memo,
+        ),
+        (
+            Site::RequestDeclined,
+            a_declined_plain_request_is_counted_and_refused_when_strict,
+        ),
+        (
+            Site::RequestDirect,
+            a_declined_plain_request_is_counted_and_refused_when_strict,
+        ),
+        (
+            Site::ReadI128ToRational,
+            a_declined_plain_request_is_counted_and_refused_when_strict,
+        ),
+        (
+            Site::PartsExpanded,
+            an_expanded_split_is_counted_and_refused_when_strict,
+        ),
+        (
+            Site::FinalizeJointExpansion,
+            a_joint_finalisation_is_counted_and_refused_when_strict,
+        ),
+        (
+            Site::FinalizeFactored,
+            a_joint_finalisation_is_counted_and_refused_when_strict,
+        ),
+        (
+            Site::SeriesGeneric,
+            a_joint_finalisation_is_counted_and_refused_when_strict,
+        ),
+    ];
+    // Green first: each test passes with every site in place.
+    for (_, test) in cases {
+        test();
+        take();
+    }
+    let mut passed = Vec::new();
+    for (site, test) in cases {
+        let outcome = std::panic::catch_unwind(|| super::with_site_removed(*site, test));
+        take();
+        eprintln!(
+            "ROUTE_CENSUS removed {:?}: the test {}",
+            site,
+            if outcome.is_err() {
+                "fails (red)"
+            } else {
+                "PASSES"
+            }
+        );
+        if outcome.is_ok() {
+            passed.push(*site);
+        }
+    }
+    assert!(
+        passed.is_empty(),
+        "passed with their site removed: {passed:?}"
+    );
 }

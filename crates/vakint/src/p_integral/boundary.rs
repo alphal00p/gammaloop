@@ -76,15 +76,16 @@ pub struct RemainderBoundary {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BoundaryOptions {
     /// Fail with an error naming the reason instead of expanding the pattern
-    /// on the ordinary path. Also enabled by `VAKINT_P_DIRECT_STRICT=1` and
-    /// inside a strict scope ([`super::route_census`]), which make every
-    /// fallback site of the p-integral paths strict, not only this one.
+    /// on the ordinary path. Also enabled by `VAKINT_P_DIRECT_STRICT=1`.
+    /// A strict scope or `VAKINT_STRICT=1` ([`super::route_census`]) refuses
+    /// this decline as well (with `VakintError::StrictFallback`), and every
+    /// other fallback site of the p-integral paths.
     pub strict: bool,
 }
 
 impl BoundaryOptions {
     fn strict(&self) -> bool {
-        self.strict || super::route_census::strict()
+        self.strict || std::env::var("VAKINT_P_DIRECT_STRICT").as_deref() == Ok("1")
     }
 }
 
@@ -261,6 +262,9 @@ impl RemainderBoundary {
             patterns: self.patterns.len(),
             ..BoundaryStats::default()
         };
+        // The strict scope or VAKINT_STRICT (not the options: their old
+        // meaning is kept), read once per call.
+        let scope_strict = super::route_census::strict();
         // Whether each block carries an analytic weight (strict mode, once).
         let mut block_weights = vec![None; self.blocks.len()];
         let mut classes = Vec::<LoweredClosure>::new();
@@ -272,7 +276,7 @@ impl RemainderBoundary {
             // Strict: a pattern with an analytic weight is classified before
             // any attempt and takes the analytic path (when the caller has
             // one), so no decline of the direct reader is followed by it.
-            if options.strict()
+            if scope_strict
                 && self.pattern_has_analytic_weight(index, &mut block_weights)
                 && evaluate_analytic(index)?
             {
@@ -295,12 +299,12 @@ impl RemainderBoundary {
                     }
                 }
                 // Not strict (strict classified analytic patterns above).
-                Err(_) if !options.strict() && evaluate_analytic(index)? => {
+                Err(_) if !scope_strict && evaluate_analytic(index)? => {
                     route(Site::BoundaryAnalyticWeight);
                 }
                 Err(reason) if options.strict() => {
-                    // Counted; an error whether the strictness comes from the
-                    // options alone or from the scope / environment.
+                    // Counted. The options alone (or VAKINT_P_DIRECT_STRICT):
+                    // their old error; a strict scope: StrictFallback.
                     let refusal = format!(
                         "remainder boundary {:?}: the direct reader declined pattern {index}: {reason} (strict mode)",
                         self.label

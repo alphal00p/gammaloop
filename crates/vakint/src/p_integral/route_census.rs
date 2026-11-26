@@ -16,9 +16,10 @@
 //!
 //! **Strict.** [`strict`] is true inside [`in_strict_scope`] /
 //! [`StrictScope::enter`] on the calling thread, or everywhere when the
-//! environment variable `VAKINT_P_DIRECT_STRICT=1` is set (read at each
-//! fallback site, as before). [`crate::p_integral::BoundaryOptions::strict`]
-//! keeps its old, narrower meaning (the boundary's pattern declines only).
+//! environment variable `VAKINT_STRICT=1` ([`STRICT_ENV`]) is set (read once
+//! per process). The older `VAKINT_P_DIRECT_STRICT=1` and
+//! [`crate::p_integral::BoundaryOptions::strict`] keep their old, narrower
+//! meaning (the boundary's pattern declines only, with their old error).
 //! The scope is per thread and restored when it is left, also by unwinding;
 //! vakint's own worker threads (`rustred_evaluation::map_ordered`)
 //! inherit it and hand their counts back to the caller's thread.
@@ -62,7 +63,7 @@ sites! {
     LoweringLegacy => "fallback:vakint_lowering_legacy",
         "MassiveClosure::evaluate_direct_batch with VAKINT_LOWERING=legacy: the batch goes to the expanded ordinary path without trying the direct reader";
     DirectSumDeclined => "fallback:vakint_direct_sum_declined",
-        "MassiveClosure::evaluate_direct_sum(_modes): a closure the direct reader declines is evaluated alone on the expanded ordinary path";
+        "MassiveClosure::evaluate_direct_sum(_modes): a closure the direct reader declines (the reason names the step) is evaluated alone on the expanded ordinary path";
     BoundaryPatternDeclined => "fallback:vakint_boundary_pattern_declined",
         "RemainderBoundary: the direct reader declined a pattern without an analytic weight; the other route expands that pattern's numerator on the ordinary path";
     RequestDeclined => "fallback:vakint_request_declined",
@@ -75,22 +76,30 @@ sites! {
         "MassiveClosure::finalize_with_catalogue: the factored finalisation (masters and spectator expanded apart) declined; the other route expands the product jointly";
     SeriesGeneric => "fallback:vakint_series_generic",
         "laurent::monomial_term: the exact RationalSeries declined (syntax or size caps); the other route is Symbolica's generic series/valuation";
-    ChannelReplay => "fallback:vakint_channel_replay",
-        "reduce_folded_channels with VAKINT_P_CHANNEL_REPLAY: channels reduced together by RustRed, which falls back to one reduction per channel on a failed zero check that vakint cannot observe";
     RustRedOutsideCertified => "fallback:vakint_rustred_outside_certified",
-        "a RustRed p reduction reached keys outside the certified sets (counted per key): RustRed's own outside-set rules and recipes took them";
+        "a RustRed p reduction reached keys outside the certified sets (counted per distinct key of one RustRed call): RustRed's own outside-set rules and recipes took them";
     VacuumAliasLacksData => "fallback:vakint_vacuum_alias_lacks_data",
         "MasterCatalog::finalize (vacuum RustRed): the alias pass (authenticated basis aliases) lacks master data, and the direct pass's value would be used";
     MasterTransportSkipped => "fallback:vakint_master_transport_skipped",
         "five_loop master transport (transport_rustred_master_term, transport_four_loop_master): a non-resource error is swallowed and the term left to the ordinary matcher";
     ConstantDefinitionLegacy => "fallback:vakint_constant_definition_legacy",
-        "MasterCatalog loading: a finite constant without a recorded symbolic definition gets the one rebuilt from legacy metadata (counted at data load, on the loading thread)";
+        "MasterCatalog::constant_definition: the definition of a finite constant without a recorded symbolic definition is the one rebuilt from legacy metadata at data load (counted, and refused under strict, when the definition is asked for)";
     BoundaryPatternDirect => "route:vakint_boundary_pattern_direct",
         "RemainderBoundary: a pattern lowered by the direct reader (the denominator of the boundary sites)";
     BoundaryAnalyticWeight => "route:vakint_boundary_analytic_weight",
         "RemainderBoundary: a pattern with an analytic weight (an ep(..) marker or an eps-dependent momentum power) evaluated on the analytic raised-cut path";
     DirectClosure => "route:vakint_direct_closure",
         "MassiveClosure::evaluate_direct_batch: a closure evaluated by the direct reader";
+    DirectClosureAnalytic => "route:vakint_direct_closure_analytic",
+        "MassiveClosure::evaluate_direct_batch / evaluate_direct_sum(_modes): a closure with an analytic weight (an ep(..) marker or an eps-dependent momentum power) evaluated on the analytic raised-cut path (MassiveClosure::evaluate_raised_direct), as RemainderBoundary does; strict classifies it before any attempt of the direct reader";
+    DirectSumDirect => "route:vakint_direct_sum_direct",
+        "MassiveClosure::evaluate_direct_sum(_modes): a closure lowered by the direct reader (the denominator of fallback:vakint_direct_sum_declined)";
+    ChannelReplay => "route:vakint_channel_replay",
+        "reduce_folded_channels with VAKINT_P_CHANNEL_REPLAY=1, not strict: a group of channels reduced together by RustRed's channel replay (RustRed's own retry with one reduction per channel, on a failed zero check, cannot be observed from vakint)";
+    ChannelReplayOffStrict => "route:vakint_channel_replay_off_strict",
+        "reduce_folded_channels with VAKINT_P_CHANNEL_REPLAY=1 under strict: a group of channels the replay would have reduced together, reduced one channel at a time instead (the route of RustRed's replay retry, taken directly)";
+    ChannelResumed => "route:vakint_channel_resumed",
+        "reduce_folded_channels with checkpoints: a channel value taken from a level-1 checkpoint (not reduced in this call, so its RustRed route is not checked here)";
     RequestDirect => "route:vakint_request_direct",
         "fold_request: a plain request lowered by the direct reader (memo hits are not counted)";
     RaisedCut => "route:vakint_raised_cut",
@@ -114,15 +123,27 @@ thread_local! {
     static COUNTS: [Cell<u64>; COUNT] = const { [const { Cell::new(0) }; COUNT] };
 }
 
-/// Whether `VAKINT_P_DIRECT_STRICT` asks for strict mode (the value `1`).
+/// The environment variable that makes every thread of the process strict
+/// (the value `1`). Not `VAKINT_P_DIRECT_STRICT`, which keeps its old meaning
+/// ([`crate::p_integral::BoundaryOptions::strict`]).
+pub const STRICT_ENV: &str = "VAKINT_STRICT";
+
+/// Whether a value of [`STRICT_ENV`] asks for strict mode (the value `1`).
 fn strict_from_env(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|value| value == "1")
 }
 
+/// [`STRICT_ENV`], read once per process.
+fn strict_environment() -> bool {
+    static STRICT_ENVIRONMENT: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| strict_from_env(std::env::var_os(STRICT_ENV).as_deref()));
+    *STRICT_ENVIRONMENT
+}
+
 /// Whether the calling thread is strict: inside a strict scope, or
-/// `VAKINT_P_DIRECT_STRICT=1` in the environment.
+/// `VAKINT_STRICT=1` in the environment ([`STRICT_ENV`]).
 pub fn strict() -> bool {
-    STRICT.with(Cell::get) || strict_from_env(std::env::var_os("VAKINT_P_DIRECT_STRICT").as_deref())
+    STRICT.with(Cell::get) || strict_environment()
 }
 
 /// Whether the calling thread is inside a strict scope (the environment
@@ -171,6 +192,10 @@ pub fn in_strict_scope<T>(f: impl FnOnce() -> T) -> T {
 }
 
 fn add(site: Site, n: u64) {
+    #[cfg(test)]
+    if removed(site) {
+        return;
+    }
     let _ = COUNTS.try_with(|counts| {
         let cell = &counts[site as usize];
         cell.set(cell.get().wrapping_add(n));
@@ -217,6 +242,12 @@ pub(crate) fn widen(site: Site) {
     add(site, 1);
 }
 
+/// A fallback event counted where it cannot be refused (the caller has made
+/// sure it is not strict there, or refuses it elsewhere).
+pub(crate) fn count(site: Site) {
+    add(site, 1);
+}
+
 /// An attempted route declined and `site` would take another route: counted
 /// (`n` events); when strict, the error naming the site and `reason`.
 pub(crate) fn fallback_n(
@@ -224,6 +255,10 @@ pub(crate) fn fallback_n(
     n: u64,
     reason: impl FnOnce() -> String,
 ) -> Result<(), VakintError> {
+    #[cfg(test)]
+    if removed(site) {
+        return Ok(());
+    }
     add(site, n);
     if strict() {
         return Err(VakintError::StrictFallback {
@@ -305,6 +340,34 @@ pub(crate) fn merge(counts: &Counts) {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// Tests only: the site whose calls act as if they were deleted from the
+    /// sources ([`with_site_removed`]).
+    static REMOVED: Cell<Option<Site>> = const { Cell::new(None) };
+}
+
+#[cfg(test)]
+fn removed(site: Site) -> bool {
+    REMOVED.try_with(Cell::get).ok().flatten() == Some(site)
+}
+
+/// Tests only: run `f` on the calling thread as if every call of `site`
+/// ([`fallback`], [`route`], [`widen`], [`count`]) were deleted from the
+/// sources: nothing is counted and nothing refused there. A site test run in
+/// it must fail (the red run of that one site).
+#[cfg(test)]
+pub(crate) fn with_site_removed<R>(site: Site, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Site>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REMOVED.with(|removed| removed.set(self.0));
+        }
+    }
+    let _restore = Restore(REMOVED.with(|removed| removed.replace(Some(site))));
+    f()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -329,7 +392,7 @@ mod tests {
         std::thread::spawn(|| {
             // A fresh thread: the environment variable may be set by the
             // caller of the test binary; this test needs it unset.
-            if strict_from_env(std::env::var_os("VAKINT_P_DIRECT_STRICT").as_deref()) {
+            if strict_environment() {
                 return;
             }
             assert!(take().is_empty());
