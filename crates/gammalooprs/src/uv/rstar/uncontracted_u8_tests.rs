@@ -77,8 +77,12 @@ fn switch_source_explicit_bits() {
     assert_eq!(parse(Some("check:c")).explicit_kinds(), vec![Kind::IrHard]);
     // an inert listed kind is never binding (it is not enabled)
     assert_eq!(
-        parse(Some("on:root,quotient")).explicit_kinds(),
+        parse(Some("on:root,insertion")).explicit_kinds(),
         vec![Kind::Root]
+    );
+    assert_eq!(
+        parse(Some("on:root,quotient")).explicit_kinds(),
+        vec![Kind::Root, Kind::Quotient]
     );
     let all = parse(Some("on:root,child,ir-hard"));
     assert_eq!(all.enabled_kinds(), default.enabled_kinds());

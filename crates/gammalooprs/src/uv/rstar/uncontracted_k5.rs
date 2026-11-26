@@ -645,6 +645,14 @@ pub(super) fn chains(
     };
     let mut out = Vec::new();
     for hole in &provenance.holes {
+        // a decorated IR quotient of the surrogate (lane quotient) whose
+        // contracted hard part holds the hole's coefficient vertex: the
+        // vertex is merged into the decorated vertex (no node of its own) and
+        // the hole belongs to the hard side; the quotient's record states no
+        // ins: for it (its remaining links, if any, are plain lines)
+        if !nodes.contains_key(&hole.vertex) && !dummy.is_empty() {
+            continue;
+        }
         if name(hole.vertex) != "scalar_insertion_0" {
             return Err(chain_error(format!(
                 "the coefficient vertex {} is `{}`, not scalar_insertion_0",
@@ -654,8 +662,25 @@ pub(super) fn chains(
         }
         let mut vertices = vec![hole.vertex];
         let mut bubbles = BTreeSet::new();
+        // a decorated IR quotient of the surrogate (lane quotient): the links
+        // of the chain inside the contracted hard part are dummy self-loops
+        // (two unit edges each) at the decorated vertex, which stands for the
+        // chain vertices merged into it; each such pair is one merged link
+        let self_loops = |vertex: usize| -> usize {
+            at.get(&vertex)
+                .into_iter()
+                .flatten()
+                .map(|(_, e)| *e)
+                .filter(|e| {
+                    dummy.contains(e) && unit.contains(e) && ends.get(e) == Some(&(vertex, vertex))
+                })
+                .collect::<BTreeSet<_>>()
+                .len()
+                / 2
+        };
+        let mut merged = BTreeMap::<usize, usize>::new();
         for i in 0..hole.loops {
-            let current = vertices[i];
+            let current = *vertices.last().expect("the anchor");
             let next_name = format!("scalar_insertion_{}", i + 1);
             let mut links = BTreeMap::<usize, Vec<usize>>::new();
             for (_, e) in at.get(&current).into_iter().flatten() {
@@ -668,6 +693,12 @@ pub(super) fn chains(
             }
             let mut links = links.into_iter().filter(|(_, edges)| edges.len() == 2);
             let (Some((next, edges)), None) = (links.next(), links.next()) else {
+                let left = merged.entry(current).or_insert_with(|| self_loops(current));
+                if *left > 0 {
+                    // link i + 1 lies inside the decorated vertex `current`
+                    *left -= 1;
+                    continue;
+                }
                 return Err(chain_error(format!(
                     "no unique {next_name} with two bubble edges after chain vertex {current} (hole at {})",
                     hole.vertex

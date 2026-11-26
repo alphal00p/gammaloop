@@ -775,28 +775,32 @@ fn switch_parses_every_form() {
     assert_eq!(listed.explicit_kinds(), check.enabled_kinds());
     let root = Switch::parse(Some("on:root, root")).unwrap();
     assert_eq!(root.enabled_kinds(), vec![Kind::Root], "duplicates ignored");
-    // U7c: `surrogate` is built (listed only); quotient and insertion stay inert
-    let inert = Switch::parse(Some("on:quotient,insertion")).unwrap();
+    // U7c: `surrogate` is built (listed only); lane quotient: `quotient` is
+    // built (listed only); insertion stays inert
+    let inert = Switch::parse(Some("on:insertion")).unwrap();
     assert!(inert.enabled_kinds().is_empty());
-    assert_eq!(inert.inert_kinds(), vec![Kind::Quotient, Kind::Insertion]);
+    assert_eq!(inert.inert_kinds(), vec![Kind::Insertion]);
     assert_eq!(
         inert.cache_key_suffix(),
         None,
         "nothing enabled, today's key"
     );
+    let quotient = Switch::parse(Some("on:quotient,insertion")).unwrap();
+    assert_eq!(quotient.enabled_kinds(), vec![Kind::Quotient]);
+    assert_eq!(quotient.inert_kinds(), vec![Kind::Insertion]);
     let ir_hard = Switch::parse(Some("on:ir-hard,quotient")).unwrap();
-    assert_eq!(ir_hard.enabled_kinds(), vec![Kind::IrHard]);
-    assert_eq!(ir_hard.inert_kinds(), vec![Kind::Quotient]);
+    assert_eq!(ir_hard.enabled_kinds(), vec![Kind::IrHard, Kind::Quotient]);
+    assert!(ir_hard.inert_kinds().is_empty());
     assert_eq!(
         ir_hard.cache_key_suffix().as_deref(),
-        Some("#uncontracted=ir-hard"),
-        "an IR hard part's value reaches the Δ of its child"
+        Some("#uncontracted=ir-hard,quotient"),
+        "an IR hard part's and a quotient's values reach the Δ of their child"
     );
-    let mixed = Switch::parse(Some("check:c,root,d")).unwrap();
+    let mixed = Switch::parse(Some("check:c,root,f")).unwrap();
     assert_eq!(mixed.enabled_kinds(), vec![Kind::Root, Kind::IrHard]);
     assert_eq!(
         mixed.line(),
-        "UNCONTRACTED_SWITCH mode=check kinds=root,ir-hard inert=quotient"
+        "UNCONTRACTED_SWITCH mode=check kinds=root,ir-hard inert=insertion"
     );
     assert_eq!(
         on.line(),
@@ -848,7 +852,7 @@ fn cache_suffix_only_when_enabled() {
     // check mode: every value is today's, the key too
     let check = with_switch(Switch::new(Mode::Check, &[Kind::Child, Kind::Root]), key);
     assert_eq!(check, off, "check mode leaves the key alone");
-    let inert = with_switch(Switch::new(Mode::On, &[Kind::Quotient]), key);
+    let inert = with_switch(Switch::new(Mode::On, &[Kind::Insertion]), key);
     assert_eq!(inert, off);
     assert_eq!(
         with_switch(Switch::OFF, uncontracted::cache_key_suffix),
