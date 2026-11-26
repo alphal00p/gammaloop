@@ -499,7 +499,7 @@ fn child_key_taylor_order(graph: &Graph, support: &SuBitGraph) -> i32 {
 /// degree. Printed `<legs>:m<M>s<S>[o<O>]:w<degree>`, e.g. `QQ:m2s0:w2` (a
 /// gluon self-energy), `Qcc:m1s0:w1`, `qq:m0s2:w1` (a quark self-energy),
 /// `QQ+o:m3s0:w1` (a gluon self-energy carrying the zero-momentum operator
-/// leg), `QQ+n2:m2s0:w0` (two gluon legs and two necklace strands),
+/// leg), `QQ+n2+h:m2s0:w0` (two gluon legs and two strand half-edges),
 /// `qq+h:m0s2:w1` (a one-bubble quark hole), `q+n2+h:m0s2:w1` (the first
 /// bubble of a longer quark-hole chain); see [`child_legs`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -610,11 +610,13 @@ pub(super) fn necklace_strands(graph: &Graph) -> BTreeSet<EdgeIndex> {
 /// of its crown edges that are not necklace strands (antiparticles by their
 /// particle's name, `?` for an edge without a particle), sorted and
 /// concatenated, then up to two markers:
-/// - `+n<k>`: `k` crown edges are necklace strands ([`necklace_strands`]:
-///   unit numerator, no slot), e.g. `QQ+n2` (two gluon legs and one bubble of
-///   a chain, the survey's `QQss`) or `q+n2+h` (the first bubble of a quark
-///   hole's chain of two or more bubbles: the near boundary edge and the two
-///   strands of the next bubble);
+/// - `+n<k>`: `k` crown half-edges are on necklace strands
+///   ([`necklace_strands`]: unit numerator, no slot; a strand with both ends
+///   on the support but outside it counts twice), e.g. `QQ+n2+h` (the
+///   survey's `QQss`: two gluon legs, the loop through one strand of a
+///   bubble, the other strand of that bubble on the crown) or `q+n2+h` (the
+///   first bubble of a quark hole's chain of two or more bubbles: the near
+///   boundary edge and the two strands of the next bubble);
 /// - `+h`: the support holds a hole's coefficient vertex
 ///   (`scalar_insertion_0`, carrying `e_j(p_near)` with the slots of both
 ///   boundary half-edges; the far slot has no crown edge when the chain's
