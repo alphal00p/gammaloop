@@ -96,6 +96,62 @@ pub const MINIMAL_FORCER_FORM_VERSION: &str = "5.0.0";
 /// added as data (64 families, t162-export); no code path may assume this bound.
 pub const P_INTEGRAL_LOOP_COUNTS: std::ops::RangeInclusive<usize> = 1..=5;
 
+/// Coordinates of an `loops`-loop p-integral family: its `loops·(loops+1)/2`
+/// loop-loop and `loops` loop-external scalar products (1: 2, 4: 14, 5: 20).
+/// RustRed reduces a family only if its build compiled this arity.
+pub const fn p_family_arity(loops: usize) -> usize {
+    loops * (loops + 3) / 2
+}
+
+/// The arities this binary's RustRed compiled: `RUSTRED_RUNTIME_ARITIES` at
+/// build time with the feature `five-loop-p` (`rustred/runtime-arity-selection`),
+/// else RustRed's default `1..=16`.
+pub fn compiled_rustred_arities() -> &'static [usize] {
+    rustred::compiled_runtime_arities()
+}
+
+/// Refuse, before any work, a request that reduces p-integrals of up to
+/// `loops` loops when this binary's RustRed lacks an arity they need (a
+/// five-loop family has 20 slots; the default build stops at 16 and would
+/// refuse the first five-loop key, hours into a run). The message names the
+/// build variable and the feature.
+pub fn ensure_p_family_arities(loops: usize) -> Result<(), String> {
+    let compiled = compiled_rustred_arities();
+    let missing = (1..=loops)
+        .map(p_family_arity)
+        .filter(|arity| !compiled.contains(arity))
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "p-integrals of up to {loops} loops need RustRed arities {missing:?}, which this binary does not compile \
+         (compiled: {compiled:?}); rebuild with RUSTRED_RUNTIME_ARITIES=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,20 \
+         and the feature vakint/five-loop-p (rustred/runtime-arity-selection)"
+    ))
+}
+
+#[cfg(test)]
+mod arity_tests {
+    use super::*;
+
+    /// Six-loop readiness (lane-six): the family arities, and the start-up
+    /// check against the compiled registry (four loops fit the default build;
+    /// five loops need 20, named with the variable when it is missing).
+    #[test]
+    fn the_start_up_arity_check_names_the_build_variable() {
+        assert_eq!((1..=5).map(p_family_arity).collect::<Vec<_>>(), [2, 5, 9, 14, 20]);
+        assert!(ensure_p_family_arities(4).is_ok());
+        match ensure_p_family_arities(5) {
+            Ok(()) => assert!(compiled_rustred_arities().contains(&20)),
+            Err(error) => {
+                assert!(!compiled_rustred_arities().contains(&20));
+                assert!(error.contains("[20]") && error.contains("RUSTRED_RUNTIME_ARITIES") && error.contains("five-loop-p"), "{error}");
+            }
+        }
+    }
+}
+
 /// Loop counts the Forcer backend reduces (its vendored topologies end at four
 /// loops); five-loop p-integrals go to RustRed only.
 pub const P_FORCER_LOOP_COUNTS: std::ops::RangeInclusive<usize> = 1..=4;
