@@ -1945,6 +1945,17 @@ pub(crate) fn check_staged_here(settings: &VakintSettings) -> Result<(), StageEr
     )
 }
 
+/// The preconditions every staged entry checks before it lowers, for a
+/// caller that wants to refuse at start-up rather than at the first staged
+/// call: the coefficient fold (`VAKINT_P_FOLD`), the direct lowering
+/// (`VAKINT_LOWERING`), no fold check (`VAKINT_P_FOLD_CHECK`), and a first
+/// exact RustRed method (symbolic or retain) in `settings`' evaluation order.
+/// `Precondition` naming the first condition that fails. The same check as
+/// the staged entries make (the process's modes are read once per process).
+pub fn check_preconditions(settings: &VakintSettings) -> Result<(), StageError> {
+    check_staged_here(settings)
+}
+
 /// The number of distinct loop momenta `k(i)` in `topology` (the physical
 /// loop count of a cut).
 pub(crate) fn cut_loop_count(topology: AtomView) -> usize {

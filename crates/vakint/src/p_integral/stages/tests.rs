@@ -3022,3 +3022,348 @@ fn bucket_directory_job() {
     ));
     eprintln!("bucket stats: {json}");
 }
+
+// ================================================================ S1 (sink lane)
+//
+// The three tests of work package S1 of the terminal sink design
+// (`lane-sink/SINK-DESIGN.md` §9): the sink renames the root external
+// `p(x0)` and then the closing head to reserved labels before it merges the
+// captures of different graphs; stage e) of a bucket finalises at an
+// absolute order (−1), whatever depth the captures were lowered at; and a
+// one-loop tree-cut closure ("K1": no loop left, so vakint finalises it at
+// once) travels through the bucket as a `Remnant(Local)`.
+
+/// The sink's reserved labels (`canonical_head()`, `canonical_external()`).
+const SINK_HEAD: &str = "p(9001)";
+const SINK_EXTERNAL: &str = "p(9002)";
+
+/// `atom` with `from` replaced by `to` (momentum labels).
+fn relabel(atom: &Atom, from: &str, to: &str) -> Atom {
+    atom.replace(parse(from).to_pattern())
+        .with(parse(to).to_pattern())
+}
+
+/// A one-loop direct input closed on `head`: the bubble and the identity
+/// routing of `k(1)` and of the head, written on `p(1)` and relabelled.
+fn direct_on(head: &str, numerator: &str, power: i64) -> (MassiveClosure, DirectClosureInput) {
+    let on = |atom: &Atom| relabel(atom, "p(1)", head);
+    let (closure, input) = (closure(power, "mass_squared"), direct(BUBBLE, "1", 1));
+    (
+        MassiveClosure {
+            momentum: on(&closure.momentum),
+            ..closure
+        },
+        DirectClosureInput {
+            topology: on(&input.topology),
+            routing: input
+                .routing
+                .iter()
+                .map(|(from, to)| (on(from), on(to)))
+                .collect(),
+            numerator: parse(numerator),
+        },
+    )
+}
+
+/// Every `p(·)` of `atom`.
+fn momenta(atom: AtomView) -> BTreeSet<Atom> {
+    let mut found = BTreeSet::new();
+    atom.visitor(&mut |part| {
+        if let AtomView::Fun(function) = part
+            && function.get_symbol() == S.p
+        {
+            found.insert(part.to_owned());
+            return false;
+        }
+        true
+    });
+    found
+}
+
+/// Every `p(·)` of the contexts, channel spectators and remnant of `capture`.
+fn capture_momenta(capture: &LoweredCapture) -> BTreeSet<Atom> {
+    let mut found = momenta(capture.remnant().value.as_view());
+    for context in capture.groups().keys() {
+        found.extend(context_atoms(context).into_iter().flat_map(|atom| momenta(atom.as_view())));
+    }
+    for row in capture.rows() {
+        found.extend(momenta(row.spectator.as_view()));
+    }
+    found
+}
+
+#[test]
+fn rename_head_external_then_head_merges_two_graphs_exactly() {
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    // Graph 1: closed on p(1), its root external p(2) a spectator.
+    let one = vec![direct_on("p(1)", "dot(k(1),p(1))^2*dot(p(2),p(2))", 3)];
+    // Graph 2: closed on p(3), external p(4). Its first term is graph 1's
+    // channel after the renames (rows must add), the second a new channel
+    // (another power of the external in the spectator). A spectator that
+    // mixes head and external, `dot(p(3),p(4))`, is refused by the inline
+    // closure itself ("scalar dependence on the hard momentum").
+    let two = vec![direct_on(
+        "p(3)",
+        "3*dot(k(1),p(3))^2*dot(p(4),p(4))+dot(k(1),p(3))*dot(p(4),p(4))^2",
+        3,
+    )];
+    let canonical = |value: &Atom, head: &str, external: &str| {
+        relabel(&relabel(value, external, SINK_EXTERNAL), head, SINK_HEAD).expand()
+    };
+    let control_one = sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &settings, &one).unwrap());
+    let control_two = sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &settings, &two).unwrap());
+    let expected = (canonical(&control_one, "p(1)", "p(2)")
+        + canonical(&control_two, "p(3)", "p(4)"))
+    .expand();
+    let mut first = lowered(&settings, StageInput::Direct(&one), "graph=1");
+    let mut second = lowered(&settings, StageInput::Direct(&two), "graph=2");
+    assert_eq!(capture_momenta(&first), [parse("p(1)"), parse("p(2)")].into());
+    assert_eq!(capture_momenta(&second), [parse("p(3)"), parse("p(4)")].into());
+    let rows_before = first.size().rows + second.size().rows;
+    // The sink's order: the external first, then the head.
+    for (capture, head, external) in [(&mut first, "p(1)", "p(2)"), (&mut second, "p(3)", "p(4)")] {
+        capture.rename_head(&parse(external), &parse(SINK_EXTERNAL)).unwrap();
+        capture.rename_head(&parse(head), &parse(SINK_HEAD)).unwrap();
+        assert_eq!(
+            capture_momenta(capture),
+            [parse(SINK_HEAD), parse(SINK_EXTERNAL)].into(),
+            "a graph label survived the renames"
+        );
+        assert!(capture.groups().keys().all(|context| context.head == parse(SINK_HEAD)));
+    }
+    // Each renamed capture alone still equals its graph's value (renamed).
+    assert_eq_exact(
+        "graph 1 renamed",
+        &canonical(&control_one, "p(1)", "p(2)"),
+        &evaluate(&VAKINT, &settings, &first).unwrap(),
+    );
+    assert_eq_exact(
+        "graph 2 renamed",
+        &canonical(&control_two, "p(3)", "p(4)"),
+        &evaluate(&VAKINT, &settings, &second).unwrap(),
+    );
+    let mut merged = first.clone();
+    let report = merged.absorb(second.clone()).unwrap();
+    assert_eq!(merged.size().contexts, 1, "the two graphs' contexts merge");
+    assert_eq!((report.contexts_only_left, report.contexts_only_right), (0, 0));
+    assert_eq!(report.depth_lowered, 0);
+    assert!(
+        merged.size().rows < rows_before,
+        "no row of the two graphs met: the merge test proves nothing ({} of {rows_before})",
+        merged.size().rows
+    );
+    assert_eq_exact("merged graphs", &expected, &chain(&settings, &merged).unwrap().to_atom());
+    // The merge is order independent.
+    let (other_order, _) = LoweredCapture::merge_all([second.clone(), first.clone()]).unwrap();
+    assert_eq!(other_order.fingerprint(), merged.fingerprint());
+    // A rename onto a label that already occurs in a spectator is refused
+    // (not invertible): here graph 2's head onto its own external.
+    let mut clash = lowered(&settings, StageInput::Direct(&two), "graph=2");
+    assert!(matches!(
+        clash.rename_head(&parse("p(3)"), &parse("p(4)")),
+        Err(StageError::Invalid(_))
+    ));
+}
+
+#[test]
+fn absolute_target_ignores_capture_depth() {
+    let (shallow_terms, deep_terms) = (4, 6);
+    let shallow = rustred(shallow_terms, LoopNormalizationFactor::FMFTandMATAD);
+    let deep = rustred(deep_terms, LoopNormalizationFactor::FMFTandMATAD);
+    let rows_input = vec![(closure(3, "mass_squared"), direct(BUBBLE, "dot(k(1),p(1))^2", 1))];
+    let local_input = vec![(closure(1, "1"), parse("1/dot(p(1),p(1))"))];
+    let allowing = LowerOptions {
+        remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+        ..LowerOptions::default()
+    };
+    // One bucket's captures (rows and a loop-free remnant) at one depth.
+    let at = |settings: &VakintSettings| {
+        let rows = lowered(settings, StageInput::Direct(&rows_input), "rows");
+        let (local, _) =
+            lower(&VAKINT, settings, StageInput::Closures(&local_input), &allowing).unwrap();
+        assert!(local.rows().next().is_none());
+        let (merged, _) = LoweredCapture::merge_all([rows, local]).unwrap();
+        let (reduced, _) = reduce(&VAKINT, settings, &merged, &ReduceOptions::default()).unwrap();
+        (merged, reduced)
+    };
+    let (shallow_capture, shallow_reduced) = at(&shallow);
+    let (deep_capture, deep_reduced) = at(&deep);
+    let shallow_bound = shallow_capture.exact_through_bound().unwrap();
+    let deep_bound = deep_capture.exact_through_bound().unwrap();
+    // Rows: terms − 1 − 2; the loop-free remnant: terms − 2.
+    assert_eq!(shallow_bound, shallow_terms - 3);
+    assert_eq!(deep_bound, deep_terms - 3);
+    let control = (sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &shallow, &rows_input).unwrap())
+        + sum(MassiveClosure::evaluate_batch(&VAKINT, &shallow, &local_input).unwrap()))
+    .expand();
+    // As captured, the two depths give different series (the test
+    // discriminates); at every absolute order both are the same series.
+    let as_captured = |settings: &VakintSettings, reduced: &ReducedCapture| {
+        finalize(&VAKINT, settings, reduced, &FinalizeOptions::new(-1))
+            .unwrap()
+            .0
+    };
+    assert_ne!(
+        as_captured(&shallow, &shallow_reduced).digest(),
+        as_captured(&deep, &deep_reduced).digest()
+    );
+    for order in -1..=shallow_bound {
+        let mut options = FinalizeOptions::new(-1);
+        options.target = EpsilonTarget::AbsoluteOrder(order);
+        let (from_shallow, shallow_stats) =
+            finalize(&VAKINT, &shallow, &shallow_reduced, &options).unwrap();
+        let (from_deep, deep_stats) = finalize(&VAKINT, &deep, &deep_reduced, &options).unwrap();
+        assert_eq!(from_shallow.exact_through, order);
+        assert_eq!(from_deep.exact_through, order);
+        assert_eq!((shallow_stats.exact_through, deep_stats.exact_through), (order, order));
+        assert_eq!(
+            from_shallow.digest(),
+            from_deep.digest(),
+            "order {order}: the series depends on the capture depth"
+        );
+        assert_eq_exact(
+            &format!("order {order}, depths {shallow_terms} and {deep_terms}"),
+            &from_shallow.to_atom(),
+            &from_deep.to_atom(),
+        );
+        assert_eq_exact(
+            &format!("order {order} vs inline"),
+            &truncated_value(shallow_capture.header(), &control, from_shallow.epsilon, order),
+            &from_shallow.to_atom(),
+        );
+    }
+    // Above the shallow capture's bound the deep one still finalises, the
+    // shallow one is refused.
+    let mut above = FinalizeOptions::new(-1);
+    above.target = EpsilonTarget::AbsoluteOrder(shallow_bound + 1);
+    assert!(matches!(
+        finalize(&VAKINT, &shallow, &shallow_reduced, &above),
+        Err(StageError::Invalid(_))
+    ));
+    assert!(finalize(&VAKINT, &deep, &deep_reduced, &above).is_ok());
+}
+
+#[test]
+fn local_remnant_partition_scale_merge_finalize_equals_inline() {
+    // D = 3; the one-loop tree-cut closure's value is exact through D − 2.
+    let terms = 3;
+    let settings = rustred(terms, LoopNormalizationFactor::FMFTandMATAD);
+    assert!(check_preconditions(&settings).is_ok());
+    let forcer_first = VakintSettings {
+        evaluation_order: EvaluationOrder(vec![
+            EvaluationMethod::Forcer(crate::ForcerOptions {
+                master_mode: RustRedMasterMode::Symbolic,
+            }),
+            EvaluationMethod::RustRed(RustRedEvaluationOptions {
+                master_mode: RustRedMasterMode::Symbolic,
+            }),
+        ]),
+        ..settings.clone()
+    };
+    assert!(matches!(
+        check_preconditions(&forcer_first),
+        Err(StageError::Precondition(_))
+    ));
+    let sigma = symbols(&["C_A", "n_f"]);
+    // Two graphs' K1 terms: loop-free closure inputs (no topo), a colour
+    // polynomial in each, with the rational weight the bucket applies.
+    let graphs = [
+        (
+            "graph=1",
+            (closure(1, "1"), parse("(3/2*C_A+n_f)/dot(p(1),p(1))")),
+            Rational::from((3, 2)),
+        ),
+        (
+            "graph=2",
+            (closure(3, "mass_squared"), parse("(C_A^2-2*C_A*n_f+5)*dot(p(1),p(1))")),
+            Rational::from((-2, 7)),
+        ),
+    ];
+    let k1 = LowerOptions {
+        remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+        ..LowerOptions::default()
+    };
+    let mut control = Atom::Zero;
+    let mut buckets = BTreeMap::<Vec<u32>, LoweredCapture>::new();
+    for (origin, input, weight) in &graphs {
+        let input = vec![input.clone()];
+        let inline = sum(MassiveClosure::evaluate_batch(&VAKINT, &settings, &input).unwrap());
+        control += inline * Atom::num(weight.clone());
+        let (capture, stats) = lower(
+            &VAKINT,
+            &settings,
+            StageInput::Closures(&input),
+            &LowerOptions {
+                origin: (*origin).into(),
+                ..k1.clone()
+            },
+        )
+        .unwrap();
+        check_accounting(origin, &capture, &stats);
+        // The sink's per-call K1 assertions.
+        assert!(capture.rows().next().is_none(), "{origin}: a K1 call produced rows");
+        assert_eq!(stats.accounting.via_ordinary, 0, "{origin}");
+        assert_eq!(
+            capture.remnant().counts.keys().copied().collect::<Vec<_>>(),
+            vec![RemnantReason::Local],
+            "{origin}"
+        );
+        assert_eq!(capture.remnant().exact_through, Some(terms - 2), "{origin}");
+        assert!(!capture.remnant().value.is_zero(), "{origin}");
+        for mut part in capture.partition_spectators(&sigma).unwrap() {
+            part.capture.scale(weight).unwrap();
+            match buckets.entry(part.exponents) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(part.capture);
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    entry.get_mut().absorb(part.capture).unwrap();
+                }
+            }
+        }
+    }
+    let control = control.expand();
+    // Both graphs reach the monomials 1, C_A and C_A·n_f: the merge adds
+    // remnants of different graphs.
+    assert!(buckets.len() >= 4, "{:?}", buckets.keys().collect::<Vec<_>>());
+    let mut options = FinalizeOptions::new(-1);
+    options.target = EpsilonTarget::AbsoluteOrder(-1);
+    let mut epsilon = None;
+    let mut total = Atom::Zero;
+    let mut finalized = BTreeMap::new();
+    for (exponents, bucket) in &buckets {
+        // The file round trip: read back byte for byte, same fingerprint.
+        let bytes = written(bucket);
+        let back = read_back(&bytes).unwrap();
+        assert_eq!(written(&back), bytes, "{exponents:?}: round trip");
+        assert_eq!(back.fingerprint(), bucket.fingerprint());
+        assert_eq!(back.remnant(), bucket.remnant());
+        let (reduced, _) = reduce(&VAKINT, &settings, &back, &ReduceOptions::default()).unwrap();
+        assert!(reduced.entries().is_empty(), "{exponents:?}: a remnant-only bucket reduced rows");
+        let (series, stats) = finalize(&VAKINT, &settings, &reduced, &options).unwrap();
+        assert_eq!(series.exact_through, -1);
+        assert_eq!(stats.finalize_calls, 0);
+        epsilon = Some(series.epsilon);
+        let monomial = sigma
+            .iter()
+            .zip(exponents)
+            .fold(Atom::num(1), |product, (symbol, exponent)| {
+                product * Atom::var(*symbol).pow(Atom::num(i64::from(*exponent)))
+            });
+        total += &monomial * series.to_atom();
+        finalized.insert(exponents.clone(), series.to_atom());
+    }
+    let epsilon = epsilon.unwrap();
+    let header = buckets.values().next().unwrap().header().clone();
+    let expected = truncated_value(&header, &control, epsilon, -1);
+    assert_eq_exact("K1 buckets vs inline", &expected, &total.expand());
+    // Bucket by bucket: each one is its monomial's coefficient of the inline sum.
+    let per_monomial = by_monomial(&expected, &sigma);
+    assert_eq!(
+        per_monomial.keys().collect::<Vec<_>>(),
+        finalized.keys().collect::<Vec<_>>()
+    );
+    for (exponents, value) in &finalized {
+        assert_eq_exact(&format!("bucket {exponents:?}"), &per_monomial[exponents], value);
+    }
+}

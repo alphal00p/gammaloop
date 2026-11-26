@@ -60,6 +60,9 @@ fn m1_signatures_are_frozen() {
         &ReduceOptions,
         &FinalizeOptions,
     ) -> Result<BucketStats, StageError> = stages::run_bucket_directory;
+    // Addition after M1 (sink lane S1): the staged entries' preconditions,
+    // for a start-up check.
+    let _: fn(&VakintSettings) -> Result<(), StageError> = stages::check_preconditions;
     // Twins next to the controls.
     let _: fn(
         &RemainderBoundary,
