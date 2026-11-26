@@ -860,7 +860,8 @@ mod tests {
         let error = RustRedData::from_directory(directory.path(), "latest", top as usize + 1).unwrap_err().to_string();
         let pack = format!("the {}L pack ({}L/manifest.json)", top + 1, top + 1);
         assert!(error.contains(&pack) && error.contains("No such file"), "{error}");
-        assert!(error.contains(&format!("{}L/manifest.json: ", top + 1)), "{error}");
+        // the first missing path component is named (here the pack directory)
+        assert!(error.contains(&format!("/{}L: ", top + 1)), "{error}");
     }
 
     #[test]
