@@ -3187,7 +3187,7 @@ impl<'a> Evaluation<'a> {
                             index_renames,
                             id,
                             loops,
-                            uncontracted::valid_order(depth, loops),
+                            depth,
                             &mut coefficient,
                         )
                     });

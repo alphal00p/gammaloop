@@ -1663,8 +1663,12 @@ fn nested_from_capture<T>(f: impl FnOnce() -> T) -> T {
 /// tensor-reduces it, the soft-side coefficient C_j of every structure T_j
 /// (`coefficient`, the immediate callback, computed immediately and cached)
 /// is put into the coefficients before lowering, so every captured block
-/// carries its C_j. Certificate: the record exact through ε^`exact_through`
-/// (= ε^(extra−1)); the capture must be exact through ε^-1 after the product.
+/// carries its C_j. Certificate: the record's coefficients as a root record's
+/// ([`record_certificate`]: the prefactor and `ct:` insertions exact with
+/// their ε valuation; a skeleton hole or another rule is refused, R12);
+/// C_j, a pole polynomial, is exact. The record's own truncation at `depth`
+/// (ε^(extra−1)) is vakint's evaluation order; the capture must be exact
+/// through ε^-1 after the product with C_j.
 /// Policy `capture_only().allowing(Local)`, strict scope, capture owner,
 /// guarded window (suspended while C_j is computed); R10 on spectators and
 /// remnant summands; flavour placeholders renamed back. Kind K3, hook `ir`.
@@ -1680,15 +1684,12 @@ pub(super) fn capture_record_linear(
     index_renames: &[(Atom, Atom)],
     id: usize,
     loops: usize,
-    exact_through: i64,
+    depth: usize,
     coefficient: &mut dyn FnMut(&Atom) -> std::result::Result<Atom, String>,
 ) -> Result<bool> {
-    use vakint::stages::{InputCertificate, InputValidity};
+    use vakint::stages::InputValidity;
     let kind = TermKind::K3IrOuter;
     let what = format!("graph {} term {term} (IR record {}, {loops} loop(s))", slot.graph, record.label);
-    if !index_renames.is_empty() {
-        refuse!("{what}: the record renames {} open index(es); a capture cannot rename them back (R10)", index_renames.len());
-    }
     let epsilon = vakint_parse!(&settings.epsilon_symbol)
         .map_err(|error| refusal(format!("{what}: the epsilon symbol: {error}")))?
         .get_symbol()
@@ -1697,7 +1698,8 @@ pub(super) fn capture_record_linear(
     lower.remnant = RemnantPolicy::capture_only().allowing(RemnantReason::Local);
     lower.origin = format!("{}/id{id}/{}", slot.label, kind.as_str());
     lower.provenance = slot.provenance.clone();
-    lower.inputs = InputValidity::PerInput(vec![InputCertificate::ExactThrough(exact_through)]);
+    let (certificate, shown) = record_certificate(record, prefactor, epsilon, depth as i64, &[], &what)?;
+    lower.inputs = InputValidity::PerInput(vec![certificate]);
     let records = std::slice::from_ref(record);
     let prefactors = std::slice::from_ref(prefactor);
     let window = LoweringWindow(super::ScopedSlot::enter(
@@ -1764,7 +1766,7 @@ pub(super) fn capture_record_linear(
     }
     super::strict::reassign(super::strict::Owner::Pending, super::strict::Owner::Capture);
     let (mut capture, stats) = lowered.map_err(|error| {
-        refusal(format!("{what}: the staged linear factorised lowering refused the record (R1/R3): {error} [certificate eps^{exact_through}]"))
+        refusal(format!("{what}: the staged linear factorised lowering refused the record (R1/R3): {error} [certificate {shown}]"))
     })?;
     if inside.is_some() {
         refuse!("{what}: a capture was made inside the IR record lowering window (R5)");
@@ -1795,8 +1797,15 @@ pub(super) fn capture_record_linear(
     for row in capture.rows() {
         spectators.insert(row.spectator.clone());
     }
+    // the record's renamed open indices (lane nocontract's port names) are
+    // closed by the structures T_j, whose scalar C_j replaced them: none may
+    // reach a captured atom (R10; the capture cannot rename them back)
+    let renamed_in = |atom: &Atom| index_renames.iter().find(|(_, renamed)| atom.as_view().contains(renamed.as_view())).map(|(original, renamed)| format!("{renamed} (for {original})"));
     for atom in &spectators {
         check_record_atom(atom, epsilon, false, Some(&slot.external), &what, "spectator")?;
+        if let Some(index) = renamed_in(atom) {
+            refuse!("{what}: the renamed open index {index} reaches a spectator (R10)");
+        }
     }
     let value = capture.remnant().value.expand();
     let summands = match value.as_view() {
@@ -1806,6 +1815,9 @@ pub(super) fn capture_record_linear(
     };
     for summand in &summands {
         check_record_atom(summand, epsilon, true, Some(&slot.external), &what, "remnant summand")?;
+        if let Some(index) = renamed_in(summand) {
+            refuse!("{what}: the renamed open index {index} reaches a remnant summand (R10)");
+        }
     }
     let mut summary = LowerSummary::default();
     summary.add(&stats);
