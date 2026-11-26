@@ -82,8 +82,10 @@ fn retains_masters(settings: &VakintSettings) -> bool {
         == Some(crate::RustRedMasterMode::Retain)
 }
 
-/// Highest Taylor degree accepted (the record format: QCD R* needs <= 2).
-pub const MAX_CLOSURE_TAYLOR_DEGREE: u32 = 2;
+/// Highest Taylor degree accepted: the superficial degree of QCD R* (<= 2)
+/// plus the powers of the external momentum in a root projector (<= 2, the
+/// gluon's p^mu p^nu closure).
+pub const MAX_CLOSURE_TAYLOR_DEGREE: u32 = 4;
 
 fn refuse(detail: impl Into<String>) -> FactorizedError {
     FactorizedError::Closure {
@@ -490,14 +492,13 @@ impl FactorizedNumerator {
                 spec.mass_squared
             )));
         }
-        // projector: no loop momentum
+        // projector: no loop momentum. An external momentum in the projector
+        // (a p-slash, p^mu or p^mu p^nu root closure chosen by R*) is inside
+        // the Taylor step like every factor (the record's E, section 4.1): it
+        // is routed and lambda-scaled with the factors and its powers count in
+        // the degree `w`, which the caller states including them.
         if let Some(projector) = &self.projector {
             for e in momentum_ids(projector.tensor.as_view()) {
-                if spec.taylor.is_some() {
-                    return Err(refuse(format!(
-                        "the projector contains Q({e}, ..): with a Taylor step it acts after the step and must be momentum-free"
-                    )));
-                }
                 if self.edge(e).is_some_and(|edge| !edge.is_external()) {
                     return Err(refuse(format!(
                         "the projector contains the momentum of internal edge {e}"
