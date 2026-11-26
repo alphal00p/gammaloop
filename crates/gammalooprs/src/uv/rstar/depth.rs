@@ -878,17 +878,6 @@ pub(super) fn planner_bound(bound: Option<usize>, nested: bool) -> Option<usize>
     bound
 }
 
-/// Whether the child route runs under the closed path's guard: `env`, the
-/// value of `GAMMALOOP_IR_HARD_CHILD_GUARD=1` (tests: overridden by
-/// [`with_depth_test`]).
-pub(super) fn child_guard(env: bool) -> bool {
-    #[cfg(test)]
-    if let Some(guard) = TEST.with(|slot| slot.get()).guard {
-        return guard;
-    }
-    env
-}
-
 /// Whether the planner raises the depth to the bound (tests: not for
 /// [`Planner::NoRaise`] and [`Planner::Legacy`]).
 pub(super) fn raises() -> bool {

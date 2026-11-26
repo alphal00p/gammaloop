@@ -306,7 +306,6 @@ pub(crate) fn with_census_dump<T>(active: bool, f: impl FnOnce() -> T) -> T {
 /// 6b); the refusal of 6e49bae5e5 is lifted with the dump writer.
 pub fn validate_remainder_boundary() -> Result<BoundaryMode> {
     child_boundary_mode()?;
-    ir_outer_boundary_mode()?;
     remainder_boundary_mode()
 }
 
@@ -415,101 +414,6 @@ fn child_boundary_values_parse() {
     assert!(ChildBoundary::Dirac < ChildBoundary::Closed);
 }
 
-/// `GAMMALOOP_IR_OUTER_BOUNDARY=on|check|off` (lane irb, DESIGN §4): the outer
-/// integration of an IR correction whose hard remainder has two or more loops
-/// through the remainder boundary ([`build_ir_outer_boundary`]).
-///
-/// - unset, `1` or `on`: the boundary (the one route);
-/// - `check`: both routes under the same integration id, the pole parts
-///   compared (a difference is an error); the boundary's value is returned;
-/// - empty, `0` or `off`: the expanded path, `fallback:ir_outer_boundary_off`
-///   (an error inside the strict scope).
-///
-/// `GAMMALOOP_REMAINDER_BOUNDARY=off` turns this off as well. Any other value
-/// is an error at the first use (and at start-up).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IrOuterBoundary {
-    Off,
-    On,
-    Check,
-}
-
-impl IrOuterBoundary {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            IrOuterBoundary::Off => "off",
-            IrOuterBoundary::On => "on",
-            IrOuterBoundary::Check => "check",
-        }
-    }
-}
-
-fn parse_ir_outer_boundary(value: Option<&str>) -> std::result::Result<IrOuterBoundary, String> {
-    match value.map(str::trim) {
-        Some("" | "0" | "off") => Ok(IrOuterBoundary::Off),
-        None | Some("1" | "on") => Ok(IrOuterBoundary::On),
-        Some("check") => Ok(IrOuterBoundary::Check),
-        Some(other) => Err(format!(
-            "GAMMALOOP_IR_OUTER_BOUNDARY={other:?}: expected unset, 0, off, 1, on or check"
-        )),
-    }
-}
-
-static IR_OUTER_BOUNDARY: LazyLock<std::result::Result<IrOuterBoundary, String>> =
-    LazyLock::new(|| match std::env::var("GAMMALOOP_IR_OUTER_BOUNDARY") {
-        Ok(value) => parse_ir_outer_boundary(Some(&value)),
-        Err(std::env::VarError::NotPresent) => parse_ir_outer_boundary(None),
-        Err(std::env::VarError::NotUnicode(value)) => Err(format!(
-            "GAMMALOOP_IR_OUTER_BOUNDARY={value:?} is not unicode"
-        )),
-    });
-
-#[cfg(test)]
-thread_local! {
-    static TEST_IR_OUTER_BOUNDARY: std::cell::Cell<Option<IrOuterBoundary>> =
-        const { std::cell::Cell::new(None) };
-}
-
-/// The mode of `GAMMALOOP_IR_OUTER_BOUNDARY`, read once.
-pub fn ir_outer_boundary_mode() -> Result<IrOuterBoundary> {
-    #[cfg(test)]
-    if let Some(mode) = TEST_IR_OUTER_BOUNDARY.with(|slot| slot.get()) {
-        return Ok(mode);
-    }
-    IR_OUTER_BOUNDARY.clone().map_err(|error| eyre!(error))
-}
-
-/// Tests: run `f` with the IR outer boundary mode set on this thread.
-#[cfg(test)]
-pub(crate) fn with_ir_outer_boundary<T>(mode: IrOuterBoundary, f: impl FnOnce() -> T) -> T {
-    struct Restore(Option<IrOuterBoundary>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let previous = self.0;
-            TEST_IR_OUTER_BOUNDARY.with(|slot| slot.set(previous));
-        }
-    }
-    let _restore = Restore(TEST_IR_OUTER_BOUNDARY.with(|slot| slot.replace(Some(mode))));
-    f()
-}
-
-#[cfg(test)]
-#[test]
-fn ir_outer_boundary_values_parse() {
-    assert_eq!(parse_ir_outer_boundary(None), Ok(IrOuterBoundary::On));
-    for on in ["1", "on", " on "] {
-        assert_eq!(parse_ir_outer_boundary(Some(on)), Ok(IrOuterBoundary::On));
-    }
-    for off in ["", "0", "off"] {
-        assert_eq!(parse_ir_outer_boundary(Some(off)), Ok(IrOuterBoundary::Off));
-    }
-    assert_eq!(
-        parse_ir_outer_boundary(Some("check")),
-        Ok(IrOuterBoundary::Check)
-    );
-    assert!(parse_ir_outer_boundary(Some("yes")).is_err());
-}
-
 /// `VAKINT_P_BOUNDARY_BLOCKS`: `reuse` (default) or `off`.
 pub(crate) fn vakint_boundary_blocks() -> &'static str {
     match std::env::var("VAKINT_P_BOUNDARY_BLOCKS").as_deref() {
@@ -557,12 +461,6 @@ pub fn startup_line() -> String {
         Ok(ChildBoundary::Off) => {}
         Ok(mode) => line.push_str(&format!(" child_boundary={}", mode.as_str())),
         Err(error) => line.push_str(&format!(" child_boundary=error({error})")),
-    }
-    // Only when not on (the default): the line is unchanged by default.
-    match ir_outer_boundary_mode() {
-        Ok(IrOuterBoundary::On) => {}
-        Ok(mode) => line.push_str(&format!(" ir_outer_boundary={}", mode.as_str())),
-        Err(error) => line.push_str(&format!(" ir_outer_boundary=error({error})")),
     }
     line
 }
@@ -1940,28 +1838,6 @@ fn is_denominator(factor: AtomView<'_>) -> bool {
     }
 }
 
-/// The Taylor orders `D_0 .. D_deg` of the scaled and compensated
-/// denominator product, each split into its denominator monomials `μ`:
-/// `μ -> [d_{0,μ} .. d_{deg,μ}]` (coefficients unmapped), and the summand
-/// count of every order.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn denominator_orders(
-    denominators: &[Atom],
-    root_edges: &[EdgeIndex],
-    degree: usize,
-    reference_mass_squared: Symbol,
-    auxiliary_mass_squared: &Atom,
-) -> Result<std::result::Result<(BTreeMap<Atom, Vec<Atom>>, Vec<usize>), Decline>> {
-    denominator_orders_with(
-        denominators,
-        root_edges,
-        degree,
-        reference_mass_squared,
-        auxiliary_mass_squared,
-        true,
-    )
-}
-
 /// [`denominator_orders`], with (`compensate`) or without the mass
 /// compensation (the reference mass is then the auxiliary one, as at `λ=0`).
 pub(super) fn denominator_orders_with(
@@ -2780,22 +2656,6 @@ pub(super) fn build_boundary(
         },
         stats,
     ))
-}
-
-/// An IR correction's outer integration as a remainder boundary on the hard
-/// region (lane irb; the inventory's 4(b)(1), the sink's "B.IR"): the hard
-/// component `hard` carrying the supplied closed product `expression`
-/// (`closure · Σ_j c_j · Z̃_F(E_j)`, [`RStarIntegrand::supplied`]), built as
-/// any remainder by [`build_boundary`] with its denominator groups.
-pub(super) fn build_ir_outer_boundary(
-    hard: &RStarIntegrand,
-    expression: &Atom,
-    request: &BoundaryRequest<'_>,
-) -> Result<Built> {
-    let supplied = hard
-        .supplied(expression, request.root_edges)
-        .wrap_err("while routing an IR outer integrand for the remainder boundary")?;
-    build_boundary(&supplied, request)
 }
 
 /// Tests: two builds give the same boundary (closing line, routing, blocks,

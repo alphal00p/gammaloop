@@ -361,7 +361,7 @@ fn tensor_zero(difference: &Atom) -> Result<bool> {
 /// Whether `difference` vanishes: at the check's random rational point, else
 /// by [`tensor_zero`].
 fn vanishes(difference: &Atom) -> Result<bool> {
-    if difference.is_zero() || super::closed::random_point(difference).is_zero() {
+    if difference.is_zero() || super::ir_slots::random_point(difference).is_zero() {
         return Ok(true);
     }
     tensor_zero(difference)
@@ -562,34 +562,6 @@ pub(crate) fn is_diagnostic_failure(report: &eyre::Report) -> bool {
                 .downcast_ref::<crate::uv::counterterm_cache::CachedError>()
                 .is_some_and(|cached| is_diagnostic_failure(cached.cause()))
     })
-}
-
-/// [`super::closed::guarded_declining`] (`GAMMALOOP_IR_HARD_CHILD_GUARD=1`, the
-/// scoped budget around an IR hard part on the child route): an exhausted
-/// budget, a panic, an ordinary error or a decline of `work` declines
-/// (`Ok(Err)`), as before (the closed path's own guard, [`super::closed::guarded`],
-/// declines on an exhausted budget only, orchestrator B.5); a
-/// [`DiagnosticFailure`] is returned as the error, so a failed
-/// comparison fails the diagram whether the guard is on or off, and so is the
-/// strict IRH-DEPTH alarm (`super::depth::DepthAlarm`, by `guarded` itself).
-pub(super) fn guarded_unless_diagnostic<T>(
-    limit: Option<u64>,
-    release: Option<fn()>,
-    work: impl FnOnce() -> Result<std::result::Result<T, String>>,
-) -> Result<std::result::Result<T, String>> {
-    let mut failure = None;
-    // IRH-DEPTH round 4: `guarded` returns the strict depth alarm as its error
-    let outcome = super::closed::guarded_declining(limit, release, || match work() {
-        Err(error) if is_diagnostic_failure(&error) => {
-            failure = Some(error);
-            Ok(Err("diagnostic".to_owned()))
-        }
-        other => other,
-    })?;
-    match failure {
-        Some(error) => Err(error),
-        None => Ok(outcome),
-    }
 }
 
 /// The bare Minkowski vector `Q(e, mink(d))` of soft edge `edge`.

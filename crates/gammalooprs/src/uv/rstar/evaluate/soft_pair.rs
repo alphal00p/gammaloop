@@ -176,7 +176,7 @@ impl SoftLine {
     /// built) is an error, never a drop.
     pub(super) fn of(plan: &super::RStarPlan, graph: &Graph, model: &Model) -> Result<Self> {
         use crate::uv::rstar::{
-            IrDiracMode, MassiveRoutes, closed, expression, ir_dirac,
+            IrDiracMode, MassiveRoutes, expression, ir_dirac,
             plan::{IrSoftLine, ir_soft_line},
             soft_pair_pruning_enabled,
         };
@@ -195,10 +195,6 @@ impl SoftLine {
             Some("the IR hard dry run")
         } else if ir_dirac::ir_dirac_mode()? == IrDiracMode::Check {
             Some("GAMMALOOP_IR_DIRAC_CLOSURE=check")
-        } else if closed::closed_mode() == closed::ClosedMode::Check {
-            Some("the closed IR check mode")
-        } else if closed::child_mode() == closed::ChildMode::Check {
-            Some("GAMMALOOP_IR_HARD=child-check")
         } else if plan.massive_routes == MassiveRoutes::Check {
             Some("GAMMALOOP_MASSIVE_ROUTES=check")
         } else if top_mass::ir_outer()? == top_mass::IrOuter::Check {
@@ -240,16 +236,9 @@ impl SoftLine {
 /// by the child route, or whose outer step is analytic, never reaches it, so
 /// check mode refuses those routes instead of passing unchecked.
 fn soft_line_check_reachable() -> Result<()> {
-    use crate::uv::rstar::closed;
-    ensure!(
-        closed::child_mode() == closed::ChildMode::Off,
-        "GAMMALOOP_IR_SOFT_LINE=check needs today's IR term path (GAMMALOOP_IR_HARD=closed or off): the child route never reaches the zero test"
-    );
-    ensure!(
-        top_mass::ir_outer()? != top_mass::IrOuter::Analytic,
-        "GAMMALOOP_IR_SOFT_LINE=check needs the generic IR outer step: GAMMALOOP_IR_OUTER=analytic never reaches the zero test"
-    );
-    Ok(())
+    bail!(
+        "GAMMALOOP_IR_SOFT_LINE=check tested the zero at the outer step of the IR term path that is removed (lane nocontract: the child route is the one IR route and never reaches that test)"
+    )
 }
 
 /// Only a regular hard attachment may multiply the completed zero kernel.
@@ -502,9 +491,6 @@ impl Evaluation<'_> {
             || crate::uv::rstar::uncontracted::switch().mode
                 == crate::uv::rstar::uncontracted::Mode::Check
             || self.ir_dirac == crate::uv::rstar::IrDiracMode::Check
-            || crate::uv::rstar::closed::closed_mode()
-                == crate::uv::rstar::closed::ClosedMode::Check
-            || crate::uv::rstar::closed::child_mode() == crate::uv::rstar::closed::ChildMode::Check
             || self.plan.massive_routes == crate::uv::rstar::MassiveRoutes::Check
             || top_mass::ir_outer()? == top_mass::IrOuter::Check
         {
@@ -918,275 +904,6 @@ mod tests {
     /// The `route:` counts of this thread since the last call.
     fn routes() -> std::collections::BTreeMap<String, u64> {
         crate::uv::rstar::strict::take_census()
-    }
-
-    /// The rule acts per evaluation, under the gates of the soft-pair skip:
-    /// inside the dressed scope the counterterm route drops the marked
-    /// corrections and prunes the children only they need, with the value
-    /// of today's counterterm; the physical route keeps every child; outside
-    /// the dressed scope, with `off`, or with a closed gate nothing changes;
-    /// check mode evaluates them, finds them literally zero, refuses a closed
-    /// gate, and fails on a nonzero one.
-    #[test]
-    fn dropped_soft_lines_keep_the_counterterm_and_prune_children_only_on_the_counterterm_route()
-    -> Result<()> {
-        use crate::uv::rstar::{
-            IrDiracMode, MassiveRoutes,
-            closed::with_ir_hard,
-            ir_dirac::with_ir_dirac_mode,
-            plan::{IrSoftLine, with_ir_soft_line},
-        };
-        test_initialise()?;
-        let model = load_generic_model("scalars");
-        let graph = sunset(&model)?;
-        let settings = settings();
-        let vakint = Vakint::new()?;
-        let plan = RStarPlan::new(&graph, &model, EdgeIndex::from(0), &settings)?;
-        assert_eq!(plan.ir_soft_line.len(), 2);
-        let mut today = plan.clone();
-        today.ir_soft_line.clear();
-        let counterterm = |plan: &RStarPlan| plan.counterterm(&graph, &model, &vakint, &settings);
-        fn route<'a>(
-            plan: &'a RStarPlan,
-            graph: &'a Graph,
-            model: &'a Model,
-            vakint: &'a Vakint,
-            settings: &'a crate::uv::UVgenerationSettings,
-        ) -> Result<Evaluation<'a>> {
-            Evaluation::new_counterterm(plan, graph, model, vakint, settings, None)
-        }
-        let new_counterterm = |plan| route(plan, &graph, &model, &vakint, &settings);
-        routes();
-        let reference = in_dressed_scope(|| counterterm(&today))?;
-        // Outside the dressed scope: a strict no-op.
-        crate::uv::rstar::tests::assert_same_counterterm(&counterterm(&plan)?, &reference)?;
-        assert!(!routes().contains_key("route:ir_soft_line_dropped"));
-        let outside = new_counterterm(&plan)?;
-        assert_eq!(outside.soft_line, SoftLine::Inactive);
-        assert_eq!(outside.children.len(), 3);
-        // Inside: dropped (once per evaluation and correction), same value.
-        let dropped = in_dressed_scope(|| counterterm(&plan))?;
-        crate::uv::rstar::tests::assert_same_counterterm(&dropped, &reference)?;
-        assert_eq!(routes().get("route:ir_soft_line_dropped"), Some(&2));
-        // Children: the counterterm route keeps only Δ({1,2}) (the one
-        // non-scaleless ordinary term); the physical route keeps all three.
-        let pruned = in_dressed_scope(|| new_counterterm(&plan))?;
-        assert_eq!(pruned.soft_line, SoftLine::Drop);
-        assert_eq!(pruned.children.len(), 1);
-        let physical = in_dressed_scope(|| {
-            Evaluation::new(
-                &plan,
-                &graph,
-                &model,
-                &vakint,
-                &settings,
-                None,
-                None,
-                ChildMass::Reference,
-            )
-        })?;
-        assert_eq!(physical.soft_line, SoftLine::Drop);
-        assert_eq!(physical.children.len(), 3);
-        let unmarked = in_dressed_scope(|| new_counterterm(&today))?;
-        assert_eq!(unmarked.children.len(), 3);
-        // `off` at evaluation, and closed gates: nothing changes.
-        let off = with_ir_soft_line(IrSoftLine::Off, || {
-            in_dressed_scope(|| new_counterterm(&plan))
-        })?;
-        assert_eq!((off.soft_line, off.children.len()), (SoftLine::Inactive, 3));
-        let mut massive_check = plan.clone();
-        massive_check.massive_routes = MassiveRoutes::Check;
-        let gated = in_dressed_scope(|| new_counterterm(&massive_check))?;
-        assert_eq!(
-            (gated.soft_line, gated.children.len()),
-            (SoftLine::Inactive, 3)
-        );
-        let gated = with_ir_dirac_mode(IrDiracMode::Check, || {
-            in_dressed_scope(|| new_counterterm(&plan))
-        })?;
-        assert_eq!(
-            (gated.soft_line, gated.children.len()),
-            (SoftLine::Inactive, 3)
-        );
-        // A plan whose `ir` was edited after it was built: an error, never
-        // a drop of whatever now sits at a marked index.
-        let mut edited = plan.clone();
-        edited.ir.truncate(1);
-        let error = in_dressed_scope(|| counterterm(&edited)).unwrap_err();
-        assert!(format!("{error:?}").contains("do not match"), "{error:?}");
-        // Check mode (on today's IR term path, GAMMALOOP_IR_HARD=closed):
-        // kept, evaluated and literally zero; every term checked.
-        let check = |f: &dyn Fn() -> Result<Atom>| {
-            with_ir_soft_line(IrSoftLine::Check, || with_ir_hard("closed", f))
-        };
-        let closed_reference = with_ir_hard("closed", || in_dressed_scope(|| counterterm(&today)))?;
-        crate::uv::rstar::tests::assert_same_counterterm(&closed_reference, &reference)?;
-        routes();
-        let checked = check(&|| in_dressed_scope(|| counterterm(&plan)))?;
-        crate::uv::rstar::tests::assert_same_counterterm(&checked, &closed_reference)?;
-        let census = routes();
-        assert!(census.get("route:ir_soft_line_checked").is_some_and(|n| *n >= 2));
-        assert!(!census.contains_key("route:ir_soft_line_dropped"));
-        let checking = with_ir_soft_line(IrSoftLine::Check, || {
-            with_ir_hard("closed", || in_dressed_scope(|| new_counterterm(&plan)))
-        })?;
-        assert_eq!((checking.soft_line, checking.children.len()), (SoftLine::Check, 3));
-        // Check mode refuses a closed gate, and the child route (which never
-        // reaches the zero test), instead of passing unchecked.
-        for (error, text) in [
-            (
-                check(&|| in_dressed_scope(|| counterterm(&massive_check))).unwrap_err(),
-                "nothing would be checked",
-            ),
-            (
-                check(&|| {
-                    with_ir_dirac_mode(IrDiracMode::Check, || in_dressed_scope(|| counterterm(&plan)))
-                })
-                .unwrap_err(),
-                "nothing would be checked",
-            ),
-            (
-                with_ir_soft_line(IrSoftLine::Check, || {
-                    with_ir_hard("child", || in_dressed_scope(|| counterterm(&plan)))
-                })
-                .unwrap_err(),
-                "the child route never reaches the zero test",
-            ),
-        ] {
-            assert!(format!("{error:?}").contains(text), "{error:?}");
-        }
-        // Check mode on a correction that is not zero (the primitive pair
-        // with the vertex q² + μ², whose μ² piece is a true dot): an error.
-        let mut pair = pair_graph(&model)?;
-        let c = node(&pair, "C");
-        pair.underlying[c].dod = Autogen::explicit(2);
-        let q = function!(GS.emr_mom, 2, Minkowski {}.new_rep(GS.dim).to_symbolic([]));
-        let q2 = function!(SPENSO_TAG.dot, &q, &q);
-        pair.underlying[c].num = Autogen::explicit(&q2 + Atom::var(GS.mu_r_sq));
-        // The rule never marks it, and a plan marked by hand is refused (the
-        // marks are re-tested), so the evaluation is set to check mode
-        // directly: the zero test itself must fail.
-        let mut wrong = RStarPlan::new(&pair, &model, EdgeIndex::from(0), &settings)?;
-        let index = wrong
-            .ir
-            .iter()
-            .position(|ir| primitive_pair(&pair, ir).is_some())
-            .unwrap();
-        wrong.ir_soft_line = [index].into_iter().collect();
-        let refused = check(&|| {
-            in_dressed_scope(|| wrong.counterterm(&pair, &model, &vakint, &settings))
-        })
-        .unwrap_err();
-        assert!(format!("{refused:?}").contains("do not match"), "{refused:?}");
-        let error = with_ir_hard("closed", || -> Result<Atom> {
-            let mut eval = Evaluation::new(
-                &wrong,
-                &pair,
-                &model,
-                &vakint,
-                &settings,
-                None,
-                None,
-                ChildMass::Reference,
-            )?;
-            assert_eq!(eval.soft_line, SoftLine::Inactive);
-            eval.soft_line = SoftLine::Check;
-            eval.counterterm()
-        })
-        .unwrap_err();
-        assert!(
-            format!("{error:?}").contains("GAMMALOOP_IR_SOFT_LINE=check"),
-            "{error:?}"
-        );
-        Ok(())
-    }
-
-    /// Taylor order >= 1 (audit finding 5): a numerator of degree 1 or 2 on
-    /// the hard vertex A of the sunset (with its explicit degree) raises both
-    /// hard parts' degree, so both one-line corrections have `taylor_order`
-    /// >= 1 and moments of positive degree. Check mode finds every term
-    /// literally zero, and the counterterm with the drop equals today's.
-    #[test]
-    fn soft_lines_of_positive_taylor_order_are_literally_zero_in_check_mode() -> Result<()> {
-        use crate::uv::rstar::{
-            closed::with_ir_hard,
-            plan::{IrSoftLine, with_ir_soft_line},
-        };
-        test_initialise()?;
-        let model = load_generic_model("scalars");
-        let settings = settings();
-        let vakint = Vakint::new()?;
-        let vector = |edge: usize| {
-            function!(GS.emr_mom, edge, Minkowski {}.new_rep(GS.dim).to_symbolic([]))
-        };
-        let mut orders = BTreeSet::new();
-        for (numerator, degree) in [
-            (function!(SPENSO_TAG.dot, vector(0), vector(0)), 2),
-            (function!(SPENSO_TAG.dot, vector(0), vector(3)), 1),
-        ] {
-            let mut graph = sunset(&model)?;
-            let a = node(&graph, "A");
-            graph.underlying[a].num = Autogen::explicit(numerator.clone());
-            graph.underlying[a].dod = Autogen::explicit(degree);
-            let plan = RStarPlan::new(&graph, &model, EdgeIndex::from(0), &settings)?;
-            // Every correction is a one-line soft part; it is marked exactly
-            // when its hard attachments are regular.
-            for (index, correction) in plan.ir.iter().enumerate() {
-                let regular = regular_hard_attachments(&graph, correction);
-                eprintln!(
-                    "SOFT_LINE_ORDER_TEST numerator={numerator} corr={index} order={} soft_line={:?} regular={regular}",
-                    correction.taylor_order,
-                    soft_line(&graph, &model, correction)
-                );
-                assert!(soft_line(&graph, &model, correction).is_some());
-                assert_eq!(plan.ir_soft_line.contains(&index), regular, "{numerator}");
-            }
-            if degree == 2 {
-                assert_eq!(plan.ir_soft_line.len(), 2, "{numerator}");
-            }
-            if plan.ir_soft_line.is_empty() {
-                continue;
-            }
-            for &index in &plan.ir_soft_line {
-                let order = plan.ir[index].taylor_order;
-                assert!(order >= 1, "{numerator}: correction {index} order {order}");
-                orders.insert(order);
-            }
-            let mut today = plan.clone();
-            today.ir_soft_line.clear();
-            let reference = with_ir_hard("closed", || {
-                in_dressed_scope(|| today.counterterm(&graph, &model, &vakint, &settings))
-            })?;
-            crate::uv::rstar::tests::assert_same_counterterm(
-                &plan.counterterm(&graph, &model, &vakint, &settings)?,
-                &reference,
-            )?;
-            routes();
-            let checked = with_ir_soft_line(IrSoftLine::Check, || {
-                with_ir_hard("closed", || {
-                    in_dressed_scope(|| plan.counterterm(&graph, &model, &vakint, &settings))
-                })
-            })?;
-            crate::uv::rstar::tests::assert_same_counterterm(&checked, &reference)?;
-            let census = routes();
-            assert!(
-                census.get("route:ir_soft_line_checked").is_some_and(|n| *n >= 2),
-                "{numerator}: {census:?}"
-            );
-            let dropped =
-                in_dressed_scope(|| plan.counterterm(&graph, &model, &vakint, &settings))?;
-            crate::uv::rstar::tests::assert_same_counterterm(&dropped, &reference)?;
-            eprintln!(
-                "SOFT_LINE_ORDER_TEST numerator={numerator} orders={:?} checked={:?}",
-                plan.ir_soft_line
-                    .iter()
-                    .map(|&i| plan.ir[i].taylor_order)
-                    .collect::<Vec<_>>(),
-                census.get("route:ir_soft_line_checked")
-            );
-        }
-        assert!(orders.iter().any(|order| *order >= 1));
-        Ok(())
     }
 
     /// The physical pole reconstruction (`Evaluation::new`: the root

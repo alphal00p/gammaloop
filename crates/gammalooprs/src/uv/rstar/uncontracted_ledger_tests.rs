@@ -1392,30 +1392,6 @@ fn a_declined_correction_reclassifies_its_records() -> Result<()> {
     Ok(())
 }
 
-/// refusal-integrity 2: vakint's unknown-master refusal is a diagnostic
-/// failure, so the IR hard child guard (`GAMMALOOP_IR_HARD_CHILD_GUARD=1`)
-/// propagates it instead of declining the correction to today's terms (at
-/// 6c492c9ddc it was a plain error: `Ok(Err("error:..."))`).
-#[test]
-fn unknown_masters_survive_the_child_guard() {
-    let failure = || {
-        uncontracted::unknown_masters_failure(
-            Kind::IrHard,
-            "g",
-            1,
-            "expected master coefficient(s) that are not known yet",
-        )
-    };
-    assert!(super::ir_dirac::is_diagnostic_failure(&failure()));
-    let guarded = super::ir_dirac::guarded_unless_diagnostic(None, None, || {
-        Err::<std::result::Result<(), String>, _>(failure())
-    });
-    assert!(
-        guarded.is_err(),
-        "the guard declined the unknown masters: {guarded:?}"
-    );
-}
-
 /// zero-comparison 3: a remainder of a kind the switch does not enable is
 /// counted inert and listed on the summary line (`inert=<kind>:<n>`), so a
 /// remainder classified into an inert kind is visible.

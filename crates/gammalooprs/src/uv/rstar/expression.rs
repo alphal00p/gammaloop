@@ -3201,37 +3201,6 @@ impl RStarIntegrand {
         Ok(result)
     }
 
-    /// `GAMMALOOP_IR_HARD=closed`: the `(coefficient, insertion)` moments of
-    /// this hard component at Taylor order `degree` through polarized metric
-    /// closures ([`super::closed`]), or a decline reason (today's path then).
-    pub(super) fn closed_moments(
-        &self,
-        degree: usize,
-        stats: &mut super::closed::ClosedStats,
-    ) -> Result<std::result::Result<Vec<(Atom, Atom)>, String>> {
-        self.ensure_untruncated("the closed IR moments")?;
-        if !self.combination_ids().is_empty() {
-            return Ok(Err("kept_edges".into()));
-        }
-        // Fail-closed under a scoped budget (GAMMALOOP_IR_HARD_BUDGET_GIB over
-        // the RSS now): only an exhausted budget declines the term to today's
-        // path (an error in the strict scope); any other error or panic is an
-        // error (orchestrator B.5, `closed::guarded`).
-        let limit = super::closed::budget_extra_bytes()
-            .and_then(|extra| process_rss_bytes().map(|rss| rss + extra));
-        super::closed::guarded(limit, MEMORY_RELEASE.get().copied(), || {
-            super::closed::closed_moments(
-                &self.routed,
-                &self.soft_edges,
-                degree,
-                // One root scope: idenso certifies a closed scalar result
-                // (frontier certificate), read before the uncook.
-                &|expression| Self::simplify_view_certified(expression.as_view()),
-                stats,
-            )
-        })
-    }
-
     /// Put the bare hard term and its local counterterms in the same covariant
     /// basis before a quotient's pole projection. Hard scalar integrals remain
     /// unevaluated, including the dimension-dependent projector coefficients.

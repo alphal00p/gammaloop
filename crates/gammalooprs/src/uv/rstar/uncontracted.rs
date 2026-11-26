@@ -581,7 +581,7 @@ static ENVIRONMENT: LazyLock<std::result::Result<Environment, String>> = LazyLoc
                 super::plan::UvChildrenRoute::from_environment(),
                 super::plan::UvChildrenRoute::Rstar { .. }
             ),
-            ir_hard_child: super::closed::child_mode() != super::closed::ChildMode::Off,
+            ir_hard_child: true,
             ir_quotient: super::top_mass::ir_quotient().map_err(|error| error.to_string()),
             ir_dirac: super::ir_dirac::ir_dirac_mode().map_err(|error| error.to_string()),
         },
