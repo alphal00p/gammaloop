@@ -432,11 +432,6 @@ impl FactorizedNumerator {
         } else {
             loops
         };
-        if loops == 0 {
-            return Err(refuse(
-                "a closure record has at least one loop (a zero-loop term, e.g. an inserted counterterm alone, stays with the caller)",
-            ));
-        }
         // MASSES ARE PLAIN SYMBOLS: the reference mass, the auxiliary mass
         // (unless zero: refused below) and every nonzero edge mass
         let plain = |a: &Atom| matches!(a.as_view(), AtomView::Var(_));
@@ -621,41 +616,46 @@ impl FactorizedNumerator {
                 ));
             }
         }
-        // the closing line: the one massive internal edge
-        let Some(closing) = self.edge(spec.edge) else {
-            return Err(refuse(format!("closing edge {} does not exist", spec.edge)));
-        };
-        if closing.is_external() {
-            return Err(refuse(format!(
-                "closing edge {} is an external leg",
-                spec.edge
-            )));
-        }
-        if closing.mass_squared.is_zero() || closing.mass_squared != spec.mass_squared {
-            return Err(refuse(format!(
-                "closing edge {}: mass {} is zero or differs from the closure line's {}",
-                spec.edge, closing.mass_squared, spec.mass_squared
-            )));
-        }
-        if closing.power != spec.power || spec.power < 1 {
-            return Err(refuse(format!(
-                "closing edge {}: power {} differs from the closure line's {} (or < 1)",
-                spec.edge, closing.power, spec.power
-            )));
-        }
-        let massive = self
-            .edges
-            .iter()
-            .filter(|e| !e.is_external() && !e.mass_squared.is_zero())
-            .map(|e| e.id)
-            .collect::<Vec<_>>();
-        if massive.len() != 1 {
-            return Err(refuse(format!(
-                "several massive lines ({massive:?}): a closure record has exactly one, the closing edge"
-            )));
-        }
-        if spec.auxiliary_mass_squared.is_zero() {
-            return Err(refuse("the auxiliary mass is zero"));
+        // the closing line: the one massive internal edge (a zero-loop record
+        // has none: tree.rs)
+        if loops == 0 {
+            tree::validate_shape(self, spec)?;
+        } else {
+            let Some(closing) = self.edge(spec.edge) else {
+                return Err(refuse(format!("closing edge {} does not exist", spec.edge)));
+            };
+            if closing.is_external() {
+                return Err(refuse(format!(
+                    "closing edge {} is an external leg",
+                    spec.edge
+                )));
+            }
+            if closing.mass_squared.is_zero() || closing.mass_squared != spec.mass_squared {
+                return Err(refuse(format!(
+                    "closing edge {}: mass {} is zero or differs from the closure line's {}",
+                    spec.edge, closing.mass_squared, spec.mass_squared
+                )));
+            }
+            if closing.power != spec.power || spec.power < 1 {
+                return Err(refuse(format!(
+                    "closing edge {}: power {} differs from the closure line's {} (or < 1)",
+                    spec.edge, closing.power, spec.power
+                )));
+            }
+            let massive = self
+                .edges
+                .iter()
+                .filter(|e| !e.is_external() && !e.mass_squared.is_zero())
+                .map(|e| e.id)
+                .collect::<Vec<_>>();
+            if massive.len() != 1 {
+                return Err(refuse(format!(
+                    "several massive lines ({massive:?}): a closure record has exactly one, the closing edge"
+                )));
+            }
+            if spec.auxiliary_mass_squared.is_zero() {
+                return Err(refuse("the auxiliary mass is zero"));
+            }
         }
         if contains_atom(p.scalars.as_view(), spec.mass_squared.as_view())
             || contains_atom(p.colour.as_view(), spec.mass_squared.as_view())
@@ -782,36 +782,38 @@ impl FactorizedNumerator {
                 }
             }
         }
-        // the vacuum lines the evaluation integrates (external momenta set to
-        // zero, the closing line at the auxiliary mass, series merged): one
-        // closing line among massless ones, or scaleless; a Taylor step only
-        // raises powers, so every pattern has the same back end and the
-        // evaluation never refuses for the lines' shape
-        let mut sector = self.clone();
-        sector.kind = FactorizedKind::Direct;
-        for edge in sector.edges.iter_mut().filter(|e| !e.is_external()) {
-            for c in edge.momentum[loops..].iter_mut() {
-                *c = 0;
+        if loops > 0 {
+            // the vacuum lines the evaluation integrates (external momenta set to
+            // zero, the closing line at the auxiliary mass, series merged): one
+            // closing line among massless ones, or scaleless; a Taylor step only
+            // raises powers, so every pattern has the same back end and the
+            // evaluation never refuses for the lines' shape
+            let mut sector = self.clone();
+            sector.kind = FactorizedKind::Direct;
+            for edge in sector.edges.iter_mut().filter(|e| !e.is_external()) {
+                for c in edge.momentum[loops..].iter_mut() {
+                    *c = 0;
+                }
+                if edge.id == spec.edge {
+                    edge.mass_squared = spec.auxiliary_mass_squared.clone();
+                }
             }
-            if edge.id == spec.edge {
-                edge.mass_squared = spec.auxiliary_mass_squared.clone();
+            // the back end's errors here are FORMAT defects of the record (several
+            // massive lines after merging, a closing line without loop momentum or
+            // without a unit coefficient): a Closure refusal, not "failed inside"
+            let backend =
+                vacuum_backend(&vacuum_lines(&sector), loops).map_err(|error| match error {
+                    FactorizedError::Evaluation { detail } => refuse(format!(
+                        "the closure's vacuum lines are not one closing line among massless ones: {}",
+                        detail.trim_start_matches("vacuum: ")
+                    )),
+                    other => other,
+                })?;
+            if let VacuumBackend::Family = backend {
+                return Err(refuse(
+                    "every line is massive: not a closure (after series merging the closing line is the only line)",
+                ));
             }
-        }
-        // the back end's errors here are FORMAT defects of the record (several
-        // massive lines after merging, a closing line without loop momentum or
-        // without a unit coefficient): a Closure refusal, not "failed inside"
-        let backend =
-            vacuum_backend(&vacuum_lines(&sector), loops).map_err(|error| match error {
-                FactorizedError::Evaluation { detail } => refuse(format!(
-                    "the closure's vacuum lines are not one closing line among massless ones: {}",
-                    detail.trim_start_matches("vacuum: ")
-                )),
-                other => other,
-            })?;
-        if let VacuumBackend::Family = backend {
-            return Err(refuse(
-                "every line is massive: not a closure (after series merging the closing line is the only line)",
-            ));
         }
         // MASSES BY POSITION (identified by their ROLE: the symbols standing
         // in the closure line and the taylor line): the reference mass only
@@ -1200,6 +1202,9 @@ fn lambda_degree(view: AtomView<'_>, lambda: Symbol) -> u32 {
 /// its statistics.
 struct Prepared {
     boundary: Option<RemainderBoundary>,
+    /// A zero-loop record (tree.rs): `Σ_j placeholder_j · S_j · prefactor`,
+    /// the value without an integral.
+    tree: Option<Atom>,
     tensors: Vec<(Atom, Atom)>,
     blocks: usize,
     reduced_monomials: usize,
@@ -1593,6 +1598,20 @@ fn prepare(
         );
     }
 
+    // a zero-loop record: no denominators, no integral (tree.rs)
+    if loops == 0 {
+        return tree::prepare(
+            spec,
+            &scalar,
+            lambda,
+            projector_grade,
+            &prefactor,
+            &p2,
+            &d,
+            &in_epsilon,
+            contract_seconds,
+        );
+    }
     // step 2: blocks; a block of a moving marker's units (its line carries an
     // external momentum, [`marked_lines`]) holds one monomial of those units
     let started = Instant::now();
@@ -1638,6 +1657,7 @@ fn prepare(
     if split.is_empty() {
         return Ok(Prepared {
             boundary: None,
+            tree: None,
             tensors: Vec::new(),
             blocks: 0,
             reduced_monomials: 0,
@@ -1842,6 +1862,7 @@ fn prepare(
     if boundary_patterns.is_empty() {
         return Ok(Prepared {
             boundary: None,
+            tree: None,
             tensors,
             blocks: 0,
             reduced_monomials: memo.len(),
@@ -1865,6 +1886,7 @@ fn prepare(
     .map_err(|e| internal("boundary", e))?;
     Ok(Prepared {
         boundary: Some(boundary),
+        tree: None,
         tensors,
         blocks: blocks_used.len(),
         reduced_monomials: memo.len(),
@@ -2070,7 +2092,8 @@ fn evaluate_prepared(
     let started = Instant::now();
     let mut counts = (0, 0, 0);
     let (mut vakint_value, lower_seconds, reduce_seconds, patterns) = match &prepared.boundary {
-        None => (Atom::Zero, 0.0, 0.0, 0),
+        // a zero-loop record (tree.rs): its value without an integral
+        None => (prepared.tree.clone().unwrap_or(Atom::Zero), 0.0, 0.0, 0),
         // analytic line markers: lifted before lowering and reduced batched
         // with the integer-power patterns (the staged chain, d) and e) at the
         // capture's own depth); the tensors stay placeholders, substituted
@@ -2897,6 +2920,11 @@ fn lower_staged(
         super::check_data_atoms_catalogue(value, vakint).map_err(refused)?;
         let (local, pole_order, returned_terms) =
             closure_settings(settings, value, spec).map_err(refused)?;
+        if value.loops() == 0 {
+            return Err(refused(refuse(
+                "a zero-loop record has no integral to lower: it is evaluated by the immediate entry",
+            )));
+        }
         let prepared = prepare(vakint, &local, value, spec, prefactor).map_err(refused)?;
         // The external tensors: content-addressed placeholders.
         let view = caller_view(value).map_err(refused)?;
@@ -3108,6 +3136,7 @@ fn series_compare_enabled() -> bool {
 }
 
 mod linear;
+mod tree;
 pub use linear::{evaluate_validated_closure_linear, lower_factorized_closure_staged_linear};
 
 #[cfg(test)]

@@ -4071,7 +4071,9 @@ fn build(
         ends.push((a, hs));
         ends.push((b, ht));
     }
-    if !closing {
+    // a zero-loop remainder (an IR hard part's Δ(γ) alone) has no line to
+    // close: vakint's zero-loop closure record (closure/tree.rs)
+    if !closing && !(region.loops == 0 && kind == Kind::IrHard) {
         return Err(Decline::new(
             "no_closing_line",
             format!(
