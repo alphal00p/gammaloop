@@ -181,6 +181,7 @@ pub fn validate_top_level_switches() -> Result<()> {
     super::plan::validate_massive_routes()?;
     super::insertions::insertion_identity()?;
     super::plan::ir_soft_line()?;
+    super::plan::validate_ir_soft_pair()?;
     Ok(())
 }
 

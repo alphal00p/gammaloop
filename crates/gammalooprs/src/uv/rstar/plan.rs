@@ -1090,16 +1090,44 @@ impl RStarCost {
     }
 }
 
+/// `GAMMALOOP_IR_SOFT_PAIR`, parsed: unset, `on` or `1` is on; `off` or `0`
+/// is off; any other value is an error (INT audit finding 5: the variable
+/// gates both the soft-pair zero and the soft-line rule, so a typo must not
+/// silently mean off).
+fn parse_ir_soft_pair(
+    value: std::result::Result<&str, &std::env::VarError>,
+) -> std::result::Result<bool, String> {
+    match value {
+        Err(std::env::VarError::NotPresent) | Ok("on" | "1") => Ok(true),
+        Ok("off" | "0") => Ok(false),
+        Ok(other) => Err(format!(
+            "GAMMALOOP_IR_SOFT_PAIR={other}: expected `on` (the default; also `1`) or `off` (also `0`)"
+        )),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err("GAMMALOOP_IR_SOFT_PAIR is not unicode".to_owned())
+        }
+    }
+}
+
+static IR_SOFT_PAIR: LazyLock<std::result::Result<bool, String>> =
+    LazyLock::new(|| parse_ir_soft_pair(std::env::var("GAMMALOOP_IR_SOFT_PAIR").as_deref()));
+
 /// On by default for dressed roots. Set GAMMALOOP_IR_SOFT_PAIR=off to retain
 /// the original hard evaluation even when the primitive open soft Δ is zero.
+/// It also gates the soft-line rule ([`IrSoftLine`]). A value other than
+/// `on`, `1`, `off` or `0` is refused at start-up
+/// ([`validate_ir_soft_pair`], part of `validate_top_level_switches`); an
+/// entry point that skips that check reads it as off, as before.
 pub fn soft_pair_pruning_enabled() -> bool {
-    static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        matches!(
-            std::env::var("GAMMALOOP_IR_SOFT_PAIR").as_deref(),
-            Err(std::env::VarError::NotPresent) | Ok("on" | "1")
-        )
-    });
-    *ENABLED
+    matches!(*IR_SOFT_PAIR, Ok(true))
+}
+
+/// `GAMMALOOP_IR_SOFT_PAIR` parses (call at start-up for an early error).
+pub fn validate_ir_soft_pair() -> Result<()> {
+    IR_SOFT_PAIR
+        .clone()
+        .map(|_| ())
+        .map_err(|error| eyre!(error))
 }
 
 /// `GAMMALOOP_IR_SOFT_LINE`: the soft-line rule ([`RStarPlan::ir_soft_line`]).
@@ -2456,6 +2484,30 @@ pub(super) mod tests {
             support.add(graph[&EdgeIndex::from(*edge)].1);
         }
         support
+    }
+
+    /// INT audit finding 5: `GAMMALOOP_IR_SOFT_PAIR` gates the soft-pair zero
+    /// and the soft-line rule, so only unset, `on`, `1`, `off` and `0` parse;
+    /// a typo is an error (refused at start-up), never a silent off.
+    #[test]
+    fn ir_soft_pair_refuses_unknown_values() {
+        use std::env::VarError;
+        assert_eq!(parse_ir_soft_pair(Err(&VarError::NotPresent)), Ok(true));
+        for on in ["on", "1"] {
+            assert_eq!(parse_ir_soft_pair(Ok(on)), Ok(true), "{on}");
+        }
+        for off in ["off", "0"] {
+            assert_eq!(parse_ir_soft_pair(Ok(off)), Ok(false), "{off}");
+        }
+        for typo in ["ON", "Off", "true", "yes", "", " on", "of"] {
+            let error = parse_ir_soft_pair(Ok(typo)).unwrap_err();
+            assert!(
+                error.starts_with(&format!("GAMMALOOP_IR_SOFT_PAIR={typo}:")),
+                "{typo:?}: {error}"
+            );
+        }
+        let unicode = VarError::NotUnicode(std::ffi::OsString::from("x"));
+        assert!(parse_ir_soft_pair(Err(&unicode)).is_err());
     }
 
     pub(in crate::uv::rstar) fn logarithmic_graph() -> Result<Graph> {
