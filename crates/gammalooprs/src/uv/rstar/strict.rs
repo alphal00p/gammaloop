@@ -62,6 +62,10 @@ pub enum Owner {
     Insertion,
     Quotient,
     Capture,
+    /// A claimed root's terminal work that is NOT deferred (a declined
+    /// record on today's path, an IR outer integral): evaluated immediately
+    /// on the sink leg, by the root on the plain leg.
+    Immediate,
 }
 
 impl Owner {
@@ -72,6 +76,7 @@ impl Owner {
             Owner::Insertion => "insertion",
             Owner::Quotient => "quotient",
             Owner::Capture => "capture",
+            Owner::Immediate => "immediate",
         }
     }
 }

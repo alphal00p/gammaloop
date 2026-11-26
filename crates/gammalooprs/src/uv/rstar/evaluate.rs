@@ -1924,7 +1924,18 @@ impl<'a> Evaluation<'a> {
             // moments route of closed.rs, which contracted on the GammaLoop
             // side, is removed): the whole correction from its integrated hard
             // part H(γ), every Taylor order; a decline is a hard error.
-            prepared += self.ir_correction_child(correction_index, correction)?;
+            // Terminal sink: a claimed root's IR correction is evaluated
+            // immediately on both legs (its value enters through
+            // `hard_moments` of H(γ)'s value: no record of it can be deferred
+            // yet); census owner `immediate`, counted per root.
+            prepared += if let Some(slot) = self.terminal.as_mut() {
+                slot.note_ir_correction();
+                super::strict::with_owner(super::strict::Owner::Immediate, || {
+                    self.ir_correction_child(correction_index, correction)
+                })?
+            } else {
+                self.ir_correction_child(correction_index, correction)?
+            };
         }
         let result = -self.poles(&prepared)?;
         self.log_top_level();
@@ -4270,6 +4281,14 @@ impl<'a> Evaluation<'a> {
     fn integrate_ordinary(&mut self, term: &UvPreparationTerm) -> Result<Atom> {
         let _kind = idenso::strict::kind_guard(super::uncontracted::classify(self.plan.root_boundary.is_some()).as_str());
         let switch = super::uncontracted::switch();
+        // Terminal sink (capture point, lane-sink cp): a claimed root's
+        // remainders are captured at their record call only.
+        if switch.mode == super::uncontracted::Mode::Off && self.terminal.is_some() {
+            return Err(super::sink::error(format!(
+                "graph {}: a claimed root's remainder off the record route (GAMMALOOP_UNCONTRACTED_NUMERATOR off) cannot be captured (R5)",
+                self.graph.name
+            )));
+        }
         if switch.mode == super::uncontracted::Mode::Off {
             if !super::uncontracted_ledger::timing_enabled() {
                 return self.integrate_ordinary_today(term);
@@ -4311,15 +4330,22 @@ impl<'a> Evaluation<'a> {
     ) -> Result<Atom> {
         // Terminal sink (H9).
         super::sink::refuse_if_armed("integrate_ordinary_uncontracted")?;
-        if self.terminal.is_some() {
-            return Err(super::sink::error(format!(
-                "graph {}: an uncontracted record on a claimed root (R5)",
-                self.graph.name
-            )));
-        }
         use super::uncontracted::{self as uncontracted, Mode};
         let kind = uncontracted::classify(self.plan.root_boundary.is_some());
         let enabled = switch.enabled(kind);
+        // Terminal sink (the capture point, lane-sink cp): a claimed root's
+        // remainder is captured at its record call, as a root record, in mode
+        // on; anything else is refused (one route per term).
+        if self.terminal.is_some()
+            && (kind != uncontracted::Kind::Root || !enabled || switch.mode != Mode::On)
+        {
+            return Err(super::sink::error(format!(
+                "graph {}: a claimed root's remainder of kind {} (enabled {enabled}, mode {:?}) cannot be captured at its record call (R5)",
+                self.graph.name,
+                kind.as_str(),
+                switch.mode
+            )));
+        }
         let hook = self.ordinary_hook(term, kind, enabled);
         if !enabled {
             super::uncontracted_ledger::inert(kind);
@@ -4330,15 +4356,57 @@ impl<'a> Evaluation<'a> {
         super::uncontracted_ledger::expect(kind);
         let id = self.integration_id + 1;
         let started = Instant::now();
-        let attempt = {
+        let slot = self.terminal.take();
+        let captured = slot.is_some();
+        let (slot, attempt) = {
             let site = self.uncontracted_site(term);
-            uncontracted::attempt(&site, kind, id, switch.mode, || {
-                self.remainder_with(term, self.root_closure.as_ref())
-            })?
+            let run = || {
+                uncontracted::attempt(&site, kind, id, switch.mode, || {
+                    self.remainder_with(term, self.root_closure.as_ref())
+                })
+            };
+            match slot {
+                None => (None, run()),
+                Some(slot) => {
+                    let label = self.term_label.unwrap_or(super::sink::TermLabel::Ordinary { index: u32::MAX });
+                    let (slot, attempt) = super::sink::with_record_capture(slot, label, run);
+                    (Some(slot), attempt)
+                }
+            }
         };
+        self.terminal = slot;
+        let attempt = attempt?;
         // tests: an injected outcome (the ledger's `with_fault`)
         #[cfg(test)]
         let attempt = super::uncontracted_ledger::inject(attempt);
+        // Terminal sink: a captured record contributes 0 here; a structural
+        // zero is one disposition too (R16); a decline or an error is a hard
+        // error (no reroute of a captured term).
+        if captured {
+            match &attempt.outcome {
+                uncontracted::Outcome::Value(_) => {}
+                uncontracted::Outcome::Zero => {
+                    if let Some(slot) = self.terminal.as_mut() {
+                        slot.note_built_zero();
+                    }
+                }
+                // a designed decline of the record builder (e.g.
+                // `one_loop_tree_cut`): the term takes today's path below,
+                // immediately, on both legs (main's route for it); counted
+                uncontracted::Outcome::Declined(_) => {
+                    if let Some(slot) = self.terminal.as_mut() {
+                        slot.note_ordinary_immediate();
+                    }
+                }
+                _ => {
+                    return Err(super::sink::error(format!(
+                        "graph {} id {id}: the captured root record was not captured: {} (R5)",
+                        self.graph.name,
+                        attempt.outcome_name()
+                    )));
+                }
+            }
+        }
         let uncontracted_elapsed = started.elapsed();
         if switch.mode == Mode::Check {
             // a refusal that is not designed fails the diagram (review B1/B2)
@@ -4426,7 +4494,15 @@ impl<'a> Evaluation<'a> {
                 Ok(value)
             }
             None => {
-                let value = self.integrate_ordinary_today(term);
+                // a declined record's term is evaluated immediately, outside
+                // the claimed root's capture (the slot is set aside)
+                let slot = self.terminal.take();
+                let value = if slot.is_some() {
+                    super::strict::with_owner(super::strict::Owner::Immediate, || self.integrate_ordinary_today(term))
+                } else {
+                    self.integrate_ordinary_today(term)
+                };
+                self.terminal = slot;
                 finish_hook(hook, &attempt.outcome_name());
                 value
             }
@@ -4707,18 +4783,9 @@ impl<'a> Evaluation<'a> {
         counted: vakint::timing::Snapshot,
     ) -> Result<Atom> {
         let loops = remainder.region.loops;
-        // Terminal sink (H6): a claimed root admits ordinary remainders only:
-        // K1 (one loop) and K2 (two or more loops).
-        let sink_term = match &self.terminal {
-            Some(slot) => Some(slot.check_boundary_term(self.term_label, loops)?),
-            None => None,
-        };
         let (value, mut stats, built) = match built {
             Built::Zero(stats) => {
                 self.summary.zero += 1;
-                if let Some(slot) = self.terminal.as_mut() {
-                    slot.note_built_zero();
-                }
                 (Atom::Zero, stats, None)
             }
             Built::Boundary(built, stats) => (Atom::Zero, stats, Some(built)),
@@ -4755,12 +4822,6 @@ impl<'a> Evaluation<'a> {
                     )
                 })?;
             }
-            if skipped && let Some((term, _)) = sink_term {
-                return Err(super::sink::error(format!(
-                    "graph {} term {term}: a census dump skipped the boundary evaluation of a captured root (R5)",
-                    self.graph.name
-                )));
-            }
             if !skipped {
                 // A large remainder runs vakint strict: a pattern decline is
                 // an error, never an `ordinary()` expansion (DESIGN 10c).
@@ -4769,27 +4830,7 @@ impl<'a> Evaluation<'a> {
                         || boundary::is_large(&stats, loops)
                         || super::strict::strict(),
                 };
-                if let (Some(slot), Some((term, kind))) = (self.terminal.as_mut(), sink_term) {
-                    // Terminal sink (H6): lowered at depth D and captured;
-                    // the value added here is 0 (the captured part is the
-                    // bucket's), `finish_tensor` and the id as below.
-                    slot.lower_boundary(
-                        &built.boundary,
-                        self.vakint,
-                        settings,
-                        options,
-                        id,
-                        loops,
-                        term,
-                        kind,
-                    )
-                    .wrap_err_with(|| {
-                        format!(
-                            "while capturing the remainder boundary {id} of {}",
-                            self.graph.name
-                        )
-                    })?;
-                } else {
+                {
                 let (evaluated, reads, hits, phases) =
                     idenso::strict::owned_by_vakint(|| boundary::evaluate_boundary(&built.boundary, self.vakint, settings, options))
                         .wrap_err_with(|| {
@@ -5126,19 +5167,20 @@ impl<'a> Evaluation<'a> {
                 })
             })
         };
+        // Terminal sink (capture point, lane-sink cp): a claimed root's
+        // ordinary remainders are captured at their record call; one reaching
+        // today's single-mass route is refused (one route per term). Every
+        // other integration of a claimed root (an IR outer integral, a
+        // zero-loop term) is evaluated immediately on both legs.
         let result = match slot.as_mut() {
-            None => run(),
-            Some(slot) => slot
-                .kind_for(self.term_label, remainder.region.loops)
-                .and_then(|kind| {
-                    slot.armed(
-                        self.integration_id,
-                        remainder.region.loops,
-                        self.term_label,
-                        kind,
-                        run,
-                    )
-                }),
+            Some(slot) if matches!(self.term_label, Some(super::sink::TermLabel::Ordinary { .. })) => {
+                Err(super::sink::error(format!(
+                    "graph {} term {}: an ordinary remainder of a claimed root reached today's single-mass route instead of its record call (R4)",
+                    slot.graph_name(),
+                    self.term_label.map(|t| t.to_string()).unwrap_or_default()
+                )))
+            }
+            _ => run(),
         };
         self.terminal = slot;
         self.integration_elapsed += started.elapsed();

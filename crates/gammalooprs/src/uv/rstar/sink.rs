@@ -1,20 +1,18 @@
-//! The terminal sink (lane-sink `SINK-DESIGN.md`, revision 2; work package
-//! S3a): the terminal integrations of a TOP-LEVEL root are captured after
-//! vakint's lowering (stage c) instead of being reduced at once, so that the
-//! captures of many graphs can be merged into buckets and each bucket reduced
-//! once (stages d and e, the caller's business).
+//! The terminal sink: the terminal integrations of a TOP-LEVEL root are
+//! captured after vakint's lowering (stage c) instead of being reduced at
+//! once, so that the captures of many graphs can be merged into buckets and
+//! each bucket reduced once (stages d and e, the caller's business).
 //!
-//! Term kinds and their one route each (design §1.1):
-//! - **K1** (tree cut): an ordinary root remainder of one loop, or an IR outer
-//!   integration whose hard part has one loop. The cut leaves no loop:
-//!   vakint's loop-free closure finalisation, captured as a `Remnant(Local)`
-//!   from `flush_closures` (hooks H7 + H8a), one closure per staged call.
-//! - **K2** (boundary): an ordinary root remainder of two or more loops,
-//!   lowered from its closed-root boundary (hook H6).
-//! - **K3** (IR outer, hard part of two or more loops): refused in S3a (owners'
-//!   Q2: a boundary built from the closed integrand, not yet in GammaLoop).
-//! - **I** (immediate): local terms, zero-loop terms, `Built::Zero`: what the
-//!   root returns (`−K` of it).
+//! The capture point (lane-sink cp, on the factorised pipeline): a claimed
+//! root's ordinary remainders are captured where their record is handed to
+//! vakint (`uncontracted::attempt` -> [`capture_record`]: vakint's staged
+//! factorised entry contracts (stage a), tensor-reduces (b) and lowers (c)),
+//! with one validity certificate per record. Kinds: **K1** a one-loop root
+//! record (a loop-free cut: a `Local` remnant), **K2** a root record of two
+//! or more loops (rows); **K3** (IR records) is not captured: a claimed root's
+//! IR corrections, and records the builder declines by design, are evaluated
+//! immediately on both legs (counted per root). **I** (immediate): local and
+//! zero-loop terms, structural zeros: what the root returns (`−K` of it).
 //!
 //! Scope: a request is installed per thread by [`capture_roots`]; only
 //! `projected_counterterm_closing_root_with` claims a root ([`claim`]); nested
@@ -43,7 +41,6 @@ use symbolica::{
 };
 use vakint::{
     Vakint, VakintSettings,
-    p_integral::{BoundaryOptions, MassiveClosure, RemainderBoundary},
     stages::{
         CaptureSize, LowerOptions, LowerStats, LoweredCapture, MergeReport, RemnantPolicy,
         RemnantReason, StageHeader,
@@ -130,15 +127,6 @@ pub fn is_sink_refusal(error: &eyre::Report) -> bool {
 
 // ---------------------------------------------------------------- public types
 
-/// How K3 terms (IR outer integrations with a hard part of ≥ 2 loops) are
-/// taken. S3a supports only `Refused`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub enum IrOuterRoute {
-    Refused,
-    Boundary,
-    Direct,
-}
-
 /// Installed by the caller around one colour branch's evaluation.
 #[derive(Clone, Debug)]
 pub struct SinkRequest {
@@ -149,10 +137,10 @@ pub struct SinkRequest {
     pub depth: i64,
     /// Copied into the capture headers (never compared).
     pub provenance: BTreeMap<String, String>,
-    pub ir_outer_multi_loop: IrOuterRoute,
 }
 
-/// The three term kinds (design §1.1).
+/// The term kinds: K1 a one-loop root record, K2 a root record of two or
+/// more loops, K3 IR records (not captured on the factorised pipeline yet).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub enum TermKind {
     K1TreeCut,
@@ -308,6 +296,22 @@ pub struct RootStats {
     pub boundary_terms: u32,
     /// Of `boundary_terms`: the one-loop remainders captured as K1 at H6.
     pub k1_boundary: u32,
+    /// vakint's per-record stage times of the captured records
+    /// (`LowerStats::factorized`): stage a) contraction, the graded split,
+    /// stage b) tensor reduction, stage c) lowering (seconds).
+    pub fc_contract_s: f64,
+    pub fc_split_s: f64,
+    pub fc_tensor_reduce_s: f64,
+    pub fc_lower_s: f64,
+    /// The root's IR corrections, evaluated immediately on both legs (the
+    /// correction enters through `hard_moments` of H(γ)'s evaluated value;
+    /// no record of it is deferred yet). With `ordinary_immediate`, 0 means
+    /// the root captures completely.
+    pub ir_corrections_immediate: u32,
+    /// The root's ordinary remainders whose record the builder declined by
+    /// design (`one_loop_tree_cut`): evaluated immediately on today's path,
+    /// as without a request (one disposition each for R16).
+    pub ordinary_immediate: u32,
     pub rows: usize,
 }
 
@@ -371,6 +375,11 @@ struct RequestState {
     necklace: u32,
     /// Index into `roots` of the first root of the open necklace term.
     necklace_start: Option<usize>,
+    /// The holes of the open necklace term (capture point, certificates):
+    /// `(coefficient vertex chain[0] in the term graph, N = the row's loops,
+    /// j = the chain length)`; the coefficient `e_j` of an N-loop row
+    /// truncated at T is exact through ε^(T−N+j−1).
+    necklace_holes: Vec<(usize, usize, usize)>,
     /// A claimed root not yet delivered.
     root_open: bool,
     roots: Vec<RootCapture>,
@@ -394,9 +403,6 @@ struct ArmedTerm {
 /// The kind an armed term expects at its lowering hooks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ArmKind {
-    /// A zero-loop term: no lowering may happen.
-    Immediate,
-    Term(TermKind),
     /// The duration of one staged lowering call at the boundary hook H6
     /// (K1 or K2; review 7 finding 5): no evaluation, cache access, closure
     /// flush or claim may happen inside it.
@@ -497,7 +503,7 @@ const ENVIRONMENT: &[(&str, &[Option<&str>])] = &[
     ("GAMMALOOP_IR_QUOTIENT", &[None, Some("rstar")]),
     ("GAMMALOOP_REMAINDER_BOUNDARY", &[Some("1"), Some("on")]),
     ("GAMMALOOP_REMAINDER_BOUNDARY_STRICT", &[Some("1")]),
-    ("GAMMALOOP_UNCONTRACTED_NUMERATOR", &[Some("off")]),
+    ("GAMMALOOP_UNCONTRACTED_NUMERATOR", &[Some("on"), Some("on:root,child,ir-hard")]),
     ("GAMMALOOP_UV_STREAM", &[Some("off")]),
     ("GAMMALOOP_EDGE_CONTRACTION", &[Some("off")]),
     ("GAMMALOOP_RSTAR_TERMS", &[None, Some("all")]),
@@ -727,13 +733,6 @@ pub fn capture_roots<T>(request: SinkRequest, f: impl FnOnce() -> Result<T>) -> 
     if !super::strict::strict() {
         refuse!("capture_roots({}) outside the strict scope", request.label);
     }
-    if request.ir_outer_multi_loop != IrOuterRoute::Refused {
-        refuse!(
-            "capture_roots({}): IR outer route {:?} is not implemented (S3a refuses K3)",
-            request.label,
-            request.ir_outer_multi_loop
-        );
-    }
     if request.depth < 1 {
         refuse!("capture_roots({}): depth {} < 1", request.label, request.depth);
     }
@@ -751,6 +750,7 @@ pub fn capture_roots<T>(request: SinkRequest, f: impl FnOnce() -> Result<T>) -> 
             ordinal: 0,
             necklace: 0,
             necklace_start: None,
+            necklace_holes: Vec::new(),
             root_open: false,
             roots: Vec::new(),
             stats: SinkStats::default(),
@@ -953,6 +953,7 @@ pub(super) struct RootSlot {
 /// support (`RStarPlan::for_support`, `root_boundary` set) presented to the
 /// closed-root entry under a request is refused before any ordinal or
 /// provenance is allocated.
+#[cfg(test)]
 pub(super) fn claim(graph: &str, closure: RootClosure, external: EdgeIndex) -> Result<Option<RootSlot>> {
     claim_whole(graph, closure, external, true, None)
 }
@@ -1110,32 +1111,9 @@ fn absorb_into(
 }
 
 impl RootSlot {
-    /// The arming kind of a term reaching `Evaluation::integrate` (H7).
-    pub(super) fn kind_for(&self, term: Option<TermLabel>, loops: usize) -> Result<ArmKind> {
-        let Some(term) = term else {
-            refuse!(
-                "graph {}: an outer integration without a term label reached the root's integrate (R4)",
-                self.graph
-            );
-        };
-        if loops == 0 {
-            return Ok(ArmKind::Immediate);
-        }
-        match (term, loops) {
-            (TermLabel::IrOuter { .. }, 1) => Ok(ArmKind::Term(TermKind::K1TreeCut)),
-            (TermLabel::IrOuter { .. }, _) => refuse!(
-                "graph {} term {term}: an IR outer integration whose hard part has {loops} loops (K3) is refused: its route is the owners' question Q2 (a boundary built from the closed integrand), not implemented in S3a (R4)",
-                self.graph
-            ),
-            (TermLabel::Ordinary { .. }, _) => refuse!(
-                "graph {} term {term}: an ordinary remainder of {loops} loop(s) reached the single-mass route instead of the boundary hook H6 (R4)",
-                self.graph
-            ),
-        }
-    }
-
-    fn origin(&self, id: usize, kind: TermKind) -> String {
-        format!("{}/id{id}/{}", self.label, kind.as_str())
+    /// The claimed root's graph name.
+    pub(super) fn graph_name(&self) -> &str {
+        &self.graph
     }
 
     fn push_term(
@@ -1172,6 +1150,18 @@ impl RootSlot {
         Ok(())
     }
 
+    /// An ordinary remainder whose record was declined by design: evaluated
+    /// immediately (one disposition, R16).
+    pub(super) fn note_ordinary_immediate(&mut self) {
+        self.stats.ordinary_immediate += 1;
+        self.stats.boundary_terms += 1;
+    }
+
+    /// An IR correction of this root, evaluated immediately.
+    pub(super) fn note_ir_correction(&mut self) {
+        self.stats.ir_corrections_immediate += 1;
+    }
+
     /// H4: one of this root's ordinary remainders enters the ordinary loop
     /// (R16 counts its disposition at H6).
     pub(super) fn note_ordinary_term(&mut self) {
@@ -1186,196 +1176,6 @@ impl RootSlot {
         self.stats.boundary_terms += 1;
     }
 
-    /// The boundary kind check of H6 (design S10 for K1): an ordinary
-    /// remainder of one loop is K1, of two or more K2; anything else is
-    /// refused (R4). (K3, an IR outer integration, does not reach H6 in this
-    /// round: it is refused at H7.)
-    pub(super) fn check_boundary_term(
-        &self,
-        term: Option<TermLabel>,
-        loops: usize,
-    ) -> Result<(TermLabel, TermKind)> {
-        match term {
-            Some(term @ TermLabel::Ordinary { .. }) if loops == 1 => Ok((term, TermKind::K1TreeCut)),
-            Some(term @ TermLabel::Ordinary { .. }) if loops >= 2 => Ok((term, TermKind::K2Boundary)),
-            Some(term) => refuse!(
-                "graph {} term {term}: a {loops}-loop term reached the root boundary; only ordinary remainders of >= 1 loop (K1, K2) take it (R4)",
-                self.graph
-            ),
-            None => refuse!(
-                "graph {}: a boundary without a term label (R4)",
-                self.graph
-            ),
-        }
-    }
-
-    /// H6: lower the built boundary of a K1 or K2 term at depth D (rule D).
-    /// K1 (a one-loop root remainder: vakint closes its loop-free patterns
-    /// into a `Local` remnant, `lower_staged`) under
-    /// `capture_only().allowing(Local)`, K2 under `capture_only()`; the
-    /// per-call asserts of [`take_call`] (K1: no rows, only `Local`; K2: no
-    /// remnant). The call runs inside a guarded window ([`ArmKind::Lowering`]):
-    /// nothing may construct an evaluation, read a cache, flush closures or
-    /// claim a root inside it (review 7 finding 5).
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn lower_boundary(
-        &mut self,
-        boundary: &RemainderBoundary,
-        vakint: &Vakint,
-        settings: &VakintSettings,
-        options: BoundaryOptions,
-        id: usize,
-        loops: usize,
-        term: TermLabel,
-        kind: TermKind,
-    ) -> Result<()> {
-        if loops as i64 > self.depth {
-            refuse!(
-                "graph {} term {term}: {loops} loops exceed the request depth {} (R12)",
-                self.graph,
-                self.depth
-            );
-        }
-        let expected = if loops == 1 { TermKind::K1TreeCut } else { TermKind::K2Boundary };
-        if kind != expected || matches!(term, TermLabel::IrOuter { .. }) {
-            refuse!(
-                "graph {} term {term}: kind {} with {loops} loop(s) at the boundary hook (R4)",
-                self.graph,
-                kind.as_str()
-            );
-        }
-        let mut lower = LowerOptions::default();
-        lower.remnant = match kind {
-            TermKind::K1TreeCut => RemnantPolicy::capture_only().allowing(RemnantReason::Local),
-            _ => RemnantPolicy::capture_only(),
-        };
-        lower.origin = self.origin(id, kind);
-        lower.provenance = self.provenance.clone();
-        let settings = settings_at(settings, self.depth);
-        let window = self.lowering_window(kind, term);
-        // Census owner `capture` (review 8 finding 7); the scope starts with
-        // vakint's counts drained, so the snapshots bracket this call only.
-        let (lowered, census_before, census_after) =
-            super::strict::with_owner(super::strict::Owner::Capture, || {
-                let before = vakint::p_integral::route_census::snapshot();
-                // vakint's strict scope for the capture call itself, whatever
-                // GAMMALOOP_VAKINT_STRICT says (review 8 finding 6: in counting
-                // mode the boundary reader records a pinched analytic weight as
-                // a scaleless zero; a capture never takes a counted decline).
-                let lowered = vakint::p_integral::route_census::in_strict_scope(|| {
-                    boundary.lower_staged(vakint, &settings, options, &lower)
-                });
-                lowering_probe();
-                (lowered, before, vakint::p_integral::route_census::snapshot())
-            });
-        let inside = window.close()?;
-        let (capture, stats) = lowered.map_err(|error| {
-            refusal(format!(
-                "graph {} term {term} ({}): the staged boundary lowering failed (R1/R3): {error}",
-                self.graph,
-                kind.as_str()
-            ))
-        })?;
-        if inside.is_some() {
-            refuse!(
-                "graph {} term {term} ({}): a capture was made inside the boundary lowering window (R5)",
-                self.graph,
-                kind.as_str()
-            );
-        }
-        let what = format!("graph {} term {term} ({})", self.graph, kind.as_str());
-        check_no_deferred_sites(&census_before, &census_after, &what)?;
-        let capture = take_call(kind, &self.external, &settings, capture, &stats, &what)?;
-        let mut summary = LowerSummary::default();
-        summary.add(&stats);
-        self.push_term(id, kind, term, loops, capture, summary, "H6")?;
-        self.stats.boundary_terms += 1;
-        if kind == TermKind::K1TreeCut {
-            self.stats.k1_boundary += 1;
-        }
-        Ok(())
-    }
-
-    /// The guarded window of one H6 lowering call ([`ArmKind::Lowering`]).
-    fn lowering_window(&self, kind: TermKind, term: TermLabel) -> LoweringWindow {
-        LoweringWindow(super::ScopedSlot::enter(
-            &ARMED,
-            ArmedTerm {
-                kind: ArmKind::Lowering(kind),
-                depth: self.depth,
-                graph: self.graph.clone(),
-                term,
-                origin: format!("{}/H6", self.label),
-                provenance: self.provenance.clone(),
-                external: self.external.clone(),
-                lowered: None,
-                lower: LowerSummary::default(),
-                merge: MergeReport::default(),
-            },
-        ))
-    }
-
-    /// H7: run `f` (the root's outer integration of one term) armed with
-    /// `kind`; its lowering hooks capture into this root.
-    pub(super) fn armed<R>(
-        &mut self,
-        id: usize,
-        loops: usize,
-        term: Option<TermLabel>,
-        kind: ArmKind,
-        f: impl FnOnce() -> Result<R>,
-    ) -> Result<R> {
-        if armed() {
-            refuse!("graph {}: a term armed inside an armed term", self.graph);
-        }
-        if loops as i64 > self.depth {
-            refuse!(
-                "graph {}: {loops} loops exceed the request depth {} (R12)",
-                self.graph,
-                self.depth
-            );
-        }
-        let label = term.expect("kind_for requires a label");
-        let origin = match kind {
-            ArmKind::Term(kind) => self.origin(id, kind),
-            ArmKind::Immediate => format!("{}/id{id}/I", self.label),
-            ArmKind::Lowering(_) => refuse!("graph {}: a lowering window armed as a term", self.graph),
-        };
-        let scope = super::ScopedSlot::enter(
-            &ARMED,
-            ArmedTerm {
-                kind,
-                depth: self.depth,
-                graph: self.graph.clone(),
-                term: label,
-                origin,
-                provenance: self.provenance.clone(),
-                external: self.external.clone(),
-                lowered: None,
-                lower: LowerSummary::default(),
-                merge: MergeReport::default(),
-            },
-        );
-        let result = f();
-        let armed = scope
-            .exit()
-            .ok_or_else(|| refusal(format!("graph {}: the armed term vanished", self.graph)))?;
-        let value = result?;
-        add_merge(&mut self.merge, &armed.merge);
-        match (kind, armed.lowered) {
-            (ArmKind::Immediate, None) => self.stats.immediate_terms += 1,
-            (ArmKind::Immediate, Some(_)) => refuse!(
-                "graph {} term {label}: a zero-loop term produced a lowering",
-                self.graph
-            ),
-            (ArmKind::Term(_), None) => self.stats.armed_empty += 1,
-            (ArmKind::Term(kind), Some(capture)) => {
-                self.push_term(id, kind, label, loops, capture, armed.lower, "H8a")?
-            }
-            (ArmKind::Lowering(_), _) => unreachable!("refused above"),
-        }
-        Ok(value)
-    }
 }
 
 /// The guarded window of one H6 lowering call.
@@ -1475,184 +1275,331 @@ pub(super) fn check_no_deferred_sites_for_tests(
     check_no_deferred_sites(before, after, "test")
 }
 
-/// `settings` with `number_of_terms_in_epsilon_expansion = depth`.
-fn settings_at(settings: &VakintSettings, depth: i64) -> VakintSettings {
-    let mut settings = settings.clone();
-    settings.number_of_terms_in_epsilon_expansion = depth;
-    settings
+// ---------------------------------------------------------------- record capture point (lane-sink cp)
+
+/// The capture context of one root-scope record call: the claimed root's
+/// slot and the term, installed by `Evaluation::integrate_ordinary_uncontracted`
+/// around `uncontracted::attempt` ([`with_record_capture`]) and consumed at
+/// the one evaluation call of the record ([`capture_record`]).
+struct RecordCapture {
+    slot: RootSlot,
+    term: TermLabel,
+    /// > 0 while the record is being built (children Δ are computed then and
+    /// stay immediate: [`suspended`]).
+    suspended: u32,
 }
 
-/// H8a (`flush_closures`): when a K1 term is armed, lower each closure on
-/// its own (one input per staged call, `Remnant(Local)` allowed) into the
-/// armed term and return `true` (the caller adds nothing); `false` when no
-/// term is armed (today's evaluation).
-pub(super) fn lower_closures_if_armed(
-    vakint: &Vakint,
-    settings: &VakintSettings,
-    closures: &[(MassiveClosure, Atom)],
-) -> Result<bool> {
-    if !armed() {
-        return Ok(false);
+thread_local! {
+    static RECORD_CAPTURE: RefCell<Option<RecordCapture>> = const { RefCell::new(None) };
+}
+
+/// Run `f` (one root-scope record attempt) with the root's slot as the
+/// capture context; the slot comes back with what was captured.
+pub(super) fn with_record_capture<R>(slot: RootSlot, term: TermLabel, f: impl FnOnce() -> R) -> (RootSlot, R) {
+    let scope = super::ScopedSlot::enter(&RECORD_CAPTURE, RecordCapture { slot, term, suspended: 0 });
+    let result = f();
+    let capture = scope.exit().expect("the record capture context vanished");
+    (capture.slot, result)
+}
+
+/// Whether the record about to be evaluated is a captured root-scope record.
+pub(super) fn record_capture_active() -> bool {
+    RECORD_CAPTURE.with(|slot| slot.try_borrow().map_or(false, |c| c.as_ref().is_some_and(|c| c.suspended == 0)))
+}
+
+/// Run `f` (the build of a record: routing, children Δ, quotients) with the
+/// capture context suspended: everything nested is evaluated immediately.
+pub(super) fn suspended<T>(f: impl FnOnce() -> T) -> T {
+    let change = |delta: i32| {
+        RECORD_CAPTURE.with(|slot| {
+            if let Ok(mut slot) = slot.try_borrow_mut()
+                && let Some(c) = slot.as_mut()
+            {
+                c.suspended = (c.suspended as i32 + delta).max(0) as u32;
+            }
+        })
+    };
+    struct Resume<F: Fn(i32)>(F);
+    impl<F: Fn(i32)> Drop for Resume<F> {
+        fn drop(&mut self) {
+            (self.0)(-1)
+        }
     }
-    let (kind, depth, graph, term, origin, provenance, external) = ARMED.with(|slot| {
-        let slot = slot.borrow();
-        let armed = slot.as_ref().expect("armed");
-        (
-            armed.kind,
-            armed.depth,
-            armed.graph.clone(),
-            armed.term,
-            armed.origin.clone(),
-            armed.provenance.clone(),
-            armed.external.clone(),
-        )
-    });
-    if kind != ArmKind::Term(TermKind::K1TreeCut) {
-        refuse!(
-            "graph {graph} term {term}: {} closure input(s) reached flush_closures under kind {kind:?}; only K1 is captured there (R4)",
-            closures.len()
-        );
+    change(1);
+    let _resume = Resume(change);
+    f()
+}
+
+/// The ε valuation of `atom` (the least power of `epsilon` over its expanded
+/// summands; `None` for zero). Refused when ε occurs other than as an integer
+/// power of a summand factor (inside a function, a non-integer power).
+fn eps_valuation(atom: &Atom, epsilon: Symbol, what: &str) -> Result<Option<i64>> {
+    let expanded = atom.expand();
+    if expanded.is_zero() {
+        return Ok(None);
     }
-    let settings = settings_at(settings, depth);
-    for (index, input) in closures.iter().enumerate() {
-        if input.1.contains_symbol(S.topo) {
+    let summands = match expanded.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+        _ => vec![expanded.clone()],
+    };
+    let power_of = |factor: AtomView<'_>| -> Result<i64> {
+        match factor {
+            AtomView::Var(v) if v.get_symbol() == epsilon => Ok(1),
+            AtomView::Pow(p) => {
+                let (base, exp) = p.get_base_exp();
+                if let AtomView::Var(v) = base
+                    && v.get_symbol() == epsilon
+                {
+                    return i64::try_from(exp)
+                        .map_err(|_| refusal(format!("{what}: a non-integer power of ε in {atom}")));
+                }
+                if factor.to_owned().contains_symbol(epsilon) {
+                    refuse!("{what}: ε inside a power that is not ε^n in {atom}");
+                }
+                Ok(0)
+            }
+            other => {
+                if other.to_owned().contains_symbol(epsilon) {
+                    refuse!("{what}: ε inside a function or factor that is not ε^n in {atom}");
+                }
+                Ok(0)
+            }
+        }
+    };
+    let mut least: Option<i64> = None;
+    for summand in &summands {
+        let n = match summand.as_view() {
+            AtomView::Mul(m) => {
+                let mut n = 0;
+                for factor in m.iter() {
+                    n += power_of(factor)?;
+                }
+                n
+            }
+            other => power_of(other)?,
+        };
+        least = Some(least.map_or(n, |l: i64| l.min(n)));
+    }
+    Ok(least)
+}
+
+/// The validity certificate of one root record (MERGE-NOTE-r3 §2.1, §6): the
+/// order through which `prefactor × Π insertion coefficients × Π insertion
+/// factors` is exact. A `ct:` insertion (a child Δ: a pole polynomial) and
+/// the prefactor are exact factors with their ε valuation; an `ins:`
+/// insertion (a skeleton hole's `e_j`, of an N-loop row truncated at T) is
+/// truncated, exact through ε^(T−N+j−1), with its ε valuation. An insertion
+/// of another rule, or a hole that is not in the open necklace term, is
+/// refused (no certificate can be stated).
+fn record_certificate(
+    record: &vakint::p_integral::factorized::FactorizedNumerator,
+    prefactor: &Atom,
+    epsilon: Symbol,
+    depth: i64,
+    holes: &[(usize, usize, usize)],
+    what: &str,
+) -> Result<(vakint::stages::InputCertificate, String)> {
+    use vakint::stages::{FactorValidity, InputCertificate};
+    let mut factors = Vec::new();
+    let mut shown = Vec::new();
+    match eps_valuation(prefactor, epsilon, &format!("{what}: prefactor"))? {
+        Some(0) | None => {}
+        Some(v) => {
+            factors.push(FactorValidity::exact(v));
+            shown.push(format!("prefactor:exact({v})"));
+        }
+    }
+    for insertion in &record.insertions {
+        let rule = record
+            .vertices
+            .iter()
+            .find(|vertex| vertex.id == insertion.vertex)
+            .map(|vertex| vertex.rule.as_str())
+            .unwrap_or("");
+        let content = &insertion.coefficient * &insertion.factor;
+        let valuation = eps_valuation(&content, epsilon, &format!("{what}: insertion at {}", insertion.vertex))?;
+        if rule.starts_with("ct:") {
+            let v = valuation.unwrap_or(0);
+            factors.push(FactorValidity::exact(v));
+            shown.push(format!("ct@{}:exact({v})", insertion.vertex));
+        } else if rule.starts_with("ins:") {
+            let Some(&(_, loops, j)) = holes.iter().find(|(vertex, _, _)| *vertex == insertion.vertex) else {
+                refuse!(
+                    "{what}: the hole insertion at vertex {} is not a hole of the open necklace term (no certificate)",
+                    insertion.vertex
+                );
+            };
+            let a = depth - loops as i64 + j as i64 - 1;
+            let v = valuation.unwrap_or(a + 1);
+            factors.push(FactorValidity::truncated(v, a));
+            shown.push(format!("hole@{}(N={loops},j={j}):truncated({v},{a})", insertion.vertex));
+        } else {
             refuse!(
-                "graph {graph} term {term}: a K1 closure input with a topo factor (a loop left after the cut) reached flush_closures (R15)"
+                "{what}: an insertion at vertex {} of rule `{rule}`: no certificate can be stated",
+                insertion.vertex
             );
         }
-        let mut lower = LowerOptions::default();
-        lower.remnant = RemnantPolicy::capture_only().allowing(RemnantReason::Local);
-        lower.origin = format!("{origin}/c{index}");
-        lower.provenance = provenance.clone();
-        let (lowered, census_before, census_after) =
-            super::strict::with_owner(super::strict::Owner::Capture, || {
-                let before = vakint::p_integral::route_census::snapshot();
-                let lowered = vakint::p_integral::route_census::in_strict_scope(|| {
-                    MassiveClosure::lower_batch_staged(vakint, &settings, std::slice::from_ref(input), &lower)
-                });
-                lowering_probe();
-                (lowered, before, vakint::p_integral::route_census::snapshot())
-            });
-        let (capture, stats) = lowered
-        .map_err(|error| {
-            refusal(format!(
-                "graph {graph} term {term} (K1): the staged closure lowering failed (R1): {error}"
-            ))
-        })?;
-        let what = format!("graph {graph} term {term} (K1)");
-        check_no_deferred_sites(&census_before, &census_after, &what)?;
-        let capture = take_call(TermKind::K1TreeCut, &external, &settings, capture, &stats, &what)?;
-        ARMED.with(|slot| -> Result<()> {
-            let mut slot = slot.borrow_mut();
-            let armed = slot.as_mut().expect("armed");
-            armed.lower.add(&stats);
-            let ArmedTerm {
-                lowered, merge, ..
-            } = armed;
-            absorb_into(lowered, capture, merge, &what)
-        })?;
     }
-    Ok(true)
+    let certificate = if factors.is_empty() {
+        InputCertificate::Exact
+    } else {
+        InputCertificate::Product(factors)
+    };
+    Ok((certificate, shown.join(" ")))
 }
 
-/// `take_term` of the design (§2.1), steps 1–3, for one staged call:
-/// accounting, canonical labels, the spectator / context / remnant check.
-fn take_call(
-    kind: TermKind,
-    external: &Atom,
+/// THE capture point (lane-sink cp; design S10 on the factorised pipeline):
+/// the root-scope record `record` with `prefactor` is lowered by vakint's
+/// staged factorised entry (contraction, tensor reduction and lowering in
+/// vakint, `stages::lower` with `StageInput::FactorizedClosure`) instead of
+/// being evaluated, under `capture_only().allowing(Local)` (a loop-free cut
+/// gives a Local remnant), with its validity certificate, inside the capture
+/// owner, vakint's strict scope and a guarded window. Checks (R2/R10/R12): no
+/// ordinary-path leaf, only Local remnants, no stage d/e site, the capture
+/// exact through ε^-1 at least (the pole part), no open index rename, no
+/// GammaLoop momentum, no `k`, no ε in a spectator; the record's flavour
+/// placeholders are renamed back inside the capture. The capture goes to
+/// the root; the record contributes 0 to the immediate value.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn capture_record(
+    vakint: &Vakint,
     settings: &VakintSettings,
-    mut capture: LoweredCapture,
-    stats: &LowerStats,
-    what: &str,
-) -> Result<LoweredCapture> {
-    // 1. Accounting (R2).
-    let accounting = &stats.accounting;
-    if accounting.via_ordinary != 0 {
-        refuse!(
-            "{what}: {} leaf/leaves went through the ordinary path after a direct-reader decline (R2)",
-            accounting.via_ordinary
-        );
+    record: &vakint::p_integral::factorized::FactorizedNumerator,
+    prefactor: &Atom,
+    flavour: &[(Symbol, Symbol)],
+    index_renames: &[(Atom, Atom)],
+    id: usize,
+    loops: usize,
+) -> Result<()> {
+    use vakint::stages::{InputValidity, StageInput};
+    let (graph, term, depth, label, provenance, external) = RECORD_CAPTURE.with(|slot| {
+        let slot = slot.borrow();
+        let c = slot.as_ref().expect("record capture active");
+        (
+            c.slot.graph.clone(),
+            c.term,
+            c.slot.depth,
+            c.slot.label.clone(),
+            c.slot.provenance.clone(),
+            c.slot.external.clone(),
+        )
+    });
+    let kind = if loops <= 1 { TermKind::K1TreeCut } else { TermKind::K2Boundary };
+    let what = format!("graph {graph} term {term} (record {}, {loops} loop(s))", record.label);
+    if !index_renames.is_empty() {
+        refuse!("{what}: the record renames {} open index(es); a capture cannot rename them back (R10)", index_renames.len());
     }
-    let remnant = capture.remnant();
-    match kind {
-        TermKind::K1TreeCut => {
-            if capture.rows().next().is_some() {
-                refuse!("{what}: a tree-cut closure produced rows (R2)");
-            }
-            if let Some(reason) = remnant
-                .counts
-                .keys()
-                .chain(stats.remnant_counts.keys())
-                .find(|reason| **reason != RemnantReason::Local)
-            {
-                refuse!("{what}: a remnant of reason {reason:?}, only Local is admitted for K1 (R2)");
-            }
-        }
-        TermKind::K2Boundary | TermKind::K3IrOuter => {
-            if accounting.remnant != 0 || !remnant.value.is_zero() || !remnant.counts.is_empty() {
-                refuse!(
-                    "{what}: {} remnant leaf/leaves (reasons {:?}); a {} term captures rows only (R2)",
-                    accounting.remnant,
-                    remnant.counts.keys().collect::<Vec<_>>(),
-                    kind.as_str()
-                );
-            }
-        }
+    if loops as i64 > depth {
+        refuse!("{what}: {loops} loops exceed the request depth {depth} (R12)");
     }
-    if let Some(order) = remnant.exact_through
-        && order < -1
-    {
-        refuse!("{what}: the remnant is exact only through eps^{order} (< -1) (R2)");
-    }
-    if let Some(bound) = capture.exact_through_bound()
-        && bound < -1
-    {
-        refuse!("{what}: the capture is exact only through eps^{bound} (< -1) (R12)");
-    }
-    // 2. Canonical labels (R11): the external, then the one closing head.
-    let heads = capture
-        .rows()
-        .map(|row| row.context.head.clone())
-        .collect::<BTreeSet<_>>();
-    if heads.len() > 1 {
-        refuse!("{what}: {} closing heads in one call's capture", heads.len());
-    }
-    capture
-        .rename_head(external, &canonical_external())
-        .map_err(|error| refusal(format!("{what}: rename of the external {external}: {error} (R11)")))?;
-    if let Some(head) = heads.into_iter().next() {
-        if head == *external {
-            refuse!("{what}: the closing head {head} is the root's external (R11)");
-        }
-        capture
-            .rename_head(&head, &canonical_head())
-            .map_err(|error| refusal(format!("{what}: rename of the head {head}: {error} (R11)")))?;
-    }
-    // 3. Spectators, contexts, remnant summands (R10).
     let epsilon = vakint_parse!(&settings.epsilon_symbol)
         .map_err(|error| refusal(format!("{what}: the epsilon symbol: {error}")))?
         .get_symbol()
         .ok_or_else(|| refusal(format!("{what}: vakint's epsilon is not a symbol")))?;
+    let holes = REQUEST.with(|slot| {
+        slot.borrow().as_ref().map(|state| state.necklace_holes.clone()).unwrap_or_default()
+    });
+    let (certificate, shown) = record_certificate(record, prefactor, epsilon, depth, &holes, &what)?;
+    let mut lower = LowerOptions::default();
+    lower.remnant = RemnantPolicy::capture_only().allowing(RemnantReason::Local);
+    lower.origin = format!("{label}/id{id}/{}", kind.as_str());
+    lower.provenance = provenance;
+    lower.inputs = InputValidity::PerInput(vec![certificate]);
+    let records = std::slice::from_ref(record);
+    let prefactors = std::slice::from_ref(prefactor);
+    let window = LoweringWindow(super::ScopedSlot::enter(
+        &ARMED,
+        ArmedTerm {
+            kind: ArmKind::Lowering(kind),
+            depth,
+            graph: graph.clone(),
+            term,
+            origin: format!("{label}/record"),
+            provenance: BTreeMap::new(),
+            external: external.clone(),
+            lowered: None,
+            lower: LowerSummary::default(),
+            merge: MergeReport::default(),
+        },
+    ));
+    let (lowered, census_before, census_after) =
+        super::strict::with_owner(super::strict::Owner::Capture, || {
+            let before = vakint::p_integral::route_census::snapshot();
+            let lowered = vakint::p_integral::route_census::in_strict_scope(|| {
+                idenso::strict::owned_by_vakint(|| {
+                    vakint::stages::lower(
+                        vakint,
+                        settings,
+                        StageInput::FactorizedClosure { records, prefactors },
+                        &lower,
+                    )
+                })
+            });
+            lowering_probe();
+            (lowered, before, vakint::p_integral::route_census::snapshot())
+        });
+    let inside = window.close()?;
+    let (mut capture, stats) = lowered.map_err(|error| {
+        refusal(format!("{what}: the staged factorised lowering refused the record (R1/R3): {error} [certificate {shown}]"))
+    })?;
+    if inside.is_some() {
+        refuse!("{what}: a capture was made inside the record lowering window (R5)");
+    }
+    check_no_deferred_sites(&census_before, &census_after, &what)?;
+    // R2: accounting, remnants
+    if stats.accounting.via_ordinary != 0 {
+        refuse!("{what}: {} leaf/leaves went through the ordinary path (R2)", stats.accounting.via_ordinary);
+    }
+    if let Some(reason) = capture
+        .remnant()
+        .counts
+        .keys()
+        .chain(stats.remnant_counts.keys())
+        .find(|reason| **reason != RemnantReason::Local)
+    {
+        refuse!("{what}: a remnant of reason {reason:?}; only Local is captured (R2)");
+    }
+    // the certificate: the pole part must be exact (absolute order -1)
+    if let Some(bound) = capture.exact_through_bound()
+        && bound < -1
+    {
+        refuse!("{what}: the capture is exact only through ε^{bound} (< -1): the certificate {shown} does not cover the pole part (R12)");
+    }
+    // flavour placeholders back (a symbol rename inside the capture)
+    for (original, placeholder) in flavour {
+        capture
+            .rename_head(&Atom::var(*placeholder), &Atom::var(*original))
+            .map_err(|error| refusal(format!("{what}: renaming the flavour placeholder back: {error}")))?;
+    }
+    // R10 on spectators and remnant summands
     let mut spectators = BTreeSet::new();
-    let mut contexts = BTreeSet::new();
     for row in capture.rows() {
         spectators.insert(row.spectator.clone());
-        contexts.insert(row.context.head.clone());
-        if let vakint::stages::Finalizer::Closure {
-            momentum,
-            mass_squared,
-            ..
-        } = &row.context.finalizer
-        {
-            contexts.insert(momentum.clone());
-            contexts.insert(mass_squared.clone());
-        }
     }
     for atom in &spectators {
-        check_atom(atom, epsilon, false, what, "spectator")?;
+        check_record_atom(atom, epsilon, false, Some(&external), &what, "spectator")?;
     }
-    for atom in &contexts {
-        check_atom(atom, epsilon, false, what, "context atom")?;
+    // the record's external tensors are placeholders; what a spectator may
+    // still carry is the record's ONE external momentum p(x) (the projector
+    // normalisation `dot(p(x),p(x))^n`, vakint notation): one label per capture
+    let mut labels = BTreeSet::new();
+    for atom in &spectators {
+        atom.visitor(&mut |view| {
+            if let AtomView::Fun(f) = view
+                && f.get_symbol() == S.p
+            {
+                labels.insert(view.to_owned());
+                return false;
+            }
+            true
+        });
+    }
+    if labels.len() > 1 {
+        refuse!(
+            "{what}: the spectators carry {} momenta {:?}; only the record's external is admitted (R10)",
+            labels.len(),
+            labels.iter().map(|l| l.to_string()).collect::<Vec<_>>()
+        );
     }
     let value = capture.remnant().value.expand();
     let summands = match value.as_view() {
@@ -1661,37 +1608,48 @@ fn take_call(
         _ => vec![value.clone()],
     };
     for summand in &summands {
-        check_atom(summand, epsilon, true, what, "remnant summand")?;
+        check_record_atom(summand, epsilon, true, Some(&external), &what, "remnant summand")?;
     }
-    Ok(capture)
+    let mut summary = LowerSummary::default();
+    summary.add(&stats);
+    RECORD_CAPTURE.with(|slot| -> Result<()> {
+        let mut slot = slot.borrow_mut();
+        let c = slot.as_mut().expect("record capture active");
+        for r in &stats.factorized {
+            c.slot.stats.fc_contract_s += r.contract_seconds;
+            c.slot.stats.fc_split_s += r.split_seconds;
+            c.slot.stats.fc_tensor_reduce_s += r.tensor_reduce_seconds;
+            c.slot.stats.fc_lower_s += r.lower_seconds;
+        }
+        let term = c.term;
+        c.slot.push_term(id, kind, term, loops, capture, summary, "record")?;
+        c.slot.stats.boundary_terms += 1;
+        if kind == TermKind::K1TreeCut {
+            c.slot.stats.k1_boundary += 1;
+        }
+        Ok(())
+    })
 }
 
-/// R10 on one atom: a closed dot scalar, no scalar `dim`, no ε (unless
-/// `allow_epsilon`), no UNKNOWN coefficient, no `k(·)`, no `p(·)` other than
-/// the canonical head and external.
-fn check_atom(atom: &Atom, epsilon: Symbol, allow_epsilon: bool, what: &str, role: &str) -> Result<()> {
-    let shown = || {
-        let text = atom.to_canonical_string();
-        if text.len() > 400 {
-            format!("{}…", &text[..400])
-        } else {
-            text
-        }
-    };
-    if !super::closed_dot_scalar(atom.as_view()) {
-        refuse!("{what}: the {role} {} is not a closed dot scalar (R10)", shown());
-    }
-    if Integrated::dimensionally_regularized(atom) != *atom {
-        refuse!("{what}: the {role} {} carries a scalar dim (R10)", shown());
-    }
-    if !allow_epsilon && atom.contains_symbol(epsilon) {
-        refuse!("{what}: the {role} {} carries epsilon (R10)", shown());
+/// R10 for a record capture's atoms: no vakint `k(·)`, no GammaLoop momentum
+/// (edge, vector, loop, external), no UNKNOWN master coefficient, no ε in a
+/// spectator, no `log` outside a remnant summand. (The external tensors are
+/// content-addressed placeholders `fc_tensor_*` whose table travels in the
+/// header and is substituted by `finalize`.)
+fn check_record_atom(
+    atom: &Atom,
+    epsilon: Symbol,
+    remnant: bool,
+    external: Option<&Atom>,
+    what: &str,
+    role: &str,
+) -> Result<()> {
+    if !remnant && atom.contains_symbol(epsilon) {
+        refuse!("{what}: the {role} {atom} carries epsilon (R10)");
     }
     if atom.contains_symbol(vakint::truncation_guard::unknown_coefficient_symbol()) {
-        refuse!("{what}: the {role} {} carries an UNKNOWN master coefficient (R10)", shown());
+        refuse!("{what}: the {role} {atom} carries an UNKNOWN master coefficient (R10)");
     }
-    let head = canonical_head();
-    let external = canonical_external();
     let mut bad = None;
     atom.visitor(&mut |view| {
         if bad.is_some() {
@@ -1699,32 +1657,21 @@ fn check_atom(atom: &Atom, epsilon: Symbol, allow_epsilon: bool, what: &str, rol
         }
         if let AtomView::Fun(function) = view {
             let symbol = function.get_symbol();
-            // Review 7 finding 6: every momentum representation, vakint's
-            // loop momenta and GammaLoop's (edge, vector, loop, external),
-            // structurally; a `log` outside a remnant summand.
             if symbol == S.k
                 || symbol == GS.emr_mom
                 || symbol == GS.emr_vec
                 || symbol == GS.loop_mom
                 || symbol == GS.external_mom
-                || (!allow_epsilon && symbol == Symbol::LOG)
+                || (!remnant && symbol == Symbol::LOG)
             {
                 bad = Some(view.to_owned());
-                return false;
-            }
-            if symbol == S.p {
-                // `p(i)` or `p(i, payload)`: the label `i` must be H or E.
-                let label = function.iter().next().map(|first| function!(S.p, first.to_owned()));
-                if label.as_ref() != Some(&head) && label.as_ref() != Some(&external) {
-                    bad = Some(view.to_owned());
-                }
                 return false;
             }
         }
         true
     });
     if let Some(bad) = bad {
-        refuse!("{what}: the {role} {} carries {bad}: a momentum other than the canonical head and external, or a log outside a remnant summand (R10)", shown());
+        refuse!("{what}: the {role} {atom} carries {bad} (R10)");
     }
     Ok(())
 }
@@ -1732,7 +1679,7 @@ fn check_atom(atom: &Atom, epsilon: Symbol, allow_epsilon: bool, what: &str, rol
 // ---------------------------------------------------------------- necklaces
 
 /// H11: the necklace term `index` of `skeleton_counterterm` begins.
-pub(super) fn begin_necklace(index: usize) {
+pub(super) fn begin_necklace(index: usize, holes: &[(usize, usize, usize)]) {
     if !requested() {
         return;
     }
@@ -1740,6 +1687,7 @@ pub(super) fn begin_necklace(index: usize) {
         if let Some(state) = slot.borrow_mut().as_mut() {
             state.necklace = index as u32;
             state.necklace_start = Some(state.roots.len());
+            state.necklace_holes = holes.to_vec();
             state.stats.necklace_terms += 1;
         }
     });
@@ -1780,7 +1728,12 @@ pub(super) fn end_necklace(restore: impl Fn(&Atom) -> Result<Atom>) -> Result<()
                     atoms.insert(row.context.head.clone());
                 }
                 atoms.insert(capture.remnant().value.clone());
+                // the record captures' tensor table (caller notation)
+                for tensor in capture.header().tensors().values() {
+                    atoms.insert(tensor.clone());
+                }
             }
+            state.necklace_holes.clear();
             Ok((state.request.label.clone(), start, externals, atoms.into_iter().collect()))
         })?;
     let mut restored_externals = Vec::with_capacity(externals.len());
@@ -1850,41 +1803,6 @@ pub(super) fn test_state() -> (bool, bool, usize) {
     (requested(), armed(), REQUESTS_ACTIVE.load(Ordering::SeqCst))
 }
 
-/// Tests: run `f` with a synthetic armed term of `kind` (no root).
-#[cfg(test)]
-pub(super) fn with_armed_for_tests<R>(kind: ArmKind, external: Atom, depth: i64, f: impl FnOnce() -> R) -> (R, Option<LoweredCapture>) {
-    let scope = super::ScopedSlot::enter(
-        &ARMED,
-        ArmedTerm {
-            kind,
-            depth,
-            graph: "test".into(),
-            term: TermLabel::Ordinary { index: 0 },
-            origin: "test".into(),
-            provenance: BTreeMap::new(),
-            external,
-            lowered: None,
-            lower: LowerSummary::default(),
-            merge: MergeReport::default(),
-        },
-    );
-    let value = f();
-    let armed = scope.exit();
-    (value, armed.and_then(|a| a.lowered))
-}
-
-/// Tests: [`take_call`].
-#[cfg(test)]
-pub(super) fn take_call_for_tests(
-    kind: TermKind,
-    external: &Atom,
-    settings: &VakintSettings,
-    capture: LoweredCapture,
-    stats: &LowerStats,
-) -> Result<LoweredCapture> {
-    take_call(kind, external, settings, capture, stats, "test")
-}
-
 /// Tests: a request with one necklace term whose single root (external
 /// `p(edge)`, nothing captured) is delivered, then [`end_necklace`] with
 /// `restore`; returns the harvest.
@@ -1898,10 +1816,9 @@ pub(super) fn necklace_for_tests(
             label: "test/necklace".into(),
             depth: 1,
             provenance: BTreeMap::new(),
-            ir_outer_multi_loop: IrOuterRoute::Refused,
         },
         || {
-            begin_necklace(1);
+            begin_necklace(1, &[]);
             let slot = claim("test", RootClosure::Metric, EdgeIndex::from(edge))?
                 .ok_or_else(|| eyre::eyre!("no slot"))?;
             deliver(slot, &Atom::Zero)?;
@@ -1911,8 +1828,8 @@ pub(super) fn necklace_for_tests(
     Ok(harvest)
 }
 
-/// Tests: [`check_atom`].
+/// Tests: [`check_record_atom`].
 #[cfg(test)]
 pub(super) fn check_atom_for_tests(atom: &Atom, epsilon: Symbol, allow_epsilon: bool) -> Result<()> {
-    check_atom(atom, epsilon, allow_epsilon, "test", "atom")
+    check_record_atom(atom, epsilon, allow_epsilon, Some(&function!(S.p, 2)), "test", "atom")
 }
