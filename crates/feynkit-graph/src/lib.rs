@@ -48,7 +48,9 @@ pub use integrals::{
     IntegralFamily, IntegralFamilyError, IntegralMapping, PropagatorMapping, QuadraticMomentum,
 };
 #[cfg(feature = "svg")]
-pub use linnest::svg::{HighlightOverlap, HighlightStyle};
+pub use linnest::svg::{
+    CountertermScheme, HighlightDetails, HighlightOverlap, HighlightStyle, HullOptions,
+};
 pub use numerator_interface::{NumeratorInterface, NumeratorSourceLabels, SourceNotationCache};
 pub use power_counting::DOD;
 #[cfg(feature = "svg")]
@@ -536,6 +538,8 @@ pub enum DiagramError {
         "tensor source notation cannot preserve explicit-index collision history; use trusted native tensor persistence"
     )]
     LossyTensorSourceHistory,
+    #[error("cannot render diagram: {0}")]
+    Drawing(String),
     #[error(transparent)]
     IntegralFamily(#[from] IntegralFamilyError),
     #[error("cannot expand UV counterterm: {0}")]
@@ -3639,7 +3643,7 @@ mod tests {
     use serde_json::Value;
 
     #[cfg(feature = "svg")]
-    use crate::{HighlightLayer, HighlightStyle, SceneOptions};
+    use crate::{HighlightLayer, HighlightOverlap, HighlightStyle, SceneOptions};
 
     use super::*;
     use feynkit_kinematics::SignOrZero;
@@ -4487,6 +4491,7 @@ mod tests {
                     None,
                     &SceneOptions {
                         split_initial_state,
+                        overlap: HighlightOverlap::Casings,
                         ..Default::default()
                     },
                 )
