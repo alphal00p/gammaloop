@@ -437,7 +437,7 @@ impl PropagatorInsertionEvaluator {
         Ok(terms)
     }
 
-    fn unit_scalar_bubble(
+    pub(super) fn unit_scalar_bubble(
         &self,
         insertion: &FeynmanDiagram,
         vakint: &Vakint,

@@ -21,9 +21,12 @@
 //! Taylor shape `|D_j|` per remainder and, at the outer Taylor, `RR_TAYLOR`
 //! with `|P_i|` and `|D_j|`.
 
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
-use eyre::{Result, eyre};
+use eyre::{Result, ensure, eyre};
 use linnet::half_edge::{
     involution::{EdgeIndex, HedgePair},
     subgraph::{Inclusion, InternalSubGraph, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps},
@@ -126,6 +129,7 @@ fn guided_shrunken_sub_lmb(
     externals: SuBitGraph,
     marked: Option<EdgeIndex>,
     numerator: Option<symbolica::atom::AtomView<'_>>,
+    avoid: &BTreeSet<EdgeIndex>,
 ) -> Result<Option<LoopMomentumBasis>> {
     let g = &graph.underlying;
     let remainder = outer.subtract(&shrunken.filter);
@@ -151,6 +155,7 @@ fn guided_shrunken_sub_lmb(
         &contracted_externals,
         marked,
         profile.as_ref(),
+        avoid,
     );
     if log_level() >= 1 {
         eprintln!(
@@ -178,6 +183,34 @@ fn guided_shrunken_sub_lmb(
     Ok(Some(lmb))
 }
 
+/// The edges of `region` incident to a vertex whose numerator carries an
+/// ε-dependent power (a tagged skeleton vertex, `(−Q²/μ²)^(−mε)`;
+/// lane-onegraph).
+pub(crate) fn analytic_line_edges(graph: &Graph, region: &SuBitGraph) -> BTreeSet<EdgeIndex> {
+    use symbolica::atom::{AtomCore, AtomView};
+    let tagged = |node: linnet::half_edge::NodeIndex| {
+        let value = &graph.underlying[node].num.value;
+        let mut found = false;
+        if value.contains_symbol(crate::utils::GS.dim_epsilon) {
+            value.visitor(&mut |part| {
+                found |= matches!(part, AtomView::Pow(p)
+                    if p.get_exp().contains_symbol(crate::utils::GS.dim_epsilon));
+                !found
+            });
+        }
+        found
+    };
+    let mut edges = BTreeSet::new();
+    for (pair, edge, _) in graph.underlying.iter_edges_of(region) {
+        if let HedgePair::Paired { source, sink } = pair
+            && (tagged(graph.underlying.node_id(source)) || tagged(graph.underlying.node_id(sink)))
+        {
+            edges.insert(edge);
+        }
+    }
+    edges
+}
+
 /// The remainder basis: the num-est guided basis, or the depth-first one
 /// when the remainder has no boundary flow.
 pub(crate) fn remainder_basis(
@@ -188,14 +221,28 @@ pub(crate) fn remainder_basis(
     marked: Option<EdgeIndex>,
     numerator: Option<symbolica::atom::AtomView<'_>>,
 ) -> Result<LoopMomentumBasis> {
-    if let Some(lmb) =
-        guided_shrunken_sub_lmb(graph, outer, shrunken, externals.clone(), marked, numerator)?
-    {
-        return Ok(lmb);
+    // lane-onegraph (ported onto num-est at the consolidation): a tagged
+    // skeleton vertex carries (−Q²/μ²)^(−mε) on its line; the boundary
+    // momenta are routed around such lines (the first component of the
+    // enumeration key), so the line weight sees loop momenta only and is
+    // never Taylor-expanded in an outer momentum. Value neutral (R* is
+    // routing independent); without tagged lines the key is unchanged.
+    let avoid = analytic_line_edges(graph, &outer.subtract(&shrunken.filter));
+    let lmb = match guided_shrunken_sub_lmb(graph, outer, shrunken, externals.clone(), marked, numerator, &avoid)? {
+        Some(lmb) => lmb,
+        // No guide (a remainder without boundary flow): the production basis.
+        None => graph.shrunken_sub_lmb(outer, shrunken, externals).map_err(|e| eyre!("{e}"))?,
+    };
+    // No tagged-vertex line may carry an external momentum.
+    for &edge in &avoid {
+        ensure!(
+            lmb.ext_atom::<symbolica::atom::Atom>(edge, crate::utils::GS.emr_mom, &[], true)
+                .is_zero(),
+            "{}: the tagged-vertex line {edge:?} carries an external momentum and no routing avoids it",
+            graph.name
+        );
     }
-    graph
-        .shrunken_sub_lmb(outer, shrunken, externals)
-        .map_err(|e| eyre!("{e}"))
+    Ok(lmb)
 }
 
 
@@ -485,6 +532,7 @@ fn enumerate_guide<G: GraphAccess>(
     externals: &SuBitGraph,
     marked: Option<EdgeIndex>,
     profile: Option<&super::routing_num::NumeratorProfile>,
+    avoid: &BTreeSet<EdgeIndex>,
 ) -> Option<Guide> {
     let mut nodes = BTreeMap::new();
     let node_of = |node: usize, nodes: &mut BTreeMap<usize, usize>| {
@@ -591,14 +639,19 @@ fn enumerate_guide<G: GraphAccess>(
         }
         est
     };
-    let key = |c: &TreeCost, est: f64| -> (u64, u64, u64, u64, u64) {
+    // lane-onegraph: arcs of tagged-vertex lines; a tree routing a boundary
+    // momentum through one of them ranks after every tree that does not
+    // (zero for every graph without tagged vertices: the key is unchanged).
+    let avoid_arcs: Vec<usize> = (0..arcs.len()).filter(|&i| avoid.contains(&arcs[i].edge)).collect();
+    let key = |c: &TreeCost, est: f64| -> (u64, u64, u64, u64, u64, u64) {
+        let tagged = avoid_arcs.iter().filter(|&&i| c.arc_roots[i] > 0).count() as u64;
         let m = u64::from(c.marked_root);
         let total = (c.loop_terms + c.root_terms) as u64;
         let (rd, lt) = (c.root_dens as u64, c.loop_terms as u64);
         // a non-negative f64 orders as its bits
-        (est.max(0.0).to_bits(), total, m, rd, lt)
+        (tagged, est.max(0.0).to_bits(), total, m, rd, lt)
     };
-    let mut best: Option<((u64, u64, u64, u64, u64), Vec<usize>)> = None;
+    let mut best: Option<((u64, u64, u64, u64, u64, u64), Vec<usize>)> = None;
     let mut count = 0usize;
     // Backtracking over arcs: include (if acyclic) or exclude.
     fn walk(
