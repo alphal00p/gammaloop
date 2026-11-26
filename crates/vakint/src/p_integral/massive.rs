@@ -364,6 +364,41 @@ fn lowering_mode() -> &'static str {
     MODE.as_str()
 }
 
+/// The Forcer inputs of one batched closure request (Forcer selected, or
+/// RustRed above the rank limit): its reciprocal line squares absorbed first
+/// (`super::reciprocal::absorb`), one input per derived request, each on the
+/// request's family and external head (so its scale powers stay those of
+/// the request) and returned for the same closure owner; requests without
+/// parts are skipped.
+fn forcer_inputs(
+    request: &crate::p_integral::PropagatorRequest,
+    settings: &crate::VakintSettings,
+) -> Result<Vec<forcer::ForcerInput>, VakintError> {
+    let epsilon = vk_symbol!(&settings.epsilon_symbol);
+    let derived = super::reciprocal::absorb_request(request)?;
+    let children = match &derived {
+        Some(derived) => derived
+            .iter()
+            .map(|child| (child.powers.as_slice(), child.numerator.as_view()))
+            .collect::<Vec<_>>(),
+        None => vec![(request.powers, request.canonical_numerator)],
+    };
+    let mut inputs = Vec::with_capacity(children.len());
+    for (powers, numerator) in children {
+        if let Some(input) = forcer::forcer_input_with_epsilon(
+            request.family,
+            powers,
+            numerator,
+            &request.external,
+            epsilon,
+        )? && !input.parts.is_empty()
+        {
+            inputs.push(input);
+        }
+    }
+    Ok(inputs)
+}
+
 /// Highest power of loop momenta in a scalar p-integral numerator: `dot(k,k)`
 /// counts two, `dot(k,p)` one (an upper bound for nested sums).
 pub(crate) fn loop_rank(view: AtomView) -> usize {
@@ -892,7 +927,19 @@ impl MassiveClosure {
         let matching = std::time::Instant::now();
         let cut = match direct::match_cut(vakint, settings, &input.topology, &head)? {
             Ok(Some(cut)) => cut,
-            Ok(None) => return Ok(Ok(empty())),
+            Ok(None) => {
+                // Scaleless by the line powers: zero only as the numerator allows.
+                return Ok(
+                    match direct::scaleless_cut(
+                        &input.topology,
+                        &input.routing,
+                        direct::NumeratorSource::Single(input.numerator.as_view()),
+                    )? {
+                        Ok(()) => Ok(empty()),
+                        Err(declined) => Err(declined.0),
+                    },
+                );
+            }
             Err(declined) => return Ok(Err(declined.0)),
         };
         stats.match_seconds += matching.elapsed().as_secs_f64();
@@ -946,7 +993,23 @@ impl MassiveClosure {
         let matching = std::time::Instant::now();
         let cut = match direct::match_cut(vakint, settings, topology, &head)? {
             Ok(Some(cut)) => cut,
-            Ok(None) => return Ok(Ok(empty())),
+            Ok(None) => {
+                // Scaleless by the line powers: zero only as the numerator allows.
+                return Ok(
+                    match direct::scaleless_cut(
+                        topology,
+                        routing,
+                        direct::NumeratorSource::Blocks {
+                            blocks,
+                            terms,
+                            cache,
+                        },
+                    )? {
+                        Ok(()) => Ok(empty()),
+                        Err(declined) => Err(declined.0),
+                    },
+                );
+            }
             Err(declined) => return Ok(Err(declined.0)),
         };
         stats.match_seconds += matching.elapsed().as_secs_f64();
@@ -1017,7 +1080,19 @@ impl MassiveClosure {
         let matching = std::time::Instant::now();
         let cut = match direct::match_cut(vakint, settings, &input.topology, &head)? {
             Ok(Some(cut)) => cut,
-            Ok(None) => return Ok(Ok(Atom::Zero)),
+            Ok(None) => {
+                // Scaleless by the line powers: zero only as the numerator allows.
+                return Ok(
+                    match direct::scaleless_cut(
+                        &input.topology,
+                        &input.routing,
+                        direct::NumeratorSource::Single(input.numerator.as_view()),
+                    )? {
+                        Ok(()) => Ok(Atom::Zero),
+                        Err(declined) => Err(declined),
+                    },
+                );
+            }
             Err(declined) => return Ok(Err(declined)),
         };
         stats.match_seconds += matching.elapsed().as_secs_f64();
@@ -1425,14 +1500,7 @@ impl MassiveClosure {
                                     "batched massive closures need one master mode",
                                 ));
                             }
-                            if let Some(input) = forcer::forcer_input_with_epsilon(
-                                request.family,
-                                request.powers,
-                                request.canonical_numerator,
-                                &request.external,
-                                vk_symbol!(&settings.epsilon_symbol),
-                            )? && !input.parts.is_empty()
-                            {
+                            for input in forcer_inputs(&request, settings)? {
                                 forcer_requests.push(input);
                                 forcer_owners.push((owner, request.family.loops));
                             }
@@ -1447,14 +1515,7 @@ impl MassiveClosure {
                                     "batched massive closures need one master mode",
                                 ));
                             }
-                            if let Some(input) = forcer::forcer_input_with_epsilon(
-                                request.family,
-                                request.powers,
-                                request.canonical_numerator,
-                                &request.external,
-                                vk_symbol!(&settings.epsilon_symbol),
-                            )? && !input.parts.is_empty()
-                            {
+                            for input in forcer_inputs(&request, settings)? {
                                 forcer_requests.push(input);
                                 forcer_owners.push((owner, request.family.loops));
                             }

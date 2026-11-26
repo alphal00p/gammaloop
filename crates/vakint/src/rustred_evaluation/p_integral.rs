@@ -906,20 +906,41 @@ fn fold_request(
     epsilon: Symbol,
 ) -> Result<Arc<FoldedRequest>, VakintError> {
     let _timing = crate::timing::lower();
-    let key = request_memo_enabled().then(|| RequestKey {
+    let key = request_key(request, epsilon);
+    if let Some(found) = memo_hit(handle, key.as_ref()) {
+        return Ok(found);
+    }
+    fold_request_missed(handle, settings, request, forms, epsilon, key)
+}
+
+/// The request memo key of `request` (`None` when the memo is off).
+fn request_key(request: &PropagatorRequest, epsilon: Symbol) -> Option<RequestKey> {
+    request_memo_enabled().then(|| RequestKey {
         epsilon,
         family: request.family.name,
         powers: request.powers.to_vec(),
         external: request.external.clone(),
         numerator: request.canonical_numerator.to_owned(),
         zero_prune: super::p_zero::zero_prune(),
-    });
-    if let Some(key) = &key
-        && let Some(found) = handle.request_memo().get(key)
-    {
-        with_stats(|stats| stats.memo_hits += 1);
-        return Ok(found);
-    }
+    })
+}
+
+/// The memoized folded request of `key`, counted as a memo hit.
+fn memo_hit(handle: &PLibraryHandle, key: Option<&RequestKey>) -> Option<Arc<FoldedRequest>> {
+    let found = handle.request_memo().get(key?)?;
+    with_stats(|stats| stats.memo_hits += 1);
+    Some(found)
+}
+
+/// [`fold_request`] after a memo miss on `key`.
+fn fold_request_missed(
+    handle: &PLibraryHandle,
+    settings: &VakintSettings,
+    request: &PropagatorRequest,
+    forms: &mut BTreeMap<PresentationId, BTreeMap<PDot, AffineSlotForm>>,
+    epsilon: Symbol,
+    key: Option<RequestKey>,
+) -> Result<Arc<FoldedRequest>, VakintError> {
     // vk5l-physrun (rule 17): every request first through the direct reader
     // (Horner over its loop-factor trie) and the Horner slot substitution; the
     // folded inputs are those of the split and lowering below, which run when
@@ -1837,17 +1858,38 @@ pub(crate) fn fold_requests(
     let _timing = crate::timing::lower();
     let epsilon = vk_symbol!(&settings.epsilon_symbol);
     let mut forms = BTreeMap::new();
-    // Reciprocal line squares raise their lines term by term before any key
-    // is collected (p_integral::reciprocal); polynomial batches pass as they are.
-    let absorbed = crate::p_integral::reciprocal::Absorbed::of(requests)?;
-    let requests = absorbed.requests(requests);
     // Every request split, lowered and folded (or taken from the request
     // memo); the batch's folded inputs are the sums of the requests' (rational
     // sums are exact: the order of the requests does not change them).
-    let folded_requests = requests
-        .iter()
-        .map(|request| fold_request(handle, settings, request, &mut forms, epsilon))
-        .collect::<Result<Vec<_>, VakintError>>()?;
+    // Reciprocal line squares raise their lines term by term before any key
+    // is collected (p_integral::reciprocal). The memo holds only requests
+    // without them (derived requests and polynomial ones), so a memo hit is
+    // served before the reciprocal scan: only a missed request is scanned.
+    let mut folded_requests = Vec::with_capacity(requests.len());
+    for request in requests {
+        let key = request_key(request, epsilon);
+        if let Some(found) = memo_hit(handle, key.as_ref()) {
+            folded_requests.push(found);
+            continue;
+        }
+        match crate::p_integral::reciprocal::absorb_request(request)? {
+            None => folded_requests.push(fold_request_missed(
+                handle, settings, request, &mut forms, epsilon, key,
+            )?),
+            Some(derived) => {
+                for child in &derived {
+                    let child = PropagatorRequest {
+                        family: request.family,
+                        powers: &child.powers,
+                        canonical_numerator: child.numerator.as_view(),
+                        external: request.external.clone(),
+                    };
+                    folded_requests
+                        .push(fold_request(handle, settings, &child, &mut forms, epsilon)?);
+                }
+            }
+        }
+    }
     with_stats(|stats| {
         stats.channels = folded_requests
             .iter()

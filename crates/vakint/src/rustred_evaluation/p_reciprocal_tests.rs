@@ -445,7 +445,10 @@ fn a_reciprocal_lifts_a_scaleless_sector() {
         super::p_lowering::lower_request(&settings, &handle, &scaleless.request(), &mut stats)
             .unwrap()
             .unwrap_err();
-    assert_eq!(declined.0, "a reciprocal loop factor in a scaleless cut");
+    assert_eq!(
+        declined.0,
+        "a scaleless cut with a numerator that is not a certified polynomial"
+    );
     assert_same(
         &engine,
         &settings,
@@ -458,7 +461,7 @@ fn a_reciprocal_lifts_a_scaleless_sector() {
 /// The same lift through the public API: `PGraph::normalize` decides
 /// scalelessness from the line powers before any request exists, so the
 /// numerator's reciprocal line squares must be seen there
-/// (`reciprocal::lift_scaleless`). Terms that stay scaleless vanish, terms
+/// (`reciprocal::lift_graph`). Terms that stay scaleless vanish, terms
 /// with different shifts are kept exactly, a reciprocal that cannot lift the
 /// graph leaves it zero, and an unmatched reciprocal is refused by name.
 #[test]
@@ -507,52 +510,53 @@ fn the_public_api_lifts_a_scaleless_graph() {
 }
 
 /// The direct reader's cut match (`p_lowering::match_cut`, used for massive
-/// closures and boundary blocks) sees only the topology: a graph scaleless
-/// through a pinched line is matched with that line restored and marked
-/// scaleless, so that a closure numerator with a reciprocal is declined to
-/// the ordinary path (which lifts it) while a polynomial one stays zero.
+/// closures and boundary blocks) sees only the topology: a graph scaleless by
+/// its powers has no cut, and `p_lowering::scaleless_cut` decides with the
+/// numerator: a certified polynomial is zero, a reciprocal that lifts the
+/// graph is declined to the ordinary path (which lifts it), an unmatched
+/// one is refused as on the ordinary path.
 #[test]
 fn a_pinched_scaleless_cut_is_declined_only_with_a_reciprocal() {
     let engine = engine();
     let settings = settings();
     let head = parse("p(1)");
-    let handle = engine.p_library().unwrap();
-    let mut stats = super::p_lowering::DirectStats::default();
-    let cut =
-        super::p_lowering::match_cut(&engine, &settings, &parse("topo(P1L(p(1),1,0))"), &head)
-            .unwrap()
-            .unwrap()
-            .expect("a pinched scaleless cut has a cut");
-    assert!(cut.scaleless);
-    for (numerator, declined) in [
-        ("x*dot(k(1),p(1))", false),
-        ("x/dot(k(1)-p(1),k(1)-p(1))", true),
-    ] {
-        let lowered = super::p_lowering::lower_closure(
-            &settings,
-            &handle,
-            &cut,
-            &[],
-            parse(numerator).as_view(),
-            &mut stats,
-        )
-        .unwrap();
-        match lowered {
-            Ok(folded) => assert!(!declined && folded.is_empty(), "{numerator}"),
-            Err(reason) => {
-                assert!(declined, "{numerator}: {}", reason.0);
-                assert_eq!(reason.0, "a reciprocal loop factor in a scaleless cut");
-            }
+    let routing = [
+        (parse("k(1)"), parse("k(1)")),
+        (parse("p(1)"), parse("p(1)")),
+    ];
+    for topology in ["topo(P1L(p(1),1,0))", "topo(P1L(p(1),0,0))"] {
+        let topology = parse(topology);
+        assert!(
+            super::p_lowering::match_cut(&engine, &settings, &topology, &head)
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+        let decide = |numerator: &str| {
+            let numerator = parse(numerator);
+            super::p_lowering::scaleless_cut(
+                &topology,
+                &routing,
+                super::p_lowering::NumeratorSource::Single(numerator.as_view()),
+            )
+        };
+        assert!(decide("x*dot(k(1),p(1))").unwrap().is_ok());
+        let lifted = decide("x/dot(k(1)-p(1),k(1)-p(1))");
+        if topology.to_string().contains("1,0") {
+            assert!(
+                lifted
+                    .unwrap()
+                    .unwrap_err()
+                    .0
+                    .contains("lifts a scaleless cut")
+            );
+        } else {
+            // Both lines pinched: one reciprocal leaves a tadpole, zero.
+            assert!(lifted.unwrap().is_ok());
         }
+        let refused = decide("x/dot(k(1)+2*p(1),k(1)+2*p(1))").unwrap_err();
+        assert!(refused.to_string().contains("reciprocal numerator factor"));
     }
-    // Both lines pinched: restoring them gives the bubble, so the cut is
-    // matched and marked scaleless too.
-    let both =
-        super::p_lowering::match_cut(&engine, &settings, &parse("topo(P1L(p(1),0,0))"), &head)
-            .unwrap()
-            .unwrap()
-            .expect("restoring both lines gives the bubble");
-    assert!(both.scaleless);
 }
 
 /// Replay of a dumped split input with reciprocal line squares

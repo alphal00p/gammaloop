@@ -399,3 +399,86 @@ fn forcer_reduces_a_reciprocal_as_the_raised_request() {
         }
     }
 }
+
+/// Review 2, finding 6: powers outside the representable range are typed
+/// input errors of the absorption (never a panic): the negated minimum
+/// exponent, the shift product `n·m`, the shifted power, the sum of shifts
+/// in a product and a non-machine exponent.
+#[test]
+fn out_of_range_powers_are_refused_by_the_absorption() {
+    let external = parse("p(1)");
+    for (powers, text) in [
+        (vec![1, 1], "dot(k(1),k(1))^(-9223372036854775807)"),
+        (vec![1, 1], "dot(k(1),k(1))^(-9223372036854775808)"),
+        (vec![i64::MAX, 1], "1/dot(k(1),k(1))"),
+        (vec![1, 1], "(x*dot(k(1),k(1))^2)^(-4611686018427387904)"),
+        (
+            vec![1, 1],
+            "dot(k(1),k(1))^(-9223372036854775807)/(2*dot(k(1),k(1)))",
+        ),
+        (vec![1, 1], "dot(k(1),k(1))^(-100000000000000000000)"),
+        (vec![1, -9223372036854775807], "1/dot(k(1)-p(1),k(1)-p(1))"),
+    ] {
+        let numerator = parse(text);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            absorb(family("P1L"), &powers, numerator.as_view(), &external)
+        }));
+        match outcome {
+            Ok(Err(error)) => assert!(error.to_string().contains("range"), "{text}: {error}"),
+            Ok(Ok(derived)) => panic!("{text} on {powers:?}: absorbed as {derived:?}"),
+            Err(_) => panic!("{text} on {powers:?}: panicked"),
+        }
+    }
+}
+
+/// Review 2, finding 7: the match does not depend on how a line square is
+/// written. Multiword rational factors are exact, factored or expanded; a
+/// high power of a line square matches expanded as it does unexpanded; a
+/// near miss of the expanded power is refused.
+#[test]
+fn line_square_matching_is_representation_independent() {
+    let external = parse("p(1)");
+    // P1L line 2 is k(1)-p(1) in the head p(1).
+    let d = "(dot(k(1),k(1))-2*dot(k(1),p(1))+dot(p(1),p(1)))";
+    let expanded_power = |m: i64| parse(&format!("{d}^{m}")).expand();
+    let single = |numerator: Atom| {
+        let derived = absorb(family("P1L"), &[1, 1], numerator.as_view(), &external)
+            .unwrap_or_else(|error| panic!("{numerator}: {error}"))
+            .unwrap();
+        assert_eq!(derived.len(), 1, "{numerator}");
+        derived.into_iter().next().unwrap()
+    };
+    for lambda in ["2^100", "2^100/3^50", "-7^40/5^30"] {
+        let lambda = parse(lambda);
+        for numerator in [
+            parse("x") / (&lambda * parse("dot(k(1)-p(1),k(1)-p(1))")),
+            parse("x") / (&lambda * parse(d)).expand(),
+        ] {
+            let derived = single(numerator.clone());
+            assert_eq!(derived.shift, vec![0, 1], "{numerator}");
+            assert_exact(
+                &derived.numerator,
+                &(parse("x") / &lambda),
+                &numerator.to_string(),
+            );
+        }
+    }
+    for m in [8, 9, 12] {
+        for numerator in [
+            parse("x") / expanded_power(m),
+            parse("x") * parse(d).pow(Atom::num(-m)),
+            parse(&format!("x/(3/2*{d})^{m}")).expand(),
+        ] {
+            let derived = single(numerator.clone());
+            assert_eq!(derived.shift, vec![0, m], "m = {m}: {numerator}");
+        }
+        // A near miss: one term too many.
+        let near =
+            parse("x") / (expanded_power(m) + parse("dot(k(1),p(1))^2").pow(Atom::num(m / 2)));
+        let error = absorb(family("P1L"), &[1, 1], near.as_view(), &external).unwrap_err();
+        assert!(
+            error.to_string().contains("reciprocal numerator factor"),
+            "{error}"
+        );
+    }
+}

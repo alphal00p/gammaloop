@@ -34,14 +34,32 @@ numerator * topo(prop(id, edge(a, b), momentum, 0, power) * ...)
 - Numerator: a polynomial in `dot(k(j),k(l))`, `dot(k(j),p(i))`, `dot(p(i),p(i))` (or the contracted index form
   `k(j,mu)*p(i,mu)`), with any ε- or parameter-dependent scalar coefficients.
   - Other external vectors `p(m)`, `m != i`, may appear only in loop-momentum-free factors.
-  - Reciprocal line squares: a factor `1/(λ·dot(q,q)^m)^n` (any written form whose expansion is that, `λ` rational,
-    `q` a line momentum up to sign, any current power of that line) is absorbed term by term before keys are
-    collected: the numerator is split by its vector of reciprocal powers and each part becomes a request on the same
-    family with that line raised by `n·m`, times `λ^-n` (`p_integral::reciprocal`; with propagators `1/dot(q,q)^a` no
-    sign arises). A loop-dependent reciprocal that is no line square, or a non-integer power, is refused by name.
-    A graph scaleless by its line powers alone is not zero when such a reciprocal raises a pinched line out of the
-    scaleless sector: normalization raises the graph by the largest shift of the terms that are not scaleless and
-    multiplies each term by the line squares it lacks (`reciprocal::lift_scaleless`); terms that stay scaleless vanish.
+  - Reciprocal line squares: a factor `1/(λ·dot(q,q)^m)^n` (any written form whose expansion is that, dot or
+    contracted-index spelling, `λ` an exact rational of any size, `q` a line momentum up to sign, any `m >= 1`, any
+    current power of that line) is absorbed term by term before keys are collected: the numerator is split by its
+    vector of reciprocal powers and each part becomes a request on the same family with that line raised by `n·m`,
+    times `λ^-n` (`p_integral::reciprocal`; with propagators `1/dot(q,q)^a` no sign arises). A reciprocal whose base
+    expands to a nonzero loop-free value is that value's reciprocal (a spectator); an identically zero base, a
+    loop-dependent reciprocal that is no line square, or a non-integer power is refused by name. Lines with equal
+    squares (equal or opposite momenta, merged by normalization) count as one line. Exponents, shifts and derived
+    powers are checked: an absolute line power above `2^20` is refused as out of range.
+  - Pinched lines and scaleless graphs: before normalization contracts a line of power `<= 0` (or decides from the
+    powers alone that the graph is scaleless), the numerator's reciprocal line squares are matched to the graph's own
+    lines (`reciprocal::lift_graph`): a term whose raised graph is scaleless vanishes, the pinched lines are raised by
+    the largest shift of the other terms and each term is multiplied by the line squares it lacks. A zero decided from
+    the topology (normalization, a scaleless sector of the split, the direct reader's scaleless cut) requires a
+    numerator that is a polynomial in the loop momenta with loop-free spectators; anything else (an exponential of a
+    loop momentum, a reciprocal inside a function, an unmatched reciprocal) is refused with the factor named, on the
+    ordinary and the direct closure paths alike (`p_lowering::scaleless_cut`).
+  - Cost for polynomial numerators (what was measured, nothing more): in the folded RustRed path a request served
+    by the request memo is not scanned for reciprocals (the memo holds only reciprocal-free requests, and it is
+    consulted first); a missed request is scanned once, one pass over the parsed numerator, measured at 0.020-0.023 s
+    for each 6.1-7.1 MB parsed numerator of the 43753 replay (a single-threaded scan, on a heavily loaded host; an
+    extrapolation gives a few tenths of a second per 100 MB parsed, beside a split that costs seconds). The unfolded
+    reduction, the single-request Forcer entry and the public normalization of a pinched or scaleless graph also
+    scan once per request; a scaleless cut of the direct reader certifies its numerator once (once per block for the
+    remainder boundary). End-to-end timings of the cleared 43753 request (cold and warm, alternating with the base)
+    did not resolve a difference: the host's load varied them by up to tenfold.
 - Metric: vakint's Minkowski metric (+,-,-,-). Propagators are `1/(k_e^2)^a`. The Euclidean scale is
   `Q^2 = -dot(p(i),p(i))`, which is positive for spacelike `p(i)`.
 - Short form: `topo(NAME(±p(i), a_1, ..., a_N))`.

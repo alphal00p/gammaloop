@@ -1664,27 +1664,47 @@ impl VakintTerm {
         if infer_kind(self.integral.as_view())? != IntegralKind::Propagator {
             // The same scaleless rule makes a massless vacuum integral zero.
             if input::is_massless_vacuum(self.integral.as_view()) {
+                // Zero only for a polynomial numerator (a loop-dependent
+                // reciprocal could carry an external scale).
+                reciprocal::certify_polynomial(
+                    format_args!("the vacuum graph {}", self.integral),
+                    self.numerator.as_view(),
+                )?;
                 self.numerator = Atom::Zero;
                 return Ok(false);
             }
             return Ok(true);
         }
-        let mut normalized = PGraph::parse(self.integral.as_view())?.normalize()?;
-        if matches!(normalized, Normalized::Zero)
+        let graph = PGraph::parse(self.integral.as_view())?;
+        let mut normalized = graph.clone().normalize()?;
+        // Reciprocal line squares of the numerator are matched to the graph's
+        // own lines before normalization contracts a pinched line (power
+        // <= 0) or decides scalelessness from the powers alone
+        // (`reciprocal::lift_graph`); other graphs keep them for the
+        // request-level absorption.
+        if (matches!(normalized, Normalized::Zero) || reciprocal::has_pinched_loop_line(&graph))
             && reciprocal::has_reciprocal_loop_factor(self.numerator.as_view())
         {
-            // Reciprocal line squares can raise pinched lines out of the
-            // scaleless sector (`reciprocal::lift_scaleless`).
-            let graph = PGraph::parse(self.integral.as_view())?;
-            if let Some((lifted, numerator)) =
-                reciprocal::lift_scaleless(&graph, self.numerator.as_view())?
-            {
-                self.numerator = numerator;
-                normalized = lifted.normalize()?;
+            match reciprocal::lift_graph(&graph, self.numerator.as_view())? {
+                reciprocal::GraphLift::Unchanged => {}
+                reciprocal::GraphLift::Zero => {
+                    self.numerator = Atom::Zero;
+                    return Ok(false);
+                }
+                reciprocal::GraphLift::Lifted(lifted, numerator) => {
+                    self.numerator = numerator;
+                    normalized = lifted.normalize()?;
+                }
             }
         }
         match normalized {
             Normalized::Zero => {
+                // A zero from the topology alone needs a certified polynomial
+                // numerator (loop-free spectators are arbitrary).
+                reciprocal::certify_polynomial(
+                    format_args!("the graph {}", self.integral),
+                    self.numerator.as_view(),
+                )?;
                 self.numerator = Atom::Zero;
                 Ok(false)
             }

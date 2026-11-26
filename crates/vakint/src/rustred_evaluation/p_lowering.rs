@@ -888,14 +888,9 @@ pub(crate) struct MatchedCut {
 }
 
 /// Normalize and match the cut graph `topology` once, as the ordinary path
-/// does for every closure term. `Ok(None)` when the normalized graph is
-/// scaleless and stays so with its pinched lines restored (an exact zero for
-/// any numerator). A graph that is scaleless only through pinched lines
-/// (power `<= 0`) can be lifted by a reciprocal line square of the closure
-/// numerator: its cut is that of the graph with those lines at power 1,
-/// marked `scaleless`, so that [`lower_closure_source`] reads no more than
-/// whether the numerator holds a reciprocal (zero without one, a decline to
-/// the ordinary path, which absorbs it, with one).
+/// does for every closure term. `Ok(None)` when the graph is scaleless by its
+/// line powers: whether the closure vanishes depends on its numerator, which
+/// [`scaleless_cut`] decides (no backend selection is involved).
 pub(crate) fn match_cut(
     vakint: &Vakint,
     settings: &VakintSettings,
@@ -909,33 +904,7 @@ pub(crate) fn match_cut(
         vectors: Vec::new(),
     };
     if !term.normalize_propagator()? {
-        let Ok(mut graph) = crate::p_integral::PGraph::parse(topology.as_view()) else {
-            return Ok(Ok(None));
-        };
-        let mut pinched = false;
-        for line in &mut graph.lines {
-            if line.power <= 0 && line.momentum.contains_symbol(S.k) {
-                line.power = 1;
-                pinched = true;
-            }
-        }
-        if !pinched
-            || matches!(
-                graph.clone().normalize()?,
-                crate::p_integral::Normalized::Zero
-            )
-        {
-            return Ok(Ok(None));
-        }
-        return Ok(
-            match match_cut(vakint, settings, &graph.to_atom(), closure_head) {
-                Ok(Ok(Some(mut cut))) => {
-                    cut.scaleless = true;
-                    Ok(Some(cut))
-                }
-                _ => Err(Declined("a scaleless cut with pinched lines")),
-            },
-        );
+        return Ok(Ok(None));
     }
     vakint.validate_settings(settings)?;
     let external = term.propagator_external()?.ok_or_else(|| {
@@ -1058,6 +1027,79 @@ pub(crate) struct BlockReadCache {
     /// Block reads served from the cache / performed.
     pub hits: usize,
     pub reads: usize,
+    /// Per block, whether it is a certified polynomial in the loop momenta
+    /// (asked on scaleless cuts only; each block is scanned once).
+    certified: HashMap<usize, bool>,
+}
+
+/// Whether every part of `source` is a polynomial in the loop momenta with
+/// loop-free spectators ([`reciprocal::polynomial_in_loop_momenta`]).
+///
+/// [`reciprocal::polynomial_in_loop_momenta`]: crate::p_integral::reciprocal::polynomial_in_loop_momenta
+fn certified_source(source: &mut NumeratorSource<'_>) -> bool {
+    use crate::p_integral::reciprocal::polynomial_in_loop_momenta as polynomial;
+    match source {
+        NumeratorSource::Single(numerator) => polynomial(*numerator).is_ok(),
+        NumeratorSource::Blocks {
+            blocks,
+            terms,
+            cache,
+        } => terms.iter().all(|(block, coefficient)| {
+            *cache
+                .certified
+                .entry(*block)
+                .or_insert_with(|| polynomial(blocks[*block].as_view()).is_ok())
+                && polynomial(coefficient.as_view()).is_ok()
+        }),
+    }
+}
+
+/// The closure of a numerator on a cut graph that is scaleless by its line
+/// powers ([`match_cut`] returned `Ok(None)`). `Ok(Ok(()))`: an exact zero,
+/// either because every part of the numerator is a certified polynomial in
+/// the loop momenta with loop-free spectators (no backend is selected, so no
+/// setting such as the rank limit is involved), or because the ordinary
+/// normalization certifies it term by term. Otherwise the routed numerator
+/// takes exactly the ordinary path's normalization
+/// ([`VakintTerm::normalize_propagator`]): its refusal (an unmatched or
+/// non-polynomial factor) is returned as the error, as on the ordinary path,
+/// and a reciprocal line square that lifts the graph is declined to the
+/// ordinary path, which absorbs it.
+pub(crate) fn scaleless_cut(
+    topology: &Atom,
+    routing: &[(Atom, Atom)],
+    mut source: NumeratorSource<'_>,
+) -> Result<Result<(), Declined>, VakintError> {
+    if certified_source(&mut source) {
+        return Ok(Ok(()));
+    }
+    let numerator = match source {
+        NumeratorSource::Single(numerator) => numerator.to_owned(),
+        NumeratorSource::Blocks { blocks, terms, .. } => {
+            let products = terms
+                .iter()
+                .map(|(block, coefficient)| &blocks[*block] * coefficient)
+                .collect::<Vec<_>>();
+            Atom::add_many(products.iter())
+        }
+    };
+    // The ordinary closure input `numerator(routing).expand() * topology`.
+    let replacements = routing
+        .iter()
+        .map(|(head, image)| symbolica::id::Replacement::new(head.to_pattern(), image.clone()))
+        .collect::<Vec<_>>();
+    let mut term = VakintTerm {
+        integral: topology.clone(),
+        numerator: numerator.replace_multiple(&replacements).expand(),
+        vectors: Vec::new(),
+    };
+    Ok(if term.normalize_propagator()? {
+        Err(Declined(
+            "a reciprocal line square lifts a scaleless cut graph (the ordinary path absorbs it)",
+        ))
+    } else {
+        Ok(())
+    })
 }
 
 /// The numerator of one lowering: one expression, or `Σ blocks[t] · R_t`
@@ -1083,27 +1125,20 @@ pub(crate) fn lower_closure_source(
     handle: &PLibraryHandle,
     cut: &MatchedCut,
     routing: &[(Atom, Atom)],
-    source: NumeratorSource<'_>,
+    mut source: NumeratorSource<'_>,
     stats: &mut DirectStats,
 ) -> Result<Result<BTreeMap<Channel, FoldedInputs>, Declined>, VakintError> {
     let _timing = crate::timing::lower();
     if cut.scaleless {
-        // A reciprocal line square can raise a pinched line out of the
-        // scaleless sector: the ordinary path absorbs it per term
-        // (p_integral::reciprocal) before deciding scalelessness.
-        let reciprocal = match &source {
-            NumeratorSource::Single(numerator) => {
-                crate::p_integral::reciprocal::has_reciprocal_loop_factor(*numerator)
-            }
-            NumeratorSource::Blocks { blocks, terms, .. } => terms.iter().any(|(block, c)| {
-                crate::p_integral::reciprocal::has_reciprocal_loop_factor(blocks[*block].as_view())
-                    || crate::p_integral::reciprocal::has_reciprocal_loop_factor(c.as_view())
-            }),
-        };
-        if reciprocal {
-            return Ok(Err(Declined("a reciprocal loop factor in a scaleless cut")));
+        // A zero from the sector alone needs a certified polynomial numerator;
+        // anything else (a reciprocal line square that can lift the sector, an
+        // opaque loop-dependent factor) is decided by the ordinary path.
+        if certified_source(&mut source) {
+            return Ok(Ok(BTreeMap::new()));
         }
-        return Ok(Ok(BTreeMap::new()));
+        return Ok(Err(Declined(
+            "a scaleless cut with a numerator that is not a certified polynomial",
+        )));
     }
     // vk5l-physrun: a negative line power is a numerator factor of the
     // ordinary split (`negative_powers` in parts::split_with), which this
@@ -1257,6 +1292,7 @@ pub(crate) fn lower_closure_source(
                 entries,
                 hits,
                 reads: read_count,
+                ..
             } = cache;
             let (table, reads) = entries
                 .entry(prefix)
