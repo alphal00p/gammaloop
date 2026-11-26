@@ -180,6 +180,7 @@ pub fn validate_top_level_switches() -> Result<()> {
     top_mass_terms()?;
     super::plan::validate_massive_routes()?;
     super::insertions::insertion_identity()?;
+    super::plan::ir_soft_line()?;
     Ok(())
 }
 
@@ -208,10 +209,16 @@ pub fn top_level_switches_line() -> String {
         Err(error) => format!("{line} massive_routes=error({error})"),
     };
     // GAMMALOOP_INSERTION_IDENTITY: shown only when not `off`.
-    match super::insertions::insertion_identity() {
+    let line = match super::insertions::insertion_identity() {
         Ok(super::insertions::InsertionIdentity::Off) => line,
         Ok(identity) => format!("{line} insertion_identity={}", identity.as_str()),
         Err(error) => format!("{line} insertion_identity=error({error})"),
+    };
+    // GAMMALOOP_IR_SOFT_LINE: shown only when not `on` (validation only).
+    match super::plan::ir_soft_line() {
+        Ok(super::plan::IrSoftLine::On) => line,
+        Ok(mode) => format!("{line} ir_soft_line={}", mode.as_str()),
+        Err(error) => format!("{line} ir_soft_line=error({error})"),
     }
 }
 

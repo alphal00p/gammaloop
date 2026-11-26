@@ -1102,6 +1102,76 @@ pub fn soft_pair_pruning_enabled() -> bool {
     *ENABLED
 }
 
+/// `GAMMALOOP_IR_SOFT_LINE`: the soft-line rule ([`RStarPlan::ir_soft_line`]).
+/// Unset or `on`: a top-level plan marks the corrections the rule matches,
+/// and an evaluation in which every gate of the soft-pair skip holds drops
+/// them (a structural zero decided by what the term is, not a route choice).
+/// `check` (validation only): they are marked, kept and evaluated, and each
+/// must give a literally zero forest expression at the outer-integration
+/// test, else the evaluation fails. `off`: nothing is marked, and every
+/// evaluation is the one without the rule (same-binary A/B, emergency
+/// switch). Any other value is an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IrSoftLine {
+    Off,
+    On,
+    Check,
+}
+
+impl IrSoftLine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::On => "on",
+            Self::Check => "check",
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_IR_SOFT_LINE: std::cell::Cell<Option<IrSoftLine>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The process-wide `GAMMALOOP_IR_SOFT_LINE` ([`IrSoftLine`]); in tests, the
+/// mode of [`with_ir_soft_line`] when one is set on this thread.
+pub fn ir_soft_line() -> Result<IrSoftLine> {
+    #[cfg(test)]
+    if let Some(mode) = TEST_IR_SOFT_LINE.with(|slot| slot.get()) {
+        return Ok(mode);
+    }
+    static MODE: LazyLock<std::result::Result<IrSoftLine, String>> = LazyLock::new(|| {
+        match std::env::var("GAMMALOOP_IR_SOFT_LINE").as_deref() {
+            Err(std::env::VarError::NotPresent) | Ok("on") => Ok(IrSoftLine::On),
+            Ok("check") => Ok(IrSoftLine::Check),
+            Ok("off") => Ok(IrSoftLine::Off),
+            Ok(other) => Err(format!(
+                "GAMMALOOP_IR_SOFT_LINE={other}: expected `on` (the default), `check` or `off`"
+            )),
+            Err(std::env::VarError::NotUnicode(_)) => {
+                Err("GAMMALOOP_IR_SOFT_LINE is not unicode".to_owned())
+            }
+        }
+    });
+    MODE.clone().map_err(|error| eyre!(error))
+}
+
+/// Tests: run `f` with the soft-line mode set on this thread (for the plan's
+/// marking and for the evaluation), never through the environment.
+#[cfg(test)]
+pub(crate) fn with_ir_soft_line<T>(mode: IrSoftLine, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<IrSoftLine>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0;
+            TEST_IR_SOFT_LINE.with(|slot| slot.set(previous));
+        }
+    }
+    let _restore = Restore(TEST_IR_SOFT_LINE.with(|slot| slot.replace(Some(mode))));
+    f()
+}
+
 /// Topology of -K I_rem T_compensated [R'_U + sum_gamma C^U B_gamma] G.
 ///
 /// This catalogue is independent of Feynman-rule evaluation. Hard coefficients
@@ -1118,6 +1188,19 @@ pub struct RStarPlan {
     pub taylor_order: i32,
     pub ordinary_uv: Vec<UvPreparationTerm>,
     pub ir: Vec<IrCorrection>,
+    /// The soft-line rule (notes/11 §6a; [`Self::mark_soft_lines`]): the
+    /// indices in `ir` of a top-level root's corrections that are structural
+    /// zeros, marked after the marked-edge choice and `ir.retain`: a single
+    /// forest step G/H whose quotient is one massless, non-dummy, power-1
+    /// line with both ends on H, at Taylor order >= 0 and with regular hard
+    /// attachments. Empty for a child or quotient plan and with
+    /// `GAMMALOOP_IR_SOFT_LINE=off`. `ir` and `counterterms` keep the marked
+    /// corrections and their hard parts' UV children (the physical entry
+    /// points need children of scaleless terms). Each evaluation decides
+    /// under the gates of the soft-pair skip whether it drops them (and, on
+    /// the counterterm route only, prunes the children only they need),
+    /// checks them, or evaluates them as any other correction.
+    pub ir_soft_line: BTreeSet<usize>,
     /// Undecorated UV children, ordered from fewer loops to more loops.
     /// Decorated quotient dependencies have their explicit order in `forest`.
     pub counterterms: Vec<CountertermCall>,
@@ -1251,7 +1334,38 @@ impl RStarPlan {
         let support = graph
             .no_dummy()
             .subtract(&graph.external_filter::<SuBitGraph>());
-        Self::build_for_support(graph, model, support, marked_edge, settings)
+        let mut plan = Self::build_for_support(graph, model, support, marked_edge, settings)?;
+        plan.mark_soft_lines(graph, model)?;
+        Ok(plan)
+    }
+
+    /// The soft-line rule (notes/11 §6a), for a top-level root only (a plan
+    /// for a proper support, a UV child or a decorated quotient, marks
+    /// nothing). It runs after `build_for_support`, so after the marked edge
+    /// was chosen with every correction counted and after `ir.retain`: the
+    /// mark, `ir` and `counterterms` are exactly those without the rule. It
+    /// only marks ([`Self::ir_soft_line`]) each correction matched by
+    /// [`super::evaluate::soft_line_zero`]. The gates of the soft-pair skip
+    /// (dressed scope, `GAMMALOOP_IR_SOFT_PAIR`, R* quotient, no IR dry run,
+    /// no check mode of another route) are decided by each evaluation
+    /// (`SoftLine::of`), so outside them the rule is a strict no-op.
+    fn mark_soft_lines(&mut self, graph: &Graph, model: &Model) -> Result<()> {
+        if self.ir.is_empty()
+            || self.root_boundary.is_some()
+            || ir_soft_line()? == IrSoftLine::Off
+        {
+            return Ok(());
+        }
+        self.ir_soft_line = self
+            .ir
+            .iter()
+            .enumerate()
+            .filter(|(_, correction)| {
+                super::evaluate::soft_line_zero(graph, model, correction).is_some()
+            })
+            .map(|(index, _)| index)
+            .collect();
+        Ok(())
     }
 
     fn build_for_support(
@@ -1362,6 +1476,7 @@ impl RStarPlan {
             taylor_order,
             ordinary_uv,
             ir,
+            ir_soft_line: BTreeSet::new(),
             counterterms,
             catalogue,
             counterterm_cache: None,

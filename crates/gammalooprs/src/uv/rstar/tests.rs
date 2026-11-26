@@ -349,10 +349,19 @@ fn two_loop_quadratic_scalar_matches_massive_r() -> Result<()> {
     let plan = RStarPlan::new(&graph, &model, EdgeIndex(0), &settings)?;
     assert_eq!(plan.taylor_order, 2);
     assert!(!plan.ir.is_empty());
+    // Both IR corrections (hard {0,1} and {0,2}) have one massless soft line
+    // with both ends on the hard part, a scaleless tadpole of positive degree:
+    // the soft-line rule marks them (GAMMALOOP_IR_SOFT_LINE). Outside the
+    // dressed scope the evaluation keeps them; inside it drops them.
+    assert_eq!(plan.ir_soft_line.len(), 2);
     let actual = plan.counterterm(&graph, &model, &vakint, &settings)?;
     let expected = massive_oracle(&plan, &graph, &model, &vakint, &settings)?;
     assert!(!expected.is_zero());
-    assert_same_counterterm(&actual, &expected)
+    assert_same_counterterm(&actual, &expected)?;
+    let dropped = super::expression::in_dressed_scope(|| {
+        plan.counterterm(&graph, &model, &vakint, &settings)
+    })?;
+    assert_same_counterterm(&dropped, &expected)
 }
 
 #[test]

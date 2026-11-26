@@ -2,6 +2,9 @@
 
 mod soft_pair;
 
+use soft_pair::SoftLine;
+pub(super) use soft_pair::soft_line_zero;
+
 use std::{
     collections::BTreeMap,
     sync::Arc,
@@ -1439,6 +1442,9 @@ const PROJECTOR_SCOPE: &str = "projector_scope";
 struct Evaluation<'a> {
     plan: &'a RStarPlan,
     soft_pair_zeros: Option<Vec<bool>>,
+    /// What this evaluation does with the plan's marked soft-line
+    /// corrections ([`RStarPlan::ir_soft_line`]), decided when it starts.
+    soft_line: SoftLine,
     graph: &'a Graph,
     model: &'a Model,
     vakint: &'a Vakint,
@@ -1600,6 +1606,9 @@ impl<'a> Evaluation<'a> {
             );
         }
         let ir_dirac = super::ir_dirac::ir_dirac_mode()?;
+        // The soft-line rule's gates, decided before any work (check mode
+        // refuses a closed gate early).
+        let soft_line = SoftLine::of(plan, graph, model)?;
         let settings = uv_settings.vakint.true_settings();
         let epsilon = parse!(&settings.epsilon_symbol)
             .get_symbol()
@@ -1638,6 +1647,7 @@ impl<'a> Evaluation<'a> {
         Ok(Self {
             plan,
             soft_pair_zeros: None,
+            soft_line,
             graph,
             model,
             vakint,
@@ -1834,7 +1844,15 @@ impl<'a> Evaluation<'a> {
             prepared += self.integrate_ordinary(term)?;
         }
         let plan = self.plan;
+        let dropping = self.soft_line == SoftLine::Drop;
+        if dropping {
+            self.log_soft_lines();
+        }
         for (correction_index, correction) in plan.ir.iter().enumerate() {
+            // The soft-line rule: a structural zero, skipped whole.
+            if dropping && plan.ir_soft_line.contains(&correction_index) {
+                continue;
+            }
             if self.rstar_terms.keeps(true) {
                 let skip = match &self.soft_pair_zeros {
                     Some(zeros) => zeros[correction_index],
@@ -1871,6 +1889,35 @@ impl<'a> Evaluation<'a> {
         self.log_top_level();
         self.log_timing();
         Ok(result)
+    }
+
+    /// The corrections this evaluation drops by the soft-line rule
+    /// ([`RStarPlan::ir_soft_line`], [`SoftLine::Drop`]): one
+    /// `route:ir_soft_line_dropped` per correction and evaluation (a Q root
+    /// counts once per closure), and an `IR_SOFT_LINE` line with the soft
+    /// edges.
+    fn log_soft_lines(&self) {
+        for _ in &self.plan.ir_soft_line {
+            super::strict::route("ir_soft_line_dropped");
+        }
+        if super::plan::uv_children_log() {
+            let soft = self
+                .plan
+                .ir_soft_line
+                .iter()
+                .map(|&index| {
+                    self.edges(&self.plan.ir[index].forest[0].steps[0].argument.remaining)
+                })
+                .collect::<Vec<_>>()
+                .join(";");
+            eprintln!(
+                "IR_SOFT_LINE graph={} channel={} dropped={} kept={} soft={soft}",
+                self.graph.name,
+                self.channel.0.replace(' ', "_"),
+                self.plan.ir_soft_line.len(),
+                self.plan.ir.len() - self.plan.ir_soft_line.len()
+            );
+        }
     }
 
     /// One IR correction term on today's path (closed or projected moments,
@@ -1934,12 +1981,26 @@ impl<'a> Evaluation<'a> {
             None
         } else {
             let mut generic = Atom::Zero;
+            // GAMMALOOP_IR_SOFT_LINE=check: a correction the soft-line rule
+            // matches must be literally zero here, in every forest.
+            let checking = self.soft_line == SoftLine::Check
+                && self.plan.ir_soft_line.contains(&correction_index);
             for forest in &correction.forest {
                 let mut expression = Atom::Zero;
                 for (coefficient, insertion) in &moments {
                     expression += coefficient * self.ir_forest(forest, insertion)?;
                 }
                 if !expression.is_zero() {
+                    if checking {
+                        // A failed check, which no fallback declines.
+                        return Err(super::ir_dirac::diagnostic_failure(eyre!(
+                            "GAMMALOOP_IR_SOFT_LINE=check: the one-line soft correction {} corr={correction_index} term={term_index} (hard {}, soft {}) is not literally zero: {} moments give {expression}",
+                            self.graph.name,
+                            self.edges(&correction.hard),
+                            self.edges(&forest.steps[0].argument.remaining),
+                            moments.len()
+                        )));
+                    }
                     if let Some(closure) = &self.root_closure {
                         expression *= closure;
                     }
@@ -1947,6 +2008,18 @@ impl<'a> Evaluation<'a> {
                     // 10 §4(b)(1)): counted, not an alternative route.
                     super::strict::route("ir_outer_integral");
                     generic += self.integrate(&hard, &expression)?;
+                }
+            }
+            if checking {
+                super::strict::route("ir_soft_line_checked");
+                if super::plan::uv_children_log() {
+                    eprintln!(
+                        "IR_SOFT_LINE_CHECK graph={} channel={} corr={correction_index} term={term_index} soft={} moments={} zero=true",
+                        self.graph.name,
+                        self.channel.0.replace(' ', "_"),
+                        self.edges(&correction.forest[0].steps[0].argument.remaining),
+                        moments.len()
+                    );
                 }
             }
             prepared += &generic;
