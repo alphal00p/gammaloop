@@ -419,7 +419,14 @@ impl PropagatorInsertionEvaluator {
             .enumerate()
         {
             // Terminal sink (H11): the roots of this necklace term.
-            crate::uv::rstar::sink::begin_necklace(necklace);
+            crate::uv::rstar::sink::begin_necklace(
+                necklace,
+                &chains
+                    .iter()
+                    .zip(&rows)
+                    .map(|(&(vertex, j), row)| (vertex, row.loops(), j))
+                    .collect::<Vec<_>>(),
+            );
             let graph = term.to_gamma_loop_graph(None, true)?;
             let provenance =
                 crate::uv::rstar::uncontracted::k5::skeleton_provenance(skeleton, &term, &chains)?;

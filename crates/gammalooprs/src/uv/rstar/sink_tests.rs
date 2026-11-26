@@ -71,10 +71,10 @@ fn request(label: &str, depth: i64) -> SinkRequest {
 fn strict_env() -> EnvSnapshot {
     EnvSnapshot(
         [
-            ("GAMMALOOP_IR_HARD", "closed"),
+            ("GAMMALOOP_IR_HARD", "child"),
             ("GAMMALOOP_REMAINDER_BOUNDARY", "1"),
             ("GAMMALOOP_REMAINDER_BOUNDARY_STRICT", "1"),
-            ("GAMMALOOP_UNCONTRACTED_NUMERATOR", "off"),
+            ("GAMMALOOP_UNCONTRACTED_NUMERATOR", "on:root,child,ir-hard"),
             ("GAMMALOOP_UV_STREAM", "off"),
             ("GAMMALOOP_EDGE_CONTRACTION", "off"),
             ("GAMMALOOP_IR_DIRAC_CLOSURE", "on"),
@@ -237,6 +237,7 @@ fn reconstructed(vakint: &Vakint, harvest: &sink::Harvest, depth: i64) -> Result
     for root in &harvest.roots {
         total += &root.immediate;
         if let Some(lowered) = &root.lowered {
+            let settings = lowered.header().bucket_settings(&settings).map_err(|error| eyre!("{error}"))?;
             let value = vakint::stages::evaluate(vakint, &settings, lowered)
                 .map_err(|error| eyre!("{error}"))?;
             ensure!(
@@ -308,13 +309,13 @@ fn expect_refusal<T: std::fmt::Debug>(result: Result<T>, needles: &[&str]) -> Re
 fn u1_environment_refusals_name_the_variable() -> Result<()> {
     sink::validate_env_snapshot(&strict_env())?;
     let offending: &[(&str, Option<&str>)] = &[
-        ("GAMMALOOP_IR_HARD", Some("child")),
+        ("GAMMALOOP_IR_HARD", Some("closed")),
         ("GAMMALOOP_IR_HARD", None),
         ("GAMMALOOP_IR_OUTER", Some("analytic")),
         ("GAMMALOOP_IR_QUOTIENT", Some("check")),
         ("GAMMALOOP_REMAINDER_BOUNDARY", Some("check")),
         ("GAMMALOOP_REMAINDER_BOUNDARY_STRICT", None),
-        ("GAMMALOOP_UNCONTRACTED_NUMERATOR", Some("on")),
+        ("GAMMALOOP_UNCONTRACTED_NUMERATOR", Some("off")),
         ("GAMMALOOP_UV_STREAM", Some("auto")),
         ("GAMMALOOP_EDGE_CONTRACTION", Some("on")),
         ("GAMMALOOP_RSTAR_TERMS", Some("bare")),
@@ -973,6 +974,11 @@ fn a_sink_refusal_is_never_cached() -> Result<()> {
 /// the value with a fresh cache, and the cache was hit.
 #[test]
 fn children_cached_under_a_request_serve_a_plain_evaluation() -> Result<()> {
+    // on the factorised pipeline (the record capture point)
+    super::uncontracted::with_switch(records_on(), children_cached_under_a_request_serve_a_plain_evaluation_body)
+}
+
+fn children_cached_under_a_request_serve_a_plain_evaluation_body() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         let vakint = Vakint::new()?;
@@ -1026,6 +1032,11 @@ fn r16_an_ordinary_remainder_without_a_boundary_disposition_is_refused() -> Resu
 /// the plain value exactly.
 #[test]
 fn f5_nothing_runs_inside_a_boundary_lowering_window() -> Result<()> {
+    // on the factorised pipeline (the record capture point)
+    super::uncontracted::with_switch(records_on(), f5_nothing_runs_inside_a_boundary_lowering_window_body)
+}
+
+fn f5_nothing_runs_inside_a_boundary_lowering_window_body() -> Result<()> {
     test_initialise()?;
     let vakint = Arc::new(Vakint::new()?);
     let root = Arc::new(one_loop()?);
@@ -1067,8 +1078,8 @@ fn f5_nothing_runs_inside_a_boundary_lowering_window() -> Result<()> {
     let (plain, rebuilt, harvest) =
         sink::with_lowering_probe(probe, || both(&root, &vakint, 2))?;
     let seen = seen.lock().unwrap().clone();
-    let calls = harvest.roots[0].terms.iter().filter(|t| t.hook == "H6").count();
-    ensure!(calls >= 1, "no H6 call");
+    let calls = harvest.roots[0].terms.iter().filter(|t| t.hook == "record").count();
+    ensure!(calls >= 1, "no record capture");
     ensure!(seen.len() == 3 * calls, "{} probes for {calls} H6 calls", seen.len());
     for (what, refused, text) in &seen {
         let code = if what == "cache" { "R5" } else { "R6" };
@@ -1085,6 +1096,11 @@ fn f5_nothing_runs_inside_a_boundary_lowering_window() -> Result<()> {
 /// root 1 of the request.
 #[test]
 fn f5_a_proper_support_cannot_claim_a_root() -> Result<()> {
+    // on the factorised pipeline (the record capture point)
+    super::uncontracted::with_switch(records_on(), f5_a_proper_support_cannot_claim_a_root_body)
+}
+
+fn f5_a_proper_support_cannot_claim_a_root_body() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         let vakint = Vakint::new()?;
@@ -1428,4 +1444,86 @@ fn census_events_carry_their_owner() -> Result<()> {
     ensure!(owned.get("capture").and_then(|m| m.get("route:owner_test_capture")) == Some(&1), "{owned:?}");
     ensure!(strict::take_census().is_empty(), "the owned take did not reset the census");
     Ok(())
+}
+
+// ---------------------------------------------------------------- the record capture point (lane-sink cp)
+
+/// The factorised pipeline's switch (the main profile's
+/// `GAMMALOOP_UNCONTRACTED_NUMERATOR=on:root,child,ir-hard`).
+fn records_on() -> super::uncontracted::Switch {
+    super::uncontracted::Switch::parse(Some("on:root,child,ir-hard")).expect("switch")
+}
+
+/// The capture point on the factorised pipeline: a claimed root's
+/// remainders are captured at their record call (vakint's staged factorised
+/// entry: contraction, tensor reduction, lowering in vakint), one per
+/// ordinary remainder (R16), every one through the hook `record`; a
+/// one-loop remainder (a loop-free cut) comes back as a Local remnant exact
+/// through D−2; the reconstruction equals the plain value exactly; vakint's
+/// per-record stage times are recorded.
+#[test]
+fn cp_root_records_are_captured_at_the_record_call_and_reconstruct_exactly() -> Result<()> {
+    test_initialise()?;
+    let vakint = Vakint::new()?;
+    let root = one_loop()?;
+    super::uncontracted::with_switch(records_on(), || -> Result<()> {
+        for depth in [1, 2, 3] {
+            let (plain, rebuilt, harvest) = both(&root, &vakint, depth)?;
+            let captured = &harvest.roots[0];
+            ensure!(!captured.terms.is_empty(), "depth {depth}: nothing captured");
+            ensure!(
+                captured.terms.iter().all(|t| t.hook == "record"),
+                "depth {depth}: hooks {:?}",
+                captured.terms.iter().map(|t| t.hook).collect::<Vec<_>>()
+            );
+            ensure!(
+                captured.stats.ordinary_terms >= 1 && captured.stats.ordinary_terms == captured.stats.boundary_terms,
+                "depth {depth}: ordinary {} dispositions {}",
+                captured.stats.ordinary_terms,
+                captured.stats.boundary_terms
+            );
+            let lowered = captured.lowered.as_ref().expect("captured");
+            ensure!(
+                lowered.remnant().counts.keys().all(|r| *r == RemnantReason::Local),
+                "depth {depth}: non-Local remnant"
+            );
+            ensure!(captured.stats.fc_contract_s >= 0.0 && captured.stats.fc_lower_s > 0.0, "no stage times");
+            ensure!((&plain - &rebuilt).expand().is_zero(), "depth {depth}: plain {plain} != rebuilt {rebuilt}");
+        }
+        Ok(())
+    })
+}
+
+/// The capture point at two loops (a background root with child insertions:
+/// `ct:` certificates, rows captured), reconstructed exactly.
+#[test]
+fn cp_two_loop_background_root_records_reconstruct_exactly() -> Result<()> {
+    with_production_piece_limit(|| -> Result<()> {
+        test_initialise()?;
+        let vakint = Vakint::new()?;
+        let root = background(include_str!("testdata/l2-d0.dot"))?;
+        super::uncontracted::with_switch(records_on(), || -> Result<()> {
+            let (plain, rebuilt, harvest) = both(&root, &vakint, 2)?;
+            let captured = &harvest.roots[0];
+            ensure!(captured.terms.iter().any(|t| t.loops >= 2), "no two-loop record captured: {:?}", captured.terms);
+            ensure!(captured.terms.iter().all(|t| t.hook == "record"));
+            ensure!(captured.stats.ordinary_terms == captured.stats.boundary_terms);
+            ensure!((&plain - &rebuilt).expand().is_zero(), "plain {plain} != rebuilt {rebuilt}");
+            Ok(())
+        })
+    })
+}
+
+/// A claimed root's remainder outside the record route (the factorised
+/// switch off) is refused: one route per term.
+#[test]
+fn cp_a_root_remainder_off_the_record_route_is_refused() -> Result<()> {
+    test_initialise()?;
+    let vakint = Vakint::new()?;
+    let root = one_loop()?;
+    sink::mark_validated_for_tests();
+    let refused = super::uncontracted::with_switch(super::uncontracted::Switch::OFF, || {
+        in_strict_scope(|| capture_roots(request("test/cp-off", 1), || root.evaluate(&vakint)))
+    });
+    expect_refusal(refused, &["R"])
 }

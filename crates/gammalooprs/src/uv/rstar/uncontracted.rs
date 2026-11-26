@@ -1425,10 +1425,12 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
     } else if region.loops == 0 {
         Err(Decline::new("zero_loops", "a zero-loop remainder"))
     } else {
-        match remainder() {
+        // terminal sink (capture point): the build (routing, children Δ,
+        // quotients) is nested work, evaluated immediately
+        super::sink::suspended(|| match remainder() {
             Ok(remainder) => build(site, remainder.borrow(), kind, id, mode),
             Err(error) => Err(Decline::new("routing", format!("{error:#}"))),
-        }
+        })
     };
     let built = match built {
         Ok(Some(built)) => built,
@@ -1451,6 +1453,25 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
     let prefactor = built.record.prefactor.total();
     let counted = vakint::timing::Snapshot::now();
     let evaluate_started = Instant::now();
+    // terminal sink, THE capture point (lane-sink cp): a claimed root's
+    // record is lowered by vakint's staged factorised entry and captured; it
+    // contributes 0 to the immediate value; a refusal fails the diagram
+    if kind == Kind::Root && super::sink::record_capture_active() {
+        super::sink::capture_record(
+            site.vakint,
+            &settings,
+            &built.record,
+            &prefactor,
+            &built.flavour,
+            &built.index_renames,
+            id,
+            region.loops,
+        )?;
+        attempt.delta = Some(counted.elapsed());
+        attempt.evaluate_seconds = evaluate_started.elapsed().as_secs_f64();
+        attempt.outcome = Outcome::Value(Atom::Zero);
+        return Ok(attempt);
+    }
     // the record was validated once, by the writer or the reader
     // (`ValidatedRecord`): the entry does not validate it again
     let result = idenso::strict::owned_by_vakint(|| {
