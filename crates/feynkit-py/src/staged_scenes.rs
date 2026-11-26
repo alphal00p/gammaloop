@@ -281,9 +281,7 @@ impl Sketch {
         }
 
         Scene {
-            hulls: Vec::new(),
-            counterterm_opacity: 0.35,
-            recolour_stamp: false,
+            highlights: Default::default(),
             graph: TypstGraphSpec {
                 name: self.name,
                 data: None,
