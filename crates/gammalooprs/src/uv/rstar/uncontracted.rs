@@ -901,10 +901,6 @@ pub(super) struct Site<'a> {
     pub term: &'a UvPreparationTerm,
     pub children: &'a BTreeMap<SuBitGraph, Atom>,
     pub root_closure: Option<&'a Atom>,
-    /// The powers of the external momentum in the root closure (its
-    /// [`super::RootClosure::degree`]; 0 without one): a K1 record's Taylor
-    /// degree is the superficial degree plus this (lane nocontract).
-    pub closure_degree: i32,
     pub closed_root: Option<&'a ClosedRootNormalization>,
     pub closure_data: Option<&'a ClosureData>,
     /// Whether the evaluation has a root projector (callback).
@@ -2517,67 +2513,69 @@ fn minkowski() -> Atom {
     Minkowski {}.new_rep(GS.dim).to_symbolic([])
 }
 
-/// Lane nocontract: move the momentum factors `Q(x, ..)` of a projector that
-/// is ONE product onto the factor of the record's external leg `x` (the
-/// factors are partitioned, not multiplied out). A projector that is a sum
-/// (the gluon's transverse closure) or whose momentum is not an external
-/// leg's is refused: `projector_sum` / `projector_momentum_edge`.
-fn attach_projector_momenta(
+/// The first absent half-edge id of the slots [`localize_projector`] creates
+/// (above every graph half-edge and every paired-leg record id).
+const ABSENT_HEDGE_BASE: usize = 200_000;
+
+/// Lane nocontract: name the projector's indices so that vakint's locality
+/// rules hold, renaming index NAMES only (nothing is moved into the numerator,
+/// multiplied out, contracted or simplified). The projector, momenta
+/// included, is applied by vakint AFTER the Taylor step, so the record keeps
+/// the kind's own degree. An index of the projector that is not a half-edge
+/// index and that a record factor also carries (the amputated zero-momentum
+/// gluon's `vertex(v, k)`) is renamed, in the projector and in that factor,
+/// to a fresh absent half-edge index and declared a port (once in the
+/// factors, once in the projector). Indices internal to the projector (the
+/// p-slash's dummy) are left alone. Returns the projector and the absent
+/// half-edge ids it declared.
+fn localize_projector(
     projector: Projector,
     edges: &mut [FactorizedEdge],
-) -> std::result::Result<Projector, Decline> {
-    let factors = match projector.tensor.as_view() {
-        AtomView::Mul(product) => product.iter().map(|f| f.to_owned()).collect::<Vec<_>>(),
-        AtomView::Add(_) => {
-            return Err(Decline::new(
-                "projector_sum",
-                format!(
-                    "the momentum-carrying projector {} is a sum: one record per summand is not built",
-                    projector.tensor
-                ),
-            ));
+    vertices: &mut [FactorizedVertex],
+) -> (Projector, BTreeSet<usize>) {
+    let mink = symbolica::symbol!("spenso::mink");
+    let bis = symbolica::symbol!("spenso::bis");
+    let mut indices = Vec::new();
+    projector.tensor.as_view().visitor(&mut |view| {
+        if let AtomView::Fun(f) = view
+            && (f.get_symbol() == mink || f.get_symbol() == bis)
+            && f.get_nargs() == 2
+            && let Some(index) = f.iter().nth(1)
+        {
+            if !matches!(index, AtomView::Fun(i) if i.get_symbol() == GS.hedgeaind) {
+                indices.push(index.to_owned());
+            }
+            return false;
         }
-        view => vec![view.to_owned()],
-    };
-    let mut kept = Atom::num(1);
-    let mut moved = BTreeMap::<usize, Atom>::new();
-    for factor in factors {
-        let leg = match factor.as_view() {
-            AtomView::Fun(f) if f.get_symbol() == GS.emr_mom && f.get_nargs() == 2 => {
-                i64::try_from(f.get(0)).ok().and_then(|e| usize::try_from(e).ok())
-            }
-            _ => None,
-        };
-        match leg {
-            Some(leg) => {
-                let entry = moved.entry(leg).or_insert_with(|| Atom::num(1));
-                *entry = &*entry * &factor;
-            }
-            None if factor.contains_symbol(GS.emr_mom) => {
-                return Err(Decline::new(
-                    "projector_momentum_edge",
-                    format!("the projector factor {factor} is not a single momentum Q(x, slot)"),
-                ));
-            }
-            None => kept = kept * &factor,
+        true
+    });
+    indices.sort_by_key(|i| i.to_canonical_string());
+    indices.dedup();
+    let mut tensor = projector.tensor;
+    let mut absent = BTreeSet::new();
+    for index in indices {
+        let in_vertex = vertices.iter().position(|v| v.factor.as_view().contains(index.as_view()));
+        let in_edge = edges.iter().position(|e| e.factor.as_view().contains(index.as_view()));
+        if in_vertex.is_none() && in_edge.is_none() {
+            continue;
         }
+        let id = ABSENT_HEDGE_BASE + absent.len();
+        absent.insert(id);
+        let name = function!(GS.hedgeaind, id, 1);
+        if let Some(i) = in_vertex {
+            vertices[i].factor = vertices[i].factor.replace(index.clone()).with(name.clone());
+        } else if let Some(i) = in_edge {
+            edges[i].factor = edges[i].factor.replace(index.clone()).with(name.clone());
+        }
+        tensor = tensor.replace(index).with(name);
     }
-    for (leg, factor) in moved {
-        let Some(edge) = edges
-            .iter_mut()
-            .find(|edge| edge.id == leg && (edge.source == Endpoint::External || edge.target == Endpoint::External))
-        else {
-            return Err(Decline::new(
-                "projector_momentum_edge",
-                format!("the projector momentum Q({leg}, ..) is not an external leg of the record"),
-            ));
-        };
-        edge.factor = &edge.factor * &factor;
-    }
-    Ok(Projector {
-        tensor: kept,
-        p2_power: projector.p2_power,
-    })
+    (
+        Projector {
+            tensor,
+            p2_power: projector.p2_power,
+        },
+        absent,
+    )
 }
 
 /// The c-split of the closed-root factor: `c = s · dot(Q(x0),Q(x0))^k`, with
@@ -4122,26 +4120,24 @@ fn build(
             Atom::num(1),
         ),
     };
-    // lane nocontract (owner, 2026-11-26: "we can let R* do this for now"):
-    // the momentum factors of a projector (p-slash's Q(x0, rho), the ghost-
-    // gluon root's Q(x0, mu)) are attached to the record as the factor of the
-    // external leg x0 (inside the Taylor step, routed and lambda-scaled by
-    // vakint like every factor); the projector slot keeps the momentum-free
-    // rest; the degree raise is R*'s (`closure_degree`). A structural split of
-    // one product: nothing is contracted, simplified or expanded here.
+    // lane nocontract: the projector (momenta included: p-slash, p^mu,
+    // p^mu p^nu) goes to vakint as it is and acts after the Taylor step, so
+    // the degree stays the kind's own; only index names are localised.
     let (projector, ports) = match projector {
-        Some(projector) if projector.tensor.contains_symbol(GS.emr_mom) => {
-            let projector = attach_projector_momenta(projector, &mut edges)?;
+        Some(projector) => {
+            let (projector, absent) = localize_projector(projector, &mut edges, &mut vertices);
             let factor_atoms = edges
                 .iter()
                 .map(|edge| &edge.factor)
                 .chain(vertices.iter().map(|vertex| &vertex.factor))
                 .chain(insertions.iter().map(|insertion| &insertion.factor))
                 .collect::<Vec<_>>();
-            let ports = slots_of(&factor_atoms, &port_hedges);
+            let mut hedges = port_hedges.clone();
+            hedges.extend(absent);
+            let ports = slots_of(&factor_atoms, &hedges);
             (Some(projector), ports)
         }
-        other => (other, ports),
+        None => (None, ports),
     };
     let internal = table
         .iter()
@@ -4156,14 +4152,11 @@ fn build(
     let degree = match &frame {
         Frame::IrHard { degree, .. } => u32::try_from(*degree)
             .map_err(|_| Decline::new("taylor", format!("hard Taylor order {degree}")))?,
-        // K1 / K2: the Taylor degree includes the powers of p in the closure
-        // (a root's p-slash / p^mu / p^mu p^nu, a Dirac self-energy child's
-        // p-slash), which the record's projector carries inside the step
-        _ => {
-            let degree = site.plan.taylor_order + site.closure_degree;
-            u32::try_from(degree)
-                .map_err(|_| Decline::new("taylor", format!("Taylor order {degree}")))?
-        }
+        // K1 / K2: the kind's own superficial degree; the projector (with its
+        // momenta) acts after the step inside vakint
+        _ => u32::try_from(site.plan.taylor_order).map_err(|_| {
+            Decline::new("taylor", format!("Taylor order {}", site.plan.taylor_order))
+        })?,
     };
     let contracted_label = if nodes.is_empty() {
         "none".to_owned()

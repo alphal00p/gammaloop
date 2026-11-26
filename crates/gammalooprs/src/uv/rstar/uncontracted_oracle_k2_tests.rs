@@ -936,7 +936,6 @@ fn site_child_closure_without_its_data_is_an_error() -> Result<()> {
             term,
             children: &children,
             root_closure: Some(&closure),
-            closure_degree: 0,
             closed_root: None,
             closure_data: None,
             root_projector: true,

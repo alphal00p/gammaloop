@@ -2054,6 +2054,23 @@ impl RStarPlan {
                 class.route.as_str(),
                 class.kind
             ));
+            // lane nocontract (owner's question on the two-point kinds): where
+            // the child's crown legs are: `ext<e>of<n>` = e of its n crown
+            // edges are external legs of the evaluated graph (a label only)
+            let crown = graph.dummy_less_full_crown(support);
+            let (mut external, mut legs) = (0_usize, 0_usize);
+            for (pair, _, _) in graph.iter_edges_of(&crown) {
+                legs += 1;
+                external += usize::from(matches!(
+                    pair,
+                    linnet::half_edge::involution::HedgePair::Unpaired { .. }
+                ));
+            }
+            super::strict::route(&format!(
+                "{}_legs:{}:ext{external}of{legs}",
+                if quotient { "uv_child_quotient" } else { "uv_child" },
+                class.kind
+            ));
         }
         // GAMMALOOP_UV_CHILD_TRUNCATE (when on): the child's Taylor order, in
         // the key as `#uv-child-truncate={mode}@{d}`.
