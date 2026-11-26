@@ -5584,11 +5584,14 @@ impl<'a> Evaluation<'a> {
     ///   `one_loop_tree_cut` is lifted on this base, lane vakint-single-route
     ///   fix B), the remainder boundary ([`Self::integrate_ir_boundary`];
     ///   check mode compares both routes);
-    /// - any other reason at a closed top-level root, or for a hard remainder
-    ///   of two or more loops in any scope: `fallback:ir_outer_not_admitted`
-    ///   (an error in the strict scope: such a term has no second route);
-    ///   otherwise (a one-loop hard remainder outside a closed top-level
-    ///   root, e.g. an open child) `route:ir_outer_not_admitted:{scope}:{reason}`.
+    /// - any other reason at a closed top-level root:
+    ///   `fallback:ir_outer_not_admitted` (an error in the strict scope);
+    ///   elsewhere (an open child or support root, whose ordinary remainders
+    ///   are not admitted either: the boundary needs a closed root) a counted
+    ///   route, `route:ir_outer_not_admitted:{scope}:{reason}` for a one-loop
+    ///   hard remainder and `route:ir_outer_not_admitted_2plus:{scope}:{reason}`
+    ///   for two or more loops (none at L ≤ 3; from L = 4, e.g. the 3-loop open
+    ///   children of Q_L4_0199: DESIGN §6.11, the owners' question).
     ///
     /// Route names carry `:{scope}` outside a top-level root.
     fn integrate_ir_outer(
@@ -5640,7 +5643,7 @@ impl<'a> Evaluation<'a> {
                     self.integrate_ir_boundary(hard, expression, at, false)
                 }
             }
-            Err(reason) if (scope == "root" && self.closed_root.is_some()) || loops >= 2 => {
+            Err(reason) if scope == "root" && self.closed_root.is_some() => {
                 super::strict::fallback("ir_outer_not_admitted", || {
                     format!(
                         "graph {} IR correction {} term {} forest {} loops {loops} scope {scope}: the IR outer integral is not admitted to the remainder boundary ({reason})",
@@ -5650,7 +5653,12 @@ impl<'a> Evaluation<'a> {
                 self.integrate(hard, expression)
             }
             Err(reason) => {
-                super::strict::route(&format!("ir_outer_not_admitted:{scope}:{reason}"));
+                let name = if loops >= 2 {
+                    "ir_outer_not_admitted_2plus"
+                } else {
+                    "ir_outer_not_admitted"
+                };
+                super::strict::route(&format!("{name}:{scope}:{reason}"));
                 self.integrate(hard, expression)
             }
         }
