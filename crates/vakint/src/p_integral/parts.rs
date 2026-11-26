@@ -730,7 +730,16 @@ fn numerator_parts(
 ) -> Result<Vec<PPart>, VakintError> {
     match grouped_parts(canonical_numerator, negative_powers, collector) {
         Some(parts) => Ok(parts),
-        None => expanded_parts(canonical_numerator, negative_powers, collector),
+        None => {
+            super::route_census::fallback(super::route_census::Site::PartsExpanded, || {
+                if admits_loop_polynomials(canonical_numerator) {
+                    "the grouped split declined (a coefficient that does not expand to itself, a dot-notation pass, or an error of the loop-dot collection)".into()
+                } else {
+                    "the grouped split does not admit the numerator (an inexact number, a power of a number or abs)".into()
+                }
+            })?;
+            expanded_parts(canonical_numerator, negative_powers, collector)
+        }
     }
 }
 
@@ -834,7 +843,12 @@ fn grouped_parts_with(
             }
             polynomial
         }
-        None => atom_polynomial()?,
+        None => {
+            if !*SPLIT_NUMERIC_LEGACY {
+                super::route_census::widen(super::route_census::Site::SplitNumericToAtom);
+            }
+            atom_polynomial()?
+        }
     };
     let mut monomials = polynomial.into_iter().collect::<Vec<_>>();
     monomials.sort_by(|(left, _), (right, _)| left.cmp(right));

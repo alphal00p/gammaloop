@@ -36,6 +36,7 @@
 use symbolica::atom::{Atom, AtomCore};
 
 use super::massive::{DirectClosureInput, LoweredClosure, MassiveClosure};
+use super::route_census::{Site, fallback, route};
 use crate::{Vakint, VakintError, VakintSettings};
 
 /// One denominator power pattern of a remainder.
@@ -76,6 +77,9 @@ pub struct RemainderBoundary {
 pub struct BoundaryOptions {
     /// Fail with an error naming the reason instead of expanding the pattern
     /// on the ordinary path. Also enabled by `VAKINT_P_DIRECT_STRICT=1`.
+    /// A strict scope or `VAKINT_STRICT=1` ([`super::route_census`]) refuses
+    /// this decline as well (with `VakintError::StrictFallback`), and every
+    /// other fallback site of the p-integral paths.
     pub strict: bool,
 }
 
@@ -89,6 +93,28 @@ impl BoundaryOptions {
 /// has no key plan; [`RemainderBoundary::evaluate`] closes it exactly.
 const LOOP_FREE_CUT: &str =
     "a loop-free cut (a one-loop remainder): no key plan, closed exactly by evaluate";
+
+/// Whether `atom` may carry an analytic weight: an `ep(..)` marker, or a power
+/// with a non-numeric (e.g. ε-dependent) exponent of something holding a
+/// momentum. A superset of the guard of `MassiveClosure::evaluate_raised_direct`
+/// (which decides), applied to the pieces of a pattern so that its numerator
+/// need not be assembled.
+fn analytic_weight(atom: &Atom) -> bool {
+    use crate::symbols::S;
+    use symbolica::atom::AtomView;
+    if super::epsilon_raising::has_marker(atom.as_view()) {
+        return true;
+    }
+    let mut found = false;
+    if atom.contains_symbol(S.k) || atom.contains_symbol(S.p) {
+        atom.visitor(&mut |part| {
+            found |= matches!(part, AtomView::Pow(p) if !matches!(p.get_exp(), AtomView::Num(_))
+                && (p.get_base().contains_symbol(S.k) || p.get_base().contains_symbol(S.p)));
+            !found
+        });
+    }
+    found
+}
 
 impl RemainderBoundary {
     /// A checked boundary: at least one pattern, every block index in range,
@@ -244,14 +270,30 @@ impl RemainderBoundary {
             patterns: self.patterns.len(),
             ..BoundaryStats::default()
         };
+        // The strict scope or VAKINT_STRICT (not the options: their old
+        // meaning is kept), read once per call.
+        let scope_strict = super::route_census::strict();
+        // Whether each block carries an analytic weight (strict mode, once).
+        let mut block_weights = vec![None; self.blocks.len()];
         let mut classes = Vec::<LoweredClosure>::new();
         for index in 0..self.patterns.len() {
             // A checkpoint between patterns: the resource budget and the
             // execution limits of the settings apply to every pattern.
             settings.validate_execution()?;
             crate::execution::checkpoint().map_err(VakintError::from)?;
+            // Strict: a pattern with an analytic weight is classified before
+            // any attempt and takes the analytic path (when the caller has
+            // one), so no decline of the direct reader is followed by it.
+            if scope_strict
+                && self.pattern_has_analytic_weight(index, &mut block_weights)
+                && evaluate_analytic(index)?
+            {
+                route(Site::BoundaryAnalyticWeight);
+                continue;
+            }
             match self.lower_one(vakint, settings, index, &mut cache, &mut direct)? {
                 Ok(lowered) => {
+                    route(Site::BoundaryPatternDirect);
                     stats.lowered += 1;
                     let mut lowered = Some(lowered);
                     for class in classes.iter_mut() {
@@ -264,14 +306,33 @@ impl RemainderBoundary {
                         classes.push(lowered);
                     }
                 }
-                Err(_) if evaluate_analytic(index)? => {}
+                // A loop-free pattern (a one-loop remainder): its route, in
+                // every mode, is the exact closure of `evaluate` (not a
+                // decline; `lower` alone has none and falls through).
+                Err(_)
+                    if MassiveClosure::is_loop_free_cut(&self.patterns[index].topology)
+                        && evaluate_analytic(index)? =>
+                {
+                    route(Site::BoundaryLoopFree);
+                }
+                // Not strict (strict classified analytic patterns above).
+                Err(_) if !scope_strict && evaluate_analytic(index)? => {
+                    route(Site::BoundaryAnalyticWeight);
+                }
                 Err(reason) if options.strict() => {
-                    return Err(super::invalid(format!(
+                    // Counted. The options alone (or VAKINT_P_DIRECT_STRICT):
+                    // their old error; a strict scope: StrictFallback.
+                    let refusal = format!(
                         "remainder boundary {:?}: the direct reader declined pattern {index}: {reason} (strict mode)",
                         self.label
-                    )));
+                    );
+                    fallback(Site::BoundaryPatternDeclined, || refusal.clone())?;
+                    return Err(super::invalid(refusal));
                 }
-                Err(reason) => stats.declined.push((index, reason.to_string())),
+                Err(reason) => {
+                    fallback(Site::BoundaryPatternDeclined, || reason.to_string())?;
+                    stats.declined.push((index, reason.to_string()))
+                }
             }
         }
         stats.key_plans = classes.len();
@@ -300,6 +361,22 @@ impl RemainderBoundary {
         Ok(self
             .lower_one(vakint, settings, index, &mut cache, &mut direct)?
             .map_err(str::to_string))
+    }
+
+    /// Whether pattern `index` carries an analytic weight in its topology,
+    /// one of its blocks or one of its coefficients.
+    fn pattern_has_analytic_weight(
+        &self,
+        index: usize,
+        block_weights: &mut [Option<bool>],
+    ) -> bool {
+        let pattern = &self.patterns[index];
+        super::epsilon_raising::has_marker(pattern.topology.as_view())
+            || pattern.terms.iter().any(|(block, coefficient)| {
+                analytic_weight(coefficient)
+                    || *block_weights[*block]
+                        .get_or_insert_with(|| analytic_weight(&self.blocks[*block]))
+            })
     }
 
     fn lower_one(
@@ -435,7 +512,7 @@ impl RemainderBoundary {
                     &[(self.closure(pattern), self.direct_input(pattern).ordinary())],
                 )?
                 .pop()
-                .unwrap_or_default();
+                .ok_or_else(|| super::invalid("the ordinary path returned no value"))?;
             }
             stats.ordinary_seconds = ordinary.elapsed().as_secs_f64();
             let expand = std::time::Instant::now();

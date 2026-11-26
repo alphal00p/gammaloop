@@ -320,7 +320,36 @@ pub(super) fn reduce_one(
     if let Some(dump) = dump {
         dump.finish(library, &result)?;
     }
-    result.map_err(|error| reduction_error(error, integrals))
+    let reduction = result.map_err(|error| reduction_error(error, integrals))?;
+    note_outside_certified(&reduction, integrals)?;
+    Ok(reduction)
+}
+
+/// Keys of `reduction` outside the certified sets of their boxed nodes: a
+/// fallback site per key ([`crate::p_integral::route_census`]).
+fn note_outside_certified(
+    reduction: &PReduction,
+    integrals: &BTreeSet<String>,
+) -> Result<(), RustRedEvaluationError> {
+    note_outside_keys(reduction.outside_certified.len(), integrals)
+}
+
+/// `keys` distinct keys of one RustRed call outside the certified sets of
+/// their boxed nodes. Checked after the call: the strict scope is per thread,
+/// and RustRed's refuse policy (`RUSTRED_P_OUTSIDE_CERTIFIED=refuse`, which
+/// refuses before the work) is per process.
+fn note_outside_keys(
+    keys: usize,
+    integrals: &BTreeSet<String>,
+) -> Result<(), RustRedEvaluationError> {
+    use crate::p_integral::route_census::{Site, fallback_n};
+    if keys == 0 {
+        return Ok(());
+    }
+    fallback_n(Site::RustRedOutsideCertified, keys as u64, || {
+        format!("RustRed reduced {keys} keys outside the certified sets (reducing {integrals:?})")
+    })
+    .map_err(|error| invalid(error.to_string()))
 }
 
 /// Exponents of the slots in a polynomial of affine slot forms.
@@ -794,6 +823,10 @@ pub(crate) struct FoldedRequest {
     split_channels: usize,
     integral: String,
     pairs: usize,
+    /// The fallback site by which the ordinary split made this entry, and
+    /// why, for the route census of a memo hit ([`RequestMemo::get`]);
+    /// `None`: lowered directly.
+    declined: Option<(crate::p_integral::route_census::Site, &'static str)>,
 }
 
 /// The identity of a request: what its split and lowering depend on (the
@@ -832,13 +865,26 @@ pub(crate) struct RequestMemo {
 }
 
 impl RequestMemo {
+    /// The entry of `key`. An entry the ordinary split made after a decline
+    /// (or with the direct reader off) is a fallback of every request it
+    /// serves: counted at its site ([`crate::p_integral::route_census`]);
+    /// when the calling thread is strict it is not served (a miss), so the
+    /// request takes its first route and its decline is refused there. Every
+    /// memo hit, wherever it is looked up, goes through here.
     fn get(&mut self, key: &RequestKey) -> Option<Arc<FoldedRequest>> {
         self.clock += 1;
         let clock = self.clock;
-        let found = self.entries.get_mut(key).map(|(value, used)| {
+        let mut found = self.entries.get_mut(key).map(|(value, used)| {
             *used = clock;
             Arc::clone(value)
         });
+        if let Some((site, _)) = found.as_ref().and_then(|found| found.declined) {
+            if crate::p_integral::route_census::strict() {
+                found = None;
+            } else {
+                crate::p_integral::route_census::count(site);
+            }
+        }
         if found.is_some() {
             self.hits += 1;
         } else {
@@ -924,6 +970,16 @@ fn fold_request(
     // (Horner over its loop-factor trie) and the Horner slot substitution; the
     // folded inputs are those of the split and lowering below, which run when
     // the direct lowering declines. VAKINT_P_DIRECT_REQUESTS=off skips it.
+    use crate::p_integral::route_census::{self as census, Site};
+    let mut declined_reason = (Site::RequestDirectOff, "VAKINT_P_DIRECT_REQUESTS=off");
+    if !direct_requests_enabled() {
+        census::fallback(Site::RequestDirectOff, || {
+            format!(
+                "VAKINT_P_DIRECT_REQUESTS=off sends {} to the ordinary split",
+                integral_name(request)
+            )
+        })?;
+    }
     if direct_requests_enabled() {
         let started = std::time::Instant::now();
         let mut direct_stats = super::p_lowering::DirectStats::default();
@@ -932,6 +988,18 @@ fn fold_request(
         // Helper VH lane refpath: which requests the direct lowering takes
         // (`None`) or declines (the reason), for an active gate observer.
         super::p_gate::observe_direct(lowered.as_ref().err().map(|declined| declined.0));
+        if let Err(declined) = &lowered {
+            census::fallback(Site::RequestDeclined, || {
+                format!(
+                    "the direct reader declined {}: {}",
+                    integral_name(request),
+                    declined.0
+                )
+            })?;
+            declined_reason = (Site::RequestDeclined, declined.0);
+        } else {
+            census::route(Site::RequestDirect);
+        }
         if let Ok(folded) = lowered {
             let split_channels = folded.len();
             let mut pairs = 0;
@@ -957,6 +1025,7 @@ fn fold_request(
                 split_channels,
                 integral: integral_name(request),
                 pairs,
+                declined: None,
             });
             if let Some(key) = key {
                 let max_pairs = settings
@@ -1151,6 +1220,7 @@ fn fold_request(
         split_channels,
         integral: integral_name(request),
         pairs,
+        declined: Some(declined_reason),
     });
     if let Some(key) = key {
         let max_pairs = settings
@@ -1985,6 +2055,11 @@ pub(crate) fn reduce_folded_channels(
             .iter()
             .map(|key| key.as_ref().and_then(|key| checkpoints.as_ref()?.load(key)))
             .collect();
+        for _ in resumed.iter().flatten() {
+            crate::p_integral::route_census::route(
+                crate::p_integral::route_census::Site::ChannelResumed,
+            );
+        }
         // Channel replay only pays when channels share their trace: record
         // together only the channels whose most complex input (dots + numerator
         // rank) reaches the class maximum; the others are reduced on their own
@@ -2028,6 +2103,19 @@ pub(crate) fn reduce_folded_channels(
                 .map(|(at, _)| *at)
                 .collect();
             let replay = FoldMode::channel_replay() && shared.len() >= 2;
+            // Route census: RustRed's replay retries one channel at a time on
+            // a failed zero check, which vakint cannot see; strict takes that
+            // route directly (the same reductions, one channel at a time).
+            let replay = replay && {
+                use crate::p_integral::route_census::{Site, route, strict};
+                let strict = strict();
+                route(if strict {
+                    Site::ChannelReplayOffStrict
+                } else {
+                    Site::ChannelReplay
+                });
+                !strict
+            };
             let note = format!(
                 "loops {loops}: channel complexities {:?}, top {top}, recorded together {:?}",
                 members.iter().map(|(_, w)| *w).collect::<Vec<_>>(),
@@ -2131,6 +2219,16 @@ pub(crate) fn reduce_folded_channels(
                 stats.library_seconds += reducing.elapsed().as_secs_f64();
                 stats.reductions += members.len();
             });
+            // One outside set for the whole call (RustRed gives it to every
+            // channel): its distinct keys are counted once.
+            note_outside_keys(
+                reduced
+                    .iter()
+                    .flat_map(|reduction| &reduction.outside_certified)
+                    .collect::<BTreeSet<_>>()
+                    .len(),
+                &integrals,
+            )?;
             for (&at, reduction) in members.iter().zip(reduced) {
                 super::p_relations::count_table_steps(
                     reduction.statistics.work.rule_applications() as u64,

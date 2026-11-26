@@ -1226,7 +1226,13 @@ pub(crate) fn lower_closure_source(
                         &cut.factor,
                         stats,
                     ) {
-                        Ok(polynomial) => polynomial,
+                        Ok(polynomial) => {
+                            // The same numerator read over exact rationals.
+                            crate::p_integral::route_census::widen(
+                                crate::p_integral::route_census::Site::ReadI128ToRational,
+                            );
+                            polynomial
+                        }
                         Err(declined) => return Ok(Err(declined)),
                     }
                 }
@@ -1512,7 +1518,12 @@ pub(crate) fn lower_closure_source(
             .and_then(|integer| substitute_integer(&terms, count, integer, &work))
         {
             Some(substituted) => substituted,
-            None => substitute(&mut terms, count, &forms, &work),
+            None => {
+                crate::p_integral::route_census::widen(
+                    crate::p_integral::route_census::Site::SlotsIntegerToRational,
+                );
+                substitute(&mut terms, count, &forms, &work)
+            }
         };
         // lane prune, `VAKINT_P_ZERO_PRUNE=check`: the bucket substituted
         // without pruning has the same keys outside zero sectors, with the
