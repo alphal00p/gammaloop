@@ -1517,6 +1517,81 @@ pub fn closed_dot_scalar(expression: AtomView<'_>) -> bool {
     closed(expression)
 }
 
+/// The pieces `(den monomial, den-free coefficient)` of a routed sum of
+/// products ([`RStarIntegrand::split_routed_groups`]): sums are concatenated,
+/// products distributed over their den-carrying factors only, den-free
+/// factors kept whole in the coefficient. A denominator with a positive
+/// power, inside a function or under a non-integer power is a `den_split:`
+/// decline.
+fn den_pieces(view: AtomView<'_>) -> std::result::Result<Vec<(Atom, Atom)>, String> {
+    if !view.contains_symbol(GS.den) {
+        return Ok(vec![(Atom::num(1), view.to_owned())]);
+    }
+    let product = |left: Vec<(Atom, Atom)>, right: Vec<(Atom, Atom)>| {
+        let mut pieces = Vec::with_capacity(left.len() * right.len());
+        for (lm, lc) in &left {
+            for (rm, rc) in &right {
+                pieces.push((lm * rm, lc * rc));
+            }
+        }
+        pieces
+    };
+    match view {
+        AtomView::Add(sum) => {
+            let mut pieces = Vec::new();
+            for term in sum.iter() {
+                pieces.extend(den_pieces(term)?);
+            }
+            Ok(pieces)
+        }
+        AtomView::Mul(factors) => {
+            let mut free = Vec::new();
+            let mut pieces = vec![(Atom::num(1), Atom::num(1))];
+            for factor in factors.iter() {
+                if factor.contains_symbol(GS.den) {
+                    pieces = product(pieces, den_pieces(factor)?);
+                } else {
+                    free.push(factor);
+                }
+            }
+            let free = Atom::mul_many(free.iter().copied());
+            Ok(pieces
+                .into_iter()
+                .map(|(monomial, coefficient)| (monomial, coefficient * &free))
+                .collect())
+        }
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            let integer = i64::try_from(exponent).ok();
+            if let AtomView::Fun(function) = base
+                && function.get_symbol() == GS.den
+            {
+                if integer.is_some_and(|n| n <= -1)
+                    && !function.iter().any(|argument| argument.contains_symbol(GS.den))
+                {
+                    return Ok(vec![(view.to_owned(), Atom::num(1))]);
+                }
+                return Err("den_split: a denominator power other than <= -1".into());
+            }
+            match integer {
+                Some(n) if (1..=8).contains(&n) => {
+                    let base = den_pieces(base)?;
+                    let mut pieces = base.clone();
+                    for _ in 1..n {
+                        pieces = product(pieces, base.clone());
+                    }
+                    Ok(pieces)
+                }
+                _ => Err("den_split: a denominator under a power".into()),
+            }
+        }
+        AtomView::Fun(function) if function.get_symbol() == GS.den => {
+            Err("den_split: a denominator inside the numerator".into())
+        }
+        _ => Err("den_split: a denominator inside a function".into()),
+    }
+}
+
 /// The original tensor slots and loop carriers survive all graph contractions.
 /// Only propagator endpoints are identified in the converter's graph.
 pub(super) struct RStarIntegrand {
@@ -1543,6 +1618,10 @@ pub(super) struct RStarIntegrand {
     /// remainder of a support root, integrated through the outer Taylor
     /// operation, is ever tagged.
     truncation: Option<RootTruncation>,
+    /// An IR outer integrand supplied on this component's region (lane irb,
+    /// [`Self::supplied`]): [`Self::routed`] is a routed sum of products with
+    /// several denominator monomials, split by [`Self::split_routed_groups`].
+    supplied: bool,
 }
 
 impl RStarIntegrand {
@@ -2171,6 +2250,7 @@ impl RStarIntegrand {
             basis,
             soft_edges,
             truncation: None,
+            supplied: false,
         })
     }
 
@@ -2194,6 +2274,7 @@ impl RStarIntegrand {
             basis: self.basis.clone(),
             soft_edges: self.soft_edges.clone(),
             truncation: None,
+            supplied: false,
         })
     }
 
@@ -2476,6 +2557,100 @@ impl RStarIntegrand {
             return Err("den_split: not one denominator per paired edge".into());
         }
         Ok((Atom::mul_many(numerator.iter().copied()), denominators))
+    }
+
+    /// The hard component `self` carrying the supplied closed product
+    /// `expression` (an IR outer integrand `closure · Σ_j c_j · Z̃_F(E_j)`,
+    /// lane irb) as its routed product: the same region, basis, converter
+    /// graph and soft edges; `expression` routed exactly as the outer Taylor
+    /// step routes it ([`Self::outer_routed`]: the remaining paired edges,
+    /// linearised, no unresolved carrier besides the basis and `root_edges`);
+    /// untruncated, no combinations. Its denominators are split by
+    /// [`Self::split_routed_groups`]; it is only ever built into a remainder
+    /// boundary.
+    pub(super) fn supplied(&self, expression: &Atom, root_edges: &[EdgeIndex]) -> Result<Self> {
+        self.ensure_untruncated("the IR outer boundary")?;
+        ensure!(
+            self.combinations.lock().unwrap().is_empty(),
+            "an IR outer integrand precedes every contraction"
+        );
+        let routed = self.outer_routed(expression, root_edges)?.into_owned();
+        Ok(Self {
+            region: self.region.clone(),
+            routed,
+            contracted: OnceLock::new(),
+            combinations: Default::default(),
+            graph: self.graph.clone(),
+            basis: self.basis.clone(),
+            soft_edges: self.soft_edges.clone(),
+            truncation: None,
+            supplied: true,
+        })
+    }
+
+    /// The routed product split into denominator groups `[(N_μ, dens_μ)]`
+    /// (remainder boundary). Ordinary (not [`Self::supplied`]): exactly
+    /// [`Self::split_routed`], one group. Supplied: the routed sum collected
+    /// by denominator monomial — `dens_μ` one `den(e, ..)^{-n_e}` (`n_e ≥ 1`)
+    /// per paired remaining edge, `N_μ` den-free. Only factors that contain a
+    /// denominator are distributed; den-free factors (the quotient
+    /// counterterms, the closure) stay unexpanded. Groups in monomial order.
+    /// `Err(reason)` (a `den_split:` decline) otherwise.
+    pub(super) fn split_routed_groups(
+        &self,
+    ) -> std::result::Result<Vec<(Atom, Vec<Atom>)>, String> {
+        if !self.supplied {
+            return self.split_routed().map(|split| vec![split]);
+        }
+        if self.truncation.is_some() {
+            return Err("den_split: a root-truncated remainder".into());
+        }
+        let paired = self
+            .graph
+            .iter_edges_of(&self.region.remaining)
+            .filter(|(pair, _, _)| pair.is_paired())
+            .map(|(_, edge, _)| usize::from(edge))
+            .collect::<BTreeSet<_>>();
+        let mut by_monomial = std::collections::BTreeMap::<Atom, Vec<Atom>>::new();
+        for (monomial, coefficient) in den_pieces(self.routed.as_view())? {
+            by_monomial.entry(monomial).or_default().push(coefficient);
+        }
+        let mut groups = Vec::with_capacity(by_monomial.len());
+        for (monomial, coefficients) in by_monomial {
+            let factors = match monomial.as_view() {
+                AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+                single => vec![single],
+            };
+            let mut seen = BTreeSet::new();
+            let mut denominators = Vec::with_capacity(factors.len());
+            for factor in factors {
+                let AtomView::Pow(power) = factor else {
+                    return Err("den_split: a denominator power other than <= -1".into());
+                };
+                let (AtomView::Fun(base), exponent) = power.get_base_exp() else {
+                    return Err("den_split: a denominator power other than <= -1".into());
+                };
+                if !i64::try_from(exponent).is_ok_and(|n| n <= -1) {
+                    return Err("den_split: a denominator power other than <= -1".into());
+                }
+                let Ok(edge) = usize::try_from(base.get(0)) else {
+                    return Err("den_split: a denominator without an edge id".into());
+                };
+                if !paired.contains(&edge) || !seen.insert(edge) {
+                    return Err(format!("den_split: edge {edge}"));
+                }
+                denominators.push(factor.to_owned());
+            }
+            if seen != paired {
+                return Err("den_split: not one denominator per paired edge".into());
+            }
+            let numerator = Atom::add_many(coefficients.iter());
+            if numerator.is_zero() {
+                continue;
+            }
+            groups.push((numerator, denominators));
+        }
+        Ok(groups)
     }
 
     /// `P = C(σ(N))`: the routed numerator `N` of [`Self::split_routed`] with
@@ -3925,6 +4100,23 @@ impl RStarIntegrand {
         parameter: Symbol,
         timing: &mut IntegrationTimings,
     ) -> Result<Atom> {
+        let routed = self.outer_routed(expression, root_edges)?;
+        timing.routing = timing.lap();
+        // Each intermediate is dropped as soon as its successor exists: on the
+        // largest diagrams each of them is hundreds of megabytes.
+        let scaled = streamed::map_term_local(
+            "the outer-Taylor edge scaling",
+            routed.as_view(),
+            &|piece| Self::scale_edges_view(piece, root_edges, parameter),
+        )?;
+        Ok(scaled)
+    }
+
+    /// The routing step of [`Self::outer_scaled`]: `expression` routed in
+    /// this component's basis (the remaining paired edges, linearised term by
+    /// term), with the check that no unintegrated boundary loop carrier is
+    /// left besides the basis loop edges and `root_edges`.
+    fn outer_routed<'e>(&self, expression: &'e Atom, root_edges: &[EdgeIndex]) -> Result<Cow<'e, Atom>> {
         // The root's boundary carriers: the graph's external edges, or the full
         // crown of a proper support evaluated as its own R* root.
         // Quotient UV maps return original Q labels. Route newly introduced
@@ -3967,15 +4159,7 @@ impl RStarIntegrand {
             unresolved.is_empty(),
             "an R* quotient left unintegrated boundary loop carriers: {unresolved:?}"
         );
-        timing.routing = timing.lap();
-        // Each intermediate is dropped as soon as its successor exists: on the
-        // largest diagrams each of them is hundreds of megabytes.
-        let scaled = streamed::map_term_local(
-            "the outer-Taylor edge scaling",
-            routed.as_view(),
-            &|piece| Self::scale_edges_view(piece, root_edges, parameter),
-        )?;
-        Ok(scaled)
+        Ok(routed)
     }
 
     /// The rest of [`Self::integrate`] after the outer Taylor step and its

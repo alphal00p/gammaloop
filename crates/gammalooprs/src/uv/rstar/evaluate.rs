@@ -56,6 +56,60 @@ struct TermMoments {
     project_bytes: usize,
 }
 
+/// Where an IR outer integration sits: the IR correction, its preparation
+/// term and the forest (messages, `IR_OUTER_BOUNDARY` lines; lane irb).
+#[derive(Clone, Copy, Debug)]
+struct IrOuterAt {
+    correction: usize,
+    term: usize,
+    forest: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests ([`with_supplied_probe`]): `(compared, identical)` admitted
+    /// ordinary remainders rebuilt through the IR outer entry.
+    static SUPPLIED_PROBE: std::cell::Cell<Option<(usize, usize)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Tests: run `f` with every admitted ordinary remainder also built through
+/// the IR outer entry on its own routed product
+/// ([`boundary::build_ir_outer_boundary`]) and compared with its boundary;
+/// returns `f`'s value and `(compared, identical)`.
+#[cfg(test)]
+pub(super) fn with_supplied_probe<T>(f: impl FnOnce() -> T) -> (T, (usize, usize)) {
+    let previous = SUPPLIED_PROBE.with(|slot| slot.replace(Some((0, 0))));
+    let value = f();
+    let counts = SUPPLIED_PROBE.with(|slot| slot.replace(previous)).unwrap_or_default();
+    (value, counts)
+}
+
+#[cfg(test)]
+fn probe_supplied(
+    remainder: &RStarIntegrand,
+    built: &Built,
+    request: &BoundaryRequest<'_>,
+) -> Result<()> {
+    let Some((compared, identical)) = SUPPLIED_PROBE.with(|slot| slot.get()) else {
+        return Ok(());
+    };
+    if remainder.split_routed().is_err() {
+        return Ok(());
+    }
+    let other =
+        boundary::build_ir_outer_boundary(remainder, remainder.routed_expression(), request)?;
+    let same = boundary::same_built(built, &other);
+    if !same {
+        eprintln!(
+            "IR_OUTER_PROBE graph={} id={} differs",
+            request.graph_name, request.integration_id
+        );
+    }
+    SUPPLIED_PROBE.with(|slot| slot.set(Some((compared + 1, identical + usize::from(same)))));
+    Ok(())
+}
+
 /// `GAMMALOOP_IR_HARD_KEYS` (any value): log the canonical identities of the
 /// IR hard components (`IR_HARD`, `IR_HARD_PLAN`) and their costs
 /// (`IR_HARD_COST`). Diagnostics only.
@@ -1985,7 +2039,7 @@ impl<'a> Evaluation<'a> {
             // matches must be literally zero here, in every forest.
             let checking = self.soft_line == SoftLine::Check
                 && self.plan.ir_soft_line.contains(&correction_index);
-            for forest in &correction.forest {
+            for (forest_index, forest) in correction.forest.iter().enumerate() {
                 let mut expression = Atom::Zero;
                 for (coefficient, insertion) in &moments {
                     expression += coefficient * self.ir_forest(forest, insertion)?;
@@ -2004,10 +2058,15 @@ impl<'a> Evaluation<'a> {
                     if let Some(closure) = &self.root_closure {
                         expression *= closure;
                     }
-                    // The IR outer integral has no boundary entry yet (note
-                    // 10 §4(b)(1)): counted, not an alternative route.
+                    // Every IR outer integration (the total); its route is
+                    // counted by `integrate_ir_outer` (lane irb).
                     super::strict::route("ir_outer_integral");
-                    generic += self.integrate(&hard, &expression)?;
+                    let at = IrOuterAt {
+                        correction: correction_index,
+                        term: term_index,
+                        forest: forest_index,
+                    };
+                    generic += self.integrate_ir_outer(&hard, &expression, at)?;
                 }
             }
             if checking {
@@ -5394,31 +5453,18 @@ impl<'a> Evaluation<'a> {
         let counted = vakint::timing::Snapshot::now();
         let mut settings = self.settings.clone();
         settings.number_of_terms_in_epsilon_expansion = i64::try_from(remainder.region.loops)?;
-        let degree = usize::try_from(self.root_taylor_order())?;
-        let built = boundary::build_boundary(
-            remainder,
-            &BoundaryRequest {
-                graph_name: &self.graph.name,
-                marked_edge: self.plan.marked_edge,
-                integration_id: id,
-                root_edges: &self.root_edges,
-                degree,
-                reference_mass_squared: self.reference_mass_squared,
-                auxiliary_mass_squared: &self.auxiliary_mass_squared,
-                vakint: self.vakint,
-                settings: &settings,
-                additional_normalization: &self.uv_settings.vakint.additional_normalization,
-                epsilon: self.epsilon,
-                closed_root,
-                mass_terms: self.top_mass.unwrap_or(TopMassTerms::Keep),
-            },
-        )
-        .wrap_err_with(|| {
+        let request = self.boundary_request(id, &settings, closed_root)?;
+        let built = boundary::build_boundary(remainder, &request).wrap_err_with(|| {
             format!(
                 "while building the remainder boundary {id} of {}",
                 self.graph.name
             )
         })?;
+        // tests: the IR outer entry on this remainder's own routed product
+        // builds the same boundary (lane irb, V0 equivalence).
+        #[cfg(test)]
+        probe_supplied(remainder, &built, &request)?;
+        drop(request);
         let built = match built {
             Built::Declined(decline, stats) => {
                 let large = boundary::large_reason(
@@ -5494,6 +5540,290 @@ impl<'a> Evaluation<'a> {
             }
             _ => self.evaluate_boundary(remainder, built, &settings, id, started, counted),
         }
+    }
+
+    /// The build request of a root-scope boundary of this evaluation under
+    /// integration id `id` (an ordinary remainder or an IR outer integrand):
+    /// the root's marked line, root edges, outer degree
+    /// [`Self::root_taylor_order`], masses, vakint and `settings` (with the
+    /// remainder's depth), the closed-root normalisation.
+    fn boundary_request<'s>(
+        &'s self,
+        id: usize,
+        settings: &'s VakintSettings,
+        closed_root: &'s ClosedRootNormalization,
+    ) -> Result<BoundaryRequest<'s>> {
+        Ok(BoundaryRequest {
+            graph_name: &self.graph.name,
+            marked_edge: self.plan.marked_edge,
+            integration_id: id,
+            root_edges: &self.root_edges,
+            degree: usize::try_from(self.root_taylor_order())?,
+            reference_mass_squared: self.reference_mass_squared,
+            auxiliary_mass_squared: &self.auxiliary_mass_squared,
+            vakint: self.vakint,
+            settings,
+            additional_normalization: &self.uv_settings.vakint.additional_normalization,
+            epsilon: self.epsilon,
+            closed_root,
+            mass_terms: self.top_mass.unwrap_or(TopMassTerms::Keep),
+        })
+    }
+
+    /// The outer integration of one IR correction term's forest (lane irb,
+    /// DESIGN §3.1): `expression` (`closure · Σ_j c_j · Z̃_F(E_j)`, nonzero)
+    /// on the hard component `hard`, by the loops of its hard remainder and
+    /// the evaluation's remainder-boundary admission ([`Self::boundary_admits`],
+    /// the gate of ordinary remainders):
+    ///
+    /// - no loop: `route:ir_outer_local`, [`Self::integrate`] (no vakint call);
+    /// - `GAMMALOOP_IR_OUTER_BOUNDARY=off` (or the remainder boundary off):
+    ///   `fallback:ir_outer_boundary_off`, [`Self::integrate`];
+    /// - admitted: `route:ir_outer_boundary` (hard remainder of two or more
+    ///   loops) or `route:ir_outer_boundary_l1` (one loop: the shared gate
+    ///   `one_loop_tree_cut` is lifted on this base, lane vakint-single-route
+    ///   fix B), the remainder boundary ([`Self::integrate_ir_boundary`];
+    ///   check mode compares both routes);
+    /// - any other reason at a closed top-level root:
+    ///   `fallback:ir_outer_not_admitted` (an error in the strict scope);
+    ///   elsewhere `route:ir_outer_not_admitted:{scope}:{reason}`.
+    ///
+    /// Route names carry `:{scope}` outside a top-level root.
+    fn integrate_ir_outer(
+        &mut self,
+        hard: &RStarIntegrand,
+        expression: &Atom,
+        at: IrOuterAt,
+    ) -> Result<Atom> {
+        let scope = self.boundary_scope();
+        let scoped = |name: &str| {
+            if scope == "root" {
+                name.to_owned()
+            } else {
+                format!("{name}:{scope}")
+            }
+        };
+        let loops = hard.region.loops;
+        if loops == 0 {
+            super::strict::route(&scoped("ir_outer_local"));
+            return self.integrate(hard, expression);
+        }
+        let remainder_mode = boundary::remainder_boundary_mode()?;
+        let mut mode = boundary::ir_outer_boundary_mode()?;
+        // The remainder boundary's check mode checks every boundary term.
+        if remainder_mode == BoundaryMode::Check && mode == boundary::IrOuterBoundary::On {
+            mode = boundary::IrOuterBoundary::Check;
+        }
+        let off = mode == boundary::IrOuterBoundary::Off || remainder_mode == BoundaryMode::Off;
+        match self.boundary_admits(&hard.region) {
+            Ok(()) if off => {
+                // An admitted term on the expanded path: a second route.
+                super::strict::fallback("ir_outer_boundary_off", || {
+                    format!(
+                        "graph {} IR correction {} term {} forest {} loops {loops}: GAMMALOOP_IR_OUTER_BOUNDARY=off (or GAMMALOOP_REMAINDER_BOUNDARY=off) puts an admitted IR outer integral on the expanded path",
+                        self.graph.name, at.correction, at.term, at.forest
+                    )
+                })?;
+                self.integrate(hard, expression)
+            }
+            Ok(()) => {
+                super::strict::route(&scoped(if loops == 1 {
+                    "ir_outer_boundary_l1"
+                } else {
+                    "ir_outer_boundary"
+                }));
+                if mode == boundary::IrOuterBoundary::Check {
+                    self.check_ir_boundary(hard, expression, at)
+                } else {
+                    self.integrate_ir_boundary(hard, expression, at, false)
+                }
+            }
+            Err(reason) if scope == "root" && self.closed_root.is_some() => {
+                super::strict::fallback("ir_outer_not_admitted", || {
+                    format!(
+                        "graph {} IR correction {} term {} forest {} loops {loops}: the IR outer integral of a closed top-level root is not admitted to the remainder boundary ({reason})",
+                        self.graph.name, at.correction, at.term, at.forest
+                    )
+                })?;
+                self.integrate(hard, expression)
+            }
+            Err(reason) => {
+                super::strict::route(&format!("ir_outer_not_admitted:{scope}:{reason}"));
+                self.integrate(hard, expression)
+            }
+        }
+    }
+
+    /// One admitted IR outer integration on the remainder boundary, as
+    /// [`Self::integrate_admitted`] does for an ordinary remainder: integration
+    /// id `integration_id + 1` (consumed also by a zero boundary), depth the
+    /// hard remainder's loops, the root's outer degree. A decline prints
+    /// `BOUNDARY_FALLBACK … kind=ir_outer` and is `fallback:ir_outer_boundary_declined`;
+    /// under STRICT, when large or in check mode (`checking`) it is an
+    /// error, otherwise [`Self::integrate`] takes the term. Otherwise the
+    /// value of [`Self::evaluate_boundary`], unchanged.
+    fn integrate_ir_boundary(
+        &mut self,
+        hard: &RStarIntegrand,
+        expression: &Atom,
+        at: IrOuterAt,
+        checking: bool,
+    ) -> Result<Atom> {
+        let closed_root = self
+            .closed_root
+            .expect("admission requires the closed-root normalisation");
+        let id = self.integration_id + 1;
+        let loops = hard.region.loops;
+        let started = Instant::now();
+        let counted = vakint::timing::Snapshot::now();
+        let mut settings = self.settings.clone();
+        settings.number_of_terms_in_epsilon_expansion = i64::try_from(loops)?;
+        let built = boundary::build_ir_outer_boundary(
+            hard,
+            expression,
+            &self.boundary_request(id, &settings, closed_root)?,
+        )
+        .wrap_err_with(|| {
+            format!(
+                "while building the IR outer boundary {id} of {} (IR correction {} term {} forest {})",
+                self.graph.name, at.correction, at.term, at.forest
+            )
+        })?;
+        let built = match built {
+            Built::Declined(decline, stats) => {
+                let large = boundary::large_reason(&stats, loops, boundary::census_dump_active());
+                eprintln!(
+                    "BOUNDARY_FALLBACK graph={} id={id} loops={loops} stage={} reason={} contracted={} p_summands={} p_bytes={} large={} kind=ir_outer corr={} term={} forest={}",
+                    self.graph.name,
+                    decline.stage,
+                    decline.reason,
+                    stats.contracted,
+                    stats.p_summands,
+                    stats.p_bytes,
+                    large.is_some(),
+                    at.correction,
+                    at.term,
+                    at.forest,
+                );
+                super::strict::fallback("ir_outer_boundary_declined", || {
+                    format!(
+                        "graph {} IR correction {} term {} forest {} id {id} loops {loops}: {}:{}",
+                        self.graph.name, at.correction, at.term, at.forest, decline.stage, decline.reason
+                    )
+                })?;
+                self.summary.declined(&decline);
+                self.summary.contracted(&stats);
+                self.boundary_elapsed += started.elapsed();
+                self.summary.seconds_boundary += started.elapsed().as_secs_f64();
+                self.summary.add_boundary(counted.elapsed());
+                if large.is_some() || boundary::boundary_strict() || checking {
+                    self.summary.errors += 1;
+                    return Err(eyre!(
+                        "BOUNDARY strict: the IR outer boundary {id} of {} (IR correction {} term {} forest {}) declined at {}: {}{}",
+                        self.graph.name,
+                        at.correction,
+                        at.term,
+                        at.forest,
+                        decline.stage,
+                        decline.reason,
+                        large.map(|why| format!(" ({why})")).unwrap_or_default()
+                    ));
+                }
+                return self.integrate(hard, expression);
+            }
+            built => built,
+        };
+        let (outcome, groups, patterns, blocks) = match &built {
+            Built::Boundary(built, stats) => (
+                "boundary",
+                stats.groups,
+                built.boundary.patterns.len(),
+                built.boundary.blocks.len(),
+            ),
+            Built::Zero(stats) => ("zero", stats.groups, 0, 0),
+            Built::Declined(..) => unreachable!("declines are handled above"),
+        };
+        let value = self.evaluate_boundary(hard, built, &settings, id, started, counted)?;
+        if outcome == "zero" {
+            self.summary.ir_outer_zero += 1;
+        } else {
+            self.summary.ir_outer += 1;
+        }
+        eprintln!(
+            "IR_OUTER_BOUNDARY graph={} corr={} term={} forest={} id={id} loops={loops} groups={groups} patterns={patterns} blocks={blocks} outcome={outcome} seconds={:.3}",
+            self.graph.name,
+            at.correction,
+            at.term,
+            at.forest,
+            started.elapsed().as_secs_f64(),
+        );
+        Ok(value)
+    }
+
+    /// `GAMMALOOP_IR_OUTER_BOUNDARY=check` (DESIGN §4): the boundary's value
+    /// under id `id0 + 1`, then the expanded path under the same id; the
+    /// pole parts must agree (a difference is an error no fallback
+    /// declines). Logs `IR_OUTER_BOUNDARY_CHECK`, counts
+    /// `route:ir_outer_boundary_check` and returns the boundary's value.
+    fn check_ir_boundary(
+        &mut self,
+        hard: &RStarIntegrand,
+        expression: &Atom,
+        at: IrOuterAt,
+    ) -> Result<Atom> {
+        let id0 = self.integration_id;
+        let started = Instant::now();
+        let boundary = self.integrate_ir_boundary(hard, expression, at, true)?;
+        let boundary_seconds = started.elapsed().as_secs_f64();
+        ensure!(
+            self.integration_id == id0 + 1,
+            "the IR outer boundary consumed ids {}..={} instead of one",
+            id0 + 1,
+            self.integration_id
+        );
+        self.integration_id = id0;
+        let started = Instant::now();
+        let today = self.integrate(hard, expression)?;
+        let today_seconds = started.elapsed().as_secs_f64();
+        ensure!(
+            self.integration_id == id0 + 1,
+            "the expanded IR outer path consumed ids {}..={} instead of {}",
+            id0 + 1,
+            self.integration_id,
+            id0 + 1
+        );
+        let difference = &today - &boundary;
+        let poles = self.poles(&difference)?;
+        let exact = difference.expand().is_zero();
+        let equal = poles.is_zero();
+        eprintln!(
+            "IR_OUTER_BOUNDARY_CHECK graph={} corr={} term={} forest={} id={} loops={} poles_equal={equal} exact={exact} boundary_s={boundary_seconds:.3} today_s={today_seconds:.3}",
+            self.graph.name,
+            at.correction,
+            at.term,
+            at.forest,
+            id0 + 1,
+            hard.region.loops,
+        );
+        if !equal {
+            self.summary.errors += 1;
+            return Err(super::ir_dirac::diagnostic_failure(eyre!(
+                "GAMMALOOP_IR_OUTER_BOUNDARY=check: the IR outer boundary differs from the expanded path for {} corr={} term={} forest={} id={}: poles {poles}",
+                self.graph.name,
+                at.correction,
+                at.term,
+                at.forest,
+                id0 + 1
+            )));
+        }
+        self.summary.checks += 1;
+        super::strict::route("ir_outer_boundary_check");
+        // GAMMALOOP_REMAINDER_BOUNDARY=check returns today's values (as for
+        // ordinary remainders); GAMMALOOP_IR_OUTER_BOUNDARY=check the boundary's.
+        if boundary::remainder_boundary_mode()? == BoundaryMode::Check {
+            return Ok(today);
+        }
+        Ok(boundary)
     }
 
     /// Mode on: the value of a built boundary, finished as today's outer
