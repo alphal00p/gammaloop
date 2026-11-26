@@ -50,7 +50,21 @@ numerator * topo(prop(id, edge(a, b), momentum, 0, power) * ...)
     the topology (normalization, a scaleless sector of the split, the direct reader's scaleless cut) requires a
     numerator that is a polynomial in the loop momenta with loop-free spectators; anything else (an exponential of a
     loop momentum, a reciprocal inside a function, an unmatched reciprocal) is refused with the factor named, on the
-    ordinary and the direct closure paths alike (`p_lowering::scaleless_cut`).
+    ordinary and the direct closure paths alike (`p_lowering::scaleless_cut`). A non-finite number (`⧞`, what an
+    identically zero denominator such as `1/((1+s)^2-s^2-2s-1)` or `1/(k(1,mu)*p(1,mu)-dot(k(1),p(1)))` becomes
+    once expanded or written in dot notation) is refused at the scalar admission and is never certified, on every
+    route. A massless vacuum graph has no scale at all, so it vanishes for any numerator homogeneous in the loop
+    momenta term by term: polynomials, loop-free spectators and reciprocals of homogeneous quadrics of the loop
+    momenta alone (a line square, `dot(k(1),k(1))+dot(k(2),k(2))`); a reciprocal holding an external momentum or a
+    constant (`1/dot(k-p,k-p)`, `1/(dot(k,k)+x)`) is refused (`reciprocal::certify_vacuum`).
+  - Unsupported: a reciprocal of the square of a momentum that is no line of the user's graph, even when it is a line
+    of a family completion. The completion is chosen from the graph's lines alone, so the square may or may not become
+    a family line; such an input is refused by name, never evaluated wrongly. Write the line into the graph at power 0
+    instead (`P2L(p(1),1,1,0,1,1)`, not the three-line sunset `k(1), k(2), k(1)+k(2)+p(1)` times
+    `1/dot(k(1)+p(1),k(1)+p(1))`).
+  - A loop-dependent factor to a non-integer power (for example `dot(k(1),p(1))^(1/2)`) is refused as a
+    "reciprocal numerator factor ... non-integer power" (before this feature: "tensor p-integrals are not supported
+    yet"); the error variant (`InvalidNumerator`) is unchanged.
   - Cost for polynomial numerators (what was measured, nothing more): in the folded RustRed path a request served
     by the request memo is not scanned for reciprocals (the memo holds only reciprocal-free requests, and it is
     consulted first); a missed request is scanned once, one pass over the parsed numerator, measured at 0.020-0.023 s
@@ -58,7 +72,10 @@ numerator * topo(prop(id, edge(a, b), momentum, 0, power) * ...)
     extrapolation gives a few tenths of a second per 100 MB parsed, beside a split that costs seconds). The unfolded
     reduction, the single-request Forcer entry and the public normalization of a pinched or scaleless graph also
     scan once per request; a scaleless cut of the direct reader certifies its numerator once (once per block for the
-    remainder boundary). End-to-end timings of the cleared 43753 request (cold and warm, alternating with the base)
+    remainder boundary), and the split (`parts::split_with`) certifies the whole numerator of every request whose
+    sector is scaleless by its powers, once per such request (a pass that ends at the first non-polynomial factor; a
+    non-scaleless request is not scanned there). The non-finite check of the scalar admission runs inside its
+    existing visitor and adds no pass. End-to-end timings of the cleared 43753 request (cold and warm, alternating with the base)
     did not resolve a difference: the host's load varied them by up to tenfold.
 - Metric: vakint's Minkowski metric (+,-,-,-). Propagators are `1/(k_e^2)^a`. The Euclidean scale is
   `Q^2 = -dot(p(i),p(i))`, which is positive for spacelike `p(i)`.

@@ -667,3 +667,174 @@ fn out_of_range_powers_are_input_errors() {
         }
     }
 }
+
+// ------------------------------------------------- independent verifier, round 2
+
+/// Verifier finding 1: an identically zero denominator is refused on every
+/// route and in both spellings. Expanded (the ordinary closure input) or
+/// written in dot notation (the index spelling) it becomes the non-finite
+/// number `⧞`, which is never certified as a polynomial zero and never
+/// evaluated; unexpanded, the absorber refuses the base by name. Scaleless
+/// (pinched) and non-scaleless graphs, public evaluation, ordinary, direct and
+/// strict closures.
+#[test]
+fn identically_zero_denominators_are_refused_on_every_route() {
+    let engine = Vakint::new().unwrap();
+    let s = "dot(k(1),k(1))";
+    let dot_zero = format!("((1+{s})^2-{s}^2-2*{s}-1)");
+    let index_zero = "(k(1,mu)*p(1,mu)-dot(k(1),p(1)))".to_string();
+    // `strict`: the strict boundary on a cut that is not scaleless refuses
+    // any reciprocal with the reader's reason (no ordinary fallback).
+    let refused_as = |what: &str, outcome: Result<Atom, String>, strict: bool| {
+        let error = outcome
+            .err()
+            .unwrap_or_else(|| panic!("{what}: an identically zero denominator was evaluated"));
+        assert!(
+            error.contains("identically zero")
+                || error.contains("non-finite")
+                || (strict && error.contains("a non-polynomial loop factor (strict mode)")),
+            "{what}: {error}"
+        );
+    };
+    let refused = |what: &str, outcome: Result<Atom, String>| refused_as(what, outcome, false);
+    let public = settings();
+    for zero in [&dot_zero, &index_zero] {
+        for graph in ["topo(P1L(p(1),1,1))", "topo(P1L(p(1),1,0))"] {
+            let text = format!("{graph}*x/{zero}");
+            refused(
+                &format!("public {text}"),
+                engine
+                    .evaluate(&public, parse(&text).as_view())
+                    .map_err(|error| error.to_string()),
+            );
+        }
+    }
+    let settings = closure_settings(false, None);
+    let routes: [(
+        &str,
+        fn(&Vakint, &VakintSettings, &DirectClosureInput) -> Result<Atom, String>,
+    ); 3] = [
+        ("ordinary", ordinary),
+        ("direct", direct),
+        ("strict", strict),
+    ];
+    for zero in [&dot_zero, &index_zero] {
+        for cut in [PINCHED_CUT, "topo(P1L(p(1),1,1))"] {
+            let input = direct_input(cut, &format!("x/{zero}"), 1);
+            for (route, evaluate) in routes {
+                refused_as(
+                    &format!("{route} {cut} x/{zero}"),
+                    evaluate(&engine, &settings, &input),
+                    route == "strict" && cut != PINCHED_CUT,
+                );
+            }
+        }
+    }
+}
+
+/// Verifier finding 2: a massless vacuum graph has no scale, so a numerator
+/// homogeneous in the loop momenta term by term vanishes, reciprocals of line
+/// squares and of other loop-only quadrics included (the base revision gave
+/// these zeros). A reciprocal that carries an external momentum or a
+/// constant, an exponential of a loop momentum and an identically zero
+/// denominator are refused.
+#[test]
+fn massless_vacua_with_homogeneous_reciprocals_vanish() {
+    let engine = Vakint::new().unwrap();
+    let settings = settings();
+    let evaluate = |text: &str| {
+        engine
+            .evaluate(&settings, parse(text).as_view())
+            .map_err(|error| error.to_string())
+    };
+    let tadpole = "topo(prop(1,edge(1,1),k(1),0,1))";
+    let sunset = "topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(1,2),k(2),0,1)*prop(3,edge(1,2),k(1)+k(2),0,1))";
+    let s = "dot(k(1),k(1))";
+    let t = "dot(p(1),p(1))";
+    for text in [
+        format!("{tadpole}/{s}"),
+        format!("{tadpole}*x/{s}^3"),
+        format!("{tadpole}/(k(1,mu)*k(1,mu))"),
+        format!("{tadpole}*dot(k(1),p(1))^2/{s}^2"),
+        format!("{tadpole}/(({t}+{s})^2-{s}^2-2*{t}*{s})"),
+        format!("{tadpole}*(1/{s}+y)^2"),
+        format!("{sunset}/{s}"),
+        format!("{sunset}/(dot(k(1),k(1))+dot(k(2),k(2))+2*dot(k(1),k(2)))^2"),
+        format!("{sunset}/(x*dot(k(1),k(1))+dot(k(2),k(2)))"),
+    ] {
+        let value = evaluate(&text).unwrap_or_else(|error| panic!("{text}: {error}"));
+        assert!(value.expand().is_zero(), "{text}: {value}");
+    }
+    for (text, named) in [
+        (
+            format!("{tadpole}/dot(k(1)-p(1),k(1)-p(1))"),
+            "massless vacuum",
+        ),
+        (format!("{tadpole}/({s}+x)"), "massless vacuum"),
+        (
+            format!("{sunset}/({s}*dot(k(2),k(2))+{s})"),
+            "massless vacuum",
+        ),
+        (
+            format!("{tadpole}*exp(x*dot(k(1),p(1)))"),
+            "massless vacuum",
+        ),
+        (
+            format!("{tadpole}/((1+{s})^2-{s}^2-2*{s}-1)"),
+            "identically zero",
+        ),
+    ] {
+        let error = evaluate(&text)
+            .err()
+            .unwrap_or_else(|| panic!("{text}: not refused"));
+        assert!(error.contains(named), "{text}: {error}");
+    }
+}
+
+/// Verifier finding 3 (documented as unsupported): a reciprocal of the square
+/// of a momentum that is no line of the user's graph is refused by name, never
+/// evaluated wrongly, even where a family completion has that line; written
+/// into the graph at power 0 the same integral evaluates.
+#[test]
+fn a_reciprocal_of_a_momentum_absent_from_the_graph_is_refused() {
+    let engine = Vakint::new().unwrap();
+    let settings = settings();
+    let sunset = "topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(1,2),k(2),0,1)*prop(5,edge(2,1),k(1)+k(2)+p(1),0,1))";
+    let error = engine
+        .evaluate(
+            &settings,
+            parse(&format!("{sunset}/dot(k(1)+p(1),k(1)+p(1))")).as_view(),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("reciprocal numerator factor"), "{error}");
+    let written = engine
+        .evaluate(&settings, parse("topo(P2L(p(1),1,1,0,1,1))").as_view())
+        .unwrap();
+    assert!(!written.expand().is_zero());
+}
+
+/// Verifier note 5: an input line power of `i64::MIN` (no negation) is a
+/// typed input error, not a panic, on a pinched and an ordinary line.
+#[test]
+fn an_i64_min_line_power_is_an_input_error() {
+    let engine = Vakint::new().unwrap();
+    let settings = settings();
+    for text in [
+        "topo(P1L(p(1),1,-9223372036854775808))",
+        "topo(P1L(p(1),1,-9223372036854775808))/dot(k(1)-p(1),k(1)-p(1))^2",
+        "topo(prop(1,edge(1,2),k(1),0,-9223372036854775808)*prop(2,edge(1,2),p(1)-k(1),0,1))",
+    ] {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            engine.evaluate(&settings, parse(text).as_view())
+        }));
+        match outcome {
+            Ok(Err(error)) => {
+                let error = error.to_string();
+                assert!(error.contains("range"), "{text}: {error}");
+            }
+            Ok(Ok(value)) => panic!("{text}: evaluated to {value}"),
+            Err(_) => panic!("{text}: panicked"),
+        }
+    }
+}

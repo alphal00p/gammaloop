@@ -1602,8 +1602,16 @@ pub(crate) fn admit_numerator(
     };
     let mut tensor = None;
     let mut malformed = None;
+    let mut non_finite = None;
     scalar.visitor(&mut |view| {
         if malformed.is_some() {
+            return false;
+        }
+        if reciprocal::non_finite_number(view) {
+            // A division by an identically zero expression, once expanded
+            // or written in dot notation (no extra pass: this visitor sees
+            // every number outside a scalar product).
+            non_finite = Some(view.to_owned());
             return false;
         }
         let AtomView::Fun(function) = view else {
@@ -1639,6 +1647,9 @@ pub(crate) fn admit_numerator(
         }
         true
     });
+    if let Some(number) = non_finite {
+        return Err(reciprocal::non_finite("a p-integral term", &number));
+    }
     if let Some(detail) = malformed {
         return Err(VakintError::InvalidNumerator(format!(
             "p-integral: tensor p-integrals are not supported yet: {detail}"
@@ -1664,9 +1675,12 @@ impl VakintTerm {
         if infer_kind(self.integral.as_view())? != IntegralKind::Propagator {
             // The same scaleless rule makes a massless vacuum integral zero.
             if input::is_massless_vacuum(self.integral.as_view()) {
-                // Zero only for a polynomial numerator (a loop-dependent
-                // reciprocal could carry an external scale).
-                reciprocal::certify_polynomial(
+                // Zero only for a numerator homogeneous in the loop momenta
+                // term by term (a polynomial, with reciprocals of homogeneous
+                // loop-only quadrics such as a line square): a reciprocal
+                // with an external momentum or a constant could carry a
+                // scale.
+                reciprocal::certify_vacuum(
                     format_args!("the vacuum graph {}", self.integral),
                     self.numerator.as_view(),
                 )?;

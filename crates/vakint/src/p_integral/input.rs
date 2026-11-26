@@ -620,6 +620,13 @@ impl PGraph {
     /// contracted (a negative power becomes `dot(q,q)^(-a)`), and a scaleless
     /// result is an exact zero.
     pub(crate) fn normalize(self) -> Result<Normalized, VakintError> {
+        // Every power is negated below; `i64::MIN` has no negation.
+        if let Some(line) = self.lines.iter().find(|line| line.power == i64::MIN) {
+            return Err(invalid(format!(
+                "prop {}: the line power {} is out of range",
+                line.id, line.power
+            )));
+        }
         let mut factor = Atom::one();
         let mut classes = VertexClasses::default();
         let mut kept: Vec<PLine> = Vec::new();
@@ -646,7 +653,16 @@ impl PGraph {
                 .map(|(head, c)| (head, if negative { -c } else { c }))
                 .collect();
             if let Some(&index) = quadrics.get(&key) {
-                kept[index].power += line.power;
+                kept[index].power = kept[index]
+                    .power
+                    .checked_add(line.power)
+                    .filter(|power| *power != i64::MIN)
+                    .ok_or_else(|| {
+                        invalid(format!(
+                            "prop {}: the merged line power {} + {} is out of range",
+                            line.id, kept[index].power, line.power
+                        ))
+                    })?;
                 classes.merge(line.ends);
             } else {
                 quadrics.insert(key, kept.len());

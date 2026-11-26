@@ -51,12 +51,26 @@
 //! Scaleless graphs. A graph that is scaleless by its line powers vanishes
 //! only for a numerator that is a certified polynomial in the loop momenta
 //! with loop-free spectators ([`certify_polynomial`]); a reciprocal of one of
-//! its lines can lift it ([`lift_graph`]), and anything else is refused.
+//! its lines can lift it ([`lift_graph`]), and anything else is refused. A
+//! non-finite number (`⧞`, what an identically zero denominator becomes once
+//! expanded) is never certified. A massless vacuum graph has no scale at all:
+//! it vanishes for a numerator homogeneous in the loop momenta term by term,
+//! which admits reciprocals of homogeneous loop-only quadrics such as a line
+//! square ([`certify_vacuum`]).
+//!
+//! Unsupported (refused by name, never a wrong value): a reciprocal of the
+//! square of a momentum that is no line of the user's graph, even when it is a
+//! line of a family completion of that graph. Normalization chooses the
+//! completion from the graph's lines alone, so whether the square becomes a
+//! family line depends on that choice; write the line into the graph at
+//! power 0 instead (for example `P2L(p,1,1,0,1,1)` rather than the three-line
+//! sunset with `1/dot(k(1)+p,k(1)+p)`).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::coefficient::CoefficientView;
 use symbolica::function;
 
 use super::parts::{CanonicalLine, canonical_lines};
@@ -235,39 +249,71 @@ fn integer_exponent(exponent: AtomView) -> Option<Result<i64, ()>> {
     Some(i64::try_from(exponent).map_err(|_| ()))
 }
 
+/// Whether `view` is a non-finite number (`⧞`, a directed infinity or an
+/// indeterminate value): what symbolica makes of a division by an
+/// identically zero expression once it is expanded.
+pub(crate) fn non_finite_number(view: AtomView) -> bool {
+    matches!(view, AtomView::Num(number) if matches!(
+        number.get_coeff_view(),
+        CoefficientView::Infinity(_) | CoefficientView::Indeterminate
+    ))
+}
+
 /// `Ok(())` when `numerator` is a polynomial in the loop momenta whose
 /// loop-free factors (spectators) are arbitrary: sums, products and positive
 /// integer powers of scalar products `dot(a,b)` of linear momenta, of
-/// contracted components `k(j,mu)` and of loop-free expressions. Otherwise
-/// the first factor that is not, for a refusal. One pass over the tree.
+/// contracted components `k(j,mu)` and of loop-free expressions. A
+/// non-finite number is never certified. Otherwise the first factor that is
+/// not, for a refusal. One pass over the tree.
 pub(crate) fn polynomial_in_loop_momenta(numerator: AtomView) -> Result<(), Atom> {
-    polynomial(numerator).map(|_| ())
+    polynomial(numerator, false).map(|_| ())
+}
+
+/// [`polynomial_in_loop_momenta`] for a massless vacuum graph, which has no
+/// scale at all: a loop-dependent reciprocal is admitted too when its base
+/// expands to a homogeneous polynomial of degree `>= 1` in the scalar
+/// products of the loop momenta alone (no external momentum, loop-free
+/// coefficients), or to a nonzero finite loop-free value. Every term of such
+/// a numerator is homogeneous in the loop momenta, so under `k -> λ·k` it
+/// scales as a power of `λ` and the dimensionally regulated integral vanishes
+/// term by term. Anything else (an external momentum or a constant inside a
+/// reciprocal base, a function of a loop momentum) is refused.
+pub(crate) fn vacuum_polynomial(numerator: AtomView) -> Result<(), Atom> {
+    polynomial(numerator, true).map(|_| ())
 }
 
 /// `Ok(true)`: a loop-dependent polynomial, `Ok(false)`: loop-free.
-fn polynomial(view: AtomView) -> Result<bool, Atom> {
+/// `vacuum`: the reciprocals of [`vacuum_polynomial`] are admitted.
+fn polynomial(view: AtomView, vacuum: bool) -> Result<bool, Atom> {
     match view {
+        AtomView::Num(_) if non_finite_number(view) => Err(view.to_owned()),
         AtomView::Num(_) | AtomView::Var(_) => Ok(false),
         AtomView::Add(sum) => {
             let mut loops = false;
             for term in sum.iter() {
-                loops |= polynomial(term)?;
+                loops |= polynomial(term, vacuum)?;
             }
             Ok(loops)
         }
         AtomView::Mul(product) => {
             let mut loops = false;
             for factor in product.iter() {
-                loops |= polynomial(factor)?;
+                loops |= polynomial(factor, vacuum)?;
             }
             Ok(loops)
         }
         AtomView::Pow(power) => {
             let (base, exponent) = power.get_base_exp();
-            let base_loops = polynomial(base)?;
             if exponent.contains_symbol(S.k) {
                 return Err(view.to_owned());
             }
+            if vacuum
+                && base.contains_symbol(S.k)
+                && matches!(integer_exponent(exponent), Some(Ok(n)) if n < 0)
+            {
+                return vacuum_reciprocal_base(base).ok_or_else(|| view.to_owned());
+            }
+            let base_loops = polynomial(base, vacuum)?;
             if !base_loops {
                 return Ok(false);
             }
@@ -304,6 +350,83 @@ fn polynomial(view: AtomView) -> Result<bool, Atom> {
     }
 }
 
+/// The base of a loop-dependent reciprocal on a massless vacuum graph
+/// ([`vacuum_polynomial`]): `Some(true)` for a homogeneous polynomial of
+/// degree `>= 1` in scalar products of loop momenta only, `Some(false)` for a
+/// nonzero finite loop-free value, `None` otherwise (refused).
+fn vacuum_reciprocal_base(base: AtomView) -> Option<bool> {
+    let expanded = if Vakint::has_indexed_vectors(base) {
+        Vakint::convert_to_dot_notation(base).expand()
+    } else {
+        base.to_owned().expand()
+    };
+    if expanded.is_zero() || !AtomCore::is_finite(&expanded) {
+        return None;
+    }
+    if !expanded.contains_symbol(S.k) {
+        return Some(false);
+    }
+    if expanded.contains_symbol(S.p) {
+        return None;
+    }
+    // Every scalar product of two pure loop vectors.
+    let loop_vector = |view: AtomView| {
+        let term = |view: AtomView| match view {
+            AtomView::Fun(function) => function.get_symbol() == S.k && function.get_nargs() == 1,
+            AtomView::Mul(product) => {
+                let mut vectors = 0;
+                for factor in product.iter() {
+                    if matches!(factor, AtomView::Fun(f) if f.get_symbol() == S.k && f.get_nargs() == 1)
+                    {
+                        vectors += 1;
+                    } else if factor.contains_symbol(S.k) {
+                        return false;
+                    }
+                }
+                vectors == 1
+            }
+            _ => false,
+        };
+        match view {
+            AtomView::Add(sum) => sum.iter().all(term),
+            _ => term(view),
+        }
+    };
+    let mut pure = true;
+    expanded.as_view().visitor(&mut |part| {
+        if !pure {
+            return false;
+        }
+        if let AtomView::Fun(function) = part {
+            if function.get_symbol() == S.dot {
+                pure = function.get_nargs() == 2 && function.iter().all(loop_vector);
+            } else if part.contains_symbol(S.k) {
+                pure = false;
+            }
+            return false;
+        }
+        if non_finite_number(part) {
+            pure = false;
+        }
+        true
+    });
+    if !pure {
+        return None;
+    }
+    let terms = match expanded.as_view() {
+        AtomView::Add(sum) => sum.iter().collect::<Vec<_>>(),
+        other => vec![other],
+    };
+    let mut degree = None;
+    for term in terms {
+        let d = dot_degree(term).filter(|d| *d >= 1)?;
+        if *degree.get_or_insert(d) != d {
+            return None;
+        }
+    }
+    Some(true)
+}
+
 /// A linear combination of momenta `k(j)`, `p(i)` with loop-free
 /// coefficients.
 fn linear_momentum(view: AtomView) -> bool {
@@ -335,6 +458,9 @@ fn linear_momentum(view: AtomView) -> bool {
 
 /// The refusal of a non-polynomial numerator on a scaleless graph `label`.
 pub(crate) fn not_certified(label: impl std::fmt::Display, factor: &Atom) -> VakintError {
+    if non_finite_number(factor.as_view()) {
+        return non_finite(label, factor);
+    }
     VakintError::InvalidNumerator(format!(
         "p-integral: {label} is scaleless by its line powers, so it vanishes only for a \
          numerator polynomial in the loop momenta with loop-free spectators; found {factor}"
@@ -347,6 +473,49 @@ pub(crate) fn certify_polynomial(
     numerator: AtomView,
 ) -> Result<(), VakintError> {
     polynomial_in_loop_momenta(numerator).map_err(|factor| not_certified(label, &factor))
+}
+
+/// [`vacuum_polynomial`] as a typed refusal naming `label`.
+pub(crate) fn certify_vacuum(
+    label: impl std::fmt::Display,
+    numerator: AtomView,
+) -> Result<(), VakintError> {
+    // A contracted-index spelling such as `1/(k(1,mu)*k(1,mu))` is the
+    // power `k(1,mu)^-2` until it is written as scalar products.
+    let converted;
+    let numerator = if Vakint::has_indexed_vectors(numerator) {
+        converted = Vakint::convert_to_dot_notation(numerator);
+        converted.as_view()
+    } else {
+        numerator
+    };
+    vacuum_polynomial(numerator).map_err(|factor| {
+        if non_finite_number(factor.as_view()) {
+            return non_finite(label, &factor);
+        }
+        if let AtomView::Pow(power) = factor.as_view() {
+            let base = power.get_base_exp().0.to_owned().expand();
+            if base.is_zero() || !AtomCore::is_finite(&base) {
+                return refused(format!(
+                    "the base of {factor} is identically zero (or not finite: {base})"
+                ));
+            }
+        }
+        VakintError::InvalidNumerator(format!(
+            "p-integral: {label} is a massless vacuum graph, so it vanishes only for a numerator \
+             polynomial in the loop momenta, with loop-free spectators and reciprocals of \
+             homogeneous polynomials in the loop momenta alone; found {factor}"
+        ))
+    })
+}
+
+/// The refusal of a numerator holding a non-finite number (the expansion of
+/// a division by an identically zero expression).
+pub(crate) fn non_finite(label: impl std::fmt::Display, factor: &Atom) -> VakintError {
+    VakintError::InvalidNumerator(format!(
+        "p-integral: the numerator of {label} holds the non-finite number {factor} \
+         (a division by an identically zero expression)"
+    ))
 }
 
 /// Numerator terms by shift vector of the line powers.
@@ -612,9 +781,9 @@ impl Absorber {
             key.expand()
         };
         if !expanded.contains_symbol(S.k) {
-            if expanded.is_zero() {
+            if expanded.is_zero() || !AtomCore::is_finite(&expanded) {
                 return Err(refused(format!(
-                    "the base of 1/({key}) is identically zero"
+                    "the base of 1/({key}) is identically zero (or not finite: {expanded})"
                 )));
             }
             let found = Match::Free(expanded);

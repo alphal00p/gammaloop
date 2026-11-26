@@ -1390,6 +1390,7 @@ impl MassiveClosure {
             settings.validate_execution()?;
             let mut clock = std::time::Instant::now();
             let mut topologies = Vec::new();
+            let mut non_finite = None;
             input.visitor(&mut |part| {
                 if let AtomView::Fun(function) = part
                     && function.get_symbol() == S.topo
@@ -1397,8 +1398,17 @@ impl MassiveClosure {
                     topologies.push(part.to_owned());
                     return false;
                 }
+                // A division by an identically zero expression, expanded
+                // (`⧞`), is refused in this same pass: as a loop-free factor
+                // it would otherwise ride along as a closure coefficient.
+                if non_finite.is_none() && super::reciprocal::non_finite_number(part) {
+                    non_finite = Some(part.to_owned());
+                }
                 true
             });
+            if let Some(number) = non_finite {
+                return Err(super::reciprocal::non_finite("a closure input", &number));
+            }
             topologies.sort();
             topologies.dedup();
             stage_mark("topology_scan", &mut clock);
@@ -1718,6 +1728,7 @@ impl MassiveClosure {
             // Separate the local remainder here so closing a tree or a local
             // counterterm also receives its final massive loop integration.
             let mut topologies = Vec::new();
+            let mut non_finite = None;
             input.visitor(&mut |part| {
                 if let AtomView::Fun(function) = part
                     && function.get_symbol() == S.topo
@@ -1725,8 +1736,17 @@ impl MassiveClosure {
                     topologies.push(part.to_owned());
                     return false;
                 }
+                // A division by an identically zero expression, expanded
+                // (`⧞`), is refused in this same pass: as a loop-free factor
+                // it would otherwise ride along as a closure coefficient.
+                if non_finite.is_none() && super::reciprocal::non_finite_number(part) {
+                    non_finite = Some(part.to_owned());
+                }
                 true
             });
+            if let Some(number) = non_finite {
+                return Err(super::reciprocal::non_finite("a closure input", &number));
+            }
             topologies.sort();
             topologies.dedup();
             // Terms finalized in `Numerical` mode get their constants
