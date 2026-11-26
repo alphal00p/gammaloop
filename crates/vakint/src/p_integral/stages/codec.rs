@@ -536,14 +536,15 @@ fn witness_text(witnesses: &Witnesses) -> String {
 }
 
 /// The witnesses of [`witness_text`]: `Damaged` on a malformed entry, a
-/// repeated or descending loop count, or a loop count above five.
+/// repeated or descending loop count, or a loop count above the p-integral
+/// registry's top loop count.
 fn parse_witnesses(location: &str, text: &str) -> Result<Witnesses, StageError> {
     let mut witnesses = Witnesses::new();
     for entry in text.split(',').filter(|entry| !entry.is_empty()) {
         let bad = || damaged(location, format!("bad precision witness {entry:?}"));
         let (loops, order) = entry.split_once(':').ok_or_else(bad)?;
         let loops: usize = loops.parse().map_err(|_| bad())?;
-        if loops > 5
+        if loops > *crate::p_integral::P_INTEGRAL_LOOP_COUNTS.end()
             || witnesses
                 .keys()
                 .next_back()
@@ -2788,4 +2789,23 @@ pub(crate) fn reseal_for_tests(
 #[cfg(test)]
 pub(crate) fn header_text_for_tests(header: &StageHeader) -> String {
     header_lines("vakint.p-lowered.v2", header)
+}
+
+/// Six-loop readiness (lane-six): a capture of a six-loop parent carries
+/// precision witnesses of up to five loops (its UV children and the
+/// five-loop p-integrals of its root), which the codec reads back; the bound
+/// is the p-integral registry's top loop count, not a literal.
+#[cfg(test)]
+mod six_ready_tests {
+    use super::*;
+
+    #[test]
+    fn witnesses_through_the_registry_top_round_trip() {
+        let top = *crate::p_integral::P_INTEGRAL_LOOP_COUNTS.end();
+        let text = (1..=top).map(|loops| format!("{loops}:{}", if loops % 2 == 0 { "none".into() } else { loops.to_string() })).collect::<Vec<_>>().join(",");
+        let witnesses = parse_witnesses("test", &text).unwrap();
+        assert_eq!(witnesses.len(), top);
+        assert_eq!(witness_text(&witnesses), text);
+        assert!(parse_witnesses("test", &format!("{}:none", top + 1)).is_err());
+    }
 }

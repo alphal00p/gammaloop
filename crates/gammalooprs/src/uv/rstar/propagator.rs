@@ -41,6 +41,23 @@ pub fn integrate_propagator(
     integrate_propagator_with(graph, model, vakint, uv_settings, number_of_terms, None)
 }
 
+/// The highest loop count direct propagator integration accepts with the
+/// configured p backend: the p-integral registry's top
+/// ([`vakint::p_integral::P_INTEGRAL_LOOP_COUNTS`]) when RustRed is first,
+/// Forcer's vendored topologies ([`vakint::p_integral::P_FORCER_LOOP_COUNTS`])
+/// otherwise. Whether the loaded package covers it is vakint's check (its
+/// scope); no literal loop count.
+pub fn direct_loop_limit(uv_settings: &UVgenerationSettings) -> usize {
+    if matches!(
+        uv_settings.vakint.true_settings().evaluation_order.0.first(),
+        Some(vakint::EvaluationMethod::RustRed(_))
+    ) {
+        *vakint::p_integral::P_INTEGRAL_LOOP_COUNTS.end()
+    } else {
+        *vakint::p_integral::P_FORCER_LOOP_COUNTS.end()
+    }
+}
+
 /// [`integrate_propagator`] with an optional `closure` multiplied into the
 /// integrand before any contraction ([`RStarIntegrand::new_with_closure`]).
 fn integrate_propagator_with(
@@ -59,7 +76,7 @@ fn integrate_propagator_with(
     RStarIntegrand::physical_external_routing(graph, &boundary)?;
     let support = graph.no_dummy().subtract(&boundary);
     let loops = graph.n_loops(&support);
-    let max_loops = if matches!(uv_settings.vakint.true_settings().evaluation_order.0.first(), Some(vakint::EvaluationMethod::RustRed(_))) { 5 } else { 4 };
+    let max_loops = direct_loop_limit(uv_settings);
     ensure!((1..=max_loops).contains(&loops),
         "direct propagator integration supports one through {max_loops} loops with this backend");
     ensure!(

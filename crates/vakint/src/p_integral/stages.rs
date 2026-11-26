@@ -1133,7 +1133,7 @@ impl TerminalContext {
     }
 
     /// [`Self::validate`] and, for `Some(p)`, every channel loop count in
-    /// `p..=5`.
+    /// `p..=top`, `top` the p-integral registry's top loop count.
     fn validate_with<'a>(
         &self,
         channels: impl Iterator<Item = &'a Channel>,
@@ -1141,7 +1141,9 @@ impl TerminalContext {
         self.validate()?;
         if let Some(cut) = self.cut_loops {
             for channel in channels {
-                if channel.loops < cut as usize || channel.loops > 5 {
+                if channel.loops < cut as usize
+                    || channel.loops > *crate::p_integral::P_INTEGRAL_LOOP_COUNTS.end()
+                {
                     return Err(StageError::Invalid(format!(
                         "a channel of {} loops in a context of {cut} cut loops",
                         channel.loops
