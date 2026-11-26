@@ -22,6 +22,7 @@ pub(crate) mod forcer;
 #[cfg(test)]
 mod frontend_tests;
 mod input;
+pub mod route_census;
 pub(crate) mod epsilon_raising;
 pub use epsilon_raising::with_analytic_line_powers;
 pub(crate) mod laurent;

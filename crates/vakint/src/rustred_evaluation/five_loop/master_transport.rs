@@ -470,6 +470,14 @@ impl Vakint {
         match self.transport_rustred_master_term_checked(settings, integral, numerator) {
             Err(error) if !resource_error(&error) => {
                 log::debug!(target: "vakint::saved_application", "phase=master_transport outcome=skipped error={error}");
+                crate::p_integral::route_census::fallback(
+                    crate::p_integral::route_census::Site::MasterTransportSkipped,
+                    || {
+                        format!(
+                            "the master transport declined a term ({error}); the ordinary matcher would take it"
+                        )
+                    },
+                )?;
                 Ok(None)
             }
             result => result,
@@ -740,6 +748,14 @@ impl Vakint {
         match self.transport_four_loop_master_checked(settings, integral, numerator) {
             Err(error) if !resource_error(&error) => {
                 log::debug!(target: "vakint::saved_application", "phase=four_loop_master_transport outcome=skipped error={error}");
+                crate::p_integral::route_census::fallback(
+                    crate::p_integral::route_census::Site::MasterTransportSkipped,
+                    || {
+                        format!(
+                            "the master transport declined a term ({error}); the ordinary matcher would take it"
+                        )
+                    },
+                )?;
                 Ok(false)
             }
             result => result,

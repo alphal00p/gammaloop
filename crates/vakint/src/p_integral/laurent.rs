@@ -467,6 +467,11 @@ fn trace_generic<T>(
     exact_plan_available: bool,
     evaluate: impl FnOnce() -> Result<T, VakintError>,
 ) -> Result<T, VakintError> {
+    super::route_census::fallback(super::route_census::Site::SeriesGeneric, || {
+        format!(
+            "{phase}: the exact rational series declined (exact plan available: {exact_plan_available}) for the master monomial {monomial}"
+        )
+    })?;
     if !tracing::enabled!(target: "vakint::p_integral::series_input", tracing::Level::INFO) {
         return evaluate();
     }

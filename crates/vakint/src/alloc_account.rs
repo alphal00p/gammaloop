@@ -24,6 +24,33 @@
 //! The counts measure requested bytes, not resident pages: a relative measure
 //! between jobs.
 //!
+//! # Peak
+//!
+//! Next to its count, each registered thread keeps the largest count since its
+//! last [`reset_peak`] (or [`reset_current`]), updated by the thread itself in
+//! the same allocator call that raises the count: [`peak_live_bytes`] is the
+//! exact peak of the thread's live bytes between two points of its own, with
+//! no sampling thread. Bytes freed by another thread are not subtracted from
+//! the allocating thread's count (see below), so they stay in its peak.
+//!
+//! What the peak does not see, and how to read it per job:
+//!
+//! * Only the registered thread's own calls count. Work it hands to other
+//!   threads is not in its peak unless those threads are registered and read
+//!   themselves; vakint's own workers (`rustred_evaluation::map_ordered`,
+//!   used when `VakintSettings::n_cores > 1`) are not registered.
+//! * The count drifts: memory the thread frees that another thread allocated
+//!   (e.g. results handed to it) lowers its count, possibly below zero, and
+//!   memory it allocated that is still alive (caches, results of earlier
+//!   jobs) stays in it. [`reset_peak`] starts the new peak from that drifted
+//!   count, so `peak_live_bytes()` after a job includes the drift of earlier
+//!   jobs. For the bytes of one job, either call [`reset_current`] when the
+//!   job starts (count and peak start at 0; the frees of earlier jobs'
+//!   memory then count negative and can only lower the peak), or record the
+//!   count at [`reset_peak`] ([`reset_peak`] returns it) and subtract it:
+//!   `peak_live_bytes() - live_at_reset` is the growth of live bytes during
+//!   the job.
+//!
 //! # Cost
 //!
 //! Every allocation, reallocation and deallocation through [`Counting`] makes
@@ -31,7 +58,8 @@
 //! (no lazy initialisation, no state check, no allocation). On a thread that is
 //! not registered (null) that read and its branch are all. On a registered
 //! thread the size change goes to the thread's counter with a relaxed load and a
-//! relaxed store, not a locked add: each counter has one writer, its own
+//! relaxed store (and the peak, on the same cache line, is loaded and compared;
+//! stored only when exceeded), not a locked add: each counter has one writer, its own
 //! thread, so no update can be lost, and nothing waits for the thread's
 //! outstanding stores (which made the locked add of every call expensive next
 //! to code that writes the memory it allocates). Each counter sits on cache
@@ -79,13 +107,28 @@ thread_local! {
     // const-initialised and without a destructor: every access is a plain
     // thread-local access, valid for the whole life of the thread (also during
     // the teardown of other thread-locals), and it never allocates.
-    static COUNTER: Cell<*const AtomicI64> = const { Cell::new(std::ptr::null()) };
+    static COUNTER: Cell<*const OwnLine> = const { Cell::new(std::ptr::null()) };
 }
 
-/// A registered thread's counter, alone on its cache lines: it is written at
-/// every allocator call of that thread.
-#[repr(align(128))]
-struct OwnLine(AtomicI64);
+/// A registered thread's counter and its peak, alone on their cache lines:
+/// they are written at every allocator call of that thread (the peak only
+/// when the count exceeds it).
+#[repr(C, align(128))]
+struct OwnLine {
+    /// The live bytes (first field: a pointer to the line is one to it).
+    live: AtomicI64,
+    /// The largest `live` since the last [`reset_peak`] / [`reset_current`].
+    peak: AtomicI64,
+}
+
+impl OwnLine {
+    const fn new() -> Self {
+        Self {
+            live: AtomicI64::new(0),
+            peak: AtomicI64::new(0),
+        }
+    }
+}
 
 struct Registered {
     counter: &'static AtomicI64,
@@ -108,12 +151,14 @@ fn account(delta: i64) {
             // SAFETY: a registered counter is leaked ('static) and never freed;
             // the probe counter of `probe_counting` is a local that is
             // uninstalled before it goes out of scope.
-            let counter = unsafe { &*pointer };
-            // The calling thread is the only writer of this counter.
-            counter.store(
-                counter.load(Ordering::Relaxed).wrapping_add(delta),
-                Ordering::Relaxed,
-            );
+            let line = unsafe { &*pointer };
+            // The calling thread is the only writer of this line.
+            let live = line.live.load(Ordering::Relaxed).wrapping_add(delta);
+            line.live.store(live, Ordering::Relaxed);
+            // The peak follows every increase (a decrease never exceeds it).
+            if live > line.peak.load(Ordering::Relaxed) {
+                line.peak.store(live, Ordering::Relaxed);
+            }
         }
     });
 }
@@ -185,13 +230,13 @@ pub fn counting_installed() -> bool {
 /// thread's own counter is left unchanged.
 fn probe_counting() -> bool {
     const PROBE_BYTES: usize = 64;
-    let probe = AtomicI64::new(0);
+    let probe = OwnLine::new();
     COUNTER.with(|counter| {
-        let previous = counter.replace(&probe as *const AtomicI64);
+        let previous = counter.replace(&probe as *const OwnLine);
         // black_box: the allocation must happen (and go through the global
         // allocator) although its contents are never read.
         let boxed = std::hint::black_box(Box::new([0u8; PROBE_BYTES]));
-        let counted = probe.load(Ordering::Relaxed);
+        let counted = probe.live.load(Ordering::Relaxed);
         drop(boxed);
         counter.set(previous);
         counted >= PROBE_BYTES as i64
@@ -216,7 +261,8 @@ fn register(key: Option<u64>) {
     if COUNTER.with(|counter| !counter.get().is_null()) {
         return;
     }
-    let counter: &'static AtomicI64 = &Box::leak(Box::new(OwnLine(AtomicI64::new(0)))).0;
+    let line: &'static OwnLine = Box::leak(Box::new(OwnLine::new()));
+    let counter = &line.live;
     {
         let mut registry = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
         let sequence = registry.len() as u64;
@@ -226,18 +272,59 @@ fn register(key: Option<u64>) {
             sequence,
         });
     }
-    COUNTER.with(|cell| cell.set(counter as *const AtomicI64));
+    COUNTER.with(|cell| cell.set(line as *const OwnLine));
 }
 
-/// Reset the calling job thread's count to 0 (a new job starts).
+/// Reset the calling job thread's count to 0 (a new job starts), and its
+/// peak ([`peak_live_bytes`]) with it.
 pub fn reset_current() {
-    COUNTER.with(|counter| {
-        let pointer = counter.get();
-        if !pointer.is_null() {
-            // SAFETY: see `account`.
-            unsafe { &*pointer }.store(0, Ordering::Relaxed);
-        }
-    });
+    if let Some(line) = own_line() {
+        line.live.store(0, Ordering::Relaxed);
+        line.peak.store(0, Ordering::Relaxed);
+    }
+}
+
+/// Start a new peak on the calling job thread: [`peak_live_bytes`] reads the
+/// largest count from now on (the current count to begin with). The count
+/// itself is left alone, and returned: `peak_live_bytes() - returned` is the
+/// growth of the live bytes since this call (see "Peak" in the module
+/// documentation for the drift it removes). `None` as [`peak_live_bytes`].
+pub fn reset_peak() -> Option<i64> {
+    let live = reset_registered_peak();
+    if counting_installed() { live } else { None }
+}
+
+/// [`reset_peak`], whether or not [`Counting`] counts into the line.
+fn reset_registered_peak() -> Option<i64> {
+    own_line().map(|line| {
+        let live = line.live.load(Ordering::Relaxed);
+        line.peak.store(live, Ordering::Relaxed);
+        live
+    })
+}
+
+/// The calling thread's largest live-byte count since its last
+/// [`reset_peak`] or [`reset_current`] (or registration): exact, as the peak
+/// is updated at every allocator call that raises the count. `None` on a
+/// thread that is not registered, and on every thread when [`Counting`] is
+/// not the global allocator.
+pub fn peak_live_bytes() -> Option<i64> {
+    if !counting_installed() {
+        return None;
+    }
+    registered_peak()
+}
+
+/// The calling thread's peak, whether or not [`Counting`] counts into it.
+fn registered_peak() -> Option<i64> {
+    own_line().map(|line| line.peak.load(Ordering::Relaxed))
+}
+
+/// The calling thread's registered line.
+fn own_line() -> Option<&'static OwnLine> {
+    // SAFETY: see `account`; outside `probe_counting` the cell holds a leaked
+    // registered line or null.
+    COUNTER.with(|counter| unsafe { counter.get().as_ref() })
 }
 
 /// The calling thread's live bytes since its last reset; `None` on a thread
@@ -253,9 +340,7 @@ pub fn current_live_bytes() -> Option<i64> {
 /// The calling thread's registered counter, whether or not [`Counting`] counts
 /// into it.
 fn own_counter() -> Option<&'static AtomicI64> {
-    // SAFETY: see `account`; outside `probe_counting` the cell holds a leaked
-    // registered counter or null.
-    COUNTER.with(|counter| unsafe { counter.get().as_ref() })
+    own_line().map(|line| &line.live)
 }
 
 /// The calling thread's count, whether or not [`Counting`] counts into it.
@@ -267,7 +352,7 @@ fn registered_live_bytes() -> Option<i64> {
 /// never below 0, and always 0 when [`Counting`] is not the global allocator:
 /// check [`current_live_bytes`] first).
 pub fn max_other_live_bytes() -> i64 {
-    let mine = COUNTER.with(|counter| counter.get());
+    let mine = COUNTER.with(|counter| counter.get()) as *const AtomicI64;
     REGISTRY
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -914,5 +999,87 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The peak is exact on a controlled pattern: it follows every increase,
+    /// is not lowered by a decrease, restarts at the current count on
+    /// reset_peak and at 0 on reset_current, and is per thread.
+    #[test]
+    fn the_peak_is_exact_and_per_thread() {
+        on_registered_thread(|| {
+            let t = T as usize;
+            assert_eq!(registered_peak(), Some(0));
+            let mut live = 0i64;
+            let mut peak = 0i64;
+            let mut state = 0x2545_f491_4f6c_dd1du64;
+            for _ in 0..20_000 {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let r = state >> 33;
+                let size = (r % (if r % 97 == 0 { 3 * T as u64 } else { 4096 })) as usize;
+                if (r >> 7) % 2 == 0 {
+                    grow(size);
+                    live += size as i64;
+                } else {
+                    shrink(size);
+                    live -= size as i64;
+                }
+                peak = peak.max(live);
+                assert_eq!(registered_peak(), Some(peak));
+                assert_eq!(published(), live);
+            }
+            // A window: reset_peak starts at the current count (returned).
+            assert_eq!(reset_registered_peak(), Some(live));
+            assert_eq!(registered_peak(), Some(live));
+            grow(t);
+            grow(5);
+            shrink(t + 5);
+            shrink(100);
+            assert_eq!(registered_peak(), Some(live + T + 5));
+            assert_eq!(published(), live - 100);
+            // realloc: growth raises the peak by the size change.
+            let counting = Counting(NoMemory);
+            let start = reset_registered_peak().unwrap();
+            assert_eq!(start, published());
+            let pointer = unsafe { counting.alloc(bytes(10)) };
+            let pointer = unsafe { counting.realloc(pointer, bytes(10), 1000) };
+            let pointer = unsafe { counting.realloc(pointer, bytes(1000), 10) };
+            unsafe { counting.dealloc(pointer, bytes(10)) };
+            assert_eq!(registered_peak(), Some(start + 1000));
+            assert_eq!(published(), start);
+            // reset_current clears count and peak.
+            reset_current();
+            assert_eq!((published(), registered_peak()), (0, Some(0)));
+            shrink(7);
+            assert_eq!(registered_peak(), Some(0));
+            // Another registered thread's allocations do not touch this peak.
+            let other = on_registered_thread(move || {
+                grow(3 * t);
+                registered_peak()
+            });
+            assert_eq!(other, Some(3 * T));
+            assert_eq!(registered_peak(), Some(0));
+        });
+        // Not registered: no peak.
+        std::thread::spawn(|| {
+            grow(T as usize);
+            assert_eq!(registered_peak(), None);
+            assert_eq!(reset_peak(), None);
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// Counting is not the global allocator of vakint's binaries: the public
+    /// peak reads `None` (not 0), as current_live_bytes does.
+    #[cfg(all(feature = "mimalloc", not(feature = "external-global-allocator")))]
+    #[test]
+    fn the_public_peak_is_none_without_counting() {
+        let peak = on_registered_thread(|| {
+            let _held = std::hint::black_box(vec![0u8; 1 << 20]);
+            (peak_live_bytes(), reset_peak())
+        });
+        assert_eq!(peak, (None, None));
     }
 }
