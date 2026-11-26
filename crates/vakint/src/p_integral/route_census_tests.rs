@@ -814,3 +814,48 @@ fn every_site_test_fails_with_its_site_removed() {
         "passed with their site removed: {passed:?}"
     );
 }
+
+/// Merge with beta/vakint-stages (review finding 3): the staged twin of
+/// `evaluate_direct_batch` counts and refuses a declined closure as the
+/// control does, and takes an analytic closure as a route.
+#[test]
+fn the_staged_direct_twin_counts_and_refuses_as_the_direct_batch() {
+    if environment_strict() {
+        return;
+    }
+    use crate::p_integral::stages::{LowerOptions, RemnantPolicy};
+    let s = closure_settings();
+    let c = closure();
+    let options = LowerOptions {
+        remnant: RemnantPolicy::evaluate_all(),
+        ..Default::default()
+    };
+    let inputs = [(c.clone(), input("1")), (c.clone(), input(LARGE))];
+    take();
+    MassiveClosure::lower_direct_staged(&VAKINT, &s, &inputs, &options).unwrap();
+    let counts = take();
+    eprintln!("ROUTE_CENSUS staged direct {counts:?}");
+    assert_eq!(count(&counts, Site::DirectClosure), 1);
+    assert_eq!(count(&counts, Site::DirectClosureDeclined), 1);
+    let refused = in_strict_scope(|| {
+        MassiveClosure::lower_direct_staged(&VAKINT, &s, &inputs, &options)
+    })
+    .map(|_| ())
+    .unwrap_err()
+    .to_string();
+    assert!(
+        refused.contains(Site::DirectClosureDeclined.key()) && refused.contains("large"),
+        "{refused}"
+    );
+    take();
+    for numerator in ["ep(k(2),1)*ep(k(1),1)/ε^4", "ep(k(1),1)*dot(k(1),p(1))/ε^2"] {
+        in_strict_scope(|| {
+            MassiveClosure::lower_direct_staged(&VAKINT, &s, &[(c.clone(), input(numerator))], &options)
+        })
+        .unwrap();
+        let counts = take();
+        eprintln!("ROUTE_CENSUS staged analytic {numerator}: {counts:?}");
+        assert_eq!(count(&counts, Site::DirectClosureAnalytic), 1, "{counts:?}");
+        assert_no_fallback(&counts);
+    }
+}

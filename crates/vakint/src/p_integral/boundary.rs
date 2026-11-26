@@ -521,10 +521,167 @@ impl RemainderBoundary {
             Ok((result, stats))
         })
     }
+
+    /// The stage c) twin of [`Self::evaluate_with_stats`]
+    /// ([`super::stages`]): every pattern is read as the control reads it
+    /// ([`Self::lower_patterns`]); the key plans become rows of the groups
+    /// `{Closure, head, None, 0, 0}` with one `Rows` leaf per lowered
+    /// pattern; an analytic pattern is evaluated as the control evaluates it
+    /// ([`MassiveClosure::evaluate_raised_direct`]) into the remnant (refused
+    /// before it runs when the policy does not allow it); a declined pattern
+    /// goes through the ordinary twin on `(closure, direct input.ordinary())`
+    /// with `via_ordinary` set to the reason (the control's `evaluate_batch`).
+    /// Strict mode refuses declines as the control does. `analytic_seconds`
+    /// counts the analytic evaluations, `ordinary_seconds` the ordinary
+    /// lowering of declines; nothing is reduced or expanded here.
+    pub fn lower_staged(
+        &self,
+        vakint: &Vakint,
+        settings: &VakintSettings,
+        options: BoundaryOptions,
+        lower: &super::stages::LowerOptions,
+    ) -> Result<(super::stages::LoweredCapture, super::stages::LowerStats), super::stages::StageError>
+    {
+        use super::stages::{self, InputPath, Outcome, RemnantReason, TerminalContext};
+        let _timing = crate::timing::lower();
+        stages::check_staged_here(settings)?;
+        let _boundary = crate::public_result_boundary();
+        let inner = crate::unknown_master_coefficients_carried(settings);
+        let terms = inner.number_of_terms_in_epsilon_expansion;
+        let epsilon = crate::utils::vakint_macros::vk_symbol!(&inner.epsilon_symbol);
+        // evaluate_raised_direct's own guards: the analytic weight, then
+        // RustRed as the first method of the order.
+        let rustred_first = matches!(
+            inner.evaluation_order.0.first(),
+            Some(crate::EvaluationMethod::RustRed(_))
+        );
+        let mut run = stages::StagedRun::start(vakint, &inner, lower, self.patterns.len())?;
+        let builder = &mut run.builder;
+        let outcome = inner.with_resource_budget(|| {
+            let planning = std::time::Instant::now();
+            let mut analytic_seconds = 0.0;
+            let mut analytic = std::collections::BTreeSet::new();
+            let (mut local, mut local_seconds) = (0, 0.0);
+            let cell = std::cell::RefCell::new(&mut *builder);
+            let (classes, mut stats) = self.lower_patterns(vakint, &inner, options, |index| {
+                let pattern = &self.patterns[index];
+                let input = self.direct_input(pattern);
+                // A loop-free pattern (a one-loop remainder; merge of
+                // beta/vakint-single-route fix B with the stage API): closed
+                // exactly as `evaluate_with_stats` closes it, into a `Local`
+                // remnant (refused before it runs when the policy does not
+                // allow it). First: the closed form needs neither the
+                // analytic weight nor RustRed first. `lower_patterns` counts
+                // it as `route(Site::BoundaryLoopFree)`; `lower_one` has
+                // already refused a malformed loop-free cut.
+                if MassiveClosure::is_loop_free_cut(&pattern.topology) {
+                    let clock = std::time::Instant::now();
+                    {
+                        let mut builder = cell.borrow_mut();
+                        builder.expect(index as u32, 1);
+                        builder.record(
+                            InputPath::unit(index as u32),
+                            Outcome::Remnant(RemnantReason::Local),
+                            None,
+                            "loop-free term".to_owned(),
+                        )?;
+                    }
+                    let value = self
+                        .closure(pattern)
+                        .evaluate_loop_free(vakint, &inner, &input)?;
+                    // finalize's target at cut loop count 0 (as the Local
+                    // remnants of `lower_batch_staged`): terms - 0 - 2.
+                    cell.borrow_mut()
+                        .add_remnant(value, terms - 2, RemnantReason::Local);
+                    // Not recorded again as `Rows` by the loop below.
+                    analytic.insert(index);
+                    let seconds = clock.elapsed().as_secs_f64();
+                    analytic_seconds += seconds;
+                    local += 1;
+                    local_seconds += seconds;
+                    return Ok(true);
+                }
+                if !rustred_first
+                    || !MassiveClosure::has_analytic_weight(
+                        &input.topology,
+                        &input.numerator,
+                        epsilon,
+                    )
+                {
+                    return Ok(false);
+                }
+                let clock = std::time::Instant::now();
+                {
+                    let mut builder = cell.borrow_mut();
+                    builder.expect(index as u32, 1);
+                    builder.record(
+                        InputPath::unit(index as u32),
+                        Outcome::Remnant(RemnantReason::Analytic),
+                        None,
+                        input.topology.to_canonical_string(),
+                    )?;
+                }
+                let value = self
+                    .closure(pattern)
+                    .evaluate_raised_direct(vakint, &inner, &input)?
+                    .ok_or_else(|| super::invalid("an analytic pattern without a raised cut"))?;
+                let physical = stages::cut_loop_count(input.topology.as_view()) as i64;
+                cell.borrow_mut()
+                    .add_remnant(value, terms - physical - 2, RemnantReason::Analytic);
+                analytic.insert(index);
+                analytic_seconds += clock.elapsed().as_secs_f64();
+                Ok(true)
+            })?;
+            let builder = cell.into_inner();
+            stats.lower_seconds = planning.elapsed().as_secs_f64() - analytic_seconds;
+            stats.analytic_seconds = analytic_seconds;
+            stats.local = local;
+            stats.local_seconds = local_seconds;
+            let declined = stats
+                .declined
+                .iter()
+                .map(|(index, _)| *index)
+                .collect::<std::collections::BTreeSet<_>>();
+            for index in 0..self.patterns.len() {
+                if !analytic.contains(&index) && !declined.contains(&index) {
+                    builder.expect(index as u32, 1);
+                    builder.record(
+                        InputPath::unit(index as u32),
+                        Outcome::Rows,
+                        None,
+                        String::new(),
+                    )?;
+                }
+            }
+            for class in classes {
+                let (closure, head, folded) = class.into_parts();
+                builder.absorb(TerminalContext::closure(&closure, head), terms, folded);
+            }
+            let ordinary = std::time::Instant::now();
+            for (index, reason) in &stats.declined {
+                let pattern = &self.patterns[*index];
+                MassiveClosure::lower_ordinary_into(
+                    vakint,
+                    &inner,
+                    &[(self.closure(pattern), self.direct_input(pattern).ordinary())],
+                    &[(*index as u32, Some(reason.clone()))],
+                    builder,
+                )?;
+            }
+            stats.ordinary_seconds = ordinary.elapsed().as_secs_f64();
+            stats.reduce_finalize_seconds = 0.0;
+            stats.expand_seconds = 0.0;
+            Ok(stats)
+        });
+        match outcome {
+            Ok(stats) => run.finish(Some(stats)),
+            Err(error) => Err(run.builder.take_refusal(error)),
+        }
+    }
 }
 
 /// What one boundary lowering / evaluation did (R9 of the producer design).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct BoundaryStats {
     /// Patterns of the boundary, patterns lowered directly, key plans formed.
     pub patterns: usize,
@@ -556,8 +713,11 @@ pub struct BoundaryStats {
     pub expand_seconds: f64,
     /// Loop-free patterns (a one-loop remainder cut at its closing line),
     /// closed exactly by [`RemainderBoundary::evaluate`], and their seconds
-    /// (a share of `analytic_seconds`, not in `lower_seconds`).
+    /// (a share of `analytic_seconds`, not in `lower_seconds`). Default when
+    /// absent: stage records written before the loop-free route.
+    #[serde(default)]
     pub local: usize,
+    #[serde(default)]
     pub local_seconds: f64,
 }
 

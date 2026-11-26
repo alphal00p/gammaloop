@@ -535,18 +535,29 @@ impl RStarPlan {
     ) -> Result<Atom> {
         let typed = TypedRoot::on_closed_scalars(closed_root, closure);
         let projection = |tensor: &Atom| typed.project(tensor, root_normalization);
-        let mut evaluation = Evaluation::new_counterterm(
-            self,
-            graph,
-            model,
-            vakint,
-            uv_settings,
-            Some(&projection),
-        )?
-        .closing_root_with(closure, closed_root.external)?;
+        // Terminal sink (H3): the one entry that claims a top-level root
+        // (`None` without a capture request on this thread).
+        let slot = super::sink::claim(&graph.name, closure, closed_root.external)?;
+        let mut evaluation = {
+            let _claiming = slot.as_ref().map(|_| super::sink::Claiming::enter());
+            Evaluation::new_counterterm(
+                self,
+                graph,
+                model,
+                vakint,
+                uv_settings,
+                Some(&projection),
+            )?
+            .closing_root_with(closure, closed_root.external)?
+        };
         evaluation.closed_root = Some(closed_root);
         evaluation.typed_root = Some(typed.clone());
-        evaluation.counterterm()
+        evaluation.terminal = slot;
+        let value = evaluation.counterterm()?;
+        if let Some(slot) = evaluation.terminal.take() {
+            super::sink::deliver(slot, &value)?;
+        }
+        Ok(value)
     }
 
     /// Tests: [`Self::projected_counterterm_closing_root_scalar`] with the
@@ -1045,6 +1056,7 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         terms: usize,
     ) -> Result<BTreeMap<usize, Atom>> {
+        super::sink::refuse_if_requested("physical_uv_terms_by_loops")?;
         let (_, external_routing) = RStarIntegrand::physical_external_routing(
             graph,
             &graph.external_filter::<SuBitGraph>(),
@@ -1521,6 +1533,11 @@ struct Evaluation<'a> {
     /// IRH-DEPTH counts of the child-route IR corrections
     /// (`IR_HARD_DEPTH_SUMMARY`).
     depth: super::depth::DepthCounts,
+    /// Terminal sink (H1): the slot of a claimed top-level root (`None`
+    /// without a capture request and for every nested evaluation).
+    terminal: Option<super::sink::RootSlot>,
+    /// Terminal sink (H4, H5): the root term being integrated.
+    term_label: Option<super::sink::TermLabel>,
 }
 
 impl<'a> Evaluation<'a> {
@@ -1565,6 +1582,9 @@ impl<'a> Evaluation<'a> {
         child_mass: ChildMass,
         compute_children: bool,
     ) -> Result<Self> {
+        // Terminal sink (H2): I1 (a second top-level evaluation under a
+        // request) and I2 (any evaluation inside a terminal lowering).
+        super::sink::check_construction(plan.root_boundary.is_none(), &graph.name)?;
         let started = Instant::now();
         let counted = vakint::timing::Snapshot::now();
         // GAMMALOOP_UNCONTRACTED_NUMERATOR (on / check, or the timing lines):
@@ -1691,6 +1711,8 @@ impl<'a> Evaluation<'a> {
             closure_data: None,
             ledger,
             depth: Default::default(),
+            terminal: None,
+            term_label: None,
         })
     }
 
@@ -1830,7 +1852,7 @@ impl<'a> Evaluation<'a> {
             self.log_timing();
             return Ok(Atom::Zero);
         }
-        for term in &self.plan.ordinary_uv {
+        for (index, term) in self.plan.ordinary_uv.iter().enumerate() {
             if term
                 .remainder
                 .is_scaleless(self.graph, self.plan.marked_edge)
@@ -1841,7 +1863,13 @@ impl<'a> Evaluation<'a> {
             if !self.keeps_term(!term.counterterms.is_empty()) {
                 continue;
             }
-            prepared += self.integrate_ordinary(term)?;
+            // Terminal sink (H4): the term label of this remainder.
+            self.term_label = Some(super::sink::TermLabel::Ordinary {
+                index: u32::try_from(index)?,
+            });
+            let value = self.integrate_ordinary(term);
+            self.term_label = None;
+            prepared += value?;
         }
         let plan = self.plan;
         let dropping = self.soft_line == SoftLine::Drop;
@@ -1985,11 +2013,14 @@ impl<'a> Evaluation<'a> {
             // matches must be literally zero here, in every forest.
             let checking = self.soft_line == SoftLine::Check
                 && self.plan.ir_soft_line.contains(&correction_index);
-            for forest in &correction.forest {
+            for (forest_index, forest) in correction.forest.iter().enumerate() {
                 let mut expression = Atom::Zero;
                 for (coefficient, insertion) in &moments {
                     expression += coefficient * self.ir_forest(forest, insertion)?;
                 }
+                // Decided on the integrand (closed moments times the
+                // immediate quotient values), identically with and without
+                // the sink: the same integration ids are consumed.
                 if !expression.is_zero() {
                     if checking {
                         // A failed check, which no fallback declines.
@@ -2007,7 +2038,15 @@ impl<'a> Evaluation<'a> {
                     // The IR outer integral has no boundary entry yet (note
                     // 10 §4(b)(1)): counted, not an alternative route.
                     super::strict::route("ir_outer_integral");
-                    generic += self.integrate(&hard, &expression)?;
+                    // Terminal sink (H5): the label of this outer integration.
+                    self.term_label = Some(super::sink::TermLabel::IrOuter {
+                        correction: u32::try_from(correction_index)?,
+                        term: u32::try_from(term_index)?,
+                        forest: u32::try_from(forest_index)?,
+                    });
+                    let value = self.integrate(&hard, &expression);
+                    self.term_label = None;
+                    generic += value?;
                 }
             }
             if checking {
@@ -5129,6 +5168,14 @@ impl<'a> Evaluation<'a> {
         term: &UvPreparationTerm,
         switch: super::uncontracted::Switch,
     ) -> Result<Atom> {
+        // Terminal sink (H9).
+        super::sink::refuse_if_armed("integrate_ordinary_uncontracted")?;
+        if self.terminal.is_some() {
+            return Err(super::sink::error(format!(
+                "graph {}: an uncontracted record on a claimed root (R5)",
+                self.graph.name
+            )));
+        }
         use super::uncontracted::{self as uncontracted, Mode};
         let kind = uncontracted::classify(self.plan.root_boundary.is_some());
         let enabled = switch.enabled(kind);
@@ -5350,6 +5397,12 @@ impl<'a> Evaluation<'a> {
                 "boundary_not_admitted:{}:{reason}",
                 self.boundary_scope()
             ));
+            // Terminal sink (R16): the claimed root's own tree-cut routes.
+            if reason == "one_loop_tree_cut"
+                && let Some(slot) = self.terminal.as_mut()
+            {
+                slot.note_tree_cut_route();
+            }
             *self.summary.not_admitted.entry(reason).or_default() += 1;
             if let Some(result) = self.integrate_streamed(&remainder)? {
                 return Ok(result);
@@ -5508,9 +5561,18 @@ impl<'a> Evaluation<'a> {
         counted: vakint::timing::Snapshot,
     ) -> Result<Atom> {
         let loops = remainder.region.loops;
+        // Terminal sink (H6): a claimed root admits K2 terms only (an
+        // ordinary remainder of >= 2 loops).
+        let sink_term = match &self.terminal {
+            Some(slot) => Some(slot.check_boundary_term(self.term_label, loops)?),
+            None => None,
+        };
         let (value, mut stats, built) = match built {
             Built::Zero(stats) => {
                 self.summary.zero += 1;
+                if let Some(slot) = self.terminal.as_mut() {
+                    slot.note_built_zero();
+                }
                 (Atom::Zero, stats, None)
             }
             Built::Boundary(built, stats) => (Atom::Zero, stats, Some(built)),
@@ -5547,6 +5609,12 @@ impl<'a> Evaluation<'a> {
                     )
                 })?;
             }
+            if skipped && let Some(term) = sink_term {
+                return Err(super::sink::error(format!(
+                    "graph {} term {term}: a census dump skipped the boundary evaluation of a captured root (R5)",
+                    self.graph.name
+                )));
+            }
             if !skipped {
                 // A large remainder runs vakint strict: a pattern decline is
                 // an error, never an `ordinary()` expansion (DESIGN 10c).
@@ -5555,6 +5623,26 @@ impl<'a> Evaluation<'a> {
                         || boundary::is_large(&stats, loops)
                         || super::strict::strict(),
                 };
+                if let (Some(slot), Some(term)) = (self.terminal.as_mut(), sink_term) {
+                    // Terminal sink (H6): lowered at depth D and captured;
+                    // the value added here is 0 (the captured part is the
+                    // bucket's), `finish_tensor` and the id as below.
+                    slot.lower_boundary(
+                        &built.boundary,
+                        self.vakint,
+                        settings,
+                        options,
+                        id,
+                        loops,
+                        term,
+                    )
+                    .wrap_err_with(|| {
+                        format!(
+                            "while capturing the remainder boundary {id} of {}",
+                            self.graph.name
+                        )
+                    })?;
+                } else {
                 let (evaluated, reads, hits, phases) =
                     boundary::evaluate_boundary(&built.boundary, self.vakint, settings, options)
                         .wrap_err_with(|| {
@@ -5567,6 +5655,7 @@ impl<'a> Evaluation<'a> {
                 stats.block_reads = reads;
                 stats.block_hits = hits;
                 split = phases;
+                }
             }
         }
         let evaluate_seconds = evaluate_started.elapsed().as_secs_f64() - dump_seconds;
@@ -5629,6 +5718,15 @@ impl<'a> Evaluation<'a> {
         started: Instant,
         counted: vakint::timing::Snapshot,
     ) -> Result<Atom> {
+        // Terminal sink (H9): no check mode inside a terminal lowering or on
+        // a claimed root.
+        super::sink::refuse_if_armed("check_boundary")?;
+        if self.terminal.is_some() {
+            return Err(super::sink::error(format!(
+                "graph {}: the boundary check mode on a claimed root (R5)",
+                self.graph.name
+            )));
+        }
         let (built, mut stats) = match built {
             Built::Zero(stats) => {
                 self.summary.zero += 1;
@@ -5768,8 +5866,16 @@ impl<'a> Evaluation<'a> {
     /// id (it labels the restored dummy indices of [`RStarIntegrand::integrate`]).
     /// `None` when the stream does not apply; the caller takes the whole path.
     fn integrate_streamed(&mut self, remainder: &RStarIntegrand) -> Result<Option<Atom>> {
+        // Terminal sink (H9).
+        super::sink::refuse_if_armed("integrate_streamed")?;
         if super::expression::uv_stream() == super::expression::UvStream::Off {
             return Ok(None);
+        }
+        if self.terminal.is_some() {
+            return Err(super::sink::error(format!(
+                "graph {}: a streamed remainder on a claimed root (R5)",
+                self.graph.name
+            )));
         }
         let id = self.integration_id + 1;
         let mut settings = self.settings.clone();
@@ -5849,23 +5955,45 @@ impl<'a> Evaluation<'a> {
             normalisation: self.channel.1,
             uv_child_truncate: remainder.truncation_dump_label(),
         };
-        let result = super::pint6_dump::with_channel(channel, || {
-            top_mass::in_root_scope(self.top_mass, || {
-                remainder.integrate(
-                    expression,
-                    self.graph,
-                    &self.root_edges,
-                    usize::try_from(self.root_taylor_order())?,
-                    self.reference_mass_squared,
-                    &self.auxiliary_mass_squared,
-                    self.vakint,
-                    self.uv_settings,
-                    &settings,
-                    self.integration_id,
-                    self.root_projector,
-                )
+        // Terminal sink (H7): a claimed root arms the term with its kind
+        // (from the label and the remainder's loops); the lowering hooks
+        // of the integration (H8a) capture it, the local part is returned.
+        let mut slot = self.terminal.take();
+        let degree = usize::try_from(self.root_taylor_order());
+        let run = || {
+            super::pint6_dump::with_channel(channel, || {
+                top_mass::in_root_scope(self.top_mass, || {
+                    remainder.integrate(
+                        expression,
+                        self.graph,
+                        &self.root_edges,
+                        degree?,
+                        self.reference_mass_squared,
+                        &self.auxiliary_mass_squared,
+                        self.vakint,
+                        self.uv_settings,
+                        &settings,
+                        self.integration_id,
+                        self.root_projector,
+                    )
+                })
             })
-        });
+        };
+        let result = match slot.as_mut() {
+            None => run(),
+            Some(slot) => slot
+                .kind_for(self.term_label, remainder.region.loops)
+                .and_then(|kind| {
+                    slot.armed(
+                        self.integration_id,
+                        remainder.region.loops,
+                        self.term_label,
+                        kind,
+                        run,
+                    )
+                }),
+        };
+        self.terminal = slot;
         self.integration_elapsed += started.elapsed();
         self.summary.seconds_today += started.elapsed().as_secs_f64();
         self.summary.add_today(counted.elapsed());

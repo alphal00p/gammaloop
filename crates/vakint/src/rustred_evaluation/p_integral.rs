@@ -47,6 +47,9 @@ use super::p_data::{PDataPresence, PLibraryHandle, PTop};
 use super::{MatchedContribution, MathSpan, RustRedEvaluationError, RustRedMasterMode};
 use crate::p_integral::master_catalogue::{PMasterCatalogue, PMasterSource};
 use crate::p_integral::parts::{self, Fraction, PDot, PMonomial};
+use crate::p_integral::stages::{
+    ReducedChannel, ReducedTerm, ReducedTerminal, RustRedRequestStats,
+};
 use crate::p_integral::{
     P_FAMILIES, P_INTEGRAL_LOOP_COUNTS, PropagatorRequest, ReducedPropagatorValue, external_head,
     finalize, masters, p_gamma_symbol, p_master_symbol, phases,
@@ -297,6 +300,12 @@ pub(super) fn reduce_one(
     {
         return Err(super::request_dump::skipped(1));
     }
+    #[cfg(test)]
+    SENT_REQUESTS.with(|sent| {
+        if let Some(sent) = sent.borrow_mut().as_mut() {
+            sent.push(request_input_digest(&inputs));
+        }
+    });
     let result = library.reduce(p_reduction_request(options, loops, inputs, step_cache));
     if let Ok(reduction) = &result {
         super::p_relations::count_table_steps(reduction.statistics.work.rule_applications() as u64);
@@ -673,20 +682,104 @@ pub fn retained_from_p5l_output(text: &str, epsilon: Symbol) -> Result<Atom, Vak
 }
 
 /// The terms of [`render`]: per tag and master, the coefficient at
-/// `d = 4 - 2ε`, not yet simplified.
+/// `d = 4 - 2ε`, not yet simplified. [`render_resolved`] over the bases of
+/// the reduction ([`resolve_basis`]): the nonzero conditions are checked
+/// first, then the master names are read and each term is resolved lazily.
 fn render_terms(
     handle: &PLibraryHandle,
     reduction: &PReduction,
     epsilon: Symbol,
 ) -> Result<BTreeMap<Atom, Atom>, RustRedEvaluationError> {
-    let dimension = Atom::num(4) - Atom::num(2) * Atom::var(epsilon);
+    render_resolved(
+        &handle.dimension,
+        &reduction.nonzero_conditions,
+        NamedTerms::new(&reduction.terms, |term, names| {
+            Ok((
+                resolve_basis(handle, &term.basis, names)?,
+                term.tag.exponents(),
+                &term.coefficient,
+            ))
+        }),
+        epsilon,
+    )
+}
+
+/// The terms of a rendering, resolved one at a time by `resolve` with the
+/// tabulated p-master names ([`masters::p_master_names`]). The names are
+/// read when the first item is asked for (also when there is no term), that
+/// is after [`render_resolved`]'s nonzero checks, as [`render_terms`] always
+/// read them; a failure to read them is the first and only item.
+struct NamedTerms<'a, T, F> {
+    terms: std::slice::Iter<'a, T>,
+    names: Option<Vec<&'static str>>,
+    failed: bool,
+    resolve: F,
+}
+
+impl<'a, T, F> NamedTerms<'a, T, F>
+where
+    F: FnMut(&'a T, &[&str]) -> Result<ResolvedTerm<'a>, RustRedEvaluationError>,
+{
+    fn new(terms: &'a [T], resolve: F) -> Self {
+        Self {
+            terms: terms.iter(),
+            names: None,
+            failed: false,
+            resolve,
+        }
+    }
+}
+
+/// A resolved term: the terminal Atom, the Γ tag and the coefficient in d.
+type ResolvedTerm<'a> = (Atom, &'a [(i8, i16)], &'a Coefficient);
+
+impl<'a, T, F> Iterator for NamedTerms<'a, T, F>
+where
+    F: FnMut(&'a T, &[&str]) -> Result<ResolvedTerm<'a>, RustRedEvaluationError>,
+{
+    type Item = Result<ResolvedTerm<'a>, RustRedEvaluationError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.failed {
+            return None;
+        }
+        if self.names.is_none() {
+            match masters::p_master_names() {
+                Ok(names) => self.names = Some(names),
+                Err(error) => {
+                    self.failed = true;
+                    return Some(Err(RustRedEvaluationError::MasterCapability {
+                        detail: error.to_string(),
+                    }));
+                }
+            }
+        }
+        let term = self.terms.next()?;
+        let names = self.names.as_deref().unwrap_or_default();
+        Some((self.resolve)(term, names))
+    }
+}
+
+/// The terms of a reduction rendered at `d = 4 - 2ε`: every nonzero
+/// condition is checked first (a condition that vanishes identically at
+/// `d = 4 - 2ε` fails), then each resolved term `(terminal, tag,
+/// coefficient)` adds `coefficient(d = 4 - 2ε)` to the entry `Π PGamma(m)^e ·
+/// terminal`, in the order of `terms`. The body of [`render_terms`]; the stage
+/// capture renders RustRed's native terminals with it ([`render_captured`]).
+fn render_resolved<'a>(
+    dimension: &Atom,
+    nonzero: &[Coefficient],
+    terms: impl Iterator<Item = Result<ResolvedTerm<'a>, RustRedEvaluationError>>,
+    epsilon: Symbol,
+) -> Result<BTreeMap<Atom, Atom>, RustRedEvaluationError> {
+    let at = Atom::num(4) - Atom::num(2) * Atom::var(epsilon);
     let at_dimension = |coefficient: &Coefficient| {
         coefficient
             .to_expression()
-            .replace(handle.dimension.to_pattern())
-            .with(dimension.to_pattern())
+            .replace(dimension.to_pattern())
+            .with(at.to_pattern())
     };
-    for condition in &reduction.nonzero_conditions {
+    for condition in nonzero {
         if at_dimension(condition).together().is_zero() {
             return Err(invalid(format!(
                 "the reduction requires {} != 0, which vanishes at d = 4 - 2ε",
@@ -694,39 +787,58 @@ fn render_terms(
             )));
         }
     }
-    let names =
-        masters::p_master_names().map_err(|error| RustRedEvaluationError::MasterCapability {
-            detail: error.to_string(),
-        })?;
     let mut coefficients = BTreeMap::<Atom, Atom>::new();
-    for term in &reduction.terms {
-        let basis = match &term.basis {
-            PBasis::Unit => Atom::num(1),
-            PBasis::Master(name) if names.contains(&name.as_str()) => {
-                function!(p_master_symbol(), Atom::var(vk_symbol!(name.as_str())))
-            }
-            PBasis::Master(name) => {
-                return Err(RustRedEvaluationError::MasterCapability {
-                    detail: format!(
-                        "RustRed returned the p-master {name}, which the vendored Forcer \
-                         Masters.prc does not tabulate"
-                    ),
-                });
-            }
-            // t162-export: a residual terminal no basis map evaluates (a boxed
-            // node's unknown integral, a five-loop LP master) stays a symbol;
-            // the finalizer refuses it unless master_mode=retain.
-            PBasis::Residual(terminal) => handle.residual_atom(*terminal)?,
-        };
+    for term in terms {
+        let (basis, exponents, coefficient) = term?;
         let mut tag = Atom::num(1);
-        for &(m, e) in term.tag.exponents() {
+        for &(m, e) in exponents {
             tag *= p_gamma_symbol()
                 .call((i64::from(m),))
                 .pow(Atom::num(i64::from(e)));
         }
-        *coefficients.entry(tag * basis).or_default() += at_dimension(&term.coefficient);
+        *coefficients.entry(tag * basis).or_default() += at_dimension(coefficient);
     }
     Ok(coefficients)
+}
+
+/// The vakint symbol of a data name (a p-master name, a residual node).
+#[allow(clippy::ptr_arg)]
+fn data_symbol(name: &String) -> Symbol {
+    vk_symbol!(name.as_str())
+}
+
+#[allow(clippy::ptr_arg)]
+/// `PMaster(name)` for a tabulated p-master `name`; the capability refusal
+/// otherwise.
+fn master_atom(name: &String, names: &[&str]) -> Result<Atom, RustRedEvaluationError> {
+    if names.contains(&name.as_str()) {
+        Ok(function!(p_master_symbol(), Atom::var(data_symbol(name))))
+    } else {
+        Err(RustRedEvaluationError::MasterCapability {
+            detail: format!(
+                "RustRed returned the p-master {name}, which the vendored Forcer \
+                 Masters.prc does not tabulate"
+            ),
+        })
+    }
+}
+
+/// The Atom of a reduction basis (the match of [`render_terms`]): `1`,
+/// `PMaster(name)` for a tabulated master (else the capability refusal), and
+/// a residual terminal as [`PLibraryHandle::residual_atom`] names it.
+fn resolve_basis(
+    handle: &PLibraryHandle,
+    basis: &PBasis,
+    names: &[&str],
+) -> Result<Atom, RustRedEvaluationError> {
+    Ok(match basis {
+        PBasis::Unit => Atom::num(1),
+        PBasis::Master(name) => master_atom(name, names)?,
+        // t162-export: a residual terminal no basis map evaluates (a boxed
+        // node's unknown integral, a five-loop LP master) stays a symbol;
+        // the finalizer refuses it unless master_mode=retain.
+        PBasis::Residual(terminal) => handle.residual_atom(*terminal)?,
+    })
 }
 
 /// The lowered inputs of a batch, by channel (the eager table of
@@ -1709,7 +1821,7 @@ pub(crate) fn spectator_terms(coefficient: &Atom, epsilon: Symbol) -> Vec<(Atom,
 
 /// A rational function of `ε` alone ([`spectator_terms`]) as a coefficient of
 /// the library's context at `ε = (4 - d)/2`.
-fn epsilon_coefficient(
+pub(crate) fn epsilon_coefficient(
     context: &CoefficientContext,
     view: symbolica::atom::AtomView,
     epsilon: Symbol,
@@ -1848,6 +1960,94 @@ fn coefficient_inputs(
     Ok(inputs)
 }
 
+/// `ε = (4 - d)/2` in the library's coefficient context (the dimension
+/// parameter named as the library names `d`).
+pub(crate) fn epsilon_at_d(
+    context: &CoefficientContext,
+    handle: &PLibraryHandle,
+    exact: ExactAlgebraLimits,
+) -> Result<Coefficient, VakintError> {
+    let native = RustRedEvaluationError::from_native;
+    let d = context
+        .parameter(&handle.dimension.to_canonical_string())
+        .or_else(|| context.parameter("d"))
+        .ok_or_else(|| invalid("the p library has no dimension parameter"))?;
+    let four_minus_d = context
+        .try_sub(&context.integer(4), &d, exact)
+        .map_err(native)?;
+    Ok(context
+        .try_div(&four_minus_d, &context.integer(2), exact)
+        .map_err(native)?)
+}
+
+/// A rational function of the dimension symbol `d` alone (a coefficient as
+/// [`Coefficient::to_expression`] writes it) as a coefficient of the
+/// library's context: [`epsilon_coefficient`] with `d` itself as the
+/// variable. The inverse of `to_expression` for capture files.
+pub(crate) fn d_coefficient(
+    context: &CoefficientContext,
+    view: symbolica::atom::AtomView,
+    d: Symbol,
+    limits: ExactAlgebraLimits,
+) -> Result<Coefficient, RustRedEvaluationError> {
+    let parameter = context
+        .parameter(d.get_name())
+        .or_else(|| context.parameter(d.get_stripped_name()))
+        .ok_or_else(|| invalid(format!("the p library has no parameter {}", d.get_name())))?;
+    epsilon_coefficient(context, view, d, &parameter, limits)
+}
+
+/// The RustRed inputs of a coefficient-folded channel without statistics:
+/// [`coefficient_inputs`], then the zero values dropped and every key built
+/// ([`key_inputs`]). Exactly the inputs [`channel_inputs`] returns.
+pub(crate) fn rustred_channel_inputs(
+    context: &CoefficientContext,
+    by_basis: BTreeMap<Atom, BTreeMap<(PresentationId, Vec<i64>), Rational>>,
+    epsilon: Symbol,
+    epsilon_at_d: &Coefficient,
+    exact: ExactAlgebraLimits,
+) -> Result<Vec<(PresentationId, IntegralKey, Coefficient)>, VakintError> {
+    let inputs = coefficient_inputs(context, by_basis, epsilon, epsilon_at_d, exact)?;
+    Ok(key_inputs(inputs)?)
+}
+
+/// The inputs of one coefficient-folded channel as [`reduce_folded_channels`]
+/// sends them: [`coefficient_inputs`] (timed into the statistics, with the
+/// pair count and the key dump), then the zero values dropped and every key
+/// built ([`key_inputs`]).
+fn channel_inputs(
+    context: &CoefficientContext,
+    by_basis: BTreeMap<Atom, BTreeMap<(PresentationId, Vec<i64>), Rational>>,
+    loops: usize,
+    epsilon: Symbol,
+    epsilon_at_d: &Coefficient,
+    exact: ExactAlgebraLimits,
+) -> Result<Vec<(PresentationId, IntegralKey, Coefficient)>, VakintError> {
+    let preparing = std::time::Instant::now();
+    let inputs = coefficient_inputs(context, by_basis, epsilon, epsilon_at_d, exact)?;
+    with_stats(|stats| {
+        stats.prepare_seconds += preparing.elapsed().as_secs_f64();
+        stats.pairs += inputs.len();
+    });
+    key_dump(loops, inputs.iter().map(|(key, _)| key));
+    Ok(key_inputs(inputs)?)
+}
+
+/// The nonzero inputs of [`coefficient_inputs`] with their integral keys.
+fn key_inputs(
+    inputs: KeyCoefficients,
+) -> Result<Vec<(PresentationId, IntegralKey, Coefficient)>, RustRedEvaluationError> {
+    inputs
+        .into_iter()
+        .filter(|(_, value)| !value.is_zero())
+        .map(|((presentation, powers), value)| {
+            let key = IntegralKey::try_new(powers)
+                .map_err(|error| invalid(format!("integral key: {error}")))?;
+            Ok((presentation, key, value))
+        })
+        .collect()
+}
+
 fn key_dump<'a>(loops: usize, keys: impl Iterator<Item = &'a (PresentationId, Vec<i64>)>) {
     static FILE: std::sync::LazyLock<Option<std::sync::Mutex<std::fs::File>>> =
         std::sync::LazyLock::new(|| {
@@ -1974,19 +2174,7 @@ pub(crate) fn reduce_folded_channels(
     let library = &handle.library;
     let context = library.coefficient_context();
     let exact = reducer.options.limits.exact_algebra;
-    let native = RustRedEvaluationError::from_native;
-    let epsilon_at_d = {
-        let d = context
-            .parameter(&handle.dimension.to_canonical_string())
-            .or_else(|| context.parameter("d"))
-            .ok_or_else(|| invalid("the p library has no dimension parameter"))?;
-        let four_minus_d = context
-            .try_sub(&context.integer(4), &d, exact)
-            .map_err(native)?;
-        context
-            .try_div(&four_minus_d, &context.integer(2), exact)
-            .map_err(native)?
-    };
+    let epsilon_at_d = epsilon_at_d(context, handle, exact)?;
     let total = folded.len();
     let mut values = BTreeMap::<(usize, Atom), Vec<ReducedPropagatorValue>>::new();
     // vk5l-physrun channel replay (VAKINT_P_CHANNEL_REPLAY=1): the channels of
@@ -2015,22 +2203,14 @@ pub(crate) fn reduce_folded_channels(
             },
         ) in folded
         {
-            let preparing = std::time::Instant::now();
-            let inputs = coefficient_inputs(context, by_basis, epsilon, &epsilon_at_d, exact)?;
-            with_stats(|stats| {
-                stats.prepare_seconds += preparing.elapsed().as_secs_f64();
-                stats.pairs += inputs.len();
-            });
-            key_dump(channel.loops, inputs.iter().map(|(key, _)| key));
-            let inputs = inputs
-                .into_iter()
-                .filter(|(_, value)| !value.is_zero())
-                .map(|((presentation, powers), value)| {
-                    let key = IntegralKey::try_new(powers)
-                        .map_err(|error| invalid(format!("integral key: {error}")))?;
-                    Ok((presentation, key, value))
-                })
-                .collect::<Result<Vec<_>, RustRedEvaluationError>>()?;
+            let inputs = channel_inputs(
+                context,
+                by_basis,
+                channel.loops,
+                epsilon,
+                &epsilon_at_d,
+                exact,
+            )?;
             if !inputs.is_empty() {
                 prepared.push((channel, inputs, integrals));
             }
@@ -2299,22 +2479,14 @@ pub(crate) fn reduce_folded_channels(
         }
         let reduced = match mode {
             FoldMode::Coefficient => {
-                let preparing = std::time::Instant::now();
-                let inputs = coefficient_inputs(context, by_basis, epsilon, &epsilon_at_d, exact)?;
-                with_stats(|stats| {
-                    stats.prepare_seconds += preparing.elapsed().as_secs_f64();
-                    stats.pairs += inputs.len();
-                });
-                key_dump(channel.loops, inputs.iter().map(|(key, _)| key));
-                let inputs = inputs
-                    .into_iter()
-                    .filter(|(_, value)| !value.is_zero())
-                    .map(|((presentation, powers), value)| {
-                        let key = IntegralKey::try_new(powers)
-                            .map_err(|error| invalid(format!("integral key: {error}")))?;
-                        Ok((presentation, key, value))
-                    })
-                    .collect::<Result<Vec<_>, RustRedEvaluationError>>()?;
+                let inputs = channel_inputs(
+                    context,
+                    by_basis,
+                    channel.loops,
+                    epsilon,
+                    &epsilon_at_d,
+                    exact,
+                )?;
                 if inputs.is_empty() {
                     continue;
                 }
@@ -2429,6 +2601,332 @@ fn collect_terms(terms: BTreeMap<Atom, Atom>) -> Atom {
         .fold(Atom::Zero, |reduced, (monomial, coefficient)| {
             reduced + coefficient.together() * monomial
         })
+}
+
+// ------------------------------------------------- stage d) captured (stages)
+
+/// RustRed's own name of a reduction basis (stage capture after d)): `Unit`,
+/// `Master(name)`, or a residual terminal as [`PLibrary::residual_terminal`]
+/// names it (node, key powers, boxed, the retained refusal's text). The
+/// process-local terminal id is never kept.
+///
+/// [`PLibrary::residual_terminal`]: rustred::propagator::library::PLibrary::residual_terminal
+pub(crate) fn native_terminal(
+    handle: &PLibraryHandle,
+    basis: &PBasis,
+) -> Result<ReducedTerminal, RustRedEvaluationError> {
+    Ok(match basis {
+        PBasis::Unit => ReducedTerminal::Unit,
+        PBasis::Master(name) => ReducedTerminal::Master(name.clone()),
+        PBasis::Residual(terminal) => {
+            let residual = handle
+                .library
+                .residual_terminal(*terminal)
+                .map_err(RustRedEvaluationError::from_native)?
+                .ok_or_else(|| invalid(format!("terminal {} is no residual", terminal.0)))?;
+            ReducedTerminal::Residual {
+                node: residual.node,
+                powers: residual.key.powers().to_vec(),
+                boxed: residual.boxed,
+                retained: residual.retained.map(|refusal| refusal.to_string()),
+            }
+        }
+    })
+}
+
+/// The Atom of a native terminal, as the inline rendering resolves the basis
+/// ([`resolve_basis`]): `1`; `PMaster(name)` for a tabulated master (else the
+/// same capability refusal); `PResidual(node, k..)` exactly as
+/// [`PLibraryHandle::residual_atom`] builds it, with its warning for a
+/// retained key once per key and process.
+pub(crate) fn terminal_atom(
+    terminal: &ReducedTerminal,
+    names: &[&str],
+) -> Result<Atom, RustRedEvaluationError> {
+    Ok(match terminal {
+        ReducedTerminal::Unit => Atom::num(1),
+        ReducedTerminal::Master(name) => master_atom(name, names)?,
+        ReducedTerminal::Residual {
+            node,
+            powers,
+            retained,
+            ..
+        } => {
+            if let Some(refusal) = retained {
+                static WARNED: std::sync::Mutex<BTreeSet<(String, Vec<i64>)>> =
+                    std::sync::Mutex::new(BTreeSet::new());
+                let first = WARNED
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .insert((node.clone(), powers.clone()));
+                if first {
+                    log::warn!(
+                        "RustRed p library: kept PResidual({}, {:?}) unreduced (rustred_p_uncovered = \
+                         Retain, master_mode=retain): {refusal}",
+                        node,
+                        powers
+                    );
+                }
+            }
+            let mut builder =
+                symbolica::atom::FunctionBuilder::new(crate::p_integral::p_residual_symbol())
+                    .add_arg(Atom::var(data_symbol(node)));
+            for &power in powers {
+                builder = builder.add_arg(Atom::num(power));
+            }
+            builder.finish()
+        }
+    })
+}
+
+/// The `terms_blake3` digest of [`super::request_dump::p_output_digest`]
+/// computed from native terms: per term the basis (`1`, `PMaster(name)`,
+/// `PResidual(node,[k..])`), the tag (`m^e,..`) and the canonical
+/// coefficient, each followed by a newline. Needs no reduction and no
+/// terminal id.
+pub(crate) fn native_terms_digest(terms: &[ReducedTerm]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    for term in terms {
+        let basis = match &term.terminal {
+            ReducedTerminal::Unit => "1".to_owned(),
+            ReducedTerminal::Master(name) => format!("PMaster({name})"),
+            ReducedTerminal::Residual { node, powers, .. } => {
+                format!("PResidual({node},{powers:?})")
+            }
+        };
+        let tag = term
+            .tag
+            .iter()
+            .map(|(m, e)| format!("{m}^{e}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        hasher.update(basis.as_bytes());
+        hasher.update(b"\n");
+        hasher.update(tag.as_bytes());
+        hasher.update(b"\n");
+        hasher.update(
+            term.coefficient
+                .to_expression()
+                .to_canonical_string()
+                .as_bytes(),
+        );
+        hasher.update(b"\n");
+    }
+    hasher.finalize().to_hex().to_string()
+}
+
+/// Stage d) captured (`crate::p_integral::stages::reduce`): the reductions
+/// of folded channels as [`reduce_folded_channels`] makes them in the
+/// coefficient fold (the same inputs, [`channel_inputs`]; the same
+/// [`reduce_inputs`] with the ordered step cache), kept as RustRed returns
+/// them: native terminals ([`native_terminal`]), tags and coefficients in d,
+/// nonzero conditions, the vakint integrals and the `terms_blake3` digest.
+/// No Atom is rendered. A channel without nonzero inputs is skipped; a
+/// channel whose reduction has no term is kept with an empty term list. One
+/// [`RustRedRequestStats`] per reduction is appended to `stats` (its
+/// `context` is left 0 for the caller). No checkpoints and no channel replay.
+pub(crate) fn reduce_folded_channels_captured(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    handle: &PLibraryHandle,
+    folded: BTreeMap<Channel, FoldedInputs>,
+    stats: &mut Vec<RustRedRequestStats>,
+) -> Result<Vec<(Channel, ReducedChannel)>, VakintError> {
+    let _timing = crate::timing::reduce();
+    with_stats(|stats| *stats = PReduceStats::default());
+    let epsilon = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
+    let reducer = ChannelReducer {
+        handle,
+        options: request_options(settings),
+        step_cache: if folded.is_empty() {
+            None
+        } else {
+            vakint.ordered_step_cache(settings, &handle.cache)?
+        },
+        epsilon,
+    };
+    let context = handle.library.coefficient_context();
+    let exact = reducer.options.limits.exact_algebra;
+    let epsilon_at_d = epsilon_at_d(context, handle, exact)?;
+    let mut reduced = Vec::with_capacity(folded.len());
+    for (
+        channel,
+        FoldedInputs {
+            by_basis,
+            integrals,
+        },
+    ) in folded
+    {
+        let inputs = channel_inputs(
+            context,
+            by_basis,
+            channel.loops,
+            epsilon,
+            &epsilon_at_d,
+            exact,
+        )?;
+        if inputs.is_empty() {
+            continue;
+        }
+        let input_pairs = inputs.len();
+        let clock = std::time::Instant::now();
+        let reduction = reduce_inputs(&reducer, &channel, inputs, &integrals)?;
+        let seconds = clock.elapsed().as_secs_f64();
+        let digest =
+            super::request_dump::p_output_digest(&handle.library, &reduction)["terms_blake3"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+        let PReduction {
+            terms,
+            nonzero_conditions,
+            statistics,
+            outside_certified,
+            relation_cache,
+            ..
+        } = reduction;
+        let terms = terms
+            .into_iter()
+            .map(|term| {
+                Ok(ReducedTerm {
+                    terminal: native_terminal(handle, &term.basis)?,
+                    tag: term.tag.exponents().to_vec(),
+                    coefficient: term.coefficient,
+                })
+            })
+            .collect::<Result<Vec<_>, RustRedEvaluationError>>()?;
+        let work = statistics.work;
+        let progress = &statistics.progress;
+        stats.push(RustRedRequestStats {
+            context: 0,
+            loops: channel.loops,
+            scale_power: channel.scale_power,
+            input_pairs,
+            output_terms: terms.len(),
+            nonzero_conditions: nonzero_conditions.len(),
+            seconds,
+            digest: digest.clone(),
+            cache_hits: work.cache_hits(),
+            rule_applications: work.rule_applications(),
+            coalescing_additions: work.coalescing_additions(),
+            cached_integrals: work.cached_integrals(),
+            cached_coefficient_terms: work.cached_coefficient_terms(),
+            cached_coefficient_bytes: work.cached_coefficient_bytes(),
+            completed_phases: progress.completed_phases,
+            total_phases: progress.total_phases,
+            input_keys: progress.input_keys,
+            peak_frontier_keys: progress.peak_frontier_keys,
+            terminal_keys: progress.terminal_keys,
+            outside_certified: outside_certified.len(),
+            relation_shipped_hits: relation_cache.shipped_hits,
+            relation_cache_hits: relation_cache.cache_hits,
+            relation_misses: relation_cache.misses,
+            relation_inserts: relation_cache.inserts,
+        });
+        reduced.push((
+            channel,
+            ReducedChannel {
+                terms,
+                nonzero_conditions,
+                integrals,
+                digest,
+            },
+        ));
+    }
+    Ok(reduced)
+}
+
+/// The rendered reduction of a captured channel: exactly the `reduced` value
+/// [`reduce_folded_channels`] builds for it ([`render_resolved`] over
+/// [`terminal_atom`], then [`collect_terms`]); `dimension` is the library's
+/// dimension symbol.
+pub(crate) fn render_captured(
+    channel: &ReducedChannel,
+    dimension: &Atom,
+    epsilon: Symbol,
+) -> Result<Atom, VakintError> {
+    let terms = render_resolved(
+        dimension,
+        &channel.nonzero_conditions,
+        NamedTerms::new(&channel.terms, |term, names| {
+            Ok((
+                terminal_atom(&term.terminal, names)?,
+                term.tag.as_slice(),
+                &term.coefficient,
+            ))
+        }),
+        epsilon,
+    )?;
+    Ok(collect_terms(terms))
+}
+
+/// Tests: the inputs of every p request this thread sends while `run` runs,
+/// as blake3 digests in the request-dump layout ([`request_input_digest`]).
+#[cfg(test)]
+pub(crate) fn record_sent_requests<T>(run: impl FnOnce() -> T) -> (T, Vec<String>) {
+    SENT_REQUESTS.with(|sent| *sent.borrow_mut() = Some(Vec::new()));
+    let value = run();
+    let sent = SENT_REQUESTS.with(|sent| sent.borrow_mut().take().unwrap_or_default());
+    (value, sent)
+}
+
+#[cfg(test)]
+thread_local! {
+    static SENT_REQUESTS: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Tests: the `input_digest` of a p request dump (`PRequestDump::write`):
+/// per input `p<presentation>\n`, the key powers joined by `,` and `\n`
+/// (`hash_key`), the canonical coefficient and `\n`.
+#[cfg(test)]
+pub(crate) fn request_input_digest(
+    inputs: &[(PresentationId, IntegralKey, Coefficient)],
+) -> String {
+    let mut hasher = blake3::Hasher::new();
+    for (presentation, key, coefficient) in inputs {
+        hasher.update(format!("p{}\n", presentation.0).as_bytes());
+        let powers = key
+            .powers()
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        hasher.update(powers.as_bytes());
+        hasher.update(b"\n");
+        hasher.update(coefficient.to_expression().to_canonical_string().as_bytes());
+        hasher.update(b"\n");
+    }
+    hasher.finalize().to_hex().to_string()
+}
+
+/// Tests: one direct library reduction of `inputs` for `channel` (the
+/// reducer of [`reduce_folded_channels`], [`reduce_inputs`]) and its
+/// `p_output_digest` `terms_blake3`, with the reduction's bases.
+#[cfg(test)]
+pub(crate) fn direct_reduction_digest(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    handle: &PLibraryHandle,
+    channel: &Channel,
+    inputs: Vec<(PresentationId, IntegralKey, Coefficient)>,
+    integrals: &BTreeSet<String>,
+) -> Result<(String, Vec<PBasis>), VakintError> {
+    let reducer = ChannelReducer {
+        handle,
+        options: request_options(settings),
+        step_cache: vakint.ordered_step_cache(settings, &handle.cache)?,
+        epsilon: crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol),
+    };
+    let reduction = reduce_inputs(&reducer, channel, inputs, integrals)?;
+    let digest = super::request_dump::p_output_digest(&handle.library, &reduction)["terms_blake3"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    Ok((
+        digest,
+        reduction.terms.into_iter().map(|term| term.basis).collect(),
+    ))
 }
 
 /// [`reduce_requests`] as it was before the lazy lowering: every channel is

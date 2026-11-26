@@ -2707,6 +2707,7 @@ impl RStarIntegrand {
         vakint_settings: &VakintSettings,
         unique_id: usize,
     ) -> Result<Atom> {
+        super::sink::refuse_if_armed("integrate_physical")?;
         self.integrate_physical_numerator(
             self.physical_numerator()?,
             vakint,
@@ -3593,6 +3594,7 @@ impl RStarIntegrand {
         mode: super::top_mass::TopMassTerms,
         mut timing: IntegrationTimings,
     ) -> Result<Atom> {
+        super::sink::refuse_if_armed("integrate_split")?;
         use super::top_mass::{Origin, compensate_where};
         let parameter = symbol!("rstar_outer_taylor"; Scalar);
         self.check_truncation(root_edges, degree)?;

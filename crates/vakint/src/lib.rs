@@ -36,6 +36,9 @@ mod master_precision;
 pub mod matad;
 pub mod matad_numerics;
 pub mod p_integral;
+/// The p-integral stages as separate calls with captured boundaries
+/// ([`p_integral::stages`]).
+pub use p_integral::stages;
 pub mod precision;
 mod presentation;
 #[cfg(feature = "feynkit-ingress")]

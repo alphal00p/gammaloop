@@ -613,6 +613,9 @@ fn flush_direct(
     result: &mut Atom,
 ) -> Result<()> {
     if !closures.is_empty() {
+        // Terminal sink (H8b, S3a): no direct closure inside a terminal
+        // lowering (K3 by route (ii) is not implemented; K1 has no topo).
+        super::sink::refuse_if_armed("flush_direct")?;
         let backend_started = Instant::now();
         let integrated = MassiveClosure::evaluate_direct_batch(vakint, settings, closures)
             .wrap_err("while integrating an R* remainder through a massless p-integral")?;
@@ -637,6 +640,13 @@ fn flush_closures(
     result: &mut Atom,
 ) -> Result<()> {
     if !closures.is_empty() {
+        // Terminal sink (H8a): an armed K1 term lowers each closure on its
+        // own into the root's capture; nothing is added here.
+        if super::sink::lower_closures_if_armed(vakint, settings, closures)? {
+            timing.closure_calls += closures.len();
+            closures.clear();
+            return Ok(());
+        }
         let backend_started = Instant::now();
         let integrated = MassiveClosure::evaluate_batch(vakint, settings, closures)
             .wrap_err("while integrating an R* remainder through a massless p-integral")?;
@@ -896,6 +906,7 @@ impl VacuumCut {
         coefficient: &Atom,
         timing: &mut SingleMassTiming,
     ) -> Result<Atom> {
+        super::sink::refuse_if_armed("SingleMassClosure::evaluate")?;
         let preparation_started = Instant::now();
         // IRH-DEPTH round 8b (C1): the coefficient (a vacuum tensor reduction
         // coefficient, rational in d, times the integrated insertion and the

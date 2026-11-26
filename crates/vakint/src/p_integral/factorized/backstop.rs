@@ -1122,7 +1122,7 @@ fn after() { let _ = symbol!("witness::kept_b"); }
     /// as that constructor). A site missing here, a count that differs and an
     /// entry no site matches all fail.
     #[rustfmt::skip]
-    const REVIEWED_SITES: [(&str, &str, &str, usize, &str); 171] = [
+    const REVIEWED_SITES: [(&str, &str, &str, usize, &str); 175] = [
         ("display.rs", "NamespacedSymbol::parse", "&self.name", 1, "data"),
         ("display.rs", "NamespacedSymbol::parse", "full_name", 1, "data"),
         ("display.rs", "SymbolBuilder::new", "NamespacedSymbol::parse(&self.name)", 1, "data"),
@@ -1201,6 +1201,7 @@ fn after() { let _ = symbol!("witness::kept_b"); }
         ("p_integral.rs", "vk_symbol!", "name", 1, "data"),
         ("p_integral.rs", "vk_symbol!", "self.data.name", 1, "data"),
         ("p_integral/boundary.rs", "vk_parse!", "text", 1, "caller"),
+        ("p_integral/boundary.rs", "vk_symbol!", "&inner.epsilon_symbol", 1, "settings"),
         ("p_integral/factorized.rs", "vk_symbol!", "&settings.epsilon_symbol", 1, "settings"),
         ("p_integral/factorized.rs", "vk_symbol!", "&settings.mu_r_sq_symbol", 1, "settings"),
         ("p_integral/factorized.rs", "vk_symbol!", "epsilon", 1, "settings"),
@@ -1224,6 +1225,7 @@ fn after() { let _ = symbol!("witness::kept_b"); }
         ("p_integral/forcer/fixtures.rs", "vk_symbol!", "epsilon", 1, "settings"),
         ("p_integral/input.rs", "vk_symbol!", "family.name", 1, "data"),
         ("p_integral/massive.rs", "vk_parse!", "&format!( \"(𝑖*𝜋^(2-({eps})))^{loops}\\ *(Gamma(1+{eps})*Gamma(1-{eps})^2/Gamma(2-2*{eps}))^{cut_loops}\\ *exp(-logMassiveClosure)^({eps}*{loops})\", eps = settings.epsilon_symbol, )", 1, "settings"),
+        ("p_integral/massive.rs", "vk_symbol!", "&inner.epsilon_symbol", 1, "settings"),
         ("p_integral/massive.rs", "vk_symbol!", "&settings.epsilon_symbol", 7, "settings"),
         ("p_integral/massive.rs", "vk_symbol!", "&settings.mu_r_sq_symbol", 1, "settings"),
         ("p_integral/master_basis.rs", "vk_parse!", "&text", 1, "data"),
@@ -1237,6 +1239,8 @@ fn after() { let _ = symbol!("witness::kept_b"); }
         ("p_integral/masters.rs", "vk_symbol!", "name", 1, "data"),
         ("p_integral/parts.rs", "vk_parse!", "family.lines", 1, "data"),
         ("p_integral/parts.rs", "vk_symbol!", "name", 1, "data"),
+        ("p_integral/stages.rs", "vk_parse!", "text", 1, "caller"),
+        ("p_integral/stages.rs", "vk_symbol!", "name", 1, "settings"),
         ("precision.rs", "vk_parse!", "name", 2, "caller"),
         ("precision.rs", "vk_symbol!", "&settings.epsilon_symbol", 2, "settings"),
         ("precision.rs", "vk_symbol!", "*name", 1, "data"),

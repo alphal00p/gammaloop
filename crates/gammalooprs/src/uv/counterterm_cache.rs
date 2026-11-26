@@ -156,7 +156,9 @@ impl CachedError {
     /// A transient failure, never kept by the cache: an exhausted resource
     /// budget (a `ResourceLimitError` in the chain, also one replayed).
     pub(crate) fn is_transient(&self) -> bool {
-        is_resource_limit(&self.0)
+        // A terminal-sink refusal is a property of the request that was
+        // installed, never of the cached computation: never stored.
+        is_resource_limit(&self.0) || crate::uv::rstar::sink::is_sink_refusal(&self.0)
     }
 }
 
@@ -889,6 +891,9 @@ impl CountertermCache {
         compute: impl FnOnce() -> Result<(Atom, Option<CacheNote>)>,
         noted: bool,
     ) -> Result<(Atom, CacheLookup)> {
+        // Terminal sink (I2, R5; review-scope finding 4): no counterterm-cache
+        // access inside a terminal lowering. Every lookup passes here.
+        crate::uv::rstar::sink::refuse_if_armed("CountertermCache::lookup")?;
         // Sampled verify: a fresh value is computed in a private cold cache.
         if let Some(cold) = COLD_CACHE.with(|cold| cold.borrow().clone())
             && !std::ptr::eq(Arc::as_ptr(&cold), self)
