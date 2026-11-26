@@ -187,6 +187,90 @@ fn lambda_symbol() -> Symbol {
     symbolica::symbol!("vakint::closure_lambda")
 }
 
+/// The scalar symbol `x_e` that stands for `(−q_e²/μ²)^(−ε)` of edge `e`
+/// through stages a) and b) (an `ep(Q(e, mink(D)), m)` marker is `x_e^m`).
+pub(crate) fn line_marker(edge: usize) -> Symbol {
+    crate::p_integral::stages::settings_symbol(&format!("vakint::fc_ep_line_{edge}"))
+}
+
+/// The edge of a line-marker symbol ([`line_marker`]).
+fn marker_edge(symbol: Symbol) -> Option<usize> {
+    symbol
+        .get_name()
+        .strip_prefix("vakint::fc_ep_line_")
+        .and_then(|edge| edge.parse().ok())
+}
+
+/// `factor` with every analytic line marker `gammalooprs::ep(Q(e, mink(D)), m)`
+/// replaced by `x_e^m` ([`line_marker`]); refused unless `e` is an internal,
+/// massless edge whose routed momentum carries no external momentum and `m`
+/// is a positive integer (the marker form, lane-stages/ep PROGRESS).
+fn marked_lines(value: &FactorizedNumerator, factor: &Atom) -> Result<Atom> {
+    let mut any = false;
+    factor.visitor(&mut |part| {
+        any |= matches!(part, AtomView::Fun(f) if f.get_symbol().get_name() == names::LINE_MARKER);
+        !any
+    });
+    if !any {
+        return Ok(factor.clone());
+    }
+    let loops = value.loops();
+    let mut error = None;
+    let replaced = factor.replace_map(|part, _, out| {
+        let AtomView::Fun(f) = part else { return };
+        if f.get_symbol().get_name() != names::LINE_MARKER || error.is_some() {
+            return;
+        }
+        let refusal = |detail: String| {
+            Some(refuse(format!(
+                "{}: the line marker {}: {detail}",
+                value.label,
+                part.to_owned().to_canonical_string()
+            )))
+        };
+        let args = f.iter().collect::<Vec<_>>();
+        let parsed = match args.as_slice() {
+            [q, m] => match (q, i64::try_from(*m)) {
+                (AtomView::Fun(q), Ok(m)) if m >= 1 && q.get_symbol().get_name() == names::MOMENTUM => {
+                    q.iter().next().and_then(|e| i64::try_from(e).ok()).map(|e| (e, m))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((e, m)) = parsed else {
+            error = refusal("not ep(Q(e, mink(D)), m) with a positive integer m".to_owned());
+            return;
+        };
+        let edge = usize::try_from(e).ok().and_then(|e| value.edge(e));
+        let Some(edge) = edge else {
+            error = refusal(format!("{e} is no edge of the record"));
+            return;
+        };
+        if edge.is_external() {
+            error = refusal("an external leg is not a routed propagator".to_owned());
+            return;
+        }
+        if !edge.mass_squared.is_zero() {
+            error = refusal("the marked line is massive (the closing line or a massive propagator)".to_owned());
+            return;
+        }
+        if edge.momentum[loops..].iter().any(|c| *c != 0) {
+            error = refusal(
+                "the marked line's routed momentum carries an external momentum (the Taylor step does not act on \
+                 the marker: route the external momenta through other lines)"
+                    .to_owned(),
+            );
+            return;
+        }
+        **out = Atom::var(line_marker(edge.id)).pow(Atom::num(m));
+    });
+    match error {
+        Some(error) => Err(error),
+        None => Ok(replaced),
+    }
+}
+
 fn placeholder(n: usize) -> Atom {
     Atom::var(symbolica::symbol!(format!("vakint::closure_tensor_{n}")))
 }
@@ -1342,7 +1426,8 @@ fn prepare(
         .map(|e| &e.factor)
         .chain(value.vertices.iter().map(|v| &v.factor))
     {
-        network *= routed_factor(value, factor, &lam, lambda, degree);
+        let factor = marked_lines(value, factor)?;
+        network *= routed_factor(value, &factor, &lam, lambda, degree);
     }
     // the projector acts after the Taylor step: routed without lambda (never
     // truncated), its external momenta subtracted from the grade below
@@ -1361,7 +1446,7 @@ fn prepare(
     // factor like any other: routed and lambda-scaled (its boundary momenta),
     // truncated, R-substituted, contracted with the rest
     for insertion in &value.insertions {
-        let product = &insertion.coefficient * &insertion.factor;
+        let product = marked_lines(value, &(&insertion.coefficient * &insertion.factor))?;
         network *= routed_factor(value, &product, &lam, lambda, degree);
     }
     // lambda has done its work (the per-factor truncation): every lambda
@@ -1847,6 +1932,54 @@ fn evaluate_prepared(
     let mut counts = (0, 0, 0);
     let (mut vakint_value, lower_seconds, reduce_seconds, patterns) = match &prepared.boundary {
         None => (Atom::Zero, 0.0, 0.0, 0),
+        // analytic line markers: lifted before lowering and reduced batched
+        // with the integer-power patterns (the staged chain, d) and e) at the
+        // capture's own depth); the tensors stay placeholders, substituted
+        // below as on the boundary path
+        Some(boundary) if has_line_markers(boundary) => {
+            let staged_error = |error: crate::p_integral::stages::StageError| {
+                FactorizedError::Evaluation {
+                    detail: format!("{}: {error}", value.label),
+                }
+            };
+            let options = crate::p_integral::stages::LowerOptions {
+                inputs: crate::p_integral::stages::InputValidity::AllExact,
+                ..Default::default()
+            };
+            let lowering = Instant::now();
+            let lowered = lower_prepared_boundary(vakint, &local, boundary.clone(), &options)
+                .map_err(staged_error)?;
+            let lower_seconds = lowering.elapsed().as_secs_f64();
+            let reducing = Instant::now();
+            let atom = match lowered.capture {
+                None => Atom::Zero,
+                Some(capture) => {
+                    let bound = capture.exact_through_bound().unwrap_or(i64::MIN);
+                    let (reduced, _) = crate::p_integral::stages::reduce(
+                        vakint,
+                        &local,
+                        &capture,
+                        &Default::default(),
+                    )
+                    .map_err(staged_error)?;
+                    crate::p_integral::stages::finalize(
+                        vakint,
+                        &local,
+                        &reduced,
+                        &crate::p_integral::stages::FinalizeOptions::new(bound),
+                    )
+                    .map_err(staged_error)?
+                    .0
+                    .to_atom()
+                }
+            };
+            (
+                atom,
+                lower_seconds,
+                reducing.elapsed().as_secs_f64(),
+                boundary.patterns.len(),
+            )
+        }
         Some(boundary) => {
             let direct = boundary.patterns.iter().all(
                 |p| matches!(p.topology.as_view(), AtomView::Fun(f) if f.get_symbol() == S.topo),
@@ -1995,6 +2128,354 @@ fn evaluate_prepared(
     })
 }
 
+/// Whether a prepared boundary carries analytic line markers (`x_e`).
+fn has_line_markers(boundary: &RemainderBoundary) -> bool {
+    let marked = |atom: &Atom| {
+        let mut found = false;
+        atom.visitor(&mut |part| {
+            found |= matches!(part, AtomView::Var(v) if marker_edge(v.get_symbol()).is_some());
+            !found
+        });
+        found
+    };
+    boundary.blocks.iter().any(marked)
+        || boundary
+            .patterns
+            .iter()
+            .any(|p| p.terms.iter().any(|(_, c)| marked(c)))
+}
+
+/// The lowering of one prepared record boundary ([`lower_prepared_boundary`]).
+struct PreparedLowering {
+    capture: Option<crate::p_integral::stages::LoweredCapture>,
+    stats: Option<crate::p_integral::stages::LowerStats>,
+    lift_seconds: f64,
+    lifted_patterns: usize,
+}
+
+/// Stage c) of a prepared record boundary whose blocks or coefficients may
+/// carry analytic line markers `x_e^m` (lane-stages/ep, option (iii)): every
+/// pattern term is split by its marker monomial; the marker-free part stays in
+/// the boundary and is lowered by its staged twin
+/// ([`RemainderBoundary::lower_staged`], a loop-free cut: `lower_batch_staged`);
+/// each monomial `Π_e x_e^{m_e}` of a pattern is lowered by the direct
+/// reader's body on the pattern's own cut graph in its ε-shifted RustRed family
+/// (every marked line `e` at power `n_e + m_e ε`, no bubbles;
+/// [`crate::p_integral::eps_family::eps_frame`]), into the context
+/// `{closure, head, Some(L), 0, Σm}` (weight `ep(head, Σm)`). A marked case
+/// outside the library (no node with that key: `L + Σm` above the library's
+/// top loop count) is a hard error naming the graph. The captures merge;
+/// nothing is reduced here. `lower.inputs` holds at most one certificate,
+/// applied to every unit.
+fn lower_prepared_boundary(
+    vakint: &Vakint,
+    local: &VakintSettings,
+    mut boundary: RemainderBoundary,
+    lower: &crate::p_integral::stages::LowerOptions,
+) -> std::result::Result<PreparedLowering, crate::p_integral::stages::StageError> {
+    use crate::p_integral::stages::{self, InputValidity, LiftedInput, StageError};
+    let per_unit = |units: usize| {
+        let mut options = lower.clone();
+        if let InputValidity::PerInput(certificate) = &lower.inputs {
+            options.inputs = InputValidity::PerInput(vec![certificate[0].clone(); units]);
+        }
+        options
+    };
+    let lifting = Instant::now();
+    let mut lifted_inputs = Vec::new();
+    if has_line_markers(&boundary) {
+        // the marker symbols of the boundary
+        let mut symbols = BTreeSet::new();
+        let mut collect = |atom: &Atom| {
+            atom.visitor(&mut |part| {
+                if let AtomView::Var(v) = part
+                    && marker_edge(v.get_symbol()).is_some()
+                {
+                    symbols.insert(v.get_symbol());
+                }
+                true
+            });
+        };
+        for block in &boundary.blocks {
+            collect(block);
+        }
+        for pattern in &boundary.patterns {
+            for (_, coefficient) in &pattern.terms {
+                collect(coefficient);
+            }
+        }
+        let symbols = symbols.into_iter().collect::<Vec<_>>();
+        let variables = symbols.iter().map(|s| Atom::var(*s)).collect::<Vec<_>>();
+        // each block split by marker monomial once: monomial -> block index
+        let mut split_blocks = BTreeMap::<usize, Vec<(Atom, usize)>>::new();
+        let base_blocks = boundary.blocks.len();
+        let mut blocks = boundary.blocks.clone();
+        let monomials = |atom: &Atom| -> Vec<(Atom, Atom)> {
+            atom.expand()
+                .coefficient_list::<i16>(&variables)
+                .into_iter()
+                .collect()
+        };
+        for index in 0..base_blocks {
+            let mut parts = Vec::new();
+            for (monomial, part) in monomials(&boundary.blocks[index]) {
+                if part.is_zero() {
+                    continue;
+                }
+                if monomial.is_one() {
+                    blocks[index] = part.clone();
+                    parts.push((monomial, index));
+                } else {
+                    blocks.push(part);
+                    parts.push((monomial, blocks.len() - 1));
+                }
+            }
+            if !parts.iter().any(|(m, _)| m.is_one()) {
+                blocks[index] = Atom::Zero;
+            }
+            split_blocks.insert(index, parts);
+        }
+        // per pattern: marker-free terms stay; the others group by monomial
+        let routing = boundary.routing.clone();
+        let mut lifted_patterns = Vec::new();
+        for pattern in &mut boundary.patterns {
+            let mut kept = Vec::new();
+            let mut by_monomial = BTreeMap::<String, (Atom, Vec<(usize, Atom)>)>::new();
+            for (block, coefficient) in &pattern.terms {
+                for (cm, cpart) in monomials(coefficient) {
+                    for (bm, bindex) in &split_blocks[block] {
+                        let monomial = (&cm * bm).expand();
+                        if monomial.is_one() {
+                            kept.push((*bindex, cpart.clone()));
+                        } else {
+                            by_monomial
+                                .entry(monomial.to_canonical_string())
+                                .or_insert_with(|| (monomial.clone(), Vec::new()))
+                                .1
+                                .push((*bindex, cpart.clone()));
+                        }
+                    }
+                }
+            }
+            pattern.terms = kept;
+            for (_, (monomial, terms)) in by_monomial {
+                lifted_patterns.push((pattern.topology.clone(), pattern.closure_power, monomial, terms));
+            }
+        }
+        boundary.patterns.retain(|p| !p.terms.is_empty());
+        boundary.blocks = blocks;
+        let handle = vakint.p_library().map_err(StageError::from)?;
+        for (topology, closure_power, monomial, terms) in lifted_patterns {
+            let invalid = |detail: String| {
+                StageError::Precondition(format!("{}: an analytic line marker: {detail}", boundary.label))
+            };
+            let graph = crate::p_integral::input::PGraph::parse(topology.as_view())
+                .map_err(|error| invalid(format!("the marked pattern's cut graph: {error}")))?;
+            let mut marks = BTreeMap::<i64, u8>::new();
+            let mut total = 0i64;
+            for (symbol, variable) in symbols.iter().zip(&variables) {
+                let power = monomial_power(&monomial, variable);
+                if power == 0 {
+                    continue;
+                }
+                let edge = marker_edge(*symbol).expect("a marker symbol");
+                if !graph.lines.iter().any(|line| usize::try_from(line.id).ok() == Some(edge)) {
+                    return Err(invalid(format!(
+                        "the marked edge {edge} is no propagator of the cut graph {topology}"
+                    )));
+                }
+                let units = u8::try_from(power).map_err(|_| invalid(format!("{power} ε units")))?;
+                marks.insert(edge as i64, units);
+                total += power as i64;
+            }
+            let frame = crate::p_integral::eps_family::eps_frame(&handle, &graph, &marks)
+                .map_err(|reason| invalid(format!("{reason}: {topology}")))?;
+            let numerator = Atom::add_many(terms.iter().map(|(b, c)| &boundary.blocks[*b] * c));
+            let mut stats = crate::rustred_evaluation::p_lowering::DirectStats::default();
+            let folded = crate::rustred_evaluation::p_lowering::lower_frame(
+                local,
+                &handle,
+                &frame,
+                &routing,
+                crate::rustred_evaluation::p_lowering::NumeratorSource::Single(numerator.as_view()),
+                &mut stats,
+            )
+            .map_err(StageError::from)?
+            .map_err(|declined| invalid(format!("the direct reader declines it ({})", declined.0)))?;
+            lifted_inputs.push(LiftedInput {
+                closure: crate::p_integral::MassiveClosure {
+                    momentum: boundary.momentum.clone(),
+                    mass_squared: boundary.mass_squared.clone(),
+                    power: closure_power,
+                },
+                head: graph.external.clone(),
+                folded,
+                loops: graph.loops as u32,
+                radial_shift: total,
+            });
+        }
+    }
+    let lift_seconds = lifting.elapsed().as_secs_f64();
+    let lifted_patterns = lifted_inputs.len();
+    let mut captures = Vec::new();
+    if !boundary.patterns.is_empty() {
+        let direct = boundary.patterns.iter().all(
+            |p| matches!(p.topology.as_view(), AtomView::Fun(f) if f.get_symbol() == S.topo),
+        );
+        let options = per_unit(boundary.patterns.len());
+        captures.push(if direct {
+            boundary.lower_staged(vakint, local, BoundaryOptions::default(), &options)?
+        } else {
+            let ordinary = boundary.ordinary();
+            crate::p_integral::MassiveClosure::lower_batch_staged(vakint, local, &ordinary, &options)?
+        });
+    }
+    if !lifted_inputs.is_empty() {
+        let options = per_unit(lifted_inputs.len());
+        captures.push(stages::lower_lifted_staged(vakint, local, lifted_inputs, &options)?);
+    }
+    let mut merged: Option<(stages::LoweredCapture, stages::LowerStats)> = None;
+    for (capture, stats) in captures {
+        merged = Some(match merged {
+            None => (capture, stats),
+            Some((mut sum, mut total)) => {
+                sum.absorb(capture)?;
+                total.propagator_requests += stats.propagator_requests;
+                total.accounting.inputs += stats.accounting.inputs;
+                total.accounting.leaves += stats.accounting.leaves;
+                total.accounting.rows += stats.accounting.rows;
+                total.accounting.remnant += stats.accounting.remnant;
+                total.accounting.zero += stats.accounting.zero;
+                total.accounting.via_ordinary += stats.accounting.via_ordinary;
+                for (reason, count) in stats.remnant_counts {
+                    *total.remnant_counts.entry(reason).or_default() += count;
+                }
+                total.remnant_seconds += stats.remnant_seconds;
+                total.dispositions.extend(stats.dispositions);
+                (sum, total)
+            }
+        });
+    }
+    let (capture, stats) = match merged {
+        Some((capture, stats)) => (Some(capture), Some(stats)),
+        None => (None, None),
+    };
+    Ok(PreparedLowering {
+        capture,
+        stats,
+        lift_seconds,
+        lifted_patterns,
+    })
+}
+
+/// The power of `variable` in the monomial `monomial`.
+fn monomial_power(monomial: &Atom, variable: &Atom) -> usize {
+    let factors = match monomial.as_view() {
+        AtomView::Mul(m) => m.iter().map(|f| f.to_owned()).collect::<Vec<_>>(),
+        _ => vec![monomial.clone()],
+    };
+    for factor in factors {
+        if factor == *variable {
+            return 1;
+        }
+        if let AtomView::Pow(p) = factor.as_view() {
+            let (base, exponent) = p.get_base_exp();
+            if base == variable.as_view() {
+                return i64::try_from(exponent).ok().and_then(|e| usize::try_from(e).ok()).unwrap_or(0);
+            }
+        }
+    }
+    0
+}
+
+/// Tests: the REFERENCE value of a record with analytic line markers, by the
+/// older, independent route: every prepared pattern with its markers written
+/// as vakint's `ep(q_e, m)` on the pattern's routed cut momentum `q_e`, each
+/// pattern evaluated by the ordinary massive path (its raised cut lifts the
+/// marker into G-scheme bubbles and reduces inline), the tensors substituted
+/// and the insertion product truncated as the entry truncates it (vakint
+/// notation).
+#[cfg(test)]
+pub(crate) fn raised_cut_reference(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    value: &FactorizedNumerator,
+) -> Result<Atom> {
+    let FactorizedKind::Closure(spec) = &value.kind else {
+        return Err(refuse("not a closure record"));
+    };
+    let (local, pole_order, returned_terms) = closure_settings(settings, value, spec)?;
+    let prepared = prepare(vakint, &local, value, spec, &value.prefactor.total())?;
+    let mut total = Atom::Zero;
+    if let Some(boundary) = &prepared.boundary {
+        for pattern in &boundary.patterns {
+            let input = boundary.direct_input(pattern);
+            let mut numerator = input.routed_numerator();
+            let graph = crate::p_integral::input::PGraph::parse(pattern.topology.as_view())
+                .map_err(|e| internal("reference", e))?;
+            let mut replacements = Vec::new();
+            for line in &graph.lines {
+                let Ok(edge) = usize::try_from(line.id) else { continue };
+                let x = Atom::var(line_marker(edge));
+                for m in 1..=8i64 {
+                    replacements.push(symbolica::id::Replacement::new(
+                        x.pow(Atom::num(m)).to_pattern(),
+                        S.ep.call((&line.momentum, m)).to_pattern(),
+                    ));
+                }
+                replacements.push(symbolica::id::Replacement::new(
+                    x.to_pattern(),
+                    S.ep.call((&line.momentum, 1)).to_pattern(),
+                ));
+            }
+            numerator = numerator.expand().replace_multiple(&replacements);
+            let closure = boundary.closure(pattern);
+            let ordinary = &pattern.topology * &numerator;
+            total += closure
+                .evaluate(vakint, &local, ordinary.as_view())
+                .map_err(|e| internal("reference raised cut", e))?;
+        }
+    }
+    for (symbol, tensor) in &prepared.tensors {
+        total = total.replace(symbol.clone()).with(tensor.clone());
+    }
+    let epsilon = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
+    Ok(if pole_order > 0 && !retains_masters(settings) {
+        let target = returned_terms - value.loops() as i64 - 1;
+        laurent_truncation(&total.expand(), epsilon, target).unwrap_or_else(|| {
+            total
+                .series(
+                    epsilon,
+                    Atom::Zero.as_view(),
+                    symbolica::domains::rational::Rational::from(target),
+                )
+                .map(|series| series.to_atom().expand())
+                .unwrap_or_else(|_| total.expand())
+        })
+    } else {
+        total.expand()
+    })
+}
+
+/// Tests: the cut graphs (pattern topologies) of a record's boundary, as
+/// `prepare` builds them with the entry's settings.
+#[cfg(test)]
+pub(crate) fn record_cut_graphs(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    value: &FactorizedNumerator,
+) -> Result<Vec<Atom>> {
+    let FactorizedKind::Closure(spec) = &value.kind else {
+        return Err(refuse("not a closure record"));
+    };
+    let (local, _, _) = closure_settings(settings, value, spec)?;
+    let prepared = prepare(vakint, &local, value, spec, &value.prefactor.total())?;
+    Ok(prepared
+        .boundary
+        .map(|b| b.patterns.into_iter().map(|p| p.topology).collect())
+        .unwrap_or_default())
+}
+
 /// The view a record's value is mapped to the caller's notation with (its
 /// open slots as ports; with no open slot a placeholder `mink(D, 0)` port
 /// names the representation of the scalar products).
@@ -2130,14 +2611,10 @@ pub fn lower_factorized_closure_staged(
             ..FactorizedRecordStats::default()
         };
         let lowering = Instant::now();
-        let record_options = |units: usize| -> std::result::Result<LowerOptions, StageError> {
+        // one certificate (the record's), expanded per unit where it is lowered
+        let record_options = |_: usize| -> std::result::Result<LowerOptions, StageError> {
             let mut lower = options.clone();
-            lower.inputs = match per_record(r)? {
-                InputValidity::PerInput(certificate) => {
-                    InputValidity::PerInput(vec![certificate[0].clone(); units])
-                }
-                other => other,
-            };
+            lower.inputs = per_record(r)?;
             lower.origin = if options.origin.is_empty() {
                 value.label.clone()
             } else {
@@ -2155,18 +2632,11 @@ pub fn lower_factorized_closure_staged(
                     }
                 }
                 stats.patterns = boundary.patterns.len();
-                let direct = boundary.patterns.iter().all(
-                    |p| matches!(p.topology.as_view(), AtomView::Fun(f) if f.get_symbol() == S.topo),
-                );
-                let lower = record_options(boundary.patterns.len())?;
-                Some(if direct {
-                    boundary.lower_staged(vakint, &local, BoundaryOptions::default(), &lower)?
-                } else {
-                    let ordinary = boundary.ordinary();
-                    crate::p_integral::MassiveClosure::lower_batch_staged(
-                        vakint, &local, &ordinary, &lower,
-                    )?
-                })
+                let lower = record_options(1)?;
+                let lowered = lower_prepared_boundary(vakint, &local, boundary, &lower)?;
+                stats.lift_seconds = lowered.lift_seconds;
+                stats.lifted_patterns = lowered.lifted_patterns;
+                lowered.capture.zip(lowered.stats)
             }
         };
         stats.lower_seconds = lowering.elapsed().as_secs_f64();
@@ -2347,5 +2817,377 @@ mod internal_failure_tests {
             !code.contains(&refusal),
             "an evaluation failure mapped to a refusal"
         );
+    }
+}
+
+/// Tests (lane-stages/ep): the ε-family route against the older raised cut —
+/// the normalisation on a bubble with numerators (ratio 1), a line carrying
+/// the head alone at every power (its factor `(−1)^n` under `q·q = −1`), the
+/// patterns of a real marked record, and the tagged vertex's two equal lines
+/// under time limits.
+#[cfg(test)]
+mod ep_normalisation {
+    use super::*;
+    use crate::p_integral::stages;
+
+    fn parse(text: &str) -> Atom {
+        crate::utils::vakint_macros::vk_parse!(text).unwrap()
+    }
+
+    #[test]
+    fn eps_family_against_raised_cut_on_a_bubble() {
+        let vakint = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            evaluation_order: crate::EvaluationOrder(vec![crate::EvaluationMethod::RustRed(
+                crate::RustRedEvaluationOptions {
+                    master_mode: crate::RustRedMasterMode::Symbolic,
+                },
+            )]),
+            number_of_terms_in_epsilon_expansion: 4,
+            use_dot_product_notation: true,
+            n_cores: 1,
+            ..Default::default()
+        };
+        let epsilon = stages::settings_symbol(&settings.epsilon_symbol);
+        let topology = parse("topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(2,1),k(1)-p(1),0,1))");
+        for (lines, numerator) in [("bubble", "1"), ("k.p", "dot(k(1),p(1))"), ("k.k", "dot(k(1),k(1))"), ("(k.p)^2", "dot(k(1),p(1))^2"), ("p.p", "dot(p(1),p(1))")] {
+            for m in 1..=2i64 {
+                let x = Atom::var(line_marker(1));
+                let boundary = RemainderBoundary::new(
+                    "probe",
+                    parse("p(1)"),
+                    parse("1"),
+                    vec![(parse("k(1)"), parse("k(1)")), (parse("p(1)"), parse("p(1)"))],
+                    vec![parse(numerator) * x.pow(Atom::num(m))],
+                    vec![BoundaryPattern {
+                        topology: topology.clone(),
+                        closure_power: 2,
+                        terms: vec![(0, Atom::num(1))],
+                    }],
+                )
+                .unwrap();
+                let options = stages::LowerOptions {
+                    inputs: stages::InputValidity::AllExact,
+                    ..Default::default()
+                };
+                let lowered = lower_prepared_boundary(&vakint, &settings, boundary, &options).unwrap();
+                let capture = lowered.capture.unwrap();
+                let bound = capture.exact_through_bound().unwrap();
+                let (reduced, _) = stages::reduce(&vakint, &settings, &capture, &Default::default()).unwrap();
+                let family = stages::finalize(&vakint, &settings, &reduced, &stages::FinalizeOptions::new(bound))
+                    .unwrap()
+                    .0
+                    .to_atom();
+                let closure = crate::p_integral::MassiveClosure {
+                    momentum: parse("p(1)"),
+                    mass_squared: parse("1"),
+                    power: 2,
+                };
+                let raised = closure
+                    .evaluate(
+                        &vakint,
+                        &settings,
+                        (&topology * parse(numerator) * S.ep.call((parse("k(1)"), Atom::num(m)))).as_view(),
+                    )
+                    .unwrap()
+                    .expand();
+                let ratio = (&raised / &family)
+                    .series(epsilon, Atom::Zero.as_view(), symbolica::domains::rational::Rational::from(3))
+                    .map(|s| s.to_atom().expand());
+                assert!(
+                    matches!(&ratio, Ok(r) if r.is_one()),
+                    "{lines} m={m}: raised/family {ratio:?} (bound {bound})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn per_pattern_on_a_marked_record() {
+        let vakint = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            evaluation_order: crate::EvaluationOrder(vec![crate::EvaluationMethod::RustRed(
+                crate::RustRedEvaluationOptions {
+                    master_mode: crate::RustRedMasterMode::Symbolic,
+                },
+            )]),
+            number_of_terms_in_epsilon_expansion: 3,
+            use_dot_product_notation: true,
+            n_cores: 1,
+            epsilon_symbol: "gammalooprs::ε".into(),
+            mu_r_sq_symbol: "gammalooprs::μᵣ²".into(),
+            ..Default::default()
+        };
+        let mut value = FactorizedNumerator::from_text(include_str!(
+            "../../p_integral/stages/fixtures/factorized/q-L2-root2-q_L2_2-id1.record.txt"
+        ))
+        .unwrap();
+        // the marker on edge 2, m = 1, in vertex 0
+        let mut q = None;
+        let mut mink = None;
+        value.vertices[0].factor.visitor(&mut |part| {
+            if let AtomView::Fun(f) = part {
+                if f.get_symbol().get_name() == names::MOMENTUM {
+                    q = Some(f.get_symbol());
+                }
+                if f.get_symbol().get_name() == names::MINK {
+                    mink = Some(f.get_symbol());
+                }
+            }
+            true
+        });
+        let head = stages::settings_symbol(names::LINE_MARKER);
+        let marker = function!(
+            head,
+            function!(q.unwrap(), Atom::num(2), function!(mink.unwrap(), Atom::var(value.dimension))),
+            Atom::num(1)
+        );
+        value.vertices[0].factor = &value.vertices[0].factor * &marker;
+        let FactorizedKind::Closure(spec) = &value.kind else { unreachable!() };
+        let (local, _, _) = closure_settings(&settings, &value, spec).unwrap();
+        let prepared = prepare(&vakint, &local, &value, spec, &value.prefactor.total()).unwrap();
+        let boundary = prepared.boundary.unwrap();
+        eprintln!("PATTERNS {} blocks {}", boundary.patterns.len(), boundary.blocks.len());
+        for (index, pattern) in boundary.patterns.iter().enumerate() {
+            let single = RemainderBoundary::new(
+                "probe",
+                boundary.momentum.clone(),
+                boundary.mass_squared.clone(),
+                boundary.routing.clone(),
+                boundary.blocks.clone(),
+                vec![pattern.clone()],
+            )
+            .unwrap();
+            let options = stages::LowerOptions {
+                inputs: stages::InputValidity::AllExact,
+                ..Default::default()
+            };
+            let family = match lower_prepared_boundary(&vakint, &local, single, &options).unwrap().capture {
+                None => Atom::Zero,
+                Some(capture) => {
+                    let bound = capture.exact_through_bound().unwrap();
+                    let (reduced, _) = stages::reduce(&vakint, &local, &capture, &Default::default()).unwrap();
+                    stages::finalize(&vakint, &local, &reduced, &stages::FinalizeOptions::new(bound))
+                        .unwrap()
+                        .0
+                        .to_atom()
+                }
+            };
+            let input = boundary.direct_input(pattern);
+            let graph = crate::p_integral::input::PGraph::parse(pattern.topology.as_view()).unwrap();
+            let mut numerator = input.routed_numerator().expand();
+            for line in &graph.lines {
+                let x = Atom::var(line_marker(line.id as usize));
+                numerator = numerator.replace(x.to_pattern()).with(S.ep.call((&line.momentum, 1)).to_pattern());
+            }
+            let raised = boundary
+                .closure(pattern)
+                .evaluate(&vakint, &local, (&pattern.topology * &numerator).as_view())
+                .unwrap()
+                .expand();
+            let difference = (&raised - &family).expand();
+            assert!(difference.is_zero(), "pattern {index} ({}): {difference}", pattern.topology);
+        }
+    }
+
+    #[test]
+    fn absorbed_line_probe() {
+        let vakint = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            evaluation_order: crate::EvaluationOrder(vec![crate::EvaluationMethod::RustRed(
+                crate::RustRedEvaluationOptions {
+                    master_mode: crate::RustRedMasterMode::Symbolic,
+                },
+            )]),
+            number_of_terms_in_epsilon_expansion: 4,
+            use_dot_product_notation: true,
+            n_cores: 1,
+            ..Default::default()
+        };
+        for power in [0i64, 1, 2, 3] {
+            let topology = if power == 0 {
+                parse("topo(prop(3,edge(0,1),k(1),0,1)*prop(2,edge(1,0),p(2)+k(1),0,1))")
+            } else {
+                parse(&format!(
+                    "topo(prop(3,edge(0,1),k(1),0,1)*prop(5,edge(1,3),-p(2),0,{power})*prop(2,edge(1,0),p(2)+k(1),0,1))"
+                ))
+            };
+            for numerator in ["1", "dot(p(2),k(1))^2", "dot(p(2),p(2))*dot(p(2),k(1))", "dot(p(2),p(2))*dot(k(1),k(1))", "dot(p(2),p(2))"] {
+                for marked in [false, true] {
+                    let x = if marked { Atom::var(line_marker(2)) } else { Atom::num(1) };
+                    let boundary = RemainderBoundary::new(
+                        "probe",
+                        parse("p(2)"),
+                        parse("1"),
+                        vec![(parse("k(1)"), parse("k(1)")), (parse("p(2)"), parse("p(2)"))],
+                        vec![parse(numerator) * &x],
+                        vec![BoundaryPattern {
+                            topology: topology.clone(),
+                            closure_power: 2,
+                            terms: vec![(0, Atom::num(1))],
+                        }],
+                    )
+                    .unwrap();
+                    let options = stages::LowerOptions {
+                        inputs: stages::InputValidity::AllExact,
+                        ..Default::default()
+                    };
+                    let staged = match lower_prepared_boundary(&vakint, &settings, boundary, &options) {
+                        Err(error) => {
+                            eprintln!("ABSORB power {power} {numerator} marked {marked}: staged error {error}");
+                            continue;
+                        }
+                        Ok(lowered) => match lowered.capture {
+                            None => Atom::Zero,
+                            Some(capture) => {
+                                let bound = capture.exact_through_bound().unwrap();
+                                let (reduced, _) =
+                                    stages::reduce(&vakint, &settings, &capture, &Default::default()).unwrap();
+                                stages::finalize(&vakint, &settings, &reduced, &stages::FinalizeOptions::new(bound))
+                                    .unwrap()
+                                    .0
+                                    .to_atom()
+                            }
+                        },
+                    };
+                    let marker = if marked { S.ep.call((parse("p(2)+k(1)"), Atom::num(1))) } else { Atom::num(1) };
+                    let closure = crate::p_integral::MassiveClosure {
+                        momentum: parse("p(2)"),
+                        mass_squared: parse("1"),
+                        power: 2,
+                    };
+                    let reference = closure
+                        .evaluate(&vakint, &settings, (&topology * parse(numerator) * marker).as_view())
+                        .unwrap()
+                        .expand();
+                    let difference = (&reference - &staged).expand();
+                    assert!(
+                        difference.is_zero(),
+                        "absorbed power {power}, {numerator}, marked {marked}: {difference}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Run `f` and report `None` when it exceeds `seconds` (the thread is
+    /// left running: a hang is recorded, not waited for).
+    fn timed<T: Send + 'static>(seconds: u64, f: impl FnOnce() -> T + Send + 'static) -> Option<(T, f64)> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(move || {
+                let started = Instant::now();
+                let value = f();
+                let _ = sender.send((value, started.elapsed().as_secs_f64()));
+            })
+            .unwrap();
+        receiver.recv_timeout(std::time::Duration::from_secs(seconds)).ok()
+    }
+
+    /// The tagged vertex's shape (lane-stages/ep, the qqQ idx 8729 hang): a
+    /// two-point vertex splits a line into two lines of the same momentum
+    /// (a degree-2 vertex) and the marker sits on one of them. The raised cut
+    /// (old route) and the ε-family route, each under a time limit, on a
+    /// two-loop cut graph with one such line, m = 1 and 2.
+    #[test]
+    fn a_tagged_vertex_between_two_equal_lines() {
+        let vakint = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            evaluation_order: crate::EvaluationOrder(vec![crate::EvaluationMethod::RustRed(
+                crate::RustRedEvaluationOptions {
+                    master_mode: crate::RustRedMasterMode::Symbolic,
+                },
+            )]),
+            number_of_terms_in_epsilon_expansion: 3,
+            use_dot_product_notation: true,
+            n_cores: 1,
+            ..Default::default()
+        };
+        // the two-loop sunset-type cut with line k(1) split at vertex 5
+        let topology = parse(
+            "topo(prop(1,edge(1,5),k(1),0,1)*prop(6,edge(5,2),k(1),0,1)*prop(2,edge(1,2),k(2),0,1)\
+             *prop(3,edge(2,1),k(1)+k(2)-p(1),0,1))",
+        );
+        for m in 1..=2i64 {
+            let (vakint_a, settings_a, topology_a) = (vakint.clone(), settings.clone(), topology.clone());
+            let raised = timed(120, move || {
+                let closure = crate::p_integral::MassiveClosure {
+                    momentum: parse("p(1)"),
+                    mass_squared: parse("1"),
+                    power: 2,
+                };
+                closure
+                    .evaluate(
+                        &vakint_a,
+                        &settings_a,
+                        (&topology_a * S.ep.call((parse("k(1)"), Atom::num(m)))).as_view(),
+                    )
+                    .map(|v| v.expand().to_canonical_string())
+                    .map_err(|e| e.to_string())
+            });
+            let (vakint_b, settings_b, topology_b) = (vakint.clone(), settings.clone(), topology.clone());
+            let family = timed(120, move || {
+                let boundary = RemainderBoundary::new(
+                    "probe",
+                    parse("p(1)"),
+                    parse("1"),
+                    vec![
+                        (parse("k(1)"), parse("k(1)")),
+                        (parse("k(2)"), parse("k(2)")),
+                        (parse("p(1)"), parse("p(1)")),
+                    ],
+                    vec![Atom::var(line_marker(1)).pow(Atom::num(m))],
+                    vec![BoundaryPattern {
+                        topology: topology_b.clone(),
+                        closure_power: 2,
+                        terms: vec![(0, Atom::num(1))],
+                    }],
+                )
+                .unwrap();
+                let options = stages::LowerOptions {
+                    inputs: stages::InputValidity::AllExact,
+                    ..Default::default()
+                };
+                let capture = lower_prepared_boundary(&vakint_b, &settings_b, boundary, &options)
+                    .map_err(|e| e.to_string())?
+                    .capture
+                    .ok_or("no capture")?;
+                let bound = capture.exact_through_bound().unwrap();
+                let (reduced, _) = stages::reduce(&vakint_b, &settings_b, &capture, &Default::default())
+                    .map_err(|e| e.to_string())?;
+                Ok::<_, String>(
+                    stages::finalize(&vakint_b, &settings_b, &reduced, &stages::FinalizeOptions::new(bound))
+                        .map_err(|e| e.to_string())?
+                        .0
+                        .to_atom()
+                        .expand()
+                        .to_canonical_string(),
+                )
+            });
+            eprintln!(
+                "TAGGED m={m}: raised cut {}; eps-family {}",
+                match &raised {
+                    None => "EXCEEDED 120 s".to_owned(),
+                    Some((value, seconds)) => format!("{seconds:.2} s {:?}", value.as_ref().map(|v| v.len())),
+                },
+                match &family {
+                    None => "EXCEEDED 120 s".to_owned(),
+                    Some((value, seconds)) => format!("{seconds:.2} s {:?}", value.as_ref().map(|v| v.len())),
+                }
+            );
+            let family = family.expect("the ε-family route exceeded its time limit");
+            match (&raised, &family.0) {
+                (Some((Ok(raised), _)), Ok(family)) => {
+                    assert_eq!(raised, family, "m={m}: raised cut vs ε-family")
+                }
+                // outside the library's scope (2 + m loops > 3 with the stock
+                // library): both routes refuse
+                (Some((Err(_), _)), Err(reason)) => {
+                    assert!(reason.contains("no ε-shifted family"), "{reason}")
+                }
+                (raised, family) => panic!("m={m}: raised {raised:?}, ε-family {family:?}"),
+            }
+        }
     }
 }

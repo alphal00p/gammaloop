@@ -24,6 +24,7 @@ mod frontend_tests;
 mod input;
 pub mod route_census;
 pub(crate) mod epsilon_raising;
+pub(crate) mod eps_family;
 pub use epsilon_raising::with_analytic_line_powers;
 pub(crate) mod laurent;
 pub(crate) mod massive;

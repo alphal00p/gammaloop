@@ -49,7 +49,7 @@ impl DirectClosureInput {
         self.routed_numerator().expand() * &self.topology
     }
 
-    fn routed_numerator(&self) -> Atom {
+    pub(crate) fn routed_numerator(&self) -> Atom {
         let routing = self
             .routing
             .iter()

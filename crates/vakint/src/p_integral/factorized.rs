@@ -69,6 +69,8 @@ use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::coefficient::CoefficientView;
 
 pub(crate) use closure::closure_settings;
+#[cfg(test)]
+pub(crate) use closure::{raised_cut_reference, record_cut_graphs};
 pub use closure::{
     ClosureRecordValue, ClosureValue, evaluate_factorized_closure, lower_factorized_closure_staged,
     evaluate_validated_closure,
@@ -123,6 +125,9 @@ fn known_schemas(found: &str) -> String {
 /// notation of FeynGen graphs). Classification is by name, so values built in
 /// another process (or read from text) are recognised.
 pub(crate) mod names {
+    /// The analytic line marker of a closure record (lane-stages/ep):
+    /// `ep(Q(e, mink(D)), m)` = `(−q_e²/μ²)^(−mε)`.
+    pub(crate) const LINE_MARKER: &str = "gammalooprs::ep";
     pub const MINK: &str = "spenso::mink";
     pub const BIS: &str = "spenso::bis";
     pub const COAD: &str = "spenso::coad";
@@ -2319,6 +2324,9 @@ enum HeadRole {
     Dot,
     ColourAtom,
     CompactSlash,
+    /// `gammalooprs::ep(Q(e, mink(D)), m)`: the analytic line power
+    /// `(−q_e²/μ²)^(−mε)` of edge `e` (closure records; lifted by vakint).
+    LineMarker,
 }
 
 /// THE STRUCTURAL HEADS of a marked value: the only function heads besides
@@ -2348,6 +2356,7 @@ const STRUCTURAL_HEADS: &[(&str, HeadRole, &[&[ArgShape]])] = {
             &[&[Slot, Slot, SlotOrMomentum]],
         ),
         (names::DOT, HeadRole::Dot, &[&[Momentum, Momentum]]),
+        (names::LINE_MARKER, HeadRole::LineMarker, &[&[Momentum, Positive]]),
         (
             "spenso::cas",
             HeadRole::ColourAtom,
@@ -2711,6 +2720,29 @@ impl FactorRules<'_> {
             location: self.loc(),
             tensor: text(),
         };
+        // The analytic line marker `ep(Q(e, mink(D)), m)` (lane-stages/ep): a
+        // scalar; its edge is checked where the record is prepared.
+        if name == names::LINE_MARKER {
+            let shape = match args.as_slice() {
+                [AtomView::Fun(q), m] => {
+                    q.get_symbol().get_name() == names::MOMENTUM
+                        && q.get_nargs() == 2
+                        && i64::try_from(*m).is_ok_and(|m| m >= 1)
+                        && q.iter().nth(1).is_some_and(|slot| {
+                            matches!(slot, AtomView::Fun(r) if r.get_symbol().get_name() == names::MINK
+                                && r.get_nargs() == 1)
+                        })
+                }
+                _ => false,
+            };
+            if !shape {
+                return Err(FactorizedError::UnsupportedTensor {
+                    location: self.loc(),
+                    tensor: format!("{} (not ep(Q(e, mink(D)), m) with m >= 1)", text()),
+                });
+            }
+            return Ok(Vec::new());
+        }
         match name {
             names::METRIC => {
                 if args.len() != 2 || slots.len() != 2 || slots[0].rep != slots[1].rep {

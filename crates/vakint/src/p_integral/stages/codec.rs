@@ -353,8 +353,23 @@ fn library_presentations(
             table.insert(top.presentation.0, (index, top.arity));
         }
     }
+    // Every other presentation of the library (the ε-shifted families of
+    // analytic line markers, lane-stages/ep, and the presentations of their
+    // DAG nodes): family code EPS_FAMILY, bound to the library by the header's
+    // identity and content source.
+    for presentation in handle.library.presentations() {
+        table
+            .entry(presentation.id.0)
+            .or_insert((EPS_FAMILY, presentation.slots.len()));
+    }
     Ok(table)
 }
+
+/// The family code of a presentation that is no top (an ε-shifted family of
+/// the library) in a capture body.
+pub(crate) const EPS_FAMILY: usize = u32::MAX as usize;
+
+
 
 /// The exact-algebra limits of the codec (they bound work, not values).
 fn exact_limits() -> rustred::algebra::ExactAlgebraLimits {
@@ -1166,7 +1181,7 @@ fn lowered_body(capture: &LoweredCapture) -> Result<LoweredBody, StageError> {
     let handle = capture.header.handle.0.clone().ok_or_else(|| {
         StageError::Invalid("the capture's header holds no loaded library".to_owned())
     })?;
-    let forms = DForms::new(handle, &capture.header.epsilon)?;
+    let forms = DForms::new(Arc::clone(&handle), &capture.header.epsilon)?;
     let families = |name: &str| {
         super::super::P_FAMILIES
             .iter()
@@ -1184,11 +1199,21 @@ fn lowered_body(capture: &LoweredCapture) -> Result<LoweredBody, StageError> {
                 )));
             }
         } else {
-            let name = capture.header.presentations.get(&id).ok_or_else(|| {
-                StageError::Invalid(format!("presentation {id} is not in the header's library"))
-            })?;
-            let family = families(name)
-                .ok_or_else(|| StageError::Invalid(format!("unknown family {name}")))?;
+            let family = match capture.header.presentations.get(&id) {
+                Some(name) => families(name)
+                    .ok_or_else(|| StageError::Invalid(format!("unknown family {name}")))?,
+                None => {
+                    let library = handle.library.presentations();
+                    match library.get(id as usize) {
+                        Some(p) if p.id.0 == id => EPS_FAMILY,
+                        _ => {
+                            return Err(StageError::Invalid(format!(
+                                "presentation {id} is not in the header's library"
+                            )));
+                        }
+                    }
+                }
+            };
             presentations.insert(id, (family as u64, arity as u64));
         }
         Ok(id)
