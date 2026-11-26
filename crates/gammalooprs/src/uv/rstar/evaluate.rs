@@ -537,7 +537,13 @@ impl RStarPlan {
         let projection = |tensor: &Atom| typed.project(tensor, root_normalization);
         // Terminal sink (H3): the one entry that claims a top-level root
         // (`None` without a capture request on this thread).
-        let slot = super::sink::claim(&graph.name, closure, closed_root.external)?;
+        let slot = super::sink::claim_whole(
+            &graph.name,
+            closure,
+            closed_root.external,
+            self.root_boundary.is_none(),
+            Some(uv_settings),
+        )?;
         let mut evaluation = {
             let _claiming = slot.as_ref().map(|_| super::sink::Claiming::enter());
             Evaluation::new_counterterm(
@@ -1843,6 +1849,14 @@ impl<'a> Evaluation<'a> {
             })?;
         }
         if ir_hard_dryrun() {
+            // Terminal sink (review 7 finding 3): refused at the point of use
+            // under a request, whatever the start-up check saw.
+            if super::sink::request_installed() {
+                return Err(super::sink::error(format!(
+                    "graph {}: GAMMALOOP_IR_HARD_DRYRUN (memoised) is on under a capture request",
+                    self.graph.name
+                )));
+            }
             super::strict::fallback("ir_hard_dryrun", || {
                 format!(
                     "graph {}: GAMMALOOP_IR_HARD_DRYRUN returns the counterterm as zero",
@@ -1863,10 +1877,14 @@ impl<'a> Evaluation<'a> {
             if !self.keeps_term(!term.counterterms.is_empty()) {
                 continue;
             }
-            // Terminal sink (H4): the term label of this remainder.
+            // Terminal sink (H4): the term label of this remainder; a claimed
+            // root counts it (R16: one disposition at H6 each).
             self.term_label = Some(super::sink::TermLabel::Ordinary {
                 index: u32::try_from(index)?,
             });
+            if let Some(slot) = self.terminal.as_mut() {
+                slot.note_ordinary_term();
+            }
             let value = self.integrate_ordinary(term);
             self.term_label = None;
             prepared += value?;
@@ -5407,12 +5425,6 @@ impl<'a> Evaluation<'a> {
                 "boundary_not_admitted:{}:{reason}",
                 self.boundary_scope()
             ));
-            // Terminal sink (R16): the claimed root's own tree-cut routes.
-            if reason == "one_loop_tree_cut"
-                && let Some(slot) = self.terminal.as_mut()
-            {
-                slot.note_tree_cut_route();
-            }
             *self.summary.not_admitted.entry(reason).or_default() += 1;
             if let Some(result) = self.integrate_streamed(&remainder)? {
                 return Ok(result);
@@ -5571,8 +5583,8 @@ impl<'a> Evaluation<'a> {
         counted: vakint::timing::Snapshot,
     ) -> Result<Atom> {
         let loops = remainder.region.loops;
-        // Terminal sink (H6): a claimed root admits K2 terms only (an
-        // ordinary remainder of >= 2 loops).
+        // Terminal sink (H6): a claimed root admits ordinary remainders only:
+        // K1 (one loop) and K2 (two or more loops).
         let sink_term = match &self.terminal {
             Some(slot) => Some(slot.check_boundary_term(self.term_label, loops)?),
             None => None,
@@ -5619,7 +5631,7 @@ impl<'a> Evaluation<'a> {
                     )
                 })?;
             }
-            if skipped && let Some(term) = sink_term {
+            if skipped && let Some((term, _)) = sink_term {
                 return Err(super::sink::error(format!(
                     "graph {} term {term}: a census dump skipped the boundary evaluation of a captured root (R5)",
                     self.graph.name
@@ -5633,7 +5645,7 @@ impl<'a> Evaluation<'a> {
                         || boundary::is_large(&stats, loops)
                         || super::strict::strict(),
                 };
-                if let (Some(slot), Some(term)) = (self.terminal.as_mut(), sink_term) {
+                if let (Some(slot), Some((term, kind))) = (self.terminal.as_mut(), sink_term) {
                     // Terminal sink (H6): lowered at depth D and captured;
                     // the value added here is 0 (the captured part is the
                     // bucket's), `finish_tensor` and the id as below.
@@ -5645,6 +5657,7 @@ impl<'a> Evaluation<'a> {
                         id,
                         loops,
                         term,
+                        kind,
                     )
                     .wrap_err_with(|| {
                         format!(

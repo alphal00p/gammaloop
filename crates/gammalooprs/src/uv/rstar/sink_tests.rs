@@ -784,13 +784,27 @@ fn u8_t5_one_loop_root_captures_tree_cuts_and_reconstructs_exactly() -> Result<(
             "depth {depth}: plain {plain} != rebuilt {rebuilt}"
         );
         ensure!(harvest.stats.calls[0] as usize == captured.terms.len());
-        // R16 accounting (review-scope finding 1): the root's own tree cuts.
+        // K1 through the boundary hook (design S10, NEXT decision 1): every
+        // one-loop root remainder is captured at H6, as the plain run takes
+        // the boundary; R16: one disposition per ordinary remainder.
         ensure!(
-            captured.stats.tree_cut_routes >= 1
-                && captured.stats.tree_cut_routes == captured.stats.k1_ordinary,
-            "depth {depth}: tree-cut routes {} vs ordinary K1 {}",
-            captured.stats.tree_cut_routes,
-            captured.stats.k1_ordinary
+            captured.terms.iter().all(|t| t.hook == "H6"),
+            "depth {depth}: hooks {:?}",
+            captured.terms.iter().map(|t| t.hook).collect::<Vec<_>>()
+        );
+        ensure!(
+            captured.stats.ordinary_terms >= 1
+                && captured.stats.ordinary_terms == captured.stats.boundary_terms
+                && captured.stats.k1_boundary as usize == captured.terms.len(),
+            "depth {depth}: ordinary {} boundary {} K1 at H6 {}",
+            captured.stats.ordinary_terms,
+            captured.stats.boundary_terms,
+            captured.stats.k1_boundary
+        );
+        ensure!(
+            captured.terms.iter().all(|t| t.remnant_exact_through == Some(depth - 2)),
+            "depth {depth}: per-term local series depth {:?}",
+            captured.terms.iter().map(|t| t.remnant_exact_through).collect::<Vec<_>>()
         );
     }
     Ok(())
@@ -815,10 +829,19 @@ fn k2_two_loop_background_root_reconstructs_exactly() -> Result<()> {
             let kinds = captured.terms.iter().map(|t| t.kind).collect::<Vec<_>>();
             ensure!(kinds.contains(&TermKind::K2Boundary), "no K2: {kinds:?}");
             ensure!(
-                captured.stats.tree_cut_routes == captured.stats.k1_ordinary,
-                "tree-cut routes {} vs ordinary K1 {}",
-                captured.stats.tree_cut_routes,
-                captured.stats.k1_ordinary
+                captured.stats.ordinary_terms == captured.stats.boundary_terms,
+                "ordinary remainders {} vs dispositions at H6 {}",
+                captured.stats.ordinary_terms,
+                captured.stats.boundary_terms
+            );
+            ensure!(
+                captured
+                    .terms
+                    .iter()
+                    .filter(|t| matches!(t.term, TermLabel::Ordinary { .. }))
+                    .all(|t| t.hook == "H6"),
+                "an ordinary term captured outside H6: {:?}",
+                captured.terms.iter().map(|t| (t.term, t.hook)).collect::<Vec<_>>()
             );
             ensure!(
                 (&plain - &rebuilt).expand().is_zero(),
@@ -882,8 +905,23 @@ fn u10_k3_and_misrouted_terms_are_refused() -> Result<()> {
                 slot.kind_for(Some(TermLabel::Ordinary { index: 3 }), 2),
                 &["graph-u10", "ordinary[3]", "R4"],
             )?;
+            // K1 through H6 (design S10): a one-loop ordinary remainder is K1
+            // at the boundary and refused at the single-mass route.
+            ensure!(
+                slot.check_boundary_term(Some(TermLabel::Ordinary { index: 0 }), 1)?.1
+                    == TermKind::K1TreeCut
+            );
+            ensure!(
+                slot.check_boundary_term(Some(TermLabel::Ordinary { index: 0 }), 2)?.1
+                    == TermKind::K2Boundary
+            );
             expect_refusal(
-                slot.check_boundary_term(Some(TermLabel::Ordinary { index: 0 }), 1),
+                slot.kind_for(Some(TermLabel::Ordinary { index: 4 }), 1),
+                &["graph-u10", "ordinary[4]", "boundary hook H6", "R4"],
+            )?;
+            expect_refusal(slot.check_boundary_term(Some(ir), 2), &["graph-u10", "R4"])?;
+            expect_refusal(
+                slot.check_boundary_term(Some(TermLabel::Ordinary { index: 0 }), 0),
                 &["graph-u10", "R4"],
             )?;
             ensure!(slot.kind_for(Some(ir), 1)? == ArmKind::Term(TermKind::K1TreeCut));
@@ -957,4 +995,299 @@ fn children_cached_under_a_request_serve_a_plain_evaluation() -> Result<()> {
         );
         Ok(())
     })
+}
+
+// ---------------------------------------------------------------- round 7
+
+/// R16 after K1 moved onto H6 (review 7 note 10): an ordinary remainder that
+/// entered the root's ordinary loop without a disposition at the boundary
+/// hook fails the root's delivery.
+#[test]
+fn r16_an_ordinary_remainder_without_a_boundary_disposition_is_refused() -> Result<()> {
+    sink::mark_validated_for_tests();
+    in_strict_scope(|| -> Result<()> {
+        let refused = capture_roots(request("test/r16", 2), || -> Result<()> {
+            let mut slot = sink::claim("graph-r16", RootClosure::Metric, EdgeIndex::from(0))?
+                .expect("a request is installed");
+            slot.note_ordinary_term();
+            slot.note_ordinary_term();
+            slot.note_built_zero();
+            sink::deliver(slot, &Atom::Zero)
+        });
+        expect_refusal(refused, &["graph-r16", "2 ordinary remainders entered, 1 were disposed", "R16"])
+    })
+}
+
+/// Review 7 finding 5 (second part): the K1/K2 boundary lowering (H6) runs
+/// inside a guarded window. A nested evaluation, a counterterm-cache access
+/// and a root claim injected into the window of every H6 call of a real
+/// one-loop root capture are refused (R6, R5, R6); the capture itself, with
+/// its immediate child computations outside the windows, still reconstructs
+/// the plain value exactly.
+#[test]
+fn f5_nothing_runs_inside_a_boundary_lowering_window() -> Result<()> {
+    test_initialise()?;
+    let vakint = Arc::new(Vakint::new()?);
+    let root = Arc::new(one_loop()?);
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<(String, bool, String)>::new()));
+    let probe = {
+        let (vakint, root, seen) = (vakint.clone(), root.clone(), seen.clone());
+        let cache = Arc::new(CountertermCache::default());
+        Box::new(move || {
+            let settings = uv_settings();
+            let mut record = |what: &str, result: Result<()>| {
+                let (refused, text) = match &result {
+                    Ok(()) => (false, "Ok".to_owned()),
+                    Err(error) => (is_sink_refusal(error), format!("{error:#}")),
+                };
+                seen.lock().unwrap().push((what.to_owned(), refused, text));
+            };
+            record(
+                "evaluation",
+                root.plan.counterterm(&root.graph, &root.model, &vakint, &settings).map(|_| ()),
+            );
+            record(
+                "cache",
+                super::uncontracted_ledger::through_cache(
+                    &cache,
+                    &root.graph,
+                    &root.plan.support,
+                    &root.model,
+                    "sink-f5".into(),
+                    || Ok(Atom::num(7)),
+                )
+                .map(|_| ()),
+            );
+            record(
+                "claim",
+                sink::claim("graph-f5", RootClosure::Metric, EdgeIndex::from(0)).map(|_| ()),
+            );
+        }) as Box<dyn FnMut()>
+    };
+    let (plain, rebuilt, harvest) =
+        sink::with_lowering_probe(probe, || both(&root, &vakint, 2))?;
+    let seen = seen.lock().unwrap().clone();
+    let calls = harvest.roots[0].terms.iter().filter(|t| t.hook == "H6").count();
+    ensure!(calls >= 1, "no H6 call");
+    ensure!(seen.len() == 3 * calls, "{} probes for {calls} H6 calls", seen.len());
+    for (what, refused, text) in &seen {
+        let code = if what == "cache" { "R5" } else { "R6" };
+        ensure!(*refused && text.contains(code), "{what} inside the window: {text}");
+    }
+    ensure!((&plain - &rebuilt).expand().is_zero(), "plain {plain} != rebuilt {rebuilt}");
+    Ok(())
+}
+
+/// Review 7 finding 5 (first part): a plan of a proper UV support
+/// (`RStarPlan::for_support`) presented FIRST to the public closed-root
+/// entry under a request is refused before it claims: no ordinal and no
+/// provenance are allocated, and the whole graph's root claimed after it is
+/// root 1 of the request.
+#[test]
+fn f5_a_proper_support_cannot_claim_a_root() -> Result<()> {
+    with_production_piece_limit(|| -> Result<()> {
+        test_initialise()?;
+        let vakint = Vakint::new()?;
+        let root = background(include_str!("testdata/l2-d0.dot"))?;
+        let support = root
+            .plan
+            .counterterms
+            .iter()
+            .find(|call| call.argument.loops == 1)
+            .map(|call| call.argument.support.clone())
+            .ok_or_else(|| eyre!("no one-loop UV support"))?;
+        let child = Root {
+            graph: root.graph.clone(),
+            model: root.model.clone(),
+            plan: RStarPlan::for_support(&root.graph, &root.model, &support, &uv_settings())?,
+            closed: metric_normalization(&root.graph),
+        };
+        ensure!(child.plan.root_boundary.is_some(), "not a proper-support plan");
+        sink::mark_validated_for_tests();
+        let (refused, harvest) = in_strict_scope(|| {
+            capture_roots(request("test/f5-support", 2), || {
+                let refused = child.evaluate(&vakint).map(|_| ());
+                root.evaluate(&vakint)?;
+                Ok(refused)
+            })
+        })?;
+        expect_refusal(refused, &["proper UV support", "R7"])?;
+        ensure!(harvest.roots.len() == 1, "{} roots", harvest.roots.len());
+        ensure!(
+            harvest.roots[0].ordinal == 1 && harvest.roots[0].graph == root.graph.name,
+            "the support allocated an ordinal: root {} of {}",
+            harvest.roots[0].ordinal,
+            harvest.roots[0].graph
+        );
+        Ok(())
+    })
+}
+
+/// Review 7 finding 4: a sink refusal raised inside a NESTED fill, wrapped
+/// in the child context by the inner fill and replayed by the inner cache
+/// lookup, is still a sink refusal for the outer fill: neither level keeps
+/// it, and the same keys looked up again through the same shared cache
+/// without a request compute fresh values. (The reviewer's probe: inner
+/// `true`, outer `false`, the outer entry kept the failure.)
+#[test]
+fn f4_a_wrapped_refusal_in_a_nested_fill_is_never_cached() -> Result<()> {
+    test_initialise()?;
+    let root = one_loop()?;
+    let cache = CountertermCache::default();
+    let kind = crate::uv::counterterm_cache::KeyKind::RstarChildDelta;
+    let lookup = |name: &str, fill: &mut dyn FnMut() -> Result<Atom>| {
+        cache.counterterm_with_kind(&root.graph, &root.plan.support, &root.model, name.into(), kind, || fill())
+    };
+    // The reviewer's transport probe, through the replay itself.
+    let wrapped: Result<()> = Err(sink::error("synthetic nested refusal (R5)".into()));
+    let wrapped = eyre::WrapErr::wrap_err(wrapped, "computing nested child").unwrap_err();
+    ensure!(is_sink_refusal(&wrapped), "inner: not a refusal");
+    let replayed = crate::uv::counterterm_cache::replay_for_tests(wrapped);
+    ensure!(is_sink_refusal(&replayed), "outer: the replay is not a refusal: {replayed:#}");
+    let replayed = eyre::WrapErr::wrap_err(Err::<(), _>(replayed), "the outer child").unwrap_err();
+    ensure!(is_sink_refusal(&replayed), "outer, wrapped again: not a refusal");
+    // A real nested fill.
+    let outer = lookup("f4-outer", &mut || {
+        lookup("f4-inner", &mut || {
+            eyre::WrapErr::wrap_err(
+                Err::<Atom, _>(sink::error("synthetic nested refusal (R5)".into())),
+                "while computing the child Δ f4-inner",
+            )
+        })
+        .map_err(|error| error.wrap_err("while computing the child Δ f4-outer"))
+    });
+    expect_refusal(outer, &["synthetic nested refusal"])?;
+    ensure!(cache.stats().entries == 0, "a level kept the refusal: {} entries", cache.stats().entries);
+    let fresh = lookup("f4-outer", &mut || {
+        let inner = lookup("f4-inner", &mut || Ok(Atom::num(5)))?;
+        Ok(inner + Atom::num(6))
+    })?;
+    ensure!(fresh == Atom::num(11), "the outer refusal was replayed: {fresh}");
+    ensure!(
+        lookup("f4-inner", &mut || Ok(Atom::num(99)))? == Atom::num(5),
+        "the inner value was not stored by the fresh computation"
+    );
+    Ok(())
+}
+
+/// Review 7 finding 3, part 1: start-up approval cannot outlive the
+/// configuration. A validation after an evaluation ran in the process is
+/// refused (memoised modes may be latched), and a failed validation
+/// withdraws an earlier approval: `capture_roots` is refused afterwards.
+#[test]
+fn f3_a_failed_or_late_validation_leaves_nothing_approved() -> Result<()> {
+    test_initialise()?;
+    let vakint = Vakint::new()?;
+    let root = one_loop()?;
+    let uv = uv_settings();
+    sink::mark_validated_for_tests();
+    in_strict_scope(|| capture_roots(request("test/f3-before", 1), || Ok(())))?;
+    root.plan.counterterm(&root.graph, &root.model, &vakint, &uv)?;
+    ensure!(sink::evaluations_for_tests(false) > 0, "the evaluation was not counted");
+    expect_refusal(
+        sink::validate_environment(&EnvSnapshot::current(), &vakint, &uv.vakint.true_settings(), &uv),
+        &["evaluation(s) ran in this process before validate_environment"],
+    )?;
+    expect_refusal(
+        in_strict_scope(|| capture_roots(request("test/f3-after", 1), || Ok(()))),
+        &["before validate_environment passed"],
+    )
+}
+
+/// Review 7 finding 3, part 2: the controlled environment is re-read at
+/// every `capture_roots`; a variable that differs from the approved one is
+/// refused, naming it.
+#[test]
+fn f3_an_environment_changed_after_validation_is_refused() -> Result<()> {
+    let mut approved = EnvSnapshot::current();
+    approved
+        .0
+        .insert("GAMMALOOP_SINK_TEST_APPROVED".into(), "approved-value".into());
+    sink::mark_validated_with_env_for_tests(&approved);
+    expect_refusal(
+        in_strict_scope(|| capture_roots(request("test/f3-env", 1), || Ok(()))),
+        &["environment changed after validate_environment", "GAMMALOOP_SINK_TEST_APPROVED"],
+    )
+}
+
+/// Review 7 finding 3, part 3: two distinct engines. A root evaluated with
+/// UV settings other than the approved ones (a second engine) is refused at
+/// its claim, before any ordinal is allocated.
+#[test]
+fn f3_a_root_of_another_engine_is_refused_at_its_claim() -> Result<()> {
+    test_initialise()?;
+    let vakint = Vakint::new()?;
+    let root = one_loop()?;
+    sink::mark_validated_for_tests();
+    let mut other = uv_settings();
+    other.vakint.run_time_decimal_precision += 1;
+    let closed = &root.closed;
+    let callback = |tensor: &Atom| -> Result<Atom> {
+        Ok(tensor.replace_multiple(&closed.external_routing) * &closed.factor)
+    };
+    let refused = in_strict_scope(|| {
+        capture_roots(request("test/f3-engine", 1), || {
+            with_boundary_mode(BoundaryMode::On, true, || {
+                root.plan.projected_counterterm_closing_root_with(
+                    &root.graph,
+                    &root.model,
+                    &vakint,
+                    &other,
+                    &callback,
+                    closed,
+                    RootClosure::Metric,
+                )
+            })
+        })
+    });
+    expect_refusal(refused, &["not the ones validate_environment approved", "another engine"])
+}
+
+/// Review 7 finding 3, part 4: mode-valued controls and beta's controls.
+/// `GAMMALOOP_CLOSED_SKIP_SUMMAND_SIMPLIFY=check` and
+/// `BETA_ROOT_CLOSED_SKIP_SIMPLIFY=check` (a check selected by the value)
+/// and `BETA_RUSTRED_DUMP_DIR` (beta's prefix) are refused; a path value
+/// that happens to contain a diagnostic word is not.
+#[test]
+fn f3_mode_valued_and_beta_controls_are_refused() -> Result<()> {
+    for (name, value) in [
+        ("GAMMALOOP_CLOSED_SKIP_SUMMAND_SIMPLIFY", "check"),
+        ("BETA_ROOT_CLOSED_SKIP_SIMPLIFY", "check"),
+        ("BETA_RUSTRED_DUMP_DIR", "/tmp/x"),
+        ("VAKINT_SOME_MODE", "split,compare"),
+    ] {
+        let mut env = strict_env();
+        env.0.insert(name.into(), value.into());
+        expect_refusal(sink::validate_env_snapshot(&env), &[name])?;
+    }
+    let mut env = strict_env();
+    env.0.insert("BETA_P_LIBRARY".into(), "/data/sink-check/p-library".into());
+    env.0.insert("GAMMALOOP_VAKINT_STRICT".into(), "count".into());
+    env.0.insert("GAMMALOOP_UV_CHILD_CLOSURE".into(), "isotropic,dirac".into());
+    sink::validate_env_snapshot(&env)
+}
+
+/// Review 7 finding 6 (GammaLoop part): the capture check is structural for
+/// every momentum representation: a GammaLoop edge momentum `Q(0)`, loop
+/// momentum or external momentum, a vakint `k`, a foreign `p(7)`, and a
+/// `log` in a spectator are refused; the canonical head and external pass.
+#[test]
+fn f6_the_capture_check_refuses_every_foreign_momentum_and_log() -> Result<()> {
+    test_initialise()?;
+    let eps = epsilon();
+    for bad in [
+        function!(GS.emr_mom, 0),
+        function!(GS.loop_mom, 1),
+        function!(GS.external_mom, 2),
+        parse("k(1)"),
+        parse("p(7)"),
+        function!(symbolica::atom::Symbol::LOG, parse("M2")),
+    ] {
+        let result = sink::check_atom_for_tests(&bad, eps, false);
+        ensure!(result.is_err(), "{bad} passed the capture check");
+        expect_refusal(result, &["R10"])?;
+    }
+    sink::check_atom_for_tests(&(canonical_head() * canonical_external()), eps, false)?;
+    // A remnant summand may carry a log (the K1 local series).
+    sink::check_atom_for_tests(&function!(symbolica::atom::Symbol::LOG, parse("M2")), eps, true)
 }

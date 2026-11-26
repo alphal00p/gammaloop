@@ -28,7 +28,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
     },
     time::Instant,
@@ -52,6 +52,7 @@ use vakint::{
     vakint_parse,
 };
 
+use crate::utils::GS;
 use crate::uv::{UVgenerationSettings, approx::integrated::Integrated};
 
 use super::RootClosure;
@@ -97,10 +98,11 @@ impl std::fmt::Display for SinkRefusal {
 impl std::error::Error for SinkRefusal {}
 
 fn refusal(message: String) -> eyre::Report {
-    // A diagnostic failure carrying the refusal as its message: the
-    // diagnostic class makes the soft-pair test and the guarded child route
-    // re-raise it; the text names the sink.
-    super::ir_dirac::diagnostic_failure(eyre::Report::new(SinkRefusal(message)))
+    // The typed refusal itself (review 7 finding 4: it must survive context
+    // wrapping and the counterterm cache's replay as a type, not as a text
+    // prefix). `ir_dirac::is_diagnostic_failure` counts it as a diagnostic
+    // failure, so the soft-pair test and the guarded child route re-raise it.
+    eyre::Report::new(SinkRefusal(message))
 }
 
 /// A sink refusal from a hook site outside this module.
@@ -114,10 +116,15 @@ macro_rules! refuse {
     };
 }
 
-/// Whether `error` is (or replays) a sink refusal.
+/// Whether `error` is (or replays) a sink refusal: a [`SinkRefusal`]
+/// anywhere in its chain, also inside a counterterm-cache replay
+/// (`CachedError`, recursively) under any number of context layers.
 pub fn is_sink_refusal(error: &eyre::Report) -> bool {
     error.chain().any(|cause| {
-        cause.is::<SinkRefusal>() || cause.to_string().starts_with("terminal sink: ")
+        cause.is::<SinkRefusal>()
+            || cause
+                .downcast_ref::<crate::uv::counterterm_cache::CachedError>()
+                .is_some_and(|cached| is_sink_refusal(cached.cause()))
     })
 }
 
@@ -252,6 +259,13 @@ pub struct TermCapture {
     pub fingerprint: String,
     pub size: CaptureSize,
     pub lower: LowerSummary,
+    /// The hook that captured the term: `H6` (the boundary: K1 one-loop
+    /// root remainders, K2) or `H8a` (the closure flush: K1 one-loop IR outer
+    /// integrations).
+    pub hook: &'static str,
+    /// `Remnant::exact_through` of the term's capture (the K1 local series'
+    /// depth; `None` for a term without a remnant).
+    pub remnant_exact_through: Option<i64>,
 }
 
 /// Wall, CPU and memory of one root evaluation (R* + stages a, b, c) and
@@ -281,15 +295,19 @@ pub struct RootStats {
     /// Terms of kind I: zero-loop integrations and `Built::Zero` boundaries.
     pub immediate_terms: u32,
     pub built_zero: u32,
-    /// Armed K1 terms whose integration made no lowering call (every vacuum
-    /// term local, zero or scaleless).
+    /// Armed K1 terms (one-loop IR outer integrations) whose integration
+    /// made no lowering call (every vacuum term local, zero or scaleless).
     pub armed_empty: u32,
-    /// The root's own ordinary remainders routed `boundary_not_admitted:
-    /// one_loop_tree_cut` (the census site, counted under this root's slot).
-    pub tree_cut_routes: u32,
-    /// The root's ordinary one-loop terms armed as K1 (captured or armed
-    /// empty). [`deliver`] requires `tree_cut_routes == k1_ordinary` (R16).
-    pub k1_ordinary: u32,
+    /// The root's ordinary remainders that entered the ordinary loop (H4)
+    /// under this root's slot.
+    pub ordinary_terms: u32,
+    /// The root's ordinary remainders disposed of at the boundary hook H6:
+    /// captured as K1 (one loop) or K2 (two or more), or `Built::Zero`.
+    /// [`deliver`] requires `ordinary_terms == boundary_terms` (R16: every
+    /// ordinary remainder has exactly one disposition, at H6).
+    pub boundary_terms: u32,
+    /// Of `boundary_terms`: the one-loop remainders captured as K1 at H6.
+    pub k1_boundary: u32,
     pub rows: usize,
 }
 
@@ -379,6 +397,10 @@ pub(super) enum ArmKind {
     /// A zero-loop term: no lowering may happen.
     Immediate,
     Term(TermKind),
+    /// The duration of one staged lowering call at the boundary hook H6
+    /// (K1 or K2; review 7 finding 5): no evaluation, cache access, closure
+    /// flush or claim may happen inside it.
+    Lowering(TermKind),
 }
 
 thread_local! {
@@ -389,8 +411,48 @@ thread_local! {
 
 /// Requests installed in this process (I4).
 static REQUESTS_ACTIVE: AtomicUsize = AtomicUsize::new(0);
-/// [`validate_environment`] passed in this process.
-static VALIDATED: OnceLock<()> = OnceLock::new();
+/// What the last successful [`validate_environment`] of this process
+/// approved (review 7 finding 3): the controlled environment, the UV
+/// settings and vakint's true settings. A failed validation clears it;
+/// [`capture_roots`] re-reads the environment and every claimed root's
+/// engine is compared with it.
+static VALIDATED: Mutex<Option<Validated>> = Mutex::new(None);
+/// `Evaluation` constructions in this process (H2). [`validate_environment`]
+/// refuses once any evaluation ran: every memoised mode (the `LazyLock`
+/// switches of GammaLoop and vakint, read on first use) must be latched
+/// under the validated environment, never before it (review 7 finding 3).
+static EVALUATIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// The approved configuration.
+#[derive(Clone, Debug)]
+struct Validated {
+    env: BTreeMap<String, String>,
+    uv: UVgenerationSettings,
+    vakint: String,
+}
+
+/// The prefixes of the controlled environment (bound at validation).
+const CONTROLLED_PREFIXES: &[&str] = &["VAKINT_", "GAMMALOOP_", "PINT6_", "BETA_", "IDENSO_", "RUSTRED_"];
+
+fn controlled(env: &EnvSnapshot) -> BTreeMap<String, String> {
+    env.0
+        .iter()
+        .filter(|(name, _)| CONTROLLED_PREFIXES.iter().any(|prefix| name.starts_with(prefix)))
+        .map(|(name, value)| (name.clone(), value.trim().to_owned()))
+        .collect()
+}
+
+/// The first difference of two controlled environments, named.
+fn env_difference(approved: &BTreeMap<String, String>, now: &BTreeMap<String, String>) -> Option<String> {
+    approved
+        .keys()
+        .chain(now.keys())
+        .find(|name| approved.get(*name) != now.get(*name))
+        .map(|name| {
+            let show = |v: Option<&String>| v.map_or("unset".to_owned(), |v| format!("`{v}`"));
+            format!("{name}: validated {}, now {}", show(approved.get(name)), show(now.get(name)))
+        })
+}
 
 fn requested() -> bool {
     REQUEST.with(|slot| slot.try_borrow().map_or(true, |state| state.is_some()))
@@ -465,13 +527,26 @@ pub const DIAGNOSTIC_WORDS: &[&str] = &[
 ];
 
 /// Whether `name` is a diagnostic switch of [`DIAGNOSTIC_WORDS`] (refused
-/// whenever set unless the table accepts it).
+/// whenever set unless the table accepts it). The prefixes include beta's
+/// and the reducers' (review 7 finding 3: `BETA_RUSTRED_DUMP_DIR`).
 pub fn is_diagnostic_switch(name: &str) -> bool {
-    ["VAKINT_", "GAMMALOOP_", "PINT6_"]
-        .iter()
-        .any(|prefix| name.starts_with(prefix))
+    CONTROLLED_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
         && name
             .split('_')
+            .any(|word| DIAGNOSTIC_WORDS.iter().any(|w| word.contains(w)))
+}
+
+/// Whether the VALUE of a controlled variable selects a diagnostic mode
+/// (review 7 finding 3: `GAMMALOOP_CLOSED_SKIP_SUMMAND_SIMPLIFY=check`,
+/// `BETA_ROOT_CLOSED_SKIP_SIMPLIFY=check` were admitted): a value that is
+/// not a path (no `/`) with a word (split at `,` `;` `:` `=` `+` and space)
+/// containing one of [`DIAGNOSTIC_WORDS`], case-insensitive.
+pub fn is_diagnostic_value(name: &str, value: &str) -> bool {
+    CONTROLLED_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+        && !value.contains('/')
+        && value
+            .split([',', ';', ':', '=', '+', ' '])
+            .map(str::to_ascii_uppercase)
             .any(|word| DIAGNOSTIC_WORDS.iter().any(|w| word.contains(w)))
 }
 
@@ -483,6 +558,12 @@ pub fn validate_env_snapshot(env: &EnvSnapshot) -> Result<()> {
         if is_diagnostic_switch(name) && !ENVIRONMENT.iter().any(|(listed, _)| listed == name) {
             refuse!(
                 "start-up: {name}=`{}` is refused under the sink (a check, dump, legacy, comparison or recording switch: unset it)",
+                value.trim()
+            );
+        }
+        if is_diagnostic_value(name, value.trim()) {
+            refuse!(
+                "start-up: {name}=`{}` is refused under the sink (the value selects a check, dump, comparison or recording mode)",
                 value.trim()
             );
         }
@@ -514,6 +595,18 @@ pub fn validate_environment(
     settings: &VakintSettings,
     uv: &UVgenerationSettings,
 ) -> Result<()> {
+    // A failed validation leaves nothing approved (review 7 finding 3).
+    *VALIDATED.lock().expect("sink validation poisoned") = None;
+    let evaluations = EVALUATIONS.load(Ordering::SeqCst);
+    if evaluations > 0 {
+        refuse!(
+            "start-up: {evaluations} evaluation(s) ran in this process before validate_environment; its memoised modes may have been latched under another environment (validate first, in a fresh process)"
+        );
+    }
+    let current = EnvSnapshot::current();
+    if let Some(difference) = env_difference(&controlled(env), &controlled(&current)) {
+        refuse!("start-up: the environment snapshot is not this process's environment ({difference})");
+    }
     validate_env_snapshot(env)?;
     vakint::stages::check_preconditions(settings)
         .map_err(|error| refusal(format!("start-up: vakint's staged preconditions: {error}")))?;
@@ -530,14 +623,75 @@ pub fn validate_environment(
     {
         refuse!("start-up: the strict-split branch (verify_numerator_identification) is on");
     }
-    let _ = VALIDATED.set(());
+    *VALIDATED.lock().expect("sink validation poisoned") = Some(Validated {
+        env: controlled(env),
+        uv: uv.clone(),
+        vakint: format!("{settings:?}"),
+    });
     Ok(())
 }
 
-/// Tests: as if [`validate_environment`] had passed.
+/// H2: an `Evaluation` is constructed (counted for [`validate_environment`]).
+fn note_evaluation() {
+    EVALUATIONS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// The approved configuration, or a refusal naming `what`; the controlled
+/// environment must still be the approved one.
+fn approved(what: &str) -> Result<Validated> {
+    let Some(validated) = VALIDATED.lock().expect("sink validation poisoned").clone() else {
+        refuse!("{what} before validate_environment passed in this process");
+    };
+    if let Some(difference) = env_difference(&validated.env, &controlled(&EnvSnapshot::current())) {
+        refuse!("{what}: the environment changed after validate_environment ({difference})");
+    }
+    Ok(validated)
+}
+
+/// H3: the engine of a claimed root must be the validated one (its UV
+/// settings and vakint's true settings), review 7 finding 3.
+fn check_engine(graph: &str, uv: &UVgenerationSettings) -> Result<()> {
+    let validated = approved(&format!("graph {graph}: claim"))?;
+    if validated.uv != *uv {
+        refuse!("graph {graph}: the root's UV settings are not the ones validate_environment approved (another engine)");
+    }
+    if validated.vakint != format!("{:?}", uv.vakint.true_settings()) {
+        refuse!("graph {graph}: the root's vakint settings are not the ones validate_environment approved (another engine)");
+    }
+    Ok(())
+}
+
+/// Tests: as if [`validate_environment`] had passed with this process's
+/// environment and the tests' UV settings (`recursive_tests::settings`).
 #[cfg(test)]
 pub(super) fn mark_validated_for_tests() {
-    let _ = VALIDATED.set(());
+    let uv = super::recursive_tests::settings();
+    *VALIDATED.lock().expect("sink validation poisoned") = Some(Validated {
+        env: controlled(&EnvSnapshot::current()),
+        vakint: format!("{:?}", uv.vakint.true_settings()),
+        uv,
+    });
+}
+
+/// Tests: as [`mark_validated_for_tests`] with the controlled environment
+/// `env` (a configuration that differs from the process's).
+#[cfg(test)]
+pub(super) fn mark_validated_with_env_for_tests(env: &EnvSnapshot) {
+    mark_validated_for_tests();
+    if let Some(validated) = VALIDATED.lock().expect("sink validation poisoned").as_mut() {
+        validated.env = controlled(env);
+    }
+}
+
+/// Tests: the evaluation counter, and a way to reset it (one process per
+/// test under nextest; the module's own tests may share a process).
+#[cfg(test)]
+pub(super) fn evaluations_for_tests(reset: bool) -> usize {
+    if reset {
+        EVALUATIONS.swap(0, Ordering::SeqCst)
+    } else {
+        EVALUATIONS.load(Ordering::SeqCst)
+    }
 }
 
 // ---------------------------------------------------------------- requests
@@ -563,12 +717,7 @@ impl Drop for Active {
 /// (S3a); a request already installed or a term armed; any sink error
 /// raised inside `f`; a root claimed and not delivered.
 pub fn capture_roots<T>(request: SinkRequest, f: impl FnOnce() -> Result<T>) -> Result<(T, Harvest)> {
-    if VALIDATED.get().is_none() {
-        refuse!(
-            "capture_roots({}) before validate_environment passed in this process",
-            request.label
-        );
-    }
+    approved(&format!("capture_roots({})", request.label))?;
     if !super::strict::strict() {
         refuse!("capture_roots({}) outside the strict scope", request.label);
     }
@@ -652,6 +801,7 @@ pub(super) fn refuse_if_requested(site: &'static str) -> Result<()> {
 
 /// H2 (I1 + I2): the first statement of every `Evaluation` construction.
 pub(super) fn check_construction(root_boundary_is_none: bool, graph: &str) -> Result<()> {
+    note_evaluation();
     if armed() {
         refuse!("graph {graph}: an evaluation constructed inside a terminal lowering (R6)");
     }
@@ -792,8 +942,34 @@ pub(super) struct RootSlot {
 }
 
 /// H3: claim the top-level root `graph` closed by `closure` on the external
-/// edge `external`; `None` without a request on this thread.
+/// edge `external`; `None` without a request on this thread. Whole-graph
+/// ownership is verified first (review 7 finding 5): a plan of a proper UV
+/// support (`RStarPlan::for_support`, `root_boundary` set) presented to the
+/// closed-root entry under a request is refused before any ordinal or
+/// provenance is allocated.
 pub(super) fn claim(graph: &str, closure: RootClosure, external: EdgeIndex) -> Result<Option<RootSlot>> {
+    claim_whole(graph, closure, external, true, None)
+}
+
+/// [`claim`] with the plan's ownership: `whole_graph` is
+/// `plan.root_boundary.is_none()`.
+pub(super) fn claim_whole(
+    graph: &str,
+    closure: RootClosure,
+    external: EdgeIndex,
+    whole_graph: bool,
+    engine: Option<&UVgenerationSettings>,
+) -> Result<Option<RootSlot>> {
+    if requested() && !whole_graph {
+        refuse!(
+            "graph {graph}: a plan of a proper UV support reached the closed-root entry under a capture request; only the whole graph's plan may claim a root (R7)"
+        );
+    }
+    if requested()
+        && let Some(uv) = engine
+    {
+        check_engine(graph, uv)?;
+    }
     if !requested() {
         if REQUESTS_ACTIVE.load(Ordering::SeqCst) > 0 {
             refuse!(
@@ -844,16 +1020,16 @@ pub(super) fn deliver(mut slot: RootSlot, immediate: &Atom) -> Result<()> {
     if let Some(clock) = slot.clock.take() {
         clock.finish(&mut slot.stats);
     }
-    // R16 (review-scope finding 1): every one-loop ordinary remainder of the
-    // root that took the tree-cut route was armed as K1, and nothing else
-    // was (the census counts children's tree cuts as well, so this is the
-    // per-root form of "K1 against the census").
-    if slot.stats.tree_cut_routes != slot.stats.k1_ordinary {
+    // R16 (review-scope finding 1, review 7 note 10): every ordinary
+    // remainder of the root that entered the ordinary loop has exactly one
+    // disposition at the boundary hook H6 (K1, K2 or `Built::Zero`); the
+    // single-mass route refuses ordinary remainders under a request.
+    if slot.stats.ordinary_terms != slot.stats.boundary_terms {
         refuse!(
-            "graph {}: {} one-loop tree-cut routes but {} ordinary K1 terms armed (R16)",
+            "graph {}: {} ordinary remainders entered, {} were disposed of at the boundary hook (R16)",
             slot.graph,
-            slot.stats.tree_cut_routes,
-            slot.stats.k1_ordinary
+            slot.stats.ordinary_terms,
+            slot.stats.boundary_terms
         );
     }
     slot.stats.rows = slot.lowered.as_ref().map_or(0, |capture| capture.size().rows);
@@ -940,13 +1116,13 @@ impl RootSlot {
             return Ok(ArmKind::Immediate);
         }
         match (term, loops) {
-            (_, 1) => Ok(ArmKind::Term(TermKind::K1TreeCut)),
+            (TermLabel::IrOuter { .. }, 1) => Ok(ArmKind::Term(TermKind::K1TreeCut)),
             (TermLabel::IrOuter { .. }, _) => refuse!(
                 "graph {} term {term}: an IR outer integration whose hard part has {loops} loops (K3) is refused: its route is the owners' question Q2 (a boundary built from the closed integrand), not implemented in S3a (R4)",
                 self.graph
             ),
             (TermLabel::Ordinary { .. }, _) => refuse!(
-                "graph {} term {term}: an ordinary remainder of {loops} loops reached the single-mass route instead of its boundary (R4)",
+                "graph {} term {term}: an ordinary remainder of {loops} loop(s) reached the single-mass route instead of the boundary hook H6 (R4)",
                 self.graph
             ),
         }
@@ -964,9 +1140,11 @@ impl RootSlot {
         loops: usize,
         capture: LoweredCapture,
         lower: LowerSummary,
+        hook: &'static str,
     ) -> Result<()> {
         let fingerprint = capture.fingerprint();
         let size = capture.size();
+        let remnant_exact_through = capture.remnant().exact_through;
         self.stats.captured[kind.index()] += 1;
         self.stats.lower.merge(&lower);
         if kind == TermKind::K1TreeCut {
@@ -982,28 +1160,40 @@ impl RootSlot {
             fingerprint,
             size,
             lower,
+            hook,
+            remnant_exact_through,
         });
         Ok(())
     }
 
-    /// The census route `boundary_not_admitted:one_loop_tree_cut` of one of
-    /// this root's own ordinary remainders (R16).
-    pub(super) fn note_tree_cut_route(&mut self) {
-        self.stats.tree_cut_routes += 1;
+    /// H4: one of this root's ordinary remainders enters the ordinary loop
+    /// (R16 counts its disposition at H6).
+    pub(super) fn note_ordinary_term(&mut self) {
+        self.stats.ordinary_terms += 1;
     }
 
-    /// `Built::Zero` of a root boundary (kind I, no vakint call).
+    /// `Built::Zero` of a root boundary (kind I, no vakint call; one
+    /// disposition of an ordinary remainder at H6).
     pub(super) fn note_built_zero(&mut self) {
         self.stats.built_zero += 1;
         self.stats.immediate_terms += 1;
+        self.stats.boundary_terms += 1;
     }
 
-    /// The boundary kind check of H6: an ordinary remainder of ≥ 2 loops.
-    pub(super) fn check_boundary_term(&self, term: Option<TermLabel>, loops: usize) -> Result<TermLabel> {
+    /// The boundary kind check of H6 (design S10 for K1): an ordinary
+    /// remainder of one loop is K1, of two or more K2; anything else is
+    /// refused (R4). (K3, an IR outer integration, does not reach H6 in this
+    /// round: it is refused at H7.)
+    pub(super) fn check_boundary_term(
+        &self,
+        term: Option<TermLabel>,
+        loops: usize,
+    ) -> Result<(TermLabel, TermKind)> {
         match term {
-            Some(term @ TermLabel::Ordinary { .. }) if loops >= 2 => Ok(term),
+            Some(term @ TermLabel::Ordinary { .. }) if loops == 1 => Ok((term, TermKind::K1TreeCut)),
+            Some(term @ TermLabel::Ordinary { .. }) if loops >= 2 => Ok((term, TermKind::K2Boundary)),
             Some(term) => refuse!(
-                "graph {} term {term}: a {loops}-loop term reached the root boundary; only ordinary remainders of >= 2 loops (K2) take it (R4)",
+                "graph {} term {term}: a {loops}-loop term reached the root boundary; only ordinary remainders of >= 1 loop (K1, K2) take it (R4)",
                 self.graph
             ),
             None => refuse!(
@@ -1013,7 +1203,14 @@ impl RootSlot {
         }
     }
 
-    /// H6: lower the built boundary of a K2 term at depth D (rule D).
+    /// H6: lower the built boundary of a K1 or K2 term at depth D (rule D).
+    /// K1 (a one-loop root remainder: vakint closes its loop-free patterns
+    /// into a `Local` remnant, `lower_staged`) under
+    /// `capture_only().allowing(Local)`, K2 under `capture_only()`; the
+    /// per-call asserts of [`take_call`] (K1: no rows, only `Local`; K2: no
+    /// remnant). The call runs inside a guarded window ([`ArmKind::Lowering`]):
+    /// nothing may construct an evaluation, read a cache, flush closures or
+    /// claim a root inside it (review 7 finding 5).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn lower_boundary(
         &mut self,
@@ -1024,6 +1221,7 @@ impl RootSlot {
         id: usize,
         loops: usize,
         term: TermLabel,
+        kind: TermKind,
     ) -> Result<()> {
         if loops as i64 > self.depth {
             refuse!(
@@ -1032,25 +1230,69 @@ impl RootSlot {
                 self.depth
             );
         }
-        let kind = TermKind::K2Boundary;
+        let expected = if loops == 1 { TermKind::K1TreeCut } else { TermKind::K2Boundary };
+        if kind != expected || matches!(term, TermLabel::IrOuter { .. }) {
+            refuse!(
+                "graph {} term {term}: kind {} with {loops} loop(s) at the boundary hook (R4)",
+                self.graph,
+                kind.as_str()
+            );
+        }
         let mut lower = LowerOptions::default();
-        lower.remnant = RemnantPolicy::capture_only();
+        lower.remnant = match kind {
+            TermKind::K1TreeCut => RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+            _ => RemnantPolicy::capture_only(),
+        };
         lower.origin = self.origin(id, kind);
         lower.provenance = self.provenance.clone();
         let settings = settings_at(settings, self.depth);
-        let (capture, stats) = boundary
-            .lower_staged(vakint, &settings, options, &lower)
-            .map_err(|error| {
-                refusal(format!(
-                    "graph {} term {term} (K2): the staged boundary lowering failed (R1/R3): {error}",
-                    self.graph
-                ))
-            })?;
-        let what = format!("graph {} term {term} (K2)", self.graph);
+        let window = self.lowering_window(kind, term);
+        let lowered = boundary.lower_staged(vakint, &settings, options, &lower);
+        lowering_probe();
+        let inside = window.close()?;
+        let (capture, stats) = lowered.map_err(|error| {
+            refusal(format!(
+                "graph {} term {term} ({}): the staged boundary lowering failed (R1/R3): {error}",
+                self.graph,
+                kind.as_str()
+            ))
+        })?;
+        if inside.is_some() {
+            refuse!(
+                "graph {} term {term} ({}): a capture was made inside the boundary lowering window (R5)",
+                self.graph,
+                kind.as_str()
+            );
+        }
+        let what = format!("graph {} term {term} ({})", self.graph, kind.as_str());
         let capture = take_call(kind, &self.external, &settings, capture, &stats, &what)?;
         let mut summary = LowerSummary::default();
         summary.add(&stats);
-        self.push_term(id, kind, term, loops, capture, summary)
+        self.push_term(id, kind, term, loops, capture, summary, "H6")?;
+        self.stats.boundary_terms += 1;
+        if kind == TermKind::K1TreeCut {
+            self.stats.k1_boundary += 1;
+        }
+        Ok(())
+    }
+
+    /// The guarded window of one H6 lowering call ([`ArmKind::Lowering`]).
+    fn lowering_window(&self, kind: TermKind, term: TermLabel) -> LoweringWindow {
+        LoweringWindow(super::ScopedSlot::enter(
+            &ARMED,
+            ArmedTerm {
+                kind: ArmKind::Lowering(kind),
+                depth: self.depth,
+                graph: self.graph.clone(),
+                term,
+                origin: format!("{}/H6", self.label),
+                provenance: self.provenance.clone(),
+                external: self.external.clone(),
+                lowered: None,
+                lower: LowerSummary::default(),
+                merge: MergeReport::default(),
+            },
+        ))
     }
 
     /// H7: run `f` (the root's outer integration of one term) armed with
@@ -1077,6 +1319,7 @@ impl RootSlot {
         let origin = match kind {
             ArmKind::Term(kind) => self.origin(id, kind),
             ArmKind::Immediate => format!("{}/id{id}/I", self.label),
+            ArmKind::Lowering(_) => refuse!("graph {}: a lowering window armed as a term", self.graph),
         };
         let scope = super::ScopedSlot::enter(
             &ARMED,
@@ -1099,9 +1342,6 @@ impl RootSlot {
             .ok_or_else(|| refusal(format!("graph {}: the armed term vanished", self.graph)))?;
         let value = result?;
         add_merge(&mut self.merge, &armed.merge);
-        if kind == ArmKind::Term(TermKind::K1TreeCut) && matches!(label, TermLabel::Ordinary { .. }) {
-            self.stats.k1_ordinary += 1;
-        }
         match (kind, armed.lowered) {
             (ArmKind::Immediate, None) => self.stats.immediate_terms += 1,
             (ArmKind::Immediate, Some(_)) => refuse!(
@@ -1110,11 +1350,55 @@ impl RootSlot {
             ),
             (ArmKind::Term(_), None) => self.stats.armed_empty += 1,
             (ArmKind::Term(kind), Some(capture)) => {
-                self.push_term(id, kind, label, loops, capture, armed.lower)?
+                self.push_term(id, kind, label, loops, capture, armed.lower, "H8a")?
             }
+            (ArmKind::Lowering(_), _) => unreachable!("refused above"),
         }
         Ok(value)
     }
+}
+
+/// The guarded window of one H6 lowering call.
+struct LoweringWindow(super::ScopedSlot<ArmedTerm>);
+
+impl LoweringWindow {
+    /// End the window; whatever was captured into it (nothing may be).
+    fn close(self) -> Result<Option<LoweredCapture>> {
+        let armed = self
+            .0
+            .exit()
+            .ok_or_else(|| refusal("the boundary lowering window vanished".to_owned()))?;
+        Ok(armed.lowered)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: called inside every guarded lowering window (H6) and inside
+    /// every K1 flush (H8a), to inject nested construction and cache access
+    /// (review 7 finding 5).
+    static LOWERING_PROBE: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn lowering_probe() {
+    let probe = LOWERING_PROBE.with(|slot| slot.borrow_mut().take());
+    if let Some(mut probe) = probe {
+        probe();
+        LOWERING_PROBE.with(|slot| *slot.borrow_mut() = Some(probe));
+    }
+}
+
+#[cfg(not(test))]
+fn lowering_probe() {}
+
+/// Tests: install `probe` for [`lowering_probe`] until `f` returns.
+#[cfg(test)]
+pub(super) fn with_lowering_probe<R>(probe: Box<dyn FnMut()>, f: impl FnOnce() -> R) -> R {
+    LOWERING_PROBE.with(|slot| *slot.borrow_mut() = Some(probe));
+    let result = f();
+    LOWERING_PROBE.with(|slot| *slot.borrow_mut() = None);
+    result
 }
 
 /// `settings` with `number_of_terms_in_epsilon_expansion = depth`.
@@ -1166,12 +1450,14 @@ pub(super) fn lower_closures_if_armed(
         lower.remnant = RemnantPolicy::capture_only().allowing(RemnantReason::Local);
         lower.origin = format!("{origin}/c{index}");
         lower.provenance = provenance.clone();
-        let (capture, stats) = MassiveClosure::lower_batch_staged(
+        let lowered = MassiveClosure::lower_batch_staged(
             vakint,
             &settings,
             std::slice::from_ref(input),
             &lower,
-        )
+        );
+        lowering_probe();
+        let (capture, stats) = lowered
         .map_err(|error| {
             refusal(format!(
                 "graph {graph} term {term} (K1): the staged closure lowering failed (R1): {error}"
@@ -1336,7 +1622,16 @@ fn check_atom(atom: &Atom, epsilon: Symbol, allow_epsilon: bool, what: &str, rol
         }
         if let AtomView::Fun(function) = view {
             let symbol = function.get_symbol();
-            if symbol == S.k {
+            // Review 7 finding 6: every momentum representation, vakint's
+            // loop momenta and GammaLoop's (edge, vector, loop, external),
+            // structurally; a `log` outside a remnant summand.
+            if symbol == S.k
+                || symbol == GS.emr_mom
+                || symbol == GS.emr_vec
+                || symbol == GS.loop_mom
+                || symbol == GS.external_mom
+                || (!allow_epsilon && symbol == Symbol::LOG)
+            {
                 bad = Some(view.to_owned());
                 return false;
             }
@@ -1352,7 +1647,7 @@ fn check_atom(atom: &Atom, epsilon: Symbol, allow_epsilon: bool, what: &str, rol
         true
     });
     if let Some(bad) = bad {
-        refuse!("{what}: the {role} {} carries {bad}, a momentum other than the canonical head and external (R10)", shown());
+        refuse!("{what}: the {role} {} carries {bad}: a momentum other than the canonical head and external, or a log outside a remnant summand (R10)", shown());
     }
     Ok(())
 }
