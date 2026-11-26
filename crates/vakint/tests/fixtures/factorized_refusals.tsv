@@ -2,7 +2,6 @@
 # (VAKINT_TEST_WRITE_REFUSALS=<path>); replace the file to regenerate.
 refusal	Closure	<> records and <> prefactors
 refusal	Closure	<>: not a closure record (kind direct: evaluate_factorized / evaluate_factorized_vacuum)
-refusal	Closure	Taylor degree <> above <>
 refusal	Closure	a closure record has at least one loop (a zero-loop term, e.g. an inserted counterterm alone, stays with the caller)
 refusal	Closure	a closure value carries a direct record (record must be None: a closure's provenance is its ClosureSpec)
 refusal	Closure	a flavour symbol in the record (n_f stays with the caller)
@@ -36,7 +35,7 @@ refusal	Closure	the closure's vacuum lines are not one closing line among massle
 refusal	Closure	the depth <> is out of range: no truncation order for <> loops
 refusal	Closure	the depth <> is out of range: with the insertions' raise <> a marked value asks for at most <> ε terms
 refusal	Closure	the insertions' cycles overflow u32
-refusal	Closure	the projector contains Q(<>, ..): with a Taylor step it acts after the step and must be momentum-free
+refusal	Closure	the projector <> is not homogeneous in the external momenta (every summand must carry the same number)
 refusal	Closure	the projector contains the momentum of internal edge <>
 refusal	Closure	the reference mass <> in the prefactor (it is substituted in the integrand only)
 refusal	Closure	the reference mass <> is not a symbol (it is substituted everywhere)

@@ -69,7 +69,7 @@ use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::coefficient::CoefficientView;
 
 pub use closure::{
-    ClosureRecordValue, ClosureValue, MAX_CLOSURE_TAYLOR_DEGREE, evaluate_factorized_closure,
+    ClosureRecordValue, ClosureValue, evaluate_factorized_closure,
     evaluate_validated_closure,
 };
 pub use colour::{

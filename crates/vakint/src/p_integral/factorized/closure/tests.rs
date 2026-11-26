@@ -1226,10 +1226,10 @@ fn the_closure_kind_refuses_what_it_does_not_support() {
     let mut v = l2_root(2, true);
     spec(&mut v).power = 2;
     refused(&v, "power");
-    // Taylor degree above the limit
+    // no degree limit: the record states its degree (lane nocontract)
     let mut v = l2_root(2, true);
     spec(&mut v).taylor.as_mut().unwrap().degree = 3;
-    refused(&v, "Taylor degree 3");
+    v.validate().unwrap();
     // a scaled-edge set that does not scale every external momentum
     let mut v = l2_child(1);
     spec(&mut v).taylor.as_mut().unwrap().scaled_edges = vec![20];
@@ -3983,11 +3983,10 @@ fn refusal_zero_loops() {
 }
 
 #[test]
-fn refusal_taylor_degree_above_two() {
-    let good = l2_root(2, true);
-    let mut bad = good.clone();
-    spec(&mut bad).taylor.as_mut().unwrap().degree = 3;
-    assert_closure_refusal(&bad, &good, "Taylor degree 3 above 2");
+fn taylor_degree_has_no_limit() {
+    let mut record = l2_root(2, true);
+    spec(&mut record).taylor.as_mut().unwrap().degree = 3;
+    record.validate().unwrap();
 }
 
 /// The order filter that keeps nothing (by a UNIT test of the function
@@ -4296,11 +4295,15 @@ fn refusal_momentum_in_the_projector() {
         v.projector.as_mut().unwrap().tensor =
             atom(&format!("{}*{}", q(20, &hedge(120)), q(20, &hedge(121))))
     });
-    assert_closure_refusal(
-        &bad,
-        &good,
-        "the projector contains Q(20, ..): with a Taylor step",
-    );
+    // an external momentum in the projector: accepted when homogeneous (the
+    // projector acts after the Taylor step, lane nocontract) ...
+    bad.validate().unwrap();
+    // ... refused when the summands carry different numbers of momenta
+    let inhomogeneous = with(&good, |v| {
+        let p = v.projector.as_mut().unwrap();
+        p.tensor = &p.tensor * (Atom::num(1) + atom(&format!("{}*{}", q(20, &hedge(122)), q(20, &hedge(122)))))
+    });
+    assert_closure_refusal(&inhomogeneous, &good, "is not homogeneous in the external momenta");
     // without a Taylor step, an internal edge's momentum: the contract's
     // rule refuses a LOOP momentum first (the closure's "the projector
     // contains the momentum of internal edge" is reachable only for an
