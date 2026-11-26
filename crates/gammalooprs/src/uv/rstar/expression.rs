@@ -2350,8 +2350,20 @@ impl RStarIntegrand {
                 root_edges.len(),
             );
         };
+        // One route per term (owners' rule): every reason below is read off
+        // the mode, the Taylor order or the form of the routed product BEFORE
+        // any contraction, and the untruncated remainder is the route of that
+        // class (counted `route:uv_truncate_untruncated:<reason>`, never a
+        // fallback). Truncation itself is exact: the outer Taylor operation
+        // keeps total root degree `d`, so a dropped term never survives it.
+        // Only a failed series expansion and the graded part cap are
+        // fallbacks (hard errors in the strict scope).
+        let classify = |reason: &str| {
+            super::strict::route(&format!("uv_truncate_untruncated:{reason}"));
+        };
         let Some(degree) = truncation_degree(mode, support_root, taylor_order) else {
             log(&taylor_order, 0, 0, 0, "degree");
+            classify("degree");
             return Ok(self);
         };
         let declined = if loops == 0 {
@@ -2365,6 +2377,7 @@ impl RStarIntegrand {
         };
         if let Some(reason) = declined {
             log(&degree, 0, 0, 0, reason);
+            classify(reason);
             return Ok(self);
         }
         let loop_edges = self
@@ -2379,13 +2392,24 @@ impl RStarIntegrand {
         };
         let truncated = match truncated {
             Ok(Ok(truncated)) => truncated,
+            Ok(Err("parts")) => {
+                // the graded part cap: a size threshold, not a kind of term
+                log(&degree, 0, 0, 0, "parts");
+                super::strict::fallback("uv_truncate_parts", || {
+                    format!("more than {max_parts} graded parts at degree {degree}")
+                })?;
+                return Ok(self);
+            }
             Ok(Err(reason)) => {
                 log(&degree, 0, 0, 0, reason);
+                classify(reason);
                 return Ok(self);
             }
             Err(error) => {
-                // A failed expansion of a polynomial factor: today's path.
+                // A failed expansion of a polynomial factor: today's path
+                // outside the strict scope, a hard error inside it.
                 log(&degree, 0, 0, 0, "series");
+                super::strict::fallback("uv_truncate_series", || format!("{error:?}"))?;
                 tracing::warn!("UV_TRUNCATE declined a remainder: {error:?}");
                 return Ok(self);
             }
@@ -2402,6 +2426,7 @@ impl RStarIntegrand {
             truncated_bytes,
             "-",
         );
+        super::strict::route("uv_truncate_applied");
         self.truncation = Some(RootTruncation {
             roots: root_edges.iter().map(|edge| usize::from(*edge)).collect(),
             degree,
