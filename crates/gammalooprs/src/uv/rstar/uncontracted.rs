@@ -820,7 +820,7 @@ fn in_scope(scope: Scope) -> bool {
 pub(super) fn classify_ir_hard() -> Kind {
     if in_scope(Scope::Quotient) {
         Kind::Quotient
-    } else if super::expression::dressed_scope() {
+    } else if super::expression::dressed_scope() && !super::expression::skeleton_scope() {
         Kind::Surrogate
     } else {
         Kind::IrHard
@@ -834,7 +834,7 @@ pub(super) fn classify(support_root: bool) -> Kind {
         Kind::IrHard
     } else if in_scope(Scope::Quotient) {
         Kind::Quotient
-    } else if super::expression::dressed_scope() {
+    } else if super::expression::dressed_scope() && !super::expression::skeleton_scope() {
         Kind::Surrogate
     } else if support_root {
         Kind::Child
@@ -1453,12 +1453,14 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
     let evaluate_started = Instant::now();
     // the record was validated once, by the writer or the reader
     // (`ValidatedRecord`): the entry does not validate it again
-    let result = evaluate_validated_closure(
-        site.vakint,
-        &settings,
-        std::slice::from_ref(&built.record),
-        std::slice::from_ref(&prefactor),
-    );
+    let result = idenso::strict::owned_by_vakint(|| {
+        evaluate_validated_closure(
+            site.vakint,
+            &settings,
+            std::slice::from_ref(&built.record),
+            std::slice::from_ref(&prefactor),
+        )
+    });
     let delta = counted.elapsed();
     let evaluate_seconds = evaluate_started.elapsed().as_secs_f64();
     attempt.evaluate_seconds = evaluate_seconds;
@@ -1499,7 +1501,14 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
         return Ok(attempt);
     };
     let finish_started = Instant::now();
-    let finished = match RStarIntegrand::finish_tensor(record.value.clone(), id) {
+    let mut value_back = record.value.clone();
+    for (original, placeholder) in &built.flavour {
+        value_back = value_back.replace(Atom::var(*placeholder)).with(Atom::var(*original));
+    }
+    for (original, renamed) in &built.index_renames {
+        value_back = value_back.replace(renamed.clone()).with(original.clone());
+    }
+    let finished = match RStarIntegrand::finish_tensor(value_back, id) {
         Ok(finished) => finished,
         Err(error) => {
             attempt.outcome = Outcome::refused(Decline::new("finish_tensor", format!("{error:#}")));
@@ -2343,6 +2352,12 @@ pub(super) struct Built {
     pub insertions: usize,
     /// Insertions rewritten by the momentum-conservation step.
     pub conserved: usize,
+    /// Flavour symbols renamed in the record `(original, placeholder)`, renamed
+    /// back in the value (skeleton mode).
+    pub flavour: Vec<(Symbol, Symbol)>,
+    /// Open-port index names renamed in the record `(original, renamed)`,
+    /// renamed back in the value.
+    pub index_renames: Vec<(Atom, Atom)>,
 }
 
 /// One edge of the diagram, for the line kinds and the closed cycles.
@@ -2509,6 +2524,104 @@ fn q_coefficients(atom: &Atom) -> Option<BTreeMap<usize, i64>> {
 /// `mink(dim)`, the representation of a momentum's slot in a dot.
 fn minkowski() -> Atom {
     Minkowski {}.new_rep(GS.dim).to_symbolic([])
+}
+
+/// The first absent half-edge id of the slots [`localize_projector`] creates
+/// (above every graph half-edge and every paired-leg record id).
+const ABSENT_HEDGE_BASE: usize = 200_000;
+
+/// Lane nocontract: name the record's indices so that vakint's locality rules
+/// hold, renaming index NAMES only (nothing is moved, multiplied out,
+/// contracted or simplified; the projector, momenta included, is applied by
+/// vakint after the Taylor step). A vertex slot index `vertex(v, k)` (the
+/// amputated zero-momentum gluon's) that exactly one record factor (vertex or
+/// edge) carries is renamed, in that factor
+/// and in the projector when it has it, to a fresh absent half-edge index and
+/// becomes a port: closed by the projector, or open (then the value is renamed
+/// back with the returned pairs). Indices internal to the projector (the
+/// p-slash's dummy) are left alone. Returns the projector, the absent
+/// half-edge ids and the `(original, renamed)` index pairs.
+fn localize_indices(
+    projector: Option<Projector>,
+    edges: &mut [FactorizedEdge],
+    vertices: &mut [FactorizedVertex],
+    insertions: &mut [Insertion],
+) -> (Option<Projector>, BTreeSet<usize>, Vec<(Atom, Atom)>) {
+    let mink = symbolica::symbol!("spenso::mink");
+    let bis = symbolica::symbol!("spenso::bis");
+    let collect = |atom: &Atom, out: &mut Vec<Atom>| {
+        atom.as_view().visitor(&mut |view| {
+            if let AtomView::Fun(f) = view
+                && (f.get_symbol() == mink || f.get_symbol() == bis)
+                && f.get_nargs() == 2
+                && let Some(index) = f.iter().nth(1)
+            {
+                // only the amputated zero-momentum leg's vertex(v, k) slots
+                if matches!(index, AtomView::Fun(i) if i.get_symbol() == GS.vertexaind) {
+                    out.push(index.to_owned());
+                }
+                return false;
+            }
+            true
+        });
+    };
+    let mut indices = Vec::new();
+    vertices.iter().for_each(|v| collect(&v.factor, &mut indices));
+    edges.iter().for_each(|e| collect(&e.factor, &mut indices));
+    insertions.iter().for_each(|i| collect(&i.factor, &mut indices));
+    indices.sort_by_key(|i| i.to_canonical_string());
+    indices.dedup();
+    let mut tensor = projector.as_ref().map(|p| p.tensor.clone());
+    let mut absent = BTreeSet::new();
+    let mut renames = Vec::new();
+    for index in indices {
+        let in_vertices = vertices
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.factor.as_view().contains(index.as_view()))
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        let in_edges = edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.factor.as_view().contains(index.as_view()))
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        let in_insertions = insertions
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.factor.as_view().contains(index.as_view()))
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        if in_vertices.len() + in_edges.len() + in_insertions.len() != 1 {
+            continue;
+        }
+        let id = ABSENT_HEDGE_BASE + absent.len();
+        absent.insert(id);
+        let name = function!(GS.hedgeaind, id, 1);
+        if let Some(&i) = in_vertices.first() {
+            vertices[i].factor = vertices[i].factor.replace(index.clone()).with(name.clone());
+        } else if let Some(&i) = in_edges.first() {
+            edges[i].factor = edges[i].factor.replace(index.clone()).with(name.clone());
+        } else if let Some(&i) = in_insertions.first() {
+            insertions[i].factor = insertions[i].factor.replace(index.clone()).with(name.clone());
+        }
+        let closed = tensor.as_ref().is_some_and(|t| t.as_view().contains(index.as_view()));
+        if let Some(t) = tensor.as_mut() {
+            *t = t.replace(index.clone()).with(name.clone());
+        }
+        if !closed {
+            renames.push((index, name));
+        }
+    }
+    (
+        projector.zip(tensor).map(|(p, tensor)| Projector {
+            tensor,
+            p2_power: p.p2_power,
+        }),
+        absent,
+        renames,
+    )
 }
 
 /// The c-split of the closed-root factor: `c = s · dot(Q(x0),Q(x0))^k`, with
@@ -3988,7 +4101,11 @@ fn build(
         }
     }
     // K5 (U7c): coefficient vertices -> `ins:`, bubble lines, cycles
-    let k5_cycles = if kind == Kind::Surrogate {
+    // a skeleton necklace term's coefficient vertices take the K5 chain form
+    // in every record kind (lane nocontract)
+    let k5_cycles = if kind == Kind::Surrogate
+        || (super::expression::skeleton_scope() && k5::has_context())
+    {
         Some(k5::finish(
             graph,
             &table,
@@ -4001,6 +4118,15 @@ fn build(
         )?)
     } else {
         None
+    };
+    // skeleton mode: a hole row's n_f (and a child Delta's) is a scalar
+    // parameter of the record; vakint's reader reserves the name `nf` for its
+    // own n_f bookkeeping, so it is renamed to an opaque symbol in the record
+    // and back in the value (`Built::flavour`; a symbol substitution only)
+    let flavour = if super::expression::skeleton_scope() {
+        rename_flavour(&mut edges, &mut vertices, &mut insertions)
+    } else {
+        Vec::new()
     };
     // ports, projector, prefactor
     let factor_atoms = edges
@@ -4053,6 +4179,23 @@ fn build(
             Atom::num(1),
         ),
     };
+    // lane nocontract: the projector (momenta included: p-slash, p^mu,
+    // p^mu p^nu) goes to vakint as it is and acts after the Taylor step, so
+    // the degree stays the kind's own; only index names are localised.
+    let (projector, absent, index_renames) = localize_indices(projector, &mut edges, &mut vertices, &mut insertions);
+    let ports = if absent.is_empty() {
+        ports
+    } else {
+        let factor_atoms = edges
+            .iter()
+            .map(|edge| &edge.factor)
+            .chain(vertices.iter().map(|vertex| &vertex.factor))
+            .chain(insertions.iter().map(|insertion| &insertion.factor))
+            .collect::<Vec<_>>();
+        let mut hedges = port_hedges.clone();
+        hedges.extend(absent);
+        slots_of(&factor_atoms, &hedges)
+    };
     let internal = table
         .iter()
         .filter(|(_, info)| info.source.is_some() && info.target.is_some())
@@ -4066,6 +4209,8 @@ fn build(
     let degree = match &frame {
         Frame::IrHard { degree, .. } => u32::try_from(*degree)
             .map_err(|_| Decline::new("taylor", format!("hard Taylor order {degree}")))?,
+        // K1 / K2: the kind's own superficial degree; the projector (with its
+        // momenta) acts after the step inside vakint
         _ => u32::try_from(site.plan.taylor_order).map_err(|_| {
             Decline::new("taylor", format!("Taylor order {}", site.plan.taylor_order))
         })?,
@@ -4238,5 +4383,64 @@ fn build(
         externals: n_externals,
         insertions: n_insertions,
         conserved,
+        flavour,
+        index_renames,
     }))
+}
+
+/// The opaque record name of a flavour symbol (see [`rename_flavour`]).
+fn flavour_placeholder(index: usize) -> Symbol {
+    symbolica::symbol!(&format!("gammalooprs::skeleton_flavour_{index}"))
+}
+
+/// Rename every flavour symbol (`nf`, `<ns>::nf`) of the record's factors and
+/// insertions to [`flavour_placeholder`]s; the pairs `(original, placeholder)`.
+fn rename_flavour(
+    edges: &mut [FactorizedEdge],
+    vertices: &mut [FactorizedVertex],
+    insertions: &mut [Insertion],
+) -> Vec<(Symbol, Symbol)> {
+    let mut found = BTreeSet::<String>::new();
+    let mut symbols = Vec::<Symbol>::new();
+    {
+        let mut visit = |atom: &Atom| {
+            atom.as_view().visitor(&mut |part| {
+                if let AtomView::Var(v) = part {
+                    let symbol = v.get_symbol();
+                    let name = symbol.get_name().to_owned();
+                    if (name == "nf" || name.ends_with("::nf")) && found.insert(name) {
+                        symbols.push(v.get_symbol());
+                    }
+                }
+                true
+            });
+        };
+        edges.iter().for_each(|e| visit(&e.factor));
+        vertices.iter().for_each(|v| visit(&v.factor));
+        insertions.iter().for_each(|i| {
+            visit(&i.factor);
+            visit(&i.coefficient);
+        });
+    }
+    let pairs = symbols
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| (s, flavour_placeholder(i)))
+        .collect::<Vec<_>>();
+    let rename = |atom: &Atom| {
+        let mut out = atom.clone();
+        for (from, to) in &pairs {
+            out = out.replace(Atom::var(*from)).with(Atom::var(*to));
+        }
+        out
+    };
+    if !pairs.is_empty() {
+        edges.iter_mut().for_each(|e| e.factor = rename(&e.factor));
+        vertices.iter_mut().for_each(|v| v.factor = rename(&v.factor));
+        insertions.iter_mut().for_each(|i| {
+            i.factor = rename(&i.factor);
+            i.coefficient = rename(&i.coefficient);
+        });
+    }
+    pairs
 }

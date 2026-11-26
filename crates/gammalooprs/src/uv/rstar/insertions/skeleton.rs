@@ -327,13 +327,15 @@ impl PropagatorInsertionEvaluator {
             .map(|hole| hole.row.truncated(depth))
             .collect::<Result<Vec<_>>>()?;
         let mut sum = Atom::Zero;
-        for (necklace, (term, maps)) in necklace_terms(skeleton, holes, &rows)?
+        for (necklace, (term, maps, chains)) in necklace_terms(skeleton, holes, &rows)?
             .into_iter()
             .enumerate()
         {
             // Terminal sink (H11): the roots of this necklace term.
             crate::uv::rstar::sink::begin_necklace(necklace);
             let graph = term.to_gamma_loop_graph(None, true)?;
+            let provenance =
+                crate::uv::rstar::uncontracted::k5::skeleton_provenance(skeleton, &term, &chains)?;
             let mut plan = RStarPlan::with_automatic_edge(&graph, term.model(), &self.settings)?;
             if let Some(cache) = &self.counterterm_cache {
                 plan = plan.with_counterterm_cache(cache.clone());
@@ -348,7 +350,11 @@ impl PropagatorInsertionEvaluator {
                 &self.settings,
                 || {
                     crate::uv::rstar::expression::in_dressed_scope(|| {
-                        project(&graph, term.model(), &plan)
+                        crate::uv::rstar::expression::in_skeleton_scope(|| {
+                            crate::uv::rstar::uncontracted::k5::in_skeleton_context(provenance, || {
+                                project(&graph, term.model(), &plan)
+                            })
+                        })
                     })
                 },
             )?;
@@ -394,8 +400,14 @@ impl PropagatorInsertionEvaluator {
             .map(|hole| hole.row.truncated(depth))
             .collect::<Result<Vec<_>>>()?;
         let mut total = TwoPointRow::zero(field, order);
-        for (term, _) in necklace_terms(skeleton, holes, &rows)? {
-            let coefficients = self.insertion_coefficients(&term, vakint, depth)?;
+        for (term, _, chains) in necklace_terms(skeleton, holes, &rows)? {
+            let provenance =
+                crate::uv::rstar::uncontracted::k5::skeleton_provenance(skeleton, &term, &chains)?;
+            let coefficients = crate::uv::rstar::expression::in_skeleton_scope(|| {
+                crate::uv::rstar::uncontracted::k5::in_skeleton_context(provenance, || {
+                    self.insertion_coefficients(&term, vakint, depth)
+                })
+            })?;
             let row = project_two_point(&term, &coefficients, depth)?;
             total.add_scaled(&row, &Atom::one())?;
         }
@@ -419,7 +431,7 @@ fn necklace_terms(
     skeleton: &FeynmanDiagram,
     holes: &[SkeletonHole<'_>],
     rows: &[TwoPointRow],
-) -> Result<Vec<(FeynmanDiagram, Vec<DiagramRelabeling>)>> {
+) -> Result<Vec<(FeynmanDiagram, Vec<DiagramRelabeling>, Vec<(usize, usize)>)>> {
     let choices = rows
         .iter()
         .map(|row| {
@@ -449,6 +461,8 @@ fn necklace_terms(
         let mut current = skeleton.clone();
         let mut ids = holes.iter().map(|hole| hole.vertex).collect::<Vec<_>>();
         let mut maps = Vec::new();
+        // (coefficient vertex chain[0], chain length) per hole, in the term
+        let mut chains = Vec::<(usize, usize)>::new();
         for (i, (&j, row)) in tuple.iter().zip(rows).enumerate() {
             let vertex = ids[i];
             let tensor = hole_tensor(&current, vertex, row.field, &row.coefficients[j])?;
@@ -475,10 +489,18 @@ fn necklace_terms(
                     .vertex(*id)
                     .ok_or_else(|| eyre!("lost a skeleton hole"))?;
             }
+            for chain in &mut chains {
+                chain.0 = replacement
+                    .relabeling
+                    .vertex(VertexId(chain.0))
+                    .ok_or_else(|| eyre!("lost a necklace coefficient vertex"))?
+                    .0;
+            }
+            chains.push((replacement.coefficient_vertex.0, j));
             maps.push(replacement.relabeling);
             current = next;
         }
-        terms.push((current, maps));
+        terms.push((current, maps, chains));
     }
     Ok(terms)
 }
@@ -506,6 +528,8 @@ pub(super) fn project_two_point(
     coefficients: &[Atom],
     depth: usize,
 ) -> Result<TwoPointRow> {
+    let _kind = idenso::strict::kind_guard("twopoint_row");
+    let _site = idenso::strict::site_guard("twopoint_projection");
     let field = external_field(graph)?;
     let gl = graph.to_gamma_loop_graph(None, true)?;
     let boundary = gl.external_filter::<SuBitGraph>();

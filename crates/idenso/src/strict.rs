@@ -39,6 +39,128 @@ use eyre::Result;
 thread_local! {
     static STRICT: Cell<bool> = const { Cell::new(false) };
     static CENSUS: RefCell<BTreeMap<String, u64>> = const { RefCell::new(BTreeMap::new()) };
+    static VAKINT_OWNED: Cell<usize> = const { Cell::new(0) };
+    static SITE: Cell<&'static str> = const { Cell::new("unlabelled") };
+    static KIND: Cell<&'static str> = const { Cell::new("none") };
+    static ENTRY_DEPTH: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Run `f` as work owned by vakint (lane nocontract): every idenso
+/// contraction or simplification entered inside is vakint's own (its stage
+/// a / b) and is not counted as a GammaLoop-side contraction.
+pub fn owned_by_vakint<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            VAKINT_OWNED.with(|slot| slot.set(slot.get() - 1));
+        }
+    }
+    VAKINT_OWNED.with(|slot| slot.set(slot.get() + 1));
+    let _restore = Restore;
+    f()
+}
+
+/// Whether the current thread is inside [`owned_by_vakint`].
+pub fn vakint_owned() -> bool {
+    VAKINT_OWNED.with(|slot| slot.get() > 0)
+}
+
+/// Run `f` with `site` as the label of every GammaLoop-side contraction
+/// entered inside (the innermost label wins; restored on unwind).
+pub fn in_contraction_site<T>(site: &'static str, f: impl FnOnce() -> T) -> T {
+    struct Restore(&'static str);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SITE.with(|slot| slot.set(self.0));
+        }
+    }
+    let _restore = Restore(SITE.with(|slot| slot.replace(site)));
+    f()
+}
+
+/// Run `f` with `kind` as the term kind of every GammaLoop-side contraction
+/// entered inside (root, child, ir_hard, quotient, ...; innermost wins).
+pub fn in_contraction_kind<T>(kind: &'static str, f: impl FnOnce() -> T) -> T {
+    struct Restore(&'static str);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            KIND.with(|slot| slot.set(self.0));
+        }
+    }
+    let _restore = Restore(KIND.with(|slot| slot.replace(kind)));
+    f()
+}
+
+/// A scoped [`in_contraction_kind`] label (restored on drop).
+#[must_use]
+pub struct KindGuard(&'static str);
+
+impl Drop for KindGuard {
+    fn drop(&mut self) {
+        KIND.with(|slot| slot.set(self.0));
+    }
+}
+
+/// Label the GammaLoop-side contractions of the rest of the scope with `kind`.
+pub fn kind_guard(kind: &'static str) -> KindGuard {
+    KindGuard(KIND.with(|slot| slot.replace(kind)))
+}
+
+/// A scoped [`in_contraction_site`] label (restored on drop).
+#[must_use]
+pub struct SiteGuard(&'static str);
+
+impl Drop for SiteGuard {
+    fn drop(&mut self) {
+        SITE.with(|slot| slot.set(self.0));
+    }
+}
+
+/// Label the GammaLoop-side contractions of the rest of the scope with `site`.
+pub fn site_guard(site: &'static str) -> SiteGuard {
+    SiteGuard(SITE.with(|slot| slot.replace(site)))
+}
+
+/// The idenso contraction / simplification entry was reached (lane
+/// nocontract): outside [`owned_by_vakint`] it is a contraction on the
+/// GammaLoop (or beta) side, counted as `route:gl_contract:<kind>:<site>`
+/// with the innermost [`in_contraction_kind`] and [`in_contraction_site`]
+/// labels. The owners' rule: these keys must
+/// read zero once every kind is handed to vakint.
+/// Also times the outermost GammaLoop-side entry: its wall time in
+/// microseconds is added to `time_us:gl_contract:<kind>:<site>` when the
+/// returned guard drops.
+pub fn contraction_entry() -> ContractionTimer {
+    if vakint_owned() {
+        return ContractionTimer(None);
+    }
+    let site = SITE.with(|slot| slot.get());
+    let kind = KIND.with(|slot| slot.get());
+    let key = format!("gl_contract:{kind}:{site}");
+    count(format!("route:{key}"));
+    let outermost = ENTRY_DEPTH.with(|depth| {
+        depth.set(depth.get() + 1);
+        depth.get() == 1
+    });
+    ContractionTimer(Some((outermost.then(std::time::Instant::now), key)))
+}
+
+/// The guard of [`contraction_entry`].
+#[must_use]
+pub struct ContractionTimer(Option<(Option<std::time::Instant>, String)>);
+
+impl Drop for ContractionTimer {
+    fn drop(&mut self) {
+        if let Some((started, key)) = self.0.take() {
+            ENTRY_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+            if let Some(started) = started {
+                let micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+                CENSUS.with(|census| {
+                    *census.borrow_mut().entry(format!("time_us:{key}")).or_default() += micros
+                });
+            }
+        }
+    }
 }
 
 /// Run `f` with skeleton-mode strictness on this thread (restored on unwind).

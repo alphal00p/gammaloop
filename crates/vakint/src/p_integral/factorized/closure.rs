@@ -82,8 +82,51 @@ fn retains_masters(settings: &VakintSettings) -> bool {
         == Some(crate::RustRedMasterMode::Retain)
 }
 
-/// Highest Taylor degree accepted (the record format: QCD R* needs <= 2).
-pub const MAX_CLOSURE_TAYLOR_DEGREE: u32 = 2;
+/// The number of external-leg momenta `Q(x, ..)` in every summand of a
+/// projector (counted on its expansion; the projector is a small tensor), or
+/// `None` when the summands differ (not homogeneous).
+pub(super) fn projector_momenta(value: &FactorizedNumerator, projector: &Atom) -> Option<u32> {
+    let expanded = projector.expand();
+    let summands = match expanded.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+        _ => vec![expanded.clone()],
+    };
+    let mut count = None;
+    for summand in &summands {
+        let mut n = 0_u32;
+        summand.as_view().visitor(&mut |part| {
+            match part {
+                AtomView::Pow(p) => {
+                    let (base, exponent) = p.get_base_exp();
+                    if let AtomView::Fun(f) = base
+                        && f.get_symbol().get_name() == names::MOMENTUM
+                        && f.iter().next().and_then(|a| i64::try_from(a).ok()).and_then(|a| usize::try_from(a).ok())
+                            .and_then(|e| value.edge(e)).is_some_and(|e| e.is_external())
+                    {
+                        n += i64::try_from(exponent).ok().and_then(|x| u32::try_from(x).ok()).unwrap_or(0);
+                        return false;
+                    }
+                    true
+                }
+                AtomView::Fun(f) if f.get_symbol().get_name() == names::MOMENTUM => {
+                    if f.iter().next().and_then(|a| i64::try_from(a).ok()).and_then(|a| usize::try_from(a).ok())
+                        .and_then(|e| value.edge(e)).is_some_and(|e| e.is_external())
+                    {
+                        n += 1;
+                    }
+                    false
+                }
+                _ => true,
+            }
+        });
+        match count {
+            None => count = Some(n),
+            Some(m) if m != n => return None,
+            _ => {}
+        }
+    }
+    Some(count.unwrap_or(0))
+}
 
 fn refuse(detail: impl Into<String>) -> FactorizedError {
     FactorizedError::Closure {
@@ -490,14 +533,18 @@ impl FactorizedNumerator {
                 spec.mass_squared
             )));
         }
-        // projector: no loop momentum
+        // projector: no loop momentum. External momenta are allowed: the
+        // projector acts AFTER the Taylor step (it is not lambda-scaled and its
+        // momenta do not count in the grade), which needs every summand to
+        // carry the same number of external momenta (`projector_momenta`).
         if let Some(projector) = &self.projector {
+            if spec.taylor.is_some() && projector_momenta(self, &projector.tensor).is_none() {
+                return Err(refuse(format!(
+                    "the projector {} is not homogeneous in the external momenta (every summand must carry the same number)",
+                    projector.tensor
+                )));
+            }
             for e in momentum_ids(projector.tensor.as_view()) {
-                if spec.taylor.is_some() {
-                    return Err(refuse(format!(
-                        "the projector contains Q({e}, ..): with a Taylor step it acts after the step and must be momentum-free"
-                    )));
-                }
                 if self.edge(e).is_some_and(|edge| !edge.is_external()) {
                     return Err(refuse(format!(
                         "the projector contains the momentum of internal edge {e}"
@@ -548,12 +595,6 @@ impl FactorizedNumerator {
                 }
             }
             Some(taylor) => {
-                if taylor.degree > MAX_CLOSURE_TAYLOR_DEGREE {
-                    return Err(refuse(format!(
-                        "Taylor degree {} above {MAX_CLOSURE_TAYLOR_DEGREE}",
-                        taylor.degree
-                    )));
-                }
                 if taylor.orders != super::TaylorOrders::All {
                     return Err(refuse(format!(
                         "orders={} is not supported: only orders=all is evaluated (the top-mass drop modes have no verified record)",
@@ -758,7 +799,8 @@ fn binomial(n: i64, k: i64) -> Option<i64> {
     i64::try_from(out).ok()
 }
 
-/// `n!` (`k <= MAX_CLOSURE_TAYLOR_DEGREE`: never overflows).
+/// `n!` (`n` the Taylor degree; the record's degree is the caller's, and
+/// `taylor_coefficient_bound` refuses a degree whose coefficients overflow).
 fn factorial(n: i64) -> i64 {
     (1..=n).product::<i64>().max(1)
 }
@@ -892,7 +934,7 @@ fn contains_structure(view: AtomView<'_>, lambda: Symbol) -> bool {
 }
 
 /// `(structure, its λ-degree, block scalar)` of an expanded scalar.
-fn graded_split(expanded: &Atom, lambda: Symbol) -> Vec<(Atom, u32, Atom)> {
+fn graded_split(expanded: &Atom, lambda: Symbol, projector_grade: u32) -> Vec<(Atom, u32, Atom)> {
     let summands = match expanded.as_view() {
         AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
         AtomView::Num(_) if expanded.is_zero() => Vec::new(),
@@ -943,7 +985,9 @@ fn graded_split(expanded: &Atom, lambda: Symbol) -> Vec<(Atom, u32, Atom)> {
     groups
         .into_iter()
         .map(|(structure, scalars)| {
-            let degree = lambda_degree(structure.as_view(), lambda);
+            // the projector's own external momenta are not graded (it acts
+            // after the Taylor step)
+            let degree = lambda_degree(structure.as_view(), lambda).saturating_sub(projector_grade);
             (
                 structure.replace(Atom::var(lambda)).with(Atom::num(1)),
                 degree,
@@ -1284,10 +1328,22 @@ fn prepare(
         .iter()
         .map(|e| &e.factor)
         .chain(value.vertices.iter().map(|v| &v.factor))
-        .chain(value.projector.iter().map(|p| &p.tensor))
     {
         network *= routed_factor(value, factor, &lam, lambda, degree);
     }
+    // the projector acts after the Taylor step: routed without lambda (never
+    // truncated), its external momenta subtracted from the grade below
+    let projector_grade = match &value.projector {
+        Some(projector) => {
+            network *= routed_factor(value, &projector.tensor, &Atom::num(1), lambda, None);
+            if spec.taylor.is_some() {
+                projector_momenta(value, &projector.tensor).unwrap_or(0)
+            } else {
+                0
+            }
+        }
+        None => 0,
+    };
     // insertions (validated by `check_insertions`): coefficient x factor, a
     // factor like any other: routed and lambda-scaled (its boundary momenta),
     // truncated, R-substituted, contracted with the rest
@@ -1362,7 +1418,7 @@ fn prepare(
 
     // step 2: blocks
     let started = Instant::now();
-    let split = graded_split(&scalar, lambda);
+    let split = graded_split(&scalar, lambda, projector_grade);
     if split.is_empty() {
         return Ok(Prepared {
             boundary: None,
@@ -1519,7 +1575,7 @@ fn prepare(
             }
             let small = (structure * den_sum).expand();
             let mut coefficient = Atom::Zero;
-            for (monomial, _, number) in graded_split(&small, lambda) {
+            for (monomial, _, number) in graded_split(&small, lambda, 0) {
                 for (tensor, reduced) in reduce(&monomial)? {
                     let slot = match tensor_index.get(&tensor) {
                         Some(i) => *i,

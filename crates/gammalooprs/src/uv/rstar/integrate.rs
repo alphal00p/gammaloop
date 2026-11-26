@@ -204,8 +204,7 @@ pub fn integrate_single_mass(
         if let Some(factored) = factored {
             if crate::uv::approx::streamed::check("tensor_factors") {
                 let mut whole = source.clone();
-                whole
-                    .tensor_reduce(vakint, &tensor_settings)
+                idenso::strict::owned_by_vakint(|| whole.tensor_reduce(vakint, &tensor_settings))
                     .wrap_err("while applying the existing vacuum tensor projector")?;
                 let whole = Integrated::restore_lorentz_dimensions(&whole.numerator);
                 let equal = (&factored - &whole).expand().is_zero();
@@ -544,7 +543,7 @@ pub(super) fn tensor_reduce_by_factors(
                     numerator: key.1.clone(),
                     vectors: source.vectors.clone(),
                 };
-                term.tensor_reduce(vakint, settings).wrap_err(
+                idenso::strict::owned_by_vakint(|| term.tensor_reduce(vakint, settings)).wrap_err(
                     "while applying the existing vacuum tensor projector to an R* remainder",
                 )?;
                 let image = Integrated::restore_lorentz_dimensions(&term.numerator);
@@ -1236,7 +1235,7 @@ mod tests {
                 continue;
             }
             let mut term = source.clone();
-            term.tensor_reduce(&VAKINT, &tensor_settings)?;
+            idenso::strict::owned_by_vakint(|| term.tensor_reduce(&VAKINT, &tensor_settings))?;
             term.numerator = Integrated::restore_lorentz_dimensions(&term.numerator);
             result += cut.evaluate_split(
                 &VAKINT,

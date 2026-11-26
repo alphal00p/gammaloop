@@ -165,6 +165,55 @@ fn context() -> Option<Arc<Provenance>> {
     CONTEXT.with(|slot| slot.borrow().clone())
 }
 
+/// Whether this thread has a surrogate context (a K5 surrogate or a skeleton
+/// necklace term).
+pub(super) fn has_context() -> bool {
+    CONTEXT.with(|slot| slot.borrow().is_some())
+}
+
+/// Skeleton mode (lane nocontract): the provenance of a native skeleton's
+/// necklace term `diagram`, whose holes are `(coefficient vertex chain[0],
+/// chain length j)`. The holes carry complete renormalized two-point rows
+/// whose closed-loop signs, n_f and colour are already in the coefficient
+/// (beta applies them to the row), so their region cycles are (0, 0); the
+/// original cycles are the SKELETON's (`skeleton`, each hole one vertex, as
+/// the caller's weights count them; in the term graph a scalar chain breaks a
+/// ghost or quark loop that passes through a hole).
+pub(crate) fn skeleton_provenance(
+    skeleton: &feynkit_graph::FeynmanDiagram,
+    diagram: &feynkit_graph::FeynmanDiagram,
+    holes: &[(usize, usize)],
+) -> Result<Arc<Provenance>> {
+    let graph = skeleton.to_gamma_loop_graph(None, true)?;
+    let table = edge_table(&graph, skeleton.model());
+    let internal = table
+        .iter()
+        .filter(|(_, info)| info.source.is_some() && info.target.is_some())
+        .map(|(edge, _)| *edge)
+        .collect::<BTreeSet<_>>();
+    Ok(Arc::new(Provenance {
+        original: diagram.name().to_owned(),
+        original_cycles: (
+            closed_cycles(&table, &internal, LineKind::Fermion),
+            closed_cycles(&table, &internal, LineKind::Ghost),
+        ),
+        holes: holes
+            .iter()
+            .map(|&(vertex, loops)| Hole {
+                vertex,
+                loops,
+                cycles: (0, 0),
+            })
+            .collect(),
+    }))
+}
+
+/// Run `f` in the skeleton necklace term's context `provenance` (the K5
+/// chain form of its coefficient vertices in every record).
+pub(crate) fn in_skeleton_context<T>(provenance: Arc<Provenance>, f: impl FnOnce() -> T) -> T {
+    with_context(provenance, f)
+}
+
 /// Run `f` with `provenance` as this thread's surrogate context (restored
 /// on unwinding too).
 fn with_context<T>(provenance: Arc<Provenance>, f: impl FnOnce() -> T) -> T {
@@ -1594,7 +1643,7 @@ fn attempt_direct(
     settings.number_of_terms_in_epsilon_expansion = i64::try_from(loops)?;
     let prefactor = built.record.prefactor.total();
     let evaluate_started = Instant::now();
-    let result = evaluate_factorized_ports(vakint, &settings, &built.record, &prefactor);
+    let result = idenso::strict::owned_by_vakint(|| evaluate_factorized_ports(vakint, &settings, &built.record, &prefactor));
     attempt.evaluate_seconds = evaluate_started.elapsed().as_secs_f64();
     let value = match result {
         Ok(value) => value,

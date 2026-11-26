@@ -417,6 +417,29 @@ fn edge_debug_dump(stage: &str, expression: &Atom) {
 
 thread_local! {
     static DRESSED_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SKELETON_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` as the R* evaluation of a native skeleton necklace term (skeleton
+/// mode, lane nocontract): an integer-power graph whose hole coefficient is
+/// an ordinary vertex factor. Its records are the ordinary root, child and
+/// IR hard kinds of `uncontracted`, not the `surrogate` kind of the dressed
+/// scope it also runs in.
+pub(crate) fn in_skeleton_scope<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0;
+            SKELETON_SCOPE.with(|scope| scope.set(previous));
+        }
+    }
+    let _restore = Restore(SKELETON_SCOPE.with(|scope| scope.replace(true)));
+    f()
+}
+
+/// Whether this thread is inside [`in_skeleton_scope`].
+pub(super) fn skeleton_scope() -> bool {
+    SKELETON_SCOPE.with(|scope| scope.get())
 }
 
 /// Run `f` as the R* evaluation of a dressed skeleton (an insertion surrogate):
@@ -2760,6 +2783,7 @@ impl RStarIntegrand {
     /// loop-basis contraction reports a certificate; the edge-keeping
     /// contractions rewrite their result afterwards and report `false`.
     pub(super) fn contracted_certified(&self) -> Result<&(Atom, bool)> {
+        let _site = idenso::strict::site_guard("remainder");
         if let Some(contracted) = self.contracted.get() {
             return Ok(contracted);
         }
@@ -3167,8 +3191,7 @@ impl RStarIntegrand {
         timing.conversion = timing.lap();
         drop(conversion_stage);
         let backend_stage = StageSpan::new("gamma.physical_integral.backend");
-        let integrated = vakint
-            .evaluate_integral(&settings, input.as_view())
+        let integrated = idenso::strict::owned_by_vakint(|| vakint.evaluate_integral(&settings, input.as_view()))
             .wrap_err("while integrating a physical UV spinney remainder")?;
         timing.backend = timing.lap();
         drop(backend_stage);
@@ -3575,6 +3598,7 @@ impl RStarIntegrand {
     /// The previous hard Taylor path: contract the whole routed expression,
     /// then scale and truncate it. Kept as the reference for [`Self::taylor`].
     fn taylor_contracted(&self, degree: usize) -> Result<Atom> {
+        let _site = idenso::strict::site_guard("taylor");
         self.ensure_untruncated("the hard Taylor expansion")?;
         let parameter = symbol!("rstar_hard_taylor"; Scalar);
         let scaled = Self::scale_edges(self.expression()?, &self.soft_edges, parameter);
@@ -4262,6 +4286,7 @@ impl RStarIntegrand {
 
     /// Use exactly the ordinary R operation's tensor and dimension restoration.
     pub fn finish_tensor(expression: Atom, unique_id: usize) -> Result<Atom> {
+        let _site = idenso::strict::site_guard("finish_tensor");
         let _stage = StageSpan::new("gamma.tensor_restoration");
         // Restore compact external scalar products before opening Vakint's
         // remaining dot shorthand. Both physical quotients and normalized
@@ -4420,6 +4445,7 @@ impl RStarIntegrand {
         &self,
         sink: &mut dyn FnMut(Atom) -> Result<()>,
     ) -> Result<bool> {
+        let _site = idenso::strict::site_guard("remainder_stream");
         let mode = uv_stream();
         if mode == UvStream::Off
             || !uv_child_edge_remainder()
