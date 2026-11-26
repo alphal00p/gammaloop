@@ -894,13 +894,6 @@ impl CountertermCache {
         // Terminal sink (I2, R5; review-scope finding 4): no counterterm-cache
         // access inside a terminal lowering. Every lookup passes here.
         crate::uv::rstar::sink::refuse_if_armed("CountertermCache::lookup")?;
-        // Census owner of the fill (sink r7, review 8 finding 7).
-        let owner = if kind.insertion() {
-            crate::uv::rstar::strict::Owner::Insertion
-        } else {
-            crate::uv::rstar::strict::Owner::Child
-        };
-        let compute = move || crate::uv::rstar::strict::with_owner(owner, compute);
         // Sampled verify: a fresh value is computed in a private cold cache.
         if let Some(cold) = COLD_CACHE.with(|cold| cold.borrow().clone())
             && !std::ptr::eq(Arc::as_ptr(&cold), self)
@@ -955,6 +948,13 @@ impl CountertermCache {
         // removed, the computing lookup returns the error unstored, and a
         // lookup that only waited on that entry computes again under its own
         // budget (MATRIX-R45 review, nested-and-cache finding 1).
+        // Census owner of the fill (sink r7, review 8 finding 7).
+        let owner = if kind.insertion() {
+            crate::uv::rstar::strict::Owner::Insertion
+        } else {
+            crate::uv::rstar::strict::Owner::Child
+        };
+        let compute = move || crate::uv::rstar::strict::with_owner(owner, compute);
         let mut compute = Some(compute);
         let mut rounds = 0_usize;
         // The filler's own value when the open-line transport cannot store it.
