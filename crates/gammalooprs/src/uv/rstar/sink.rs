@@ -315,10 +315,11 @@ pub struct RootStats {
     pub fc_split_s: f64,
     pub fc_tensor_reduce_s: f64,
     pub fc_lower_s: f64,
-    /// The root's IR outer integrals of >= 1 loop evaluated immediately
-    /// (not yet record calls on the factorised pipeline: they reach vakint
-    /// through GammaLoop's IR boundary); 0 = the root captures completely.
-    pub ir_outer_immediate: u32,
+    /// The root's IR corrections, evaluated immediately on both legs (the
+    /// correction enters through `hard_moments` of H(γ)'s evaluated value;
+    /// no record of it is deferred yet). With `ordinary_immediate`, 0 means
+    /// the root captures completely.
+    pub ir_corrections_immediate: u32,
     /// The root's ordinary remainders whose record the builder declined by
     /// design (`one_loop_tree_cut`): evaluated immediately on today's path,
     /// as without a request (one disposition each for R16).
@@ -1205,12 +1206,9 @@ impl RootSlot {
         self.stats.boundary_terms += 1;
     }
 
-    /// An IR outer integral of `loops` loops of this root, evaluated
-    /// immediately (counted when `loops >= 1`).
-    pub(super) fn note_ir_outer(&mut self, loops: usize) {
-        if loops >= 1 {
-            self.stats.ir_outer_immediate += 1;
-        }
+    /// An IR correction of this root, evaluated immediately.
+    pub(super) fn note_ir_correction(&mut self) {
+        self.stats.ir_corrections_immediate += 1;
     }
 
     /// H4: one of this root's ordinary remainders enters the ordinary loop

@@ -1924,7 +1924,18 @@ impl<'a> Evaluation<'a> {
             // moments route of closed.rs, which contracted on the GammaLoop
             // side, is removed): the whole correction from its integrated hard
             // part H(γ), every Taylor order; a decline is a hard error.
-            prepared += self.ir_correction_child(correction_index, correction)?;
+            // Terminal sink: a claimed root's IR correction is evaluated
+            // immediately on both legs (its value enters through
+            // `hard_moments` of H(γ)'s value: no record of it can be deferred
+            // yet); census owner `immediate`, counted per root.
+            prepared += if let Some(slot) = self.terminal.as_mut() {
+                slot.note_ir_correction();
+                super::strict::with_owner(super::strict::Owner::Immediate, || {
+                    self.ir_correction_child(correction_index, correction)
+                })?
+            } else {
+                self.ir_correction_child(correction_index, correction)?
+            };
         }
         let result = -self.poles(&prepared)?;
         self.log_top_level();
