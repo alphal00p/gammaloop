@@ -91,7 +91,7 @@ fn necklace(length: usize, transform: impl Fn(Atom) -> Atom) -> Result<(Graph, F
             NumeratorInterface::export(skeleton.projector()).0,
             NumeratorInterface::export(skeleton.numerator_prefactor()).0,
         ],
-    )?));
+    )?)?);
     let [near, _] = skeleton.hole_boundary(HOLE)?;
     let carrier = skeleton
         .edges()
