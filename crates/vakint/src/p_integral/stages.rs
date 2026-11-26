@@ -419,6 +419,19 @@ impl InputValidity {
     }
 }
 
+/// The producer versions of a merge: the sorted, deduplicated union of the
+/// comma-separated versions of both sides (independent of the merge order;
+/// external review 3, finding 10).
+fn merged_versions(left: &str, right: &str) -> String {
+    left.split(',')
+        .chain(right.split(','))
+        .filter(|version| !version.is_empty())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// The weaker of two header input-validity spellings (a merge).
 fn weaker_inputs(left: &str, right: &str) -> String {
     for spelling in [INPUTS_UNSTATED, INPUTS_CERTIFIED, INPUTS_EXACT] {
@@ -802,6 +815,28 @@ impl StageHeader {
         Ok(())
     }
 
+    /// The header fields a value depends on (library, families,
+    /// presentations, ε, μ, normalisation, dot notation, finalizer and
+    /// remnant mode), as one line for value fingerprints: captures with
+    /// different value semantics never share a fingerprint (external review
+    /// 3, finding 10). The audit fields, the input-validity label and the
+    /// lowering-only modes are left out.
+    pub(crate) fn semantic_identity(&self) -> String {
+        format!(
+            "header library {} families {} presentations {:?} epsilon {} mu_r_sq {} \
+             normalization {} dot_notation {} finalizer {} remnant_mode {}\n",
+            self.library,
+            self.families,
+            self.presentations,
+            self.epsilon,
+            self.mu_r_sq,
+            self.normalization,
+            self.dot_notation,
+            self.finalizer,
+            self.remnant_mode
+        )
+    }
+
     /// The remnant mode of a merge of captures with these headers: equal
     /// modes, or the mode of the side that has one (`none` is neutral);
     /// `Incompatible` for two different modes.
@@ -822,6 +857,7 @@ impl StageHeader {
     fn merge_from(&mut self, other: &Self) -> Result<(), StageError> {
         self.remnant_mode = self.combined_remnant_mode(other)?;
         self.input_validity = weaker_inputs(&self.input_validity, &other.input_validity);
+        self.vakint = merged_versions(&self.vakint, &other.vakint);
         merge_provenance(&mut self.provenance, &other.provenance);
         self.origin = "merged".to_owned();
         Ok(())
@@ -1348,6 +1384,7 @@ impl LoweredCapture {
         let mut hasher = blake3::Hasher::new();
         hasher.update(STAGE_SEMANTICS.as_bytes());
         hasher.update(b"\n");
+        hasher.update(self.header.semantic_identity().as_bytes());
         for CanonicalGroup {
             context,
             group,
@@ -2602,8 +2639,14 @@ fn reduction_line(settings: &VakintSettings) -> String {
 /// The canonical order of reduced entries: context, loops, head, scale power
 /// and spectator by canonical text, then the terms digest (entries of the
 /// same channel from merged captures), the same in every process and for
-/// every merge order.
-fn entry_order_key(entry: &ReducedEntry) -> (String, usize, String, i64, String, String) {
+/// every merge order. Entries with equal terms digests are ordered by the
+/// remaining fields the writer emits (nonzero conditions, then the
+/// diagnostic integral names), so that the written bytes do not depend on
+/// the merge order either (external review 3, finding 10).
+#[allow(clippy::type_complexity)]
+fn entry_order_key(
+    entry: &ReducedEntry,
+) -> (String, usize, String, i64, String, String, Vec<String>, Vec<String>) {
     (
         entry.context.canonical(),
         entry.loops,
@@ -2611,6 +2654,13 @@ fn entry_order_key(entry: &ReducedEntry) -> (String, usize, String, i64, String,
         entry.scale_power,
         entry.spectator.to_canonical_string(),
         entry.channel.digest.clone(),
+        entry
+            .channel
+            .nonzero_conditions
+            .iter()
+            .map(|condition| condition.to_expression().to_canonical_string())
+            .collect(),
+        entry.channel.integrals.iter().cloned().collect(),
     )
 }
 
@@ -2659,6 +2709,8 @@ impl ReducedCapture {
         let mut hasher = blake3::Hasher::new();
         hasher.update(STAGE_SEMANTICS.as_bytes());
         hasher.update(b"\nreduced\n");
+        hasher.update(self.header.semantic_identity().as_bytes());
+        hasher.update(format!("reduction {}\n", self.reduction).as_bytes());
         for (context, group) in self.canonical_groups() {
             hasher.update(
                 format!(
@@ -2940,6 +2992,13 @@ impl SeriesCapture {
         epsilon: Symbol,
         exact_through: i64,
     ) -> Result<Self, StageError> {
+        if epsilon.get_name() != settings_symbol(&header.epsilon).get_name() {
+            return Err(StageError::Invalid(format!(
+                "the series variable {} is not the header's epsilon {}",
+                epsilon.get_name(),
+                header.epsilon
+            )));
+        }
         let expanded = value.expand();
         let mut powers = BTreeMap::<i64, Atom>::new();
         let mut add = |term: AtomView| -> Result<(), StageError> {
