@@ -2169,7 +2169,9 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Highlight regressions add compile-time fixtures to their test producers.
 # Production asset cleanup and fixture ownership follow the existing
 # source tiers.
-digest = "43208b54047937df15394d844a61da6317a5e737"
+# No-impact attestation 2026-11-26: Native lane regression fixtures are
+# compile-time test inputs. Production and runtime source ownership is unchanged.
+digest = "80650f795349c84db8aad993372cac8c9899cf17"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
