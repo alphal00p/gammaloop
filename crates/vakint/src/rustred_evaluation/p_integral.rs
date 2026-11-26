@@ -2072,27 +2072,108 @@ fn key_inputs(
         .collect()
 }
 
+/// Where [`key_dump`] writes: `VAKINT_P_KEY_DUMP=<file>` appends
+/// `loops<TAB>presentation<TAB>powers` lines to the file (format unchanged);
+/// `VAKINT_P_KEY_DUMP=stderr` writes `VAKINT_P_KEY<TAB>loops<TAB>presentation
+/// <TAB>powers<TAB>context` lines to standard error, where they interleave in
+/// order with the caller's own progress marks (lane preq: request files of
+/// the keys every ladder entry sends to RustRed). The context is the record
+/// label and depth set by [`key_dump_context`], `-` outside a record.
+enum KeyDumpTarget {
+    File(std::sync::Mutex<std::fs::File>),
+    Stderr,
+}
+
+static KEY_DUMP: std::sync::LazyLock<Option<KeyDumpTarget>> = std::sync::LazyLock::new(|| {
+    let path = std::env::var_os("VAKINT_P_KEY_DUMP")?;
+    if path == "stderr" {
+        return Some(KeyDumpTarget::Stderr);
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .ok()
+        .map(|file| KeyDumpTarget::File(std::sync::Mutex::new(file)))
+});
+
+thread_local! {
+    static KEY_DUMP_CONTEXT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The context of the keys dumped on this thread until the guard drops (the
+/// previous context is restored). `context` is only called when the dump
+/// writes to standard error.
+#[must_use]
+pub(crate) struct KeyDumpContext(Option<Option<String>>);
+
+impl Drop for KeyDumpContext {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.take() {
+            KEY_DUMP_CONTEXT.with(|slot| *slot.borrow_mut() = previous);
+        }
+    }
+}
+
+pub(crate) fn key_dump_context(context: impl FnOnce() -> String) -> KeyDumpContext {
+    if !matches!(KEY_DUMP.as_ref(), Some(KeyDumpTarget::Stderr)) {
+        return KeyDumpContext(None);
+    }
+    let text = context().replace(['\t', '\n'], " ");
+    KeyDumpContext(Some(KEY_DUMP_CONTEXT.with(|slot| slot.borrow_mut().replace(text))))
+}
+
+/// The keys of a lowered capture (stage c, no reduction) on the standard
+/// error dump ([`KeyDumpTarget::Stderr`]), distinct per capture, with the
+/// given context: what a capture-only run sends to RustRed later.
+pub(crate) fn key_dump_captured<'a>(
+    context: impl FnOnce() -> String,
+    rows: impl Iterator<Item = (usize, u32, &'a [i64])>,
+) {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    if !matches!(KEY_DUMP.as_ref(), Some(KeyDumpTarget::Stderr)) {
+        return;
+    }
+    let keys = rows
+        .map(|(loops, presentation, powers)| (loops, presentation, powers.to_vec()))
+        .collect::<BTreeSet<_>>();
+    let context = context().replace(['\t', '\n'], " ");
+    let mut text = String::new();
+    for (loops, presentation, powers) in keys {
+        let _ = writeln!(text, "VAKINT_P_KEY\t{loops}\t{presentation}\t{powers:?}\t{context}");
+    }
+    let _ = std::io::stderr().lock().write_all(text.as_bytes());
+}
+
 fn key_dump<'a>(loops: usize, keys: impl Iterator<Item = &'a (PresentationId, Vec<i64>)>) {
-    static FILE: std::sync::LazyLock<Option<std::sync::Mutex<std::fs::File>>> =
-        std::sync::LazyLock::new(|| {
-            let path = std::env::var_os("VAKINT_P_KEY_DUMP")?;
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-                .ok()
-                .map(std::sync::Mutex::new)
-        });
-    let Some(file) = FILE.as_ref() else {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    let Some(target) = KEY_DUMP.as_ref() else {
         return;
     };
     let mut text = String::new();
-    for (presentation, powers) in keys {
-        use std::fmt::Write as _;
-        let _ = writeln!(text, "{loops}\t{}\t{powers:?}", presentation.0);
+    match target {
+        KeyDumpTarget::File(file) => {
+            for (presentation, powers) in keys {
+                let _ = writeln!(text, "{loops}\t{}\t{powers:?}", presentation.0);
+            }
+            let _ = file.lock().unwrap().write_all(text.as_bytes());
+        }
+        KeyDumpTarget::Stderr => {
+            let context = KEY_DUMP_CONTEXT
+                .with(|slot| slot.borrow().clone())
+                .unwrap_or_else(|| "-".to_owned());
+            for (presentation, powers) in keys {
+                let _ = writeln!(
+                    text,
+                    "VAKINT_P_KEY\t{loops}\t{}\t{powers:?}\t{context}",
+                    presentation.0
+                );
+            }
+            let _ = std::io::stderr().lock().write_all(text.as_bytes());
+        }
     }
-    use std::io::Write as _;
-    let _ = file.lock().unwrap().write_all(text.as_bytes());
 }
 
 pub(crate) fn reduce_requests_folded(
