@@ -2427,11 +2427,14 @@ impl MassiveClosure {
         }
         Self::check_scalar(masters, head)?;
         let mut spectators = Vec::with_capacity(terms.len());
+        let mut prepared_atoms = std::collections::BTreeMap::<(i64, i64), Atom>::new();
         for (radial_power, shift, coefficient) in terms {
             let coefficient = Atom::num(self.radial_sign(radial_power)) * coefficient;
             let Some(prepared) = laurent::Spectator::new(&coefficient, epsilon) else {
+                dump_finalize_decline("spectator", cut_loops, &coefficient, masters, spectator);
                 return Ok(None);
             };
+            prepared_atoms.insert((radial_power, shift), coefficient.clone());
             spectators.push((radial_power, shift, prepared));
         }
         let mut result = Atom::Zero;
@@ -2446,6 +2449,8 @@ impl MassiveClosure {
             let Some(value) =
                 laurent::expand_factored(prefactor, masters, &prepared, epsilon, target)?
             else {
+                let coefficient = prepared_atoms.get(&(radial_power, shift)).cloned().unwrap_or_default();
+                dump_finalize_decline("expand_factored", cut_loops, &coefficient, masters, spectator);
                 return Ok(None);
             };
             result += value;
@@ -3441,4 +3446,31 @@ fn has_residual(expression: &Atom) -> bool {
         !found
     });
     found
+}
+
+/// DIAGNOSTIC (lane vsr-d): with `VAKINT_FINALIZE_DECLINE_DUMP=<file>`, append
+/// one JSON line per declined factored finalisation. Off by default.
+fn dump_finalize_decline(
+    site: &str,
+    cut_loops: usize,
+    coefficient: &Atom,
+    masters: &Atom,
+    spectator: &Atom,
+) {
+    let Some(path) = std::env::var_os("VAKINT_FINALIZE_DECLINE_DUMP") else {
+        return;
+    };
+    let reason = laurent::LAST_DECLINE.with(|cell| cell.get());
+    let line = serde_json::json!({
+        "site": site,
+        "reason": reason,
+        "cut_loops": cut_loops,
+        "coefficient": coefficient.to_canonical_string(),
+        "spectator": spectator.to_canonical_string(),
+        "masters": masters.to_canonical_string(),
+    });
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+    }
 }

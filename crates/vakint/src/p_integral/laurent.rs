@@ -840,6 +840,15 @@ pub(crate) fn expand_with(
     Ok(total.expand())
 }
 
+// DIAGNOSTIC (lane vsr-d): the reason of the last factored-finalisation decline
+// on this thread, read by `massive::dump_finalize_decline`.
+thread_local! {
+    pub(crate) static LAST_DECLINE: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+pub(crate) fn note_decline(reason: &'static str) {
+    LAST_DECLINE.with(|cell| cell.set(reason));
+}
+
 /// A spectator of [`expand_factored`]: an exact rational function of `ε`
 /// (spectator symbols allowed) without Γ functions or exponentials, prepared
 /// once for its exact valuation and series.
@@ -850,6 +859,7 @@ impl Spectator {
     /// denominator depends on another symbol (the caller expands the product).
     pub(crate) fn new(spectator: &Atom, epsilon: Symbol) -> Option<Self> {
         if !Self::epsilon_denominators(spectator.as_view(), epsilon) {
+            note_decline("spectator:epsilon_denominators");
             return None;
         }
         let split = split(
@@ -857,8 +867,10 @@ impl Spectator {
             epsilon,
         );
         if !split.exponent.is_empty() {
+            note_decline("spectator:exponent");
             return None;
         }
+        note_decline("spectator:rational_series");
         let _stage = crate::stage_timing::StageSpan::new("vakint.p_integral.spectator_prepare");
         rational_series::RationalSeries::new(&split.rational, epsilon).map(Self)
     }
@@ -970,6 +982,7 @@ pub(crate) fn expand_factored(
     // split, not mistaken for symbolic rational denominators.
     if !Spectator::scalar_denominators(split(prefactor, epsilon).rational.as_view(), epsilon, true)
     {
+        note_decline("factored:prefactor_denominators");
         return Ok(None);
     }
     let inner_order = order - spectator_valuation;
@@ -980,6 +993,7 @@ pub(crate) fn expand_factored(
     let mut inner = std::collections::BTreeMap::<i64, Vec<Atom>>::new();
     for (monomial, coefficient) in expanded.coefficient_list::<i16>(&masters) {
         if !Spectator::scalar_denominators(coefficient.as_view(), epsilon, true) {
+            note_decline("factored:master_coefficient_denominators");
             return Ok(None);
         }
         let Some(term) = monomial_term(
@@ -996,6 +1010,7 @@ pub(crate) fn expand_factored(
             continue;
         };
         if term.order() < inner_order {
+            note_decline("factored:inner_tail");
             return Ok(None);
         }
         for (index, coefficient) in term.coefficients.into_iter().enumerate() {
@@ -1035,6 +1050,7 @@ pub(crate) fn expand_factored(
         let _stage = crate::stage_timing::StageSpan::new("vakint.p_integral.spectator_series");
         spectator.0.series(order - inner_valuation)
     }) else {
+        note_decline("factored:spectator_series");
         return Ok(None);
     };
     Ok(Some(inner.mul(&outer, order).to_atom(epsilon).expand()))
