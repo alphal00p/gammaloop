@@ -8,6 +8,7 @@ use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::function;
 use symbolica::transcendental::gamma;
 
+use super::route_census::{self, Site};
 use super::{ReducedPropagatorValue, external_head, forcer, laurent};
 use crate::symbols::S;
 use crate::utils::simplify_real;
@@ -707,6 +708,12 @@ impl MassiveClosure {
         }
         let mode = lowering_mode();
         if mode == "legacy" {
+            route_census::fallback(Site::LoweringLegacy, || {
+                format!(
+                    "VAKINT_LOWERING=legacy sends {} closures to the expanded ordinary path",
+                    inputs.len()
+                )
+            })?;
             let ordinary = inputs
                 .iter()
                 .map(|(closure, input)| (closure.clone(), input.ordinary()))
@@ -723,15 +730,21 @@ impl MassiveClosure {
             })?;
             let direct_seconds = started.elapsed().as_secs_f64();
             let (value, declined) = match direct {
-                Ok(value) => (value, None),
+                Ok(value) => {
+                    route_census::route(Site::DirectClosure);
+                    (value, None)
+                }
                 Err(declined) => {
+                    route_census::fallback(Site::DirectClosureDeclined, || {
+                        format!("the direct reader declined a closure: {}", declined.0)
+                    })?;
                     let value = Self::evaluate_batch(
                         vakint,
                         settings,
                         &[(closure.clone(), input.ordinary())],
                     )?
                     .pop()
-                    .unwrap_or_default();
+                    .ok_or_else(|| super::invalid("the ordinary path returned no value"))?;
                     (value, Some(declined.0))
                 }
             };
@@ -1121,6 +1134,9 @@ impl MassiveClosure {
                         }
                     }
                     None => {
+                        route_census::fallback(Site::DirectSumDeclined, || {
+                            format!("the direct reader declined closure {index} of a direct sum")
+                        })?;
                         result += Self::evaluate_batch(
                             vakint,
                             settings,
@@ -1214,6 +1230,9 @@ impl MassiveClosure {
                         }
                     }
                     None => {
+                        route_census::fallback(Site::DirectSumDeclined, || {
+                            format!("the direct reader declined closure {index} of a direct sum")
+                        })?;
                         for (result, settings) in results.iter_mut().zip(settings) {
                             *result += Self::evaluate_batch(
                                 vakint,
@@ -1823,6 +1842,10 @@ impl MassiveClosure {
         let Some(expression) = Self::mark_radial(expression, head, settings) else {
             return Err(integer_error);
         };
+        // A classification by the marker, not a fallback: the integer reading
+        // refuses every expression with a marker (a power of a non-square or a
+        // p-dependent coefficient), and without one its error stands.
+        route_census::route(Site::RadialAnalytic);
         let mut terms = Vec::new();
         for (power, coefficient) in expression.coefficient_list::<i16>(&[&marker]) {
             let shift = if power.is_one() {
@@ -2022,6 +2045,7 @@ impl MassiveClosure {
                 .collect::<Vec<_>>();
             value += self.finalize(vakint, &values, physical, head, settings, mode)?;
         }
+        route_census::route(Site::RaisedCut);
         Ok(Some(value))
     }
 
@@ -2107,7 +2131,8 @@ impl MassiveClosure {
                 && !has_residual(&value.reduced)
                 && !value.spectator.as_ref().is_some_and(has_epsilon_tag)
                 && let Some(spectator) = &value.spectator
-                && let Some(finalized) = self.finalize_factored(
+            {
+                if let Some(finalized) = self.finalize_factored(
                     &value.reduced,
                     spectator,
                     value.scale_power,
@@ -2115,10 +2140,16 @@ impl MassiveClosure {
                     head,
                     settings,
                     &mut prefactors,
-                )?
-            {
-                result += finalized;
-                continue;
+                )? {
+                    route_census::route(Site::FinalizeFactored);
+                    result += finalized;
+                    continue;
+                }
+                route_census::fallback(Site::FinalizeJointExpansion, || {
+                    format!(
+                        "the factored finalisation of {request} declined (a spectator that is not an admitted rational series, or an expansion of the masters that declined)"
+                    )
+                })?;
             }
             // The backend has already reduced a scalar numerator. Its PG(x,y)
             // factors are scalar master tags, not two-index vectors for the

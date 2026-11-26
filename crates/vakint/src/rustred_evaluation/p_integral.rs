@@ -320,7 +320,32 @@ pub(super) fn reduce_one(
     if let Some(dump) = dump {
         dump.finish(library, &result)?;
     }
-    result.map_err(|error| reduction_error(error, integrals))
+    let reduction = result.map_err(|error| reduction_error(error, integrals))?;
+    note_outside_certified(&reduction, integrals)?;
+    Ok(reduction)
+}
+
+/// Keys of `reduction` outside the certified sets of their boxed nodes: a
+/// fallback site per key ([`crate::p_integral::route_census`]).
+fn note_outside_certified(
+    reduction: &PReduction,
+    integrals: &BTreeSet<String>,
+) -> Result<(), RustRedEvaluationError> {
+    use crate::p_integral::route_census::{Site, fallback_n};
+    if reduction.outside_certified.is_empty() {
+        return Ok(());
+    }
+    fallback_n(
+        Site::RustRedOutsideCertified,
+        reduction.outside_certified.len() as u64,
+        || {
+            format!(
+                "RustRed reduced {} keys outside the certified sets (reducing {integrals:?})",
+                reduction.outside_certified.len()
+            )
+        },
+    )
+    .map_err(|error| invalid(error.to_string()))
 }
 
 /// Exponents of the slots in a polynomial of affine slot forms.
@@ -794,6 +819,9 @@ pub(crate) struct FoldedRequest {
     split_channels: usize,
     integral: String,
     pairs: usize,
+    /// Why the direct reader did not lower the request (the ordinary split
+    /// did), for the route census of a memo hit; `None`: lowered directly.
+    declined: Option<&'static str>,
 }
 
 /// The identity of a request: what its split and lowering depend on (the
@@ -905,6 +933,7 @@ fn fold_request(
     forms: &mut BTreeMap<PresentationId, BTreeMap<PDot, AffineSlotForm>>,
     epsilon: Symbol,
 ) -> Result<Arc<FoldedRequest>, VakintError> {
+    use crate::p_integral::route_census::{self as census, Site};
     let _timing = crate::timing::lower();
     let key = request_memo_enabled().then(|| RequestKey {
         epsilon,
@@ -918,12 +947,29 @@ fn fold_request(
         && let Some(found) = handle.request_memo().get(key)
     {
         with_stats(|stats| stats.memo_hits += 1);
+        if let Some(reason) = found.declined {
+            census::fallback(Site::RequestDeclined, || {
+                format!(
+                    "{} (memoised from an earlier call): {reason}",
+                    integral_name(request)
+                )
+            })?;
+        }
         return Ok(found);
     }
     // vk5l-physrun (rule 17): every request first through the direct reader
     // (Horner over its loop-factor trie) and the Horner slot substitution; the
     // folded inputs are those of the split and lowering below, which run when
     // the direct lowering declines. VAKINT_P_DIRECT_REQUESTS=off skips it.
+    let mut declined_reason = None;
+    if !direct_requests_enabled() {
+        census::fallback(Site::RequestDirectOff, || {
+            format!(
+                "VAKINT_P_DIRECT_REQUESTS=off sends {} to the ordinary split",
+                integral_name(request)
+            )
+        })?;
+    }
     if direct_requests_enabled() {
         let started = std::time::Instant::now();
         let mut direct_stats = super::p_lowering::DirectStats::default();
@@ -932,6 +978,18 @@ fn fold_request(
         // Helper VH lane refpath: which requests the direct lowering takes
         // (`None`) or declines (the reason), for an active gate observer.
         super::p_gate::observe_direct(lowered.as_ref().err().map(|declined| declined.0));
+        if let Err(declined) = &lowered {
+            census::fallback(Site::RequestDeclined, || {
+                format!(
+                    "the direct reader declined {}: {}",
+                    integral_name(request),
+                    declined.0
+                )
+            })?;
+            declined_reason = Some(declined.0);
+        } else {
+            census::route(Site::RequestDirect);
+        }
         if let Ok(folded) = lowered {
             let split_channels = folded.len();
             let mut pairs = 0;
@@ -957,6 +1015,7 @@ fn fold_request(
                 split_channels,
                 integral: integral_name(request),
                 pairs,
+                declined: None,
             });
             if let Some(key) = key {
                 let max_pairs = settings
@@ -1151,6 +1210,7 @@ fn fold_request(
         split_channels,
         integral: integral_name(request),
         pairs,
+        declined: declined_reason.or(Some("VAKINT_P_DIRECT_REQUESTS=off")),
     });
     if let Some(key) = key {
         let max_pairs = settings
@@ -2028,6 +2088,17 @@ pub(crate) fn reduce_folded_channels(
                 .map(|(at, _)| *at)
                 .collect();
             let replay = FoldMode::channel_replay() && shared.len() >= 2;
+            if replay {
+                crate::p_integral::route_census::fallback(
+                    crate::p_integral::route_census::Site::ChannelReplay,
+                    || {
+                        format!(
+                            "{} {loops}-loop channels would be replayed together, and RustRed falls back to one reduction per channel on a failed zero check",
+                            shared.len()
+                        )
+                    },
+                )?;
+            }
             let note = format!(
                 "loops {loops}: channel complexities {:?}, top {top}, recorded together {:?}",
                 members.iter().map(|(_, w)| *w).collect::<Vec<_>>(),
@@ -2135,6 +2206,7 @@ pub(crate) fn reduce_folded_channels(
                 super::p_relations::count_table_steps(
                     reduction.statistics.work.rule_applications() as u64,
                 );
+                note_outside_certified(&reduction, &integrals)?;
                 if reduction.dimension != loops as i64 {
                     return Err(invalid(format!(
                         "a {loops}-loop request returned a reduction of dimension {}",

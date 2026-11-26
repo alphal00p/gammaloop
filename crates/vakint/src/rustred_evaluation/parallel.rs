@@ -40,34 +40,41 @@ pub(crate) fn map_ordered_by_cost<T: Sync, R: Send>(
     order.sort_by_key(|index| std::cmp::Reverse(cost(&items[*index])));
     let budget = ResourceBudget::capture_current();
     let request = crate::Cancellation::current();
+    // The caller's strict scope (p_integral::route_census); each worker's
+    // route counts are added to the caller's thread.
+    let census = crate::p_integral::route_census::Inherited::capture();
     let next = AtomicUsize::new(0);
     let mut results = (0..items.len()).map(|_| None).collect::<Vec<_>>();
     std::thread::scope(|scope| {
         let handles = (0..workers)
             .map(|_| {
                 scope.spawn(|| {
-                    budget.run_captured(|| {
-                        let work = || {
-                            let mut done = Vec::new();
-                            loop {
-                                let Some(&index) = order.get(next.fetch_add(1, Ordering::Relaxed))
-                                else {
-                                    break done;
-                                };
-                                done.push((index, task(index, &items[index])));
+                    census.run(|| {
+                        budget.run_captured(|| {
+                            let work = || {
+                                let mut done = Vec::new();
+                                loop {
+                                    let Some(&index) =
+                                        order.get(next.fetch_add(1, Ordering::Relaxed))
+                                    else {
+                                        break done;
+                                    };
+                                    done.push((index, task(index, &items[index])));
+                                }
+                            };
+                            match &request {
+                                Some(request) => request.run(work),
+                                None => work(),
                             }
-                        };
-                        match &request {
-                            Some(request) => request.run(work),
-                            None => work(),
-                        }
+                        })
                     })
                 })
             })
             .collect::<Vec<_>>();
         for handle in handles {
             match handle.join() {
-                Ok(done) => {
+                Ok((done, counts)) => {
+                    crate::p_integral::route_census::merge(&counts);
                     for (index, result) in done {
                         results[index] = Some(result);
                     }

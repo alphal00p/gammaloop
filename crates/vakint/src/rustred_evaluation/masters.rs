@@ -1016,6 +1016,17 @@ impl MasterCatalog {
                 ))
             })?;
         let Some(recorded) = recorded else {
+            if fallback.is_some() {
+                crate::p_integral::route_census::fallback(
+                    crate::p_integral::route_census::Site::ConstantDefinitionLegacy,
+                    || {
+                        format!(
+                            "finite constant {name} has no recorded symbolic definition; the definition would be rebuilt from legacy metadata"
+                        )
+                    },
+                )
+                .map_err(|error| failure(error.to_string()))?;
+            }
             return Ok(fallback);
         };
         let definition = vk_parse!(recorded).map_err(|error| {
@@ -1380,7 +1391,10 @@ impl MasterCatalog {
             }
             return match self.finalize_aliased(&raw, settings, loop_count, mode) {
                 None => direct,
-                Some(Err(error)) if Self::lacks_master_data(&error) => direct,
+                Some(Err(error)) if Self::lacks_master_data(&error) => {
+                    alias_lacks_data(&error, &direct)?;
+                    direct
+                }
                 Some(result) => result,
             };
         }
@@ -1418,7 +1432,10 @@ impl MasterCatalog {
         }
         match aliased {
             None => direct,
-            Some(Err(error)) if Self::lacks_master_data(&error) => direct,
+            Some(Err(error)) if Self::lacks_master_data(&error) => {
+                alias_lacks_data(&error, &direct)?;
+                direct
+            }
             Some(result) => result,
         }
     }
@@ -1983,6 +2000,22 @@ impl MasterCatalog {
         // leaves when the complete Laurent coefficient is evaluated.
         Ok(result)
     }
+}
+
+/// The alias pass of [`MasterCatalog::finalize`] lacks master data and the
+/// direct pass's value would be used: a fallback site
+/// ([`crate::p_integral::route_census`]) when that value exists.
+fn alias_lacks_data(
+    error: &VakintError,
+    direct: &Result<Atom, VakintError>,
+) -> Result<(), VakintError> {
+    if direct.is_err() {
+        return Ok(());
+    }
+    crate::p_integral::route_census::fallback(
+        crate::p_integral::route_census::Site::VacuumAliasLacksData,
+        || format!("the alias pass of a vacuum finalisation lacks master data ({error})"),
+    )
 }
 
 #[cfg(test)]
