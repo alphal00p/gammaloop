@@ -5099,7 +5099,7 @@ impl<'a> Evaluation<'a> {
     /// counted, never an error, except the vakint gates under STRICT.
     /// Read from the remainder's region alone (its loop count), so that it is
     /// decided before the remainder is built.
-    fn boundary_admits(&self, region: &super::GraphRegion) -> std::result::Result<(), String> {
+    fn boundary_admits(&self, _region: &super::GraphRegion) -> std::result::Result<(), String> {
         if self.closed_root.is_none() {
             // GAMMALOOP_CHILD_BOUNDARY: a closed child that is not admitted
             // names its reason.
@@ -5115,16 +5115,6 @@ impl<'a> Evaluation<'a> {
         // A one-loop root remainder (`region.loops < 2`, a tree cut) is admitted:
         // vakint's remainder boundary closes a loop-free pattern exactly
         // (lane vakint-single-route, fix B; orchestrator B.1).
-        // Interim (merge into beta/skeleton-next): under a terminal-sink
-        // request the claimed root's one-loop remainders keep the tree-cut
-        // route, captured as K1 at the closure flush (H8a) and counted for R16,
-        // as the sink was built and validated; the sink's boundary hook H6
-        // takes ordinary remainders of >= 2 loops only. Without a request
-        // (`terminal` is None) nothing changes. Moving K1 onto H6 is the
-        // sink's own work package (lane-sink HANDOVER §5, review 7 note 10).
-        if self.terminal.is_some() && region.loops < 2 {
-            return Err("one_loop_tree_cut".into());
-        }
         if !RStarIntegrand::plain_remainder_contraction() {
             return Err("edge_contraction".into());
         }
