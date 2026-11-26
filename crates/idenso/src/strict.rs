@@ -43,6 +43,7 @@ thread_local! {
     static SITE: Cell<&'static str> = const { Cell::new("unlabelled") };
     static KIND: Cell<&'static str> = const { Cell::new("none") };
     static ENTRY_DEPTH: Cell<usize> = const { Cell::new(0) };
+    static REASSEMBLY: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Run `f` as work owned by vakint (lane nocontract): every idenso
@@ -56,6 +57,22 @@ pub fn owned_by_vakint<T>(f: impl FnOnce() -> T) -> T {
         }
     }
     VAKINT_OWNED.with(|slot| slot.set(slot.get() + 1));
+    let _restore = Restore;
+    f()
+}
+
+/// Run `f` as the REASSEMBLY of a value vakint returned (lane nocontract):
+/// the caller has checked that the value holds no repeated or dummy index, so
+/// the idenso entries inside only restore notation; they are counted as
+/// `route:gl_reassembly:<kind>:<site>` instead of `gl_contract`.
+pub fn as_reassembly<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REASSEMBLY.with(|slot| slot.set(slot.get() - 1));
+        }
+    }
+    REASSEMBLY.with(|slot| slot.set(slot.get() + 1));
     let _restore = Restore;
     f()
 }
@@ -136,7 +153,12 @@ pub fn contraction_entry() -> ContractionTimer {
     }
     let site = SITE.with(|slot| slot.get());
     let kind = KIND.with(|slot| slot.get());
-    let key = format!("gl_contract:{kind}:{site}");
+    let class = if REASSEMBLY.with(|slot| slot.get() > 0) {
+        "gl_reassembly"
+    } else {
+        "gl_contract"
+    };
+    let key = format!("{class}:{kind}:{site}");
     count(format!("route:{key}"));
     let outermost = ENTRY_DEPTH.with(|depth| {
         depth.set(depth.get() + 1);
