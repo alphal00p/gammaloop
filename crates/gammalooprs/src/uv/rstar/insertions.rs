@@ -498,6 +498,12 @@ impl PropagatorInsertionEvaluator {
         }
     }
 
+    /// The UV settings every insertion evaluation uses (beta skeleton mode
+    /// validates their p backends at its publishing entry; audit 1b finding 2).
+    pub fn settings(&self) -> &UVgenerationSettings {
+        &self.settings
+    }
+
     /// Override the insertion closure ([`InsertionClosure`]) taken from
     /// `GAMMALOOP_INSERTION_CLOSURE`.
     pub fn with_insertion_closure(mut self, closure: InsertionClosure) -> Self {
