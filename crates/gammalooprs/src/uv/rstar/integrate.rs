@@ -190,6 +190,9 @@ pub fn integrate_single_mass(
             timing.scaleless_terms += 1;
             continue;
         }
+        // The closure's route by the explicit head of its cut integrand
+        // (`topo`, or a tree cut's radial factor); anything else is an error.
+        let route = closure_route(&cut, direct_lowering)?;
         let tensor_started = Instant::now();
         let mut term = source.clone();
         let factored = if direct_lowering && !crate::uv::approx::streamed::legacy("tensor_factors")
@@ -300,18 +303,17 @@ pub fn integrate_single_mass(
             continue;
         }
         // M4/G36 of the skeleton-mode census: the closure's route by its
-        // integrand (one propagator family: direct lowering; a composite
-        // integrand or a legacy switch: the expanded closure batch).
-        super::strict::route(
-            if !direct_lowering {
-                "single_mass:expanded:legacy"
-            } else if matches!(cut.integrand.as_view(), AtomView::Fun(_)) {
-                "single_mass:direct"
-            } else {
-                "single_mass:expanded:composite"
-            },
-        );
-        if direct_lowering && matches!(cut.integrand.as_view(), AtomView::Fun(_)) {
+        // integrand ([`closure_route`]); the legacy switch is a fallback.
+        if route == ClosureRoute::Legacy {
+            super::strict::fallback("single_mass_legacy_lowering", || {
+                format!(
+                    "a {}-loop closure: GAMMALOOP_ALGEBRA_LEGACY=direct_lowering expands it instead of the direct lowering",
+                    cut.loops
+                )
+            })?;
+        }
+        super::strict::route(route.as_str());
+        if route == ClosureRoute::Direct {
             // The routing and the expansion are applied by the p-integral
             // owner's direct lowering, onto the canonical family at once.
             let input_bytes = term.numerator.as_view().get_byte_size();
@@ -733,6 +735,75 @@ pub(super) struct VacuumCut {
     pub(super) loops: usize,
 }
 
+/// The route of one cut closure in [`integrate_single_mass`] (M4/G36 of the
+/// skeleton-mode census), chosen by [`closure_route`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClosureRoute {
+    /// A `topo(prop(..))` integrand: the p-integral owner's direct lowering.
+    Direct,
+    /// A `topo(prop(..))` integrand with the direct lowering switched off
+    /// (`GAMMALOOP_ALGEBRA_LEGACY=direct_lowering`): the expanded closure
+    /// batch (a strict fallback).
+    Legacy,
+    /// A tree cut (a one-loop vacuum term): its radial factor, a product of
+    /// non-positive powers of the cut momentum's square, goes with the
+    /// numerator to the closure batch.
+    Tree,
+}
+
+impl ClosureRoute {
+    /// The `route:` counter of this route.
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Direct => "single_mass:direct",
+            Self::Legacy => "single_mass:expanded:legacy",
+            Self::Tree => "single_mass:tree",
+        }
+    }
+}
+
+/// The route of `cut`'s closure, by the explicit head of its integrand: the
+/// vakint `topo` head is the direct lowering (or, with `direct_lowering`
+/// off, the legacy closure batch); a tree cut's radial factor (a number
+/// times `dot(p,p)` to negative integer powers, or a number alone) is the
+/// tree route. Anything else is an error, whatever the scope: for instance
+/// a tree cut with a massless line of negative power, whose radial factor
+/// `dot(p,p)` is a function but not a topology, which a test for any
+/// function head would have sent to the direct lowering as a topology.
+pub(super) fn closure_route(cut: &VacuumCut, direct_lowering: bool) -> Result<ClosureRoute> {
+    if let AtomView::Fun(function) = cut.integrand.as_view()
+        && function.get_symbol() == S.topo
+    {
+        return Ok(if direct_lowering {
+            ClosureRoute::Direct
+        } else {
+            ClosureRoute::Legacy
+        });
+    }
+    let square = function!(S.dot, &cut.closure.momentum, &cut.closure.momentum);
+    let radial_factor = |factor: AtomView<'_>| match factor {
+        AtomView::Num(_) => true,
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            base == square.as_view() && i64::try_from(exponent).is_ok_and(|exponent| exponent < 0)
+        }
+        _ => false,
+    };
+    let tree = match cut.integrand.as_view() {
+        AtomView::Mul(product) => product.iter().all(radial_factor),
+        other => radial_factor(other),
+    };
+    ensure!(
+        tree,
+        "a {}-loop vacuum cut at {} has an integrand that is neither a topo(..) nor a tree cut's radial factor \
+         (a number times negative powers of {square}): {}; a massless line of negative power is not integrated here",
+        cut.loops,
+        cut.closure.momentum,
+        cut.integrand
+    );
+    Ok(ClosureRoute::Tree)
+}
+
 /// The cut of the vacuum term `integral` (`topo(prop(..))`) at its unique
 /// massive line with positive power, with the closing head `p(n)` for the
 /// smallest `n >= 1` absent from `probe` (the numerator); `None` when no line
@@ -1032,7 +1103,13 @@ pub(super) fn insertion_coefficient_valuation(
     // function argument) keeps today's order.
     Ok(Some(match order(&regulated) {
         Ok(Some(regulated)) => written.min(regulated),
-        Ok(None) | Err(_) => written,
+        Ok(None) => written,
+        Err(error) => {
+            // M5 of the skeleton-mode inventory: the order as written is
+            // taken instead; a hard error inside the strict scope.
+            super::strict::fallback("insertion_valuation_series_error", || format!("{error:#}"))?;
+            written
+        }
     }))
 }
 
@@ -1345,6 +1422,56 @@ mod tests {
         )
         .unwrap();
         assert_equal(actual, expected);
+    }
+
+    /// M4/G36 (skeleton-mode census, REPORT 17.2): the closure route is
+    /// chosen by the explicit `topo` head. A one-loop term with a massless
+    /// line of power -1 cuts to the radial factor `dot(p(1),p(1))`: a
+    /// function, which the former `matches!(.., AtomView::Fun(_))` test sent
+    /// to the direct lowering as if it were a topology. It is an error now.
+    #[test]
+    fn closure_route_tests_the_topo_head_and_refuses_anything_else() {
+        let route = |integral: &str, direct_lowering: bool| {
+            let cut = cut_frame(&parse(integral), &Atom::one()).unwrap().unwrap();
+            closure_route(&cut, direct_lowering).map(|route| (route, cut.integrand))
+        };
+        let numerator_line = "topo(prop(1,edge(1,2),k(7),mass2,2)*prop(2,edge(2,1),k(7),0,-1))";
+        let cut = cut_frame(&parse(numerator_line), &Atom::one()).unwrap().unwrap();
+        assert_eq!(cut.integrand, parse("dot(p(1),p(1))"));
+        assert!(matches!(cut.integrand.as_view(), AtomView::Fun(_)));
+        for direct_lowering in [true, false] {
+            let error = route(numerator_line, direct_lowering).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("neither a topo(..) nor a tree cut's radial factor"),
+                "{error:#}"
+            );
+        }
+        let input = VakintExpression::try_from(parse(numerator_line)).unwrap();
+        let error = integrate_single_mass(&VAKINT, &settings(), &input).unwrap_err();
+        assert!(format!("{error:#}").contains("neither a topo(..)"), "{error:#}");
+        // Tree cuts of positive powers (one line, two lines, none) are the tree route.
+        for (integral, radial) in [
+            ("topo(prop(1,edge(1,2),k(7),mass2,2)*prop(2,edge(2,1),k(7),0,1))", "1/dot(p(1),p(1))"),
+            (
+                "topo(prop(1,edge(1,2),k(7),mass2,1)*prop(2,edge(2,3),k(7),0,1)*prop(3,edge(3,1),-k(7),0,2))",
+                "dot(p(1),p(1))^-3",
+            ),
+            ("topo(prop(1,edge(1,1),k(3),1,3))", "1"),
+        ] {
+            let (kind, integrand) = route(integral, true).unwrap();
+            assert_eq!(kind, ClosureRoute::Tree, "{integral}");
+            assert_eq!(integrand, parse(radial), "{integral}");
+        }
+        // A loop cut keeps its topology: the direct lowering (legacy: the
+        // closure batch), also with a massless line of power -1 inside it,
+        // whose admission is the p-integral owner's.
+        for integral in [
+            "topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(2,1),k(1)-k(2),0,1)*prop(3,edge(2,1),k(2),1,2))",
+            "topo(prop(1,edge(1,2),k(1),0,-1)*prop(2,edge(2,1),k(1)-k(2),0,1)*prop(3,edge(2,1),k(2),1,2))",
+        ] {
+            assert_eq!(route(integral, true).unwrap().0, ClosureRoute::Direct, "{integral}");
+            assert_eq!(route(integral, false).unwrap().0, ClosureRoute::Legacy, "{integral}");
+        }
     }
 
     #[test]

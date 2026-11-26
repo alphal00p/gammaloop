@@ -173,8 +173,13 @@ fn contract(expression: &Atom) -> Result<Atom> {
             gamma: Some(GammaSimplifySettings::default()),
             color: Some(ColorSimplifySettings::default()),
             ..Default::default()
-        })?
-        .to_dots()?;
+        })?;
+    // S3-8 of the skeleton-mode sweep: a closed projection must be complete.
+    crate::uv::rstar::expression::require_complete_reduction(
+        tensor.reduction_status(),
+        "skeleton_contract",
+    )?;
+    let tensor = tensor.to_dots()?;
     Ok(cooking.uncook(tensor.expression().as_view()).expand())
 }
 

@@ -1044,6 +1044,24 @@ pub(super) fn dirac_decline_is_kind(reason: &str) -> bool {
     reason == "no_spinor" || reason.starts_with("shape:")
 }
 
+/// S3-8 of the skeleton-mode sweep: an R* tensor simplification whose idenso
+/// reduction status is not `Complete` (deferred or capped work) returns the
+/// exact but not fully reduced expression, which the caller used as it was
+/// (only a warning when a repeated Lorentz index remained). Counted as
+/// `fallback:tensor_reduction_incomplete:<site>`; a hard error inside the
+/// strict scope.
+pub(super) fn require_complete_reduction(
+    status: idenso::tensor::ReductionStatus,
+    site: &str,
+) -> Result<()> {
+    if status != idenso::tensor::ReductionStatus::Complete {
+        super::strict::fallback(&format!("tensor_reduction_incomplete:{site}"), || {
+            format!("idenso reduction status {status:?}")
+        })?;
+    }
+    Ok(())
+}
+
 pub(super) fn uv_stream() -> UvStream {
     // Skeleton mode: no size-dependent choice of the integration route.
     if super::strict::strict() {
@@ -3343,6 +3361,14 @@ impl RStarIntegrand {
             && super::top_mass::split_enabled()
             && degree <= 3
         {
+            // S3-11d of the skeleton-mode sweep: a second integration route
+            // (piece by piece, equal by linearity); refused in the strict scope.
+            super::strict::fallback("top_mass_split", || {
+                format!(
+                    "GAMMALOOP_TOP_MASS_SPLIT integrates a {}-loop root polynomial piece by piece",
+                    self.region.loops
+                )
+            })?;
             return self.integrate_split(
                 expression,
                 root_graph,
@@ -3422,6 +3448,17 @@ impl RStarIntegrand {
         let closed = skip == ClosedSkipMode::Check
             && root_projector.is_some()
             && closed_dot_scalar(polynomial.as_view());
+        if certified && skip == ClosedSkipMode::Skip {
+            // S3-11e of the skeleton-mode sweep: the summand simplification
+            // skipped on a certificate (a second route, equal when the
+            // certificate holds); refused in the strict scope.
+            super::strict::fallback("closed_skip_summand_simplify", || {
+                format!(
+                    "GAMMALOOP_CLOSED_SKIP_SUMMAND_SIMPLIFY=1 skips the simplification of a {}-loop outer Taylor polynomial",
+                    self.region.loops
+                )
+            })?;
+        }
         if skip != ClosedSkipMode::Off {
             eprintln!(
                 "CLOSED_SKIP site=outer_taylor id={unique_id} loops={} bytes={} root_projected={} certified={certified} closed={} action={}",
@@ -4017,6 +4054,7 @@ impl RStarIntegrand {
             "R*",
             Some(collected.reduction_status()),
         );
+        require_complete_reduction(collected.reduction_status(), "finish_tensor")?;
         Ok(Integrated::dimensionally_regularized(&reduced))
     }
 
@@ -4374,8 +4412,9 @@ impl RStarIntegrand {
                     Default::default()
                 },
                 ..Default::default()
-            })?
-            .to_dots()?;
+            })?;
+        require_complete_reduction(simplified.reduction_status(), "simplify_view")?;
+        let simplified = simplified.to_dots()?;
         let certified = simplified.is_certified_closed_scalar();
         Ok((cooking.uncook(simplified.expression().as_view()), certified))
     }
