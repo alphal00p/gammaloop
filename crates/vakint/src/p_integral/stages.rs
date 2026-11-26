@@ -2809,6 +2809,13 @@ impl PartialEq for SeriesCapture {
     }
 }
 
+/// `coefficient` depends on `epsilon`: the symbol itself or an ε-dependent
+/// tag (`PG`, `PGamma`, `PMaster`, `PResidual`) that keeps its dependence
+/// opaque (external review 3, finding 3).
+fn depends_on_epsilon(coefficient: &Atom, epsilon: Symbol) -> bool {
+    coefficient.contains_symbol(epsilon) || super::massive::has_epsilon_tag(coefficient)
+}
+
 /// The explicit power of `epsilon` of one factor (`ε`, `ε^k`), if it is one.
 fn epsilon_power_of(factor: AtomView, epsilon: Symbol) -> Option<i64> {
     match factor {
@@ -2910,10 +2917,15 @@ impl SeriesCapture {
     /// polynomial `Σ_i coefficients[i] · ε^(valuation + i)`. `false` for a
     /// value kept whole (`valuation` 0, one coefficient that depends on ε,
     /// such as a `Retain` finalisation).
+    ///
+    /// A coefficient with an ε-dependent tag (`PG`, `PGamma`, `PMaster`,
+    /// `PResidual`) depends on ε although it has no ε symbol (in the G
+    /// scheme `ε·PG(0,0) = 1`; external review 3, finding 3): it is not a
+    /// Laurent coefficient either.
     pub fn is_laurent(&self) -> bool {
         self.coefficients
             .iter()
-            .all(|coefficient| !coefficient.contains_symbol(self.epsilon))
+            .all(|coefficient| !depends_on_epsilon(coefficient, self.epsilon))
     }
 
     /// The series of `value` in `epsilon`: `value` is expanded and each term
@@ -2961,7 +2973,7 @@ impl SeriesCapture {
         }
         if powers
             .values()
-            .any(|coefficient| coefficient.contains_symbol(epsilon))
+            .any(|coefficient| depends_on_epsilon(coefficient, epsilon))
         {
             return Ok(Self::from_powers(
                 header,
