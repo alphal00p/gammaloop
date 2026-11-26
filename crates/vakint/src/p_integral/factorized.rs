@@ -4569,12 +4569,19 @@ impl FactorizedNumerator {
             };
             let (sets, elements) = rules.analyse(&insertion.factor)?;
             // Locality: every free slot is one of the boundary half-edges'
-            // (or an open port of a half-edge the graph does not have).
+            // (or an open port of a half-edge the graph does not have). A
+            // contracted child (`ct:`) may also carry the slot of a half-edge
+            // the record has elsewhere: a child that holds a skeleton hole's
+            // anchor but not its far end (lane nocontract); the network is
+            // contracted whole, and `check_contraction` still requires the
+            // slot to be contracted exactly once.
             for (key, slot) in &sets.free {
                 let local = slot.hedge().is_some_and(|h| insertion.hedges.contains(&h));
                 let absent_port = slot.hedge().is_some_and(|h| !present.contains(&h))
                     && self.ports.iter().any(|p| p.to_canonical_string() == *key);
-                if !local && !absent_port {
+                let partnered =
+                    vertex.rule.starts_with("ct:") && slot.hedge().is_some_and(|h| present.contains(&h));
+                if !local && !absent_port && !partnered {
                     return Err(FactorizedError::IndexNotLocal {
                         slot: key.clone(),
                         location: Location::Insertion(v).to_string(),
