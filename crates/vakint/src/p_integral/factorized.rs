@@ -70,7 +70,7 @@ use symbolica::coefficient::CoefficientView;
 
 pub(crate) use closure::closure_settings;
 #[cfg(test)]
-pub(crate) use closure::{raised_cut_reference, record_cut_graphs};
+pub(crate) use closure::{FORCE_ZERO_DERIVATIVE, raised_cut_reference, record_cut_graphs};
 pub use closure::{
     ClosureRecordValue, ClosureValue, evaluate_factorized_closure, lower_factorized_closure_staged,
     evaluate_validated_closure, evaluate_validated_closure_linear,

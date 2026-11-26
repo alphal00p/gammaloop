@@ -918,6 +918,14 @@ fn moving_power(edge: usize) -> Symbol {
     symbolica::symbol!(format!("vakint::closure_nu_{edge}"))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests (the owner's question): treat every marker as independent of
+    /// the external momentum (its derivative forced to zero) — the marked
+    /// line expanded at its integer power, the marker a constant.
+    pub(crate) static FORCE_ZERO_DERIVATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Step 3 of the module documentation: the Taylor terms of the denominator
 /// product up to degree `w`. A line of `moving` (a moving marker) is expanded
 /// at the symbolic power `ν_e` ([`moving_power`]): the coefficient
@@ -1553,6 +1561,8 @@ fn prepare(
     // external momentum, [`marked_lines`]) holds one monomial of those units
     let started = Instant::now();
     let moving = match &spec.taylor {
+        #[cfg(test)]
+        Some(_) if FORCE_ZERO_DERIVATIVE.with(|f| f.get()) => BTreeSet::new(),
         Some(_) => value
             .edges
             .iter()
