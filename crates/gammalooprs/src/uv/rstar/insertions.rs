@@ -59,7 +59,11 @@ type CachedIntegral = Arc<OnceLock<Result<Atom, String>>>;
 /// Feynman rules, so the UV-child degree truncation can grade it
 /// (`polynomial_in_roots`); a function of the momentum declines it. Chains
 /// are undone first, so no product lands inside a chain. Exact: the same tensor.
-pub(super) fn open_slashes(coefficient: &Atom) -> Atom {
+///
+/// A coefficient whose chains cannot be undone is kept with its compact
+/// slashes outside the strict scope; inside it (skeleton mode, G34 of its
+/// census) that is a hard error (`fallback:open_slashes_unchain_error`).
+pub(super) fn open_slashes(coefficient: &Atom) -> Result<Atom> {
     let is_slash = |view: AtomView<'_>| {
         matches!(view, AtomView::Fun(gamma) if gamma.get_symbol() == idenso::dirac::AGS.gamma
             && gamma.get_nargs() == 3
@@ -73,7 +77,7 @@ pub(super) fn open_slashes(coefficient: &Atom) -> Atom {
         !found
     });
     if !found {
-        return coefficient.clone();
+        return Ok(coefficient.clone());
     }
     let unchained = if coefficient.contains_symbol(spenso::network::tags::SPENSO_TAG.chain) {
         let cooking = CookSettings::indices()
@@ -86,14 +90,17 @@ pub(super) fn open_slashes(coefficient: &Atom) -> Atom {
         {
             Ok(tensor) => cooking.uncook(tensor.expression().as_view()),
             // Not representable as a tensor: leave it, the truncation declines.
-            Err(_) => return coefficient.clone(),
+            Err(error) => {
+                super::strict::fallback("open_slashes_unchain_error", || format!("{error:#}"))?;
+                return Ok(coefficient.clone());
+            }
         }
     } else {
         coefficient.clone()
     };
     // Process-unique: a surrogate may carry several coefficients.
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    unchained.replace_map(|view, _, out| {
+    Ok(unchained.replace_map(|view, _, out| {
         if !is_slash(view) {
             return;
         }
@@ -115,7 +122,7 @@ pub(super) fn open_slashes(coefficient: &Atom) -> Atom {
         let slot = slot.add_arg(&index).finish();
         **out = function!(idenso::dirac::AGS.gamma, gamma.get(0), gamma.get(1), &slot)
             * function!(GS.emr_mom, momentum.get(0), &slot);
-    })
+    }))
 }
 
 /// Cached open tensors share integration-local names. Freshen only contracted
@@ -591,7 +598,7 @@ impl PropagatorInsertionEvaluator {
                     NumeratorInterface::export(surrogate.projector()).0,
                     NumeratorInterface::export(surrogate.numerator_prefactor()).0,
                 ],
-            )?);
+            )?)?;
             let mut current = insertion.clone();
             for map in &maps {
                 coefficient = map.translate_atom(&coefficient, None)?;
@@ -711,7 +718,7 @@ impl PropagatorInsertionEvaluator {
         if let Some(cache) = &self.counterterm_cache {
             plan = plan.with_counterterm_cache(cache.clone());
         }
-        let closed = closing && plan.closes_root(&graph);
+        let closed = closing && plan.closes_root(&graph)?;
         let tagged = super::uncontracted::k5::scoped(
             prepared.k5.as_ref(),
             &graph.name,
@@ -788,7 +795,7 @@ impl PropagatorInsertionEvaluator {
             }
             // GAMMALOOP_SURROGATE_CLOSED_ROOT: the closed surrogate root, when
             // its numerator has the two open external slots of the closure.
-            closed = close_root && plan.closes_root(&graph);
+            closed = close_root && plan.closes_root(&graph)?;
             if close_root && !closed {
                 eprintln!(
                     "SURROGATE_CLOSED_ROOT graph={} closed=false reason=root_closure",
@@ -999,13 +1006,23 @@ impl PropagatorInsertionEvaluator {
                         eprintln!(
                             "INSERTION_CLOSURE graph={parent} kind=scalar loops={loops} closure=none"
                         );
+                        // A scalar insertion has nothing to close.
+                        super::strict::route("insertion_closure:scalar");
                         None
                     }
-                    Ok(shape) => Some(shape),
+                    Ok(shape) => {
+                        super::strict::route(&format!("insertion_closure:{}", shape.kind()));
+                        Some(shape)
+                    }
                     Err(reason) => {
                         eprintln!(
                             "INSERTION_CLOSURE graph={parent} kind=open loops={loops} closure=declined reason={reason}"
                         );
+                        // G32 of the skeleton-mode census: the open integral
+                        // would be taken; a hard error inside the strict scope.
+                        super::strict::fallback("insertion_closure_declined", || {
+                            format!("insertion {} of {parent} ({loops} loops): {reason}", insertion.name())
+                        })?;
                         None
                     }
                 }
@@ -1192,6 +1209,16 @@ impl PropagatorInsertionEvaluator {
                                 "INSERTION_CLOSURE graph={parent} kind=open loops={} terms={terms} closure=declined reason={reason}",
                                 diagram.loop_count()
                             );
+                            // G33 of the skeleton-mode census: the open
+                            // integral would be taken; a hard error inside
+                            // the strict scope.
+                            super::strict::fallback("insertion_closure_integration_declined", || {
+                                format!(
+                                    "insertion {} of {parent} ({} loops): {reason}",
+                                    diagram.name(),
+                                    diagram.loop_count()
+                                )
+                            })?;
                             integrate_propagator(
                                 &graph,
                                 diagram.model(),
@@ -1432,7 +1459,7 @@ mod tests {
         // The production order: freshen, then open, then the surrogate's
         // Spenso parse (`with_coefficient`), which rejected `dummy(N)` indices.
         let freshened = freshen_insertion_indices(&coefficient, &[])?;
-        let opened = open_slashes(&freshened);
+        let opened = open_slashes(&freshened)?;
         SymbolicTensor::infer(coefficient.clone())
             .wrap_err_with(|| format!("slashed input: {coefficient}"))?;
         SymbolicTensor::infer(opened.clone())
@@ -1467,7 +1494,7 @@ mod tests {
         };
         assert_eq!(contract(&opened)?, contract(&coefficient)?);
         // Without a slash the coefficient is unchanged.
-        assert_eq!(open_slashes(&c), c);
+        assert_eq!(open_slashes(&c)?, c);
         Ok(())
     }
 

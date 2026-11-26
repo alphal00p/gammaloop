@@ -291,10 +291,26 @@ pub fn integrate_single_mass(
             evaluated: !dumped.is_some_and(|(skipped, _)| skipped),
         });
         if dumped.is_some_and(|(skipped, _)| skipped) {
-            // Export only: the request is recorded and not evaluated.
+            // Export only: the request is recorded and not evaluated (its
+            // value would stay zero; a hard error inside the strict scope).
+            super::strict::fallback("pint6_dump_skipped", || {
+                format!("a {}-loop closure: PINT6_CLOSURE_DUMP exports it without evaluating it", cut.loops)
+            })?;
             timing.closure_preparation += preparation_started.elapsed();
             continue;
         }
+        // M4/G36 of the skeleton-mode census: the closure's route by its
+        // integrand (one propagator family: direct lowering; a composite
+        // integrand or a legacy switch: the expanded closure batch).
+        super::strict::route(
+            if !direct_lowering {
+                "single_mass:expanded:legacy"
+            } else if matches!(cut.integrand.as_view(), AtomView::Fun(_)) {
+                "single_mass:direct"
+            } else {
+                "single_mass:expanded:composite"
+            },
+        );
         if direct_lowering && matches!(cut.integrand.as_view(), AtomView::Fun(_)) {
             // The routing and the expansion are applied by the p-integral
             // owner's direct lowering, onto the canonical family at once.

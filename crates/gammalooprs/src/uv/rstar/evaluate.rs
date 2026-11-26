@@ -896,8 +896,20 @@ impl RStarPlan {
     /// Whether [`Self::closed_pole_part`] can close this graph's root: its
     /// numerator over the support has exactly two open external slots of one
     /// representation ([`RStarIntegrand::root_closure`]).
-    pub fn closes_root(&self, graph: &Graph) -> bool {
-        RStarIntegrand::root_closure(graph, &self.support).is_ok()
+    ///
+    /// An error while reading the numerator counts as "not closable" outside
+    /// the strict scope; inside it (skeleton mode, G23 of its census) it is a
+    /// hard error (`fallback:closes_root_error`).
+    pub fn closes_root(&self, graph: &Graph) -> Result<bool> {
+        match RStarIntegrand::has_metric_root_closure(graph, &self.support) {
+            Ok(closes) => Ok(closes),
+            Err(error) => {
+                super::strict::fallback("closes_root_error", || {
+                    format!("graph {}: {error:#}", graph.name)
+                })?;
+                Ok(false)
+            }
+        }
     }
 
     /// The nonempty proper-UV forest of this massless two-point graph at its
@@ -1251,10 +1263,23 @@ impl TypedRoot {
     /// closed scalar the callback is never called (it is the caller's
     /// contract that it equals `factor · σ` there; beta's metric root is that
     /// by construction, closed_root_scalar_normalization).
+    ///
+    /// Skeleton mode (strict scope, orchestrator B.3): the typed closed root
+    /// is the only projection; an input it does not cover would go to the
+    /// caller's callback, a second projection route, and is a hard error
+    /// (`fallback:closed_root_callback`).
     fn project(&self, expression: &Atom, callback: &RootProjector<'_>) -> Result<Atom> {
         if self.everywhere || self.covers(expression) {
             Ok(self.apply(expression))
+        } else if expression.is_zero() {
+            Ok(Atom::Zero)
         } else {
+            super::strict::fallback("closed_root_callback", || {
+                format!(
+                    "an input of {} bytes is not a closed dot scalar",
+                    expression.as_view().get_byte_size()
+                )
+            })?;
             callback(expression)
         }
     }
@@ -1581,6 +1606,7 @@ impl<'a> Evaluation<'a> {
     /// of the physical momentum of the caller's normalisation. A closure
     /// carrying `p` raises the root Taylor degree ([`Self::root_taylor_order`]).
     fn closing_root_with(mut self, kind: RootClosure, external: EdgeIndex) -> Result<Self> {
+        super::strict::route(&format!("root_closure:{}", kind.as_str()));
         self.root_closure = Some(RStarIntegrand::root_closure_of(
             self.graph,
             &self.plan.support,
@@ -1635,7 +1661,23 @@ impl<'a> Evaluation<'a> {
         if ir_hard_census().is_some() {
             self.log_ir_hard_census();
         }
+        if self.rstar_terms != RStarTerms::All
+            || self.top_mass.is_some_and(|mode| mode != TopMassTerms::Keep)
+        {
+            super::strict::fallback("rstar_partial_terms", || {
+                format!(
+                    "graph {}: GAMMALOOP_RSTAR_TERMS={} GAMMALOOP_RSTAR_TOP_MASS_TERMS={:?} evaluate part of the counterterm",
+                    self.graph.name, self.rstar_terms.as_str(), self.top_mass
+                )
+            })?;
+        }
         if ir_hard_dryrun() {
+            super::strict::fallback("ir_hard_dryrun", || {
+                format!(
+                    "graph {}: GAMMALOOP_IR_HARD_DRYRUN returns the counterterm as zero",
+                    self.graph.name
+                )
+            })?;
             self.log_timing();
             return Ok(Atom::Zero);
         }
@@ -1762,6 +1804,9 @@ impl<'a> Evaluation<'a> {
                     if let Some(closure) = &self.root_closure {
                         expression *= closure;
                     }
+                    // The IR outer integral has no boundary entry yet (note
+                    // 10 §4(b)(1)): counted, not an alternative route.
+                    super::strict::route("ir_outer_integral");
                     generic += self.integrate(&hard, &expression)?;
                 }
             }
@@ -1850,6 +1895,9 @@ impl<'a> Evaluation<'a> {
             })?;
         }
         let use_closed = mode == super::closed::ClosedMode::On && matches!(closed, Some(Ok(_)));
+        // The moments' route for this kind of run (GAMMALOOP_IR_HARD); a
+        // closed decline never reaches here inside the strict scope.
+        super::strict::route(if use_closed { "ir_term:closed" } else { "ir_term:projected" });
         let (mut taylor_seconds, mut taylor_bytes, mut project_seconds, mut project_bytes) =
             (0.0, 0, 0.0, 0);
         let today = if use_closed {
@@ -1951,26 +1999,53 @@ impl<'a> Evaluation<'a> {
     /// The IR Dirac closure of an IR correction (cached per correction): the
     /// closure of its hard part's open Dirac line, or the decline reason. An
     /// error while reading the shape declines too (fail closed).
+    ///
+    /// Skeleton mode (strict scope, G5/G7 of its census): a decline that is a
+    /// case distinction ([`super::expression::dirac_decline_is_kind`]: no
+    /// Dirac line, or a shape that is neither a Dirac vertex nor a
+    /// self-energy) is counted as `route:ir_dirac_open:<reason>`; every other
+    /// decline (`fallback:ir_dirac_declined`) and an error while reading the
+    /// shape (`fallback:ir_dirac_shape_error`) are hard errors.
     fn ir_dirac_boundary(
         &mut self,
         correction_index: usize,
         correction: &IrCorrection,
-    ) -> std::result::Result<DiracBoundary, String> {
+    ) -> Result<std::result::Result<DiracBoundary, String>> {
         if let Some(boundary) = self.ir_dirac_boundaries.get(&correction_index) {
-            return boundary.clone();
+            return Ok(boundary.clone());
         }
         let boundary =
-            super::ir_dirac::boundary(self.graph, &correction.hard, correction.taylor_order)
-                .unwrap_or_else(|error| {
+            match super::ir_dirac::boundary(self.graph, &correction.hard, correction.taylor_order) {
+                Ok(boundary) => boundary,
+                Err(error) => {
+                    super::strict::fallback("ir_dirac_shape_error", || {
+                        format!(
+                            "graph {} IR correction {correction_index}: {error:#}",
+                            self.graph.name
+                        )
+                    })?;
                     Err(format!("error:{error}")
                         .chars()
                         .map(|c| if c.is_whitespace() { '_' } else { c })
                         .take(160)
                         .collect())
-                });
+                }
+            };
+        if let Err(reason) = &boundary {
+            if super::expression::dirac_decline_is_kind(reason) {
+                super::strict::route(&format!("ir_dirac_open:{reason}"));
+            } else if !reason.starts_with("error:") {
+                super::strict::fallback("ir_dirac_declined", || {
+                    format!(
+                        "graph {} IR correction {correction_index}: {reason}",
+                        self.graph.name
+                    )
+                })?;
+            }
+        }
         self.ir_dirac_boundaries
             .insert(correction_index, boundary.clone());
-        boundary
+        Ok(boundary)
     }
 
     /// One `IR_DIRAC` line (`GAMMALOOP_IR_DIRAC_CLOSURE=on|check`).
@@ -2023,7 +2098,7 @@ impl<'a> Evaluation<'a> {
         let started = Instant::now();
         let label = term_index.to_string();
         let rem_loops = term.remainder.loops;
-        let boundary = match self.ir_dirac_boundary(correction_index, correction) {
+        let boundary = match self.ir_dirac_boundary(correction_index, correction)? {
             Ok(boundary) => boundary,
             Err(reason) => {
                 let today = self.ir_term_moments(
@@ -2054,6 +2129,14 @@ impl<'a> Evaluation<'a> {
         let rows = match super::ir_dirac::reassemble(&closed.moments, &boundary) {
             Ok(rows) => rows,
             Err(reason) => {
+                // G6 of the skeleton-mode census: the open moments would be
+                // recomputed; a hard error inside the strict scope.
+                super::strict::fallback("ir_dirac_reassembly_declined", || {
+                    format!(
+                        "graph {} IR correction {correction_index} term {term_index}: {reason}",
+                        self.graph.name
+                    )
+                })?;
                 drop(hard);
                 let today = self.ir_term_moments(
                     correction_index,
@@ -2105,6 +2188,10 @@ impl<'a> Evaluation<'a> {
             None
         };
         drop(open);
+        super::strict::route(&format!(
+            "ir_dirac_closed:{}",
+            super::ir_dirac::kind_label(Some(&boundary))
+        ));
         self.log_ir_dirac(
             correction_index,
             correction,
@@ -2456,7 +2543,7 @@ impl<'a> Evaluation<'a> {
         let dirac = if self.ir_dirac == IrDiracMode::Off {
             None
         } else {
-            Some(self.ir_dirac_boundary(correction_index, correction))
+            Some(self.ir_dirac_boundary(correction_index, correction)?)
         };
         let closure = dirac
             .as_ref()
@@ -4207,6 +4294,23 @@ impl<'a> Evaluation<'a> {
         }
     }
 
+    /// The scope of this evaluation for the boundary route counters
+    /// (`route:boundary_admitted:<scope>`,
+    /// `route:boundary_not_admitted:<scope>:<reason>`), as the root/child
+    /// classification of [`Self::log_boundary_summary`]: `closed-child`;
+    /// `child` (a support root, or a root without projector such as a
+    /// propagator-insertion pole part); `root` (a top-level root, closed or
+    /// open).
+    fn boundary_scope(&self) -> &'static str {
+        if self.closed_child.is_some() {
+            "closed-child"
+        } else if self.plan.root_boundary.is_some() || self.root_projector.is_none() {
+            "child"
+        } else {
+            "root"
+        }
+    }
+
     /// The remainder-boundary summary of this evaluation, when the mode is
     /// not off (`BOUNDARY_SUMMARY`, DESIGN 8).
     fn log_boundary_summary(&self, outcome: &str) {
@@ -4571,11 +4675,22 @@ impl<'a> Evaluation<'a> {
                         call.argument.loops,
                         self.edges(&call.argument.remaining)
                     );
+                    // G8 of the skeleton-mode census: the massive R operation
+                    // would take over; a hard error inside the strict scope.
+                    super::strict::fallback("ir_quotient_declined", || {
+                        format!(
+                            "graph {} quotient loops {} support {}: {reason}",
+                            self.graph.name,
+                            call.argument.loops,
+                            call.argument.remaining.string_label()
+                        )
+                    })?;
                     (massive(self)?, "massive_declined")
                 }
             },
             _ => (massive(self)?, "massive"),
         };
+        super::strict::route(&format!("ir_quotient:{route}"));
         if mode != top_mass::IrQuotient::Off && mode != top_mass::IrQuotient::Check {
             eprintln!(
                 "IR_QUOTIENT graph={} loops={} route={route} seconds={:.3}{} edges={}",
@@ -4975,6 +5090,15 @@ impl<'a> Evaluation<'a> {
     fn integrate_ordinary_today(&mut self, term: &UvPreparationTerm) -> Result<Atom> {
         let mode = boundary::remainder_boundary_mode()?;
         if mode == BoundaryMode::Off {
+            // S3-11g of the skeleton-mode sweep: with the remainder boundary
+            // off every remainder takes today's path; a hard error inside the
+            // strict scope.
+            super::strict::fallback(&format!("boundary_off:{}", self.boundary_scope()), || {
+                format!(
+                    "graph {}: GAMMALOOP_REMAINDER_BOUNDARY=off puts every remainder on today's path",
+                    self.graph.name
+                )
+            })?;
             let remainder = self.remainder(term)?;
             if let Some(result) = self.integrate_streamed(&remainder)? {
                 return Ok(result);
@@ -4991,13 +5115,21 @@ impl<'a> Evaluation<'a> {
                     self.graph.name
                 ));
             }
-            super::strict::route(&format!("boundary_not_admitted:{reason}"));
+            // A counted route in every scope, top-level roots included: a
+            // one-loop root remainder (`one_loop_tree_cut`) stays on the
+            // expanded path until vakint's remainder boundary takes one-loop
+            // patterns (orchestrator B.1, DESIGN §15.2).
+            super::strict::route(&format!(
+                "boundary_not_admitted:{}:{reason}",
+                self.boundary_scope()
+            ));
             *self.summary.not_admitted.entry(reason).or_default() += 1;
             if let Some(result) = self.integrate_streamed(&remainder)? {
                 return Ok(result);
             }
             return self.integrate(&remainder, remainder.expression()?);
         }
+        super::strict::route(&format!("boundary_admitted:{}", self.boundary_scope()));
         // A closed child's boundary is built from the whole remainder, never
         // the root-truncated one (GAMMALOOP_UV_CHILD_TRUNCATE): its σ takes
         // the degree-0 part itself. Today's path (check mode, a decline)
@@ -5178,6 +5310,15 @@ impl<'a> Evaluation<'a> {
                         )
                     })?;
                 dump_seconds = dump_started.elapsed().as_secs_f64();
+            }
+            if skipped {
+                // Export only: the value would stay zero.
+                super::strict::fallback("pint6_dump_skipped", || {
+                    format!(
+                        "graph {} remainder boundary {id}: PINT6_CLOSURE_DUMP exports it without evaluating it",
+                        self.graph.name
+                    )
+                })?;
             }
             if !skipped {
                 // A large remainder runs vakint strict: a pattern decline is
@@ -5458,6 +5599,8 @@ impl<'a> Evaluation<'a> {
     }
 
     fn integrate(&mut self, remainder: &RStarIntegrand, expression: &Atom) -> Result<Atom> {
+        // Every integral that is not on the boundary path (note 10 §6).
+        super::strict::route(&format!("expanded_integral:{}", self.boundary_scope()));
         self.integration_id += 1;
         // All insertion poles and hard projector coefficients are already in
         // this expression. Only summation and the root -K follow, so request

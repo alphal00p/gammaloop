@@ -155,6 +155,11 @@ pub fn child_mode() -> ChildMode {
 /// this size are tested for a hidden zero (random point, then expansion) and
 /// dropped. Larger ones are kept untested, as today's path keeps its
 /// zero-coefficient insertions: a zero coefficient contributes zero.
+///
+/// Skeleton mode (strict scope, G4 of its census) takes one route whatever
+/// the size: every coefficient is tested. Exact: a nonzero value at the
+/// point keeps the coefficient (keeping is always exact), and only an exact
+/// expansion to zero drops it.
 fn zero_test_bytes() -> usize {
     static BYTES: LazyLock<usize> = LazyLock::new(|| {
         std::env::var("GAMMALOOP_IR_HARD_ZERO_TEST_BYTES")
@@ -162,6 +167,9 @@ fn zero_test_bytes() -> usize {
             .and_then(|value| value.trim().parse().ok())
             .unwrap_or(4 << 20)
     });
+    if super::strict::strict() {
+        return usize::MAX;
+    }
     *BYTES
 }
 
@@ -223,7 +231,19 @@ pub(super) fn guarded<T>(
             // Also a budget error replayed by the counterterm cache
             // (MATRIX-R45 review): its class is in the cached cause.
             let limit_error = crate::uv::counterterm_cache::is_resource_limit(&error);
-            (format!("{error:#}"), false, limit_error)
+            let message = format!("{error:#}");
+            // Skeleton mode (strict scope, G1 of its census, orchestrator
+            // B.5): an error that is not an exhausted budget is never a
+            // decline; it propagates unchanged, so a nested strict fallback
+            // keeps its own site name. An exhausted budget (and a panic) is
+            // refused below as `fallback:ir_closed_budget` (`_panic`).
+            if super::strict::strict()
+                && !limit_error
+                && !message.contains("resource budget exhausted")
+            {
+                return Err(error);
+            }
+            (message, false, limit_error)
         }
         Err(payload) => {
             let message = payload
@@ -240,6 +260,23 @@ pub(super) fn guarded<T>(
         }
     };
     let exhausted = limit_error || message.contains("resource budget exhausted");
+    // Skeleton mode (strict scope, orchestrator B.5): a panic propagates as
+    // an error and an exhausted budget is an error too; neither declines.
+    if super::strict::strict() {
+        if exhausted && let Some(release) = release {
+            // The aborted frontier's pages, before the evaluation fails.
+            release();
+        }
+        let site = if exhausted { "ir_closed_budget" } else { "ir_closed_panic" };
+        super::strict::fallback(site, || {
+            format!(
+                "after {:.1}s, limit {}: {}",
+                started.elapsed().as_secs_f64(),
+                limit.map_or_else(|| "none".to_owned(), |bytes| bytes.to_string()),
+                message.lines().next().unwrap_or_default()
+            )
+        })?;
+    }
     let outcome = if exhausted {
         "budget"
     } else if panicked {
@@ -1187,5 +1224,50 @@ mod tests {
         })?;
         assert_eq!(replayed, Err("budget".to_owned()));
         Ok(())
+    }
+
+    /// Skeleton mode (orchestrator B.5): inside the strict scope the guard
+    /// never declines. An error propagates unchanged; an exhausted budget
+    /// (panic or typed error) and any other panic are strict fallbacks.
+    #[test]
+    fn strict_guard_never_declines() {
+        use super::super::strict;
+        use symbolica::utils::resources::ResourceLimitError;
+        let _ = strict::take_census();
+        let error = strict::in_strict_scope(|| {
+            guarded::<u8>(None, None, || Err(eyre!("taylor failed here")))
+        })
+        .expect_err("an error must propagate");
+        assert_eq!(format!("{error:#}"), "taylor failed here");
+        let budget = strict::in_strict_scope(|| {
+            guarded::<u8>(None, None, || {
+                panic!("resource budget exhausted in a factorized contraction: test")
+            })
+        })
+        .expect_err("an exhausted budget must be an error");
+        assert!(format!("{budget:#}").contains("`ir_closed_budget`"), "{budget:#}");
+        let typed = strict::in_strict_scope(|| {
+            guarded::<u8>(None, None, || {
+                Err(eyre::Report::new(ResourceLimitError::MonitorUnavailable {
+                    resource: "process RSS",
+                    message: "test".into(),
+                }))
+            })
+        })
+        .expect_err("a budget error must be an error");
+        assert!(format!("{typed:#}").contains("`ir_closed_budget`"), "{typed:#}");
+        let panic = strict::in_strict_scope(|| guarded::<u8>(None, None, || panic!("boom")))
+            .expect_err("a panic must be an error");
+        assert!(format!("{panic:#}").contains("`ir_closed_panic`"), "{panic:#}");
+        // A closure's own decline reason still reaches the caller, whose
+        // `ir_closed_declined` site refuses it.
+        let declined = strict::in_strict_scope(|| {
+            guarded::<u8>(None, None, || Ok(Err("slots:5".to_owned())))
+        })
+        .expect("a decline reason is an outcome");
+        assert_eq!(declined, Err("slots:5".to_owned()));
+        let census = strict::take_census();
+        assert_eq!(census.get("fallback:ir_closed_budget"), Some(&2));
+        assert_eq!(census.get("fallback:ir_closed_panic"), Some(&1));
     }
 }

@@ -1286,6 +1286,17 @@ impl RStarPlan {
         settings: &UVgenerationSettings,
         child_mass: ChildMass,
     ) -> Result<BTreeMap<SuBitGraph, Atom>> {
+        // S3-11f of the skeleton-mode sweep: `GAMMALOOP_UV_CHILDREN=massive`
+        // or `rstar:N` computes some children by the massive R operation; a
+        // hard error inside the strict scope (one route: R* for every child).
+        if self.uv_children != UvChildrenRoute::DEFAULT {
+            super::strict::fallback("uv_children_route", || {
+                format!(
+                    "graph {}: GAMMALOOP_UV_CHILDREN={} (one route: rstar)",
+                    graph.name, self.uv_children
+                )
+            })?;
+        }
         if self.uv_children == UvChildrenRoute::Massive {
             return self.evaluate_massive_uv_children(
                 graph,

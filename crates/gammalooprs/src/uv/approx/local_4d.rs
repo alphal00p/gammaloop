@@ -290,6 +290,13 @@ fn integer_exponent(exponent: &Rational) -> Option<i64> {
 ///
 /// Returns `None` when the expansion is not an integer power series or would
 /// need more than [`MAX_TRUNCATED_NETWORKS`] products.
+///
+/// Skeleton mode (`crate::uv::rstar::strict`, G31 of its census): a
+/// non-integer series is a hard error (`fallback:local_4d_series_not_integer`)
+/// instead of the complete contraction, and the product count is not capped
+/// (one route whatever the size; exact, since the dropped products only
+/// carry orders above zero, which the UV limit discards; counted as
+/// `route:local_4d_beyond_network_cap` when the cap would have acted).
 fn contract_truncated(rescaled: &Atom) -> Result<Option<Atom>> {
     let _stage = StageSpan::new("gamma.local.truncated_contraction");
     let factors: Vec<Atom> = match rescaled.as_view() {
@@ -306,6 +313,9 @@ fn contract_truncated(rescaled: &Atom) -> Result<Option<Atom>> {
             return Ok(Some(Atom::Zero));
         }
         let Some(order) = integer_exponent(&series.get_trailing_exponent()) else {
+            crate::uv::rstar::strict::fallback("local_4d_series_not_integer", || {
+                format!("leading order {} of a local UV factor", series.get_trailing_exponent())
+            })?;
             return Ok(None);
         };
         leading_orders.push(order);
@@ -342,6 +352,9 @@ fn contract_truncated(rescaled: &Atom) -> Result<Option<Atom>> {
                 continue;
             }
             let Some(exponent) = integer_exponent(&exponent) else {
+                crate::uv::rstar::strict::fallback("local_4d_series_not_integer", || {
+                    format!("order {exponent} of a local UV factor")
+                })?;
                 return Ok(None);
             };
             orders.push((
@@ -358,7 +371,13 @@ fn contract_truncated(rescaled: &Atom) -> Result<Option<Atom>> {
             }
         }
         if next.len() > MAX_TRUNCATED_NETWORKS {
-            return Ok(None);
+            if crate::uv::rstar::strict::strict() {
+                crate::uv::rstar::strict::route("local_4d_beyond_network_cap");
+            } else {
+                // Outside the strict scope: counted, then the complete product.
+                crate::uv::rstar::strict::fallback("local_4d_network_cap", String::new)?;
+                return Ok(None);
+            }
         }
         networks = next;
     }

@@ -163,7 +163,7 @@ impl PropagatorInsertionEvaluator {
             let mut tagged = crate::uv::rstar::uncontracted::k5::scoped(
                 provenance.as_ref(),
                 &graph.name,
-                closing && plan.closes_root(&graph),
+                closing && plan.closes_root(&graph)?,
                 &self.settings,
                 || {
                     crate::uv::rstar::expression::in_dressed_scope(|| {
@@ -404,7 +404,7 @@ impl PropagatorInsertionEvaluator {
                             NumeratorInterface::export(base.projector()).0,
                             NumeratorInterface::export(base.numerator_prefactor()).0,
                         ],
-                    )?);
+                    )?)?;
                     let replacement =
                         base.scalar_bubble_surrogate_with_length(&current, particle, length)?;
                     let graph = replacement.with_coefficient(&SymbolicTensor::infer(c)?)?;

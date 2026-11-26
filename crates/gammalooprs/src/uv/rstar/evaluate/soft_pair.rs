@@ -314,8 +314,23 @@ impl Evaluation<'_> {
             {
                 return Err(error);
             }
-            Err(_) => false,
+            Err(error) => {
+                // G9b of the skeleton-mode census: an error of the zero test
+                // reads as "not zero" outside the strict scope; inside it is
+                // a hard error.
+                crate::uv::rstar::strict::fallback("ir_soft_pair_error", || {
+                    format!(
+                        "graph {} soft pair {}: {error:#}",
+                        self.graph.name,
+                        self.edges(&call.argument.remaining)
+                    )
+                })?;
+                false
+            }
         };
+        if zero {
+            crate::uv::rstar::strict::route("ir_soft_pair:zero");
+        }
         if crate::uv::rstar::plan::uv_children_log() {
             eprintln!(
                 "IR_SOFT_PAIR graph={} edges={} zero={zero} seconds={:.3}",

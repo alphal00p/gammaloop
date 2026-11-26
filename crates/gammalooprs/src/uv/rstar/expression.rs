@@ -1031,6 +1031,19 @@ pub(super) enum UvStream {
     Auto,
 }
 
+/// The decline reasons of a Dirac closure ([`RStarIntegrand::dirac_boundary_with`])
+/// that are a case distinction of the term, not a failure: no open Dirac
+/// line (`no_spinor`), or Lorentz slots and Taylor degree that are neither a
+/// Dirac vertex (one slot, degree 0) nor a self-energy (no slot, degree 1)
+/// (`shape:minkK_omegaW`). The open hard part is the route for that kind of
+/// IR correction. Every other reason (parity-odd symbols, implicit or
+/// foreign slots, other spinor counts, spinors outside gamma matrices, no
+/// row/column, gamma parity) is a fallback. (The UV child Dirac closure's
+/// declines are the child-closure stream's, B.4.)
+pub(super) fn dirac_decline_is_kind(reason: &str) -> bool {
+    reason == "no_spinor" || reason.starts_with("shape:")
+}
+
 pub(super) fn uv_stream() -> UvStream {
     // Skeleton mode: no size-dependent choice of the integration route.
     if super::strict::strict() {
@@ -1577,6 +1590,32 @@ impl RStarIntegrand {
             slots.len()
         );
         Ok(cooking.uncook(ETS.metric(slots[0].to_atom(), slots[1].to_atom()).as_view()))
+    }
+
+    /// [`Self::root_closure`] as a test for [`super::RStarPlan::closes_root`]:
+    /// `Ok(false)` when the numerator over `support` does not have exactly two
+    /// explicitly named open slots of one representation; an error only when
+    /// the numerator cannot be read as a tensor.
+    pub(super) fn has_metric_root_closure(graph: &Graph, support: &SuBitGraph) -> Result<bool> {
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let numerator = graph
+            .numerator(support, &graph.empty_subgraph())
+            .to_d_dim(GS.dim)
+            .get_single_atom()?;
+        let tensor = SymbolicTensor::infer(cooking.try_cook(numerator.as_view())?)?;
+        let mut slots = Vec::new();
+        for slot in tensor.structure().logical_slots() {
+            let spenso::structure::partial::PartialIndex::Explicit(index) = slot.aind else {
+                return Ok(false);
+            };
+            slots.push(
+                slot.rep()
+                    .slot::<spenso::structure::abstract_index::AbstractIndex, _>(index),
+            );
+        }
+        Ok(slots.len() == 2 && slots[0].rep() == slots[1].rep())
     }
 
     /// The root closure of `kind` ([`RootClosure`]) of the graph numerator
@@ -3234,6 +3273,12 @@ impl RStarIntegrand {
                 {
                     std::panic::resume_unwind(payload);
                 }
+                // G10 of the skeleton-mode census: the chunked simplification
+                // is an alternative route; a hard error inside the strict
+                // scope (an error, not a panic, so the evaluation is recorded).
+                super::strict::fallback("hard_taylor_budget", || {
+                    format!("{} bytes: {message}", expanded.as_view().get_byte_size())
+                })?;
                 eprintln!(
                     "HARD_TAYLOR_FALLBACK bytes={} reason={message}",
                     expanded.as_view().get_byte_size()

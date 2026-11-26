@@ -334,7 +334,7 @@ impl PropagatorInsertionEvaluator {
             let mut tagged = crate::uv::rstar::uncontracted::k5::scoped(
                 None,
                 &graph.name,
-                closing && plan.closes_root(&graph),
+                closing && plan.closes_root(&graph)?,
                 &self.settings,
                 || {
                     crate::uv::rstar::expression::in_dressed_scope(|| {
@@ -440,7 +440,7 @@ fn necklace_terms(
                     NumeratorInterface::export(current.projector()).0,
                     NumeratorInterface::export(current.numerator_prefactor()).0,
                 ],
-            )?);
+            )?)?;
             let [near, _] = current.hole_boundary(vertex)?;
             let carrier = current
                 .edges()
