@@ -1647,10 +1647,11 @@ pub(super) fn capture_record(
 /// Run `f` (nested GammaLoop work requested from inside a capture call: the
 /// soft-side coefficient C_j of an IR hard record) as on the plain leg: the
 /// capture window and the record capture are suspended (evaluations and
-/// cache lookups are allowed), and its census events are the root's.
+/// cache lookups are allowed), and its census events are owned by `soft`
+/// (as the immediate callback's on the plain leg).
 fn nested_from_capture<T>(f: impl FnOnce() -> T) -> T {
     let armed = ARMED.with(|slot| slot.borrow_mut().take());
-    let result = suspended(|| super::strict::with_owner(super::strict::Owner::Root, f));
+    let result = suspended(|| super::strict::with_owner(super::strict::Owner::Soft, f));
     ARMED.with(|slot| *slot.borrow_mut() = armed);
     result
 }
@@ -1737,7 +1738,7 @@ pub(super) fn capture_record_linear(
         }
         Ok(value)
     };
-    let lowered = super::strict::with_owner(super::strict::Owner::Capture, || {
+    let lowered = super::strict::with_owner(super::strict::Owner::Pending, || {
         vakint::p_integral::route_census::in_strict_scope(|| {
             idenso::strict::owned_by_vakint(|| {
                 vakint::p_integral::factorized::lower_factorized_closure_staged_linear(
@@ -1754,10 +1755,13 @@ pub(super) fn capture_record_linear(
     drop(staged);
     let inside = window.close()?;
     if non_scalar.is_some() {
-        // nothing was captured (the staged call stopped at the callback)
+        // nothing was captured (the staged call stopped at the callback):
+        // its work (vakint's contraction of the record) is `aborted`
+        super::strict::reassign(super::strict::Owner::Pending, super::strict::Owner::Aborted);
         slot.stats.ir_non_scalar += 1;
         return Ok(false);
     }
+    super::strict::reassign(super::strict::Owner::Pending, super::strict::Owner::Capture);
     let (mut capture, stats) = lowered.map_err(|error| {
         refusal(format!("{what}: the staged linear factorised lowering refused the record (R1/R3): {error} [certificate eps^{exact_through}]"))
     })?;

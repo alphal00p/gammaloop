@@ -2578,22 +2578,28 @@ impl<'a> Evaluation<'a> {
                     }
                     None => (remainder, None),
                 };
-                let (value, routed_bytes, linear) = self.integrate_ir_hard(
-                    IrHardTerm {
-                        correction_index,
-                        term_index,
-                        attempt: attempts,
-                        hard: &correction.hard,
-                        closure: closure.as_ref(),
-                        omega,
-                        degree,
-                        extra,
-                        edge_basis,
-                    },
-                    term,
-                    remainder,
-                    &soft,
-                )?;
+                let ir_term = IrHardTerm {
+                    correction_index,
+                    term_index,
+                    attempt: attempts,
+                    hard: &correction.hard,
+                    closure: closure.as_ref(),
+                    omega,
+                    degree,
+                    extra,
+                    edge_basis,
+                };
+                // Terminal sink: on the sink leg, what of an IR hard term is not
+                // captured (the record's build, a term evaluated immediately) is
+                // owned by `immediate`; the capture call owns its own events
+                // (`pending` -> `capture`), the C_j callback `soft`.
+                let (value, routed_bytes, linear) = if self.terminal.is_some() {
+                    super::strict::with_owner(super::strict::Owner::Immediate, || {
+                        self.integrate_ir_hard(ir_term, term, remainder, &soft)
+                    })?
+                } else {
+                    self.integrate_ir_hard(ir_term, term, remainder, &soft)?
+                };
                 if let Some(failure) = self.ir_soft.as_mut().and_then(|soft| soft.failure.take()) {
                     self.ir_soft = None;
                     return match failure {
@@ -3219,7 +3225,9 @@ impl<'a> Evaluation<'a> {
                                 let structure = rename(structure);
                                 // the soft side is GammaLoop's work (census), not vakint's
                                 let outcome = idenso::strict::owned_by_caller(|| {
-                                    this.ir_structure_coefficient(&structure, loops)
+                                    super::strict::with_owner(super::strict::Owner::Soft, || {
+                                        this.ir_structure_coefficient(&structure, loops)
+                                    })
                                 });
                                 let (text, failure) = match outcome {
                                     Ok(Ok(coefficient)) => return Ok(coefficient),
