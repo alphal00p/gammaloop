@@ -1522,6 +1522,10 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
         return Ok(attempt);
     };
     let finish_started = Instant::now();
+    // lane nocontract census: the shape of vakint's value before the
+    // reassembly (scalar, open ports, or with backend dummy indices that the
+    // reassembly would contract)
+    super::strict::route(&format!("record_value:{}", record_value_shape(&record.value)));
     let mut value_back = record.value.clone();
     for (original, placeholder) in &built.flavour {
         value_back = value_back.replace(Atom::var(*placeholder)).with(Atom::var(*original));
@@ -4425,9 +4429,9 @@ fn build(
 
 /// Lane nocontract (lane-onegraph DESIGN §8, marker form of lane-stages/ep):
 /// every `(-dot(Q(e,·),Q(e,·))/mu_r^2)^(-m eps)` (m a positive integer) of
-/// `atom` becomes `vakint::ep(Q(e, mink(D)), m)`. Nothing else is touched.
+/// `atom` becomes `gammalooprs::ep(Q(e, mink(D)), m)`. Nothing else is touched.
 pub(super) fn line_weight_markers(atom: &Atom) -> Atom {
-    let marker = symbolica::symbol!("vakint::ep");
+    let marker = symbolica::symbol!("gammalooprs::ep");
     let dot = SPENSO_TAG.dot;
     let index_free = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
     atom.replace_map(|view, _, out| {
@@ -4462,6 +4466,55 @@ pub(super) fn line_weight_markers(atom: &Atom) -> Atom {
         }
         **out = function!(marker, q, m);
     })
+}
+
+/// The shape of a record value (census): `dummy` when it holds vakint's
+/// backend dummy index or a slot index twice (a contraction left for the
+/// reassembly), `open` when it has free slots, `scalar` otherwise.
+pub(super) fn record_value_shape(value: &Atom) -> &'static str {
+    let dummy_symbol = vakint::symbols::S.dot_dummy_ind(Atom::num(0));
+    let dummy_head = match dummy_symbol.as_view() {
+        AtomView::Fun(f) => Some(f.get_symbol()),
+        _ => None,
+    };
+    let mink = symbolica::symbol!("spenso::mink");
+    let bis = symbolica::symbol!("spenso::bis");
+    let mut counts = BTreeMap::<String, usize>::new();
+    let mut dummy = false;
+    // per summand: a repeated slot inside one term is a contraction
+    let terms = match value.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+        _ => vec![value.clone()],
+    };
+    let mut open = false;
+    for term in &terms {
+        counts.clear();
+        term.as_view().visitor(&mut |view| {
+            if let AtomView::Fun(f) = view {
+                if Some(f.get_symbol()) == dummy_head {
+                    dummy = true;
+                }
+                if (f.get_symbol() == mink || f.get_symbol() == bis) && f.get_nargs() == 2 {
+                    *counts.entry(view.to_canonical_string()).or_default() += 1;
+                    return false;
+                }
+            }
+            true
+        });
+        if counts.values().any(|n| *n > 1) {
+            dummy = true;
+        }
+        if !counts.is_empty() {
+            open = true;
+        }
+    }
+    if dummy {
+        "dummy"
+    } else if open {
+        "open"
+    } else {
+        "scalar"
+    }
 }
 
 /// The opaque record name of a flavour symbol (see [`rename_flavour`]).

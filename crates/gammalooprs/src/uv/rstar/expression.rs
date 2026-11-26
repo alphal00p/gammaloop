@@ -4255,6 +4255,17 @@ impl RStarIntegrand {
 
     /// Use exactly the ordinary R operation's tensor and dimension restoration.
     pub fn finish_tensor(expression: Atom, unique_id: usize) -> Result<Atom> {
+        // lane nocontract: a value without repeated or dummy indices (every
+        // record value vakint returns, census `route:record_value:*`) is only
+        // REASSEMBLED here (notation, canonical form, d = 4 - 2 eps): counted
+        // as `gl_reassembly`; anything else stays a GammaLoop-side contraction
+        if super::uncontracted::record_value_shape(&expression) != "dummy" {
+            return idenso::strict::as_reassembly(|| Self::finish_tensor_inner(expression, unique_id));
+        }
+        Self::finish_tensor_inner(expression, unique_id)
+    }
+
+    fn finish_tensor_inner(expression: Atom, unique_id: usize) -> Result<Atom> {
         let _site = idenso::strict::site_guard("finish_tensor");
         let _stage = StageSpan::new("gamma.tensor_restoration");
         // Restore compact external scalar products before opening Vakint's
