@@ -5042,7 +5042,7 @@ impl<'a> Evaluation<'a> {
     /// counted, never an error, except the vakint gates under STRICT.
     /// Read from the remainder's region alone (its loop count), so that it is
     /// decided before the remainder is built.
-    fn boundary_admits(&self, region: &super::GraphRegion) -> std::result::Result<(), String> {
+    fn boundary_admits(&self, _region: &super::GraphRegion) -> std::result::Result<(), String> {
         if self.closed_root.is_none() {
             // GAMMALOOP_CHILD_BOUNDARY: a closed child that is not admitted
             // names its reason.
@@ -5055,9 +5055,9 @@ impl<'a> Evaluation<'a> {
         if self.plan.root_boundary.is_some() && self.closed_child.is_none() {
             return Err("proper_support_root".into());
         }
-        if region.loops < 2 {
-            return Err("one_loop_tree_cut".into());
-        }
+        // A one-loop root remainder (`region.loops < 2`, a tree cut) is admitted:
+        // vakint's remainder boundary closes a loop-free pattern exactly
+        // (lane vakint-single-route, fix B; orchestrator B.1).
         if !RStarIntegrand::plain_remainder_contraction() {
             return Err("edge_contraction".into());
         }
@@ -5343,10 +5343,9 @@ impl<'a> Evaluation<'a> {
                     self.graph.name
                 ));
             }
-            // A counted route in every scope, top-level roots included: a
-            // one-loop root remainder (`one_loop_tree_cut`) stays on the
-            // expanded path until vakint's remainder boundary takes one-loop
-            // patterns (orchestrator B.1, DESIGN §15.2).
+            // A counted route in every scope, top-level roots included (a
+            // one-loop root remainder is admitted since vakint's remainder
+            // boundary takes loop-free patterns: orchestrator B.1).
             super::strict::route(&format!(
                 "boundary_not_admitted:{}:{reason}",
                 self.boundary_scope()

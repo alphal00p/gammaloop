@@ -160,6 +160,17 @@ impl MasterCatalog {
             return Ok(definition);
         }
         if let Some((identity, _)) = self.constant_source(symbol)? {
+            if self.legacy_constant_definitions.contains(identity) {
+                crate::p_integral::route_census::fallback(
+                    crate::p_integral::route_census::Site::ConstantDefinitionLegacy,
+                    || {
+                        format!(
+                            "finite constant {} has no recorded symbolic definition; its definition is the one rebuilt from legacy metadata",
+                            identity.to_canonical_string()
+                        )
+                    },
+                )?;
+            }
             return self.constant_definitions.get(identity).cloned().ok_or_else(|| {
                 undefined("its external data record has no symbolic_definition and no recorded fallback")
             });

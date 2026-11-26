@@ -128,6 +128,11 @@ pub(crate) struct MasterCatalog {
     pub(crate) constants: BTreeMap<Atom, crate::inspection::FiniteSource>,
     /// Defining integrals of `constants`, from data or the legacy fallback.
     pub(crate) constant_definitions: BTreeMap<Atom, Atom>,
+    /// The constants of `constant_definitions` whose definition was rebuilt
+    /// from legacy metadata (no recorded `symbolic_definition`): a fallback
+    /// site when the definition is asked for
+    /// ([`crate::p_integral::route_census`]).
+    pub(crate) legacy_constant_definitions: std::collections::BTreeSet<Atom>,
     family_graphs: BTreeMap<Atom, String>,
     basis_aliases: BTreeMap<Atom, Atom>,
 }
@@ -725,6 +730,7 @@ impl MasterCatalog {
             masters: BTreeMap::new(),
             constants: BTreeMap::new(),
             constant_definitions: BTreeMap::new(),
+            legacy_constant_definitions: Default::default(),
             family_graphs: BTreeMap::new(),
             basis_aliases: BTreeMap::new(),
         };
@@ -993,6 +999,9 @@ impl MasterCatalog {
                 ));
             }
             if let Some(definition) = definition {
+                if constant.symbolic_definition.is_none() {
+                    self.legacy_constant_definitions.insert(symbol.clone());
+                }
                 self.constant_definitions.insert(symbol, definition);
             }
         }
@@ -1380,7 +1389,10 @@ impl MasterCatalog {
             }
             return match self.finalize_aliased(&raw, settings, loop_count, mode) {
                 None => direct,
-                Some(Err(error)) if Self::lacks_master_data(&error) => direct,
+                Some(Err(error)) if Self::lacks_master_data(&error) => {
+                    alias_lacks_data(&error, &direct)?;
+                    direct
+                }
                 Some(result) => result,
             };
         }
@@ -1418,7 +1430,10 @@ impl MasterCatalog {
         }
         match aliased {
             None => direct,
-            Some(Err(error)) if Self::lacks_master_data(&error) => direct,
+            Some(Err(error)) if Self::lacks_master_data(&error) => {
+                alias_lacks_data(&error, &direct)?;
+                direct
+            }
             Some(result) => result,
         }
     }
@@ -1985,6 +2000,22 @@ impl MasterCatalog {
     }
 }
 
+/// The alias pass of [`MasterCatalog::finalize`] lacks master data and the
+/// direct pass's value would be used: a fallback site
+/// ([`crate::p_integral::route_census`]) when that value exists.
+fn alias_lacks_data(
+    error: &VakintError,
+    direct: &Result<Atom, VakintError>,
+) -> Result<(), VakintError> {
+    if direct.is_err() {
+        return Ok(());
+    }
+    crate::p_integral::route_census::fallback(
+        crate::p_integral::route_census::Site::VacuumAliasLacksData,
+        || format!("the alias pass of a vacuum finalisation lacks master data ({error})"),
+    )
+}
+
 #[cfg(test)]
 #[path = "masters_acceptance_tests.rs"]
 mod acceptance_tests;
@@ -2007,6 +2038,7 @@ mod tests {
             masters: BTreeMap::new(),
             constants: BTreeMap::new(),
             constant_definitions: BTreeMap::new(),
+            legacy_constant_definitions: Default::default(),
             family_graphs: BTreeMap::new(),
             basis_aliases: BTreeMap::new(),
         };

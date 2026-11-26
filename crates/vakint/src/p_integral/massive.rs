@@ -8,6 +8,7 @@ use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::function;
 use symbolica::transcendental::gamma;
 
+use super::route_census::{self, Site};
 use super::{ReducedPropagatorValue, external_head, forcer, laurent};
 use crate::symbols::S;
 use crate::utils::simplify_real;
@@ -686,6 +687,107 @@ impl MassiveClosure {
         Ok(head)
     }
 
+    /// Whether `topology` is the cut of a one-loop vacuum term at its massive
+    /// line: no `topo`, no `prop` and no loop momentum, only the tree factor
+    /// of the other lines (`1`, or powers of the closing square
+    /// `dot(p(h),p(h))` and numbers). Its p-integral has no loop, so it has no
+    /// RustRed family and no key plan: [`Self::evaluate_loop_free`] closes it.
+    pub(super) fn is_loop_free_cut(topology: &Atom) -> bool {
+        !topology.contains_symbol(S.topo)
+            && !topology.contains_symbol(S.prop)
+            && !topology.contains_symbol(S.k)
+    }
+
+    /// Refuses a loop-free cut ([`Self::is_loop_free_cut`]) that is not the
+    /// tree factor of a one-loop remainder: a nonzero product of rational
+    /// numbers and integer powers of the closing square `dot(h,h)`, `h` the
+    /// closing head. Anything else (`0`, a lost topology such as `edge(..)`, a
+    /// symbol, the square of another momentum, an ε power) is a producer
+    /// error, in every mode. A loop momentum left in the routed numerator is
+    /// refused by [`Self::finalize`] itself.
+    pub(super) fn check_loop_free_cut(&self, topology: &Atom) -> Result<(), VakintError> {
+        let (head, _) = external_head(&self.momentum)?;
+        let square = function!(S.dot, head.clone(), head.clone());
+        let tree_factor = |factor: AtomView| match factor {
+            AtomView::Num(_) => symbolica::domains::rational::Rational::try_from(factor).is_ok(),
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                base == square.as_view() && crate::get_integer_from_atom(exponent).is_some()
+            }
+            _ => factor == square.as_view(),
+        };
+        let admitted = Self::is_loop_free_cut(topology)
+            && !topology.is_zero()
+            && match topology.as_view() {
+                AtomView::Mul(product) => product.iter().all(tree_factor),
+                factor => tree_factor(factor),
+            };
+        if admitted {
+            Ok(())
+        } else {
+            Err(super::invalid(format!(
+                "a loop-free cut must be a nonzero rational times integer powers of dot({head},{head}), not {topology}"
+            )))
+        }
+    }
+
+    /// The value of a closure input whose cut is loop-free
+    /// ([`Self::is_loop_free_cut`]: a one-loop vacuum remainder cut at its
+    /// massive line). Exactly what [`Self::evaluate_batch`] does with the
+    /// loop-free part of `input.ordinary()` (the closure of a one-loop cut on
+    /// the expanded path today): the radial integral of the closing line at
+    /// cut loop count zero ([`Self::finalize`], scale power zero, the powers
+    /// of the closing square read from the numerator), in the master mode of
+    /// the first RustRed or Forcer method of the order (else symbolic).
+    /// The cut must pass [`Self::check_loop_free_cut`].
+    ///
+    /// Keep in step with the `topology == Atom::one()` branches of
+    /// `evaluate_batch_inner` and [`Self::evaluate`], which make the same
+    /// `finalize` call (one shared helper once beta/vakint-stages, which
+    /// rewrites those branches, is merged).
+    pub(super) fn evaluate_loop_free(
+        &self,
+        vakint: &Vakint,
+        settings: &crate::VakintSettings,
+        input: &DirectClosureInput,
+    ) -> Result<Atom, VakintError> {
+        self.check_loop_free_cut(&input.topology)?;
+        let head = self.validated_head(settings)?;
+        let ordinary = input.ordinary();
+        if ordinary.is_zero() {
+            return Ok(Atom::Zero);
+        }
+        settings.validate_execution()?;
+        let mode = settings
+            .evaluation_order
+            .0
+            .iter()
+            .find_map(|method| match method {
+                EvaluationMethod::RustRed(options) => Some(options.master_mode),
+                EvaluationMethod::Forcer(options) => Some(options.master_mode),
+                _ => None,
+            })
+            .unwrap_or(RustRedMasterMode::Symbolic);
+        let value = self.finalize(
+            vakint,
+            &[ReducedPropagatorValue {
+                scale_power: 0,
+                reduced: Vakint::convert_to_dot_notation(ordinary.as_view()),
+                spectator: None,
+            }],
+            0,
+            &head,
+            settings,
+            mode,
+        )?;
+        let value = if mode == RustRedMasterMode::Numerical {
+            vakint.resolve_rustred_numerical(value, settings)?
+        } else {
+            value
+        };
+        Ok(value.expand())
+    }
+
     /// [`Self::evaluate_batch`] of `(closure, input.ordinary())`, with every
     /// closure whose numerator the direct lowering covers lowered without
     /// building the ordinary input ([`crate::rustred_evaluation::p_lowering`]).
@@ -707,6 +809,12 @@ impl MassiveClosure {
         }
         let mode = lowering_mode();
         if mode == "legacy" {
+            route_census::fallback(Site::LoweringLegacy, || {
+                format!(
+                    "VAKINT_LOWERING=legacy sends {} closures to the expanded ordinary path",
+                    inputs.len()
+                )
+            })?;
             let ordinary = inputs
                 .iter()
                 .map(|(closure, input)| (closure.clone(), input.ordinary()))
@@ -718,20 +826,54 @@ impl MassiveClosure {
         for (closure, input) in inputs {
             let started = std::time::Instant::now();
             let mut stats = crate::rustred_evaluation::p_lowering::DirectStats::default();
-            let direct = settings.with_resource_budget(|| {
-                closure.evaluate_direct(vakint, settings, input, &mut stats)
-            })?;
+            // Strict: a closure with an analytic weight is classified before
+            // any attempt of the direct reader and takes the analytic path.
+            let strict = route_census::strict();
+            let analytic = if strict {
+                settings.with_resource_budget(|| {
+                    closure.evaluate_raised_direct(vakint, settings, input)
+                })?
+            } else {
+                None
+            };
+            let classified = analytic.is_some();
+            let direct = match analytic {
+                Some(value) => Ok(value),
+                None => settings.with_resource_budget(|| {
+                    closure.evaluate_direct(vakint, settings, input, &mut stats)
+                })?,
+            };
             let direct_seconds = started.elapsed().as_secs_f64();
             let (value, declined) = match direct {
-                Ok(value) => (value, None),
-                Err(declined) => {
+                Ok(value) => {
+                    route_census::route(if classified {
+                        Site::DirectClosureAnalytic
+                    } else {
+                        Site::DirectClosure
+                    });
+                    (value, None)
+                }
+                Err(declined) => 'declined: {
+                    // An analytic weight (not strict: strict tried it above):
+                    // the analytic path, as RemainderBoundary takes it; a route.
+                    if !strict
+                        && let Some(value) = settings.with_resource_budget(|| {
+                            closure.evaluate_raised_direct(vakint, settings, input)
+                        })?
+                    {
+                        route_census::route(Site::DirectClosureAnalytic);
+                        break 'declined (value, Some(declined.0));
+                    }
+                    route_census::fallback(Site::DirectClosureDeclined, || {
+                        format!("the direct reader declined a closure: {}", declined.0)
+                    })?;
                     let value = Self::evaluate_batch(
                         vakint,
                         settings,
                         &[(closure.clone(), input.ordinary())],
                     )?
                     .pop()
-                    .unwrap_or_default();
+                    .ok_or_else(|| super::invalid("the ordinary path returned no value"))?;
                     (value, Some(declined.0))
                 }
             };
@@ -778,7 +920,7 @@ impl MassiveClosure {
                 let ordinary =
                     Self::evaluate_batch(vakint, settings, &[(closure.clone(), input.ordinary())])?
                         .pop()
-                        .unwrap_or_default();
+                        .ok_or_else(|| super::invalid("the ordinary path returned no value"))?;
                 let ordinary_seconds = checking.elapsed().as_secs_f64();
                 let identical = ordinary == value;
                 let equal = identical || (&ordinary - &value).expand().is_zero();
@@ -1086,13 +1228,24 @@ impl MassiveClosure {
             for (index, (closure, input)) in inputs.iter().enumerate() {
                 settings.validate_execution()?;
                 let lowering = std::time::Instant::now();
-                let lowered = closure.lower_direct(vakint, settings, input)?;
+                // Strict: a closure with an analytic weight is classified
+                // before any attempt of the direct reader (a route).
+                let strict = route_census::strict();
+                if strict
+                    && let Some(value) = closure.evaluate_raised_direct(vakint, settings, input)?
+                {
+                    route_census::route(Site::DirectClosureAnalytic);
+                    result += value;
+                    continue;
+                }
+                let mut stats = crate::rustred_evaluation::p_lowering::DirectStats::default();
+                let lowered = closure.lower_direct_explained(vakint, settings, input, &mut stats)?;
                 if super::phases::enabled() {
                     eprintln!(
                         "vakint-direct-sum closure {}/{} {} in {:.1} s (total {:.1} s)",
                         index + 1,
                         inputs.len(),
-                        if lowered.is_some() {
+                        if lowered.is_ok() {
                             "lowered"
                         } else {
                             "declined"
@@ -1102,7 +1255,8 @@ impl MassiveClosure {
                     );
                 }
                 match lowered {
-                    Some(mut lowered) => {
+                    Ok(mut lowered) => {
+                        route_census::route(Site::DirectSumDirect);
                         for class in classes.iter_mut() {
                             match class.absorb(lowered) {
                                 Ok(()) => {
@@ -1120,14 +1274,30 @@ impl MassiveClosure {
                             classes.push(lowered);
                         }
                     }
-                    None => {
+                    Err(reason) => {
+                        // An analytic weight (not strict: strict tried it
+                        // above): the analytic path, as RemainderBoundary
+                        // takes it; a route.
+                        if !strict
+                            && let Some(value) =
+                                closure.evaluate_raised_direct(vakint, settings, input)?
+                        {
+                            route_census::route(Site::DirectClosureAnalytic);
+                            result += value;
+                            continue;
+                        }
+                        route_census::fallback(Site::DirectSumDeclined, || {
+                            format!(
+                                "the direct reader declined closure {index} of a direct sum: {reason}"
+                            )
+                        })?;
                         result += Self::evaluate_batch(
                             vakint,
                             settings,
                             &[(closure.clone(), input.ordinary())],
                         )?
                         .pop()
-                        .unwrap_or_default();
+                        .ok_or_else(|| super::invalid("the ordinary path returned no value"))?;
                     }
                 }
             }
@@ -1179,13 +1349,35 @@ impl MassiveClosure {
             for (index, (closure, input)) in inputs.iter().enumerate() {
                 first.validate_execution()?;
                 let lowering = std::time::Instant::now();
-                let lowered = closure.lower_direct(vakint, first, input)?;
+                // A closure with an analytic weight: its analytic path in
+                // every mode (`None`: not analytic in some mode).
+                let analytic = || -> Result<Option<Vec<Atom>>, VakintError> {
+                    let mut values = Vec::with_capacity(settings.len());
+                    for settings in settings {
+                        match closure.evaluate_raised_direct(vakint, settings, input)? {
+                            Some(value) => values.push(value),
+                            None => return Ok(None),
+                        }
+                    }
+                    Ok(Some(values))
+                };
+                // Strict: classified before any attempt of the direct reader.
+                let strict = route_census::strict();
+                if strict && let Some(values) = analytic()? {
+                    route_census::route(Site::DirectClosureAnalytic);
+                    for (result, value) in results.iter_mut().zip(values) {
+                        *result += value;
+                    }
+                    continue;
+                }
+                let mut stats = crate::rustred_evaluation::p_lowering::DirectStats::default();
+                let lowered = closure.lower_direct_explained(vakint, first, input, &mut stats)?;
                 if super::phases::enabled() {
                     eprintln!(
                         "vakint-direct-sum closure {}/{} {} in {:.1} s (total {:.1} s)",
                         index + 1,
                         inputs.len(),
-                        if lowered.is_some() {
+                        if lowered.is_ok() {
                             "lowered"
                         } else {
                             "declined"
@@ -1195,7 +1387,8 @@ impl MassiveClosure {
                     );
                 }
                 match lowered {
-                    Some(mut lowered) => {
+                    Ok(mut lowered) => {
+                        route_census::route(Site::DirectSumDirect);
                         for class in classes.iter_mut() {
                             match class.absorb(lowered) {
                                 Ok(()) => {
@@ -1213,7 +1406,21 @@ impl MassiveClosure {
                             classes.push(lowered);
                         }
                     }
-                    None => {
+                    Err(reason) => {
+                        // An analytic weight (not strict: tried above): the
+                        // analytic path, as RemainderBoundary takes it.
+                        if !strict && let Some(values) = analytic()? {
+                            route_census::route(Site::DirectClosureAnalytic);
+                            for (result, value) in results.iter_mut().zip(values) {
+                                *result += value;
+                            }
+                            continue;
+                        }
+                        route_census::fallback(Site::DirectSumDeclined, || {
+                            format!(
+                                "the direct reader declined closure {index} of a direct sum: {reason}"
+                            )
+                        })?;
                         for (result, settings) in results.iter_mut().zip(settings) {
                             *result += Self::evaluate_batch(
                                 vakint,
@@ -1221,7 +1428,7 @@ impl MassiveClosure {
                                 &[(closure.clone(), input.ordinary())],
                             )?
                             .pop()
-                            .unwrap_or_default();
+                            .ok_or_else(|| super::invalid("the ordinary path returned no value"))?;
                         }
                     }
                 }
@@ -1823,6 +2030,10 @@ impl MassiveClosure {
         let Some(expression) = Self::mark_radial(expression, head, settings) else {
             return Err(integer_error);
         };
+        // A classification by the marker, not a fallback: the integer reading
+        // refuses every expression with a marker (a power of a non-square or a
+        // p-dependent coefficient), and without one its error stands.
+        route_census::route(Site::RadialAnalytic);
         let mut terms = Vec::new();
         for (power, coefficient) in expression.coefficient_list::<i16>(&[&marker]) {
             let shift = if power.is_one() {
@@ -2022,6 +2233,7 @@ impl MassiveClosure {
                 .collect::<Vec<_>>();
             value += self.finalize(vakint, &values, physical, head, settings, mode)?;
         }
+        route_census::route(Site::RaisedCut);
         Ok(Some(value))
     }
 
@@ -2107,7 +2319,8 @@ impl MassiveClosure {
                 && !has_residual(&value.reduced)
                 && !value.spectator.as_ref().is_some_and(has_epsilon_tag)
                 && let Some(spectator) = &value.spectator
-                && let Some(finalized) = self.finalize_factored(
+            {
+                if let Some(finalized) = self.finalize_factored(
                     &value.reduced,
                     spectator,
                     value.scale_power,
@@ -2115,10 +2328,16 @@ impl MassiveClosure {
                     head,
                     settings,
                     &mut prefactors,
-                )?
-            {
-                result += finalized;
-                continue;
+                )? {
+                    route_census::route(Site::FinalizeFactored);
+                    result += finalized;
+                    continue;
+                }
+                route_census::fallback(Site::FinalizeJointExpansion, || {
+                    format!(
+                        "the factored finalisation of {request} declined (a spectator that is not an admitted rational series, or an expansion of the masters that declined)"
+                    )
+                })?;
             }
             // The backend has already reduced a scalar numerator. Its PG(x,y)
             // factors are scalar master tags, not two-index vectors for the
