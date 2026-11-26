@@ -299,7 +299,7 @@ impl SymbolicTensor<PartialStructure> {
         &self,
         settings: &AlgebraSettings,
     ) -> Result<Self, TensorInferenceError> {
-        crate::strict::contraction_entry();
+        let _gl_contract = crate::strict::contraction_entry();
         self.plan_reduction(ReductionRequest::Algebra(settings))
     }
 

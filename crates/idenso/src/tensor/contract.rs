@@ -240,7 +240,7 @@ impl SymbolicTensor<PartialStructure> {
     /// is relative to that policy. Both policies reuse the outside-in planner,
     /// opening only selected tensor scopes.
     pub fn contract(&self, settings: ContractSettings<'_>) -> Result<Self, TensorInferenceError> {
-        crate::strict::contraction_entry();
+        let _gl_contract = crate::strict::contraction_entry();
         self.plan_reduction(super::simplification::ReductionRequest::Contract(settings))
     }
 

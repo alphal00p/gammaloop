@@ -310,14 +310,14 @@ impl IndexedTensor {
     }
 
     pub fn simplify_algebra(&self, settings: &AlgebraSettings) -> Result<Self> {
-        crate::strict::contraction_entry();
+        let _gl_contract = crate::strict::contraction_entry();
         self.partial_engine()
             .into_plan_reduction(ReductionRequest::Algebra(settings))?
             .try_into_indexed()
     }
 
     pub fn contract(&self, settings: ContractSettings<'_>) -> Result<Self> {
-        crate::strict::contraction_entry();
+        let _gl_contract = crate::strict::contraction_entry();
         self.partial_engine()
             .into_plan_reduction(ReductionRequest::Contract(settings))?
             .try_into_indexed()

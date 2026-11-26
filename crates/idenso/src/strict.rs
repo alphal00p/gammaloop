@@ -28,6 +28,7 @@ thread_local! {
     static VAKINT_OWNED: Cell<usize> = const { Cell::new(0) };
     static SITE: Cell<&'static str> = const { Cell::new("unlabelled") };
     static KIND: Cell<&'static str> = const { Cell::new("none") };
+    static ENTRY_DEPTH: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Run `f` as work owned by vakint (lane nocontract): every idenso
@@ -112,11 +113,39 @@ pub fn site_guard(site: &'static str) -> SiteGuard {
 /// with the innermost [`in_contraction_kind`] and [`in_contraction_site`]
 /// labels. The owners' rule: these keys must
 /// read zero once every kind is handed to vakint.
-pub fn contraction_entry() {
-    if !vakint_owned() {
-        let site = SITE.with(|slot| slot.get());
-        let kind = KIND.with(|slot| slot.get());
-        count(format!("route:gl_contract:{kind}:{site}"));
+/// Also times the outermost GammaLoop-side entry: its wall time in
+/// microseconds is added to `time_us:gl_contract:<kind>:<site>` when the
+/// returned guard drops.
+pub fn contraction_entry() -> ContractionTimer {
+    if vakint_owned() {
+        return ContractionTimer(None);
+    }
+    let site = SITE.with(|slot| slot.get());
+    let kind = KIND.with(|slot| slot.get());
+    let key = format!("gl_contract:{kind}:{site}");
+    count(format!("route:{key}"));
+    let outermost = ENTRY_DEPTH.with(|depth| {
+        depth.set(depth.get() + 1);
+        depth.get() == 1
+    });
+    ContractionTimer(Some((outermost.then(std::time::Instant::now), key)))
+}
+
+/// The guard of [`contraction_entry`].
+#[must_use]
+pub struct ContractionTimer(Option<(Option<std::time::Instant>, String)>);
+
+impl Drop for ContractionTimer {
+    fn drop(&mut self) {
+        if let Some((started, key)) = self.0.take() {
+            ENTRY_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+            if let Some(started) = started {
+                let micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+                CENSUS.with(|census| {
+                    *census.borrow_mut().entry(format!("time_us:{key}")).or_default() += micros
+                });
+            }
+        }
     }
 }
 
