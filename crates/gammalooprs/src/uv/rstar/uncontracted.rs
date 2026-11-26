@@ -1388,13 +1388,13 @@ impl Attempt {
 /// remainder today's path routes; K3: the one `ir_hard_child` holds) only
 /// when a record is built. `Err`: a hard error (unknown masters), which fails
 /// the diagram.
-pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
+pub(super) fn attempt_build<R: std::borrow::Borrow<RStarIntegrand>>(
     site: &Site<'_>,
     kind: Kind,
     id: usize,
     mode: Mode,
     remainder: impl FnOnce() -> Result<R>,
-) -> Result<Attempt> {
+) -> Result<std::result::Result<Pending, Attempt>> {
     let started = Instant::now();
     let region = &site.term.remainder;
     let depth = site.depth();
@@ -1437,12 +1437,12 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
         Ok(Some(built)) => built,
         Ok(None) => {
             attempt.outcome = Outcome::Zero;
-            return Ok(attempt);
+            return Ok(Err(attempt));
         }
         Err(decline) => {
             attempt.outcome = Outcome::refused(decline);
             attempt.build_seconds = started.elapsed().as_secs_f64();
-            return Ok(attempt);
+            return Ok(Err(attempt));
         }
     };
     let build_seconds = started.elapsed().as_secs_f64();
@@ -1452,37 +1452,140 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
     let mut settings = site.settings.clone();
     settings.number_of_terms_in_epsilon_expansion = i64::try_from(depth)?;
     let prefactor = built.record.prefactor.total();
-    let counted = vakint::timing::Snapshot::now();
-    let evaluate_started = Instant::now();
+    Ok(Ok(Pending {
+        attempt,
+        built,
+        settings,
+        prefactor,
+        started,
+        depth,
+        today: site.today.clone(),
+    }))
+}
+
+/// A built record waiting for its evaluation ([`attempt_build`] →
+/// [`attempt_evaluate`]); it borrows nothing of the site.
+pub(super) struct Pending {
+    attempt: Attempt,
+    built: Built,
+    /// The site's settings at the record's depth.
+    settings: VakintSettings,
+    prefactor: Atom,
+    started: Instant,
+    depth: usize,
+    today: String,
+}
+
+impl Pending {
+    pub(super) fn record(&self) -> &ValidatedRecord {
+        &self.built.record
+    }
+    pub(super) fn settings(&self) -> &VakintSettings {
+        &self.settings
+    }
+    pub(super) fn prefactor(&self) -> &Atom {
+        &self.prefactor
+    }
+    /// The flavour and index renames of the record, undone on a value (owned:
+    /// usable after the pending record is evaluated).
+    pub(super) fn renamer(&self) -> impl Fn(&Atom) -> Atom + use<> {
+        let flavour = self.built.flavour.clone();
+        let index_renames = self.built.index_renames.clone();
+        move |value: &Atom| {
+            let mut value_back = value.clone();
+            for (original, placeholder) in &flavour {
+                value_back = value_back.replace(Atom::var(*placeholder)).with(Atom::var(*original));
+            }
+            for (original, renamed) in &index_renames {
+                value_back = value_back.replace(renamed.clone()).with(original.clone());
+            }
+            value_back
+        }
+    }
+}
+
+/// Our attempt at one remainder of `kind` (integration id `id`). The routed
+/// remainder is built by `remainder` (the untruncated `new_with_closure`
+/// remainder today's path routes; K3: the one `ir_hard_child` holds) only
+/// when a record is built. `Err`: a hard error (unknown masters), which fails
+/// the diagram.
+pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
+    site: &Site<'_>,
+    kind: Kind,
+    id: usize,
+    mode: Mode,
+    remainder: impl FnOnce() -> Result<R>,
+) -> Result<Attempt> {
+    let pending = match attempt_build(site, kind, id, mode, remainder)? {
+        Ok(pending) => pending,
+        Err(finished) => return Ok(finished),
+    };
     // terminal sink, THE capture point (lane-sink cp): a claimed root's
     // record is lowered by vakint's staged factorised entry and captured; it
     // contributes 0 to the immediate value; a refusal fails the diagram
     if kind == Kind::Root && super::sink::record_capture_active() {
+        let mut attempt = pending.attempt;
+        let counted = vakint::timing::Snapshot::now();
+        let evaluate_started = Instant::now();
         super::sink::capture_record(
             site.vakint,
-            &settings,
-            &built.record,
-            &prefactor,
-            &built.flavour,
-            &built.index_renames,
+            &pending.settings,
+            &pending.built.record,
+            &pending.prefactor,
+            &pending.built.flavour,
+            &pending.built.index_renames,
             id,
-            region.loops,
+            site.term.remainder.loops,
         )?;
         attempt.delta = Some(counted.elapsed());
         attempt.evaluate_seconds = evaluate_started.elapsed().as_secs_f64();
         attempt.outcome = Outcome::Value(Atom::Zero);
         return Ok(attempt);
     }
-    // the record was validated once, by the writer or the reader
-    // (`ValidatedRecord`): the entry does not validate it again
-    let result = idenso::strict::owned_by_vakint(|| {
+    let vakint = site.vakint;
+    attempt_evaluate(pending, true, |record, settings, prefactor| {
+        // the record was validated once, by the writer or the reader
+        // (`ValidatedRecord`): the entry does not validate it again
         evaluate_validated_closure(
-            site.vakint,
-            &settings,
-            std::slice::from_ref(&built.record),
-            std::slice::from_ref(&prefactor),
+            vakint,
+            settings,
+            std::slice::from_ref(record),
+            std::slice::from_ref(prefactor),
         )
-    });
+        .map(|value| value.records.into_iter().next())
+    })
+}
+
+/// The evaluation half of [`attempt`]: `evaluate(record, settings at the
+/// record's depth, prefactor)` (owned by vakint for the census) gives the
+/// record's value (`None`: an empty value), then the renames are undone and,
+/// with `finish`, the value reassembled (`finish_tensor`; the linear IR form
+/// reassembles each structure before its coefficient instead).
+pub(super) fn attempt_evaluate(
+    pending: Pending,
+    finish: bool,
+    evaluate: impl FnOnce(
+        &ValidatedRecord,
+        &VakintSettings,
+        &Atom,
+    ) -> std::result::Result<Option<ClosureRecordValue>, FactorizedError>,
+) -> Result<Attempt> {
+    let Pending {
+        mut attempt,
+        built,
+        settings,
+        prefactor,
+        started,
+        depth,
+        today,
+    } = pending;
+    let kind = attempt.kind;
+    let id = attempt.id;
+    let build_seconds = attempt.build_seconds;
+    let loops = attempt.loops;
+    let counted = vakint::timing::Snapshot::now();
+    let evaluate_started = Instant::now();
+    let result = idenso::strict::owned_by_vakint(|| evaluate(&built.record, &settings, &prefactor));
     let delta = counted.elapsed();
     let evaluate_seconds = evaluate_started.elapsed().as_secs_f64();
     attempt.evaluate_seconds = evaluate_seconds;
@@ -1518,7 +1621,7 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
             return Ok(attempt);
         }
     };
-    let Some(record) = value.records.into_iter().next() else {
+    let Some(record) = value else {
         attempt.outcome = Outcome::refused(Decline::new("vakint:Empty", "no record value"));
         return Ok(attempt);
     };
@@ -1534,7 +1637,12 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
     for (original, renamed) in &built.index_renames {
         value_back = value_back.replace(renamed.clone()).with(original.clone());
     }
-    let finished = match RStarIntegrand::finish_tensor(value_back, id) {
+    let finished = if !finish {
+        Ok(value_back)
+    } else {
+        RStarIntegrand::finish_tensor(value_back, id)
+    };
+    let finished = match finished {
         Ok(finished) => finished,
         Err(error) => {
             attempt.outcome = Outcome::refused(Decline::new("finish_tensor", format!("{error:#}")));
@@ -1545,7 +1653,8 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
     attempt.finish_seconds = finish_seconds;
     let wall_seconds = started.elapsed().as_secs_f64();
     attempt.fields = timing_fields(
-        site,
+        depth,
+        &today,
         &built,
         &record,
         &delta,
@@ -1559,7 +1668,7 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
             vakint::timing::record_line(
                 kind.as_str(),
                 &built.record.label,
-                region.loops,
+                loops,
                 Some(i64::try_from(depth)?),
                 Some(record.patterns),
                 &delta,
@@ -1612,7 +1721,8 @@ fn closure_name(site: &Site<'_>, kind: Kind) -> &'static str {
 
 #[allow(clippy::too_many_arguments)]
 fn timing_fields(
-    site: &Site<'_>,
+    depth: usize,
+    today: &str,
     built: &Built,
     record: &ClosureRecordValue,
     delta: &vakint::timing::Delta,
@@ -1630,12 +1740,12 @@ fn timing_fields(
         );
     format!(
         " depth={} degree={} externals={} insertions={} conserved={} today={} patterns={} blocks={} key_plans={} lowered_entries={} build_s={build_seconds:.3} finish_s={finish_seconds:.3}{}{} wall_s={wall_seconds:.3} rss_gib={rss} record_bytes={}",
-        site.depth(),
+        depth,
         built.degree,
         built.externals,
         built.insertions,
         built.conserved,
-        site.today,
+        today,
         record.patterns,
         record.blocks,
         record.key_plans,

@@ -1320,6 +1320,84 @@ struct IrHardTerm<'a> {
     edge_basis: bool,
 }
 
+/// THE LINEAR FORM of one IR correction (lane irlin): the soft side's
+/// coefficient `C(E, L)` of every insertion structure `E` of the hard part
+/// (remainder loops `L`), computed before the hard part's blocks are lowered
+/// (vakint's linear closure entry calls back per structure), cached per
+/// `(E, L)`; the correction is `Σ C_j S_j`. Nothing here reads a value of the
+/// hard part: the mass power of a structure is its dimension,
+/// `a = (ω - grade(E)) / 2`.
+struct IrSoft {
+    /// The correction (index into the plan's IR corrections).
+    correction_index: usize,
+    /// The representative open remainder of H(γ): the routing of the outer
+    /// orders (taken out while a coefficient is computed).
+    hard: Option<RStarIntegrand>,
+    omega: i32,
+    /// The IR Dirac closure of the records (each structure reassembled with
+    /// the open Dirac structure, its normalisation multiplied in).
+    closure: Option<DiracBoundary>,
+    /// The record's integration id of the structure being finished.
+    id: usize,
+    cache: BTreeMap<(Atom, usize), Atom>,
+    /// The largest pole order of any coefficient: the measured need the
+    /// certificate's bound is checked against.
+    needed: usize,
+    structures: usize,
+    uses: usize,
+    seconds: f64,
+    /// A decline or an error of a coefficient computed inside vakint's
+    /// callback (vakint sees only its text).
+    failure: Option<SoftFailure>,
+}
+
+enum SoftFailure {
+    Declined(String),
+    Error(eyre::Report),
+}
+
+/// The number of momenta in each term of `expression` (expanded), when all
+/// terms have the same (the structure's grade in the crown momenta).
+fn momentum_grade(expression: &Atom) -> Option<i64> {
+    use symbolica::atom::AtomView;
+    fn count(view: AtomView<'_>) -> Option<i64> {
+        match view {
+            AtomView::Fun(function)
+                if [GS.emr_mom, GS.loop_mom, GS.external_mom].contains(&function.get_symbol()) =>
+            {
+                Some(1)
+            }
+            AtomView::Fun(function) => function.iter().try_fold(0, |sum, arg| Some(sum + count(arg)?)),
+            AtomView::Mul(product) => product.iter().try_fold(0, |sum, factor| Some(sum + count(factor)?)),
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                let inner = count(base)?;
+                if inner == 0 {
+                    return Some(0);
+                }
+                Some(inner * i64::try_from(exponent).ok()?)
+            }
+            AtomView::Add(_) => None,
+            _ => Some(0),
+        }
+    }
+    let expanded = expression.expand();
+    let mut grade = None;
+    let terms: Vec<AtomView<'_>> = match expanded.as_view() {
+        AtomView::Add(sum) => sum.iter().collect(),
+        view => vec![view],
+    };
+    for term in terms {
+        let g = count(term)?;
+        match grade {
+            None => grade = Some(g),
+            Some(previous) if previous == g => {}
+            Some(_) => return None,
+        }
+    }
+    grade
+}
+
 /// IRH-DEPTH round 8b: the typed regular form of a root projection,
 /// `X ↦ factor · σ(X)`: the routing `σ` of the external momenta (none for a
 /// UV child closure) and a scalar normalisation `factor` whose order at
@@ -1522,6 +1600,8 @@ struct Evaluation<'a> {
     /// The IR Dirac closure of each IR correction (or its decline reason),
     /// computed on first use when `ir_dirac` is on.
     ir_dirac_boundaries: BTreeMap<usize, std::result::Result<DiracBoundary, String>>,
+    /// The linear form's soft side of the IR correction being evaluated.
+    ir_soft: Option<IrSoft>,
     /// `GAMMALOOP_CHILD_BOUNDARY`: the closure of a closed UV child whose
     /// `closed_root` is its own closed-child normalisation (`dirac_vertex`,
     /// `isotropic`); its admitted remainders take the boundary path.
@@ -1713,6 +1793,7 @@ impl<'a> Evaluation<'a> {
             skipped_terms: 0,
             ir_dirac,
             ir_dirac_boundaries: BTreeMap::new(),
+            ir_soft: None,
             closed_child: None,
             child_decline: None,
             closure_data: None,
@@ -2413,6 +2494,32 @@ impl<'a> Evaluation<'a> {
         let attempts = 1_usize;
         {
             let started = Instant::now();
+            // THE LINEAR FORM (lane irlin): the soft side of every structure
+            // of the hard part is computed first (vakint's linear closure
+            // entry calls back), with the representative remainder's routing
+            let Some(first) = correction
+                .preparation
+                .iter()
+                .position(|term| !term.remainder.is_scaleless(self.graph, self.plan.marked_edge))
+            else {
+                return Ok(Ok((Atom::Zero, " terms=0".into())));
+            };
+            self.ir_soft = Some(IrSoft {
+                correction_index,
+                hard: Some(self.open_remainder(&correction.preparation[first])?),
+                omega,
+                closure: closure.clone(),
+                id: 0,
+                cache: BTreeMap::new(),
+                needed: 0,
+                structures: 0,
+                uses: 0,
+                seconds: 0.0,
+                failure: None,
+            });
+            // Σ_j C_j S_j of the terms evaluated as linear records
+            let mut linear_sum = Atom::Zero;
+            let mut linear_terms = 0_usize;
             let mut groups = BTreeMap::<usize, Atom>::new();
             // check mode: H(γ) per loop count from the K3 records' values
             let mut on_groups = BTreeMap::<usize, Atom>::new();
@@ -2442,7 +2549,7 @@ impl<'a> Evaluation<'a> {
                     }
                     None => (remainder, None),
                 };
-                let (value, routed_bytes) = self.integrate_ir_hard(
+                let (value, routed_bytes, linear) = self.integrate_ir_hard(
                     IrHardTerm {
                         correction_index,
                         term_index,
@@ -2458,6 +2565,24 @@ impl<'a> Evaluation<'a> {
                     remainder,
                     &soft,
                 )?;
+                if let Some(failure) = self.ir_soft.as_mut().and_then(|soft| soft.failure.take()) {
+                    self.ir_soft = None;
+                    return match failure {
+                        SoftFailure::Error(error) => Err(error),
+                        SoftFailure::Declined(reason) if reason == PROJECTOR_SCOPE && super::depth::guards() => {
+                            Ok(self.decline_child(
+                                correction_index,
+                                correction,
+                                quotient_loops,
+                                bound,
+                                &declared,
+                                PROJECTOR_SCOPE,
+                                "the outer polynomial is not a closed scalar: the typed root form does not cover it",
+                            ))
+                        }
+                        SoftFailure::Declined(reason) => Ok(Err(reason)),
+                    };
+                }
                 let ours = take_k3_ours();
                 if k3_check {
                     any_ours |= ours.is_some();
@@ -2516,7 +2641,12 @@ impl<'a> Evaluation<'a> {
                     );
                 }
                 representative.get_or_insert(term_index);
-                *groups.entry(term.remainder.loops).or_insert(Atom::Zero) += value;
+                if linear {
+                    linear_sum += value;
+                    linear_terms += 1;
+                } else {
+                    *groups.entry(term.remainder.loops).or_insert(Atom::Zero) += value;
+                }
                 terms += 1;
             }
             let h_seconds = started.elapsed().as_secs_f64();
@@ -2686,40 +2816,57 @@ impl<'a> Evaluation<'a> {
                     &format!("row {row} of {}", rows.len()),
                 ));
             }
-            let hard = self.open_remainder(&correction.preparation[representative])?;
+            let _ = representative;
             let outer_started = Instant::now();
-            let outcome = self.ir_outer_integrated(&hard, &correction.forest, &rows)?;
-            let (value, outer_stats, valuations, zero_rows) = match outcome {
-                Ok(outcome) => outcome,
-                // Repair RC-S1: the outer polynomial is outside the typed
-                // form's scope: a decline, loud and counted.
-                Err(reason) if reason == PROJECTOR_SCOPE && super::depth::guards() => {
-                    return Ok(self.decline_child(
-                        correction_index,
-                        correction,
-                        quotient_loops,
-                        bound,
-                        &declared,
-                        PROJECTOR_SCOPE,
-                        "the outer polynomial is not a closed scalar: the typed root form does not cover it (the callback would project it uncertified)",
-                    ));
+            // the value-path rows (terms without a record: zero loops, or the
+            // switch off / check): h_j times the same soft coefficient
+            let mut value = linear_sum;
+            for (h, insertion, loops) in &rows {
+                let mut soft = self
+                    .ir_soft
+                    .take()
+                    .ok_or_else(|| eyre!("the IR soft side of corr={correction_index} is gone"))?;
+                let coefficient = self.ir_soft_coefficient(&mut soft, insertion, *loops);
+                self.ir_soft = Some(soft);
+                match coefficient? {
+                    Ok(coefficient) => value += h * coefficient,
+                    Err(reason) if reason == PROJECTOR_SCOPE && super::depth::guards() => {
+                        self.ir_soft = None;
+                        return Ok(self.decline_child(
+                            correction_index,
+                            correction,
+                            quotient_loops,
+                            bound,
+                            &declared,
+                            PROJECTOR_SCOPE,
+                            "the outer polynomial is not a closed scalar: the typed root form does not cover it (the callback would project it uncertified)",
+                        ));
+                    }
+                    Err(reason) => {
+                        self.ir_soft = None;
+                        return Ok(Err(reason));
+                    }
                 }
-                Err(reason) => return Ok(Err(reason)),
-            };
-            // The cross-check: the poles each shown row's quotient factors
-            // need, measured on z_j and on the complete outer coefficient
-            // after the root projection and the tensor finish (vanished rows
-            // too, under STRICT).
-            let needed = valuations
-                .iter()
-                .map(|valuation| usize::try_from(-(*valuation).min(0)).unwrap_or(0))
-                .max()
-                .unwrap_or(0);
+            }
+            let soft = self
+                .ir_soft
+                .take()
+                .ok_or_else(|| eyre!("the IR soft side of corr={correction_index} is gone"))?;
+            // The measured need: the largest pole order of any structure's
+            // coefficient (the soft side), never a value of the hard part.
+            let needed = soft.needed;
+            let outer_stats = format!(
+                " linear_terms={linear_terms} structures={} distinct={} uses={} soft_s={:.3}",
+                soft.structures,
+                soft.cache.len(),
+                soft.uses,
+                soft.seconds
+            );
             let truncation = super::depth::Truncation {
                 groups: groups.len(),
                 vanished_groups,
-                rows: rows.len(),
-                zero_rows: zero_rows.len(),
+                rows: rows.len() + soft.structures,
+                zero_rows: 0,
             };
             // A measured need above B: the certificate failed. Always a typed
             // error (the DepthAlarm: fatal through nesting, the closed-path
@@ -2841,18 +2988,19 @@ impl<'a> Evaluation<'a> {
         term: &UvPreparationTerm,
         remainder: RStarIntegrand,
         soft: &[EdgeIndex],
-    ) -> Result<(Atom, usize)> {
+    ) -> Result<(Atom, usize, bool)> {
         let _kind = idenso::strict::kind_guard("ir-hard");
         let switch = super::uncontracted::switch();
+        let unlinear = |value: Result<(Atom, usize)>| value.map(|(value, bytes)| (value, bytes, false));
         if switch.mode == super::uncontracted::Mode::Off {
             if !super::uncontracted_ledger::timing_enabled() {
-                return self.integrate_ir_hard_today(&call, remainder, soft);
+                return unlinear(self.integrate_ir_hard_today(&call, remainder, soft));
             }
             let hook =
                 self.ir_hard_hook(term, &call, super::uncontracted::classify_ir_hard(), false);
             let value = self.integrate_ir_hard_today(&call, remainder, soft);
             finish_hook(hook, if value.is_ok() { "today" } else { "failed" });
-            return value;
+            return unlinear(value);
         }
         self.integrate_ir_hard_uncontracted(call, term, remainder, soft, switch)
     }
@@ -2920,8 +3068,9 @@ impl<'a> Evaluation<'a> {
         remainder: RStarIntegrand,
         soft: &[EdgeIndex],
         switch: super::uncontracted::Switch,
-    ) -> Result<(Atom, usize)> {
+    ) -> Result<(Atom, usize, bool)> {
         use super::uncontracted::{self as uncontracted, Mode, NoRecord};
+        let unlinear = |value: Result<(Atom, usize)>| value.map(|(value, bytes)| (value, bytes, false));
         let kind = uncontracted::classify_ir_hard();
         let enabled = switch.enabled(kind);
         let hook = self.ir_hard_hook(term, &call, kind, enabled);
@@ -2929,7 +3078,7 @@ impl<'a> Evaluation<'a> {
             super::uncontracted_ledger::inert(kind);
             let value = self.integrate_ir_hard_today(&call, remainder, soft);
             finish_hook(hook, if value.is_ok() { "today" } else { "failed" });
-            return value;
+            return unlinear(value);
         }
         // lane nocontract: every Taylor order, ω = 0 included, is a record
         let no_record = (term.remainder.loops == 0).then_some(NoRecord::ZeroLoops);
@@ -2942,15 +3091,65 @@ impl<'a> Evaluation<'a> {
             uncontracted::no_record(&self.graph.name, why);
             let value = self.integrate_ir_hard_today(&call, remainder, soft);
             finish_hook(hook, &format!("no_record:{code}"));
-            return value;
+            return unlinear(value);
         }
         super::uncontracted_ledger::expect(kind);
         let id = self.integration_id + 1;
         let started = Instant::now();
         let hard = self.edges(call.hard);
-        let attempt = {
+        // mode on: THE LINEAR FORM (lane irlin) — the record's structures
+        // T_j get the soft side's coefficients C_j before vakint lowers
+        // anything; the value is Σ_j C_j S_j (check mode: the ordinary
+        // record value, compared with today's)
+        let linear = switch.mode == Mode::On;
+        let attempt = if !linear {
             let site = self.uncontracted_ir_hard_site(term, &call, &hard);
             uncontracted::attempt(&site, kind, id, switch.mode, || Ok(&remainder))?
+        } else {
+            let built = {
+                let site = self.uncontracted_ir_hard_site(term, &call, &hard);
+                uncontracted::attempt_build(&site, kind, id, switch.mode, || Ok(&remainder))?
+            };
+            match built {
+                Err(finished) => finished,
+                Ok(pending) => {
+                    let vakint = self.vakint;
+                    let loops = term.remainder.loops;
+                    let rename = pending.renamer();
+                    if let Some(soft) = self.ir_soft.as_mut() {
+                        soft.id = id;
+                    }
+                    let this = &mut *self;
+                    let attempt = uncontracted::attempt_evaluate(pending, false, |record, settings, prefactor| {
+                        vakint::p_integral::factorized::evaluate_validated_closure_linear(
+                            vakint,
+                            settings,
+                            record,
+                            prefactor,
+                            &mut |structure: &Atom| {
+                                let structure = rename(structure);
+                                let outcome = this.ir_structure_coefficient(&structure, loops);
+                                let (text, failure) = match outcome {
+                                    Ok(Ok(coefficient)) => return Ok(coefficient),
+                                    Ok(Err(reason)) => (reason.clone(), SoftFailure::Declined(reason)),
+                                    Err(error) => (format!("{error:#}"), SoftFailure::Error(error)),
+                                };
+                                if let Some(soft) = this.ir_soft.as_mut() {
+                                    soft.failure.get_or_insert(failure);
+                                }
+                                Err(text)
+                            },
+                        )
+                        .map(Some)
+                    })?;
+                    // a failure of the soft side is the correction's, not the record's
+                    if self.ir_soft.as_ref().is_some_and(|soft| soft.failure.is_some()) {
+                        finish_hook(hook, "soft_side_failed");
+                        return Ok((Atom::Zero, 0, true));
+                    }
+                    attempt
+                }
+            }
         };
         // tests: an injected outcome (the ledger's `with_fault`); tests and
         // witness builds: a changed K3 value (`with_k3_mutation`)
@@ -3008,7 +3207,7 @@ impl<'a> Evaluation<'a> {
             if let Some(ours) = attempt.value() {
                 K3_OURS.with(|slot| *slot.borrow_mut() = Some(ours));
             }
-            return Ok((today, routed_bytes));
+            return Ok((today, routed_bytes, false));
         }
         uncontracted::report(&attempt, None);
         if attempt.is_error() {
@@ -3031,12 +3230,12 @@ impl<'a> Evaluation<'a> {
                 )
                 .log(self.graph, id, term.remainder.loops, "uncontracted");
                 finish_hook(hook, &attempt.outcome_name());
-                Ok((value, remainder.routed_bytes()))
+                Ok((value, remainder.routed_bytes(), linear))
             }
             None => {
                 let value = self.integrate_ir_hard_today(&call, remainder, soft);
                 finish_hook(hook, &attempt.outcome_name());
-                value
+                unlinear(value)
             }
         }
     }
@@ -3204,285 +3403,206 @@ impl<'a> Evaluation<'a> {
         result
     }
 
-    /// The analytic outer step of [`Self::ir_outer_analytic`] for already
-    /// integrated hard moments `rows = (h_j, E_j, L)`: `h_j ∝ (M²)^{a_j-εL}`
-    /// (the auxiliary mass, `log(M²)` inside), `E_j` the insertion. For every
-    /// forest and row: `z = Z̃_F(E_j) · closure` (the generic path's quotient
-    /// call and closure), its outer orders `[λ^b] z`, times
-    /// `Σ_k (-1)^k binom(a_j-εL, k)`; then the generic tail (summand
-    /// simplification, root projection and regulation, tensor finish) with
-    /// the `h_j` substituted last. `Err(reason)` declines the correction.
-    /// Besides the value: per row, the lowest `ε` power of its quotient
-    /// factors (0 when none has a pole), and the rows whose `h_j` vanishes
-    /// (IRH-DEPTH, [`super::depth`]).
+    /// THE LINEAR FORM's callback (lane irlin): the coefficient `C_j` of one
+    /// structure `T_j` of a K3 record (vakint's caller notation, renamed
+    /// back): reassembled as the record value would be (`finish_tensor`; with
+    /// the IR Dirac closure the open Dirac structure and its normalisation),
+    /// then the soft side ([`Self::ir_soft_coefficient`]). `Ok(Err(reason))`
+    /// declines the correction.
+    fn ir_structure_coefficient(
+        &mut self,
+        structure: &Atom,
+        loops: usize,
+    ) -> Result<std::result::Result<Atom, String>> {
+        let mut soft = self
+            .ir_soft
+            .take()
+            .ok_or_else(|| eyre!("an IR structure coefficient outside an IR correction"))?;
+        let outcome = (|| -> Result<std::result::Result<(Atom, Atom), String>> {
+            let finished = RStarIntegrand::finish_tensor(structure.clone(), soft.id)?;
+            Ok(match &soft.closure {
+                None => Ok((Atom::num(1), finished)),
+                Some(boundary) => {
+                    match super::ir_dirac::reassemble(&[(Atom::num(1), finished)], boundary) {
+                        Ok(mut rows) => Ok(rows.remove(0)),
+                        Err(reason) => Err(format!("dirac_{reason}")),
+                    }
+                }
+            })
+        })();
+        let coefficient = match outcome {
+            Ok(Ok((normalization, insertion))) => self
+                .ir_soft_coefficient(&mut soft, &insertion, loops)
+                .map(|c| c.map(|c| normalization * c)),
+            Ok(Err(reason)) => Ok(Err(reason)),
+            Err(error) => Err(error),
+        };
+        self.ir_soft = Some(soft);
+        coefficient
+    }
+
+    /// The soft side of one insertion structure `E` of an IR hard part with
+    /// `loops` remainder loops: `Σ_F` the outer integration of `Z̃_F(G/γ; E)`
+    /// times the root closure ([`Self::ir_outer_coefficient`]), cached per
+    /// `(E, loops)`. Its mass power is its dimension, `a = (ω - grade(E))/2`
+    /// (the hard part has degree ω): nothing of the hard part's value is read.
+    /// The largest pole order of the coefficients is the measured need.
+    fn ir_soft_coefficient(
+        &mut self,
+        soft: &mut IrSoft,
+        insertion: &Atom,
+        loops: usize,
+    ) -> Result<std::result::Result<Atom, String>> {
+        soft.structures += 1;
+        let key = (insertion.clone(), loops);
+        if let Some(coefficient) = soft.cache.get(&key) {
+            return Ok(Ok(coefficient.clone()));
+        }
+        let started = Instant::now();
+        // C4: every insertion is free of ε (its scalars are the block's)
+        if super::depth::guards() && !super::depth::eps_free(insertion) {
+            return Ok(Err("insertion_not_eps_free".into()));
+        }
+        let Some(grade) = momentum_grade(insertion) else {
+            return Ok(Err("insertion_grade:inhomogeneous".into()));
+        };
+        let twice = i64::from(soft.omega) - grade;
+        if twice < 0 || twice % 2 != 0 {
+            return Ok(Err(format!(
+                "insertion_grade:{grade}:omega:{}",
+                soft.omega
+            )));
+        }
+        let plan = self.plan;
+        let forests = &plan.ir[soft.correction_index].forest;
+        let hard = soft
+            .hard
+            .take()
+            .ok_or_else(|| eyre!("the IR hard remainder is gone"))?;
+        let outcome = self.ir_outer_coefficient(&hard, forests, twice / 2, insertion, loops);
+        soft.hard = Some(hard);
+        soft.seconds += started.elapsed().as_secs_f64();
+        match outcome? {
+            Ok((coefficient, valuation, uses)) => {
+                soft.needed = soft
+                    .needed
+                    .max(usize::try_from(-valuation.min(0)).unwrap_or(0));
+                soft.uses += uses;
+                soft.cache.insert(key, coefficient.clone());
+                Ok(Ok(coefficient))
+            }
+            Err(reason) => Ok(Err(reason)),
+        }
+    }
+
+    /// The analytic outer step for ONE insertion `E` of an IR hard part
+    /// `∝ (M²)^{a-εL}` (the auxiliary mass): for every forest `z =
+    /// Z̃_F(E) · closure` (the quotient's R* and the closure), its outer
+    /// orders `[λ^b] z`, times `Σ_k (-1)^k binom(a-εL, k)`; then the summand
+    /// simplification, the root projection and regulation, the tensor finish.
+    /// `Err(reason)` declines the correction. Besides the coefficient: its
+    /// lowest `ε` power (quotient factors and the finished coefficient; 0
+    /// when none has a pole) and the forest uses.
     #[allow(clippy::type_complexity)]
-    fn ir_outer_integrated(
+    fn ir_outer_coefficient(
         &mut self,
         hard: &RStarIntegrand,
         forests: &[IrForestTerm],
-        rows: &[(Atom, Atom, usize)],
-    ) -> Result<std::result::Result<(Atom, String, Vec<i64>, Vec<usize>), String>> {
+        power: i64,
+        insertion: &Atom,
+        loops: usize,
+    ) -> Result<std::result::Result<(Atom, i64, usize), String>> {
         let _kind = idenso::strict::kind_guard("ir-outer");
         let _site = idenso::strict::site_guard("outer");
-        use symbolica::{function, id::Replacement};
         // tests: a panic after the hard part's records (`with_outer_panic`)
         #[cfg(test)]
         super::uncontracted_ledger::outer_panic();
         let mode = self.top_mass.unwrap_or(TopMassTerms::Keep);
         let degree = usize::try_from(self.root_taylor_order())?;
-        let mass = top_mass::auxiliary_mass_squared();
-        let mut powers = Vec::with_capacity(rows.len());
-        for (h, _, _) in rows {
-            let power = if h.is_zero() {
-                None
-            } else {
-                match top_mass::mass_power(h, mass) {
-                    Some(power) => Some(power),
-                    None if h.expand().is_zero() => None,
-                    None => return Ok(Err("mass_power".into())),
-                }
-            };
-            powers.push(power);
-        }
-        let started = Instant::now();
-        let placeholder = symbolica::symbol!("ir_hard_child_integral");
         let mut assembled = Vec::new();
         let mut uses = 0_usize;
-        let mut valuations = vec![0_i64; rows.len()];
-        for forest in forests {
-            for (i, (_, insertion, loops)) in rows.iter().enumerate() {
-                let Some(power) = powers[i] else {
-                    // IRH-DEPTH: a row whose h_j vanishes at depth B adds
-                    // nothing (its valuation is at least B, every quotient
-                    // pole at most B). Round 8b: its quotient factors are
-                    // measured only under STRICT, as a cross-check (a need
-                    // above B is the alarm); nothing measured decides the
-                    // depth.
-                    if super::depth::guards() && super::depth::strict() {
-                        match self.ir_quotient_valuation(hard, forest, insertion, degree)? {
-                            Ok(Some(pole)) => valuations[i] = valuations[i].min(pole),
-                            Ok(None) => {}
-                            Err(reason) => return Ok(Err(reason)),
-                        }
-                    }
-                    continue;
-                };
-                let mut z = self.ir_forest(forest, insertion)?;
-                if z.is_zero() {
-                    continue;
-                }
-                if let Some(closure) = &self.root_closure {
-                    z *= closure;
-                }
-                let orders = match hard.ir_outer_orders(
-                    &z,
-                    &self.root_edges,
-                    degree,
-                    self.reference_mass_squared,
-                )? {
-                    Ok(orders) => orders,
-                    Err(reason) => return Ok(Err(reason)),
-                };
-                let h = function!(placeholder, Atom::num(i as i64));
-                for (order, value) in orders.iter().enumerate() {
-                    if value.is_zero() {
-                        continue;
-                    }
-                    let factor = top_mass::compensation_factor(
-                        mode,
-                        power,
-                        *loops,
-                        order,
-                        degree,
-                        GS.dim_epsilon,
-                    );
-                    if factor.is_zero() {
-                        continue;
-                    }
-                    let regulated = Integrated::dimensionally_regularized(value);
-                    let series = regulated
-                        .series(
-                            GS.dim_epsilon,
-                            0,
-                            symbolica::poly::series::SeriesDepth::relative(1),
-                        )
-                        .wrap_err("could not find the Laurent order of an IR quotient factor")?;
-                    if !series.is_zero() {
-                        let exponent = series.get_trailing_exponent();
-                        let Some(pole) = exponent
-                            .is_integer()
-                            .then(|| exponent.numerator().to_i64())
-                            .flatten()
-                        else {
-                            return Ok(Err("quotient_epsilon_power".into()));
-                        };
-                        valuations[i] = valuations[i].min(pole);
-                    }
-                    assembled.push(&h * factor * value);
-                }
-                uses += 1;
+        let mut valuation = 0_i64;
+        let measure = |value: &Atom| -> std::result::Result<Option<i64>, String> {
+            let regulated = Integrated::dimensionally_regularized(value);
+            if regulated.is_zero() {
+                return Ok(None);
             }
-        }
-        let quotient_seconds = started.elapsed().as_secs_f64();
-        self.integration_id += 1;
-        let id = self.integration_id;
-        let value = if assembled.is_empty() {
-            Atom::Zero
-        } else {
-            let sum = Atom::add_many(assembled.iter());
-            let simplified = RStarIntegrand::simplify_summands(sum.as_view())
-                .wrap_err("while simplifying an IR hard child outer polynomial")?;
-            let Some(regulated) = self.child_root_projection(simplified)? else {
-                return Ok(Err(PROJECTOR_SCOPE.into()));
-            };
-            let finished = RStarIntegrand::finish_tensor(regulated, id)?;
-            // IRH-DEPTH (MATRIX-R45 review): every row's measured need is
-            // also read on its complete outer coefficient, after the root
-            // projector callback, the regulation and the tensor finish, so a
-            // pole the callback (or a closed-root normalisation, or a tensor
-            // reduction coefficient) multiplies in is measured against the
-            // row's bound like the quotient factors' own.
-            if super::depth::guards() {
-                match placeholder_valuations(&finished, placeholder, rows.len()) {
-                    Ok(measured) => {
-                        for (row, pole) in measured.into_iter().enumerate() {
-                            if let Some(pole) = pole {
-                                valuations[row] = valuations[row].min(pole);
-                            }
-                        }
-                    }
-                    Err(reason) => return Ok(Err(reason)),
-                }
-            }
-            let replacements = rows
-                .iter()
-                .enumerate()
-                .map(|(i, (h, _, _))| {
-                    Replacement::new(
-                        function!(placeholder, Atom::num(i as i64)).to_pattern(),
-                        h.clone(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            finished.replace_multiple(&replacements)
-        };
-        let zero_rows = powers
-            .iter()
-            .enumerate()
-            .filter_map(|(row, power)| power.is_none().then_some(row))
-            .collect();
-        Ok(Ok((
-            value,
-            format!(
-                " uses={uses} quotient_s={quotient_seconds:.3} powers={:?}",
-                powers
-                    .iter()
-                    .flatten()
-                    .collect::<std::collections::BTreeSet<_>>()
-            ),
-            valuations,
-            zero_rows,
-        )))
-    }
-
-    /// IRH-DEPTH ([`super::depth`]): the lowest `ε` power of the quotient
-    /// factors `[λ^b] Z̃_F(E) · closure` of one vanished row of
-    /// [`Self::ir_outer_integrated`], measured as for a shown row but without
-    /// the compensation (a polynomial in `ε`, which only raises orders).
-    /// `Ok(None)` when they vanish or cannot be measured (an unmeasurable
-    /// order or an outer-order decline): the quotient bound then stands for
-    /// the row (and the guard refuses an unknown bound). An error is never
-    /// read as "no measurement": the strict alarm of a nested evaluation
-    /// (super::depth::DepthAlarm, from the decorated quotient's R*)
-    /// propagates, and any other error declines the whole correction
-    /// (`Ok(Err(zero_row:..))`, today's terms follow).
-    fn ir_quotient_valuation(
-        &mut self,
-        hard: &RStarIntegrand,
-        forest: &IrForestTerm,
-        insertion: &Atom,
-        degree: usize,
-    ) -> Result<std::result::Result<Option<i64>, String>> {
-        #[cfg(test)]
-        let _zero_row = self
-            .plan
-            .root_boundary
-            .is_none()
-            .then(super::depth::zero_row_scope);
-        let declined = |error: eyre::Report| -> Result<std::result::Result<Option<i64>, String>> {
-            if super::depth::is_alarm(&error) {
-                return Err(error);
-            }
-            let reason = format!("{error}")
-                .chars()
-                .map(|c| if c.is_whitespace() { '_' } else { c })
-                .take(120)
-                .collect::<String>();
-            Ok(Err(format!("zero_row:{reason}")))
-        };
-        let mut z = match self.ir_forest(forest, insertion) {
-            Ok(z) => z,
-            Err(error) => return declined(error),
-        };
-        if z.is_zero() {
-            return Ok(Ok(None));
-        }
-        if let Some(closure) = &self.root_closure {
-            z *= closure;
-        }
-        let orders =
-            match hard.ir_outer_orders(&z, &self.root_edges, degree, self.reference_mass_squared) {
-                Ok(Ok(orders)) => orders,
-                Ok(Err(_)) => return Ok(Ok(None)),
-                Err(error) => return declined(error),
-            };
-        let mut valuation = None::<i64>;
-        // MATRIX-R45 review: with a root projector the row's outer orders are
-        // also measured after the callback and the tensor finish (as a shown
-        // row's in ir_outer_integrated).
-        let mut measured = Vec::with_capacity(orders.len());
-        for value in orders.iter().filter(|value| !value.is_zero()) {
-            measured.push(value.clone());
-            if self.root_projector.is_some() {
-                let simplified = match RStarIntegrand::simplify_summands(value.as_view()) {
-                    Ok(simplified) => simplified,
-                    Err(error) => return declined(error),
-                };
-                let projected = match self.child_root_projection(simplified) {
-                    Ok(Some(projected)) => projected,
-                    Ok(None) => return Ok(Err(PROJECTOR_SCOPE.into())),
-                    Err(error) => return declined(error),
-                };
-                self.integration_id += 1;
-                match RStarIntegrand::finish_tensor(projected, self.integration_id) {
-                    Ok(finished) => measured.push(finished),
-                    Err(error) => return declined(error),
-                }
-            }
-        }
-        for value in measured.iter().filter(|value| !value.is_zero()) {
-            let series = match Integrated::dimensionally_regularized(value).series(
-                GS.dim_epsilon,
-                0,
-                symbolica::poly::series::SeriesDepth::relative(1),
-            ) {
-                Ok(series) => series,
-                Err(error) => return declined(eyre::eyre!("{error}")),
-            };
+            let series = regulated
+                .series(
+                    GS.dim_epsilon,
+                    0,
+                    symbolica::poly::series::SeriesDepth::relative(1),
+                )
+                .map_err(|_| "quotient_epsilon_power".to_owned())?;
             if series.is_zero() {
-                continue;
+                return Ok(None);
             }
             let exponent = series.get_trailing_exponent();
-            let Some(pole) = exponent
+            exponent
                 .is_integer()
                 .then(|| exponent.numerator().to_i64())
                 .flatten()
-            else {
-                return Ok(Ok(None));
+                .map(Some)
+                .ok_or_else(|| "quotient_epsilon_power".to_owned())
+        };
+        for forest in forests {
+            let mut z = self.ir_forest(forest, insertion)?;
+            if z.is_zero() {
+                continue;
+            }
+            if let Some(closure) = &self.root_closure {
+                z *= closure;
+            }
+            let orders = match hard.ir_outer_orders(
+                &z,
+                &self.root_edges,
+                degree,
+                self.reference_mass_squared,
+            )? {
+                Ok(orders) => orders,
+                Err(reason) => return Ok(Err(reason)),
             };
-            valuation = Some(valuation.map_or(pole, |lowest| lowest.min(pole)));
+            for (order, value) in orders.iter().enumerate() {
+                if value.is_zero() {
+                    continue;
+                }
+                let factor =
+                    top_mass::compensation_factor(mode, power, loops, order, degree, GS.dim_epsilon);
+                if factor.is_zero() {
+                    continue;
+                }
+                match measure(value) {
+                    Ok(Some(pole)) => valuation = valuation.min(pole),
+                    Ok(None) => {}
+                    Err(reason) => return Ok(Err(reason)),
+                }
+                assembled.push(factor * value);
+            }
+            uses += 1;
         }
-        Ok(Ok(valuation))
+        self.integration_id += 1;
+        let id = self.integration_id;
+        if assembled.is_empty() {
+            return Ok(Ok((Atom::Zero, valuation, uses)));
+        }
+        let sum = Atom::add_many(assembled.iter());
+        let simplified = RStarIntegrand::simplify_summands(sum.as_view())
+            .wrap_err("while simplifying an IR outer polynomial")?;
+        let Some(regulated) = self.child_root_projection(simplified)? else {
+            return Ok(Err(PROJECTOR_SCOPE.into()));
+        };
+        let finished = RStarIntegrand::finish_tensor(regulated, id)?;
+        // IRH-DEPTH (MATRIX-R45 review): the need is also read on the
+        // complete coefficient, after the root projection, the regulation and
+        // the tensor finish (a pole they multiply in counts too).
+        if super::depth::guards() {
+            match measure(&finished) {
+                Ok(Some(pole)) => valuation = valuation.min(pole),
+                Ok(None) => {}
+                Err(_) => return Ok(Err("outer_coefficient_order".into())),
+            }
+        }
+        Ok(Ok((finished, valuation, uses)))
     }
 
     /// `GAMMALOOP_IR_HARD_KEYS`: one `IR_HARD` line per IR preparation term of
@@ -5283,48 +5403,6 @@ fn root_edges_of(plan: &RStarPlan, graph: &Graph) -> Vec<EdgeIndex> {
     }
 }
 
-/// IRH-DEPTH (MATRIX-R45 review): the lowest `ε` power of the coefficient
-/// of every row placeholder `placeholder(i)` in the finished outer value of
-/// [`Evaluation::ir_outer_integrated`] (`None` when it vanishes); a term
-/// without exactly one placeholder is not a row's and is ignored.
-/// `Err(reason)` declines the correction (an order that cannot be read).
-fn placeholder_valuations(
-    finished: &Atom,
-    placeholder: Symbol,
-    rows: usize,
-) -> std::result::Result<Vec<Option<i64>>, String> {
-    use symbolica::{function, poly::series::SeriesDepth};
-    let mut valuations = vec![None::<i64>; rows];
-    if rows == 0 || finished.is_zero() {
-        return Ok(valuations);
-    }
-    let placeholders = (0..rows)
-        .map(|row| function!(placeholder, Atom::num(row as i64)))
-        .collect::<Vec<_>>();
-    for (monomial, coefficient) in finished.coefficient_list::<u8>(&placeholders) {
-        let Some(row) = placeholders.iter().position(|probe| *probe == monomial) else {
-            continue;
-        };
-        let regulated = Integrated::dimensionally_regularized(&coefficient);
-        if regulated.is_zero() {
-            continue;
-        }
-        let series = regulated
-            .series(GS.dim_epsilon, 0, SeriesDepth::relative(1))
-            .map_err(|_| "outer_coefficient_order".to_owned())?;
-        if series.is_zero() {
-            continue;
-        }
-        let exponent = series.get_trailing_exponent();
-        let pole = exponent
-            .is_integer()
-            .then(|| exponent.numerator().to_i64())
-            .flatten()
-            .ok_or_else(|| "quotient_epsilon_power".to_owned())?;
-        valuations[row] = Some(valuations[row].map_or(pole, |lowest| lowest.min(pole)));
-    }
-    Ok(valuations)
-}
 
 /// `GAMMALOOP_CHILD_BOUNDARY`: the closed-child normalisation of a closed UV
 /// child (`plan` a support root whose root scope `closure` closes every
