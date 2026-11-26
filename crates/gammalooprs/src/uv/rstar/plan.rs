@@ -535,6 +535,22 @@ impl std::fmt::Display for ChildKind {
 pub(crate) enum ChildRoute {
     Isotropic([Atom; 3]),
     Dirac(DiracClosure, super::expression::DiracBoundary),
+    /// The open tensor, reduced by vakint. The kinds that take it in the
+    /// ladder (beta skeleton mode B.4; counts per level in the stream's
+    /// runs/children/B4-report.md) and the closure that would be exact:
+    /// - `QQ:m2s0:w2` (G/H gluon two-point, 2 structures in p): the
+    ///   Transverse and Longitudinal closures in the child momentum;
+    /// - `QQQ:m3s0:w1` (6 structures in two momenta): none planned;
+    /// - `Qcc:m1s0:w1`, `cc+o:m1s0:w1` (ghost-gluon, `c p_cbar^mu` with the
+    ///   forced antighost momentum): `p_cbar` stripped, the rest closed by
+    ///   `g/d`; or `p_cbar.X / p_cbar^2`;
+    /// - `QQ+o:m3s0:w1` (three gluons with the zero-momentum operator leg, 3
+    ///   structures in one momentum): a 3-channel projector in `p`;
+    /// - `QQ+n2+h:m2s0:w0` (`g^{mu nu}`): the metric `g/d`, momentum free;
+    /// - `QQ+h:m2s0:w2`, `cc+h:m0s0:w2`, `Q+n2+h`, `c+n2+h` (hole-tensor
+    ///   bubbles, `e_j(p_near)` times a scalar constant): `e_j` factored out;
+    /// - `Q+n2`, `c+n2`, `q+n2:m0s0:w0` (scalar bubble chains): closure 1;
+    /// - `cc:m0s0:w2` (G/H ghost two-point, `c p_cbar.p`): a scalar in `p`.
     Open,
 }
 
