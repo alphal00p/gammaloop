@@ -716,3 +716,89 @@ fn catalogue_identity_is_the_same_in_every_process() {
     let right = SeriesCapture::read_text(&ba_series).unwrap();
     left.add(&right).unwrap();
 }
+
+/// External review 5, finding 6 (probe `astra-impl-5-probes/merge/probe.rs`,
+/// case "pinched analytic"): the same pinched marked cut on all four APIs —
+/// the immediate direct batch, the staged direct lowering, the immediate
+/// boundary and the staged boundary, each boundary strict and not — against
+/// the ordinary control. Under an allowing policy every API gives the
+/// control's value with its simple pole `−M²/(6ε)` (never a certified zero);
+/// under `capture_only` both staged entries refuse with
+/// `NotCapturable(Remnant(Analytic))` (the refusal is recorded before the
+/// analytic value is evaluated: the weight is classified before any
+/// topology-only decision). This branch has no route census (strict scope /
+/// counting mode come from `beta/vakint-single-route`): the merged branch
+/// must run this test in both modes (MERGE-NOTE-r3.md).
+#[test]
+fn review5_finding6_pinched_marked_cut_on_all_four_apis() {
+    let settings = settings(3, RustRedMasterMode::Symbolic);
+    let closure = closure("M2");
+    let input = DirectClosureInput {
+        topology: parse(PINCHED),
+        numerator: parse("ep(p(1)-k(1),1)"),
+        routing: one_loop_routing(),
+    };
+    let boundary = RemainderBoundary::from_direct(&closure, &input);
+    let pair = [(closure.clone(), input.clone())];
+    let control = MassiveClosure::evaluate_batch(&VAKINT, &settings, &[(closure.clone(), input.ordinary())])
+        .unwrap()
+        .pop()
+        .unwrap();
+    // The simple pole of the control: −M²/(6ε) in this normalisation.
+    let pole = SeriesCapture::from_atom(
+        StageHeader::of(&VAKINT, &settings).unwrap(),
+        &control,
+        settings_symbol("ε"),
+        0,
+    )
+    .unwrap();
+    assert_eq!(pole.valuation, -1, "{control}");
+    assert_eq_exact("simple pole", &parse("-M2/6"), &pole.coefficients[0]);
+    let immediate_direct = MassiveClosure::evaluate_direct_batch(&VAKINT, &settings, &pair)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq_exact("immediate direct", &control, &immediate_direct);
+    for strict in [true, false] {
+        let options = BoundaryOptions { strict };
+        let immediate = boundary.evaluate(&VAKINT, &settings, options).unwrap();
+        assert_eq_exact(&format!("immediate boundary strict={strict}"), &control, &immediate);
+        let allowing = LowerOptions {
+            remnant: RemnantPolicy::evaluate_all(),
+            ..LowerOptions::default()
+        };
+        let refusing = LowerOptions {
+            remnant: RemnantPolicy::capture_only(),
+            ..LowerOptions::default()
+        };
+        for (entry, staged_input) in [
+            ("staged direct", StageInput::Direct(&pair)),
+            ("staged boundary", StageInput::Boundary(&boundary, options)),
+        ] {
+            let what = format!("{entry} strict={strict}");
+            let (capture, stats) = lower(&VAKINT, &settings, staged_input, &allowing).unwrap();
+            assert_eq!(
+                outcomes(&stats),
+                vec![Outcome::Remnant(RemnantReason::Analytic)],
+                "{what}"
+            );
+            assert_eq_exact(&what, &control, &evaluate(&VAKINT, &settings, &capture).unwrap());
+            let staged_input = if entry == "staged direct" {
+                StageInput::Direct(&pair)
+            } else {
+                StageInput::Boundary(&boundary, options)
+            };
+            let refused = lower(&VAKINT, &settings, staged_input, &refusing);
+            assert!(
+                matches!(
+                    &refused,
+                    Err(StageError::NotCapturable { disposition })
+                        if disposition.outcome == Outcome::Remnant(RemnantReason::Analytic)
+                ),
+                "{what} under capture_only: {:?}",
+                refused.as_ref().map(|(_, stats)| outcomes(stats))
+            );
+            eprintln!("review 5 F6 {what}: allowing = control (pole -M2/(6 eps)); capture_only refused (Analytic)");
+        }
+    }
+}
