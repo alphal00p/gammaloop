@@ -407,3 +407,207 @@ fn time_merge_of_single_key_captures() {
     assert_eq!(report.rows_out, count);
     eprintln!("MERGE_TIMING n={count} seconds={seconds:.3}");
 }
+
+fn with_inputs(inputs: InputValidity) -> LowerOptions {
+    LowerOptions {
+        inputs,
+        ..LowerOptions::default()
+    }
+}
+
+/// The bucket decision at `required` for one capture.
+fn decision(settings: &VakintSettings, capture: &LoweredCapture, options: FinalizeOptions) -> Result<i64, String> {
+    reduce_and_finalize_bucket(
+        &VAKINT,
+        settings,
+        [Ok(capture.clone())],
+        &ReduceOptions::default(),
+        &options,
+    )
+    .map(|output| output.series.exact_through)
+    .map_err(|error| error.to_string())
+}
+
+/// Finding 8, the closure list: the stated validity of each input (whole
+/// coefficient or product of factors, an all-zero known part included)
+/// enters the bound with the product rule `a − P`, per contribution, through
+/// merges, cancellations, partitions and file round trips; the header
+/// records whether the inputs were stated and a bucket can refuse captures
+/// without a statement.
+#[test]
+fn input_certificates_bound_the_depth() {
+    let settings = settings(2, LoopNormalizationFactor::MSbar, RustRedMasterMode::Symbolic);
+    let bubble = parse(BUBBLE);
+    let one = [(closure(), bubble.clone())];
+    // The integral's own bound: 2 terms, one loop, closing line: −1.
+    let exact = lower_closures(&settings, &one, &with_inputs(InputValidity::AllExact)).unwrap();
+    assert_eq!(exact.exact_through_bound(), Some(-1));
+    assert_eq!(exact.header().input_validity(), "exact");
+    // "1" as the known part of 1 + O(ε): exact through ε^0, pole ε^−2.
+    let truncated = |order: i64| {
+        lower_closures(
+            &settings,
+            &one,
+            &with_inputs(InputValidity::PerInput(vec![InputCertificate::ExactThrough(
+                order,
+            )])),
+        )
+        .unwrap()
+    };
+    let shallow = truncated(0);
+    assert_eq!(shallow.exact_through_bound(), Some(-2));
+    assert_eq!(shallow.header().input_validity(), "certified");
+    assert_eq!(truncated(1).exact_through_bound(), Some(-1));
+    assert_eq!(truncated(5).exact_through_bound(), Some(-1));
+    assert!(
+        matches!(decision(&settings, &shallow, FinalizeOptions::new(-1)), Err(text) if text.contains("-2")),
+    );
+    assert_eq!(decision(&settings, &exact, FinalizeOptions::new(-1)), Ok(-1));
+    // The product rule: a truncated hole coefficient (valuation 0, exact
+    // through ε^0) times an exact nested pole polynomial (leading ε^−1):
+    // exact through ε^−1, bound −1 − 2 = −3.
+    let product = |factors: Vec<FactorValidity>| {
+        lower_closures(
+            &settings,
+            &one,
+            &with_inputs(InputValidity::PerInput(vec![InputCertificate::Product(factors)])),
+        )
+        .map(|capture| capture.exact_through_bound())
+    };
+    assert_eq!(
+        product(vec![FactorValidity::truncated(0, 0), FactorValidity::exact(-1)]).unwrap(),
+        Some(-3)
+    );
+    // Two truncated holes: min(a1 + v2, a2 + v1).
+    assert_eq!(
+        product(vec![FactorValidity::truncated(-1, 1), FactorValidity::truncated(0, 0)]).unwrap(),
+        Some(-1 - 2)
+    );
+    // A known part that is all zero (valuation exact_through + 1) times ε^−2.
+    assert_eq!(
+        product(vec![FactorValidity::truncated(1, 0), FactorValidity::exact(-2)]).unwrap(),
+        Some(-2 - 2)
+    );
+    // Only exact factors: exact.
+    assert_eq!(product(vec![FactorValidity::exact(-2)]).unwrap(), Some(-1));
+    // A valuation above exact_through + 1 is no certificate; a list of the
+    // wrong length neither.
+    assert!(matches!(
+        product(vec![FactorValidity::truncated(3, 0)]),
+        Err(StageError::Invalid(_))
+    ));
+    assert!(matches!(
+        lower_closures(&settings, &one, &with_inputs(InputValidity::PerInput(vec![]))),
+        Err(StageError::Invalid(_))
+    ));
+    // Per contribution, through merges, cancellation and file round trips.
+    let negative = lower_closures(
+        &settings,
+        &[(closure(), -bubble.clone())],
+        &with_inputs(InputValidity::AllExact),
+    )
+    .unwrap();
+    let cancelled = merged(&shallow, &negative);
+    assert!(cancelled.rows().next().is_none());
+    assert_eq!(cancelled.exact_through_bound(), Some(-2));
+    assert_eq!(merged(&negative, &shallow).fingerprint(), cancelled.fingerprint());
+    let back = LoweredCapture::read(&VAKINT, &mut bytes_of(&cancelled).as_slice()).unwrap();
+    assert_eq!(back.exact_through_bound(), Some(-2));
+    assert_eq!(back.fingerprint(), cancelled.fingerprint());
+    let text = LoweredCapture::read_text(&VAKINT, &cancelled.write_text()).unwrap();
+    assert_eq!(text.exact_through_bound(), Some(-2));
+    let three = merged(&merged(&shallow, &negative), &exact);
+    assert_eq!(three.exact_through_bound(), Some(-2));
+    assert_eq!(merged(&exact, &merged(&negative, &shallow)).fingerprint(), three.fingerprint());
+    let (reduced, _) = reduce(&VAKINT, &settings, &three, &ReduceOptions::default()).unwrap();
+    let reduced = ReducedCapture::read(&VAKINT, &mut reduced_bytes(&reduced).as_slice()).unwrap();
+    assert_eq!(reduced.exact_through_bound(), Some(-2));
+    assert!(matches!(
+        finalize(&VAKINT, &settings, &reduced, &FinalizeOptions::new(-1)),
+        Err(StageError::DepthBelowRequired { required: -1, exact_through: -2 })
+    ));
+    // Partition parts keep the record.
+    for part in three.clone().partition_spectators(&[settings_symbol("stage_test::nf")]).unwrap() {
+        assert_eq!(part.capture.exact_through_bound(), Some(-2));
+    }
+    // A remnant (a loop-free input, pole ε^−1): min(terms − 2, a − 1).
+    let local = [(closure(), parse("dot(p(1),p(1))"))];
+    let local_exact = lower_closures(&settings, &local, &with_inputs(InputValidity::AllExact)).unwrap();
+    let local_bound = local_exact.remnant().exact_through.unwrap();
+    let local_cut = lower_closures(
+        &settings,
+        &local,
+        &with_inputs(InputValidity::PerInput(vec![InputCertificate::ExactThrough(-2)])),
+    )
+    .unwrap();
+    assert_eq!(local_cut.remnant().exact_through, Some(local_bound.min(-3)));
+    // The header records the statement; merges keep the weakest; a bucket
+    // may require stated inputs.
+    let unstated = lower_closures(&settings, &one, &LowerOptions::default()).unwrap();
+    assert_eq!(unstated.header().input_validity(), "unstated");
+    assert_eq!(merged(&exact, &shallow).header().input_validity(), "certified");
+    assert_eq!(merged(&shallow, &unstated).header().input_validity(), "unstated");
+    assert_eq!(
+        LoweredCapture::read(&VAKINT, &mut bytes_of(&unstated).as_slice())
+            .unwrap()
+            .header()
+            .input_validity(),
+        "unstated"
+    );
+    let strict = FinalizeOptions::new(-1).requiring_stated_inputs();
+    assert!(matches!(
+        decision(&settings, &unstated, strict.clone()),
+        Err(text) if text.contains("unstated")
+    ));
+    assert_eq!(decision(&settings, &exact, strict.clone()), Ok(-1));
+    let (reduced, _) = reduce(&VAKINT, &settings, &unstated, &ReduceOptions::default()).unwrap();
+    assert!(matches!(
+        finalize(&VAKINT, &settings, &reduced, &strict),
+        Err(StageError::Precondition(_))
+    ));
+    // Capture jobs: a series coefficient needs a statement (both entries).
+    let capture_only = |inputs: InputValidity| LowerOptions {
+        remnant: RemnantPolicy::capture_only(),
+        inputs,
+        ..LowerOptions::default()
+    };
+    let linear = [(closure(), bubble.clone() * parse("1+ε"))];
+    assert!(matches!(
+        lower_closures(&settings, &linear, &capture_only(InputValidity::Unstated)),
+        Err(StageError::Precondition(_))
+    ));
+    assert!(lower_closures(&settings, &linear, &capture_only(InputValidity::AllExact)).is_ok());
+    let tagged = [(closure(), bubble.clone() * parse("ε*PG(0,0)"))];
+    assert!(matches!(
+        lower_closures(&settings, &tagged, &capture_only(InputValidity::Unstated)),
+        Err(StageError::Precondition(_))
+    ));
+    let direct = [(
+        closure(),
+        DirectClosureInput {
+            topology: parse(BUBBLE),
+            routing: vec![
+                (parse("k(1)"), parse("k(1)")),
+                (parse("p(1)"), parse("p(1)")),
+            ],
+            numerator: parse("1+ε"),
+        },
+    )];
+    assert!(matches!(
+        lower(&VAKINT, &settings, StageInput::Direct(&direct), &capture_only(InputValidity::Unstated)),
+        Err(StageError::Precondition(_))
+    ));
+    let certified = lower(
+        &VAKINT,
+        &settings,
+        StageInput::Direct(&direct),
+        &capture_only(InputValidity::PerInput(vec![InputCertificate::ExactThrough(0)])),
+    )
+    .unwrap()
+    .0;
+    assert_eq!(certified.exact_through_bound(), Some(-2));
+    // Without a capture job the M1 behaviour stays (taken as exact, recorded).
+    let inline = lower_closures(&settings, &linear, &LowerOptions::default()).unwrap();
+    assert_eq!(inline.exact_through_bound(), Some(-1));
+    assert_eq!(inline.header().input_validity(), "unstated");
+}

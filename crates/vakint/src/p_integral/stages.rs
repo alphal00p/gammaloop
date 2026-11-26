@@ -267,6 +267,197 @@ pub struct LowerOptions {
     pub origin: String,
     /// Copied into the header; never used in values.
     pub provenance: BTreeMap<String, String>,
+    /// How exact the coefficients of the inputs are (external review 3,
+    /// finding 8; added 2026-11-26). The default, [`InputValidity::Unstated`],
+    /// keeps the M1 behaviour and is recorded in the header.
+    pub inputs: InputValidity,
+}
+
+/// How exact one factor of an input coefficient is: the caller's
+/// certificate for a truncated ε series it supplies (external review 3,
+/// finding 8).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FactorValidity {
+    /// A lower bound of the leading ε power of the EXACT factor (for a
+    /// supplied series whose known coefficients are all zero,
+    /// `exact_through + 1`).
+    pub valuation: i64,
+    /// The supplied factor equals the exact one through `ε^exact_through`
+    /// (the first omitted coefficient is that of `ε^(exact_through+1)`);
+    /// `None`: the factor is exact (a polynomial or exact rational function
+    /// of ε, such as a nested pole polynomial).
+    pub exact_through: Option<i64>,
+}
+
+impl FactorValidity {
+    /// An exact factor whose leading power is at least `ε^valuation`.
+    pub fn exact(valuation: i64) -> Self {
+        Self {
+            valuation,
+            exact_through: None,
+        }
+    }
+
+    /// A truncated factor: leading power at least `ε^valuation`, exact
+    /// through `ε^exact_through`.
+    pub fn truncated(valuation: i64, exact_through: i64) -> Self {
+        Self {
+            valuation,
+            exact_through: Some(exact_through),
+        }
+    }
+}
+
+/// The validity certificate of one input's coefficient (the factor of the
+/// input that multiplies its integrals).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InputCertificate {
+    /// The coefficient is exact.
+    Exact,
+    /// The coefficient equals the exact one through `ε^k`.
+    ExactThrough(i64),
+    /// The coefficient is the product of these factors; it is exact through
+    /// `min_i (a_i + Σ_{j≠i} v_j)` over the truncated factors `i` (the
+    /// product rule; exact when no factor is truncated).
+    Product(Vec<FactorValidity>),
+}
+
+impl InputCertificate {
+    /// The absolute order the coefficient is exact through (`None`: exact).
+    /// `Invalid` for a factor with `exact_through < valuation − 1` or an
+    /// overflow.
+    pub fn exact_through(&self) -> Result<Option<i64>, StageError> {
+        match self {
+            InputCertificate::Exact => Ok(None),
+            InputCertificate::ExactThrough(order) => Ok(Some(*order)),
+            InputCertificate::Product(factors) => {
+                let overflow = || StageError::Invalid("an input certificate overflows".to_owned());
+                let mut total = 0i64;
+                for factor in factors {
+                    if let Some(order) = factor.exact_through
+                        && order < factor.valuation.saturating_sub(1)
+                    {
+                        return Err(StageError::Invalid(format!(
+                            "a factor certificate exact through {order} with valuation {}: \
+                             the valuation of a truncated factor is at most exact_through + 1",
+                            factor.valuation
+                        )));
+                    }
+                    total = total.checked_add(factor.valuation).ok_or_else(overflow)?;
+                }
+                let mut bound: Option<i64> = None;
+                for factor in factors {
+                    if let Some(order) = factor.exact_through {
+                        let value = order
+                            .checked_add(total - factor.valuation)
+                            .ok_or_else(overflow)?;
+                        bound = Some(bound.map_or(value, |b| b.min(value)));
+                    }
+                }
+                Ok(bound)
+            }
+        }
+    }
+}
+
+/// What the caller states about the exactness of its input coefficients
+/// (external review 3, finding 8): the stages cannot see the omitted tail of
+/// a truncated ε series, so its order must be stated to enter the depth
+/// certificate ([`LoweredCapture::exact_through_bound`]).
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum InputValidity {
+    /// No statement (the M1 default): every coefficient is taken as exact
+    /// and the header records `input_validity unstated`, so that a bucket
+    /// can refuse the capture ([`FinalizeOptions::require_stated_inputs`]).
+    /// Under any remnant policy other than [`RemnantPolicy::evaluate_all`]
+    /// (a capture job), an input whose coefficient depends on ε is refused
+    /// before any work ([`StageError::Precondition`]).
+    #[default]
+    Unstated,
+    /// The caller states that every coefficient is exact (header `exact`).
+    AllExact,
+    /// One certificate per input, in input order (per pattern of a
+    /// boundary); header `certified`.
+    PerInput(Vec<InputCertificate>),
+}
+
+/// The header spellings of [`InputValidity`], weakest first.
+pub(crate) const INPUTS_UNSTATED: &str = "unstated";
+pub(crate) const INPUTS_CERTIFIED: &str = "certified";
+pub(crate) const INPUTS_EXACT: &str = "exact";
+
+impl InputValidity {
+    fn spelling(&self) -> &'static str {
+        match self {
+            InputValidity::Unstated => INPUTS_UNSTATED,
+            InputValidity::AllExact => INPUTS_EXACT,
+            InputValidity::PerInput(_) => INPUTS_CERTIFIED,
+        }
+    }
+
+    /// The order every one of `units` inputs is exact through (`None`:
+    /// exact); `Invalid` for a certificate list of another length.
+    fn orders(&self, units: usize) -> Result<Vec<Option<i64>>, StageError> {
+        match self {
+            InputValidity::Unstated | InputValidity::AllExact => Ok(vec![None; units]),
+            InputValidity::PerInput(certificates) => {
+                if certificates.len() != units {
+                    return Err(StageError::Invalid(format!(
+                        "{} input certificates for {units} inputs",
+                        certificates.len()
+                    )));
+                }
+                certificates
+                    .iter()
+                    .map(InputCertificate::exact_through)
+                    .collect()
+            }
+        }
+    }
+}
+
+/// The weaker of two header input-validity spellings (a merge).
+fn weaker_inputs(left: &str, right: &str) -> String {
+    for spelling in [INPUTS_UNSTATED, INPUTS_CERTIFIED, INPUTS_EXACT] {
+        if left == spelling || right == spelling {
+            return spelling.to_owned();
+        }
+    }
+    INPUTS_UNSTATED.to_owned()
+}
+
+/// Finding 8: under a capture job's policy (anything but
+/// [`RemnantPolicy::evaluate_all`]) and no validity statement, refuse an
+/// input whose coefficient depends on ε (the symbol or an ε-dependent tag)
+/// before any work. An input with an analytic weight (`analytic`: an ε
+/// marker or an ε power of a momentum) is left to the policy's own refusal
+/// (`NotCapturable(Remnant(Analytic))`, also before any work) when the
+/// policy does not allow analytic remnants.
+pub(crate) fn check_unstated_inputs<'a>(
+    options: &LowerOptions,
+    epsilon: Symbol,
+    coefficients: impl IntoIterator<Item = (usize, &'a Atom, bool)>,
+) -> Result<(), StageError> {
+    if options.inputs != InputValidity::Unstated || options.remnant == RemnantPolicy::evaluate_all()
+    {
+        return Ok(());
+    }
+    for (index, coefficient, analytic) in coefficients {
+        if analytic && !options.remnant.allows(RemnantReason::Analytic) {
+            continue;
+        }
+        if coefficient.contains_symbol(epsilon) || super::massive::has_epsilon_tag(coefficient) {
+            return Err(StageError::Precondition(format!(
+                "input {index} has a coefficient that depends on ε and LowerOptions.inputs states \
+                 no validity: state InputValidity (the order of the first omitted coefficient of \
+                 each truncated series, or AllExact) for a capture job"
+            )));
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- statistics
@@ -392,6 +583,10 @@ pub struct StageHeader {
     /// leaf (rows do not depend on the mode). `none` is compatible with
     /// every mode.
     remnant_mode: String,
+    /// What the producer stated about its input coefficients
+    /// ([`InputValidity`]: `unstated`, `certified` or `exact`; a merge keeps
+    /// the weakest). Never compared; a bucket may refuse `unstated`.
+    input_validity: String,
     /// Informational (never compared); written by the capture codec.
     vakint: String,
     provenance: BTreeMap<String, String>,
@@ -539,6 +734,7 @@ impl StageHeader {
                 .to_ascii_lowercase(),
             finalizer: finalizer_line(vakint),
             remnant_mode: NO_REMNANT_MODE.to_owned(),
+            input_validity: INPUTS_UNSTATED.to_owned(),
             vakint: env!("CARGO_PKG_VERSION").to_owned(),
             provenance: BTreeMap::new(),
             origin: String::new(),
@@ -550,6 +746,7 @@ impl StageHeader {
     pub(crate) fn with_options(mut self, options: &LowerOptions) -> Self {
         self.provenance = options.provenance.clone();
         self.origin = options.origin.clone();
+        self.input_validity = options.inputs.spelling().to_owned();
         self
     }
 
@@ -624,6 +821,7 @@ impl StageHeader {
     /// ([`Self::combined_remnant_mode`]), provenance united, origin `merged`.
     fn merge_from(&mut self, other: &Self) -> Result<(), StageError> {
         self.remnant_mode = self.combined_remnant_mode(other)?;
+        self.input_validity = weaker_inputs(&self.input_validity, &other.input_validity);
         merge_provenance(&mut self.provenance, &other.provenance);
         self.origin = "merged".to_owned();
         Ok(())
@@ -651,6 +849,14 @@ impl StageHeader {
             });
         }
         Ok(())
+    }
+
+    /// What the producer stated about its input coefficients
+    /// ([`InputValidity`]): `unstated` (taken as exact without a statement),
+    /// `certified` (per-input certificates) or `exact`; the weakest of a
+    /// merge (2026-11-26, external review 3, finding 8).
+    pub fn input_validity(&self) -> &str {
+        &self.input_validity
     }
 
     /// The master mode and coverage policy the remnant of the capture was
@@ -1879,6 +2085,9 @@ pub(crate) struct CaptureBuilder {
     pub(crate) remnant_mode: Option<String>,
     /// RustRed propagator requests folded into rows.
     pub(crate) propagator_requests: usize,
+    /// Per unit, the order its coefficient is exact through (`None`: exact),
+    /// from [`LowerOptions::inputs`] (finding 8).
+    input_orders: Vec<Option<i64>>,
 }
 
 /// The leaves of a staged call and what each unit announced.
@@ -1910,33 +2119,49 @@ impl CaptureBuilder {
             refusal: None,
             remnant_mode: None,
             propagator_requests: 0,
+            input_orders: vec![None; units],
         }
     }
 
-    /// Add folded rows to the group of `context` ([`super::massive::absorb_folded`]);
-    /// an existing group keeps the smaller depth.
+    /// The validity order of unit `input`, or with `None` the smallest over
+    /// every unit (rows that coalesce several units, e.g. boundary classes).
+    fn input_order(&self, input: Option<u32>) -> Option<i64> {
+        match input {
+            Some(input) => self.input_orders.get(input as usize).copied().flatten(),
+            None => self
+                .input_orders
+                .iter()
+                .copied()
+                .fold(None, min_order),
+        }
+    }
+
+    /// Add folded rows of unit `input` (`None`: of several units) to the
+    /// group of `context` ([`super::massive::absorb_folded`]); an existing
+    /// group keeps the smaller depth. Every channel's loop count becomes a
+    /// precision witness with the unit's validity order (finding 8), also
+    /// when its rows cancel.
     pub(crate) fn absorb(
         &mut self,
         context: TerminalContext,
         epsilon_terms: i64,
         folded: BTreeMap<Channel, FoldedInputs>,
+        input: Option<u32>,
     ) {
-        match self.groups.entry(context) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                let group = entry.insert(LoweredGroup {
-                    epsilon_terms,
-                    truncate: None,
-                    folded: BTreeMap::new(),
-                    witnesses: Witnesses::new(),
-                });
-                super::massive::absorb_folded(&mut group.folded, folded);
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                let group = entry.get_mut();
-                group.epsilon_terms = group.epsilon_terms.min(epsilon_terms);
-                super::massive::absorb_folded(&mut group.folded, folded);
-            }
-        }
+        let order = self.input_order(input);
+        let witnesses = folded
+            .keys()
+            .map(|channel| (channel.loops, order))
+            .collect::<Witnesses>();
+        let group = self.groups.entry(context).or_insert_with(|| LoweredGroup {
+            epsilon_terms,
+            truncate: None,
+            folded: BTreeMap::new(),
+            witnesses: Witnesses::new(),
+        });
+        group.epsilon_terms = group.epsilon_terms.min(epsilon_terms);
+        merge_witnesses(&mut group.witnesses, &witnesses);
+        super::massive::absorb_folded(&mut group.folded, folded);
     }
 
     /// Unit `input` will have `leaves` more leaves.
@@ -1982,12 +2207,25 @@ impl CaptureBuilder {
 
     /// Add an evaluated value to the remnant, exact through the absolute
     /// order `exact_through` (also when it is zero: a truncated zero is exact
-    /// only through its order).
-    pub(crate) fn add_remnant(&mut self, value: Atom, exact_through: i64, reason: RemnantReason) {
+    /// only through its order), of unit `input` whose value has its leading
+    /// pole at `ε^−pole`: also at most `a − pole` for an input exact through
+    /// `ε^a` (finding 8).
+    pub(crate) fn add_remnant(
+        &mut self,
+        value: Atom,
+        exact_through: i64,
+        reason: RemnantReason,
+        input: u32,
+        pole: i64,
+    ) {
         debug_assert!(
             self.remnant_counts.contains_key(&reason),
             "a remnant value of an unrecorded reason {reason:?}"
         );
+        let exact_through = match self.input_order(Some(input)) {
+            Some(order) => exact_through.min(order.saturating_sub(pole)),
+            None => exact_through,
+        };
         self.remnant_value += value;
         self.remnant_exact_through = Some(
             self.remnant_exact_through
@@ -2125,6 +2363,7 @@ impl StagedRun {
         let snapshot = crate::timing::Snapshot::now();
         let header = StageHeader::of(vakint, settings)?.with_options(options);
         let mut builder = CaptureBuilder::new(header, options, units);
+        builder.input_orders = options.inputs.orders(units)?;
         builder.remnant_mode = Some(remnant_mode_line(settings));
         Ok(Self {
             builder,
@@ -2843,6 +3082,11 @@ pub struct FinalizeOptions {
     /// through this absolute ε order.
     pub required_order: i64,
     pub target: EpsilonTarget,
+    /// Refuse ([`StageError::Precondition`], before any work) a capture
+    /// whose header records `input_validity unstated` (a producer that did
+    /// not state the validity of its input coefficients; finding 8, added
+    /// 2026-11-26). `false` from [`Self::new`].
+    pub require_stated_inputs: bool,
 }
 
 impl FinalizeOptions {
@@ -2851,7 +3095,27 @@ impl FinalizeOptions {
         Self {
             required_order,
             target: EpsilonTarget::AsCaptured,
+            require_stated_inputs: false,
         }
+    }
+
+    /// These options with [`Self::require_stated_inputs`] set.
+    pub fn requiring_stated_inputs(mut self) -> Self {
+        self.require_stated_inputs = true;
+        self
+    }
+
+    /// The refusal of a header whose input validity is unstated when
+    /// [`Self::require_stated_inputs`] is set.
+    fn check_inputs(&self, header: &StageHeader) -> Result<(), StageError> {
+        if self.require_stated_inputs && header.input_validity == INPUTS_UNSTATED {
+            return Err(StageError::Precondition(
+                "the capture's input validity is unstated (input_validity unstated) and the \
+                 caller requires stated inputs: lower with LowerOptions::inputs"
+                    .to_owned(),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -3126,6 +3390,7 @@ pub fn finalize(
                 .to_owned(),
         ));
     }
+    options.check_inputs(&input.header)?;
     let required = options.required_order;
     let bound = input.exact_through_bound();
     if let Some(bound) = bound
@@ -3380,6 +3645,7 @@ pub fn reduce_and_finalize_bucket(
     let merging = ResourceProbe::start();
     let (merged, merge, captures) = merge_stream(captures.into_iter())?;
     let merge_resources = merging.finish();
+    finalize_options.check_inputs(&merged.header)?;
     // Refuse a depth the merged capture cannot meet before any reduction
     // (finalize would refuse it only after d)).
     if let Some(bound) = merged.exact_through_bound()

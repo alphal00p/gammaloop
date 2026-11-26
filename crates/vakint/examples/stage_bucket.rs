@@ -14,7 +14,7 @@
 //! ```text
 //! cargo run --profile ci-optim -p vakint --example stage_bucket -- \
 //!     --input DIR --output DIR --bucket NAME --required-order N \
-//!     [--threads N] [--master-mode symbolic|retain]
+//!     [--threads N] [--master-mode symbolic|retain] [--require-stated-inputs]
 //! ```
 //!
 //! Prints the statistics path; exits nonzero with the error on a refusal.
@@ -29,7 +29,7 @@ use vakint::{
 };
 
 const USAGE: &str = "usage: stage_bucket --input DIR --output DIR --bucket NAME --required-order N \
-                     [--threads N] [--master-mode symbolic|retain]";
+                     [--threads N] [--master-mode symbolic|retain] [--require-stated-inputs]";
 
 struct Arguments {
     input: PathBuf,
@@ -38,6 +38,7 @@ struct Arguments {
     required_order: i64,
     threads: usize,
     master_mode: RustRedMasterMode,
+    require_stated_inputs: bool,
 }
 
 fn arguments() -> Result<Arguments, String> {
@@ -47,6 +48,7 @@ fn arguments() -> Result<Arguments, String> {
     let mut required_order = None;
     let mut threads = 1;
     let mut master_mode = RustRedMasterMode::Symbolic;
+    let mut require_stated_inputs = false;
     let mut arguments = std::env::args().skip(1);
     while let Some(flag) = arguments.next() {
         let mut value = || {
@@ -80,6 +82,7 @@ fn arguments() -> Result<Arguments, String> {
                     other => return Err(format!("--master-mode {other:?}: symbolic or retain")),
                 }
             }
+            "--require-stated-inputs" => require_stated_inputs = true,
             "--help" | "-h" => return Err(USAGE.to_owned()),
             other => return Err(format!("unknown argument {other:?}\n{USAGE}")),
         }
@@ -92,6 +95,7 @@ fn arguments() -> Result<Arguments, String> {
         required_order: required_order.ok_or_else(|| missing("--required-order"))?,
         threads,
         master_mode,
+        require_stated_inputs,
     })
 }
 
@@ -128,7 +132,11 @@ fn run() -> Result<PathBuf, String> {
         &arguments.output,
         &arguments.bucket,
         &ReduceOptions::default(),
-        &FinalizeOptions::new(arguments.required_order),
+        &if arguments.require_stated_inputs {
+            FinalizeOptions::new(arguments.required_order).requiring_stated_inputs()
+        } else {
+            FinalizeOptions::new(arguments.required_order)
+        },
     )
     .map_err(|error| error.to_string())?;
     eprintln!(

@@ -150,6 +150,7 @@ impl LoweredClosure {
             stages::TerminalContext::closure(&closure, head),
             settings.number_of_terms_in_epsilon_expansion,
             folded,
+            Some(0),
         );
         Ok(builder.finish()?.0)
     }
@@ -2144,7 +2145,7 @@ impl MassiveClosure {
             || Self::has_analytic_momentum(numerator, eps)
     }
 
-    fn has_analytic_momentum(numerator: &Atom, eps: Symbol) -> bool {
+    pub(crate) fn has_analytic_momentum(numerator: &Atom, eps: Symbol) -> bool {
         if super::epsilon_raising::has_marker(numerator.as_view()) {
             return true;
         }
@@ -2561,6 +2562,18 @@ impl MassiveClosure {
         let _boundary = crate::public_result_boundary();
         let inner = crate::unknown_master_coefficients_carried(settings);
         let terms = inner.number_of_terms_in_epsilon_expansion;
+        let epsilon = stages::settings_symbol(&inner.epsilon_symbol);
+        stages::check_unstated_inputs(
+            lower,
+            epsilon,
+            inputs.iter().enumerate().map(|(index, (_, input))| {
+                (
+                    index,
+                    &input.numerator,
+                    Self::has_analytic_weight(&input.topology, &input.numerator, epsilon),
+                )
+            }),
+        )?;
         let mut run = stages::StagedRun::start(vakint, &inner, lower, inputs.len())?;
         for (index, (closure, input)) in inputs.iter().enumerate() {
             let index = index as u32;
@@ -2599,7 +2612,12 @@ impl MassiveClosure {
                         };
                         builder.record(InputPath::unit(index), outcome, None, detail)?;
                         let (closure, head, folded) = lowered.into_parts();
-                        builder.absorb(TerminalContext::closure(&closure, head), terms, folded);
+                        builder.absorb(
+                            TerminalContext::closure(&closure, head),
+                            terms,
+                            folded,
+                            Some(index),
+                        );
                         Ok(())
                     }
                     Err(reason) => Self::lower_ordinary_into(
@@ -2636,6 +2654,14 @@ impl MassiveClosure {
         stages::check_staged_here(settings)?;
         let _boundary = crate::public_result_boundary();
         let inner = crate::unknown_master_coefficients_carried(settings);
+        let epsilon = stages::settings_symbol(&inner.epsilon_symbol);
+        stages::check_unstated_inputs(
+            lower,
+            epsilon,
+            inputs.iter().enumerate().map(|(index, (_, input))| {
+                (index, input, Self::has_analytic_momentum(input, epsilon))
+            }),
+        )?;
         let mut run = stages::StagedRun::start(vakint, &inner, lower, inputs.len())?;
         for (chunk_index, chunk) in inputs.chunks(32).enumerate() {
             let units = (0..chunk.len())
@@ -2699,8 +2725,13 @@ impl MassiveClosure {
                     .raised_cut(vakint, settings, topology, numerator, head, mode)?
                     .ok_or_else(|| super::invalid("an analytic weight without a raised cut"))?;
                 let physical = cut_loop_count(topology.as_view()) as i64;
-                cell.borrow_mut()
-                    .add_remnant(value, terms - physical - 2, RemnantReason::Analytic);
+                cell.borrow_mut().add_remnant(
+                    value,
+                    terms - physical - 2,
+                    RemnantReason::Analytic,
+                    *input,
+                    physical + 1,
+                );
                 Ok(Some(Atom::Zero))
             },
             &mut |event| {
@@ -2802,7 +2833,13 @@ impl MassiveClosure {
         // Loop-free parts (finalised in the plan): `results` holds nothing
         // else, the raised parts having returned zero.
         for owner in local {
-            builder.add_remnant(results[owner].clone(), terms - 2, RemnantReason::Local);
+            builder.add_remnant(
+                results[owner].clone(),
+                terms - 2,
+                RemnantReason::Local,
+                units[owner].0,
+                1,
+            );
         }
         if rustred_jobs.iter().any(|jobs| !jobs.is_empty()) {
             let handle = vakint.p_library()?;
@@ -2825,6 +2862,7 @@ impl MassiveClosure {
                     TerminalContext::closure(&inputs[owner].0, heads[owner].clone()),
                     terms,
                     folded,
+                    Some(units[owner].0),
                 );
             }
         }
@@ -2839,7 +2877,13 @@ impl MassiveClosure {
                     settings,
                     mode,
                 )?;
-                builder.add_remnant(value, terms - loops as i64 - 2, RemnantReason::Forcer);
+                builder.add_remnant(
+                    value,
+                    terms - loops as i64 - 2,
+                    RemnantReason::Forcer,
+                    units[owner].0,
+                    loops as i64 + 1,
+                );
             }
         }
         Ok(())
@@ -3725,7 +3769,7 @@ pub(crate) fn finalisation_key(mode: RustRedMasterMode, s: &crate::VakintSetting
 /// `PResidual`): the factored fast path expands a spectator as a rational
 /// function of ε only, so such a spectator goes through the joint expansion
 /// (gl-gate13, reviewer's control: `ε^3 PG(0,0)` gave 0).
-fn has_epsilon_tag(expression: &Atom) -> bool {
+pub(crate) fn has_epsilon_tag(expression: &Atom) -> bool {
     let tags = [
         super::pg_symbol(),
         super::p_gamma_symbol(),

@@ -89,7 +89,7 @@ fn unescape(text: &str) -> Option<String> {
 fn header_lines(schema: &str, header: &StageHeader) -> String {
     let mut text = format!(
         "schema {schema}\nsemantics {}\nlibrary {}\nfamilies {}\nepsilon {}\nmu_r_sq {}\n\
-         normalization {}\ndot_notation {}\nzero_prune {}\nfold {}\nfinalizer {}\nremnant_mode {}\nvakint {}\n",
+         normalization {}\ndot_notation {}\nzero_prune {}\nfold {}\nfinalizer {}\nremnant_mode {}\ninput_validity {}\nvakint {}\n",
         header.semantics,
         header.library,
         header.families,
@@ -101,6 +101,7 @@ fn header_lines(schema: &str, header: &StageHeader) -> String {
         header.fold,
         header.finalizer,
         escape(&header.remnant_mode),
+        header.input_validity,
         escape(&header.vakint),
     );
     for (key, value) in &header.provenance {
@@ -153,6 +154,7 @@ impl<'a> HeaderText<'a> {
             "fold",
             "finalizer",
             "remnant_mode",
+            "input_validity",
             "vakint",
             "origin",
         ];
@@ -252,6 +254,16 @@ impl<'a> HeaderText<'a> {
             fold: self.get("fold")?.1.to_owned(),
             finalizer: self.get("finalizer")?.1.to_owned(),
             remnant_mode: self.text("remnant_mode")?,
+            input_validity: {
+                let (line, spelling) = self.get("input_validity")?;
+                if ![INPUTS_UNSTATED, INPUTS_CERTIFIED, INPUTS_EXACT].contains(&spelling) {
+                    return Err(damaged(
+                        format!("line {line}"),
+                        format!("input_validity {spelling:?}"),
+                    ));
+                }
+                spelling.to_owned()
+            },
             vakint: self.text("vakint")?,
             provenance,
             origin: self.text("origin")?,

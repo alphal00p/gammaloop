@@ -431,6 +431,29 @@ impl RemainderBoundary {
             inner.evaluation_order.0.first(),
             Some(crate::EvaluationMethod::RustRed(_))
         );
+        if lower.inputs == stages::InputValidity::Unstated {
+            let numerators = self
+                .patterns
+                .iter()
+                .map(|pattern| {
+                    let input = self.direct_input(pattern);
+                    let analytic = MassiveClosure::has_analytic_weight(
+                        &input.topology,
+                        &input.numerator,
+                        epsilon,
+                    );
+                    (input.numerator, analytic)
+                })
+                .collect::<Vec<_>>();
+            stages::check_unstated_inputs(
+                lower,
+                epsilon,
+                numerators
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (numerator, analytic))| (index, numerator, *analytic)),
+            )?;
+        }
         let mut run = stages::StagedRun::start(vakint, &inner, lower, self.patterns.len())?;
         let builder = &mut run.builder;
         let outcome = inner.with_resource_budget(|| {
@@ -466,8 +489,13 @@ impl RemainderBoundary {
                     .evaluate_raised_direct(vakint, &inner, &input)?
                     .ok_or_else(|| super::invalid("an analytic pattern without a raised cut"))?;
                 let physical = stages::cut_loop_count(input.topology.as_view()) as i64;
-                cell.borrow_mut()
-                    .add_remnant(value, terms - physical - 2, RemnantReason::Analytic);
+                cell.borrow_mut().add_remnant(
+                    value,
+                    terms - physical - 2,
+                    RemnantReason::Analytic,
+                    index as u32,
+                    physical + 1,
+                );
                 analytic.insert(index);
                 analytic_seconds += clock.elapsed().as_secs_f64();
                 Ok(true)
@@ -493,7 +521,8 @@ impl RemainderBoundary {
             }
             for class in classes {
                 let (closure, head, folded) = class.into_parts();
-                builder.absorb(TerminalContext::closure(&closure, head), terms, folded);
+                // A class coalesces patterns: the smallest order of all.
+                builder.absorb(TerminalContext::closure(&closure, head), terms, folded, None);
             }
             let ordinary = std::time::Instant::now();
             for (index, reason) in &stats.declined {
