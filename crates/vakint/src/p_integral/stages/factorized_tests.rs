@@ -589,3 +589,114 @@ fn staged_factorised_dumps_equal_the_immediate_entry() {
     assert_eq!(equal + both_refused, files.len());
     assert!(equal > 0);
 }
+
+/// THE LINEAR FORM (lane irlin): each external structure `T_j` of a record
+/// gets a caller coefficient `C_j`; the value is `Σ_j C_j S_j`.
+/// (1) `C_j = T_j` gives the ordinary immediate value exactly; (2) two (or
+/// more) blocks given DIFFERENT scalar coefficients equal the hand-assembled
+/// sum of the blocks `S_j` (each read with the indicator coefficient of its
+/// structure); (3) the staged linear entry (C_j substituted before the
+/// lowering) through d) and e) equals the immediate linear value through the
+/// order both are exact at (the immediate truncation lowered by the pole
+/// order 1 of the coefficients).
+#[test]
+fn linear_closure_entry_equals_the_hand_assembled_sum() {
+    use crate::p_integral::factorized::{
+        ValidatedRecord, evaluate_validated_closure_linear, lower_factorized_closure_staged_linear,
+    };
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let epsilon = Atom::var(settings_symbol(&settings.epsilon_symbol));
+    let coefficient = |j: usize| Atom::num(j as i64 + 2) + Atom::num(j as i64 + 1) / &epsilon;
+    let mut multi = 0;
+    for name in [
+        "Q-L2-ir-hard-Q_L2_17-id3",
+        "q-L3-ir-hard-q_L3_06-id5",
+        "q-L3-ir-hard2-q_L3_03-id5",
+        "q-L2-child-q_L2_2-id1",
+    ] {
+        let value = fixture(name);
+        let validated = ValidatedRecord::new(value.clone()).unwrap();
+        let prefactor = value.prefactor.total();
+        let linear = |c: &mut dyn FnMut(&Atom) -> Result<Atom, String>| {
+            evaluate_validated_closure_linear(&VAKINT, &settings, &validated, &prefactor, c)
+                .unwrap_or_else(|error| panic!("{name}: {error}"))
+                .value
+                .expand()
+        };
+        // (1) identity
+        let mut structures = Vec::new();
+        let identity = linear(&mut |t| {
+            structures.push(t.clone());
+            Ok(t.clone())
+        });
+        assert_eq_exact(name, &immediate(&settings, &value), &identity);
+        let distinct = structures
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        assert_eq!(distinct, structures.len(), "{name}: structures repeat");
+        if structures.len() >= 2 {
+            multi += 1;
+        }
+        let index = |t: &Atom| structures.iter().position(|s| s == t).unwrap();
+        // (2) blocks and the hand-assembled sum
+        let mut hand = Atom::Zero;
+        for j in 0..structures.len() {
+            let block = linear(&mut |t| Ok(Atom::num(i64::from(index(t) == j))));
+            hand += coefficient(j) * block;
+        }
+        let got = linear(&mut |t| Ok(coefficient(index(t))));
+        assert_eq_exact(name, &hand.expand(), &got);
+        // (3) staged
+        let (capture, _) = lower_factorized_closure_staged_linear(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(&value),
+            std::slice::from_ref(&prefactor),
+            &exact(),
+            &mut |r, t| {
+                assert_eq!(r, 0);
+                Ok(coefficient(index(t)))
+            },
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let bound = capture.exact_through_bound().unwrap_or(i64::MIN);
+        let (reduced, _) = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).unwrap();
+        let (series, _) = finalize(&VAKINT, &settings, &reduced, &FinalizeOptions::new(bound)).unwrap();
+        // the immediate value is complete through ε^order (its truncation, else
+        // the record's depth): the products with a simple pole through ε^(order-1)
+        let order = immediate_truncation(&settings, &value).unwrap_or_else(|| {
+            let FactorizedKind::Closure(spec) = &value.kind else {
+                panic!("not a closure record");
+            };
+            closure_settings(&settings, &value, spec).unwrap().2 - value.loops() as i64 - 1
+        });
+        assert!(bound >= order, "{name}: capture bound {bound} below {order}");
+        assert_eq_exact(
+            name,
+            &truncate(&settings, &got, order - 1),
+            &series.truncated(order - 1).to_atom(),
+        );
+        eprintln!("LINEAR_FC {name}: {} structures", structures.len());
+    }
+    assert!(multi > 0, "no fixture with two blocks");
+}
+
+/// The staged linear entry refuses a coefficient that is not a scalar.
+#[test]
+fn linear_staged_entry_refuses_a_tensor_coefficient() {
+    use crate::p_integral::factorized::lower_factorized_closure_staged_linear;
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let value = fixture("Q-L2-ir-hard-Q_L2_17-id3");
+    let error = lower_factorized_closure_staged_linear(
+        &VAKINT,
+        &settings,
+        std::slice::from_ref(&value),
+        &[value.prefactor.total()],
+        &exact(),
+        &mut |_, t| Ok(t.clone() + Atom::num(1)),
+    )
+    .map(|_| ())
+    .unwrap_err();
+    assert!(error.to_string().contains("not a scalar") || error.to_string().contains("coefficient"), "{error}");
+}

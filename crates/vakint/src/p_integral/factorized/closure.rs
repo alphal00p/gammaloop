@@ -1875,6 +1875,7 @@ pub(super) fn evaluate_validated(
         pole_order,
         returned_terms,
         epsilon_symbol,
+        None,
     )
 }
 
@@ -1932,6 +1933,10 @@ fn evaluate_prepared(
     pole_order: u64,
     returned_terms: i64,
     epsilon_symbol: Symbol,
+    // the linear form (`linear.rs`): every placeholder's caller-supplied
+    // coefficient C_j, substituted in the caller's notation INSTEAD of its
+    // tensor T_j (the placeholders stay symbols through the truncation)
+    coefficients: Option<&[(Atom, Atom)]>,
 ) -> Result<ClosureRecordValue> {
     let local = local.clone();
     let started = Instant::now();
@@ -2028,8 +2033,10 @@ fn evaluate_prepared(
             }
         }
     };
-    for (symbol, tensor) in &prepared.tensors {
-        vakint_value = vakint_value.replace(symbol.clone()).with(tensor.clone());
+    if coefficients.is_none() {
+        for (symbol, tensor) in &prepared.tensors {
+            vakint_value = vakint_value.replace(symbol.clone()).with(tensor.clone());
+        }
     }
     // the product truncated back to the requested depth; in Retain the masters
     // are symbols and the value is the exact product: no series
@@ -2116,7 +2123,21 @@ fn evaluate_prepared(
             Atom::num(0)
         ));
     }
-    let caller = vacuum::to_caller_notation(&caller_view, &vakint_value);
+    let mut caller = vacuum::to_caller_notation(&caller_view, &vakint_value);
+    let vakint_value = match coefficients {
+        None => vakint_value,
+        Some(coefficients) => {
+            let substitute = |atom: &Atom| {
+                let mut out = atom.clone();
+                for (symbol, coefficient) in coefficients {
+                    out = out.replace(symbol.clone()).with(coefficient.clone());
+                }
+                out.expand()
+            };
+            caller = substitute(&caller);
+            substitute(&vakint_value)
+        }
+    };
     Ok(ClosureRecordValue {
         value: caller,
         vakint_value,
@@ -2654,6 +2675,29 @@ pub fn lower_factorized_closure_staged(
     ),
     crate::p_integral::stages::StageError,
 > {
+    lower_staged(vakint, settings, records, prefactors, options, None)
+}
+
+/// The body of [`lower_factorized_closure_staged`]; with `coefficient`
+/// (the linear form, `linear.rs`) every external tensor `T_j` of record `r`
+/// is replaced, in the pattern coefficients before the lowering, by the
+/// scalar `coefficient(r, T_j)` (caller's notation, `D -> 4 - 2ε`) instead
+/// of a table placeholder.
+#[allow(clippy::type_complexity)]
+fn lower_staged(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    records: &[FactorizedNumerator],
+    prefactors: &[Atom],
+    options: &crate::p_integral::stages::LowerOptions,
+    mut coefficient: Option<&mut linear::StagedCoefficient<'_>>,
+) -> std::result::Result<
+    (
+        crate::p_integral::stages::LoweredCapture,
+        crate::p_integral::stages::LowerStats,
+    ),
+    crate::p_integral::stages::StageError,
+> {
     use crate::p_integral::stages::{
         FactorizedRecordStats, InputValidity, LowerOptions, LowerStats, LoweredCapture,
         ResourceProbe, StageError, settings_symbol,
@@ -2714,6 +2758,12 @@ pub fn lower_factorized_closure_staged(
         let mut renames = Vec::new();
         for (placeholder, tensor) in &prepared.tensors {
             let caller = vacuum::to_caller_notation(&view, tensor).expand();
+            if let Some(coefficient) = coefficient.as_mut() {
+                let scalar = linear::staged_coefficient(coefficient, r, value, &local, &caller)
+                    .map_err(refused)?;
+                renames.push((placeholder.clone(), scalar));
+                continue;
+            }
             if matches!(caller.as_view(), AtomView::Num(_)) {
                 renames.push((placeholder.clone(), caller));
                 continue;
@@ -2910,6 +2960,9 @@ fn series_compare_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("VAKINT_SERIES_COMPARE").is_ok_and(|v| v == "1"))
 }
+
+mod linear;
+pub use linear::{evaluate_validated_closure_linear, lower_factorized_closure_staged_linear};
 
 #[cfg(test)]
 mod tests;
