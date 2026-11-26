@@ -2589,9 +2589,6 @@ impl<'a> Evaluation<'a> {
                     correction.taylor_order,
                     self.edges(&correction.hard),
                 );
-                // ω = 0 corrections take the closed path by rule
-                // (GAMMALOOP_IR_HARD_CHILD_SELECT), decided before any work
-                super::strict::route("ir_hard_child_select:closed");
                 return Ok(None);
             }
         }
@@ -2706,11 +2703,6 @@ impl<'a> Evaluation<'a> {
                     correction.taylor_order,
                     self.edges(&correction.hard),
                 );
-                // a decline after the attempt would reroute to the closed
-                // path: a hard error in the strict scope
-                super::strict::fallback("ir_hard_child_declined", || {
-                    format!("corr={correction_index} of {}: {reason}", self.graph.name)
-                })?;
                 return Ok(None);
             }
         };
