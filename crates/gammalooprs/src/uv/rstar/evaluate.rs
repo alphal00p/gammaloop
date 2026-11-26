@@ -4486,7 +4486,11 @@ impl<'a> Evaluation<'a> {
                 // a declined record's term is evaluated immediately, outside
                 // the claimed root's capture (the slot is set aside)
                 let slot = self.terminal.take();
-                let value = self.integrate_ordinary_today(term);
+                let value = if slot.is_some() {
+                    super::strict::with_owner(super::strict::Owner::Immediate, || self.integrate_ordinary_today(term))
+                } else {
+                    self.integrate_ordinary_today(term)
+                };
                 self.terminal = slot;
                 finish_hook(hook, &attempt.outcome_name());
                 value
