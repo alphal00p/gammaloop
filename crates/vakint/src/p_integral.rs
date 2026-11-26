@@ -58,7 +58,10 @@ pub use boundary::{
 };
 pub(crate) use catalogue::{PMatch, match_graph_preferring};
 pub use dot::to_dot;
-pub use factorized::{FACTORIZED_SCHEMA, FactorizedError, FactorizedNumerator, FactorizedParts};
+pub use factorized::{
+    FACTORIZED_SCHEMA, FactorizedError, FactorizedNumerator, FactorizedParts,
+    lower_factorized_closure_staged,
+};
 /// FORM run record for the benchmark harness (not part of the API).
 #[cfg(feature = "experimental-rustred")]
 #[doc(hidden)]

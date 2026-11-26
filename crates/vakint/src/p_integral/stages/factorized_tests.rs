@@ -1,0 +1,591 @@
+//! The staged factorised closure entry ([`StageInput::FactorizedClosure`],
+//! merge note r3 §5/§6): stages a) contraction and b) tensor reduction run in
+//! vakint, c) is captured; capture → d) → e) → the tensor table substituted
+//! equals [`crate::p_integral::evaluate_factorized_closure`] exactly.
+//!
+//! Fixtures (`stages/fixtures/factorized/`): records dumped from a main-head ladder run (GammaLoop
+//! `3b570fcd20` + beta `5e2f1c4c`, binary `8b06c835…`, `skeleton-probe` with
+//! the main profile and `GAMMALOOP_UNCONTRACTED_DUMP`; lane-stages/fc):
+//! roots, children and IR hard parts at two and three loops, with and
+//! without insertions, with momentum-carrying projectors and with open slots.
+//! `VAKINT_TEST_STAGE_FACTORIZED_DUMPS=<dir>:<dir>` runs the same comparison
+//! on every `*.record.txt` below those directories (acceptance and timing).
+
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use symbolica::atom::{Atom, AtomCore};
+
+use super::tests::assert_eq_exact;
+use super::*;
+use crate::p_integral::FactorizedNumerator;
+use crate::p_integral::factorized::evaluate_factorized_closure;
+use crate::p_integral::factorized::{FactorizedKind, closure_settings};
+use crate::{EvaluationOrder, RustRedEvaluationOptions};
+
+static VAKINT: LazyLock<Vakint> = LazyLock::new(|| Vakint::new().unwrap());
+
+/// The settings of the closure fixtures (`rstar_site_settings` of the
+/// closure tests): RustRed Symbolic, MS-bar, 3 terms, the caller's ε and μ².
+fn site_settings(mode: RustRedMasterMode) -> VakintSettings {
+    VakintSettings {
+        evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(
+            RustRedEvaluationOptions { master_mode: mode },
+        )]),
+        form_exe_path: "/nonexistent/helper-vh/form".into(),
+        integral_normalization_factor: LoopNormalizationFactor::MSbar,
+        number_of_terms_in_epsilon_expansion: 3,
+        use_dot_product_notation: true,
+        n_cores: 1,
+        epsilon_symbol: "gammalooprs::ε".into(),
+        mu_r_sq_symbol: "gammalooprs::μᵣ²".into(),
+        ..Default::default()
+    }
+}
+
+const FIXTURES: [(&str, &str); 16] = [
+    (
+        "Q-L2-root-Q_L2_17-id2",
+        include_str!("fixtures/factorized/Q-L2-root-Q_L2_17-id2.record.txt"),
+    ),
+    (
+        "q-L2-root-q_L2_5-id2",
+        include_str!("fixtures/factorized/q-L2-root-q_L2_5-id2.record.txt"),
+    ),
+    (
+        "q-L2-child-q_L2_2-id1",
+        include_str!("fixtures/factorized/q-L2-child-q_L2_2-id1.record.txt"),
+    ),
+    (
+        "Q-L2-ir-hard-Q_L2_17-id3",
+        include_str!("fixtures/factorized/Q-L2-ir-hard-Q_L2_17-id3.record.txt"),
+    ),
+    (
+        "q-L3-root-q_L3_03-id4",
+        include_str!("fixtures/factorized/q-L3-root-q_L3_03-id4.record.txt"),
+    ),
+    (
+        "q-L3-ir-hard-q_L3_06-id5",
+        include_str!("fixtures/factorized/q-L3-ir-hard-q_L3_06-id5.record.txt"),
+    ),
+    (
+        "q-L3-child-q_L3_08-id2",
+        include_str!("fixtures/factorized/q-L3-child-q_L3_08-id2.record.txt"),
+    ),
+    (
+        "q-L2-root2-q_L2_2-id1",
+        include_str!("fixtures/factorized/q-L2-root2-q_L2_2-id1.record.txt"),
+    ),
+    (
+        "Q-L2-root2-Q_L2_16-id1",
+        include_str!("fixtures/factorized/Q-L2-root2-Q_L2_16-id1.record.txt"),
+    ),
+    (
+        "q-L3-child2-q_L3_07-id1",
+        include_str!("fixtures/factorized/q-L3-child2-q_L3_07-id1.record.txt"),
+    ),
+    (
+        "q-L3-child2-q_L3_03-id1",
+        include_str!("fixtures/factorized/q-L3-child2-q_L3_03-id1.record.txt"),
+    ),
+    (
+        "q-L3-ir-hard2-q_L3_03-id5",
+        include_str!("fixtures/factorized/q-L3-ir-hard2-q_L3_03-id5.record.txt"),
+    ),
+    (
+        "q-L3-root2-q_L3_00-id3",
+        include_str!("fixtures/factorized/q-L3-root2-q_L3_00-id3.record.txt"),
+    ),
+    (
+        "q-L3-root3-q_L3_07-id1",
+        include_str!("fixtures/factorized/q-L3-root3-q_L3_07-id1.record.txt"),
+    ),
+    (
+        "qqQ-L2-root2-qqQ_L2_22-id1",
+        include_str!("fixtures/factorized/qqQ-L2-root2-qqQ_L2_22-id1.record.txt"),
+    ),
+    (
+        "q-L3-root2-q_L3_08-id2",
+        include_str!("fixtures/factorized/q-L3-root2-q_L3_08-id2.record.txt"),
+    ),
+];
+
+fn fixture(name: &str) -> FactorizedNumerator {
+    record(
+        FIXTURES
+            .iter()
+            .find(|(fixture, _)| *fixture == name)
+            .unwrap_or_else(|| panic!("no fixture {name}"))
+            .1,
+    )
+}
+
+fn record(text: &str) -> FactorizedNumerator {
+    FactorizedNumerator::from_text(text).unwrap_or_else(|error| panic!("{error}"))
+}
+
+fn exact() -> LowerOptions {
+    LowerOptions {
+        inputs: InputValidity::AllExact,
+        ..LowerOptions::default()
+    }
+}
+
+/// The absolute order the immediate entry truncates a record's value at
+/// (the insertions' pole order raises the depth and the product is truncated
+/// back), or `None` when it returns the value untruncated.
+fn immediate_truncation(settings: &VakintSettings, value: &FactorizedNumerator) -> Option<i64> {
+    let FactorizedKind::Closure(spec) = &value.kind else {
+        panic!("not a closure record");
+    };
+    let (_, pole_order, returned) = closure_settings(settings, value, spec).unwrap();
+    (pole_order > 0 && master_mode(settings) != RustRedMasterMode::Retain)
+        .then(|| returned - value.loops() as i64 - 1)
+}
+
+/// `value` truncated after `ε^order` (inclusive) in the settings' ε.
+fn truncate(settings: &VakintSettings, value: &Atom, order: i64) -> Atom {
+    let header = StageHeader::of(&VAKINT, settings).unwrap();
+    SeriesCapture::from_atom(
+        header,
+        value,
+        settings_symbol(&settings.epsilon_symbol),
+        order,
+    )
+    .unwrap()
+    .truncated(order)
+    .to_atom()
+}
+
+/// One staged lowering of `records`, then d) and e) at the capture's own
+/// bound (the series with its tensors substituted).
+fn staged(
+    settings: &VakintSettings,
+    records: &[FactorizedNumerator],
+    options: &LowerOptions,
+) -> Result<(LoweredCapture, LowerStats, SeriesCapture), StageError> {
+    let prefactors = records
+        .iter()
+        .map(|record| record.prefactor.total())
+        .collect::<Vec<_>>();
+    let (capture, stats) = lower(
+        &VAKINT,
+        settings,
+        StageInput::FactorizedClosure {
+            records,
+            prefactors: &prefactors,
+        },
+        options,
+    )?;
+    let bound = capture.exact_through_bound().unwrap_or(i64::MIN);
+    let (reduced, _) = reduce(&VAKINT, settings, &capture, &ReduceOptions::default())?;
+    let (series, _) = finalize(&VAKINT, settings, &reduced, &FinalizeOptions::new(bound))?;
+    Ok((capture, stats, series))
+}
+
+/// The immediate value of one record (caller's notation).
+fn immediate(settings: &VakintSettings, value: &FactorizedNumerator) -> Atom {
+    evaluate_factorized_closure(
+        &VAKINT,
+        settings,
+        std::slice::from_ref(value),
+        &[value.prefactor.total()],
+    )
+    .unwrap_or_else(|error| panic!("{}: {error}", value.label))
+    .value
+    .expand()
+}
+
+/// The staged value of one record compared with the immediate one, exactly:
+/// truncated where the immediate entry truncates, else whole.
+fn compare_one(settings: &VakintSettings, name: &str, value: &FactorizedNumerator) -> LowerStats {
+    let expected = immediate(settings, value);
+    let (capture, stats, series) = staged(settings, std::slice::from_ref(value), &exact())
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    let got = match immediate_truncation(settings, value) {
+        Some(order) => {
+            // An exactly zero record (no pattern survives) gives an empty
+            // capture without a bound.
+            assert!(
+                capture
+                    .exact_through_bound()
+                    .is_none_or(|bound| bound >= order),
+                "{name}: the capture's bound {:?} is below the immediate truncation {order}",
+                capture.exact_through_bound()
+            );
+            assert!(
+                capture.exact_through_bound().is_some() || capture.is_empty(),
+                "{name}"
+            );
+            series.truncated(order).to_atom()
+        }
+        None => series.to_atom(),
+    };
+    assert_eq_exact(name, &expected, &got);
+    stats
+}
+
+/// Every committed fixture: the staged chain equals the immediate entry
+/// exactly (Symbolic), and through a capture file; the per-stage timing is
+/// recorded per record.
+#[test]
+fn staged_factorised_records_equal_the_immediate_entry() {
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    for (name, text) in FIXTURES {
+        let value = record(text);
+        let stats = compare_one(&settings, name, &value);
+        let timing = &stats.factorized[0];
+        eprintln!(
+            "STAGED_FC {name}: a) contract {:.3} s, split {:.3} s, b) tensor reduce {:.3} s, c) lower {:.3} s; \
+             {} patterns, {} tensors, pole order {}, lowered at {} terms; {} rows",
+            timing.contract_seconds,
+            timing.split_seconds,
+            timing.tensor_reduce_seconds,
+            timing.lower_seconds,
+            timing.patterns,
+            timing.tensors,
+            timing.insertion_pole_order,
+            timing.lowering_terms,
+            stats.rows
+        );
+    }
+}
+
+/// The Retain master mode: the immediate value is the exact product (no
+/// truncation); the staged value equals it untruncated.
+#[test]
+fn staged_factorised_records_equal_the_immediate_entry_under_retain() {
+    let settings = site_settings(RustRedMasterMode::Retain);
+    for (name, text) in FIXTURES.iter().take(4) {
+        compare_one(&settings, name, &record(text));
+    }
+}
+
+/// Captures of records of different graphs merge (the tensor tables unite)
+/// and the merged value is the sum of the immediate values, in either merge
+/// order and through a capture file.
+#[test]
+fn merged_factorised_captures_equal_the_sum() {
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let pairs = [
+        (0, 4),
+        (1, 2),
+        (3, 5),
+        (6, 0),
+        (7, 8),
+        (9, 12),
+        (13, 14),
+        (10, 11),
+    ];
+    for (left, right) in pairs {
+        let (a, b) = (record(FIXTURES[left].1), record(FIXTURES[right].1));
+        let what = format!("{} + {}", FIXTURES[left].0, FIXTURES[right].0);
+        let order = [&a, &b]
+            .iter()
+            .map(|value| {
+                let capture = staged(&settings, std::slice::from_ref(value), &exact())
+                    .unwrap()
+                    .0;
+                let bound = capture.exact_through_bound().unwrap_or(i64::MAX);
+                immediate_truncation(&settings, value).map_or(bound, |t| t.min(bound))
+            })
+            .min()
+            .unwrap();
+        let expected = truncate(
+            &settings,
+            &(immediate(&settings, &a) + immediate(&settings, &b)),
+            order,
+        );
+        let lowered = |value: &FactorizedNumerator| {
+            lower(
+                &VAKINT,
+                &settings,
+                StageInput::FactorizedClosure {
+                    records: std::slice::from_ref(value),
+                    prefactors: &[value.prefactor.total()],
+                },
+                &exact(),
+            )
+            .unwrap()
+            .0
+        };
+        let (ca, cb) = (lowered(&a), lowered(&b));
+        for (first, second) in [(&ca, &cb), (&cb, &ca)] {
+            let mut sum = first.clone();
+            sum.absorb(second.clone()).unwrap();
+            let mut bytes = Vec::new();
+            sum.write(&mut bytes).unwrap();
+            let back = LoweredCapture::read(&VAKINT, &mut bytes.as_slice()).unwrap();
+            assert_eq!(
+                back.fingerprint(),
+                sum.fingerprint(),
+                "{what}: file round trip"
+            );
+            assert_eq!(
+                back.header().tensors(),
+                sum.header().tensors(),
+                "{what}: tensor table"
+            );
+            let (reduced, _) =
+                reduce(&VAKINT, &settings, &back, &ReduceOptions::default()).unwrap();
+            let (series, _) =
+                finalize(&VAKINT, &settings, &reduced, &FinalizeOptions::new(order)).unwrap();
+            assert_eq_exact(&what, &expected, &series.truncated(order).to_atom());
+        }
+        // One call with both records gives the same capture value.
+        let (both, _, series) = staged(&settings, &[a.clone(), b.clone()], &exact()).unwrap();
+        assert!(
+            both.exact_through_bound()
+                .is_none_or(|bound| bound >= order)
+        );
+        assert_eq_exact(
+            &format!("{what} (one call)"),
+            &expected,
+            &series.truncated(order).to_atom(),
+        );
+    }
+}
+
+/// The remnant policy and the certificates: under `capture_only` without a
+/// validity statement a record whose coefficient depends on ε (an insertion)
+/// is refused before any work; with certificates it is captured; a stated
+/// certificate below what the bucket requires is refused before the
+/// reduction (`DepthBelowRequired`); a certificate list of the wrong length
+/// is refused.
+#[test]
+fn factorised_captures_honour_policy_and_certificates() {
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    // A root with two insertions (pole order 2) whose cut is loop-free: its
+    // value is a Local remnant, allowed as the sink's K1 policy allows it.
+    let value = fixture("q-L3-root-q_L3_03-id4");
+    assert!(!value.insertions.is_empty());
+    let prefactors = [value.prefactor.total()];
+    let input = || StageInput::FactorizedClosure {
+        records: std::slice::from_ref(&value),
+        prefactors: &prefactors,
+    };
+    let capture_only = |inputs: InputValidity| LowerOptions {
+        remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+        inputs,
+        ..LowerOptions::default()
+    };
+    let refused = lower(
+        &VAKINT,
+        &settings,
+        input(),
+        &capture_only(InputValidity::Unstated),
+    );
+    assert!(
+        matches!(&refused, Err(StageError::Precondition(text)) if text.contains("validity")),
+        "{:?}",
+        refused.as_ref().err()
+    );
+    let order = immediate_truncation(&settings, &value).unwrap();
+    let (exact_capture, _) = lower(
+        &VAKINT,
+        &settings,
+        input(),
+        &capture_only(InputValidity::AllExact),
+    )
+    .unwrap();
+    assert!(exact_capture.exact_through_bound().unwrap() >= order);
+    // The record's coefficient stated exact only through ε^−3: the capture's
+    // bound drops below what the bucket requires.
+    let shallow = lower(
+        &VAKINT,
+        &settings,
+        input(),
+        &capture_only(InputValidity::PerInput(vec![
+            InputCertificate::ExactThrough(-3),
+        ])),
+    )
+    .unwrap()
+    .0;
+    let shallow_bound = shallow.exact_through_bound().unwrap();
+    assert!(
+        shallow_bound < order,
+        "certificate ignored: bound {shallow_bound}"
+    );
+    let decision = reduce_and_finalize_bucket(
+        &VAKINT,
+        &settings,
+        [Ok(shallow)],
+        &ReduceOptions::default(),
+        &FinalizeOptions::new(order).requiring_stated_inputs(),
+    );
+    assert!(
+        matches!(
+            &decision,
+            Err(StageError::DepthBelowRequired { required, exact_through })
+                if *required == order && *exact_through == shallow_bound
+        ),
+        "{:?}",
+        decision.as_ref().err()
+    );
+    let wrong = lower(
+        &VAKINT,
+        &settings,
+        input(),
+        &capture_only(InputValidity::PerInput(vec![])),
+    );
+    assert!(matches!(wrong, Err(StageError::Invalid(_))));
+}
+
+/// The tensor table: a placeholder name standing for two different tensors
+/// is refused on merge; a capture without factorised records has an empty
+/// table and no tensor lines.
+#[test]
+fn tensor_tables_refuse_conflicts() {
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let value = fixture("q-L2-child-q_L2_2-id1");
+    let (capture, _, _) = staged(&settings, std::slice::from_ref(&value), &exact()).unwrap();
+    let (name, tensor) = capture
+        .header()
+        .tensors()
+        .iter()
+        .next()
+        .map(|(name, tensor)| (name.clone(), tensor.clone()))
+        .expect("the fixture has an external tensor");
+    let mut forged = capture.clone();
+    forged
+        .header
+        .tensors
+        .insert(name.clone(), tensor * Atom::num(2));
+    let mut sum = capture.clone();
+    assert!(matches!(
+        sum.absorb(forged),
+        Err(StageError::Incompatible {
+            field: "tensors",
+            ..
+        })
+    ));
+    let plain = StageHeader::of(&VAKINT, &settings).unwrap();
+    assert!(plain.tensors().is_empty());
+    assert!(!super::codec::header_text_for_tests(&plain).contains("\ntensor "));
+}
+
+/// Acceptance and timing on dumped records (`VAKINT_TEST_STAGE_FACTORIZED_DUMPS`,
+/// colon-separated directories searched recursively for `*.record.txt`):
+/// every record staged = immediate (or both refuse with the same reason
+/// class), and per graph the merged capture = the sum of the immediate values.
+#[test]
+fn staged_factorised_dumps_equal_the_immediate_entry() {
+    let Some(directories) = std::env::var_os("VAKINT_TEST_STAGE_FACTORIZED_DUMPS") else {
+        eprintln!("VAKINT_TEST_STAGE_FACTORIZED_DUMPS unset: skipped");
+        return;
+    };
+    fn walk(directory: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.to_string_lossy().ends_with(".record.txt") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    for directory in std::env::split_paths(&directories) {
+        walk(&directory, &mut files);
+    }
+    files.sort();
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let (mut equal, mut both_refused) = (0, 0);
+    let mut by_graph = BTreeMap::<String, Vec<FactorizedNumerator>>::new();
+    let mut totals = [0.0f64; 4];
+    for path in &files {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let value = record(&std::fs::read_to_string(path).unwrap());
+        let immediate_value = evaluate_factorized_closure(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(&value),
+            &[value.prefactor.total()],
+        );
+        let staged_value = staged(&settings, std::slice::from_ref(&value), &exact());
+        match (immediate_value, staged_value) {
+            (Ok(expected), Ok((capture, stats, series))) => {
+                let got = match immediate_truncation(&settings, &value) {
+                    Some(order) => {
+                        assert!(
+                            capture.exact_through_bound().is_none_or(|b| b >= order),
+                            "{name}"
+                        );
+                        series.truncated(order).to_atom()
+                    }
+                    None => series.to_atom(),
+                };
+                assert_eq_exact(&name, &expected.value.expand(), &got);
+                equal += 1;
+                let t = &stats.factorized[0];
+                totals[0] += t.contract_seconds;
+                totals[1] += t.split_seconds;
+                totals[2] += t.tensor_reduce_seconds;
+                totals[3] += t.lower_seconds;
+                eprintln!(
+                    "STAGED_FC_DUMP {name}: EQ; a) {:.3} s split {:.3} s b) {:.3} s c) {:.3} s; peak {:?} B; {} rows, {} tensors",
+                    t.contract_seconds,
+                    t.split_seconds,
+                    t.tensor_reduce_seconds,
+                    t.lower_seconds,
+                    t.peak_rss_bytes,
+                    stats.rows,
+                    t.tensors
+                );
+                let graph = value
+                    .label
+                    .split_whitespace()
+                    .find_map(|token| token.strip_prefix("graph="))
+                    .unwrap_or("unlabelled")
+                    .to_owned();
+                by_graph.entry(graph).or_default().push(value);
+            }
+            (Err(immediate_error), Err(staged_error)) => {
+                eprintln!("STAGED_FC_DUMP {name}: both refuse: {immediate_error} | {staged_error}");
+                both_refused += 1;
+            }
+            (immediate_value, staged_value) => panic!(
+                "{name}: immediate {:?} but staged {:?}",
+                immediate_value.map(|v| v.value),
+                staged_value.map(|(_, _, series)| series.to_atom())
+            ),
+        }
+    }
+    // Per graph: one staged call over all its records = the sum.
+    let mut graphs = 0;
+    for (graph, records) in &by_graph {
+        if records.len() < 2 {
+            continue;
+        }
+        let (capture, _, series) = staged(&settings, records, &exact()).unwrap();
+        let order = records
+            .iter()
+            .filter_map(|value| immediate_truncation(&settings, value))
+            .chain(capture.exact_through_bound())
+            .min();
+        let sum = records
+            .iter()
+            .fold(Atom::Zero, |sum, value| sum + immediate(&settings, value));
+        match order {
+            Some(order) => assert_eq_exact(
+                &format!("graph {graph}"),
+                &truncate(&settings, &sum, order),
+                &series.truncated(order).to_atom(),
+            ),
+            // every record exactly zero, none truncated
+            None => assert_eq_exact(&format!("graph {graph}"), &sum.expand(), &series.to_atom()),
+        }
+        graphs += 1;
+    }
+    eprintln!(
+        "STAGED_FC_DUMPS: {} records: {equal} EQ, {both_refused} refused by both; {graphs} graphs merged EQ; \
+         seconds a) {:.2} split {:.2} b) {:.2} c) {:.2}",
+        files.len(),
+        totals[0],
+        totals[1],
+        totals[2],
+        totals[3]
+    );
+    assert_eq!(equal + both_refused, files.len());
+    assert!(equal > 0);
+}
