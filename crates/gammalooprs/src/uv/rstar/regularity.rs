@@ -1189,6 +1189,16 @@ fn declared_order(
     label: String,
     expression: &Atom,
 ) -> std::result::Result<Declared, Refused> {
+    // A tagged skeleton vertex T(q)·Σ_m c_m x^m (lane-onegraph): the whole
+    // factor is regular, but vakint integrates each power x^m separately, so
+    // the order that raises the depth is the largest pole order of the c_m.
+    if let Some(k) = tagged_pole_order(expression) {
+        return Ok(Declared {
+            factor: entry(factor).name,
+            label,
+            k,
+        });
+    }
     let k = super::depth::factor_pole_order(&normalise(factor, expression)?).ok_or_else(|| {
         Refused {
             class: Refusal::PoleInFixedFactor,
@@ -1614,4 +1624,38 @@ mod tests {
         assert_eq!(hard(&(&x / eps())), Ok(Some(1)));
         Ok(())
     }
+}
+
+/// The declared order of a tagged skeleton vertex's factor
+/// `T(q)·Σ_m c_m x^m` (x = (−q²/μ²)^(−ε), lane-onegraph): the largest pole
+/// order in ε over the coefficients c_m (each power is integrated on its own).
+/// `None` when the factor carries no tagged line weight.
+fn tagged_pole_order(expression: &Atom) -> Option<usize> {
+    let epsilon = GS.dim_epsilon;
+    let mut tagged = false;
+    expression.visitor(&mut |part| {
+        tagged |= matches!(part, AtomView::Pow(p) if p.get_exp().contains_symbol(epsilon)
+            && !matches!(p.get_exp(), AtomView::Num(_)));
+        !tagged
+    });
+    if !tagged {
+        return None;
+    }
+    let t = Atom::var(symbolica::symbol!("gammalooprs::onegraph_tagged_power"));
+    let marked = expression.replace_map(|view, _, out| {
+        if let AtomView::Pow(p) = view
+            && p.get_exp().contains_symbol(epsilon)
+            && !matches!(p.get_exp(), AtomView::Num(_))
+            && let Ok(m) = i64::try_from((p.get_exp().to_owned() / -Atom::var(epsilon)).expand().as_view())
+        {
+            **out = t.pow(Atom::num(m));
+        }
+    });
+    let d = Atom::num(4) - Atom::num(2) * Atom::var(epsilon);
+    let marked = marked.replace(Atom::var(GS.dim)).with(d).expand();
+    let mut order = 0usize;
+    for (_, coefficient) in marked.coefficient_list::<i8>(std::slice::from_ref(&t)) {
+        order = order.max(super::depth::factor_pole_order(&coefficient)?);
+    }
+    Some(order)
 }

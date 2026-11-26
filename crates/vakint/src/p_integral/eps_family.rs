@@ -222,6 +222,9 @@ mod probe {
         }
     }
 }
+/// The refusal text of [`eps_frame`] for a scaleless ε-shifted cut graph:
+/// the term is zero (a massless graph without a scale, any ε-shifted powers).
+pub(crate) const SCALELESS: &str = "the ε-shifted cut graph is scaleless";
 
 /// The direct-lowering frame of an ε-shifted cut graph: `graph` with
 /// `marks` (line id → eps units) on the presentation of its DAG node. The
@@ -250,7 +253,7 @@ pub(crate) fn eps_frame(
             fates,
             line_map,
         } => (presentations, fates, line_map),
-        EpsLookup::Zero => return Err("the ε-shifted cut graph is scaleless".to_owned()),
+        EpsLookup::Zero => return Err(SCALELESS.to_owned()),
         EpsLookup::Missing(key) => {
             return Err(format!(
                 "no ε-shifted family of the library for this graph (canonical key {key}; the library holds \

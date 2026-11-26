@@ -4233,8 +4233,11 @@ fn build(
     }
     // K5 (U7c): coefficient vertices -> `ins:`, bubble lines, cycles
     // a tagged vertex's line weight x^m = (-q^2/mu^2)^(-m eps) becomes vakint's
-    // marker ep(Q(e, mink(D)), m) (lane-stages/ep; a pattern rewrite only)
-    if super::expression::skeleton_scope() {
+    // marker ep(Q(e, mink(D)), m) (lane-stages/ep; a pattern rewrite only).
+    // Unconditional (lane-onegraph): such a power comes only from a tagged
+    // vertex, and a child Δ filled through the counterterm cache runs outside
+    // the skeleton scope.
+    {
         edges.iter_mut().for_each(|e| e.factor = line_weight_markers(&e.factor));
         vertices.iter_mut().for_each(|v| v.factor = line_weight_markers(&v.factor));
         insertions.iter_mut().for_each(|i| {
