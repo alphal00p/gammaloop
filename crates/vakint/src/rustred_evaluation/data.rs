@@ -224,7 +224,7 @@ impl Source {
                 for part in relative.components() {
                     current.push(part.as_os_str());
                     if fs::symlink_metadata(&current)
-                        .map_err(failure)?
+                        .map_err(|error| failure(format!("{}: {error}", current.display())))?
                         .file_type()
                         .is_symlink()
                     {
@@ -234,8 +234,12 @@ impl Source {
                         )));
                     }
                 }
-                resources::check_allocation(fs::metadata(&current).map_err(failure)?.len())?;
-                fs::read(current).map_err(failure)
+                resources::check_allocation(
+                    fs::metadata(&current)
+                        .map_err(|error| failure(format!("{}: {error}", current.display())))?
+                        .len(),
+                )?;
+                fs::read(&current).map_err(|error| failure(format!("{}: {error}", current.display())))
             }
         }
     }
@@ -455,10 +459,16 @@ impl RustRedData {
             if matches.next().is_some() || pack.manifest != format!("{count}L/manifest.json") {
                 return Err(failure(format!("ambiguous {count}L pack manifest")));
             }
-            loops.insert(
-                count,
-                Arc::new(LoopData::load(source.clone(), pack, &manifest.version)?),
-            );
+            // A pack the release lists but the local data lacks is named
+            // (six-loop readiness: an L6 ladder needs the 5L pack).
+            let data = LoopData::load(source.clone(), pack, &manifest.version).map_err(|error| match error {
+                RustRedEvaluationError::ExternalData { detail } => failure(format!(
+                    "the {count}L pack ({}) of release {} (vacuum data through {max_loop_count} loops requested): {detail}",
+                    pack.manifest, manifest.version
+                )),
+                other => other,
+            })?;
+            loops.insert(count, Arc::new(data));
         }
         // Vendored lower-loop defaults remain available after a 1L/2L load.
         if max_loop_count < 3 {
@@ -830,6 +840,27 @@ mod tests {
             fs::write(path, bytes).unwrap();
         }
         directory
+    }
+
+    /// Six-loop readiness (lane-six): a pack the release lists but the local
+    /// data lacks (an L6 ladder needs the 5L vacuum pack; the ladder's master
+    /// cache had 1L-4L only, and the error was a bare "No such file or
+    /// directory") is refused naming the pack, the release and the path.
+    #[test]
+    fn a_listed_but_missing_pack_is_named() {
+        let directory = vendored_directory();
+        let path = directory.path().join("manifest.json");
+        let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let top = manifest["loop_packs"].as_array().unwrap().iter().filter_map(|p| p["loop_count"].as_u64()).max().unwrap();
+        let mut extra = manifest["loop_packs"][0].clone();
+        extra["loop_count"] = serde_json::json!(top + 1);
+        extra["manifest"] = serde_json::json!(format!("{}L/manifest.json", top + 1));
+        manifest["loop_packs"].as_array_mut().unwrap().push(extra);
+        fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let error = RustRedData::from_directory(directory.path(), "latest", top as usize + 1).unwrap_err().to_string();
+        let pack = format!("the {}L pack ({}L/manifest.json)", top + 1, top + 1);
+        assert!(error.contains(&pack) && error.contains("No such file"), "{error}");
+        assert!(error.contains(&format!("{}L/manifest.json: ", top + 1)), "{error}");
     }
 
     #[test]
