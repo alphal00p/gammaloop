@@ -843,10 +843,9 @@ fn closure_refusals_are_designed_only_by_a_frozen_row() {
         detail: detail.into(),
     };
     for (detail, code) in [
-        ("Taylor degree 3 above 2", "vakint:taylor_degree"),
         (
-            "the projector contains Q(0, ..): with a Taylor step it acts after the step and must be momentum-free",
-            "vakint:projector_momentum",
+            "the projector Q(1, mink(D, a)) is not homogeneous in the external momenta (every summand must carry the same number)",
+            "vakint:projector_inhomogeneous",
         ),
         (
             "open slot bis(4,hedge(3,1)) is not a Lorentz slot (open bispinor ports are not supported; close the line with the projector)",
@@ -870,8 +869,7 @@ fn closure_refusals_are_designed_only_by_a_frozen_row() {
         assert_eq!(decline.code, "vakint:Closure", "{detail}");
     }
     let prefixes = [
-        "Taylor degree ",
-        "the projector contains Q(",
+        "the projector ",
         "open slot ",
         "every line is massive: not a closure",
     ];
@@ -958,7 +956,9 @@ fn designed_vakint_rows_are_a_subset_of_the_frozen_refusals() {
         }
     }
     assert_eq!(by_name, ["gamma5", "levi_civita"]);
-    assert_eq!(uncontracted::DESIGNED_VAKINT.len(), 9);
+    // lane nocontract: `taylor_degree` removed with vakint's degree cap,
+    // `projector_momentum` replaced by `projector_inhomogeneous`
+    assert_eq!(uncontracted::DESIGNED_VAKINT.len(), 8);
     for (error, code) in [
         (
             FactorizedError::Evaluation {

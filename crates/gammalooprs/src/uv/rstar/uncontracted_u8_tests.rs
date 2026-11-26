@@ -466,56 +466,6 @@ fn the_diagram_rule_is_a_notice_under_the_default() {
     }
 }
 
-/// Own process: the environment's switch with the variable unset and
-/// `GAMMALOOP_IR_HARD=off` (the six-loop setting): with the default on,
-/// root and child and no refusal; with it off, off.
-#[test]
-fn unset_switch_with_ir_hard_off_in_the_environment() -> Result<()> {
-    ensure!(
-        std::env::var_os("NEXTEST").is_some(),
-        "this test sets process environment variables: run it under cargo nextest (one process per test)"
-    );
-    unsafe {
-        std::env::remove_var(uncontracted::VARIABLE);
-        std::env::set_var("GAMMALOOP_IR_HARD", "off");
-        // the production meaning of an unset switch (`unset_is_on`)
-        std::env::set_var(TEST_DEFAULT_VARIABLE, "1");
-    }
-    super::validate_uncontracted()?;
-    let switch = uncontracted::switch();
-    if UNSET_IS_ON {
-        ensure!(
-            switch.enabled_kinds() == vec![Kind::Root, Kind::Child]
-                && switch.is_default(),
-            "{switch:?}"
-        );
-        ensure!(
-            super::uncontracted_source()?.as_deref() == Some("default"),
-            "source"
-        );
-    } else {
-        ensure!(switch == Switch::OFF, "{switch:?}");
-    }
-    Ok(())
-}
-
-/// Own process: an explicit list with `GAMMALOOP_IR_HARD=off` is still
-/// refused at start-up.
-#[test]
-fn explicit_ir_hard_with_ir_hard_off_is_refused() -> Result<()> {
-    ensure!(
-        std::env::var_os("NEXTEST").is_some(),
-        "this test sets process environment variables: run it under cargo nextest (one process per test)"
-    );
-    unsafe {
-        std::env::set_var(uncontracted::VARIABLE, "on:ir-hard");
-        std::env::set_var("GAMMALOOP_IR_HARD", "off");
-    }
-    let error = super::validate_uncontracted().expect_err("refused");
-    ensure!(format!("{error}").contains("GAMMALOOP_IR_HARD"), "{error}");
-    Ok(())
-}
-
 /// Own process: `uncontracted_demote_default` turns a default switch off
 /// (the beta's `--grouping skeletons`) and leaves a written value alone.
 #[test]

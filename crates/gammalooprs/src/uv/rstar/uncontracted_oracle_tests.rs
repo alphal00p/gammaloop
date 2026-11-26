@@ -1215,34 +1215,6 @@ fn site_conservation_zero_is_removed_exactly() -> Result<()> {
     })
 }
 
-/// A Taylor degree above 2 (the format's limit): declined by vakint, the
-/// designed refusal `vakint:taylor_degree` (Closure "Taylor degree", review
-/// B1), no value.
-#[test]
-fn site_taylor_degree_three_declines() -> Result<()> {
-    with_production_piece_limit(|| -> Result<()> {
-        test_initialise()?;
-        assume_defaults()?;
-        let case = l4_40()?;
-        let attempt = site_attempt(&case, &deltas_of(&case), None, Some(3))?;
-        ensure!(
-            declined_code(&attempt).as_deref() == Some("vakint:taylor_degree"),
-            "degree 3: outcome {:?}",
-            attempt.outcome
-        );
-        let Outcome::Declined(decline) = &attempt.outcome else {
-            unreachable!()
-        };
-        ensure!(
-            decline.detail.contains("Taylor degree 3"),
-            "degree 3: detail {}",
-            decline.detail
-        );
-        ensure!(attempt.value().is_none(), "a declined record has no value");
-        Ok(())
-    })
-}
-
 /// An open spinor chain in the root closure (two open bispinor slots, the
 /// metric kept): declined by vakint, no value.
 #[test]

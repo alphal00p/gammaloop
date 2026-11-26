@@ -242,7 +242,7 @@ impl Kind {
     pub(crate) fn implemented(self) -> bool {
         matches!(
             self,
-            Self::Root | Self::Child | Self::IrHard | Self::Quotient | Self::Surrogate
+            Self::Root | Self::Child | Self::IrHard | Self::Surrogate
         )
     }
 
@@ -1145,12 +1145,13 @@ pub(super) fn is_setting_code(code: &str) -> bool {
 /// `gamma(c, r, mink(D, nu))` is momentum free, and a local check makes a
 /// momentum in it an error, `ir_dirac_closure`).
 pub(super) const DESIGNED_VAKINT: &[(&str, &str, &str, &str)] = &[
-    ("Closure", "Taylor degree ", "", "taylor_degree"),
+    // (vakint fe7147123e: no Taylor degree cap; a projector with external
+    // momenta acts after the step and is refused only when inhomogeneous)
     (
         "Closure",
-        "the projector contains Q(",
-        "",
-        "projector_momentum",
+        "the projector ",
+        "is not homogeneous",
+        "projector_inhomogeneous",
     ),
     (
         "Ports",

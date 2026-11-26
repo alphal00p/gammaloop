@@ -2357,13 +2357,21 @@ impl<'a> Evaluation<'a> {
                 &format!("a forest's steps have {loops} loops, the quotient {quotient_loops}"),
             ));
         }
+        // lane nocontract: a declared order k > 0 is taken at extra = B =
+        // L_q + Σ k (`start_extra`; the measured-need alarm still guards it).
+        // TOPOLOGICAL-BOUND C2 declined it because an insertion SURROGATE's
+        // coefficient is truncated at ε^(P-1) whatever the depth: that case
+        // (the dressed scope outside skeleton mode) still has no route. The
+        // closed route that took every other k > 0 correction is removed.
+        let surrogate_scope =
+            super::expression::dressed_scope() && !super::expression::skeleton_scope();
         if declines {
             let reason = match (opaque, certificate.positive()) {
                 (true, _) => Some((
                     "opaque_projector",
                     "the root projector is an opaque callback (no typed regular form)".to_owned(),
                 )),
-                (_, Some(positive)) => Some((
+                (_, Some(positive)) if surrogate_scope || !super::depth::raises() => Some((
                     "declared_order",
                     format!(
                         "{} {} has declared order {}",

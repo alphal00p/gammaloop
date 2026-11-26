@@ -831,24 +831,6 @@ fn site_child_mass_symbol_in_its_insertion_declines() -> Result<()> {
     })
 }
 
-/// A child Taylor degree above 2: declined `vakint:taylor_degree` (designed).
-#[test]
-fn site_child_taylor_degree_three_declines() -> Result<()> {
-    with_production_piece_limit(|| -> Result<()> {
-        test_initialise()?;
-        assume_defaults()?;
-        let case = child_case()?;
-        let attempt = child_attempt(&case, &case.delta, None, Some(3))?;
-        ensure!(
-            declined(&attempt).as_deref() == Some("vakint:taylor_degree"),
-            "degree 3: outcome {:?}",
-            attempt.outcome
-        );
-        ensure!(attempt.value().is_none(), "no value");
-        Ok(())
-    })
-}
-
 /// A child closed by a spinor chain that is not a closed pair (two open
 /// bispinor slots): declined `vakint:open_spinor` (designed), no value.
 #[test]
