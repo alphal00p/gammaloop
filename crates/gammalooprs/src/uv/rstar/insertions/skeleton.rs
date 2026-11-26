@@ -167,6 +167,46 @@ impl SkeletonVertex {
 /// necklace coefficients `e_j` (Horner in `y`): `Σ_j d_j y^j` with
 /// `d_j = e_j + e_{j+1} K(B) − K(e_{j+1} K(B))` — the arithmetic of the
 /// factored route (`factored_insertion`), applied per closed form factor.
+/// The coefficients of the powers of `symbol` in the expanded scalar
+/// `expanded`: `(m, c_m)`, m ascending (a scalar polynomial in `symbol`).
+fn collect_powers(expanded: &Atom, symbol: Symbol) -> Result<Vec<(u32, Atom)>> {
+    let summands = match expanded.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+        _ if expanded.is_zero() => Vec::new(),
+        _ => vec![expanded.clone()],
+    };
+    let mut out = std::collections::BTreeMap::<u32, Vec<Atom>>::new();
+    for summand in summands {
+        let factors = match summand.as_view() {
+            AtomView::Mul(m) => m.iter().map(|f| f.to_owned()).collect::<Vec<_>>(),
+            _ => vec![summand.clone()],
+        };
+        let mut power = 0_u32;
+        let mut rest = Atom::num(1);
+        for factor in factors {
+            match factor.as_view() {
+                AtomView::Var(v) if v.get_symbol() == symbol => power += 1,
+                AtomView::Pow(p) if matches!(p.get_base_exp().0, AtomView::Var(v) if v.get_symbol() == symbol) => {
+                    let exponent = i64::try_from(p.get_base_exp().1)
+                        .ok()
+                        .and_then(|e| u32::try_from(e).ok())
+                        .ok_or_else(|| eyre!("a non-integer power of the line weight in {summand}"))?;
+                    power += exponent;
+                }
+                _ => {
+                    ensure!(
+                        !factor.contains_symbol(symbol),
+                        "the line weight inside a non-polynomial factor {factor}"
+                    );
+                    rest = rest * factor;
+                }
+            }
+        }
+        out.entry(power).or_default().push(rest);
+    }
+    Ok(out.into_iter().map(|(m, terms)| (m, Atom::add_many(terms.iter()))).collect())
+}
+
 pub(super) fn row_polynomial(e: &[Atom], y: &Atom, kb: &Atom) -> Result<Atom> {
     let pole = |a: &Atom| -> Result<Atom> {
         Ok(a.series(GS.dim_epsilon, 0, -1)?.to_atom().expand())
@@ -479,7 +519,7 @@ impl PropagatorInsertionEvaluator {
         holes: &[SkeletonHole<'_>],
         vakint: &Vakint,
         depth: usize,
-    ) -> Result<Option<(FeynmanDiagram, Vec<DiagramRelabeling>)>> {
+    ) -> Result<Option<(FeynmanDiagram, Vec<DiagramRelabeling>, Vec<(usize, usize)>)>> {
         ensure!(
             skeleton.cuts().is_empty(),
             "skeleton evaluation requires an uncut amplitude"
@@ -503,13 +543,21 @@ impl PropagatorInsertionEvaluator {
         let mut current = skeleton.clone();
         let mut ids = holes.iter().map(|hole| hole.vertex).collect::<Vec<_>>();
         let mut maps = Vec::new();
+        // the tagged vertices (chain[0] of a length-0 chain) for the K5 form
+        let mut chains = Vec::<(usize, usize)>::new();
         for (i, row) in rows.iter().enumerate() {
             let vertex = ids[i];
             let [near, _] = current.hole_boundary(vertex)?;
             let q = momentum(near.edge.0);
             let x = (-function!(SPENSO_TAG.dot, &q, &q) / Atom::var(GS.mu_r_sq))
                 .pow(-Atom::var(GS.dim_epsilon));
-            let y = &unit * x - &kb;
+            // lane nocontract (DESIGN §8 of lane-onegraph): each scalar form
+            // factor collected by the power m of the line weight x, as
+            // Σ_m c_m(ε) x^m (scalar ε arithmetic on the row, through a
+            // placeholder symbol for x); the record emitter writes x^m as
+            // vakint's marker ep(Q(e, mink(D)), m)
+            let placeholder = symbol!("gammalooprs::onegraph_line_weight");
+            let y = &unit * Atom::var(placeholder) - &kb;
             let forms = (0..row.field.form_factors())
                 .map(|k| {
                     let e = row
@@ -517,7 +565,12 @@ impl PropagatorInsertionEvaluator {
                         .iter()
                         .map(|values| values[k].clone())
                         .collect::<Vec<_>>();
-                    row_polynomial(&e, &y, &kb)
+                    let collected = collect_powers(&row_polynomial(&e, &y, &kb)?.expand(), placeholder)?;
+                    Ok(Atom::add_many(
+                        collected
+                            .into_iter()
+                            .map(|(m, c)| c * x.pow(Atom::num(m as i64))),
+                    ))
                 })
                 .collect::<Result<Vec<_>>>()?;
             let tensor = hole_tensor(&current, vertex, row.field, &forms)?;
@@ -543,10 +596,18 @@ impl PropagatorInsertionEvaluator {
                     .vertex(*id)
                     .ok_or_else(|| eyre!("lost a skeleton hole"))?;
             }
+            for chain in &mut chains {
+                chain.0 = replacement
+                    .relabeling
+                    .vertex(VertexId(chain.0))
+                    .ok_or_else(|| eyre!("lost a tagged vertex"))?
+                    .0;
+            }
+            chains.push((replacement.coefficient_vertex.0, 0));
             maps.push(replacement.relabeling);
             current = next;
         }
-        Ok(Some((current, maps)))
+        Ok(Some((current, maps, chains)))
     }
 
     fn onegraph_counterterm(
@@ -558,9 +619,10 @@ impl PropagatorInsertionEvaluator {
         closing: bool,
         mut project: impl FnMut(&Graph, &Model, &RStarPlan) -> Result<Atom>,
     ) -> Result<Atom> {
-        let Some((term, maps)) = self.onegraph_skeleton(skeleton, holes, vakint, depth)? else {
+        let Some((term, maps, chains)) = self.onegraph_skeleton(skeleton, holes, vakint, depth)? else {
             return Ok(Atom::Zero);
         };
+        let provenance = crate::uv::rstar::uncontracted::k5::skeleton_provenance(skeleton, &term, &chains)?;
         let graph = term.to_gamma_loop_graph(None, true)?;
         let mut plan = RStarPlan::with_automatic_edge(&graph, term.model(), &self.settings)?;
         if let Some(cache) = &self.counterterm_cache {
@@ -580,8 +642,15 @@ impl PropagatorInsertionEvaluator {
             closing && plan.closes_root(&graph)?,
             &self.settings,
             || {
+                // lane nocontract: the one-graph term's records are ordinary
+                // root / child / ir-hard records; the tagged vertex is a local
+                // vertex factor, its line weights vakint's ep markers
                 crate::uv::rstar::expression::in_dressed_scope(|| {
-                    project(&graph, term.model(), &plan)
+                    crate::uv::rstar::expression::in_skeleton_scope(|| {
+                        crate::uv::rstar::uncontracted::k5::in_skeleton_context(provenance, || {
+                            project(&graph, term.model(), &plan)
+                        })
+                    })
                 })
             },
         )?;
