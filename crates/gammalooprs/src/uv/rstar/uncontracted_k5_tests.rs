@@ -371,6 +371,7 @@ fn root_attempt(
         term,
         children: &case.deltas,
         root_closure: Some(&closure),
+        closure_degree: 0,
         closed_root: Some(&closed_root),
         closure_data: None,
         root_projector: true,

@@ -5356,6 +5356,7 @@ impl<'a> Evaluation<'a> {
             term,
             children: &self.children,
             root_closure: self.root_closure.as_ref(),
+            closure_degree: self.closure_degree,
             closed_root: self.closed_root,
             closure_data: self.closure_data.as_ref(),
             root_projector: self.root_projector.is_some(),

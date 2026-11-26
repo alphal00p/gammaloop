@@ -901,6 +901,10 @@ pub(super) struct Site<'a> {
     pub term: &'a UvPreparationTerm,
     pub children: &'a BTreeMap<SuBitGraph, Atom>,
     pub root_closure: Option<&'a Atom>,
+    /// The powers of the external momentum in the root closure (its
+    /// [`super::RootClosure::degree`]; 0 without one): a K1 record's Taylor
+    /// degree is the superficial degree plus this (lane nocontract).
+    pub closure_degree: i32,
     pub closed_root: Option<&'a ClosedRootNormalization>,
     pub closure_data: Option<&'a ClosureData>,
     /// Whether the evaluation has a root projector (callback).
@@ -4068,9 +4072,14 @@ fn build(
     let degree = match &frame {
         Frame::IrHard { degree, .. } => u32::try_from(*degree)
             .map_err(|_| Decline::new("taylor", format!("hard Taylor order {degree}")))?,
-        _ => u32::try_from(site.plan.taylor_order).map_err(|_| {
-            Decline::new("taylor", format!("Taylor order {}", site.plan.taylor_order))
-        })?,
+        // K1 / K2: the Taylor degree includes the powers of p in the closure
+        // (a root's p-slash / p^mu / p^mu p^nu, a Dirac self-energy child's
+        // p-slash), which the record's projector carries inside the step
+        _ => {
+            let degree = site.plan.taylor_order + site.closure_degree;
+            u32::try_from(degree)
+                .map_err(|_| Decline::new("taylor", format!("Taylor order {degree}")))?
+        }
     };
     let contracted_label = if nodes.is_empty() {
         "none".to_owned()
