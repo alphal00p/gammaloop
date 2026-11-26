@@ -1330,6 +1330,10 @@ struct IrHardTerm<'a> {
 struct IrSoft {
     /// The correction (index into the plan's IR corrections).
     correction_index: usize,
+    /// The K3 records take the linear form (off under the IR Dirac CHECK
+    /// mode, a diagnostic that compares the hard part's closed and open
+    /// values, which the linear form never forms).
+    linear: bool,
     /// The representative open remainder of H(γ): the routing of the outer
     /// orders (taken out while a coefficient is computed).
     hard: Option<RStarIntegrand>,
@@ -2506,6 +2510,7 @@ impl<'a> Evaluation<'a> {
             };
             self.ir_soft = Some(IrSoft {
                 correction_index,
+                linear: !dirac_check,
                 hard: Some(self.open_remainder(&correction.preparation[first])?),
                 omega,
                 closure: closure.clone(),
@@ -3101,7 +3106,8 @@ impl<'a> Evaluation<'a> {
         // T_j get the soft side's coefficients C_j before vakint lowers
         // anything; the value is Σ_j C_j S_j (check mode: the ordinary
         // record value, compared with today's)
-        let linear = switch.mode == Mode::On;
+        let linear = switch.mode == Mode::On
+            && self.ir_soft.as_ref().is_some_and(|soft| soft.linear);
         let attempt = if !linear {
             let site = self.uncontracted_ir_hard_site(term, &call, &hard);
             uncontracted::attempt(&site, kind, id, switch.mode, || Ok(&remainder))?
