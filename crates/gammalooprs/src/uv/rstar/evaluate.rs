@@ -4901,7 +4901,7 @@ impl<'a> Evaluation<'a> {
                 let reference = massive(self)?;
                 let massive_seconds = started.elapsed().as_secs_f64();
                 let rstar_started = Instant::now();
-                let outcome = match self.quotient_rstar(call, insertion)? {
+                let outcome = match super::strict::with_owner(super::strict::Owner::Quotient, || self.quotient_rstar(call, insertion))? {
                     Ok((value, _)) => {
                         let difference = (&reference - &value).expand();
                         let without_muv =
@@ -4935,7 +4935,7 @@ impl<'a> Evaluation<'a> {
                 );
                 (reference, "massive", None)
             }
-            _ if use_rstar => match self.quotient_rstar(call, insertion)? {
+            _ if use_rstar => match super::strict::with_owner(super::strict::Owner::Quotient, || self.quotient_rstar(call, insertion))? {
                 Ok((value, class)) => (value, "rstar", class),
                 Err(reason) => {
                     eprintln!(

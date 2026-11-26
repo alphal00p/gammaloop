@@ -1247,10 +1247,15 @@ impl RootSlot {
         lower.provenance = self.provenance.clone();
         let settings = settings_at(settings, self.depth);
         let window = self.lowering_window(kind, term);
-        let census_before = vakint::p_integral::route_census::snapshot();
-        let lowered = boundary.lower_staged(vakint, &settings, options, &lower);
-        lowering_probe();
-        let census_after = vakint::p_integral::route_census::snapshot();
+        // Census owner `capture` (review 8 finding 7); the scope starts with
+        // vakint's counts drained, so the snapshots bracket this call only.
+        let (lowered, census_before, census_after) =
+            super::strict::with_owner(super::strict::Owner::Capture, || {
+                let before = vakint::p_integral::route_census::snapshot();
+                let lowered = boundary.lower_staged(vakint, &settings, options, &lower);
+                lowering_probe();
+                (lowered, before, vakint::p_integral::route_census::snapshot())
+            });
         let inside = window.close()?;
         let (capture, stats) = lowered.map_err(|error| {
             refusal(format!(
@@ -1507,15 +1512,14 @@ pub(super) fn lower_closures_if_armed(
         lower.remnant = RemnantPolicy::capture_only().allowing(RemnantReason::Local);
         lower.origin = format!("{origin}/c{index}");
         lower.provenance = provenance.clone();
-        let census_before = vakint::p_integral::route_census::snapshot();
-        let lowered = MassiveClosure::lower_batch_staged(
-            vakint,
-            &settings,
-            std::slice::from_ref(input),
-            &lower,
-        );
-        lowering_probe();
-        let census_after = vakint::p_integral::route_census::snapshot();
+        let (lowered, census_before, census_after) =
+            super::strict::with_owner(super::strict::Owner::Capture, || {
+                let before = vakint::p_integral::route_census::snapshot();
+                let lowered =
+                    MassiveClosure::lower_batch_staged(vakint, &settings, std::slice::from_ref(input), &lower);
+                lowering_probe();
+                (lowered, before, vakint::p_integral::route_census::snapshot())
+            });
         let (capture, stats) = lowered
         .map_err(|error| {
             refusal(format!(

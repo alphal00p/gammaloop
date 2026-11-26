@@ -1308,3 +1308,124 @@ fn deferred_sites_inside_a_capture_call_are_refused() -> Result<()> {
         &["route:vakint_finalize_factored", "inside the capture call", "R2"],
     )
 }
+
+// ---------------------------------------------------------------- review 8 finding 6
+
+/// Review 8 finding 6 (`reviews/astra-impl-5-probes/merge/probe.rs`): a
+/// massive closure on p, power 2, cut lines (k,1), (p−k,0), numerator the
+/// analytic weight `ep(p−k,1)`; its value is −M²/(6ε) + …, not zero.
+fn pinched_analytic() -> (MassiveClosure, vakint::p_integral::DirectClosureInput) {
+    let closure = MassiveClosure {
+        momentum: parse("p(1)"),
+        mass_squared: parse("M2"),
+        power: 2,
+    };
+    let input = vakint::p_integral::DirectClosureInput {
+        topology: parse("topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(1,2),p(1)-k(1),0,0))"),
+        numerator: parse("ep(p(1)-k(1),1)"),
+        routing: vec![(parse("k(1)"), parse("k(1)")), (parse("p(1)"), parse("p(1)"))],
+    };
+    (closure, input)
+}
+
+/// What the SINK does with the pinched analytic term: at the boundary hook
+/// H6 (the only K2 route) it is refused under `capture_only` (vakint's staged
+/// boundary records `Remnant(Analytic)`, not capturable) and never captured
+/// as a zero; at the K1 flush H8a its `topo` is refused (R15). Green on this
+/// branch: the sink never uses vakint's staged DIRECT twin (see the next test).
+#[test]
+fn r8f6_a_pinched_analytic_term_is_refused_by_the_sink_never_captured_as_zero() -> Result<()> {
+    test_initialise()?;
+    let vakint = Vakint::new()?;
+    let (closure, input) = pinched_analytic();
+    let boundary = vakint::p_integral::RemainderBoundary::from_direct(&closure, &input);
+    sink::mark_validated_for_tests();
+    in_strict_scope(|| -> Result<()> {
+        let ((), harvest) = capture_roots(request("test/r8f6", 2), || -> Result<()> {
+            let mut slot = sink::claim("graph-r8f6", RootClosure::Metric, EdgeIndex::from(0))?
+                .expect("a request is installed");
+            let refused = slot.lower_boundary(
+                &boundary,
+                &vakint,
+                &vakint_settings(2),
+                vakint::p_integral::BoundaryOptions { strict: true },
+                1,
+                2,
+                TermLabel::Ordinary { index: 0 },
+                TermKind::K2Boundary,
+            );
+            expect_refusal(refused, &["graph-r8f6", "K2", "staged boundary lowering failed"])?;
+            sink::deliver(slot, &Atom::Zero)
+        })?;
+        ensure!(
+            harvest.roots[0].lowered.is_none() && harvest.roots[0].terms.is_empty(),
+            "the pinched analytic term left a capture: {:?}",
+            harvest.roots[0].terms
+        );
+        Ok(())
+    })?;
+    let (result, lowered) = sink::with_armed_for_tests(
+        ArmKind::Term(TermKind::K1TreeCut),
+        canonical_external(),
+        2,
+        || {
+            sink::lower_closures_if_armed(
+                &vakint,
+                &vakint_settings(2),
+                &[(closure.clone(), input.ordinary())],
+            )
+        },
+    );
+    ensure!(lowered.is_none(), "H8a captured the pinched analytic term");
+    expect_refusal(result, &["topo", "R15"])
+}
+
+/// vakint's staged DIRECT twin on the same term under `capture_only` must
+/// refuse (an analytic weight is not capturable), never record
+/// `Zero(Scaleless)`. EXPECTED RED on this branch (review 8 finding 6: the
+/// staged twin lowers first and classifies the weight only after a decline,
+/// vakint `massive.rs` ~2783); the fix is review 3 finding 2 on
+/// `beta/vakint-stages-r3`, merged after this round. The sink does not call
+/// this twin (K2 enters through the boundary, K1 through the closure flush),
+/// so the sink's own behaviour is the previous test.
+#[test]
+#[ignore = "expected red until beta/vakint-stages-r3 (review 3 finding 2) is merged: review 8 finding 6"]
+fn r8f6_vakint_staged_direct_twin_refuses_the_pinched_analytic_term() -> Result<()> {
+    test_initialise()?;
+    let vakint = Vakint::new()?;
+    let (closure, input) = pinched_analytic();
+    let pair = [(closure, input)];
+    let mut options = LowerOptions::default();
+    options.remnant = RemnantPolicy::capture_only();
+    let result = in_strict_scope(|| {
+        vakint::stages::lower(&vakint, &vakint_settings(2), vakint::stages::StageInput::Direct(&pair), &options)
+    });
+    match result {
+        Err(_) => Ok(()),
+        Ok((capture, stats)) => Err(eyre!(
+            "the staged direct twin accepted the pinched analytic term: {} rows, outcomes {:?}",
+            capture.size().rows,
+            stats.dispositions.iter().map(|d| d.outcome).collect::<Vec<_>>()
+        )),
+    }
+}
+
+/// Review 8 finding 7: census events are attributed to their owner scope;
+/// nested scopes own their own events; the plain sum is unchanged.
+#[test]
+fn census_events_carry_their_owner() -> Result<()> {
+    use super::strict::{self, Owner};
+    let _ = strict::take_census_by_owner();
+    strict::route("owner_test_root");
+    strict::with_owner(Owner::Child, || {
+        strict::route("owner_test_child");
+        strict::with_owner(Owner::Capture, || strict::route("owner_test_capture"));
+        strict::route("owner_test_child");
+    });
+    let owned = strict::take_census_by_owner();
+    ensure!(owned.get("root").and_then(|m| m.get("route:owner_test_root")) == Some(&1), "{owned:?}");
+    ensure!(owned.get("child").and_then(|m| m.get("route:owner_test_child")) == Some(&2), "{owned:?}");
+    ensure!(owned.get("capture").and_then(|m| m.get("route:owner_test_capture")) == Some(&1), "{owned:?}");
+    ensure!(strict::take_census().is_empty(), "the owned take did not reset the census");
+    Ok(())
+}
