@@ -964,8 +964,15 @@ impl CountertermCache {
         // The filler's own value when the open-line transport cannot store it.
         let mut unsupported_value: Option<Atom> = None;
         // GAMMALOOP_DELTA_STORE (graph key, not in a private cold cache): the
-        // store; `from_store`: the filler took the value from it.
-        let store = if (graph_key || kind.insertion()) && !in_cold {
+        // store; `from_store`: the filler took the value from it. Never while
+        // a terminal-sink capture request is installed anywhere in the
+        // process (lane-main, merge of beta/fast-profile with the sink; review
+        // 7 finding 4): a value computed in capture mode is neither written to
+        // nor served from the global store.
+        let store = if (graph_key || kind.insertion())
+            && !in_cold
+            && !crate::uv::rstar::sink::capture_mode_active()
+        {
             delta_store::installed()
         } else {
             None

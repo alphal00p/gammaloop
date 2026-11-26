@@ -1,5 +1,5 @@
 //! Numerator profile of an R* remainder for the numerator-aware routing keys
-//! (numerator-routing lane, `GAMMALOOP_ROOT_ROUTING=num-*`).
+//! (the `num-est` root routing of [`super::routing`]).
 //!
 //! The remainder numerator (numerator x insertions x closure, before routing)
 //! depends on the routing only through its edge momenta `Q(e, ...)`: routed,

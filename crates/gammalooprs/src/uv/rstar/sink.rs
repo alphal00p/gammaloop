@@ -467,6 +467,13 @@ pub fn request_installed() -> bool {
     requested()
 }
 
+/// Whether capture mode is active: a request installed on this thread or on
+/// any thread of this process. The global counterterm store
+/// (`GAMMALOOP_DELTA_STORE`) is neither read nor written then.
+pub fn capture_mode_active() -> bool {
+    requested() || REQUESTS_ACTIVE.load(Ordering::SeqCst) > 0
+}
+
 // ---------------------------------------------------------------- start-up
 
 /// The environment as data (tests pass their own; no `set_var`).

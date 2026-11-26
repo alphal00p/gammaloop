@@ -79,7 +79,7 @@ const L4_40_RR2_VALUE: &str = include_str!("testdata/u7a/oracle/l4-40-rr2.value.
 
 /// The switches that change the route of a root remainder: the tests assume
 /// the base's defaults (the production settings the fixtures were made with).
-const ROUTE_SWITCHES: [&str; 12] = [
+const ROUTE_SWITCHES: [&str; 11] = [
     "GAMMALOOP_UNCONTRACTED_NUMERATOR",
     "GAMMALOOP_UNCONTRACTED_DUMP",
     "GAMMALOOP_UV_CHILDREN",
@@ -88,7 +88,6 @@ const ROUTE_SWITCHES: [&str; 12] = [
     "GAMMALOOP_UV_CHILD_EDGE_REMAINDER",
     "GAMMALOOP_REMAINDER_BOUNDARY",
     "GAMMALOOP_CHILD_BOUNDARY",
-    "GAMMALOOP_ROOT_ROUTING",
     "GAMMALOOP_RSTAR_TERMS",
     "GAMMALOOP_EDGE_CONTRACTION",
     "PINT6_DUMP",

@@ -663,6 +663,7 @@ fn boundary_record_round_trips() -> Result<()> {
             super::boundary::Grade::default(),
             super::boundary::Grade::default(),
         ],
+        groups: vec![0, 0],
         loops: 2,
         basis: vec![2, 3],
         normalisation: Atom::num(1),

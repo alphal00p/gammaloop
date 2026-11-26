@@ -306,6 +306,7 @@ pub(crate) fn with_census_dump<T>(active: bool, f: impl FnOnce() -> T) -> T {
 /// 6b); the refusal of 6e49bae5e5 is lifted with the dump writer.
 pub fn validate_remainder_boundary() -> Result<BoundaryMode> {
     child_boundary_mode()?;
+    ir_outer_boundary_mode()?;
     remainder_boundary_mode()
 }
 
@@ -414,6 +415,101 @@ fn child_boundary_values_parse() {
     assert!(ChildBoundary::Dirac < ChildBoundary::Closed);
 }
 
+/// `GAMMALOOP_IR_OUTER_BOUNDARY=on|check|off` (lane irb, DESIGN §4): the outer
+/// integration of an IR correction whose hard remainder has two or more loops
+/// through the remainder boundary ([`build_ir_outer_boundary`]).
+///
+/// - unset, `1` or `on`: the boundary (the one route);
+/// - `check`: both routes under the same integration id, the pole parts
+///   compared (a difference is an error); the boundary's value is returned;
+/// - empty, `0` or `off`: the expanded path, `fallback:ir_outer_boundary_off`
+///   (an error inside the strict scope).
+///
+/// `GAMMALOOP_REMAINDER_BOUNDARY=off` turns this off as well. Any other value
+/// is an error at the first use (and at start-up).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IrOuterBoundary {
+    Off,
+    On,
+    Check,
+}
+
+impl IrOuterBoundary {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            IrOuterBoundary::Off => "off",
+            IrOuterBoundary::On => "on",
+            IrOuterBoundary::Check => "check",
+        }
+    }
+}
+
+fn parse_ir_outer_boundary(value: Option<&str>) -> std::result::Result<IrOuterBoundary, String> {
+    match value.map(str::trim) {
+        Some("" | "0" | "off") => Ok(IrOuterBoundary::Off),
+        None | Some("1" | "on") => Ok(IrOuterBoundary::On),
+        Some("check") => Ok(IrOuterBoundary::Check),
+        Some(other) => Err(format!(
+            "GAMMALOOP_IR_OUTER_BOUNDARY={other:?}: expected unset, 0, off, 1, on or check"
+        )),
+    }
+}
+
+static IR_OUTER_BOUNDARY: LazyLock<std::result::Result<IrOuterBoundary, String>> =
+    LazyLock::new(|| match std::env::var("GAMMALOOP_IR_OUTER_BOUNDARY") {
+        Ok(value) => parse_ir_outer_boundary(Some(&value)),
+        Err(std::env::VarError::NotPresent) => parse_ir_outer_boundary(None),
+        Err(std::env::VarError::NotUnicode(value)) => Err(format!(
+            "GAMMALOOP_IR_OUTER_BOUNDARY={value:?} is not unicode"
+        )),
+    });
+
+#[cfg(test)]
+thread_local! {
+    static TEST_IR_OUTER_BOUNDARY: std::cell::Cell<Option<IrOuterBoundary>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The mode of `GAMMALOOP_IR_OUTER_BOUNDARY`, read once.
+pub fn ir_outer_boundary_mode() -> Result<IrOuterBoundary> {
+    #[cfg(test)]
+    if let Some(mode) = TEST_IR_OUTER_BOUNDARY.with(|slot| slot.get()) {
+        return Ok(mode);
+    }
+    IR_OUTER_BOUNDARY.clone().map_err(|error| eyre!(error))
+}
+
+/// Tests: run `f` with the IR outer boundary mode set on this thread.
+#[cfg(test)]
+pub(crate) fn with_ir_outer_boundary<T>(mode: IrOuterBoundary, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<IrOuterBoundary>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0;
+            TEST_IR_OUTER_BOUNDARY.with(|slot| slot.set(previous));
+        }
+    }
+    let _restore = Restore(TEST_IR_OUTER_BOUNDARY.with(|slot| slot.replace(Some(mode))));
+    f()
+}
+
+#[cfg(test)]
+#[test]
+fn ir_outer_boundary_values_parse() {
+    assert_eq!(parse_ir_outer_boundary(None), Ok(IrOuterBoundary::On));
+    for on in ["1", "on", " on "] {
+        assert_eq!(parse_ir_outer_boundary(Some(on)), Ok(IrOuterBoundary::On));
+    }
+    for off in ["", "0", "off"] {
+        assert_eq!(parse_ir_outer_boundary(Some(off)), Ok(IrOuterBoundary::Off));
+    }
+    assert_eq!(
+        parse_ir_outer_boundary(Some("check")),
+        Ok(IrOuterBoundary::Check)
+    );
+    assert!(parse_ir_outer_boundary(Some("yes")).is_err());
+}
+
 /// `VAKINT_P_BOUNDARY_BLOCKS`: `reuse` (default) or `off`.
 pub(crate) fn vakint_boundary_blocks() -> &'static str {
     match std::env::var("VAKINT_P_BOUNDARY_BLOCKS").as_deref() {
@@ -461,6 +557,12 @@ pub fn startup_line() -> String {
         Ok(ChildBoundary::Off) => {}
         Ok(mode) => line.push_str(&format!(" child_boundary={}", mode.as_str())),
         Err(error) => line.push_str(&format!(" child_boundary=error({error})")),
+    }
+    // Only when not on (the default): the line is unchanged by default.
+    match ir_outer_boundary_mode() {
+        Ok(IrOuterBoundary::On) => {}
+        Ok(mode) => line.push_str(&format!(" ir_outer_boundary={}", mode.as_str())),
+        Err(error) => line.push_str(&format!(" ir_outer_boundary=error({error})")),
     }
     line
 }
@@ -529,6 +631,9 @@ pub(super) struct BoundaryStats {
     pub routing_terms: usize,
     pub block_reads: usize,
     pub block_hits: usize,
+    /// The denominator groups of the routed product (1 for an ordinary
+    /// remainder; an IR outer integrand may have several, lane irb).
+    pub groups: usize,
     /// Whether the numerator was contracted (the certificate is meaningful).
     pub contracted: bool,
     /// Stage name and seconds, in order.
@@ -633,6 +738,11 @@ pub(super) struct BoundarySummary {
     pub seconds_uncontracted: f64,
     pub reduce_uncontracted: f64,
     pub lower_uncontracted: f64,
+    /// IR outer integrations built on the remainder boundary (lane irb), and
+    /// those of them that vanish; included in `boundary` and `zero` (printed
+    /// only when nonzero).
+    pub ir_outer: usize,
+    pub ir_outer_zero: usize,
 }
 
 impl BoundarySummary {
@@ -698,7 +808,7 @@ impl BoundarySummary {
             }
         };
         eprintln!(
-            "BOUNDARY_SUMMARY graph={graph} root={root} remainders={} boundary={} zero={} fallback={} errors={} not_admitted={} fallback_reasons={} certified={} uncertified={} checks={} checks_skipped={} seconds_boundary={:.3} seconds_today={:.3} reduce_boundary_s={:.3} lower_boundary_s={:.3} reduce_today_s={:.3} lower_today_s={:.3} eval_s={eval_seconds:.3} reduce_eval_s={:.3} lower_eval_s={:.3}{} outcome={outcome}",
+            "BOUNDARY_SUMMARY graph={graph} root={root} remainders={} boundary={} zero={} fallback={} errors={} not_admitted={} fallback_reasons={} certified={} uncertified={} checks={} checks_skipped={} seconds_boundary={:.3} seconds_today={:.3} reduce_boundary_s={:.3} lower_boundary_s={:.3} reduce_today_s={:.3} lower_today_s={:.3} eval_s={eval_seconds:.3} reduce_eval_s={:.3} lower_eval_s={:.3}{}{} outcome={outcome}",
             self.remainders,
             self.boundary,
             self.zero,
@@ -725,6 +835,14 @@ impl BoundarySummary {
                     self.seconds_uncontracted,
                     self.reduce_uncontracted,
                     self.lower_uncontracted
+                )
+            } else {
+                String::new()
+            },
+            if self.ir_outer + self.ir_outer_zero > 0 {
+                format!(
+                    " ir_outer={} ir_outer_zero={}",
+                    self.ir_outer, self.ir_outer_zero
                 )
             } else {
                 String::new()
@@ -1926,6 +2044,9 @@ pub(super) struct BuiltBoundary {
     pub zero_patterns: Vec<PatternMeta>,
     /// Per block index, its grade.
     pub grades: Vec<Grade>,
+    /// Per block index, its denominator group (all 0 for an ordinary
+    /// remainder; blocks are in group-then-grade order).
+    pub groups: Vec<usize>,
     /// The vacuum loop count `L`.
     pub loops: usize,
     /// The R* loop basis edge ids `b_j`, in order (`k(j+1) = Q(b_j)`).
@@ -1952,8 +2073,8 @@ pub(super) enum Built {
 /// One pattern under construction.
 struct Pattern {
     key: Atom,
-    /// `(μ, rest)` of the raw patterns merged into this one.
-    raw: Vec<(Atom, Atom)>,
+    /// `(group, μ, rest)` of the raw patterns merged into this one.
+    raw: Vec<(usize, Atom, Atom)>,
     frame: TermFrame,
     cut: VacuumCut,
 }
@@ -1984,40 +2105,59 @@ pub(super) fn build_boundary(
         clock.lap(&mut stats, "den");
         return Ok(Built::Zero(stats));
     }
-    let (numerator, denominators) = match remainder.split_routed() {
-        Ok(split) => split,
+    // One group `(N, dens)` for an ordinary remainder (today's split); an IR
+    // outer integrand (lane irb) collected by denominator monomial. Stages
+    // den to collect run per group; a single group runs today's code.
+    let groups = match remainder.split_routed_groups() {
+        Ok(groups) => groups,
         Err(reason) => declined!(Decline::new("den", reason)),
     };
-    let (by_monomial, sizes) = match denominator_orders_with(
-        &denominators,
-        request.root_edges,
-        request.degree,
-        request.reference_mass_squared,
-        request.auxiliary_mass_squared,
-        request.mass_terms.compensates(),
-    )? {
-        Ok(orders) => orders,
-        Err(decline) => declined!(decline),
-    };
-    // GAMMALOOP_TOP_MASS_SPLIT: the den orders of the other mode as well (the
-    // split of the projected coefficients by origin, `TOP_MASS_BOUNDARY`).
-    let other_orders = if super::top_mass::split_enabled() {
-        match denominator_orders_with(
+    stats.groups = groups.len();
+    let mut numerators = Vec::with_capacity(groups.len());
+    let mut group_orders = Vec::with_capacity(groups.len());
+    let mut group_other = Vec::with_capacity(groups.len());
+    for (numerator, denominators) in groups {
+        let (by_monomial, sizes) = match denominator_orders_with(
             &denominators,
             request.root_edges,
             request.degree,
             request.reference_mass_squared,
             request.auxiliary_mass_squared,
-            !request.mass_terms.compensates(),
+            request.mass_terms.compensates(),
         )? {
-            Ok((orders, _)) => Some(orders),
+            Ok(orders) => orders,
             Err(decline) => declined!(decline),
+        };
+        // GAMMALOOP_TOP_MASS_SPLIT: the den orders of the other mode as well (the
+        // split of the projected coefficients by origin, `TOP_MASS_BOUNDARY`).
+        let other_orders = if super::top_mass::split_enabled() {
+            match denominator_orders_with(
+                &denominators,
+                request.root_edges,
+                request.degree,
+                request.reference_mass_squared,
+                request.auxiliary_mass_squared,
+                !request.mass_terms.compensates(),
+            )? {
+                Ok((orders, _)) => Some(orders),
+                Err(decline) => declined!(decline),
+            }
+        } else {
+            None
+        };
+        if stats.d_orders.is_empty() {
+            stats.d_orders = sizes;
+        } else {
+            for (total, size) in stats.d_orders.iter_mut().zip(sizes) {
+                *total += size;
+            }
         }
-    } else {
-        None
-    };
-    stats.d_orders = sizes;
-    stats.raw_patterns = by_monomial.len();
+        stats.raw_patterns += by_monomial.len();
+        numerators.push(numerator);
+        group_orders.push(by_monomial);
+        group_other.push(other_orders);
+    }
+    let split_enabled = group_other.iter().any(Option::is_some);
     clock.lap(&mut stats, "den");
 
     // frames: today's topology key per monomial, merged; the vacuum frame.
@@ -2028,15 +2168,17 @@ pub(super) fn build_boundary(
         &converter.empty_subgraph::<SuBitGraph>(),
         false,
     );
-    let mut grouped = BTreeMap::<Atom, Vec<(Atom, Atom)>>::new();
-    for monomial in by_monomial.keys() {
-        let Some((key, rest)) = rewrites.denominator_image(monomial) else {
-            declined!(Decline::new("frames", "no single topology"));
-        };
-        grouped
-            .entry(key)
-            .or_default()
-            .push((monomial.clone(), rest));
+    let mut grouped = BTreeMap::<Atom, Vec<(usize, Atom, Atom)>>::new();
+    for (group, by_monomial) in group_orders.iter().enumerate() {
+        for monomial in by_monomial.keys() {
+            let Some((key, rest)) = rewrites.denominator_image(monomial) else {
+                declined!(Decline::new("frames", "no single topology"));
+            };
+            grouped
+                .entry(key)
+                .or_default()
+                .push((group, monomial.clone(), rest));
+        }
     }
     let mut frames = Vec::with_capacity(grouped.len());
     for (key, raw) in grouped {
@@ -2166,27 +2308,39 @@ pub(super) fn build_boundary(
         .sum();
     clock.lap(&mut stats, "routing");
 
-    // contract: P = C(σ(N)), without the denominators.
-    let (p, certified) = remainder
-        .numerator_contracted(numerator, &request.closed_root.external_routing)
-        .wrap_err("while contracting the numerator of an R* remainder boundary")?;
-    stats.certified = certified;
+    // contract: P = C(σ(N)), without the denominators (per group).
+    let mut contracted = Vec::with_capacity(numerators.len());
+    stats.certified = true;
+    for numerator in numerators {
+        let (p, certified) = remainder
+            .numerator_contracted(numerator, &request.closed_root.external_routing)
+            .wrap_err("while contracting the numerator of an R* remainder boundary")?;
+        stats.certified &= certified;
+        stats.p_summands += vakint::census::summands(p.as_view());
+        stats.p_bytes += p.as_view().get_byte_size();
+        contracted.push(p);
+    }
     stats.contracted = true;
-    stats.p_summands = vakint::census::summands(p.as_view());
-    stats.p_bytes = p.as_view().get_byte_size();
     remainder.assert_no_combinations()?;
     clock.lap(&mut stats, "contract");
     stats.rss_gb[0] = rss_gb();
 
-    // collect: the graded split of P into blocks.
+    // collect: the graded split of P into blocks (per group, then grade).
     let mut grammar = Grammar::new(&basis, x0, request.degree, request.reference_mass_squared);
-    let blocks = match split_into_blocks(p, &mut grammar, &mut stats)? {
-        Ok(blocks) => blocks,
-        Err(decline) => declined!(decline),
-    };
+    let mut grade_count = 0;
+    let mut group_blocks = Vec::with_capacity(contracted.len());
+    for p in contracted {
+        let blocks = match split_into_blocks(p, &mut grammar, &mut stats)? {
+            Ok(blocks) => blocks,
+            Err(decline) => declined!(decline),
+        };
+        grade_count += stats.grades;
+        group_blocks.push(blocks);
+    }
+    stats.grades = grade_count;
     clock.lap(&mut stats, "collect");
     stats.rss_gb[1] = rss_gb();
-    if blocks.is_empty() {
+    if group_blocks.iter().all(BTreeMap::is_empty) {
         return Ok(Built::Zero(stats));
     }
 
@@ -2209,182 +2363,209 @@ pub(super) fn build_boundary(
     tensor_settings.use_dot_product_notation = true;
     let mut images = HashMap::<(Atom, Atom), Atom>::new();
     let auxiliary = request.auxiliary_mass_squared;
-    let mut mapped_orders = HashMap::<Atom, Vec<Atom>>::new();
-    for (monomial, orders) in &by_monomial {
-        let mut mapped = Vec::with_capacity(orders.len());
-        for order in orders {
-            let routed = super::linearize::linearize(
-                order.replace_multiple(&request.closed_root.external_routing),
-            );
-            match grammar.map_scalar(routed.as_view())? {
-                Ok(order) => mapped.push(order),
-                Err(decline) => declined!(decline),
+    let mut mapped_orders = HashMap::<(usize, Atom), Vec<Atom>>::new();
+    for (group, by_monomial) in group_orders.iter().enumerate() {
+        for (monomial, orders) in by_monomial {
+            let mut mapped = Vec::with_capacity(orders.len());
+            for order in orders {
+                let routed = super::linearize::linearize(
+                    order.replace_multiple(&request.closed_root.external_routing),
+                );
+                match grammar.map_scalar(routed.as_view())? {
+                    Ok(order) => mapped.push(order),
+                    Err(decline) => declined!(decline),
+                }
             }
+            mapped_orders.insert((group, monomial.clone()), mapped);
         }
-        mapped_orders.insert(monomial.clone(), mapped);
     }
     // GAMMALOOP_TOP_MASS_SPLIT: the other mode's den orders, mapped alike.
-    let mut mapped_other = HashMap::<Atom, Vec<Atom>>::new();
-    for (monomial, orders) in other_orders.iter().flatten() {
-        let mut mapped = Vec::with_capacity(orders.len());
-        for order in orders {
-            let routed = order.replace_multiple(&request.closed_root.external_routing);
-            match grammar.map_scalar(routed.as_view())? {
-                Ok(order) => mapped.push(order),
-                Err(decline) => declined!(decline),
+    let mut mapped_other = HashMap::<(usize, Atom), Vec<Atom>>::new();
+    for (group, other_orders) in group_other.iter().enumerate() {
+        for (monomial, orders) in other_orders.iter().flatten() {
+            let mut mapped = Vec::with_capacity(orders.len());
+            for order in orders {
+                let routed = order.replace_multiple(&request.closed_root.external_routing);
+                match grammar.map_scalar(routed.as_view())? {
+                    Ok(order) => mapped.push(order),
+                    Err(decline) => declined!(decline),
+                }
             }
+            mapped_other.insert((group, monomial.clone()), mapped);
         }
-        mapped_other.insert(monomial.clone(), mapped);
     }
     // Per origin: projected terms, their summands and projection seconds.
     let mut origin_stats = BTreeMap::<&'static str, (usize, usize, f64)>::new();
     let header_normalisation = &normalization * additional.pow(patterns[0].frame.nloops as i64);
-    let block_grades = blocks.keys().cloned().collect::<Vec<_>>();
+    // The blocks in group-then-grade order: `(group, grade)` per index.
+    let block_keys = group_blocks
+        .iter()
+        .enumerate()
+        .flat_map(|(group, blocks)| blocks.keys().map(move |grade| (group, grade.clone())))
+        .collect::<Vec<_>>();
     let mut kept = Vec::new();
     let mut zero_patterns = Vec::new();
     let mass_terms = request.mass_terms;
     for (order, pattern) in patterns.iter().enumerate() {
-        // d_{j,π} = Σ_{μ∈π} rest_μ · d_{j,μ}.
-        let mut orders = vec![Vec::<Atom>::new(); request.degree + 1];
-        let mut other = vec![Vec::<Atom>::new(); request.degree + 1];
-        for (monomial, rest) in &pattern.raw {
-            let rest = match grammar.map_scalar(rest.as_view())? {
-                Ok(rest) => rest,
-                Err(decline) => declined!(decline),
-            };
-            for (j, order) in mapped_orders[monomial].iter().enumerate() {
-                if !order.is_zero() {
-                    orders[j].push(&rest * order);
-                }
-            }
-            for (j, order) in mapped_other.get(monomial).into_iter().flatten().enumerate() {
-                if !order.is_zero() {
-                    other[j].push(&rest * order);
-                }
-            }
-        }
-        let orders = orders
-            .iter()
-            .map(|terms| Atom::add_many(terms.iter()))
-            .collect::<Vec<_>>();
-        let other = other
-            .iter()
-            .map(|terms| Atom::add_many(terms.iter()))
-            .collect::<Vec<_>>();
         let normalization = &normalization * additional.pow(pattern.frame.nloops as i64);
         let mut terms = Vec::new();
         let mut unprojected_nonzero = false;
-        for (index, grade) in block_grades.iter().enumerate() {
-            // ρ = t_g (M²)^b Σ_c C(b,c) (-1)^c Σ_{j ≤ deg-a-2c, j ≡ a (2)} d_j.
-            let a = grade.degree();
-            let b = grade.mass_power;
-            if other_orders.is_some() {
-                // The split by origin (GAMMALOOP_TOP_MASS_SPLIT), from the
-                // den orders with (`comp`) and without (`fixed`) compensation.
-                let (comp, fixed) = if mass_terms.compensates() {
-                    (&orders, &other)
-                } else {
-                    (&other, &orders)
-                };
-                let parity = |j: usize| j % 2 == a % 2 && a + j <= request.degree;
-                let mut origins = vec![
-                    ("l0", Vec::new()),
-                    ("l2_mom", Vec::new()),
-                    ("comp_den", Vec::new()),
-                    ("comp_ins", Vec::new()),
-                ];
-                for j in (0..=request.degree).filter(|j| parity(*j)) {
-                    origins[if a + j == 0 { 0 } else { 1 }]
-                        .1
-                        .push(fixed[j].clone());
-                    origins[2].1.push(&comp[j] - &fixed[j]);
+        let pattern_groups = pattern
+            .raw
+            .iter()
+            .map(|(group, _, _)| *group)
+            .collect::<BTreeSet<_>>();
+        for pattern_group in pattern_groups {
+            // d_{j,π} = Σ_{μ∈π} rest_μ · d_{j,μ} (the monomials of this group).
+            let mut orders = vec![Vec::<Atom>::new(); request.degree + 1];
+            let mut other = vec![Vec::<Atom>::new(); request.degree + 1];
+            for (group, monomial, rest) in &pattern.raw {
+                if *group != pattern_group {
+                    continue;
                 }
-                for c in 1..=b {
+                let key = (*group, monomial.clone());
+                let rest = match grammar.map_scalar(rest.as_view())? {
+                    Ok(rest) => rest,
+                    Err(decline) => declined!(decline),
+                };
+                for (j, order) in mapped_orders[&key].iter().enumerate() {
+                    if !order.is_zero() {
+                        orders[j].push(&rest * order);
+                    }
+                }
+                for (j, order) in mapped_other.get(&key).into_iter().flatten().enumerate() {
+                    if !order.is_zero() {
+                        other[j].push(&rest * order);
+                    }
+                }
+            }
+            let orders = orders
+                .iter()
+                .map(|terms| Atom::add_many(terms.iter()))
+                .collect::<Vec<_>>();
+            let other = other
+                .iter()
+                .map(|terms| Atom::add_many(terms.iter()))
+                .collect::<Vec<_>>();
+            for (index, (block_group, grade)) in block_keys.iter().enumerate() {
+                if *block_group != pattern_group {
+                    continue;
+                }
+                // ρ = t_g (M²)^b Σ_c C(b,c) (-1)^c Σ_{j ≤ deg-a-2c, j ≡ a (2)} d_j.
+                let a = grade.degree();
+                let b = grade.mass_power;
+                if split_enabled {
+                    // The split by origin (GAMMALOOP_TOP_MASS_SPLIT), from the
+                    // den orders with (`comp`) and without (`fixed`) compensation.
+                    let (comp, fixed) = if mass_terms.compensates() {
+                        (&orders, &other)
+                    } else {
+                        (&other, &orders)
+                    };
+                    let parity = |j: usize| j % 2 == a % 2 && a + j <= request.degree;
+                    let mut origins = vec![
+                        ("l0", Vec::new()),
+                        ("l2_mom", Vec::new()),
+                        ("comp_den", Vec::new()),
+                        ("comp_ins", Vec::new()),
+                    ];
+                    for j in (0..=request.degree).filter(|j| parity(*j)) {
+                        origins[if a + j == 0 { 0 } else { 1 }]
+                            .1
+                            .push(fixed[j].clone());
+                        origins[2].1.push(&comp[j] - &fixed[j]);
+                    }
+                    for c in 1..=b {
+                        let Some(limit) = request.degree.checked_sub(a + 2 * c) else {
+                            break;
+                        };
+                        let binomial = binomial(b, c) * if c % 2 == 0 { 1 } else { -1 };
+                        for j in (0..=limit).filter(|j| j % 2 == a % 2) {
+                            origins[3].1.push(Atom::num(binomial) * &comp[j]);
+                        }
+                    }
+                    for (origin, parts) in origins {
+                        let started = Instant::now();
+                        let rho = (grade.structure_atom(grammar.external())
+                            * auxiliary.pow(b as i64)
+                            * Atom::add_many(parts.iter()))
+                        .expand();
+                        let entry = origin_stats.entry(origin).or_default();
+                        if !rho.is_zero() {
+                            let vectors =
+                                vakint::VakintTerm::identify_vectors_in_numerator(rho.as_view())
+                                    .map_err(|error| eyre!("{error}"))?;
+                            let term = vakint::VakintTerm {
+                                integral: patterns[0].frame.integral.clone(),
+                                numerator: rho,
+                                vectors,
+                            };
+                            let projected = tensor_reduce_by_factors(
+                                request.vakint,
+                                &tensor_settings,
+                                &term,
+                                &mut images,
+                            )?
+                            .unwrap_or_else(|| term.numerator.clone());
+                            let coefficient = (&normalization * projected).expand();
+                            if !coefficient.is_zero() {
+                                entry.0 += 1;
+                                entry.1 += vakint::census::summands(coefficient.as_view());
+                            }
+                        }
+                        entry.2 += started.elapsed().as_secs_f64();
+                    }
+                }
+                let mut sum = Vec::new();
+                for c in 0..=b {
+                    // GAMMALOOP_RSTAR_TOP_MASS_TERMS=drop: no compensation (c = 0).
+                    if c > 0 && !mass_terms.compensates() {
+                        break;
+                    }
                     let Some(limit) = request.degree.checked_sub(a + 2 * c) else {
                         break;
                     };
                     let binomial = binomial(b, c) * if c % 2 == 0 { 1 } else { -1 };
-                    for j in (0..=limit).filter(|j| j % 2 == a % 2) {
-                        origins[3].1.push(Atom::num(binomial) * &comp[j]);
-                    }
-                }
-                for (origin, parts) in origins {
-                    let started = Instant::now();
-                    let rho = (grade.structure_atom(grammar.external())
-                        * auxiliary.pow(b as i64)
-                        * Atom::add_many(parts.iter()))
-                    .expand();
-                    let entry = origin_stats.entry(origin).or_default();
-                    if !rho.is_zero() {
-                        let vectors =
-                            vakint::VakintTerm::identify_vectors_in_numerator(rho.as_view())
-                                .map_err(|error| eyre!("{error}"))?;
-                        let term = vakint::VakintTerm {
-                            integral: patterns[0].frame.integral.clone(),
-                            numerator: rho,
-                            vectors,
-                        };
-                        let projected = tensor_reduce_by_factors(
-                            request.vakint,
-                            &tensor_settings,
-                            &term,
-                            &mut images,
-                        )?
-                        .unwrap_or_else(|| term.numerator.clone());
-                        let coefficient = (&normalization * projected).expand();
-                        if !coefficient.is_zero() {
-                            entry.0 += 1;
-                            entry.1 += vakint::census::summands(coefficient.as_view());
+                    for (j, order) in orders.iter().enumerate().take(limit + 1) {
+                        if j % 2 == a % 2
+                            && !order.is_zero()
+                            && mass_terms.keeps_order(a + j + 2 * c)
+                        {
+                            sum.push(Atom::num(binomial) * order);
                         }
                     }
-                    entry.2 += started.elapsed().as_secs_f64();
                 }
-            }
-            let mut sum = Vec::new();
-            for c in 0..=b {
-                // GAMMALOOP_RSTAR_TOP_MASS_TERMS=drop: no compensation (c = 0).
-                if c > 0 && !mass_terms.compensates() {
-                    break;
+                let sum = Atom::add_many(sum.iter());
+                if sum.is_zero() {
+                    continue;
                 }
-                let Some(limit) = request.degree.checked_sub(a + 2 * c) else {
-                    break;
+                unprojected_nonzero = true;
+                let rho =
+                    (grade.structure_atom(grammar.external()) * auxiliary.pow(b as i64) * sum)
+                        .expand();
+                if rho.is_zero() {
+                    continue;
+                }
+                let vectors = vakint::VakintTerm::identify_vectors_in_numerator(rho.as_view())
+                    .map_err(|error| eyre!("{error}"))?;
+                let term = vakint::VakintTerm {
+                    integral: patterns[0].frame.integral.clone(),
+                    numerator: rho,
+                    vectors,
                 };
-                let binomial = binomial(b, c) * if c % 2 == 0 { 1 } else { -1 };
-                for (j, order) in orders.iter().enumerate().take(limit + 1) {
-                    if j % 2 == a % 2 && !order.is_zero() && mass_terms.keeps_order(a + j + 2 * c) {
-                        sum.push(Atom::num(binomial) * order);
-                    }
+                let projected =
+                    tensor_reduce_by_factors(request.vakint, &tensor_settings, &term, &mut images)?
+                        .unwrap_or_else(|| term.numerator.clone());
+                let coefficient = (&normalization * projected).expand();
+                if coefficient.is_zero() {
+                    continue;
                 }
+                let summands = vakint::census::summands(coefficient.as_view());
+                stats.r_terms += 1;
+                stats.r_summands_total += summands;
+                stats.r_summands_max = stats.r_summands_max.max(summands);
+                terms.push((index, coefficient));
             }
-            let sum = Atom::add_many(sum.iter());
-            if sum.is_zero() {
-                continue;
-            }
-            unprojected_nonzero = true;
-            let rho =
-                (grade.structure_atom(grammar.external()) * auxiliary.pow(b as i64) * sum).expand();
-            if rho.is_zero() {
-                continue;
-            }
-            let vectors = vakint::VakintTerm::identify_vectors_in_numerator(rho.as_view())
-                .map_err(|error| eyre!("{error}"))?;
-            let term = vakint::VakintTerm {
-                integral: patterns[0].frame.integral.clone(),
-                numerator: rho,
-                vectors,
-            };
-            let projected =
-                tensor_reduce_by_factors(request.vakint, &tensor_settings, &term, &mut images)?
-                    .unwrap_or_else(|| term.numerator.clone());
-            let coefficient = (&normalization * projected).expand();
-            if coefficient.is_zero() {
-                continue;
-            }
-            let summands = vakint::census::summands(coefficient.as_view());
-            stats.r_terms += 1;
-            stats.r_summands_total += summands;
-            stats.r_summands_max = stats.r_summands_max.max(summands);
-            terms.push((index, coefficient));
         }
         let meta = PatternMeta {
             order,
@@ -2432,7 +2613,10 @@ pub(super) fn build_boundary(
 
     // assemble: the blocks in grade order (every block is used by some
     // pattern or kept for the record), the patterns in key order.
-    let blocks = blocks.into_values().collect::<Vec<_>>();
+    let blocks = group_blocks
+        .into_iter()
+        .flat_map(BTreeMap::into_values)
+        .collect::<Vec<_>>();
     stats.blocks = blocks.len();
     for block in &blocks {
         let size = (
@@ -2536,7 +2720,8 @@ pub(super) fn build_boundary(
             boundary,
             patterns: metas,
             zero_patterns,
-            grades: block_grades,
+            grades: block_keys.iter().map(|(_, grade)| grade.clone()).collect(),
+            groups: block_keys.iter().map(|(group, _)| *group).collect(),
             loops,
             basis: basis.clone(),
             normalisation: header_normalisation,
@@ -2546,6 +2731,50 @@ pub(super) fn build_boundary(
         },
         stats,
     ))
+}
+
+/// An IR correction's outer integration as a remainder boundary on the hard
+/// region (lane irb; the inventory's 4(b)(1), the sink's "B.IR"): the hard
+/// component `hard` carrying the supplied closed product `expression`
+/// (`closure · Σ_j c_j · Z̃_F(E_j)`, [`RStarIntegrand::supplied`]), built as
+/// any remainder by [`build_boundary`] with its denominator groups.
+pub(super) fn build_ir_outer_boundary(
+    hard: &RStarIntegrand,
+    expression: &Atom,
+    request: &BoundaryRequest<'_>,
+) -> Result<Built> {
+    let supplied = hard
+        .supplied(expression, request.root_edges)
+        .wrap_err("while routing an IR outer integrand for the remainder boundary")?;
+    build_boundary(&supplied, request)
+}
+
+/// Tests: two builds give the same boundary (closing line, routing, blocks,
+/// patterns, block grades and groups), the same zero, or the same decline.
+#[cfg(test)]
+pub(super) fn same_built(a: &Built, b: &Built) -> bool {
+    match (a, b) {
+        (Built::Zero(_), Built::Zero(_)) => true,
+        (Built::Declined(a, _), Built::Declined(b, _)) => {
+            a.stage == b.stage && a.reason == b.reason
+        }
+        (Built::Boundary(a, _), Built::Boundary(b, _)) => {
+            let (x, y) = (&a.boundary, &b.boundary);
+            x.momentum == y.momentum
+                && x.mass_squared == y.mass_squared
+                && x.routing == y.routing
+                && x.blocks == y.blocks
+                && x.patterns.len() == y.patterns.len()
+                && x.patterns.iter().zip(&y.patterns).all(|(p, q)| {
+                    p.topology == q.topology
+                        && p.closure_power == q.closure_power
+                        && p.terms == q.terms
+                })
+                && a.grades == b.grades
+                && a.groups == b.groups
+        }
+        _ => false,
+    }
 }
 
 fn binomial(n: usize, k: usize) -> i64 {
