@@ -531,6 +531,15 @@ impl RemainderBoundary {
                     let (outcome, detail) = if !empty.contains(&index) {
                         (Outcome::Rows, String::new())
                     } else if pattern.terms.is_empty() {
+                        // A certified truncated zero keeps its witness.
+                        let closure = self.closure(pattern);
+                        let head = closure.validated_head(&inner)?;
+                        builder.witness_zero_input(
+                            TerminalContext::closure(&closure, head),
+                            terms,
+                            stages::cut_loop_count(pattern.topology.as_view()),
+                            index as u32,
+                        );
                         (Outcome::Zero(ZeroReason::ZeroInput), "zero input".to_owned())
                     } else {
                         let head = self.closure(pattern).validated_head(&inner)?;

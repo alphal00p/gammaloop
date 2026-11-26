@@ -1409,6 +1409,10 @@ impl LoweredCapture {
                 .as_bytes(),
             );
             for CanonicalChannel { channel, bases, .. } in channels {
+                // A channel whose rows cancelled in a merge holds no value.
+                if bases.is_empty() {
+                    continue;
+                }
                 hasher.update(
                     format!(
                         "channel {} {} {} {}\n",
@@ -1570,7 +1574,13 @@ pub struct SpectatorPart {
 /// witnesses (every channel's loop count is recorded before it is dropped)
 /// and stays, without rows, as long as it has a witness (external review 3,
 /// finding 1: pruning a cancelled group lost its precision history).
-fn prune(groups: &mut BTreeMap<TerminalContext, LoweredGroup>) {
+/// Drop empty bases, and with `channels` the channels left without rows
+/// (a fresh lowering). A merge keeps a channel whose rows cancelled
+/// (`channels` false), with its loop count and its diagnostic integral
+/// names: the channels and names of a merged capture are the union over its
+/// contributions, whatever the order, parenthesisation and file round trips
+/// of the merge (verification of external review 3: written bytes).
+fn prune(groups: &mut BTreeMap<TerminalContext, LoweredGroup>, channels: bool) {
     for group in groups.values_mut() {
         for channel in group.folded.keys() {
             group.witnesses.entry(channel.loops).or_insert(None);
@@ -1578,7 +1588,9 @@ fn prune(groups: &mut BTreeMap<TerminalContext, LoweredGroup>) {
         for inputs in group.folded.values_mut() {
             inputs.by_basis.retain(|_, keys| !keys.is_empty());
         }
-        group.folded.retain(|_, inputs| !inputs.by_basis.is_empty());
+        if channels {
+            group.folded.retain(|_, inputs| !inputs.by_basis.is_empty());
+        }
     }
     groups.retain(|_, group| !group.folded.is_empty() || !group.witnesses.is_empty());
 }
@@ -1815,7 +1827,7 @@ impl LoweredCapture {
                 }
             }
         }
-        prune(&mut self.groups);
+        prune(&mut self.groups, false);
         self.remnant.absorb(remnant);
         self.header.merge_from(&header)?;
         report.rows_out = self.size().rows;
@@ -1911,7 +1923,7 @@ impl LoweredCapture {
             }
             add_group(&mut self.groups, renamed, LoweredGroup { folded, ..group });
         }
-        prune(&mut self.groups);
+        prune(&mut self.groups, false);
         self.remnant.value = rename(&self.remnant.value).expand();
         Ok(())
     }
@@ -2019,7 +2031,7 @@ impl LoweredCapture {
                         monomial * Atom::var(*symbol).pow(Atom::num(i64::from(*exponent)))
                     });
                 let mut groups = part.groups;
-                prune(&mut groups);
+                prune(&mut groups, false);
                 SpectatorPart {
                     exponents,
                     monomial,
@@ -2208,6 +2220,48 @@ impl CaptureBuilder {
         super::massive::absorb_folded(&mut group.folded, folded);
     }
 
+    /// The precision witness of a zero input of unit `input` whose
+    /// coefficient is certified truncated (exact through `ε^a`): its omitted
+    /// tail multiplies an integral of `loops` loops in `context`, so the
+    /// context is exact only through `a` plus that integral's leading pole,
+    /// although the input has no row (verification of external review 3:
+    /// an all-zero known prefix). Nothing for an exact input.
+    pub(crate) fn witness_zero_input(
+        &mut self,
+        context: TerminalContext,
+        epsilon_terms: i64,
+        loops: usize,
+        input: u32,
+    ) {
+        let Some(order) = self.input_order(Some(input)) else {
+            return;
+        };
+        let group = self.groups.entry(context).or_insert_with(|| LoweredGroup {
+            epsilon_terms,
+            truncate: None,
+            folded: BTreeMap::new(),
+            witnesses: Witnesses::new(),
+        });
+        group.epsilon_terms = group.epsilon_terms.min(epsilon_terms);
+        merge_witnesses(&mut group.witnesses, &Witnesses::from([(loops, Some(order))]));
+    }
+
+    /// Refuse (a stored [`StageError::Precondition`] and the sentinel) a zero
+    /// input or topology factor of unit `input` whose coefficient is
+    /// certified truncated, met where its integral is unknown (the ordinary
+    /// entry's Atom inputs): its tail cannot be bound to a context.
+    pub(crate) fn refuse_certified_zero(&mut self, input: u32, what: &str) -> Result<(), VakintError> {
+        let Some(order) = self.input_order(Some(input)) else {
+            return Ok(());
+        };
+        self.refusal = Some(StageError::Precondition(format!(
+            "input {input}: {what} with a truncated validity certificate (exact through ε^{order}): \
+             the integral its omitted tail multiplies is unknown here; pass it with its topology \
+             (StageInput::Direct or a boundary pattern) or state it exact"
+        )));
+        Err(VakintError::EvaluationError(REFUSAL_SENTINEL.to_owned()))
+    }
+
     /// Unit `input` will have `leaves` more leaves.
     pub(crate) fn expect(&mut self, input: u32, leaves: usize) {
         *self.ledger.expected.entry(input).or_default() += leaves;
@@ -2337,7 +2391,7 @@ impl CaptureBuilder {
         }
         // Rows that cancelled leave empty bases, channels and groups: drop them.
         let mut groups = std::mem::take(&mut self.groups);
-        prune(&mut groups);
+        prune(&mut groups, true);
         for (context, group) in &groups {
             context.validate_with(group.folded.keys())?;
         }
@@ -4151,3 +4205,7 @@ mod fixture_tests;
 #[cfg(test)]
 #[path = "stages/integrity_tests.rs"]
 mod integrity_tests;
+
+#[cfg(test)]
+#[path = "stages/verify_tests.rs"]
+mod verify_tests;

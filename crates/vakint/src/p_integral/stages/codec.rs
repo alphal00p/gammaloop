@@ -1546,16 +1546,8 @@ fn assemble(
             &group.witnesses,
             group.folded.keys().map(|channel| &channel.loops),
         )?;
-        if let Some((channel, _)) = group
-            .folded
-            .iter()
-            .find(|(_, inputs)| inputs.by_basis.is_empty())
-        {
-            return Err(damaged(
-                format!("channel {} of {}", channel.coefficient, context.canonical()),
-                "a channel without rows",
-            ));
-        }
+        // A channel without rows is one whose rows cancelled in a merge
+        // (its loop count and integral names are kept): accepted.
         context
             .validate_with(group.folded.keys())
             .map_err(|error| {

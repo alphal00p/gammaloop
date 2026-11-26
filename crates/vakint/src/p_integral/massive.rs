@@ -2745,14 +2745,19 @@ impl MassiveClosure {
                         } else {
                             (Outcome::Rows, String::new())
                         };
+                        let zero_input = matches!(outcome, Outcome::Zero(ZeroReason::ZeroInput));
                         builder.record(InputPath::unit(index), outcome, None, detail)?;
                         let (closure, head, folded) = lowered.into_parts();
-                        builder.absorb(
-                            TerminalContext::closure(&closure, head),
-                            terms,
-                            folded,
-                            Some(index),
-                        );
+                        let context = TerminalContext::closure(&closure, head);
+                        if zero_input {
+                            builder.witness_zero_input(
+                                context.clone(),
+                                terms,
+                                stages::cut_loop_count(input.topology.as_view()),
+                                index,
+                            );
+                        }
+                        builder.absorb(context, terms, folded, Some(index));
                         Ok(())
                     }
                     Err(reason) => Self::lower_ordinary_into(
@@ -2875,6 +2880,7 @@ impl MassiveClosure {
                 match event {
                     PlanEvent::ZeroInput(owner) => {
                         let (input, via) = unit(owner);
+                        builder.refuse_certified_zero(input, "a zero input")?;
                         builder.expect(input, 1);
                         builder.record(
                             InputPath::unit(input),
@@ -2889,6 +2895,7 @@ impl MassiveClosure {
                     }
                     PlanEvent::Terms(owner, part, 0) => {
                         let (input, via) = unit(owner);
+                        builder.refuse_certified_zero(input, "a topology factor without terms")?;
                         builder.expect(input, 1);
                         builder.record(
                             InputPath::part(input, part),
