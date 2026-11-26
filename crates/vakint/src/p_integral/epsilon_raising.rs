@@ -261,10 +261,15 @@ pub(super) fn mark_internal_powers(
 }
 
 pub(super) fn lifted(graph: &mut PGraph, momentum: &Atom, count: usize) -> Result<(), VakintError> {
-    if graph.loops.saturating_add(count) > 5 {
+    // The lifted family has cut loops + Σ units loops: it must be a family of
+    // the p-integral registry (its top loop count, not a literal); whether the
+    // loaded package covers it is decided by the package's scope.
+    let top = *crate::p_integral::P_INTEGRAL_LOOP_COUNTS.end();
+    if graph.loops.saturating_add(count) > top {
         return Err(invalid(format!(
-            "ep({momentum},{count}) on a {}-loop graph exceeds the five-loop RustRed family library",
-            graph.loops
+            "ep({momentum},{count}) on a {}-loop graph needs a {}-loop family: the p-integral registry ends at {top} loops",
+            graph.loops,
+            graph.loops.saturating_add(count)
         )));
     }
     let opposite = -momentum;
@@ -506,6 +511,22 @@ impl Vakint {
 mod tests {
     use super::*;
     use crate::utils::vakint_macros::vk_parse;
+
+    /// Six-loop readiness (lane-six): the ε-shifted family budget is the
+    /// p-integral registry's top loop count, not a literal. A five-loop cut
+    /// with one unit (a six-loop family) is refused naming the registry; a
+    /// four-loop cut with one unit (the five-loop family a six-loop parent
+    /// needs) passes the budget and reaches the line lookup.
+    #[test]
+    fn the_lifted_family_budget_is_the_registry_top() {
+        let top = *crate::p_integral::P_INTEGRAL_LOOP_COUNTS.end();
+        let k = S.k.call(1);
+        let graph = |loops| PGraph { lines: vec![], external: S.p.call(1), entry: 0, exit: 1, loops };
+        let over = lifted(&mut graph(top), &k, 1).unwrap_err().to_string();
+        assert!(over.contains(&format!("needs a {}-loop family", top + 1)) && over.contains("registry ends"), "{over}");
+        let within = lifted(&mut graph(top - 1), &k, 1).unwrap_err().to_string();
+        assert!(within.contains("matches no propagator") && !within.contains("registry"), "{within}");
+    }
 
     #[test]
     fn malformed_marker_topologies_are_rejected_before_matching() {

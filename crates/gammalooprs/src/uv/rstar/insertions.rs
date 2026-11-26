@@ -881,11 +881,10 @@ impl PropagatorInsertionEvaluator {
             super::uncontracted::VARIABLE
         );
         self.check_preparation(representative)?;
+        // No loop bound here (it was a constant 1..=4): the grouped skeleton
+        // is integrated by `integrate_propagator`, which refuses what the
+        // configured backend does not cover (`propagator::direct_loop_limit`).
         let loops = representative.loop_count();
-        ensure!(
-            (1..=4).contains(&loops),
-            "grouped insertion integration supports at most four loops; retain per-member local ownership above four loops"
-        );
         let identity = representative.skeleton_identity()?;
         let mut numerator = Atom::Zero;
         let mut insertions = 0;
