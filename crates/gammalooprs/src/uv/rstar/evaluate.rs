@@ -900,8 +900,9 @@ impl RStarPlan {
         let (external, external_routing, crown) =
             child_crown_routing(self, graph)?.ok_or_else(|| {
                 eyre!(
-                    "the Dirac self-energy child of {} needs two crown edges, or one crown edge and necklace strands, each with one end on the child",
-                    graph.name
+                    "the Dirac self-energy child of {} needs two crown edges, or one crown edge and necklace strands, each with one end on the child; its crown is {}",
+                    graph.name,
+                    crown_description(self, graph)
                 )
             })?;
         use spenso::structure::representation::{Minkowski, RepName};
@@ -4637,13 +4638,13 @@ impl<'a> Evaluation<'a> {
             top_mass::IrQuotient::Auto => call.argument.loops > 4,
             _ => false,
         };
-        let (result, route) = match mode {
+        let (result, route, class) = match mode {
             top_mass::IrQuotient::Check => {
                 let reference = massive(self)?;
                 let massive_seconds = started.elapsed().as_secs_f64();
                 let rstar_started = Instant::now();
                 let outcome = match self.quotient_rstar(call, insertion)? {
-                    Ok(value) => {
+                    Ok((value, _)) => {
                         let difference = (&reference - &value).expand();
                         let without_muv =
                             difference.replace(GS.m_uv_vacuum).with(Atom::Zero).expand();
@@ -4674,10 +4675,10 @@ impl<'a> Evaluation<'a> {
                     call.argument.loops,
                     call.argument.remaining.string_label()
                 );
-                (reference, "massive")
+                (reference, "massive", None)
             }
             _ if use_rstar => match self.quotient_rstar(call, insertion)? {
-                Ok(value) => (value, "rstar"),
+                Ok((value, class)) => (value, "rstar", class),
                 Err(reason) => {
                     eprintln!(
                         "IR_QUOTIENT graph={} loops={} declined={reason} edges={}",
@@ -4685,14 +4686,24 @@ impl<'a> Evaluation<'a> {
                         call.argument.loops,
                         self.edges(&call.argument.remaining)
                     );
-                    (massive(self)?, "massive_declined")
+                    (massive(self)?, "massive_declined", None)
                 }
             },
-            _ => (massive(self)?, "massive"),
+            _ => (massive(self)?, "massive", None),
         };
         if mode != top_mass::IrQuotient::Off && mode != top_mass::IrQuotient::Check {
+            // B.4: the quotient root's closure route, kind and the seconds of
+            // its classification (as on `UV_CHILD` lines).
+            let closure = class.as_ref().map_or_else(String::new, |class| {
+                format!(
+                    " closure={} child={} classify_s={:.4}",
+                    class.route.as_str(),
+                    class.kind,
+                    class.seconds
+                )
+            });
             eprintln!(
-                "IR_QUOTIENT graph={} loops={} route={route} seconds={:.3}{} edges={}",
+                "IR_QUOTIENT graph={} loops={} route={route} seconds={:.3}{} edges={}{closure}",
                 self.graph.name,
                 call.argument.loops,
                 started.elapsed().as_secs_f64(),
@@ -4711,13 +4722,16 @@ impl<'a> Evaluation<'a> {
     /// insertion polynomial), through [`RStarPlan::rstar_child_counterterm`] (automatic
     /// marked line, recursive R* children, Δ-cache under the R* route's key).
     /// `Err(reason)` when the quotient is not an admissible R* support root.
+    /// With the R* root's [`super::plan::ChildClass`] (`None` for a quotient
+    /// that vanishes before R*: no loop, a zero insertion, a negative degree).
+    #[allow(clippy::type_complexity)]
     fn quotient_rstar(
         &self,
         call: &CountertermCall,
         insertion: &Atom,
-    ) -> Result<std::result::Result<Atom, String>> {
+    ) -> Result<std::result::Result<(Atom, Option<super::plan::ChildClass>), String>> {
         if call.argument.loops == 0 || insertion.is_zero() {
-            return Ok(Ok(Atom::Zero));
+            return Ok(Ok((Atom::Zero, None)));
         }
         // The decorated vertex carries the insertion's own momentum degree:
         // R* power-counts UV and IR subgraphs with it (the massive forest
@@ -4733,7 +4747,7 @@ impl<'a> Evaluation<'a> {
         )?;
         let support = &call.argument.remaining;
         if graph.compute_dod(support) < 0 {
-            return Ok(Ok(Atom::Zero));
+            return Ok(Ok((Atom::Zero, None)));
         }
         if !RStarPlan::admits_support_root(&graph, support) {
             return Ok(Err("support_structure".into()));
@@ -4752,7 +4766,7 @@ impl<'a> Evaluation<'a> {
             // B.4: the route of the quotient's R* root is counted as
             // `uv_child_quotient:<route>:<kind>`.
             super::plan::mark_quotient_child();
-            RStarPlan::rstar_child_counterterm(
+            RStarPlan::rstar_child_counterterm_classified(
                 &cache,
                 &graph,
                 support,
@@ -4769,7 +4783,7 @@ impl<'a> Evaluation<'a> {
                 call.argument.remaining.string_label()
             )
         })?;
-        Ok(Ok(delta))
+        Ok(Ok((delta.0, Some(delta.1))))
     }
 
     fn ir_forest(&mut self, forest: &IrForestTerm, insertion: &Atom) -> Result<Atom> {
@@ -5900,19 +5914,62 @@ pub(super) fn child_crown_routing(
     let mut edges = inflow.into_iter();
     let (x0, s0) = edges.next().expect("two crown edges");
     let (x1, s1) = edges.next().expect("two crown edges");
-    let routing = vec![symbolica::id::Replacement::new(
+    Ok(Some((
+        x0,
+        vec![two_point_sigma(x0, s0, x1, s1)],
+        SelfEnergyCrown::TwoPoint,
+    )))
+}
+
+/// B.4: `σ: Q(x1, ..) -> -s0 s1 Q(x0, ..)` of a two-point crown, `s = +1`
+/// for an edge whose momentum flows into the support and `-1` otherwise:
+/// momentum conservation `s0 Q(x0) + s1 Q(x1) = 0` through the support.
+pub(super) fn two_point_sigma(
+    x0: EdgeIndex,
+    s0: i64,
+    x1: EdgeIndex,
+    s1: i64,
+) -> symbolica::id::Replacement {
+    symbolica::id::Replacement::new(
         symbolica::function!(GS.emr_mom, usize::from(x1), crate::utils::W_.x___).to_pattern(),
         Atom::num(-s0 * s1)
             * symbolica::function!(GS.emr_mom, usize::from(x0), crate::utils::W_.x___),
-    )];
-    Ok(Some((x0, routing, SelfEnergyCrown::TwoPoint)))
+    )
+}
+
+/// B.4: the crown of a child plan for an error message: each non-dummy
+/// crown half-edge as `<edge>:<in|out|paired>`, `+s` on a necklace strand.
+pub(super) fn crown_description(plan: &RStarPlan, graph: &Graph) -> String {
+    use linnet::half_edge::involution::{Flow, HedgePair};
+    let Some(crown) = &plan.root_boundary else {
+        return "no crown (a diagram root)".into();
+    };
+    let strands = super::plan::necklace_strands(graph);
+    graph
+        .iter_edges_of(crown)
+        .map(|(pair, edge, _)| {
+            let flow = match pair {
+                HedgePair::Split {
+                    split: Flow::Sink, ..
+                }
+                | HedgePair::Unpaired {
+                    flow: Flow::Sink, ..
+                } => "in",
+                HedgePair::Split { .. } | HedgePair::Unpaired { .. } => "out",
+                HedgePair::Paired { .. } => "paired",
+            };
+            let strand = if strands.contains(&edge) { "+s" } else { "" };
+            format!("{}:{flow}{strand}", usize::from(edge))
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// B.4: the coefficient `c` of a closed Dirac self-energy child, which must be
 /// free of every momentum: `p^2` (`p_squared`, the compact `dot(p, p)`) may
 /// remain only as a power that cancels (it is replaced by a marker that must
 /// drop out); any other momentum is an error.
-fn momentum_free_coefficient(value: &Atom, p_squared: &Atom) -> Result<Atom> {
+pub(super) fn momentum_free_coefficient(value: &Atom, p_squared: &Atom) -> Result<Atom> {
     let expanded = value.expand();
     if !expanded.contains_symbol(GS.emr_mom) {
         return Ok(expanded);

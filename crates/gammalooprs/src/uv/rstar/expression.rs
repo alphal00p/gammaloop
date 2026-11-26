@@ -1714,7 +1714,20 @@ impl RStarIntegrand {
     /// Minkowski slots of one representation; `None` otherwise. They span the
     /// momentum-independent rank-four tensors in `d` dimensions, the tensor
     /// structure of a logarithmically divergent four-point counterterm.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn isotropic_boundary(graph: &Graph, support: &SuBitGraph) -> Result<Option<[Atom; 3]>> {
+        Ok(Self::isotropic_boundary_with(graph, support)?.ok())
+    }
+
+    /// [`Self::isotropic_boundary`] with the decline reason (`parity_odd`,
+    /// `implicit_slot`, `slots:<n>` or `slot_rep`): the reason a child of
+    /// the isotropic shape is refused by the closure is a
+    /// `strict::fallback` (beta skeleton mode B.4,
+    /// [`super::plan::RStarPlan::classify_child`]).
+    pub(super) fn isotropic_boundary_with(
+        graph: &Graph,
+        support: &SuBitGraph,
+    ) -> Result<std::result::Result<[Atom; 3], String>> {
         let cooking = CookSettings::indices()
             .with_mode(CookMode::ReversibleEncoding)
             .with_representation_payloads(true, true);
@@ -1734,13 +1747,13 @@ impl RStarIntegrand {
             .iter()
             .any(|symbol| numerator.contains_symbol(*symbol))
         {
-            return Ok(None);
+            return Ok(Err("parity_odd".into()));
         }
         let tensor = SymbolicTensor::infer(cooking.try_cook(numerator.as_view())?)?;
         let mut slots = Vec::new();
         for slot in tensor.structure().logical_slots() {
             let spenso::structure::partial::PartialIndex::Explicit(index) = slot.aind else {
-                return Ok(None);
+                return Ok(Err("implicit_slot".into()));
             };
             slots.push(
                 slot.rep()
@@ -1748,22 +1761,22 @@ impl RStarIntegrand {
             );
         }
         let minkowski: spenso::structure::representation::LibraryRep = Minkowski {}.into();
-        if slots.len() != 4
-            || slots
-                .iter()
-                .any(|slot| slot.rep() != slots[0].rep() || slot.rep().rep != minkowski)
+        if slots.len() != 4 {
+            return Ok(Err(format!("slots:{}", slots.len())));
+        }
+        if slots
+            .iter()
+            .any(|slot| slot.rep() != slots[0].rep() || slot.rep().rep != minkowski)
         {
-            return Ok(None);
+            return Ok(Err("slot_rep".into()));
         }
         let metric = |a: usize, b: usize| ETS.metric(slots[a].to_atom(), slots[b].to_atom());
-        Ok(Some(
-            [
-                metric(0, 1) * metric(2, 3),
-                metric(0, 2) * metric(1, 3),
-                metric(0, 3) * metric(1, 2),
-            ]
-            .map(|pairing| cooking.uncook(pairing.as_view())),
-        ))
+        Ok(Ok([
+            metric(0, 1) * metric(2, 3),
+            metric(0, 2) * metric(1, 3),
+            metric(0, 3) * metric(1, 2),
+        ]
+        .map(|pairing| cooking.uncook(pairing.as_view()))))
     }
 
     /// The Dirac closure of a UV child with one open Dirac line, when its
@@ -1786,6 +1799,7 @@ impl RStarIntegrand {
     /// each open spinor slot must occur only in gamma matrices, the one only
     /// as their row and the other only as their column. `Tr[1]` is the
     /// dimension of the bispinor representation, as idenso traces it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn dirac_boundary(
         graph: &Graph,
         support: &SuBitGraph,

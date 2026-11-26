@@ -550,7 +550,10 @@ pub(crate) enum ChildRoute {
     /// - `QQ+h:m2s0:w2`, `cc+h:m0s0:w2`, `Q+n2+h`, `c+n2+h` (hole-tensor
     ///   bubbles, `e_j(p_near)` times a scalar constant): `e_j` factored out;
     /// - `Q+n2`, `c+n2`, `q+n2:m0s0:w0` (scalar bubble chains): closure 1;
-    /// - `cc:m0s0:w2` (G/H ghost two-point, `c p_cbar.p`): a scalar in `p`.
+    /// - `cc:m0s0:w2` (G/H ghost two-point, `c p_cbar.p`): a scalar in `p`;
+    /// - dressed children (`+d`, a hole wholly inside, e.g. `QQ+d:m3s0:w1`,
+    ///   `Qcc+d:m1s0:w1`): the closure of the same kind without the hole
+    ///   (the hole tensor is contracted inside).
     Open,
 }
 
@@ -633,13 +636,18 @@ pub(super) fn necklace_strands(graph: &Graph) -> BTreeSet<EdgeIndex> {
 ///   bubble, the other strand of that bubble on the crown) or `q+n2+h` (the
 ///   first bubble of a quark hole's chain of two or more bubbles: the near
 ///   boundary edge and the two strands of the next bubble);
-/// - `+h`: the support holds a hole's coefficient vertex
-///   (`scalar_insertion_0`, carrying `e_j(p_near)` with the slots of both
-///   boundary half-edges; the far slot has no crown edge when the chain's
-///   far end is outside the child), e.g. `qq+h` (a one-bubble quark hole);
-/// - else `+o`: the numerator has one Minkowski slot more than the child has
+/// - `+h`: a hole-tensor bubble: the support holds a hole's coefficient
+///   vertex (`scalar_insertion_0`, carrying `e_j(p_near)` with the slots of
+///   both boundary half-edges) whose near boundary edge is a crown edge (the
+///   far slot has no crown edge when the chain's far end is outside the
+///   child), e.g. `qq+h` (a one-bubble quark hole); `+o` is not given;
+/// - else `+d`: a dressed child, a hole wholly inside the support (its
+///   coefficient vertex and both boundary edges), e.g. `QQ+d:m2s0:w2` (a
+///   dressed gluon self-energy, which needs `p`, unlike `QQ+h:m2s0:w2`);
+/// - and `+o`: the numerator has one Minkowski slot more than the child has
 ///   vector legs (the zero-momentum operator leg of a vertex function, owned
-///   by its vertex, with no crown edge), e.g. `QQ+o` (the survey's `QQZ`).
+///   by its vertex, with no crown edge), e.g. `QQ+o` (the survey's `QQZ`),
+///   `QQ+d+o` (a dressed one).
 ///
 /// A label only (the census and the log): no route reads it.
 fn child_legs(graph: &Graph, support: &SuBitGraph, model: &Model, minkowski: usize) -> String {
@@ -668,18 +676,35 @@ fn child_legs(graph: &Graph, support: &SuBitGraph, model: &Model, minkowski: usi
             None => "?".to_owned(),
         });
     }
-    let hole = support
-        .included_iter()
-        .any(|hedge| graph[graph.node_id(hedge)].name.value == "scalar_insertion_0");
+    // The holes' coefficient vertices on the support. A hole-tensor bubble
+    // (`+h`) has the near boundary edge of one on its crown (`e_j(p_near)` in
+    // a crown momentum); a dressed child (`+d`) has a hole wholly inside (the
+    // near boundary edge on the support). A 1PI child holding a coefficient
+    // vertex is one or the other: a boundary edge of a hole is a bridge of
+    // every subgraph that does not hold the hole's whole chain and its far
+    // boundary edge as well.
+    let coefficient = |hedge: linnet::half_edge::involution::Hedge| {
+        let edge = graph[&hedge];
+        graph[graph.node_id(hedge)].name.value == "scalar_insertion_0"
+            && !strands.contains(&edge)
+            && !graph[edge].is_dummy
+    };
+    let bubble = crown.included_iter().any(coefficient);
+    let dressed = !bubble && support.included_iter().any(coefficient);
     names.sort();
     let mut legs = names.concat();
     if chain != 0 {
         legs.push_str(&format!("+n{chain}"));
     }
-    if hole {
+    if bubble {
         legs.push_str("+h");
-    } else if minkowski == vectors + 1 {
-        legs.push_str("+o");
+    } else {
+        if dressed {
+            legs.push_str("+d");
+        }
+        if minkowski == vectors + 1 {
+            legs.push_str("+o");
+        }
     }
     legs
 }
@@ -1586,7 +1611,8 @@ impl RStarPlan {
                 // GAMMALOOP_MASSIVE_ROUTES=check: the value p-only would use
                 // (R* on the massless support) against today's at M = 0.
                 let check_started = Instant::now();
-                let rstar = Self::rstar_child_counterterm(
+                // Not a use of the child: its route is not counted (B.4).
+                let (rstar, _) = Self::rstar_child_counterterm_census(
                     &cache,
                     graph,
                     support,
@@ -1595,6 +1621,7 @@ impl RStarPlan {
                     settings,
                     self.uv_children,
                     self.uv_child_closure,
+                    false,
                 )?;
                 let at_zero = polynomial
                     .replace(*super::REFERENCE_MASS_SQUARED)
@@ -1709,6 +1736,7 @@ impl RStarPlan {
     /// under a key distinct from the massive route's raw entries. The result
     /// is identified (it carries no auxiliary UV mass) and is free of every
     /// reference mass.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn rstar_child_counterterm(
         cache: &Arc<CountertermCache>,
         graph: &Graph,
@@ -1726,14 +1754,27 @@ impl RStarPlan {
     }
 
     /// What the child `support` is and its route under `closure`
-    /// ([`ChildClass`]) at the Taylor degree `degree`: the isotropic closure
-    /// when it applies to the child's loops, the degree is 0 and the
-    /// numerator has exactly four open Minkowski slots of one representation
-    /// and no parity-odd symbol ([`super::expression::RStarIntegrand::isotropic_boundary`]);
-    /// else the Dirac closure when it applies and the child has one open Dirac
-    /// line of unique structure ([`super::expression::RStarIntegrand::dirac_boundary`]);
-    /// else the open tensor. A pure function of the child's numerator and
-    /// degree, decided on every use (hits of the Δ cache included).
+    /// ([`ChildClass`]) at the Taylor degree `degree`. The route is fixed by
+    /// the child's shape ([`ChildKind`]: open slots and degree) and the
+    /// configured closure:
+    /// - the isotropic closure for a degree-0 child with exactly four open
+    ///   Minkowski slots and no other slot, when the isotropic closure applies
+    ///   to its loops ([`super::expression::RStarIntegrand::isotropic_boundary`]);
+    /// - the Dirac closure for a child with two bispinor slots and no other
+    ///   slot that is a degree-0 vertex (one Minkowski slot) or a degree-1
+    ///   self-energy (none), when the Dirac closure applies to its loops
+    ///   ([`super::expression::RStarIntegrand::dirac_boundary`]);
+    /// - the open tensor for every other shape (the to-do list of
+    ///   [`ChildRoute::Open`]).
+    ///
+    /// A child of a closable shape that the closure's own predicate refuses
+    /// (a parity-odd symbol, an implicit slot, mixed representations, no
+    /// consistent Dirac row and column, a spinor outside the gamma matrices)
+    /// is not a classification: it is the `strict::fallback`
+    /// `uv_child_closure_refused` (DESIGN §15.2, a hard error in the strict
+    /// scope; outside it counted, and the child takes the open tensor). A
+    /// pure function of the child's numerator and degree, decided on every
+    /// use (hits of the Δ cache included).
     pub(crate) fn classify_child(
         graph: &Graph,
         support: &SuBitGraph,
@@ -1751,39 +1792,55 @@ impl RStarPlan {
             degree,
         };
         let loops = graph.n_loops(support);
+        let class = |route| ChildClass {
+            kind: kind.clone(),
+            route,
+            seconds: 0.0,
+        };
+        let refused = |closure: &str, reason: String| {
+            super::strict::fallback("uv_child_closure_refused", || {
+                format!(
+                    "graph {} child {} of kind {kind} ({loops} loops): the {closure} closure refuses its numerator ({reason})",
+                    graph.name,
+                    join_edge_ids(&uv_child_edge_ids(graph, support)),
+                )
+            })
+        };
         // A logarithmically divergent child with four open Lorentz slots is a
         // constant isotropic tensor: its three scalar channels in its own root
         // scope instead of the open tensor.
         if degree == 0 && minkowski == 4 && bispinor == 0 && other == 0 && closure.applies(loops)
         {
-            if let Some(pairings) =
-                super::expression::RStarIntegrand::isotropic_boundary(graph, support)?
-            {
-                return Ok(ChildClass {
-                    kind,
-                    route: ChildRoute::Isotropic(pairings),
-                    seconds: 0.0,
-                });
+            match super::expression::RStarIntegrand::isotropic_boundary_with(graph, support)? {
+                Ok(pairings) => return Ok(class(ChildRoute::Isotropic(pairings))),
+                Err(reason) => {
+                    refused("isotropic", reason)?;
+                    return Ok(class(ChildRoute::Open));
+                }
             }
         }
         // One open Dirac line with a unique Dirac structure (degree-0 vertex,
         // degree-1 self-energy): a closed trace.
         if bispinor == 2
+            && other == 0
+            && matches!((minkowski, degree), (1, 0) | (0, 1))
             && let Some(mode) = closure.dirac(loops)
-            && let Some(boundary) =
-                super::expression::RStarIntegrand::dirac_boundary(graph, support, degree)?
         {
-            return Ok(ChildClass {
-                kind,
-                route: ChildRoute::Dirac(mode, boundary),
-                seconds: 0.0,
-            });
+            match super::expression::RStarIntegrand::dirac_boundary_with(
+                graph,
+                support,
+                degree,
+                *super::expression::DIRAC_CLOSURE_INDEX,
+                false,
+            )? {
+                Ok(boundary) => return Ok(class(ChildRoute::Dirac(mode, boundary))),
+                Err(reason) => {
+                    refused("Dirac", reason)?;
+                    return Ok(class(ChildRoute::Open));
+                }
+            }
         }
-        Ok(ChildClass {
-            kind,
-            route: ChildRoute::Open,
-            seconds: 0.0,
-        })
+        Ok(class(ChildRoute::Open))
     }
 
     /// [`Self::rstar_child_counterterm`] with the child's [`ChildClass`]. The
@@ -1801,21 +1858,44 @@ impl RStarPlan {
         route: UvChildrenRoute,
         closure: UvChildClosure,
     ) -> Result<(Atom, ChildClass)> {
+        Self::rstar_child_counterterm_census(
+            cache, graph, support, model, vakint, settings, route, closure, true,
+        )
+    }
+
+    /// [`Self::rstar_child_counterterm_classified`]; `census` false for a
+    /// computation that is not a use of the child (the
+    /// `GAMMALOOP_MASSIVE_ROUTES=check` comparison): its route is not
+    /// counted.
+    #[allow(clippy::too_many_arguments)]
+    fn rstar_child_counterterm_census(
+        cache: &Arc<CountertermCache>,
+        graph: &Graph,
+        support: &SuBitGraph,
+        model: &Model,
+        vakint: &Vakint,
+        settings: &UVgenerationSettings,
+        route: UvChildrenRoute,
+        closure: UvChildClosure,
+        census: bool,
+    ) -> Result<(Atom, ChildClass)> {
         let quotient = QUOTIENT_CHILD.with(|slot| slot.replace(false));
         let degree = child_key_taylor_order(graph, support);
         let classified = Instant::now();
         let mut class = Self::classify_child(graph, support, model, degree, closure)?;
         class.seconds = classified.elapsed().as_secs_f64();
-        super::strict::route(&format!(
-            "{}:{}:{}",
-            if quotient {
-                "uv_child_quotient"
-            } else {
-                "uv_child"
-            },
-            class.route.as_str(),
-            class.kind
-        ));
+        if census {
+            super::strict::route(&format!(
+                "{}:{}:{}",
+                if quotient {
+                    "uv_child_quotient"
+                } else {
+                    "uv_child"
+                },
+                class.route.as_str(),
+                class.kind
+            ));
+        }
         // GAMMALOOP_UV_CHILD_TRUNCATE (when on): the child's Taylor order, in
         // the key as `#uv-child-truncate={mode}@{d}`.
         let mut truncation_degree = None;
