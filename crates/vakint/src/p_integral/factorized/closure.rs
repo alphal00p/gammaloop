@@ -193,6 +193,18 @@ pub(crate) fn line_marker(edge: usize) -> Symbol {
     crate::p_integral::stages::settings_symbol(&format!("vakint::fc_ep_line_{edge}"))
 }
 
+/// The scalar symbol `x_c` of a marker on the CLOSING line (the closing
+/// momentum is the head after the cut: `x_c^m` is the radial weight
+/// `ep(head, m)` of every pattern, [`marked_lines`]).
+pub(crate) fn closing_marker() -> Symbol {
+    crate::p_integral::stages::settings_symbol("vakint::fc_ep_closing")
+}
+
+/// Whether `symbol` is a marker symbol ([`line_marker`] or [`closing_marker`]).
+fn is_marker(symbol: Symbol) -> bool {
+    symbol == closing_marker() || marker_edge(symbol).is_some()
+}
+
 /// The edge of a line-marker symbol ([`line_marker`]).
 fn marker_edge(symbol: Symbol) -> Option<usize> {
     symbol
@@ -210,12 +222,16 @@ fn marker_edge(symbol: Symbol) -> Option<usize> {
 /// `(q_λ²)^(−n) (−q_λ²/μ²)^(−mε)` as the line at power `ν = n + mε`
 /// ([`denominator_terms`]); without one (a pre-expanded sector) it is refused.
 ///
-/// A marker on the CLOSING line `closing` is accepted only in a one-loop
-/// record: its cut graph is loop-free, so every remaining line carries ±head
-/// and the marker is the radial weight `ep(head, m)` of the loop-free rule
-/// ([`lower_loop_free_marked`]); this is where a tagged vertex's marker lands
-/// when its two series edges are merged into the closing line (the four-gluon
-/// seagull, lane-onegraph). Elsewhere a marked closing line is refused.
+/// A marker on the CLOSING line `closing` (where a tagged vertex's marker
+/// lands when its series edges are merged into the closing line: the
+/// four-gluon seagull, lane-onegraph) becomes `x_c^m` ([`closing_marker`]):
+/// the cut makes the closing momentum the head, so in EVERY record (cut graph
+/// loop-free or not) it is the radial weight `ep(head, m)` — the units add to
+/// the context's radial shift, no line of the cut graph changes. Refused when
+/// the closing line's routed momentum carries an external momentum: the
+/// Taylor step expands the massive closing denominator, and the massless
+/// marker `(−q_λ²)^(−mε)` of that line is no power of it (route the external
+/// momenta off the closing line).
 fn marked_lines(value: &FactorizedNumerator, factor: &Atom, closing: usize, taylor: bool) -> Result<Atom> {
     let mut any = false;
     factor.visitor(&mut |part| {
@@ -262,9 +278,20 @@ fn marked_lines(value: &FactorizedNumerator, factor: &Atom, closing: usize, tayl
             error = refusal("an external leg is not a routed propagator".to_owned());
             return;
         }
-        let closing_loop_free = edge.id == closing && loops == 1;
-        if !edge.mass_squared.is_zero() && !closing_loop_free {
-            error = refusal("the marked line is massive (the closing line or a massive propagator)".to_owned());
+        if edge.id == closing {
+            if edge.momentum[loops..].iter().any(|c| *c != 0) {
+                error = refusal(
+                    "a marker on the closing line whose routed momentum carries an external momentum (the Taylor \
+                     step expands the massive closing denominator; route the external momenta off the closing line)"
+                        .to_owned(),
+                );
+                return;
+            }
+            **out = Atom::var(closing_marker()).pow(Atom::num(m));
+            return;
+        }
+        if !edge.mass_squared.is_zero() {
+            error = refusal("the marked line is a massive propagator".to_owned());
             return;
         }
         if !taylor && edge.momentum[loops..].iter().any(|c| *c != 0) {
@@ -2261,7 +2288,7 @@ fn has_line_markers(boundary: &RemainderBoundary) -> bool {
     let marked = |atom: &Atom| {
         let mut found = false;
         atom.visitor(&mut |part| {
-            found |= matches!(part, AtomView::Var(v) if marker_edge(v.get_symbol()).is_some());
+            found |= matches!(part, AtomView::Var(v) if is_marker(v.get_symbol()));
             !found
         });
         found
@@ -2323,7 +2350,7 @@ fn lower_prepared_boundary(
         let mut collect = |atom: &Atom| {
             atom.visitor(&mut |part| {
                 if let AtomView::Var(v) = part
-                    && marker_edge(v.get_symbol()).is_some()
+                    && is_marker(v.get_symbol())
                 {
                     symbols.insert(v.get_symbol());
                 }
@@ -2410,6 +2437,11 @@ fn lower_prepared_boundary(
             for (symbol, variable) in symbols.iter().zip(&variables) {
                 let power = monomial_power(&monomial, variable);
                 if power == 0 {
+                    continue;
+                }
+                if *symbol == closing_marker() {
+                    // the closing momentum is the head: radial weight only
+                    total += power as i64;
                     continue;
                 }
                 let edge = marker_edge(*symbol).expect("a marker symbol");
@@ -2517,7 +2549,7 @@ fn loop_free_markers(numerator: &Atom, head: &Atom) -> Atom {
     let mut replacements = Vec::new();
     numerator.visitor(&mut |part| {
         if let AtomView::Var(v) = part
-            && marker_edge(v.get_symbol()).is_some()
+            && is_marker(v.get_symbol())
         {
             replacements.push(symbolica::id::Replacement::new(
                 part.to_owned().to_pattern(),
@@ -2645,7 +2677,7 @@ pub(crate) fn raised_cut_reference(
                 let mut replacements = Vec::new();
                 numerator.visitor(&mut |part| {
                     if let AtomView::Var(v) = part
-                        && marker_edge(v.get_symbol()).is_some()
+                        && is_marker(v.get_symbol())
                     {
                         replacements.push(symbolica::id::Replacement::new(
                             part.to_owned().to_pattern(),
@@ -2679,6 +2711,19 @@ pub(crate) fn raised_cut_reference(
                     S.ep.call((&line.momentum, 1)).to_pattern(),
                 ));
             }
+            // a closing-line marker: vakint's ep on the closing momentum (the
+            // head), which the raised cut takes as a radial shift
+            let x = Atom::var(closing_marker());
+            for m in 1..=8i64 {
+                replacements.push(symbolica::id::Replacement::new(
+                    x.pow(Atom::num(m)).to_pattern(),
+                    S.ep.call((&boundary.momentum, m)).to_pattern(),
+                ));
+            }
+            replacements.push(symbolica::id::Replacement::new(
+                x.to_pattern(),
+                S.ep.call((&boundary.momentum, 1)).to_pattern(),
+            ));
             numerator = numerator.expand().replace_multiple(&replacements);
             let closure = boundary.closure(pattern);
             let ordinary = &pattern.topology * &numerator;

@@ -303,17 +303,11 @@ fn markers_off_a_routed_propagator_are_refused() {
         let value = record(ROOT_2);
         let settings = settings(RustRedMasterMode::Symbolic);
         let external = value.edges.iter().find(|e| e.is_external()).unwrap().id;
-        let massive = value
-            .edges
-            .iter()
-            .find(|e| !e.mass_squared.is_zero())
-            .unwrap()
-            .id;
         // (a line carrying the external momentum is accepted under the Taylor
-        // step: moving_markers_follow_the_taylor_step)
+        // step: moving_markers_follow_the_taylor_step; a p-free closing line:
+        // a_marker_on_the_closing_line)
         let cases = vec![
             ("an external leg", marker(&value, external, 1)),
-            ("the massive closing line", marker(&value, massive, 1)),
             ("no edge", marker(&value, 999, 1)),
             ("m = 0", marker(&value, markable(&value)[0], 0)),
         ];
@@ -327,7 +321,101 @@ fn markers_off_a_routed_propagator_are_refused() {
             assert!(result.is_err(), "{what}: accepted");
             eprintln!("MARKER refusal {what}: {}", result.err().unwrap());
         }
+        // the closing line carrying the external momentum (Q L2 root2: edge 2
+        // = k1 + p)
+        let carrying = record(ROOT_Q2);
+        let closing = closing_edge(&carrying);
+        assert!(carrying.edge(closing).unwrap().momentum[carrying.loops()..]
+            .iter()
+            .any(|c| *c != 0));
+        let result = evaluate_factorized_closure(
+            &VAKINT,
+            &settings,
+            &[marked(carrying.clone(), &marker(&carrying, closing, 1))],
+            &[carrying.prefactor.total()],
+        );
+        let error = result
+            .err()
+            .expect("a closing line carrying p: accepted")
+            .to_string();
+        assert!(error.contains("closing line"), "{error}");
+        eprintln!("MARKER refusal the closing line carrying p: {error}");
     });
+}
+
+fn closing_edge(value: &FactorizedNumerator) -> usize {
+    let FactorizedKind::Closure(spec) = &value.kind else {
+        unreachable!()
+    };
+    spec.edge
+}
+
+/// A marker on the CLOSING line (where a tagged vertex's marker lands when
+/// its series edges are merged into the closing line, lane-onegraph's
+/// request): the closing momentum is the head after the cut, so the marker is
+/// the radial weight `ep(head, m)` whether the cut graph has loops (two-loop
+/// records: the context's radial shift) or not (one-loop records: the
+/// loop-free rule). Compared with the raised cut (vakint's `ep` on the head,
+/// its radial shift), immediate and staged; also with a cut-line marker in the
+/// same monomial.
+#[test]
+fn a_marker_on_the_closing_line() {
+    // q L3 root2 routes p through its closing line (edge 2 = k1 + p): shifted
+    // k1 → k1 − p, the closing line is p-free
+    let root3 = rerouted_basis(
+        ROOT_3_INSERTION,
+        &[(1, 2), (2, 5)],
+        &[(2, "1,0,0"), (3, "-1,0,1"), (4, "1,0,-1"), (8, "1,1,-1")],
+    );
+    for (name, text) in [
+        ("q L2 root2 (cut graph with a loop)", ROOT_2.to_owned()),
+        ("q L3 child2 (cut graph with a loop)", CHILD_3.to_owned()),
+        (
+            "q L3 root2 rerouted (cut graph with a loop, insertion)",
+            root3,
+        ),
+        (
+            "Q L2 root (one loop, loop-free cut)",
+            include_str!("fixtures/factorized/Q-L2-root-Q_L2_17-id2.record.txt").to_owned(),
+        ),
+    ] {
+        let value = record(&text);
+        let closing = closing_edge(&value);
+        assert!(
+            value.edge(closing).unwrap().momentum[value.loops()..]
+                .iter()
+                .all(|c| *c == 0),
+            "{name}"
+        );
+        let free = (0..value.vertices.len())
+            .find(|&i| {
+                value
+                    .insertions
+                    .iter()
+                    .all(|ins| ins.vertex != value.vertices[i].id)
+            })
+            .unwrap();
+        let at = |factor: &Atom| {
+            let mut v = value.clone();
+            v.vertices[free].factor = &v.vertices[free].factor * factor;
+            v
+        };
+        for m in 1..=2 {
+            check(
+                &format!("{name}: closing m={m}"),
+                at(&marker(&value, closing, m)),
+                RustRedMasterMode::Symbolic,
+            );
+        }
+        if value.loops() >= 2 {
+            let line = markable(&value)[0];
+            check(
+                &format!("{name}: closing m=1 and line {line} m=1"),
+                at(&(marker(&value, closing, 1) * marker(&value, line, 1))),
+                RustRedMasterMode::Symbolic,
+            );
+        }
+    }
 }
 
 /// One-loop records: after the cut nothing is left to integrate and the marked
