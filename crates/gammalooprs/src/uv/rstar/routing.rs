@@ -30,11 +30,11 @@
 //! Taylor, `RR_TAYLOR` with `|P_i|` and `|D_j|`.
 
 use std::{
-    collections::{BTreeMap, BinaryHeap},
+    collections::{BTreeMap, BTreeSet, BinaryHeap},
     sync::LazyLock,
 };
 
-use eyre::{Result, eyre};
+use eyre::{Result, ensure, eyre};
 use linnet::half_edge::{
     involution::{EdgeIndex, HedgePair},
     subgraph::{Inclusion, InternalSubGraph, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps},
@@ -443,6 +443,7 @@ pub(crate) fn guided_shrunken_sub_lmb(
     rule: RootRouting,
     marked: Option<EdgeIndex>,
     numerator: Option<symbolica::atom::AtomView<'_>>,
+    avoid: &BTreeSet<EdgeIndex>,
 ) -> Result<Option<(LoopMomentumBasis, SteinerReport)>> {
     let g = &graph.underlying;
     let remainder = outer.subtract(&shrunken.filter);
@@ -459,7 +460,9 @@ pub(crate) fn guided_shrunken_sub_lmb(
             );
         }
     }
-    let weight = |edge: EdgeIndex| rule.weight(edge, marked);
+    let weight = |edge: EdgeIndex| {
+        rule.weight(edge, marked) + if avoid.contains(&edge) { HOLE_EDGE_WEIGHT } else { 0 }
+    };
     let production = graph
         .shrunken_sub_lmb(outer, shrunken, externals.clone())
         .ok();
@@ -573,6 +576,37 @@ pub(crate) fn minimal_report(
     })
 }
 
+/// The Steiner weight added to a tagged-vertex line (lane-onegraph): larger
+/// than any path of ordinary propagators.
+const HOLE_EDGE_WEIGHT: u64 = 1_000_000_000;
+
+/// The edges of `region` incident to a vertex whose numerator carries an
+/// ε-dependent power (a tagged skeleton vertex, `(−Q²/μ²)^(−mε)`).
+pub(crate) fn analytic_line_edges(graph: &Graph, region: &SuBitGraph) -> BTreeSet<EdgeIndex> {
+    use symbolica::atom::{AtomCore, AtomView};
+    let tagged = |node: linnet::half_edge::NodeIndex| {
+        let value = &graph.underlying[node].num.value;
+        let mut found = false;
+        if value.contains_symbol(crate::utils::GS.dim_epsilon) {
+            value.visitor(&mut |part| {
+                found |= matches!(part, AtomView::Pow(p)
+                    if p.get_exp().contains_symbol(crate::utils::GS.dim_epsilon));
+                !found
+            });
+        }
+        found
+    };
+    let mut edges = BTreeSet::new();
+    for (pair, edge, _) in graph.underlying.iter_edges_of(region) {
+        if let HedgePair::Paired { source, sink } = pair
+            && (tagged(graph.underlying.node_id(source)) || tagged(graph.underlying.node_id(sink)))
+        {
+            edges.insert(edge);
+        }
+    }
+    edges
+}
+
 /// The remainder basis under the current [`mode`]: the production
 /// `shrunken_sub_lmb`, or the guided one.
 pub(crate) fn remainder_basis(
@@ -584,6 +618,18 @@ pub(crate) fn remainder_basis(
     numerator: Option<symbolica::atom::AtomView<'_>>,
 ) -> Result<LoopMomentumBasis> {
     let rule = mode()?;
+    // lane-onegraph: a tagged skeleton vertex carries (−Q²/μ²)^(−mε) on its
+    // line; the boundary momenta are routed around such lines (a prohibitive
+    // weight in the Steiner guide), so the line weight sees loop momenta only
+    // and is never Taylor-expanded in an outer momentum. Value neutral (R*
+    // is routing independent); the enumerating rules ignore weights, so a
+    // tagged remainder takes the weighted shortest guide.
+    let avoid = analytic_line_edges(graph, &outer.subtract(&shrunken.filter));
+    let rule = if !avoid.is_empty() && (rule == RootRouting::Default || rule.enumerates()) {
+        RootRouting::Shortest
+    } else {
+        rule
+    };
     if rule != RootRouting::Default
         && let Some((lmb, _)) = guided_shrunken_sub_lmb(
             graph,
@@ -593,13 +639,25 @@ pub(crate) fn remainder_basis(
             rule,
             marked,
             numerator,
+            &avoid,
         )?
     {
         return Ok(lmb);
     }
-    graph
+    let lmb = graph
         .shrunken_sub_lmb(outer, shrunken, externals)
-        .map_err(|e| eyre!("{e}"))
+        .map_err(|e| eyre!("{e}"))?;
+    // No guide (a remainder without boundary flow): the production basis,
+    // provided no tagged-vertex line carries an external momentum in it.
+    for &edge in &avoid {
+        ensure!(
+            lmb.ext_atom::<symbolica::atom::Atom>(edge, crate::utils::GS.emr_mom, &[], true)
+                .is_zero(),
+            "{}: the tagged-vertex line {edge:?} carries an external momentum and no routing guide avoids it",
+            graph.name
+        );
+    }
+    Ok(lmb)
 }
 
 #[cfg(test)]
