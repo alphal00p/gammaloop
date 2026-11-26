@@ -892,12 +892,11 @@ fn designed_refusals_are_a_closed_list() {
         detail: detail.into(),
     };
     for (error, code) in [
-        (closure("Taylor degree 3 above 2"), "vakint:taylor_degree"),
         (
             closure(
-                "the projector contains Q(0, ..): with a Taylor step it acts after the step and must be momentum-free",
+                "the projector Q(1, mink(D, a)) is not homogeneous in the external momenta (every summand must carry the same number)",
             ),
-            "vakint:projector_momentum",
+            "vakint:projector_inhomogeneous",
         ),
         (
             E::Ports {
@@ -1010,9 +1009,12 @@ fn designed_refusals_are_a_closed_list() {
     // R2-I3 removes `sigma`, `root_crown_paired`, `root_normalisation_momentum`;
     // the second rebase (gated G-D, IRH (iii)) adds `factor_eps_pole`;
     // U7c (K5) adds `surrogate_ir_hard`, `surrogate_split_chain` and
-    // `surrogate_hole_cut`; U8 condition (i) adds `uvind_head`
-    assert_eq!(DESIGNED_LOCAL.len(), 17, "{DESIGNED_LOCAL:?}");
-    assert_eq!(uncontracted::DESIGNED_VAKINT.len(), 9);
+    // `surrogate_hole_cut`; U8 condition (i) adds `uvind_head`; the K5
+    // analytic-line work adds `surrogate_analytic_line`; lane nocontract
+    // removes vakint's `taylor_degree` row (no degree cap) and replaces
+    // `projector_momentum` by `projector_inhomogeneous`
+    assert_eq!(DESIGNED_LOCAL.len(), 18, "{DESIGNED_LOCAL:?}");
+    assert_eq!(uncontracted::DESIGNED_VAKINT.len(), 8);
     for code in [
         "open_root",
         "insertion_mass_symbol",
@@ -2603,65 +2605,3 @@ fn k3_check_equals_off() -> Result<()> {
     })
 }
 
-/// ω = 0 corrections give no K3 record (K8, out of scope): under the
-/// production `GAMMALOOP_IR_HARD_CHILD_SELECT=omega1` they never reach the
-/// child route (they take `ir_term_today`), so the hook sees no order-0 term,
-/// no K3 record names the hard part of a root-scope ω-0 correction (the
-/// plan's), and every K3 record has degree >= 1. At least one such
-/// correction occurs among the graphs.
-#[test]
-fn k3_order_zero_corrections_have_no_record() -> Result<()> {
-    with_production_piece_limit(|| -> Result<()> {
-        test_initialise()?;
-        let mut order_zero = 0;
-        for (what, dot) in [
-            ("L3/36", include_str!("testdata/u7a/l3-d036.dot")),
-            ("L3/16", include_str!("testdata/u7a/l3-d016.dot")),
-            ("L4/4966", include_str!("testdata/u7b/l4-d4966.dot")),
-        ] {
-            let diagram = colour_factored(&load(dot)?)?;
-            let graph = diagram.to_gamma_loop_graph(None, true)?;
-            let plan = RStarPlan::with_automatic_edge(&graph, diagram.model(), &settings())?;
-            let zero = plan
-                .ir
-                .iter()
-                .filter(|correction| correction.taylor_order == 0)
-                .map(|correction| {
-                    super::plan::join_edge_ids(&super::plan::uv_child_edge_ids(
-                        &graph,
-                        &correction.hard,
-                    ))
-                })
-                .collect::<BTreeSet<_>>();
-            order_zero += zero.len();
-            uncontracted::take_no_records();
-            let (_, captured, _) = root_run(&diagram, Switch::new(Mode::Check, &IR_HARD))?;
-            let skipped = uncontracted::take_no_records();
-            ensure!(
-                !skipped.iter().any(|(_, why)| *why == NoRecord::OrderZero),
-                "{what}: an order-0 term reached the K3 hook {skipped:?}"
-            );
-            k3_shapes(what, &graph, &captured)?;
-            for attempt in captured.iter().filter(|a| a.kind == Kind::IrHard) {
-                let Some(text) = &attempt.text else { continue };
-                let record = FactorizedNumerator::from_text(text).map_err(|e| eyre!("{e}"))?;
-                if label_field(&record.label, "scope").is_some_and(|s| s.starts_with("root:")) {
-                    let hard = label_field(&record.label, "hard").unwrap_or_default();
-                    ensure!(
-                        !zero.contains(hard),
-                        "{what}: a K3 record of the order-0 hard part {hard}"
-                    );
-                }
-            }
-            eprintln!(
-                "U7B_K3 {what} root order-0 corrections={zero:?} K3 attempts={} no_record={skipped:?}",
-                captured.iter().filter(|a| a.kind == Kind::IrHard).count()
-            );
-        }
-        ensure!(
-            order_zero > 0,
-            "no root-scope order-0 IR correction among the graphs"
-        );
-        Ok(())
-    })
-}

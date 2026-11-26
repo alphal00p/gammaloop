@@ -488,7 +488,7 @@ fn identity_names_mode_kinds_and_strictness() {
         }]
     );
     for designed in [
-        "vakint:taylor_degree",
+        "vakint:projector_inhomogeneous",
         "vakint:all_massive",
         "pint6_dump",
         "insertion_mass_symbol",
