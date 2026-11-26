@@ -1177,13 +1177,15 @@ impl MassiveClosure {
         }
         // External review 3, finding 2: as lower_direct_explained, on the
         // blocks and coefficients the numerator is assembled from.
-        if Self::can_change_scaleless_sector(
-            topology,
-            terms
-                .iter()
-                .flat_map(|(block, coefficient)| [&blocks[*block], coefficient]),
-            settings,
-        ) {
+        // Each block is examined once per boundary (the blocks are shared by
+        // all patterns), each coefficient here.
+        if Self::can_change_scaleless_sector(topology, terms.iter().map(|(_, coefficient)| coefficient), settings)
+            || terms.iter().any(|(block, _)| {
+                cache.block_changes_sector(*block, || {
+                    Self::can_change_scaleless_sector(&Atom::Zero, [&blocks[*block]], settings)
+                })
+            })
+        {
             return Ok(Err(SCALELESS_SECTOR_DECLINE));
         }
         let matching = std::time::Instant::now();
@@ -3918,9 +3920,7 @@ const SCALELESS_SECTOR_DECLINE: &str =
 /// A loop momentum under a power that is not a non-negative integer, or
 /// under `exp`, `log`, `sqrt`, `sin` or `cos` (external review 3, finding 2).
 pub(crate) fn has_loop_reciprocal(numerator: &Atom) -> bool {
-    if !numerator.contains_symbol(S.k) {
-        return false;
-    }
+    // One walk: only power and function nodes look into their arguments.
     let transcendental = [
         Symbol::EXP,
         Symbol::LOG,
