@@ -1858,6 +1858,12 @@ pub(super) fn evaluate_validated(
     prefactor: &Atom,
 ) -> Result<ClosureRecordValue> {
     let (local, pole_order, returned_terms) = closure_settings(settings, value, spec)?;
+    let _key_dump = crate::rustred_evaluation::p_integral::key_dump_context(|| {
+        format!(
+            "stage=reduce depth={returned_terms} raise={pole_order} terms={} label={}",
+            local.number_of_terms_in_epsilon_expansion, value.label
+        )
+    });
     let epsilon_symbol = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
     let prepared = prepare(vakint, &local, value, spec, prefactor)?;
     evaluate_prepared(
@@ -2576,7 +2582,8 @@ pub fn lower_factorized_closure_staged(
         super::check_marked_entry(value, prefactor, epsilon_symbol, None).map_err(refused)?;
         super::check_entry_names(value, prefactor, settings).map_err(refused)?;
         super::check_data_atoms_catalogue(value, vakint).map_err(refused)?;
-        let (local, pole_order, _) = closure_settings(settings, value, spec).map_err(refused)?;
+        let (local, pole_order, returned_terms) =
+            closure_settings(settings, value, spec).map_err(refused)?;
         let prepared = prepare(vakint, &local, value, spec, prefactor).map_err(refused)?;
         // The external tensors: content-addressed placeholders.
         let view = caller_view(value).map_err(refused)?;
@@ -2644,6 +2651,17 @@ pub fn lower_factorized_closure_staged(
         stats.wall_seconds = resources.wall_seconds;
         stats.peak_rss_bytes = resources.peak_rss_after_bytes;
         if let Some((mut capture, record_stats)) = lowered {
+            crate::rustred_evaluation::p_integral::key_dump_captured(
+                || {
+                    format!(
+                        "stage=lower depth={returned_terms} raise={pole_order} terms={} label={}",
+                        local.number_of_terms_in_epsilon_expansion, value.label
+                    )
+                },
+                capture
+                    .rows()
+                    .map(|row| (row.loops, row.presentation, row.powers)),
+            );
             capture.add_tensors(table)?;
             total.propagator_requests += record_stats.propagator_requests;
             total.accounting.inputs += record_stats.accounting.inputs;
