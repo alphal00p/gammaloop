@@ -2080,8 +2080,12 @@ pub(super) fn build_boundary(
     // whose radial factor `dot(p,p)` is a function but not a topology.
     for pattern in &patterns {
         match closure_route(&pattern.cut, true)? {
-            ClosureRoute::Direct => {}
-            ClosureRoute::Tree | ClosureRoute::Legacy => {
+            // A tree cut (a one-loop remainder): vakint closes the loop-free
+            // pattern exactly and refuses, in every mode, any cut that is not
+            // a rational times integer powers of the closing square (lane
+            // vakint-single-route, fix B).
+            ClosureRoute::Direct | ClosureRoute::Tree => {}
+            ClosureRoute::Legacy => {
                 declined!(Decline::new(
                     "cut",
                     "a non-topo cut (a tree cut's radial factor)"
