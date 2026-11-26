@@ -2158,11 +2158,14 @@ pub fn lower_factorized_closure_staged(
                 let direct = boundary.patterns.iter().all(
                     |p| matches!(p.topology.as_view(), AtomView::Fun(f) if f.get_symbol() == S.topo),
                 );
-                let lower = record_options(boundary.patterns.len())?;
                 Some(if direct {
+                    let lower = record_options(boundary.patterns.len())?;
                     boundary.lower_staged(vakint, &local, BoundaryOptions::default(), &lower)?
                 } else {
+                    // one certificate per closure input handed to the batch
+                    // (not per boundary pattern: the counts differ)
                     let ordinary = boundary.ordinary();
+                    let lower = record_options(ordinary.len())?;
                     crate::p_integral::MassiveClosure::lower_batch_staged(
                         vakint, &local, &ordinary, &lower,
                     )?
