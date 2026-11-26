@@ -1630,6 +1630,25 @@ impl<'a> Evaluation<'a> {
     /// of the physical momentum of the caller's normalisation. A closure
     /// carrying `p` raises the root Taylor degree ([`Self::root_taylor_order`]).
     fn closing_root_with(mut self, kind: RootClosure, external: EdgeIndex) -> Result<Self> {
+        // A closure carrying p raises the root Taylor degree by its degree
+        // k: T^(w+k)(c X) = c T^w(X) holds for the whole Taylor polynomial,
+        // so the top-level mass compensation commutes with the shift only in
+        // keep mode; drop / drop-odd pick ABSOLUTE orders and returned the
+        // keep result plus 2 I2(R) nf M^2/(eps p^2) on Q_L1_2 (audit
+        // astra-impl-1b finding 8). Enforced here, where the closure is
+        // installed, so that every caller (skeleton-probe, the smart-closure
+        // API, the ladder run) inherits it.
+        if kind.degree() > 0
+            && let Some(mode) = self.top_mass.filter(|mode| *mode != TopMassTerms::Keep)
+        {
+            return Err(eyre!(
+                "root closure {} raises the root Taylor degree by {}: GAMMALOOP_RSTAR_TOP_MASS_TERMS={} is not admitted \
+                 with a positive-degree closure (only keep commutes with the shift; audit 1b finding 8)",
+                kind.as_str(),
+                kind.degree(),
+                mode.as_str()
+            ));
+        }
         super::strict::route(&format!("root_closure:{}", kind.as_str()));
         self.root_closure = Some(RStarIntegrand::root_closure_of(
             self.graph,
