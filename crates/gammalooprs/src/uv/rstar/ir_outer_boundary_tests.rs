@@ -210,7 +210,13 @@ fn ir_outer_boundary_equals_the_expanded_path() -> Result<()> {
                 "{name}: check mode must compare every boundary term"
             );
             ensure!(
-                !on_census.keys().any(|key| key.starts_with("fallback:")),
+                // GammaLoop-side fallbacks; vakint's own (`fallback:vakint_*`,
+                // e.g. the finaliser's joint expansion, lane vsr-d) are merged
+                // into the census since vakint's strict scope and are counted
+                // by the ladder (GAMMALOOP_VAKINT_STRICT=count), not this lane's.
+                !on_census
+                    .keys()
+                    .any(|key| key.starts_with("fallback:") && !key.starts_with("fallback:vakint_")),
                 "{name}: fallbacks in mode on: {on_census:?}"
             );
             let difference = (&off - &on).expand();
@@ -232,7 +238,11 @@ fn ir_outer_boundary_equals_the_expanded_path() -> Result<()> {
     })
 }
 
-/// The strict rule: inside the strict scope the boundary may not be
+/// The strict rule: inside the (GammaLoop) strict scope the boundary may not be
+/// bypassed. Only idenso's scope is entered, as the ladder does with
+/// `GAMMALOOP_VAKINT_STRICT=count`: vakint's own finaliser fallback
+/// (`fallback:vakint_finalize_joint_expansion`, an ordinary remainder of
+/// L3/6) is not this lane's rule. The boundary may not be
 /// bypassed — mode off is a hard error at the first admitted IR outer
 /// term (one or more loops), naming the graph, correction, term and forest; mode on runs.
 #[test]
@@ -244,11 +254,11 @@ fn bypassing_the_ir_outer_boundary_is_a_strict_error() -> Result<()> {
         for (name, dot) in FIXTURES {
             let fixture = Fixture::new(name, dot)?;
             let _ = census();
-            let on = super::strict::in_strict_scope(|| fixture.run(&vakint, IrOuterBoundary::On));
+            let on = idenso::strict::in_strict_scope(|| fixture.run(&vakint, IrOuterBoundary::On));
             let on_census = census();
             let boundary = scopes(&on_census, "route:ir_outer_boundary")
                 + scopes(&on_census, "route:ir_outer_boundary_l1");
-            let off = super::strict::in_strict_scope(|| fixture.run(&vakint, IrOuterBoundary::Off));
+            let off = idenso::strict::in_strict_scope(|| fixture.run(&vakint, IrOuterBoundary::Off));
             let _ = census();
             match (boundary, off) {
                 (0, off) => {

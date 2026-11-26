@@ -5584,9 +5584,11 @@ impl<'a> Evaluation<'a> {
     ///   `one_loop_tree_cut` is lifted on this base, lane vakint-single-route
     ///   fix B), the remainder boundary ([`Self::integrate_ir_boundary`];
     ///   check mode compares both routes);
-    /// - any other reason at a closed top-level root:
-    ///   `fallback:ir_outer_not_admitted` (an error in the strict scope);
-    ///   elsewhere `route:ir_outer_not_admitted:{scope}:{reason}`.
+    /// - any other reason at a closed top-level root, or for a hard remainder
+    ///   of two or more loops in any scope: `fallback:ir_outer_not_admitted`
+    ///   (an error in the strict scope: such a term has no second route);
+    ///   otherwise (a one-loop hard remainder outside a closed top-level
+    ///   root, e.g. an open child) `route:ir_outer_not_admitted:{scope}:{reason}`.
     ///
     /// Route names carry `:{scope}` outside a top-level root.
     fn integrate_ir_outer(
@@ -5638,10 +5640,10 @@ impl<'a> Evaluation<'a> {
                     self.integrate_ir_boundary(hard, expression, at, false)
                 }
             }
-            Err(reason) if scope == "root" && self.closed_root.is_some() => {
+            Err(reason) if (scope == "root" && self.closed_root.is_some()) || loops >= 2 => {
                 super::strict::fallback("ir_outer_not_admitted", || {
                     format!(
-                        "graph {} IR correction {} term {} forest {} loops {loops}: the IR outer integral of a closed top-level root is not admitted to the remainder boundary ({reason})",
+                        "graph {} IR correction {} term {} forest {} loops {loops} scope {scope}: the IR outer integral is not admitted to the remainder boundary ({reason})",
                         self.graph.name, at.correction, at.term, at.forest
                     )
                 })?;
