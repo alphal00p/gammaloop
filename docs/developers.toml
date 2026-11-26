@@ -347,7 +347,10 @@ anchor = "pub struct FeynmanDiagram {"
 # symbols::parse_expression_in_scope with the diagram's model while Symbolica's
 # native symbol lookup preserves registered user data; DiagramSerde stores
 # canonical port strings directly and graph ownership is unchanged.
-digest = "b702c243d45a5fdb803a58532256df9ef818b9dc"
+# No-impact attestation 2026-11-26: the display stack adds renderer exports,
+# a drawing error and display regressions. Graph construction, routing,
+# retained tensors and persistence use the existing ownership boundaries.
+digest = "ce8b2dffbcd6967db831266d17f19f0aab64be59"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -2162,7 +2165,11 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Source ownership scope, 2026-11-29. Use the shared ownTest inventory
 # and keep the gated GammaLoop modules and fixtures in test sources.
 # The examples build script owns the documentation inputs in both build paths.
-digest = "0ae84e44318a46d0eb5f26ec56c21fa424068ced"
+# No-impact attestation 2026-11-26:
+# Highlight regressions add compile-time fixtures to their test producers.
+# Production asset cleanup and fixture ownership follow the existing
+# source tiers.
+digest = "43208b54047937df15394d844a61da6317a5e737"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -2237,7 +2244,10 @@ end_anchor = "\nin\n{\n  inherit"
 # Static documentation launchers reject references to the Cargo vendor tree.
 # No-impact attestation 2026-11-25: the publication check also requires the new
 # feynkit_uv Rustdoc component page; producers and cache reuse are unchanged.
-digest = "9c9727797035a9a811e336ecdf34124fb0a948c5"
+# No-impact attestation 2026-11-26:
+# The installed native notebook check also runs graph highlighting
+# regressions. Wheel production and runtime licensing are unchanged.
+digest = "ddf64d06a1b9e90c018babe03944d7d00d44584b"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
