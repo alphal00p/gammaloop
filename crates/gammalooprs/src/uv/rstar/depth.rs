@@ -425,6 +425,10 @@ pub(super) fn bound_label(bound: Option<usize>) -> String {
 /// (today's path measures every quotient factor before integrating) and
 /// loud: its own `IR_HARD_DEPTH_REFUSED reason=bound_exceeded` line and the
 /// `exceeded=` field of `IR_HARD_DEPTH_SUMMARY`.
+// lane irlin: inert since the linear IR form (it gated only the valuation
+// of vanished rows, removed; the alarm is always fatal); the switch's removal
+// goes with the profile's line.
+#[allow(dead_code)]
 pub(super) fn strict() -> bool {
     #[cfg(test)]
     if let Some(strict) = TEST.with(|slot| slot.get()).strict {
@@ -695,9 +699,6 @@ pub(super) enum Within {
     /// A child-route attempt of the top-level evaluation
     /// ([`child_attempt_scope`]; not its fallback to today's terms).
     ChildAttempt,
-    /// The valuation of a vanished row of the top-level evaluation
-    /// ([`zero_row_scope`]).
-    ZeroRow,
 }
 
 /// Tests: the planner settings of [`with_depth_test`].
@@ -739,8 +740,6 @@ thread_local! {
     static COLLECTED: std::cell::RefCell<Option<DepthCounts>> = const { std::cell::RefCell::new(None) };
     /// Child-route attempts running on this thread ([`child_attempt_scope`]).
     static CHILD_ATTEMPT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Vanished rows being valued on this thread ([`zero_row_scope`]).
-    static ZERO_ROW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Tests: run `f` and return the IRH-DEPTH counts of every child-route
@@ -807,14 +806,6 @@ pub(super) fn child_attempt_scope() -> impl Drop {
     counted_scope(&CHILD_ATTEMPT)
 }
 
-/// Tests: mark the valuation of a vanished row (the quotient factors of a
-/// row whose hard coefficient vanished) on this thread while the returned
-/// scope lives ([`Within::ZeroRow`]).
-#[cfg(test)]
-pub(super) fn zero_row_scope() -> impl Drop {
-    counted_scope(&ZERO_ROW)
-}
-
 /// Tests: run `f` with `hook` rewriting the child route's rows on this thread.
 #[cfg(test)]
 pub(super) fn with_row_hook<T>(hook: RowHook, f: impl FnOnce() -> T) -> T {
@@ -866,7 +857,6 @@ pub(super) fn planner_bound(bound: Option<usize>, nested: bool) -> Option<usize>
         } => {
             let scope = match within {
                 Within::ChildAttempt => &CHILD_ATTEMPT,
-                Within::ZeroRow => &ZERO_ROW,
             };
             if nested && scope.with(|slot| slot.get()) > 0 {
                 return Some(fixed);

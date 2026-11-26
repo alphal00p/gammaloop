@@ -1477,15 +1477,6 @@ pub(super) struct Pending {
 }
 
 impl Pending {
-    pub(super) fn record(&self) -> &ValidatedRecord {
-        &self.built.record
-    }
-    pub(super) fn settings(&self) -> &VakintSettings {
-        &self.settings
-    }
-    pub(super) fn prefactor(&self) -> &Atom {
-        &self.prefactor
-    }
     /// The flavour and index renames of the record, undone on a value (owned:
     /// usable after the pending record is evaluated).
     pub(super) fn renamer(&self) -> impl Fn(&Atom) -> Atom + use<> {

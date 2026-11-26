@@ -3128,7 +3128,10 @@ impl<'a> Evaluation<'a> {
                             prefactor,
                             &mut |structure: &Atom| {
                                 let structure = rename(structure);
-                                let outcome = this.ir_structure_coefficient(&structure, loops);
+                                // the soft side is GammaLoop's work (census), not vakint's
+                                let outcome = idenso::strict::owned_by_caller(|| {
+                                    this.ir_structure_coefficient(&structure, loops)
+                                });
                                 let (text, failure) = match outcome {
                                     Ok(Ok(coefficient)) => return Ok(coefficient),
                                     Ok(Err(reason)) => (reason.clone(), SoftFailure::Declined(reason)),

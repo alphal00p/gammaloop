@@ -61,6 +61,25 @@ pub fn owned_by_vakint<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Run `f` as the CALLER's work while inside [`owned_by_vakint`] (lane irlin:
+/// a callback vakint makes into the caller, e.g. the soft side of an IR
+/// correction computed per structure): its idenso entries are counted as the
+/// caller's again (`route:gl_contract:*`), as outside vakint.
+pub fn owned_by_caller<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore(usize, usize);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            VAKINT_OWNED.with(|slot| slot.set(self.0));
+            REASSEMBLY.with(|slot| slot.set(self.1));
+        }
+    }
+    let _restore = Restore(
+        VAKINT_OWNED.with(|slot| slot.replace(0)),
+        REASSEMBLY.with(|slot| slot.replace(0)),
+    );
+    f()
+}
+
 /// Run `f` as the REASSEMBLY of a value vakint returned (lane nocontract):
 /// the caller has checked that the value holds no repeated or dummy index, so
 /// the idenso entries inside only restore notation; they are counted as
