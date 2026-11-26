@@ -85,6 +85,11 @@ impl BoundaryOptions {
     }
 }
 
+/// The lowering's reason for a loop-free pattern (a one-loop remainder): it
+/// has no key plan; [`RemainderBoundary::evaluate`] closes it exactly.
+const LOOP_FREE_CUT: &str =
+    "a loop-free cut (a one-loop remainder): no key plan, closed exactly by evaluate";
+
 impl RemainderBoundary {
     /// A checked boundary: at least one pattern, every block index in range,
     /// no empty pattern.
@@ -303,6 +308,11 @@ impl RemainderBoundary {
         direct: &mut crate::rustred_evaluation::p_lowering::DirectStats,
     ) -> Result<Result<LoweredClosure, &'static str>, VakintError> {
         let pattern = &self.patterns[index];
+        if MassiveClosure::is_loop_free_cut(&pattern.topology) {
+            // A one-loop remainder: no p-integral family, no key plan;
+            // `evaluate` closes it exactly (`MassiveClosure::evaluate_loop_free`).
+            return Ok(Err(LOOP_FREE_CUT));
+        }
         let closure = self.closure(pattern);
         let reuse = !matches!(
             std::env::var("VAKINT_P_BOUNDARY_BLOCKS").as_deref(),
@@ -325,7 +335,10 @@ impl RemainderBoundary {
     }
 
     /// The value of the remainder: Σ over patterns of the closed p-integral,
-    /// one reduction per closing line.
+    /// one reduction per closing line. A loop-free pattern (topology `1` or a
+    /// tree factor in the closing square: a one-loop remainder) is closed
+    /// exactly, as the expanded path closes a one-loop cut
+    /// (`MassiveClosure::evaluate_loop_free`); it is not a decline.
     pub fn evaluate(
         &self,
         vakint: &Vakint,
@@ -355,10 +368,23 @@ impl RemainderBoundary {
         settings.with_resource_budget(|| {
             let planning = std::time::Instant::now();
             let mut analytic_seconds = 0.0;
+            let (mut local, mut local_seconds) = (0, 0.0);
             let mut result = Atom::Zero;
             let (classes, mut stats) = self.lower_patterns(vakint, settings, options, |index| {
                 let clock = std::time::Instant::now();
                 let pattern = &self.patterns[index];
+                if MassiveClosure::is_loop_free_cut(&pattern.topology) {
+                    // A one-loop remainder: the closing line alone, in closed
+                    // form (what the expanded path does with its cut).
+                    result += self.closure(pattern).evaluate_loop_free(
+                        vakint,
+                        settings,
+                        &self.direct_input(pattern),
+                    )?;
+                    local += 1;
+                    local_seconds += clock.elapsed().as_secs_f64();
+                    return Ok(true);
+                }
                 let value = self.closure(pattern).evaluate_raised_direct(
                     vakint,
                     settings,
@@ -372,8 +398,11 @@ impl RemainderBoundary {
                     Ok(false)
                 }
             })?;
-            stats.lower_seconds = planning.elapsed().as_secs_f64() - analytic_seconds;
+            stats.lower_seconds =
+                planning.elapsed().as_secs_f64() - analytic_seconds - local_seconds;
             stats.analytic_seconds = analytic_seconds;
+            stats.local = local;
+            stats.local_seconds = local_seconds;
             let reducing = std::time::Instant::now();
             for class in classes {
                 result += class.evaluate(vakint, settings)?;
@@ -430,6 +459,11 @@ pub struct BoundaryStats {
     pub lower_seconds: f64,
     pub analytic_seconds: f64,
     pub expand_seconds: f64,
+    /// Loop-free patterns (a one-loop remainder cut at its closing line),
+    /// closed exactly by [`RemainderBoundary::evaluate`], and their seconds
+    /// (not in `lower_seconds`).
+    pub local: usize,
+    pub local_seconds: f64,
 }
 
 impl BoundaryStats {
@@ -1693,3 +1727,7 @@ mod tests {
         assert_eq!(boundary.ordinary()[0].1, input.ordinary());
     }
 }
+
+#[cfg(test)]
+#[path = "boundary_one_loop_tests.rs"]
+mod one_loop_tests;

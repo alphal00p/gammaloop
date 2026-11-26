@@ -686,6 +686,73 @@ impl MassiveClosure {
         Ok(head)
     }
 
+    /// Whether `topology` is the cut of a one-loop vacuum term at its massive
+    /// line: no `topo`, no `prop` and no loop momentum, only the tree factor
+    /// of the other lines (`1`, or powers of the closing square
+    /// `dot(p(h),p(h))` and numbers). Its p-integral has no loop, so it has no
+    /// RustRed family and no key plan: [`Self::evaluate_loop_free`] closes it.
+    pub(super) fn is_loop_free_cut(topology: &Atom) -> bool {
+        !topology.contains_symbol(S.topo)
+            && !topology.contains_symbol(S.prop)
+            && !topology.contains_symbol(S.k)
+    }
+
+    /// The value of a closure input whose cut is loop-free
+    /// ([`Self::is_loop_free_cut`]: a one-loop vacuum remainder cut at its
+    /// massive line). Exactly what [`Self::evaluate_batch`] does with the
+    /// loop-free part of `input.ordinary()` (the closure of a one-loop cut on
+    /// the expanded path today): the radial integral of the closing line at
+    /// cut loop count zero ([`Self::finalize`], scale power zero, the powers
+    /// of the closing square read from the numerator), in the master mode of
+    /// the first RustRed or Forcer method of the order (else symbolic).
+    pub(super) fn evaluate_loop_free(
+        &self,
+        vakint: &Vakint,
+        settings: &crate::VakintSettings,
+        input: &DirectClosureInput,
+    ) -> Result<Atom, VakintError> {
+        if !Self::is_loop_free_cut(&input.topology) {
+            return Err(super::invalid(format!(
+                "a loop-free closure needs a cut without loops: {}",
+                input.topology
+            )));
+        }
+        let head = self.validated_head(settings)?;
+        let ordinary = input.ordinary();
+        if ordinary.is_zero() {
+            return Ok(Atom::Zero);
+        }
+        settings.validate_execution()?;
+        let mode = settings
+            .evaluation_order
+            .0
+            .iter()
+            .find_map(|method| match method {
+                EvaluationMethod::RustRed(options) => Some(options.master_mode),
+                EvaluationMethod::Forcer(options) => Some(options.master_mode),
+                _ => None,
+            })
+            .unwrap_or(RustRedMasterMode::Symbolic);
+        let value = self.finalize(
+            vakint,
+            &[ReducedPropagatorValue {
+                scale_power: 0,
+                reduced: Vakint::convert_to_dot_notation(ordinary.as_view()),
+                spectator: None,
+            }],
+            0,
+            &head,
+            settings,
+            mode,
+        )?;
+        let value = if mode == RustRedMasterMode::Numerical {
+            vakint.resolve_rustred_numerical(value, settings)?
+        } else {
+            value
+        };
+        Ok(value.expand())
+    }
+
     /// [`Self::evaluate_batch`] of `(closure, input.ordinary())`, with every
     /// closure whose numerator the direct lowering covers lowered without
     /// building the ordinary input ([`crate::rustred_evaluation::p_lowering`]).
