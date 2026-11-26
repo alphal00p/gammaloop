@@ -2323,6 +2323,7 @@ fn reduced_round_trips() {
             LoweredGroup {
                 epsilon_terms: 4,
                 truncate: None,
+                witnesses: Witnesses::new(),
                 folded,
             },
         )]

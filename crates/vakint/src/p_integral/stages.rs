@@ -860,6 +860,75 @@ pub(crate) struct LoweredGroup {
     /// V3 only (WP6): the absolute order the finalised group is truncated to.
     pub(crate) truncate: Option<i64>,
     pub(crate) folded: BTreeMap<Channel, FoldedInputs>,
+    /// The precision record of the context (external review 3, finding 1):
+    /// every loop count a contribution brought, with the smallest validity
+    /// order of its inputs. Kept when the rows cancel, merged by minimum, so
+    /// that the bound is a function of the multiset of contributions.
+    pub(crate) witnesses: Witnesses,
+}
+
+/// The precision witnesses of a context: channel loop count → the absolute
+/// ε order through which the coefficients of the inputs that contributed at
+/// that loop count are exact (`None`: exact). Merged per loop count by the
+/// minimum ([`merge_witnesses`]); never pruned with the rows.
+pub(crate) type Witnesses = BTreeMap<usize, Option<i64>>;
+
+/// Merge `from` into `into`: per loop count the smaller input order (`None`,
+/// exact, is the largest). Commutative, associative and idempotent.
+pub(crate) fn merge_witnesses(into: &mut Witnesses, from: &Witnesses) {
+    for (&loops, &order) in from {
+        into.entry(loops)
+            .and_modify(|present| *present = min_order(*present, order))
+            .or_insert(order);
+    }
+}
+
+/// The order of the leading pole of a finalised value of `loops` channel
+/// loops in `context`: `cut + 1` for a lifted closure context, `loops + 1`
+/// for a key-plan closure context (the closing line adds a loop), `loops`
+/// for a plain context. The group bounds are `epsilon_terms − pole − 1`.
+pub(crate) fn leading_pole(context: &TerminalContext, loops: usize) -> i64 {
+    match (&context.finalizer, context.cut_loops) {
+        (Finalizer::Plain, _) => loops as i64,
+        (_, Some(cut)) => i64::from(cut) + 1,
+        (_, None) => loops as i64 + 1,
+    }
+}
+
+/// The absolute ε order a context is exact through (external review 3,
+/// findings 1 and 8): the minimum over its witnesses `(loops, a)` of
+/// `epsilon_terms − P − 1` (the expansion depth) and `a − P` (an input
+/// coefficient exact through `ε^a` times a value whose leading pole is
+/// `ε^−P`), at most `truncate`. `None` without witnesses.
+pub(crate) fn witness_bound(
+    context: &TerminalContext,
+    epsilon_terms: i64,
+    truncate: Option<i64>,
+    witnesses: &Witnesses,
+) -> Option<i64> {
+    witnesses
+        .iter()
+        .map(|(&loops, &order)| {
+            let pole = leading_pole(context, loops);
+            let mut value = epsilon_terms - pole - 1;
+            if let Some(order) = order {
+                value = value.min(order.saturating_sub(pole));
+            }
+            truncate.map_or(value, |t| t.min(value))
+        })
+        .min()
+}
+
+impl LoweredGroup {
+    /// The witnesses with the loop count of every present channel (an exact
+    /// witness when none is recorded): what the bound and the files use.
+    pub(crate) fn effective_witnesses(&self) -> Witnesses {
+        let mut witnesses = self.witnesses.clone();
+        for channel in self.folded.keys() {
+            witnesses.entry(channel.loops).or_insert(None);
+        }
+        witnesses
+    }
 }
 
 /// What a staged call evaluated at once: finalised, Laurent in ε, expanded.
@@ -1081,10 +1150,11 @@ impl LoweredCapture {
         {
             hasher.update(
                 format!(
-                    "context {} terms {} truncate {:?}\n",
+                    "context {} terms {} truncate {:?} witnesses {:?}\n",
                     context.canonical(),
                     group.epsilon_terms,
-                    group.truncate
+                    group.truncate,
+                    group.effective_witnesses()
                 )
                 .as_bytes(),
             );
@@ -1123,24 +1193,27 @@ impl LoweredCapture {
     /// exact: the minimum over the groups (`epsilon_terms − cut − 2` with cut
     /// = `cut_loops` or each channel's loops; plain `epsilon_terms − L − 1`)
     /// and the remnant. `None` for an empty capture.
+    ///
+    /// A certificate (external review 3, findings 1 and 8): every context
+    /// keeps its precision witnesses also when its rows cancel, so the bound
+    /// is a function of the multiset of merged contributions (not of their
+    /// order, parenthesisation, cancellations or file round trips), and each
+    /// witness also bounds by the stated validity of its inputs
+    /// ([`LowerOptions::inputs`]: `a − P` for inputs exact through `ε^a` and a
+    /// leading pole `ε^−P`).
     pub fn exact_through_bound(&self) -> Option<i64> {
-        let mut bound: Option<i64> = None;
-        let mut take = |value: i64| bound = Some(bound.map_or(value, |b| b.min(value)));
-        for (context, group) in &self.groups {
-            for channel in group.folded.keys() {
-                let loops = channel.loops as i64;
-                let value = match (&context.finalizer, context.cut_loops) {
-                    (Finalizer::Plain, _) => group.epsilon_terms - loops - 1,
-                    (_, Some(cut)) => group.epsilon_terms - i64::from(cut) - 2,
-                    (_, None) => group.epsilon_terms - loops - 2,
-                };
-                take(group.truncate.map_or(value, |t| t.min(value)));
-            }
-        }
-        if let Some(order) = self.remnant.exact_through {
-            take(order);
-        }
-        bound
+        self.groups
+            .iter()
+            .filter_map(|(context, group)| {
+                witness_bound(
+                    context,
+                    group.epsilon_terms,
+                    group.truncate,
+                    &group.effective_witnesses(),
+                )
+            })
+            .chain(self.remnant.exact_through)
+            .min()
     }
 
     /// The flat RustRed inputs of every channel, in context and channel
@@ -1243,15 +1316,21 @@ pub struct SpectatorPart {
     pub capture: LoweredCapture,
 }
 
-/// Drop empty bases, then empty channels, then empty groups.
+/// Drop empty bases, then empty channels; a group keeps its precision
+/// witnesses (every channel's loop count is recorded before it is dropped)
+/// and stays, without rows, as long as it has a witness (external review 3,
+/// finding 1: pruning a cancelled group lost its precision history).
 fn prune(groups: &mut BTreeMap<TerminalContext, LoweredGroup>) {
     for group in groups.values_mut() {
+        for channel in group.folded.keys() {
+            group.witnesses.entry(channel.loops).or_insert(None);
+        }
         for inputs in group.folded.values_mut() {
             inputs.by_basis.retain(|_, keys| !keys.is_empty());
         }
         group.folded.retain(|_, inputs| !inputs.by_basis.is_empty());
     }
-    groups.retain(|_, group| !group.folded.is_empty());
+    groups.retain(|_, group| !group.folded.is_empty() || !group.witnesses.is_empty());
 }
 
 /// The smaller of two optional orders, a `None` side ignored.
@@ -1270,6 +1349,9 @@ fn absorb_group(into: &mut LoweredGroup, from: LoweredGroup) -> (bool, usize) {
     let lowered = into.epsilon_terms != from.epsilon_terms;
     into.epsilon_terms = into.epsilon_terms.min(from.epsilon_terms);
     into.truncate = min_order(into.truncate, from.truncate);
+    let witnesses = into.effective_witnesses();
+    into.witnesses = witnesses;
+    merge_witnesses(&mut into.witnesses, &from.effective_witnesses());
     let mut overlaps = 0;
     for (channel, inputs) in &from.folded {
         let Some(target) = into.folded.get(channel) else {
@@ -1293,15 +1375,18 @@ fn add_group(
 ) {
     match groups.entry(context) {
         std::collections::btree_map::Entry::Vacant(entry) => {
+            let witnesses = group.effective_witnesses();
             let LoweredGroup {
                 epsilon_terms,
                 truncate,
                 folded,
+                ..
             } = group;
             let target = entry.insert(LoweredGroup {
                 epsilon_terms,
                 truncate,
                 folded: BTreeMap::new(),
+                witnesses,
             });
             super::massive::absorb_folded(&mut target.folded, folded);
         }
@@ -1440,7 +1525,9 @@ impl LoweredCapture {
     /// field) unless the headers agree on everything but the vakint version,
     /// the provenance and the origin. Rows merge only on equal (context,
     /// channel, basis, presentation, powers), by exact rational addition;
-    /// zero rows, then empty bases, channels and groups are dropped.
+    /// zero rows, then empty bases and channels are dropped; a group whose
+    /// rows all cancelled stays, without rows, with its depth and precision
+    /// witnesses ([`Self::exact_through_bound`]).
     /// Different contexts stay separate groups; the same context keeps the
     /// smaller depth and truncation. Remnants add ([`Remnant`]); the
     /// provenance is merged and the origin becomes `merged`. Commutative and
@@ -1616,6 +1703,24 @@ impl LoweredCapture {
             remnant: Atom,
         }
         let mut parts = BTreeMap::<Vec<u32>, Part>::new();
+        // Every part keeps the depth and precision witnesses of every
+        // context of the whole (external review 3, finding 1): rows that
+        // cancelled carried no monomial, so their witnesses bound every part.
+        let records = self
+            .groups
+            .iter()
+            .map(|(context, group)| {
+                (
+                    context.clone(),
+                    LoweredGroup {
+                        epsilon_terms: group.epsilon_terms,
+                        truncate: group.truncate,
+                        folded: BTreeMap::new(),
+                        witnesses: group.effective_witnesses(),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
         for (context, group) in self.groups {
             for (channel, inputs) in group.folded {
                 let (exponents, rest) = split_monomial(&channel.coefficient, symbols)?;
@@ -1630,6 +1735,7 @@ impl LoweredCapture {
                         epsilon_terms: group.epsilon_terms,
                         truncate: group.truncate,
                         folded: BTreeMap::from([(channel, inputs)]),
+                        witnesses: Witnesses::new(),
                     },
                 );
             }
@@ -1646,6 +1752,11 @@ impl LoweredCapture {
         }
         if parts.is_empty() {
             parts.insert(vec![0; symbols.len()], Part::default());
+        }
+        for part in parts.values_mut() {
+            for (context, record) in &records {
+                add_group(&mut part.groups, context.clone(), record.clone());
+            }
         }
         Ok(parts
             .into_iter()
@@ -1734,7 +1845,7 @@ impl ReducedCapture {
                     let target = entry.get_mut();
                     target.epsilon_terms = target.epsilon_terms.min(group.epsilon_terms);
                     target.truncate = min_order(target.truncate, group.truncate);
-                    target.loops.extend(group.loops);
+                    merge_witnesses(&mut target.loops, &group.loops);
                 }
             }
         }
@@ -1816,6 +1927,7 @@ impl CaptureBuilder {
                     epsilon_terms,
                     truncate: None,
                     folded: BTreeMap::new(),
+                    witnesses: Witnesses::new(),
                 });
                 super::massive::absorb_folded(&mut group.folded, folded);
             }
@@ -2271,25 +2383,16 @@ fn entry_order_key(entry: &ReducedEntry) -> (String, usize, String, i64, String,
 pub(crate) struct ReducedGroup {
     pub(crate) epsilon_terms: i64,
     pub(crate) truncate: Option<i64>,
-    pub(crate) loops: BTreeSet<usize>,
+    /// The precision witnesses of the lowered context
+    /// ([`LoweredGroup::effective_witnesses`]): loop count → input order.
+    pub(crate) loops: Witnesses,
 }
 
 impl ReducedGroup {
     /// The absolute order this group is exact through (`None` without
     /// channels).
     fn bound(&self, context: &TerminalContext) -> Option<i64> {
-        self.loops
-            .iter()
-            .map(|&loops| {
-                let loops = loops as i64;
-                let value = match (&context.finalizer, context.cut_loops) {
-                    (Finalizer::Plain, _) => self.epsilon_terms - loops - 1,
-                    (_, Some(cut)) => self.epsilon_terms - i64::from(cut) - 2,
-                    (_, None) => self.epsilon_terms - loops - 2,
-                };
-                self.truncate.map_or(value, |t| t.min(value))
-            })
-            .min()
+        witness_bound(context, self.epsilon_terms, self.truncate, &self.loops)
     }
 }
 
@@ -2948,7 +3051,7 @@ pub fn reduce(
                     ReducedGroup {
                         epsilon_terms: group.epsilon_terms,
                         truncate: group.truncate,
-                        loops: group.folded.keys().map(|channel| channel.loops).collect(),
+                        loops: group.effective_witnesses(),
                     },
                 )
             })

@@ -8,7 +8,7 @@
 
 use std::sync::LazyLock;
 
-use symbolica::atom::{Atom, AtomCore};
+use symbolica::atom::Atom;
 
 use super::tests::{assert_eq_exact, parse};
 use super::*;

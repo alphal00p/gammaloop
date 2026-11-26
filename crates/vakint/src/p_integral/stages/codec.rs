@@ -1,9 +1,9 @@
 //! The capture file formats of the stages (sections 3.6, 5.1 and 5.2 of the
-//! design): `vakint.p-lowered.v1` (capture 1, a text header, a deflated
+//! design): `vakint.p-lowered.v2` (capture 1, a text header, a deflated
 //! LEB128 body and a blake3 digest line, plus a line-per-row text twin),
-//! `vakint.p-reduced.v1` (capture 2, a text header and a deflated text body
+//! `vakint.p-reduced.v2` (capture 2, a text header and a deflated text body
 //! of RustRed's native terminals and coefficients in `d`) and
-//! `vakint.p-series.v1` (capture 3, text).
+//! `vakint.p-series.v2` (capture 3, text).
 //!
 //! Writes are byte-stable across processes: contexts, channels, bases and
 //! entries are written in the canonical order (canonical strings, not Atom
@@ -25,9 +25,9 @@ use symbolica::domains::rational::Rational;
 use super::*;
 use crate::rustred_evaluation::p_data::PLibraryHandle;
 
-const LOWERED_SCHEMA: &str = "vakint.p-lowered.v1";
-const REDUCED_SCHEMA: &str = "vakint.p-reduced.v1";
-const SERIES_SCHEMA: &str = "vakint.p-series.v1";
+const LOWERED_SCHEMA: &str = "vakint.p-lowered.v2";
+const REDUCED_SCHEMA: &str = "vakint.p-reduced.v2";
+const SERIES_SCHEMA: &str = "vakint.p-series.v2";
 
 /// `None` of an optional order in the binary body (`cut`, `truncate`,
 /// `exact_through`), as the design spells it.
@@ -121,6 +121,20 @@ struct HeaderText<'a> {
 impl<'a> HeaderText<'a> {
     fn parse(lines: &[&'a str], schema: &str, extra: &[&str]) -> Result<Self, StageError> {
         let first = lines.first().copied().unwrap_or_default();
+        if let Some(old) = schema
+            .strip_suffix(".v2")
+            .map(|stem| format!("schema {stem}.v1"))
+            .filter(|old| first == old)
+        {
+            return Err(damaged(
+                "line 1",
+                format!(
+                    "{old:?}: a file written before the depth certificates of 2026-11-26 \
+                     (precision witnesses that survive cancellation, stated input validity); \
+                     its depth cannot be certified, re-lower its inputs ({schema} expected)"
+                ),
+            ));
+        }
         if first != format!("schema {schema}") {
             return Err(damaged(
                 "line 1",
@@ -443,6 +457,66 @@ fn order_text(order: Option<i64>) -> String {
     order.map_or("none".to_owned(), |order| order.to_string())
 }
 
+/// Precision witnesses as `loops:order,...` (`order` = `none` for exact
+/// inputs), in ascending loop count.
+fn witness_text(witnesses: &Witnesses) -> String {
+    witnesses
+        .iter()
+        .map(|(loops, order)| format!("{loops}:{}", order_text(*order)))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The witnesses of [`witness_text`]: `Damaged` on a malformed entry, a
+/// repeated or descending loop count, or a loop count above five.
+fn parse_witnesses(location: &str, text: &str) -> Result<Witnesses, StageError> {
+    let mut witnesses = Witnesses::new();
+    for entry in text.split(',').filter(|entry| !entry.is_empty()) {
+        let bad = || damaged(location, format!("bad precision witness {entry:?}"));
+        let (loops, order) = entry.split_once(':').ok_or_else(bad)?;
+        let loops: usize = loops.parse().map_err(|_| bad())?;
+        if loops > 5 || witnesses.keys().next_back().is_some_and(|last| *last >= loops) {
+            return Err(bad());
+        }
+        witnesses.insert(loops, parse_order(location, order)?);
+    }
+    Ok(witnesses)
+}
+
+/// The read invariants of a context's witnesses: every channel's loop count
+/// is a witness (the writer writes [`LoweredGroup::effective_witnesses`]),
+/// a lifted context's witnesses lie in `cut..=5`, and a context without
+/// channels has a witness.
+fn check_witnesses<'a>(
+    location: &str,
+    context: &TerminalContext,
+    witnesses: &Witnesses,
+    channel_loops: impl Iterator<Item = &'a usize>,
+) -> Result<(), StageError> {
+    let mut any = false;
+    for loops in channel_loops {
+        any = true;
+        if !witnesses.contains_key(loops) {
+            return Err(damaged(
+                location,
+                format!("a channel of {loops} loops without a precision witness"),
+            ));
+        }
+    }
+    if !any && witnesses.is_empty() {
+        return Err(damaged(location, "a context without channels or witnesses"));
+    }
+    if let Some(cut) = context.cut_loops
+        && let Some(loops) = witnesses.keys().find(|loops| **loops < cut as usize)
+    {
+        return Err(damaged(
+            location,
+            format!("a witness of {loops} loops in a context of {cut} cut loops"),
+        ));
+    }
+    Ok(())
+}
+
 /// A context as tab-separated fields: `closure <momentum> <mass²> <power>`
 /// or `plain - - -`, then head, cut (`-1` for `None`), extra, shift.
 fn context_fields(context: &TerminalContext) -> String {
@@ -657,6 +731,8 @@ pub(crate) struct ContextRecord {
     pub(crate) shift: i64,
     pub(crate) epsilon_terms: i64,
     pub(crate) truncate: i64,
+    /// (loop count, input order or [`NONE_ORDER`]) per precision witness.
+    pub(crate) witnesses: Vec<(u64, i64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -740,6 +816,11 @@ impl LoweredBody {
             out.signed(context.shift);
             out.signed(context.epsilon_terms);
             out.signed(context.truncate);
+            out.unsigned(context.witnesses.len() as u64);
+            for (loops, order) in &context.witnesses {
+                out.unsigned(*loops);
+                out.signed(*order);
+            }
         }
         out.unsigned(self.channels.len() as u64);
         for channel in &self.channels {
@@ -828,6 +909,13 @@ impl LoweredBody {
                 shift: input.signed()?,
                 epsilon_terms: input.signed()?,
                 truncate: input.signed()?,
+                witnesses: {
+                    let mut witnesses = Vec::new();
+                    for _ in 0..input.count()? {
+                        witnesses.push((input.unsigned()?, input.signed()?));
+                    }
+                    witnesses
+                },
             });
         }
         for _ in 0..input.count()? {
@@ -1075,6 +1163,11 @@ fn lowered_body(capture: &LoweredCapture) -> Result<LoweredBody, StageError> {
             shift: context.radial_shift,
             epsilon_terms: group.epsilon_terms,
             truncate: group.truncate.unwrap_or(NONE_ORDER),
+            witnesses: group
+                .effective_witnesses()
+                .into_iter()
+                .map(|(loops, order)| (loops as u64, order.unwrap_or(NONE_ORDER)))
+                .collect(),
         });
         for CanonicalChannel {
             channel,
@@ -1301,7 +1394,7 @@ fn open_envelope<'a>(
 /// The parts of a lowered capture as a reader found them, before checks.
 #[derive(Default)]
 struct LoweredParts {
-    contexts: Vec<(TerminalContext, i64, Option<i64>)>,
+    contexts: Vec<(TerminalContext, i64, Option<i64>, Witnesses)>,
     /// (context index, loops, scale power, spectator, integrals).
     channels: Vec<(usize, usize, i64, Atom, BTreeSet<String>)>,
     /// (location, channel index, basis, presentation id, powers, value).
@@ -1326,7 +1419,9 @@ fn assemble(
     )?;
     let mut contexts = Vec::new();
     let mut groups = BTreeMap::new();
-    for (index, (context, epsilon_terms, truncate)) in parts.contexts.into_iter().enumerate() {
+    for (index, (context, epsilon_terms, truncate, witnesses)) in
+        parts.contexts.into_iter().enumerate()
+    {
         context
             .validate()
             .map_err(|error| damaged(format!("context {index}"), error.to_string()))?;
@@ -1339,6 +1434,7 @@ fn assemble(
                 epsilon_terms,
                 truncate,
                 folded: BTreeMap::new(),
+                witnesses,
             },
         );
         contexts.push(context);
@@ -1421,12 +1517,12 @@ fn assemble(
         }
     }
     for (context, group) in &groups {
-        if group.folded.is_empty() {
-            return Err(damaged(
-                format!("context {}", context.canonical()),
-                "a context without channels",
-            ));
-        }
+        check_witnesses(
+            &format!("context {}", context.canonical()),
+            context,
+            &group.witnesses,
+            group.folded.keys().map(|channel| &channel.loops),
+        )?;
         if let Some((channel, _)) = group
             .folded
             .iter()
@@ -1522,10 +1618,11 @@ impl LoweredCapture {
                 channels,
             } = canonical;
             text.push_str(&format!(
-                "context\t{index}\t{}\t{}\t{}\n",
+                "context\t{index}\t{}\t{}\t{}\t{}\n",
                 context_fields(context),
                 group.epsilon_terms,
-                order_text(group.truncate)
+                order_text(group.truncate),
+                witness_text(&group.effective_witnesses())
             ));
             for CanonicalChannel {
                 channel,
@@ -1608,7 +1705,7 @@ impl LoweredCapture {
             let bad = |what: &str| damaged(&location, format!("bad {what}"));
             match fields[0] {
                 "context" => {
-                    if fields.len() != 12 {
+                    if fields.len() != 13 {
                         return Err(bad("context line"));
                     }
                     let id: usize = fields[1].parse().map_err(|_| bad("context id"))?;
@@ -1619,6 +1716,7 @@ impl LoweredCapture {
                         parse_context(&location, &fields[2..10])?,
                         fields[10].parse().map_err(|_| bad("epsilon_terms"))?,
                         parse_order(&location, fields[11])?,
+                        parse_witnesses(&location, fields[12])?,
                     ));
                 }
                 "channel" => {
@@ -1650,7 +1748,7 @@ impl LoweredCapture {
                     }
                     let context: usize = fields[1].parse().map_err(|_| bad("context id"))?;
                     let terms: i64 = fields[2].parse().map_err(|_| bad("terms"))?;
-                    let (_, epsilon_terms, _) = parts.contexts.get(context).ok_or_else(|| {
+                    let (_, epsilon_terms, _, _) = parts.contexts.get(context).ok_or_else(|| {
                         damaged(&location, format!("context id {context} out of range"))
                     })?;
                     if terms != *epsilon_terms {
@@ -1796,6 +1894,20 @@ fn lowered_from_body(
             },
             context.epsilon_terms,
             (context.truncate != NONE_ORDER).then_some(context.truncate),
+            parse_witnesses(
+                &location,
+                &context
+                    .witnesses
+                    .iter()
+                    .map(|(loops, order)| {
+                        format!(
+                            "{loops}:{}",
+                            order_text((*order != NONE_ORDER).then_some(*order))
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )?,
         ));
     }
     for (index, channel) in body.channels.iter().enumerate() {
@@ -2095,12 +2207,7 @@ impl ReducedCapture {
                 context_fields(context),
                 group.epsilon_terms,
                 order_text(group.truncate),
-                group
-                    .loops
-                    .iter()
-                    .map(usize::to_string)
-                    .collect::<Vec<_>>()
-                    .join(",")
+                witness_text(&group.loops)
             ));
         }
         for entry in self.canonical_entries() {
@@ -2199,11 +2306,8 @@ impl ReducedCapture {
                         return Err(bad("group id order"));
                     }
                     let context = parse_context(&location, &fields[2..10])?;
-                    let loops = fields[12]
-                        .split(',')
-                        .filter(|loops| !loops.is_empty())
-                        .map(|loops| loops.parse().map_err(|_| bad("loops")))
-                        .collect::<Result<BTreeSet<usize>, _>>()?;
+                    let loops = parse_witnesses(&location, fields[12])?;
+                    check_witnesses(&location, &context, &loops, std::iter::empty())?;
                     let group = ReducedGroup {
                         epsilon_terms: fields[10].parse().map_err(|_| bad("epsilon_terms"))?,
                         truncate: parse_order(&location, fields[11])?,
@@ -2282,6 +2386,18 @@ impl ReducedCapture {
                 return Err(damaged(
                     &location,
                     format!("{} terms, {terms} declared", entry.channel.terms.len()),
+                ));
+            }
+            if !groups
+                .get(&entry.context)
+                .is_some_and(|group: &ReducedGroup| group.loops.contains_key(&entry.loops))
+            {
+                return Err(damaged(
+                    &location,
+                    format!(
+                        "an entry of {} loops that is no precision witness of its group",
+                        entry.loops
+                    ),
                 ));
             }
             let digest = rr::native_terms_digest(&entry.channel.terms);
