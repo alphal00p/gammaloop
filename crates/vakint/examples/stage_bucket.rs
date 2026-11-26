@@ -1,8 +1,9 @@
 //! One bucket job of the vakint stage split (A8 of the stage design): read
 //! every `*.lowered.vks` capture of a directory (stage c) output, possibly
 //! of many graphs), merge them, reduce once (stage d)) and finalise once
-//! (stage e)), and write `<bucket>.reduced.vks`, `<bucket>.series.txt` and
-//! `<bucket>.stats.json` (`vakint.p-stage-stats.v1`) into the output
+//! (stage e)), and publish `<bucket>.reduced.vks`, `<bucket>.series.txt`,
+//! `<bucket>.stats.json` (`vakint.p-stage-stats.v1`) and a receipt as one
+//! generation behind the link `<bucket>.current` in the output
 //! directory ([`vakint::stages::run_bucket_directory`]). Nothing is written
 //! when a stage refuses.
 //!
@@ -13,7 +14,7 @@
 //!
 //! ```text
 //! cargo run --profile ci-optim -p vakint --example stage_bucket -- \
-//!     --input DIR --output DIR --bucket NAME --required-order N \
+//!     (--input DIR | --manifest FILE) --output DIR --bucket NAME --required-order N \
 //!     [--threads N] [--master-mode symbolic|retain] [--require-stated-inputs]
 //! ```
 //!
@@ -28,11 +29,14 @@ use vakint::{
     VakintSettings,
 };
 
-const USAGE: &str = "usage: stage_bucket --input DIR --output DIR --bucket NAME --required-order N \
-                     [--threads N] [--master-mode symbolic|retain] [--require-stated-inputs]";
+const USAGE: &str = "usage: stage_bucket (--input DIR | --manifest FILE) --output DIR --bucket NAME \
+                     --required-order N [--threads N] [--master-mode symbolic|retain] [--require-stated-inputs]";
 
 struct Arguments {
+    /// `--input DIR` ([`stages::run_bucket_directory`]) or `--manifest FILE`
+    /// ([`stages::run_bucket_manifest`]; the inputs next to it).
     input: PathBuf,
+    manifest: bool,
     output: PathBuf,
     bucket: String,
     required_order: i64,
@@ -43,6 +47,7 @@ struct Arguments {
 
 fn arguments() -> Result<Arguments, String> {
     let mut input = None;
+    let mut manifest = None;
     let mut output = None;
     let mut bucket = None;
     let mut required_order = None;
@@ -58,6 +63,7 @@ fn arguments() -> Result<Arguments, String> {
         };
         match flag.as_str() {
             "--input" => input = Some(PathBuf::from(value()?)),
+            "--manifest" => manifest = Some(PathBuf::from(value()?)),
             "--output" => output = Some(PathBuf::from(value()?)),
             "--bucket" => bucket = Some(value()?),
             "--required-order" => {
@@ -88,8 +94,14 @@ fn arguments() -> Result<Arguments, String> {
         }
     }
     let missing = |name: &str| format!("{name} is required\n{USAGE}");
+    let (input, manifest) = match (input, manifest) {
+        (Some(input), None) => (input, false),
+        (None, Some(manifest)) => (manifest, true),
+        _ => return Err(format!("exactly one of --input and --manifest\n{USAGE}")),
+    };
     Ok(Arguments {
-        input: input.ok_or_else(|| missing("--input"))?,
+        input,
+        manifest,
         output: output.ok_or_else(|| missing("--output"))?,
         bucket: bucket.ok_or_else(|| missing("--bucket"))?,
         required_order: required_order.ok_or_else(|| missing("--required-order"))?,
@@ -125,7 +137,12 @@ fn run() -> Result<PathBuf, String> {
         arguments.threads,
         arguments.master_mode
     );
-    let stats = stages::run_bucket_directory(
+    let run = if arguments.manifest {
+        stages::run_bucket_manifest
+    } else {
+        stages::run_bucket_directory
+    };
+    let stats = run(
         &vakint,
         &settings,
         &arguments.input,
@@ -150,6 +167,7 @@ fn run() -> Result<PathBuf, String> {
     );
     Ok(arguments
         .output
+        .join(format!("{}.current", arguments.bucket))
         .join(format!("{}.stats.json", arguments.bucket)))
 }
 

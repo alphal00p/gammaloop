@@ -197,6 +197,74 @@ pub(crate) struct PLibraryHandle {
     /// lane prune: the zero-sector table of each top presentation the direct
     /// lowering met, or why it has none ([`super::p_zero`]).
     zero_sectors: Mutex<BTreeMap<PresentationId, ZeroOracle>>,
+    /// External review 3, finding 4: the content identity of the library
+    /// ([`Self::source`]) when it is fixed at construction (shipped data, an
+    /// injected library: a token of this injection, or the source its
+    /// injector vouched for); `None` for a package (its content digest,
+    /// computed once on first use into `source_memo`).
+    pub(crate) source_override: Option<String>,
+    source_memo: std::sync::OnceLock<Result<String, String>>,
+}
+
+/// A token unique to one library injection (process id, time and a counter):
+/// captures of an injected library without a vouched source identity are
+/// not reusable by any other engine or process (external review 3,
+/// finding 4).
+fn injection_token() -> String {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    format!(
+        "injected:{}:{nanos}:{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
+
+/// `package:<blake3>` over every file of the package `directory` (relative
+/// path, length and bytes, in path order; symbolic links followed): the
+/// content identity of a package library (external review 3, finding 4).
+pub fn p_package_source(directory: &Path) -> Result<String, crate::VakintError> {
+    fn walk(
+        root: &Path,
+        directory: &Path,
+        files: &mut Vec<(String, PathBuf)>,
+    ) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(directory)? {
+            let path = entry?.path();
+            let metadata = std::fs::metadata(&path)?;
+            if metadata.is_dir() {
+                walk(root, &path, files)?;
+            } else {
+                let relative = path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .into_owned();
+                files.push((relative, path));
+            }
+        }
+        Ok(())
+    }
+    let failure = |error: std::io::Error| {
+        crate::VakintError::from(data_failure(format!(
+            "the content digest of the package {}: {error}",
+            directory.display()
+        )))
+    };
+    let mut files = Vec::new();
+    walk(directory, directory, &mut files).map_err(failure)?;
+    files.sort();
+    let mut hasher = blake3::Hasher::new();
+    for (relative, path) in files {
+        let bytes = std::fs::read(&path).map_err(failure)?;
+        hasher.update(relative.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(&(bytes.len() as u64).to_le_bytes());
+        hasher.update(&bytes);
+    }
+    Ok(format!("package:{}", hasher.finalize().to_hex()))
 }
 
 /// lane prune: a top presentation's zero-sector table, or why the oracle is
@@ -330,6 +398,13 @@ impl PLibraryHandle {
             p_cache_directory_name(&identity, origin)?,
             binding,
         );
+        let source_override = match origin {
+            PLibraryOrigin::Injected => Some(injection_token()),
+            PLibraryOrigin::Package => None,
+            PLibraryOrigin::ExternalData | PLibraryOrigin::BuiltIn => {
+                Some(format!("shipped:{}:{identity}", origin.as_str()))
+            }
+        };
         Ok(Self {
             library,
             origin,
@@ -342,7 +417,29 @@ impl PLibraryHandle {
             zero_sectors: Mutex::default(),
             dimension,
             cache,
+            source_override,
+            source_memo: std::sync::OnceLock::new(),
         })
+    }
+
+    /// The content identity of this library (external review 3, finding 4):
+    /// `shipped:<origin>:<identity>` for the shipped data (whose files are
+    /// checked against their recorded digests), [`p_package_source`] of the
+    /// package directory (computed once), the source its injector vouched for
+    /// ([`crate::Vakint::inject_p_library_with_source`]), or a token of this
+    /// injection. Captures, key plans and stage calls compare it with the
+    /// engine's.
+    pub(crate) fn source(&self) -> Result<String, RustRedEvaluationError> {
+        if let Some(source) = &self.source_override {
+            return Ok(source.clone());
+        }
+        self.source_memo
+            .get_or_init(|| match &self.package_directory {
+                Some(directory) => p_package_source(directory).map_err(|error| error.to_string()),
+                None => Err("a package library without its directory".to_owned()),
+            })
+            .clone()
+            .map_err(data_failure)
     }
 
     /// The top of `family`: a presentation of the family's loop count whose
@@ -1065,14 +1162,25 @@ impl Vakint {
         Ok(())
     }
 
-    /// RED STUB (external review 3, finding 4): replaced by the fix.
+    /// [`Self::inject_p_library`] with the content identity of the library
+    /// stated by its caller (external review 3, finding 4): captures made
+    /// with it are compatible with every engine whose library has the same
+    /// source identity, in any process. For a library loaded from a package
+    /// directory, state [`p_package_source`] of that directory (then it is
+    /// compatible with an engine that loads the package with
+    /// [`Self::load_p_library_directory`] or `VAKINT_P_LIBRARY`). The caller
+    /// vouches for the statement; [`Self::inject_p_library`] without one
+    /// makes captures that no other engine accepts.
     #[doc(hidden)]
     pub fn inject_p_library_with_source(
         &mut self,
         library: Arc<PLibrary>,
-        _source: &str,
+        source: &str,
     ) -> Result<(), crate::VakintError> {
-        self.inject_p_library(library)
+        let mut handle = PLibraryHandle::new(library, PLibraryOrigin::Injected)?;
+        handle.source_override = Some(source.to_owned());
+        self.p_library = Some(Arc::new(handle));
+        Ok(())
     }
 
     /// vk5l WP4: reduce the p-integrals of this engine (and its later clones)

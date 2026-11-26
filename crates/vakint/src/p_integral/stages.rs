@@ -27,7 +27,7 @@
 //! WP2 (stages d) and e) as separate captured stages).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,7 @@ use symbolica::domains::rational::Rational;
 pub use rustred::algebra::Coefficient;
 pub use rustred::family::IntegralKey;
 pub use rustred::propagator::PresentationId;
+pub use crate::rustred_evaluation::p_data::p_package_source as package_library_source;
 
 use super::{
     BoundaryOptions, BoundaryStats, DirectClosureInput, MassiveClosure, ReducedPropagatorValue,
@@ -580,6 +581,10 @@ impl ResourceProbe {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StageHeader {
     library: String,
+    /// The content identity of the library (external review 3, finding 4;
+    /// `PLibraryHandle::source`): a package digest, the shipped data, a
+    /// vouched injection source or a token of one injection.
+    library_source: String,
     families: String,
     /// Presentation id → family name of every top the library holds.
     presentations: BTreeMap<u32, &'static str>,
@@ -676,27 +681,15 @@ fn symbol_name(name: &str) -> String {
     settings_symbol(name).get_name().to_string()
 }
 
-/// `<finalizer version> catalogue <blake3 of the catalogue's Debug form, or
-/// none>`, as the finalised-plan checkpoints key it (massive.rs). The hash is
-/// computed once per catalogue instance.
+/// `<finalizer version> catalogue <sha256 content digest of the catalogue,
+/// or none>`: the catalogue's stable content digest (its file text; for an
+/// extension, the base digest and the added masters), the same in every
+/// process whatever the symbol registration order (external review 3,
+/// finding 9; the Debug rendering of its Atoms was not).
 fn finalizer_line(vakint: &Vakint) -> String {
-    type Memo = Option<(Arc<super::PMasterCatalogue>, String)>;
-    static MEMO: Mutex<Memo> = Mutex::new(None);
     let catalogue = match vakint.p_master_catalogue() {
         None => "none".to_owned(),
-        Some(catalogue) => {
-            let mut memo = MEMO.lock().unwrap_or_else(|poison| poison.into_inner());
-            match memo.as_ref() {
-                Some((cached, hash)) if Arc::ptr_eq(cached, &catalogue) => hash.clone(),
-                _ => {
-                    let hash = blake3::hash(format!("{catalogue:?}").as_bytes())
-                        .to_hex()
-                        .to_string();
-                    *memo = Some((catalogue, hash.clone()));
-                    hash
-                }
-            }
-        }
+        Some(catalogue) => format!("sha256:{}", catalogue.content_digest()),
     };
     format!(
         "{} catalogue {catalogue}",
@@ -733,6 +726,7 @@ impl StageHeader {
         let (families, presentations) = library_tables(&handle)?;
         Ok(Self {
             library: handle.library.identity(),
+            library_source: handle.source()?,
             families,
             presentations,
             semantics: STAGE_SEMANTICS.to_owned(),
@@ -775,9 +769,14 @@ impl StageHeader {
     /// The fields of [`Self::check_compatible`] without the remnant mode;
     /// the lowering-only fields (`zero_prune`, `fold`) only when `lowering`.
     fn check_fields(&self, other: &Self, lowering: bool) -> Result<(), StageError> {
-        let fields: [(&'static str, String, String); 11] = [
+        let fields: [(&'static str, String, String); 12] = [
             ("semantics", self.semantics.clone(), other.semantics.clone()),
             ("library", self.library.clone(), other.library.clone()),
+            (
+                "library_source",
+                self.library_source.clone(),
+                other.library_source.clone(),
+            ),
             ("families", self.families.clone(), other.families.clone()),
             (
                 "presentations",
@@ -823,9 +822,10 @@ impl StageHeader {
     /// lowering-only modes are left out.
     pub(crate) fn semantic_identity(&self) -> String {
         format!(
-            "header library {} families {} presentations {:?} epsilon {} mu_r_sq {} \
+            "header library {} source {} families {} presentations {:?} epsilon {} mu_r_sq {} \
              normalization {} dot_notation {} finalizer {} remnant_mode {}\n",
             self.library,
+            self.library_source,
             self.families,
             self.presentations,
             self.epsilon,
@@ -905,6 +905,13 @@ impl StageHeader {
     /// The RustRed p library identity (`PLibrary::identity`).
     pub fn library(&self) -> &str {
         &self.library
+    }
+
+    /// The content identity of the p library (external review 3, finding
+    /// 4): `package:<blake3>`, `shipped:<origin>:<identity>`, a vouched
+    /// injection source, or `injected:<token>` (not reusable elsewhere).
+    pub fn library_source(&self) -> &str {
+        &self.library_source
     }
 
     /// Free-form provenance of the producing call; never compared.
@@ -3462,6 +3469,30 @@ pub fn finalize(
         ));
     }
     options.check_inputs(&input.header)?;
+    // External review 3, finding 5: a terminal kept by d)'s Retain coverage
+    // policy is finalised only when the caller's settings retain uncovered
+    // integrals too (the inline control returns OutsideBox otherwise).
+    let policy = reduction_line(settings);
+    if !policy.starts_with("uncovered=Retain")
+        && input.entries.iter().any(|entry| {
+            entry.channel.terms.iter().any(|term| {
+                matches!(
+                    &term.terminal,
+                    ReducedTerminal::Residual {
+                        retained: Some(_),
+                        ..
+                    }
+                )
+            })
+        })
+    {
+        return Err(StageError::Precondition(format!(
+            "the capture holds a terminal outside the library's coverage, kept by stage d) \
+             ({}), and these settings reject uncovered integrals ({policy}): finalise with \
+             rustred_p_uncovered = Retain and the Retain master mode",
+            input.reduction
+        )));
+    }
     let required = options.required_order;
     let bound = input.exact_through_bound();
     if let Some(bound) = bound
@@ -3623,7 +3654,9 @@ pub fn finalize(
         series = series.truncated(order);
     }
     series.required_order = Some(required);
-    series.master_mode = Some(format!("{mode:?}"));
+    // The master mode and the coverage policy of this call (external
+    // review 3, finding 5).
+    series.master_mode = Some(format!("{mode:?} {policy}"));
     if series.exact_through < required {
         return Err(StageError::DepthBelowRequired {
             required,
@@ -3753,17 +3786,74 @@ pub fn reduce_and_finalize_bucket(
 /// The suffix of the lowered capture files of a bucket directory.
 const LOWERED_SUFFIX: &str = ".lowered.vks";
 
+/// The first line of a bucket manifest ([`run_bucket_manifest`]).
+pub const BUCKET_MANIFEST_SCHEMA: &str = "vakint.p-bucket-manifest.v1";
+
+/// The schema of the receipt of a published bucket generation.
+const BUCKET_RECEIPT_SCHEMA: &str = "vakint.p-bucket-receipt.v1";
+
+/// One named input of a bucket: its file name, path and the blake3 of its
+/// bytes when it was listed.
+struct BucketInput {
+    name: String,
+    path: std::path::PathBuf,
+    digest: String,
+}
+
+/// The blake3 of a named bucket input; `Invalid` naming the file when it
+/// cannot be read (a dangling link, a directory, no permission).
+fn input_digest(name: &str, path: &std::path::Path) -> Result<String, StageError> {
+    let bytes = std::fs::read(path).map_err(|error| {
+        StageError::Invalid(format!(
+            "the bucket input {name} ({}) cannot be read: {error}",
+            path.display()
+        ))
+    })?;
+    Ok(blake3::hash(&bytes).to_hex().to_string())
+}
+
+/// The `*.lowered.vks` entries of `directory` (any file type: an entry that
+/// is not a readable file is an error later, never skipped), by name.
+fn lowered_names(directory: &std::path::Path) -> Result<Vec<String>, StageError> {
+    let listing = |error: std::io::Error| {
+        StageError::Invalid(format!("cannot list {}: {error}", directory.display()))
+    };
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(directory).map_err(listing)? {
+        let name = entry.map_err(listing)?.file_name();
+        let Some(name) = name.to_str() else {
+            return Err(StageError::Invalid(format!(
+                "a bucket input name in {} is not UTF-8: {name:?}",
+                directory.display()
+            )));
+        };
+        if name.ends_with(LOWERED_SUFFIX) {
+            names.push(name.to_owned());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
 /// A lowered capture file, read with its file name prefixed to a codec
-/// refusal's location.
-fn read_capture_file(
-    vakint: &Vakint,
-    path: &std::path::Path,
-) -> Result<LoweredCapture, StageError> {
-    let file = std::fs::File::open(path)
-        .map_err(|error| StageError::Invalid(format!("cannot open {}: {error}", path.display())))?;
-    LoweredCapture::read(vakint, &mut std::io::BufReader::new(file)).map_err(|error| match error {
+/// refusal's location; `Invalid` when its bytes are not those listed
+/// (changed between listing and reading).
+fn read_bucket_input(vakint: &Vakint, input: &BucketInput) -> Result<LoweredCapture, StageError> {
+    let bytes = std::fs::read(&input.path).map_err(|error| {
+        StageError::Invalid(format!(
+            "the bucket input {} cannot be read: {error}",
+            input.name
+        ))
+    })?;
+    if blake3::hash(&bytes).to_hex().as_str() != input.digest {
+        return Err(StageError::Invalid(format!(
+            "the bucket input {} changed between listing and reading",
+            input.name
+        )));
+    }
+    LoweredCapture::read(vakint, &mut bytes.as_slice()).map_err(|error| match error {
         StageError::Damaged { location, detail } => StageError::Damaged {
-            location: format!("{}: {location}", path.display()),
+            location: format!("{}: {location}", input.path.display()),
             detail,
         },
         other => other,
@@ -3771,16 +3861,23 @@ fn read_capture_file(
 }
 
 /// The bucket job on a directory (A8 of the design): every
-/// `*.lowered.vks` file of `input_dir` in file-name order (the merge does not
+/// `*.lowered.vks` entry of `input_dir` in file-name order (the merge does not
 /// depend on the order, which only fixes the logs), with the settings `base`
 /// takes from the first capture's header ([`StageHeader::bucket_settings`]),
-/// through [`reduce_and_finalize_bucket`]. Writes `<bucket>.reduced.vks`
+/// through [`reduce_and_finalize_bucket`]. Every entry with the suffix must
+/// be a readable file: one that is not (a dangling link, a directory) is
+/// refused by name before any work (external review 3, finding 7), and an
+/// input whose bytes change between listing and reading is refused. The
+/// outputs are published as one generation ([`publish_bucket`]): the
+/// directory `<output_dir>/<bucket>.gen-<id>/` with `<bucket>.reduced.vks`
 /// ([`ReducedCapture::write`]), `<bucket>.series.txt`
-/// ([`SeriesCapture::write_text`]) and `<bucket>.stats.json` into
-/// `output_dir` (created if missing), each through a temporary name and a
-/// rename, only after every stage succeeded: a refusal writes nothing.
-/// `Invalid` for an empty directory or a bucket name that is not a plain
-/// file name.
+/// ([`SeriesCapture::write_text`]), `<bucket>.stats.json` and
+/// `<bucket>.receipt.json` (the blake3 of every input and output), made
+/// current by an atomic replacement of the link `<output_dir>/<bucket>.current`;
+/// a refusal or a failed publication leaves the previous generation current
+/// and no temporary file. `Invalid` for an empty directory or a bucket name
+/// that is not a plain file name. The directory alone cannot detect a graph
+/// that was never written: production buckets use [`run_bucket_manifest`].
 pub fn run_bucket_directory(
     vakint: &Vakint,
     base: &VakintSettings,
@@ -3790,35 +3887,144 @@ pub fn run_bucket_directory(
     reduce_options: &ReduceOptions,
     finalize_options: &FinalizeOptions,
 ) -> Result<BucketStats, StageError> {
+    check_bucket_name(bucket)?;
+    let mut inputs = Vec::new();
+    for name in lowered_names(input_dir)? {
+        let path = input_dir.join(&name);
+        let digest = input_digest(&name, &path)?;
+        inputs.push(BucketInput { name, path, digest });
+    }
+    if inputs.is_empty() {
+        return Err(StageError::Invalid(format!(
+            "empty bucket: no *{LOWERED_SUFFIX} file in {}",
+            input_dir.display()
+        )));
+    }
+    run_bucket_inputs(
+        vakint,
+        base,
+        &inputs,
+        output_dir,
+        bucket,
+        reduce_options,
+        finalize_options,
+    )
+}
+
+/// The bucket job on a manifest (external review 3, finding 7, added
+/// 2026-11-26): `manifest` is a text file whose first line is
+/// [`BUCKET_MANIFEST_SCHEMA`] and whose further lines are
+/// `<file name>\t<blake3 of the file>`, one per expected input, the inputs
+/// living next to the manifest. Refused (`Invalid`, before any work): a
+/// malformed line, a name without the `.lowered.vks` suffix or with a path,
+/// a duplicate name, a listed file that is missing, unreadable or has
+/// another digest, and a `*.lowered.vks` entry of the directory the manifest
+/// does not list. Then as [`run_bucket_directory`] (the receipt binds the
+/// same digests).
+pub fn run_bucket_manifest(
+    vakint: &Vakint,
+    base: &VakintSettings,
+    manifest: &std::path::Path,
+    output_dir: &std::path::Path,
+    bucket: &str,
+    reduce_options: &ReduceOptions,
+    finalize_options: &FinalizeOptions,
+) -> Result<BucketStats, StageError> {
+    check_bucket_name(bucket)?;
+    let text = std::fs::read_to_string(manifest).map_err(|error| {
+        StageError::Invalid(format!("cannot read the manifest {}: {error}", manifest.display()))
+    })?;
+    let directory = manifest
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    let bad = |line: usize, detail: String| {
+        StageError::Invalid(format!("manifest {} line {line}: {detail}", manifest.display()))
+    };
+    let mut lines = text.lines();
+    if lines.next() != Some(BUCKET_MANIFEST_SCHEMA) {
+        return Err(bad(1, format!("the first line is not {BUCKET_MANIFEST_SCHEMA}")));
+    }
+    let mut listed = BTreeMap::<String, String>::new();
+    for (offset, line) in lines.enumerate() {
+        let number = offset + 2;
+        let Some((name, digest)) = line.split_once('\t') else {
+            return Err(bad(number, format!("not <name>\\t<blake3>: {line:?}")));
+        };
+        if !name.ends_with(LOWERED_SUFFIX) || name.contains(['/', '\\', '\0']) || name.starts_with('.')
+        {
+            return Err(bad(number, format!("{name:?} is not a plain *{LOWERED_SUFFIX} name")));
+        }
+        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(bad(number, format!("{digest:?} is not a blake3 digest")));
+        }
+        if listed.insert(name.to_owned(), digest.to_ascii_lowercase()).is_some() {
+            return Err(bad(number, format!("{name} is listed twice")));
+        }
+    }
+    if listed.is_empty() {
+        return Err(StageError::Invalid(format!(
+            "empty bucket: the manifest {} lists no input",
+            manifest.display()
+        )));
+    }
+    if let Some(unlisted) = lowered_names(&directory)?
+        .into_iter()
+        .find(|name| !listed.contains_key(name))
+    {
+        return Err(StageError::Invalid(format!(
+            "the bucket input {unlisted} is not listed in the manifest {}",
+            manifest.display()
+        )));
+    }
+    let mut inputs = Vec::new();
+    for (name, expected) in listed {
+        let path = directory.join(&name);
+        let digest = input_digest(&name, &path)?;
+        if digest != expected {
+            return Err(StageError::Invalid(format!(
+                "the bucket input {name} has the digest {digest}, the manifest lists {expected}"
+            )));
+        }
+        inputs.push(BucketInput { name, path, digest });
+    }
+    run_bucket_inputs(
+        vakint,
+        base,
+        &inputs,
+        output_dir,
+        bucket,
+        reduce_options,
+        finalize_options,
+    )
+}
+
+fn check_bucket_name(bucket: &str) -> Result<(), StageError> {
     if bucket.is_empty() || bucket.starts_with('.') || bucket.contains(['/', '\\', '\0']) {
         return Err(StageError::Invalid(format!(
             "the bucket name {bucket:?} is not a plain file name"
         )));
     }
-    let entries = std::fs::read_dir(input_dir).map_err(|error| {
-        StageError::Invalid(format!("cannot list {}: {error}", input_dir.display()))
-    })?;
-    let mut files = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| {
-            StageError::Invalid(format!("cannot list {}: {error}", input_dir.display()))
-        })?;
-        let name = entry.file_name();
-        if name.to_string_lossy().ends_with(LOWERED_SUFFIX) && entry.path().is_file() {
-            files.push(entry.path());
-        }
-    }
-    files.sort_by(|left, right| left.file_name().cmp(&right.file_name()));
-    let Some((first, rest)) = files.split_first() else {
-        return Err(StageError::Invalid(format!(
-            "empty bucket: no *{LOWERED_SUFFIX} file in {}",
-            input_dir.display()
-        )));
-    };
-    let first = read_capture_file(vakint, first)?;
+    Ok(())
+}
+
+/// The bucket job on listed inputs, then [`publish_bucket`].
+fn run_bucket_inputs(
+    vakint: &Vakint,
+    base: &VakintSettings,
+    inputs: &[BucketInput],
+    output_dir: &std::path::Path,
+    bucket: &str,
+    reduce_options: &ReduceOptions,
+    finalize_options: &FinalizeOptions,
+) -> Result<BucketStats, StageError> {
+    let (first, rest) = inputs
+        .split_first()
+        .ok_or_else(|| StageError::Invalid("empty bucket".to_owned()))?;
+    let first = read_bucket_input(vakint, first)?;
     let settings = first.header().bucket_settings(base)?;
     let captures =
-        std::iter::once(Ok(first)).chain(rest.iter().map(|path| read_capture_file(vakint, path)));
+        std::iter::once(Ok(first)).chain(rest.iter().map(|input| read_bucket_input(vakint, input)));
     let output = reduce_and_finalize_bucket(
         vakint,
         &settings,
@@ -3836,40 +4042,96 @@ pub fn run_bucket_directory(
         (format!("{bucket}.series.txt"), series.into_bytes()),
         (format!("{bucket}.stats.json"), (stats + "\n").into_bytes()),
     ];
-    let io = |what: &std::path::Path, error: std::io::Error| {
-        StageError::Invalid(format!("cannot write {}: {error}", what.display()))
-    };
-    std::fs::create_dir_all(output_dir).map_err(|error| io(output_dir, error))?;
-    let temporary = |name: &str| output_dir.join(format!(".{name}.tmp-{}", std::process::id()));
-    let mut written = Vec::new();
-    for (name, bytes) in &outputs {
-        let path = temporary(name);
-        if let Err(error) = std::fs::write(&path, bytes) {
-            for path in written.iter().chain([&path]) {
-                let _ = std::fs::remove_file(path);
-            }
-            return Err(io(&path, error));
-        }
-        written.push(path);
-    }
-    for ((name, _), path) in outputs.iter().zip(&written) {
-        let target = output_dir.join(name);
-        std::fs::rename(path, &target).map_err(|error| io(&target, error))?;
-    }
+    publish_bucket(output_dir, bucket, inputs, &outputs)?;
     Ok(output.stats)
 }
 
-/// RED STUB (external review 3, finding 7): replaced by the fix.
-pub fn run_bucket_manifest(
-    _vakint: &Vakint,
-    _base: &VakintSettings,
-    _manifest: &std::path::Path,
-    _output_dir: &std::path::Path,
-    _bucket: &str,
-    _reduce_options: &ReduceOptions,
-    _finalize_options: &FinalizeOptions,
-) -> Result<BucketStats, StageError> {
-    Err(StageError::Invalid("not implemented".to_owned()))
+/// Publish the outputs of a bucket as one complete generation (external
+/// review 3, finding 7): the files and a receipt (`vakint.p-bucket-receipt.v1`:
+/// bucket, generation, the blake3 of every input and output) are written into
+/// a temporary directory private to this attempt, which is renamed to
+/// `<bucket>.gen-<id>` (`id`: blake3 over the outputs; an existing generation
+/// with the same receipt is kept), and the link `<bucket>.current` is
+/// replaced atomically by a renamed temporary link. On any failure the
+/// temporary entries are removed and the previous generation stays current.
+fn publish_bucket(
+    output_dir: &std::path::Path,
+    bucket: &str,
+    inputs: &[BucketInput],
+    outputs: &[(String, Vec<u8>)],
+) -> Result<std::path::PathBuf, StageError> {
+    let io = |what: &std::path::Path, error: std::io::Error| {
+        StageError::Invalid(format!("cannot publish {}: {error}", what.display()))
+    };
+    let mut generation = blake3::Hasher::new();
+    let mut digests = serde_json::Map::new();
+    for (name, bytes) in outputs {
+        let digest = blake3::hash(bytes).to_hex().to_string();
+        generation.update(format!("{name} {digest}\n").as_bytes());
+        digests.insert(name.clone(), serde_json::Value::String(digest));
+    }
+    let generation = format!("{bucket}.gen-{}", &generation.finalize().to_hex()[..16]);
+    let receipt = serde_json::json!({
+        "schema": BUCKET_RECEIPT_SCHEMA,
+        "bucket": bucket,
+        "generation": generation,
+        "inputs": inputs
+            .iter()
+            .map(|input| (input.name.clone(), serde_json::Value::String(input.digest.clone())))
+            .collect::<serde_json::Map<_, _>>(),
+        "outputs": digests,
+    });
+    let receipt = serde_json::to_string_pretty(&receipt)
+        .map_err(|error| StageError::Invalid(format!("bucket receipt: {error}")))?
+        + "\n";
+    std::fs::create_dir_all(output_dir).map_err(|error| io(output_dir, error))?;
+    let attempt = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos())
+    );
+    let temporary = output_dir.join(format!(".{bucket}.tmp-{attempt}"));
+    let target = output_dir.join(&generation);
+    let receipt_name = format!("{bucket}.receipt.json");
+    let written = (|| -> Result<(), StageError> {
+        std::fs::create_dir(&temporary).map_err(|error| io(&temporary, error))?;
+        for (name, bytes) in outputs
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+            .chain([(receipt_name.as_str(), receipt.as_bytes())])
+        {
+            let path = temporary.join(name);
+            let mut file = std::fs::File::create(&path).map_err(|error| io(&path, error))?;
+            std::io::Write::write_all(&mut file, bytes).map_err(|error| io(&path, error))?;
+            file.sync_all().map_err(|error| io(&path, error))?;
+        }
+        match std::fs::rename(&temporary, &target) {
+            Ok(()) => Ok(()),
+            Err(_) if std::fs::read(target.join(&receipt_name))
+                .is_ok_and(|existing| existing == receipt.as_bytes()) =>
+            {
+                // The same generation was published before (or by a
+                // concurrent attempt): keep it.
+                std::fs::remove_dir_all(&temporary).map_err(|error| io(&temporary, error))
+            }
+            Err(error) => Err(io(&target, error)),
+        }
+    })();
+    if let Err(error) = written {
+        let _ = std::fs::remove_dir_all(&temporary);
+        return Err(error);
+    }
+    let link = output_dir.join(format!(".{bucket}.current.tmp-{attempt}"));
+    let current = output_dir.join(format!("{bucket}.current"));
+    let pointed = std::os::unix::fs::symlink(&generation, &link)
+        .and_then(|()| std::fs::rename(&link, &current));
+    if let Err(error) = pointed {
+        let _ = std::fs::remove_file(&link);
+        return Err(io(&current, error));
+    }
+    Ok(target)
 }
 
 mod codec;

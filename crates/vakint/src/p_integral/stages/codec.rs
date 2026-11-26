@@ -88,10 +88,11 @@ fn unescape(text: &str) -> Option<String> {
 /// The header lines of every format (section 3.6), after the schema line.
 fn header_lines(schema: &str, header: &StageHeader) -> String {
     let mut text = format!(
-        "schema {schema}\nsemantics {}\nlibrary {}\nfamilies {}\nepsilon {}\nmu_r_sq {}\n\
+        "schema {schema}\nsemantics {}\nlibrary {}\nlibrary_source {}\nfamilies {}\nepsilon {}\nmu_r_sq {}\n\
          normalization {}\ndot_notation {}\nzero_prune {}\nfold {}\nfinalizer {}\nremnant_mode {}\ninput_validity {}\nvakint {}\n",
         header.semantics,
         header.library,
+        escape(&header.library_source),
         header.families,
         escape(&header.epsilon),
         escape(&header.mu_r_sq),
@@ -145,6 +146,7 @@ impl<'a> HeaderText<'a> {
         let keys = [
             "semantics",
             "library",
+            "library_source",
             "families",
             "epsilon",
             "mu_r_sq",
@@ -243,6 +245,7 @@ impl<'a> HeaderText<'a> {
         }
         Ok(StageHeader {
             library: self.get("library")?.1.to_owned(),
+            library_source: self.text("library_source")?,
             families: self.get("families")?.1.to_owned(),
             presentations: BTreeMap::new(),
             semantics: self.get("semantics")?.1.to_owned(),
@@ -286,6 +289,14 @@ fn bind_library(
             field: "library",
             left: header.library.clone(),
             right: identity,
+        });
+    }
+    let source = handle.source()?;
+    if source != header.library_source {
+        return Err(StageError::Incompatible {
+            field: "library_source",
+            left: header.library_source.clone(),
+            right: source,
         });
     }
     let (families, presentations) = library_tables(&handle)?;
@@ -2320,6 +2331,18 @@ impl ReducedCapture {
                     let context = parse_context(&location, &fields[2..10])?;
                     let loops = parse_witnesses(&location, fields[12])?;
                     check_witnesses(&location, &context, &loops, std::iter::empty())?;
+                    // External review 3, finding 6: a closing-line context
+                    // holds p-integrals of one to five loops.
+                    if matches!(context.finalizer, Finalizer::Closure { .. })
+                        && let Some(loops) = loops
+                            .keys()
+                            .find(|loops| !crate::p_integral::P_INTEGRAL_LOOP_COUNTS.contains(*loops))
+                    {
+                        return Err(damaged(
+                            &location,
+                            format!("a witness of {loops} loops outside the p-integral loop counts"),
+                        ));
+                    }
                     let group = ReducedGroup {
                         epsilon_terms: fields[10].parse().map_err(|_| bad("epsilon_terms"))?,
                         truncate: parse_order(&location, fields[11])?,
@@ -2398,6 +2421,34 @@ impl ReducedCapture {
                 return Err(damaged(
                     &location,
                     format!("{} terms, {terms} declared", entry.channel.terms.len()),
+                ));
+            }
+            // External review 3, finding 6: the decoded metadata of an entry
+            // agrees with its context (also on a correctly sealed file).
+            if !crate::p_integral::P_INTEGRAL_LOOP_COUNTS.contains(&entry.loops) {
+                return Err(damaged(
+                    &location,
+                    format!(
+                        "an entry of {} loops outside the p-integral loop counts",
+                        entry.loops
+                    ),
+                ));
+            }
+            if entry.head != entry.context.head {
+                return Err(damaged(
+                    &location,
+                    format!(
+                        "an entry head {} differs from its context head {}",
+                        entry.head, entry.context.head
+                    ),
+                ));
+            }
+            if let Some(cut) = entry.context.cut_loops
+                && entry.loops < cut as usize
+            {
+                return Err(damaged(
+                    &location,
+                    format!("an entry of {} loops in a context of {cut} cut loops", entry.loops),
                 ));
             }
             if !groups
@@ -2574,6 +2625,16 @@ impl SeriesCapture {
             .parse()
             .map_err(|_| damaged(&location, "bad exact_through"))?;
         let required_order = parse_order(&location, fields[3])?;
+        // External review 3, finding 6: a series is never exact through less
+        // than the order its finalising call required.
+        if let Some(required) = required_order
+            && required > exact_through
+        {
+            return Err(damaged(
+                &location,
+                format!("the required order {required} exceeds the exact order {exact_through}"),
+            ));
+        }
         let mut coefficients = Vec::new();
         for (offset, line) in lines[series_line + 1..].iter().enumerate() {
             let location = format!("line {}", series_line + 2 + offset);

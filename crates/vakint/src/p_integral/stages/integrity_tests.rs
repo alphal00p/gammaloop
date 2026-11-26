@@ -264,16 +264,18 @@ fn key_plans_and_captures_are_bound_to_their_library() {
     a.inject_p_library(library).unwrap();
     b.inject_p_library(other).unwrap();
     let inputs = vec![(closure.clone(), parse("topo(P2L(p(1),2,1,1,1,1))"))];
-    let lowered = |engine: &Vakint| {
+    let kite_inputs = vec![(closure.clone(), parse(KITE_DIRECT))];
+    let lowered_with = |engine: &Vakint, inputs: &[(MassiveClosure, Atom)]| {
         lower(
             engine,
             &settings,
-            StageInput::Closures(&inputs),
+            StageInput::Closures(inputs),
             &LowerOptions::default(),
         )
         .unwrap()
         .0
     };
+    let lowered = |engine: &Vakint| lowered_with(engine, &inputs);
     let (ca, cb) = (lowered(&a), lowered(&b));
     assert!(
         ca.header().check_compatible(cb.header()).is_err(),
@@ -301,7 +303,7 @@ fn key_plans_and_captures_are_bound_to_their_library() {
     c.inject_p_library_with_source(Arc::clone(&shared), "test:boxed-kite")
         .unwrap();
     d.inject_p_library_with_source(shared, "test:boxed-kite").unwrap();
-    let (cc, cd) = (lowered(&c), lowered(&d));
+    let (cc, cd) = (lowered_with(&c, &kite_inputs), lowered_with(&d, &kite_inputs));
     cc.header().check_compatible(cd.header()).unwrap();
     reduce(&d, &settings, &cc, &ReduceOptions::default()).unwrap();
     let stock = Vakint::new().unwrap();
@@ -349,8 +351,9 @@ fn retained_uncovered_terminals_honour_the_callers_policy() {
         .unwrap();
     let (series, _) = finalize(&kite, &retain, &reduced, &FinalizeOptions::new(0)).unwrap();
     assert_eq_exact("recorded policy", &control, &series.to_atom());
-    // A covered capture (one loop) finalises under either policy.
-    let covered = vec![(closure("1"), parse("topo(P1L(p(1),2,1))"))];
+    // A covered capture (the box corner, a boxed terminal inside the box)
+    // finalises under either policy.
+    let covered = vec![(closure("1"), parse("topo(P2L(p(1),1,1,1,1,1))"))];
     let capture = lower(
         &kite,
         &retain,

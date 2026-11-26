@@ -3290,7 +3290,7 @@ fn bucket_directory_job() {
         &finalize_options,
     )
     .unwrap();
-    let series_text = std::fs::read_to_string(output.join("bucket.series.txt")).unwrap();
+    let series_text = std::fs::read_to_string(output.join("bucket.current/bucket.series.txt")).unwrap();
     let series = SeriesCapture::read_text(&series_text).unwrap();
     assert_eq!(series.exact_through, bound);
     assert_eq_exact(
@@ -3308,14 +3308,14 @@ fn bucket_directory_job() {
     .unwrap();
     let reduced = ReducedCapture::read(
         &VAKINT,
-        &mut std::fs::File::open(output.join("bucket.reduced.vks")).unwrap(),
+        &mut std::fs::File::open(output.join("bucket.current/bucket.reduced.vks")).unwrap(),
     )
     .unwrap();
     assert_eq!(reduced.fingerprint(), in_memory.reduced.fingerprint());
     assert_eq!(stats.reduced_fingerprint, reduced.fingerprint());
     assert_eq!(stats.series_digest, series.digest());
     assert_eq!(in_memory.series.digest(), series.digest());
-    let json = std::fs::read_to_string(output.join("bucket.stats.json")).unwrap();
+    let json = std::fs::read_to_string(output.join("bucket.current/bucket.stats.json")).unwrap();
     let parsed: BucketStats = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed.schema, "vakint.p-stage-stats.v1");
     assert_eq!(parsed.captures, 2);
@@ -3408,7 +3408,8 @@ fn bucket_directory_job() {
             );
         }
     }
-    let mut files = std::fs::read_dir(&output)
+    // One generation and its pointer (external review 3, finding 7).
+    let mut files = std::fs::read_dir(output.join("bucket.current"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect::<Vec<_>>();
@@ -3416,9 +3417,23 @@ fn bucket_directory_job() {
     assert_eq!(
         files,
         [
+            "bucket.receipt.json",
             "bucket.reduced.vks",
             "bucket.series.txt",
             "bucket.stats.json"
+        ]
+    );
+    let generation = std::fs::read_link(output.join("bucket.current")).unwrap();
+    let mut entries = std::fs::read_dir(&output)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    entries.sort();
+    assert_eq!(
+        entries,
+        [
+            "bucket.current".to_owned(),
+            generation.to_string_lossy().into_owned()
         ]
     );
     // An empty directory, and a required order above the bound: refused,
