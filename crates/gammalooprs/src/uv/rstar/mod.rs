@@ -12,7 +12,7 @@ mod boundary;
 mod boundary_tests;
 #[cfg(test)]
 mod cache_tests;
-mod closed;
+mod ir_slots;
 #[cfg(test)]
 mod closed_skip_tests;
 mod depth;
@@ -27,8 +27,6 @@ mod integrate;
 mod ir_dirac;
 #[cfg(test)]
 mod ir_dirac_tests;
-#[cfg(test)]
-mod ir_outer_boundary_tests;
 mod linearize;
 mod massive;
 #[cfg(test)]

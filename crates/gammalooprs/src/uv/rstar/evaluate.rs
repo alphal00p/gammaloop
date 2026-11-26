@@ -44,27 +44,6 @@ use super::{
     top_mass::{self, RStarTerms, TopMassTerms},
 };
 
-/// The `(coefficient, insertion)` moments of one IR correction term's hard
-/// part, whether the closed path computed them, and the cost of today's
-/// path (`IR_CLOSED`, `IR_HARD_COST`).
-struct TermMoments {
-    moments: Vec<(Atom, Atom)>,
-    use_closed: bool,
-    taylor_seconds: f64,
-    taylor_bytes: usize,
-    project_seconds: f64,
-    project_bytes: usize,
-}
-
-/// Where an IR outer integration sits: the IR correction, its preparation
-/// term and the forest (messages, `IR_OUTER_BOUNDARY` lines; lane irb).
-#[derive(Clone, Copy, Debug)]
-struct IrOuterAt {
-    correction: usize,
-    term: usize,
-    forest: usize,
-}
-
 #[cfg(test)]
 thread_local! {
     /// Tests ([`with_supplied_probe`]): `(compared, identical)` admitted
@@ -83,31 +62,6 @@ pub(super) fn with_supplied_probe<T>(f: impl FnOnce() -> T) -> (T, (usize, usize
     let value = f();
     let counts = SUPPLIED_PROBE.with(|slot| slot.replace(previous)).unwrap_or_default();
     (value, counts)
-}
-
-#[cfg(test)]
-fn probe_supplied(
-    remainder: &RStarIntegrand,
-    built: &Built,
-    request: &BoundaryRequest<'_>,
-) -> Result<()> {
-    let Some((compared, identical)) = SUPPLIED_PROBE.with(|slot| slot.get()) else {
-        return Ok(());
-    };
-    if remainder.split_routed().is_err() {
-        return Ok(());
-    }
-    let other =
-        boundary::build_ir_outer_boundary(remainder, remainder.routed_expression(), request)?;
-    let same = boundary::same_built(built, &other);
-    if !same {
-        eprintln!(
-            "IR_OUTER_PROBE graph={} id={} differs",
-            request.graph_name, request.integration_id
-        );
-    }
-    SUPPLIED_PROBE.with(|slot| slot.set(Some((compared + 1, identical + usize::from(same)))));
-    Ok(())
 }
 
 /// `GAMMALOOP_IR_HARD_KEYS` (any value): log the canonical identities of the
@@ -134,14 +88,6 @@ fn ir_hard_census() -> Option<bool> {
         }
     });
     *MODE
-}
-
-/// `GAMMALOOP_IR_HARD_DECLARE` (any value): one `IR_HARD_DECL` line per IR
-/// hard term on today's path (diagnostics).
-fn ir_hard_declare() -> bool {
-    static ON: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| std::env::var_os("GAMMALOOP_IR_HARD_DECLARE").is_some());
-    *ON
 }
 
 /// `GAMMALOOP_IR_HARD_DRYRUN` (any value): plan only. Every R* counterterm is
@@ -1970,30 +1916,15 @@ impl<'a> Evaluation<'a> {
                 };
                 if skip { continue; }
             }
-            // GAMMALOOP_IR_HARD=child|child-check: the whole correction from
-            // its integrated hard part H(γ); a decline takes today's terms.
-            let child_mode = super::closed::child_mode();
-            if child_mode != super::closed::ChildMode::Off
-                && self.rstar_terms.keeps(true)
-                && let Some(value) =
-                    self.ir_correction_child(correction_index, correction, child_mode)?
-            {
-                prepared += value;
+            // GAMMALOOP_RSTAR_TERMS: every IR correction is a nonbare term.
+            if !self.keeps_term(true) {
                 continue;
             }
-            for (term_index, term) in correction.preparation.iter().enumerate() {
-                if term
-                    .remainder
-                    .is_scaleless(self.graph, self.plan.marked_edge)
-                {
-                    continue;
-                }
-                // GAMMALOOP_RSTAR_TERMS: every IR correction is a nonbare term.
-                if !self.keeps_term(true) {
-                    continue;
-                }
-                prepared += self.ir_term_today(correction_index, correction, term_index, term)?;
-            }
+            // The one IR route (lane nocontract; the closed / projected
+            // moments route of closed.rs, which contracted on the GammaLoop
+            // side, is removed): the whole correction from its integrated hard
+            // part H(γ), every Taylor order; a decline is a hard error.
+            prepared += self.ir_correction_child(correction_index, correction)?;
         }
         let result = -self.poles(&prepared)?;
         self.log_top_level();
@@ -2028,311 +1959,6 @@ impl<'a> Evaluation<'a> {
                 self.plan.ir.len() - self.plan.ir_soft_line.len()
             );
         }
-    }
-
-    /// One IR correction term on today's path (closed or projected moments,
-    /// then the generic or analytic outer step): its contribution to the
-    /// prepared sum.
-    fn ir_term_today(
-        &mut self,
-        correction_index: usize,
-        correction: &IrCorrection,
-        term_index: usize,
-        term: &UvPreparationTerm,
-    ) -> Result<Atom> {
-        let _kind = idenso::strict::kind_guard("ir-term-today");
-        let mut prepared = Atom::Zero;
-        // The hard part feeds quotient counterterms (a `K` each): it
-        // keeps its open root slots, closed after the quotient below.
-        let hard = self.open_remainder(term)?;
-        let order = usize::try_from(correction.taylor_order)?;
-        // GAMMALOOP_IR_DIRAC_CLOSURE=on|check: the moments of the hard part
-        // with its open Dirac line closed into a trace, reassembled.
-        let (hard, today) = if self.ir_dirac == IrDiracMode::Off {
-            let today =
-                self.ir_term_moments(correction_index, correction, term_index, term, &hard, order)?;
-            (hard, today)
-        } else {
-            self.ir_term_dirac(correction_index, correction, term_index, term, hard, order)?
-        };
-        let TermMoments {
-            moments,
-            use_closed,
-            taylor_seconds,
-            taylor_bytes,
-            project_seconds,
-            project_bytes,
-        } = today;
-        let downstream_started = Instant::now();
-        let quotient_before = self.quotient_elapsed;
-        let integration_before = self.integration_elapsed;
-        // GAMMALOOP_IR_OUTER (any R* root; closed moments only).
-        let outer = top_mass::ir_outer()?;
-        let analytic = if outer == top_mass::IrOuter::Analytic || outer == top_mass::IrOuter::Check
-        {
-            let started = Instant::now();
-            let outcome = if !use_closed {
-                Err("not_closed".to_owned())
-            } else {
-                self.ir_outer_analytic(&hard, &correction.forest, &moments)?
-            };
-            Some((outcome, started.elapsed().as_secs_f64()))
-        } else {
-            None
-        };
-        let generic_started = Instant::now();
-        let analytic_value = match &analytic {
-            Some((Ok((value, _)), _)) if outer == top_mass::IrOuter::Analytic => {
-                Some(value.clone())
-            }
-            _ => None,
-        };
-        let generic_value = if let Some(value) = analytic_value {
-            prepared += value;
-            None
-        } else {
-            let mut generic = Atom::Zero;
-            // GAMMALOOP_IR_SOFT_LINE=check: a correction the soft-line rule
-            // matches must be literally zero here, in every forest.
-            let checking = self.soft_line == SoftLine::Check
-                && self.plan.ir_soft_line.contains(&correction_index);
-            for (forest_index, forest) in correction.forest.iter().enumerate() {
-                let mut expression = Atom::Zero;
-                for (coefficient, insertion) in &moments {
-                    expression += coefficient * self.ir_forest(forest, insertion)?;
-                }
-                // Decided on the integrand (closed moments times the
-                // immediate quotient values), identically with and without
-                // the sink: the same integration ids are consumed.
-                if !expression.is_zero() {
-                    if checking {
-                        // A failed check, which no fallback declines.
-                        return Err(super::ir_dirac::diagnostic_failure(eyre!(
-                            "GAMMALOOP_IR_SOFT_LINE=check: the one-line soft correction {} corr={correction_index} term={term_index} (hard {}, soft {}) is not literally zero: {} moments give {expression}",
-                            self.graph.name,
-                            self.edges(&correction.hard),
-                            self.edges(&forest.steps[0].argument.remaining),
-                            moments.len()
-                        )));
-                    }
-                    if let Some(closure) = &self.root_closure {
-                        expression *= closure;
-                    }
-                    // Every IR outer integration (the total); its route is
-                    // counted by `integrate_ir_outer` (lane irb).
-                    super::strict::route("ir_outer_integral");
-                    let at = IrOuterAt {
-                        correction: correction_index,
-                        term: term_index,
-                        forest: forest_index,
-                    };
-                    // Terminal sink (H5): the label of this outer integration.
-                    self.term_label = Some(super::sink::TermLabel::IrOuter {
-                        correction: u32::try_from(correction_index)?,
-                        term: u32::try_from(term_index)?,
-                        forest: u32::try_from(forest_index)?,
-                    });
-                    let value = self.integrate_ir_outer(&hard, &expression, at);
-                    self.term_label = None;
-                    generic += value?;
-                }
-            }
-            if checking {
-                super::strict::route("ir_soft_line_checked");
-                if super::plan::uv_children_log() {
-                    eprintln!(
-                        "IR_SOFT_LINE_CHECK graph={} channel={} corr={correction_index} term={term_index} soft={} moments={} zero=true",
-                        self.graph.name,
-                        self.channel.0.replace(' ', "_"),
-                        self.edges(&correction.forest[0].steps[0].argument.remaining),
-                        moments.len()
-                    );
-                }
-            }
-            prepared += &generic;
-            Some(generic)
-        };
-        let generic_seconds = generic_started.elapsed().as_secs_f64();
-        if outer != top_mass::IrOuter::Unset {
-            let (outcome, stats, analytic_seconds) = match &analytic {
-                None => ("generic".to_owned(), String::new(), 0.0),
-                Some((Ok((_, stats)), seconds)) => ("analytic".to_owned(), stats.clone(), *seconds),
-                Some((Err(reason), seconds)) => {
-                    (format!("declined:{reason}"), String::new(), *seconds)
-                }
-            };
-            let check = match (&analytic, &generic_value) {
-                (Some((Ok((value, _)), _)), Some(generic)) if outer == top_mass::IrOuter::Check => {
-                    let difference = self.poles(&(generic - value))?;
-                    if !difference.is_zero() {
-                        // A failed comparison, which no fallback declines.
-                        return Err(super::ir_dirac::diagnostic_failure(eyre!(
-                            "GAMMALOOP_IR_OUTER=check: the analytic IR outer Taylor differs for {} corr={correction_index} term={term_index}: poles {difference}",
-                            self.graph.name
-                        )));
-                    }
-                    " check=equal"
-                }
-                _ => "",
-            };
-            eprintln!(
-                "IR_OUTER graph={} corr={correction_index} term={term_index} rem_loops={} order={order} moments={} forests={} outcome={outcome}{stats}{check} analytic_s={analytic_seconds:.3} generic_s={generic_seconds:.3}",
-                self.graph.name,
-                term.remainder.loops,
-                moments.len(),
-                correction.forest.len(),
-            );
-        }
-        if ir_hard_keys() {
-            eprintln!(
-                "IR_HARD_COST graph={} corr={correction_index} term={term_index} rem_loops={} taylor_s={taylor_seconds:.3} taylor_bytes={taylor_bytes} project_s={project_seconds:.3} project_bytes={project_bytes} moments={} quotient_s={:.3} integrate_s={:.3} downstream_s={:.3}",
-                self.graph.name,
-                term.remainder.loops,
-                moments.len(),
-                (self.quotient_elapsed - quotient_before).as_secs_f64(),
-                (self.integration_elapsed - integration_before).as_secs_f64(),
-                downstream_started.elapsed().as_secs_f64(),
-            );
-        }
-        Ok(prepared)
-    }
-
-    /// The `(coefficient, insertion)` moments of the hard part `hard` of one
-    /// IR correction term at Taylor order `order`: closed
-    /// (`GAMMALOOP_IR_HARD=closed|child`), else projected (today's path), with
-    /// the `IR_CLOSED` line when the closed path is on.
-    fn ir_term_moments(
-        &self,
-        correction_index: usize,
-        correction: &IrCorrection,
-        term_index: usize,
-        term: &UvPreparationTerm,
-        hard: &RStarIntegrand,
-        order: usize,
-    ) -> Result<TermMoments> {
-        // GAMMALOOP_IR_HARD=closed|check (on under the default `child`: the
-        // closed path is its fallback; `off`: the projected path).
-        let mode = super::closed::closed_mode();
-        let mut closed_stats = super::closed::ClosedStats::default();
-        let closed_started = Instant::now();
-        let closed_counted = vakint::timing::Snapshot::now();
-        let closed = if mode == super::closed::ClosedMode::Off {
-            None
-        } else {
-            Some(
-                hard.closed_moments(order, &mut closed_stats)
-                    .wrap_err("while computing closed hard moments")?,
-            )
-        };
-        let closed_seconds = closed_started.elapsed().as_secs_f64();
-        let closed_reduction = closed_counted.elapsed().fields();
-        if mode == super::closed::ClosedMode::On
-            && let Some(Err(reason)) = &closed
-        {
-            super::strict::fallback("ir_closed_declined", || {
-                format!("graph {} IR correction {correction_index} term {term_index}: {reason}", self.graph.name)
-            })?;
-        }
-        let use_closed = mode == super::closed::ClosedMode::On && matches!(closed, Some(Ok(_)));
-        // The moments' route for this kind of run (GAMMALOOP_IR_HARD); a
-        // closed decline never reaches here inside the strict scope.
-        super::strict::route(if use_closed { "ir_term:closed" } else { "ir_term:projected" });
-        let (mut taylor_seconds, mut taylor_bytes, mut project_seconds, mut project_bytes) =
-            (0.0, 0, 0.0, 0);
-        let today = if use_closed {
-            None
-        } else {
-            if ir_hard_declare() {
-                self.log_ir_hard_declaration(correction_index, correction, term_index, term, hard);
-            }
-            let cost_started = Instant::now();
-            let polynomial = hard
-                .taylor(order)
-                .wrap_err("while Taylor-expanding the prepared hard component")?;
-            taylor_seconds = cost_started.elapsed().as_secs_f64();
-            taylor_bytes = polynomial.as_view().get_byte_size();
-            let project_started = Instant::now();
-            let covariant = hard.project_hard(&polynomial)?;
-            drop(polynomial);
-            project_seconds = project_started.elapsed().as_secs_f64();
-            project_bytes = covariant.as_view().get_byte_size();
-            Some(hard_moments(&covariant, hard.soft_edges()).wrap_err_with(|| {
-                format!(
-                    "while separating hard moments: hard={}, remaining={}, soft={:?}, covariant={covariant}",
-                    correction.hard.string_label(),
-                    term.remainder.remaining.string_label(),
-                    hard.soft_edges(),
-                )
-            })?)
-        };
-        if let Some(closed) = &closed {
-            let (outcome, check) = match (closed, &today) {
-                (Err(reason), _) => (format!("declined:{reason}"), String::new()),
-                (Ok(_), None) => ("closed".to_owned(), String::new()),
-                (Ok(moments), Some(reference)) => {
-                    let point = |rows: &[(Atom, Atom)]| {
-                        rows.iter()
-                            .fold(Atom::Zero, |sum, (coefficient, insertion)| {
-                                sum + super::closed::random_point(coefficient)
-                                    * super::closed::random_point(insertion)
-                            })
-                    };
-                    let mut ours = moments
-                        .iter()
-                        .map(|(_, i)| i.to_canonical_string())
-                        .collect::<Vec<_>>();
-                    let mut theirs = reference
-                        .iter()
-                        .map(|(_, i)| i.to_canonical_string())
-                        .collect::<Vec<_>>();
-                    ours.sort();
-                    theirs.sort();
-                    let equal = (point(moments) - point(reference)).is_zero();
-                    (
-                        "checked".to_owned(),
-                        format!(
-                            " equal={equal} insertions_same={} ours={} today={}",
-                            ours == theirs,
-                            ours.len(),
-                            theirs.len()
-                        ),
-                    )
-                }
-            };
-            eprintln!(
-                "IR_CLOSED graph={} corr={correction_index} term={term_index} hard_loops={} rem_loops={} order={order} outcome={outcome}{check} slots={} sectors={} odd={} closures={} seconds={closed_seconds:.3}{closed_reduction} taylor_s={:.3} polarize_s={:.3} close_s={:.3} taylor_bytes={} closed_bytes={} certified={} uncertified={} dropped_zero={} zero_test_skipped={} today_taylor_s={taylor_seconds:.3} today_project_s={project_seconds:.3} today_taylor_bytes={taylor_bytes} today_project_bytes={project_bytes} edges={}",
-                self.graph.name,
-                self.graph.n_loops(&correction.hard),
-                term.remainder.loops,
-                closed_stats.slots,
-                closed_stats.sectors,
-                closed_stats.odd_sectors,
-                closed_stats.closures,
-                closed_stats.taylor_seconds,
-                closed_stats.polarize_seconds,
-                closed_stats.close_seconds,
-                closed_stats.taylor_bytes,
-                closed_stats.closed_bytes,
-                closed_stats.certified,
-                closed_stats.uncertified,
-                closed_stats.dropped_zero,
-                closed_stats.zero_test_skipped,
-                self.edges(&correction.hard),
-            );
-        }
-        let moments = match (today, closed) {
-            (Some(today), _) => today,
-            (None, Some(Ok(closed))) => closed,
-            _ => unreachable!("the closed path runs only when it succeeded"),
-        };
-        Ok(TermMoments {
-            moments,
-            use_closed,
-            taylor_seconds,
-            taylor_bytes,
-            project_seconds,
-            project_bytes,
-        })
     }
 
     /// The IR Dirac closure of an IR correction (cached per correction): the
@@ -2418,139 +2044,6 @@ impl<'a> Evaluation<'a> {
         );
     }
 
-    /// `GAMMALOOP_IR_DIRAC_CLOSURE=on|check` for one IR correction term on
-    /// today's path: the moments of the hard part closed by its Dirac closure
-    /// (`open` times the closure, in `open`'s loop basis) and reassembled
-    /// ([`super::ir_dirac::reassemble`]), with that closed hard part for the
-    /// downstream integration; on a decline, `open` and its moments. In
-    /// `check` the open moments are computed too and must agree
-    /// (`IR_DIRAC_CHECK`, an error otherwise). One `IR_DIRAC` line.
-    fn ir_term_dirac(
-        &mut self,
-        correction_index: usize,
-        correction: &IrCorrection,
-        term_index: usize,
-        term: &UvPreparationTerm,
-        open: RStarIntegrand,
-        order: usize,
-    ) -> Result<(RStarIntegrand, TermMoments)> {
-        let started = Instant::now();
-        let label = term_index.to_string();
-        let rem_loops = term.remainder.loops;
-        let boundary = match self.ir_dirac_boundary(correction_index, correction)? {
-            Ok(boundary) => boundary,
-            Err(reason) => {
-                let today = self.ir_term_moments(
-                    correction_index,
-                    correction,
-                    term_index,
-                    term,
-                    &open,
-                    order,
-                )?;
-                self.log_ir_dirac(
-                    correction_index,
-                    correction,
-                    &label,
-                    "today",
-                    rem_loops,
-                    None,
-                    &format!("declined:{reason}"),
-                    started.elapsed().as_secs_f64(),
-                    None,
-                );
-                return Ok((open, today));
-            }
-        };
-        let hard = open.times_momentum_free(&boundary.closure)?;
-        let closed =
-            self.ir_term_moments(correction_index, correction, term_index, term, &hard, order)?;
-        let rows = match super::ir_dirac::reassemble(&closed.moments, &boundary) {
-            Ok(rows) => rows,
-            Err(reason) => {
-                // G6 of the skeleton-mode census: the open moments would be
-                // recomputed; a hard error inside the strict scope.
-                super::strict::fallback("ir_dirac_reassembly_declined", || {
-                    format!(
-                        "graph {} IR correction {correction_index} term {term_index}: {reason}",
-                        self.graph.name
-                    )
-                })?;
-                drop(hard);
-                let today = self.ir_term_moments(
-                    correction_index,
-                    correction,
-                    term_index,
-                    term,
-                    &open,
-                    order,
-                )?;
-                self.log_ir_dirac(
-                    correction_index,
-                    correction,
-                    &label,
-                    "today",
-                    rem_loops,
-                    Some(&boundary),
-                    &format!("declined:{reason}"),
-                    started.elapsed().as_secs_f64(),
-                    None,
-                );
-                return Ok((open, today));
-            }
-        };
-        let closed_seconds = started.elapsed().as_secs_f64();
-        let today_seconds = if self.ir_dirac == IrDiracMode::Check {
-            let open_started = Instant::now();
-            let reference =
-                self.ir_term_moments(correction_index, correction, term_index, term, &open, order)?;
-            let open_seconds = open_started.elapsed().as_secs_f64();
-            let agreement = super::ir_dirac::agree(
-                &closed.moments,
-                &rows,
-                &reference.moments,
-                &boundary,
-                None,
-            )?;
-            self.log_ir_dirac_check(
-                correction_index,
-                correction,
-                &label,
-                "today",
-                &boundary,
-                agreement,
-                closed_seconds,
-                open_seconds,
-            )?;
-            Some(open_seconds)
-        } else {
-            None
-        };
-        drop(open);
-        super::strict::route(&format!(
-            "ir_dirac_closed:{}",
-            super::ir_dirac::kind_label(Some(&boundary))
-        ));
-        self.log_ir_dirac(
-            correction_index,
-            correction,
-            &label,
-            "today",
-            rem_loops,
-            Some(&boundary),
-            "closed",
-            closed_seconds,
-            today_seconds,
-        );
-        Ok((
-            hard,
-            TermMoments {
-                moments: rows,
-                ..closed
-            },
-        ))
-    }
-
     /// One `IR_DIRAC_CHECK` line; an error when the closed moments differ
     /// from the open ones (a [`super::ir_dirac::DiagnosticFailure`], which no
     /// fallback declines).
@@ -2594,157 +2087,41 @@ impl<'a> Evaluation<'a> {
         Ok(())
     }
 
-    /// `GAMMALOOP_IR_HARD=child|child-check` for one IR correction: its
+    /// The one IR route for one correction (lane nocontract): its
     /// contribution `Σ_F Σ_j T_comp[h_j Z̃_F(G/γ; E_j) closure]` from the
-    /// integrated hard part ([`Self::ir_hard_child`]), or `None` when the
-    /// child route declines (today's terms follow). In `child-check` today's
-    /// terms are computed too, their pole parts must equal the child value's
-    /// (an error otherwise), and today's value is used. One `IR_HARD_CHILD`
-    /// line per correction.
+    /// integrated hard part ([`Self::ir_hard_child`]), every Taylor order. A
+    /// decline is a hard error naming the graph, the correction and the
+    /// reason (the closed / projected moments route that took declined
+    /// corrections, `closed.rs`, is removed). One `IR_HARD_CHILD` line per
+    /// correction.
     fn ir_correction_child(
         &mut self,
         correction_index: usize,
         correction: &IrCorrection,
-        mode: super::closed::ChildMode,
-    ) -> Result<Option<Atom>> {
+    ) -> Result<Atom> {
         let started = Instant::now();
         let counted = vakint::timing::Snapshot::now();
-        // GAMMALOOP_IR_HARD_CHILD_GUARD=1 (opt-in): the closed path's scoped
-        // budget around the whole H(γ). Off by default: its RSS checks run
-        // inside every vakint integration of H and cost as much system time
-        // as the work itself (L4s: 370 s sys against 4 s); the process
-        // budget (BETA_PROCESS_RSS_LIMIT_GIB) applies either way.
-        static GUARD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-            matches!(
-                std::env::var("GAMMALOOP_IR_HARD_CHILD_GUARD")
-                    .as_deref()
-                    .map(str::trim),
-                Ok("1")
-            )
-        });
-        // GAMMALOOP_IR_HARD_CHILD_SELECT=all|omega1|omega1-spinor (default
-        // omega1, production since r5i): which corrections take the child
-        // route; the others stay on the closed path. `all` (or any other
-        // value): every correction. `omega1`: hard Taylor order ω >= 1 only
-        // (order-0 hard parts close to a few scalar channels, cheaper than an
-        // open tensor integration); `omega1-spinor`: also ω = 0 with spinor
-        // slots (which the closed path declines to the projected path).
-        static SELECT: std::sync::LazyLock<u8> =
-            std::sync::LazyLock::new(|| {
-                match std::env::var("GAMMALOOP_IR_HARD_CHILD_SELECT")
-                    .as_deref()
-                    .map(str::trim)
-                {
-                    Err(std::env::VarError::NotPresent) | Ok("omega1") => 1,
-                    Ok("omega1-spinor") => 2,
-                    _ => 0,
-                }
-            });
-        if *SELECT != 0 && correction.taylor_order < 1 {
-            let spinor = *SELECT == 2
-                && correction
-                    .preparation
-                    .iter()
-                    .find(|term| term.counterterms.is_empty())
-                    .and_then(|term| self.open_remainder(term).ok())
-                    .and_then(|hard| super::closed::open_slot_list(hard.routed_expression()).ok())
-                    .is_some_and(|slots| slots.iter().any(|(rep, _)| !rep.contains("mink")));
-            if !spinor {
-                eprintln!(
-                    "IR_HARD_CHILD graph={} corr={correction_index} hard_loops={} omega={} outcome=skipped:select seconds=0.000 reduce_s=0.000 lower_s=0.000 edges={}",
-                    self.graph.name,
-                    self.graph.n_loops(&correction.hard),
-                    correction.taylor_order,
-                    self.edges(&correction.hard),
-                );
-                return Ok(None);
-            }
-        }
         #[cfg(test)]
         let attempt_scope = self
             .plan
             .root_boundary
             .is_none()
             .then(super::depth::child_attempt_scope);
-        #[cfg(test)]
-        let guard =
-            super::depth::child_guard(super::ir_dirac::test_child_guard().unwrap_or(*GUARD));
-        #[cfg(not(test))]
-        let guard = super::depth::child_guard(*GUARD);
         // GAMMALOOP_UNCONTRACTED_NUMERATOR on / check: the correction's K3
-        // records in a section of the diagram ledger, reclassified when the
-        // correction declines (`None` off; dropped on an error: unchanged)
+        // records in a section of the diagram ledger (`None` off)
         let section = super::uncontracted_ledger::Section::open();
         let close_section = |end: super::uncontracted_ledger::SectionEnd| match section {
             Some(section) => section.close(end),
             None => Ok(()),
         };
-        let mut route_returned = false;
-        let attempt = if mode == super::closed::ChildMode::Check || !guard {
-            let attempt = self.ir_hard_child(correction_index, correction)?;
-            route_returned = true;
-            attempt
-        } else {
-            // Fail-closed under the closed path's scoped budget
-            // (GAMMALOOP_IR_HARD_BUDGET_GIB over the RSS now): an exhausted
-            // budget, an error or a panic declines the correction; a failed
-            // comparison (a diagnostic failure) fails it as without the guard.
-            // IRH-DEPTH round 4: the strict alarm (super::depth::DepthAlarm)
-            // is never declined either: raised by this evaluation or by any
-            // nested one (a decorated quotient's or a UV child's R*, also
-            // replayed by the counterterm cache), it is returned as the error.
-            // A K3 CHECK mismatch or an undesigned K3 refusal is a diagnostic
-            // failure on this stack (and an uncontracted::Failure).
-            let limit = super::closed::budget_extra_bytes()
-                .and_then(|extra| super::expression::process_rss_now().map(|rss| rss + extra));
-            let guarded = super::ir_dirac::guarded_unless_diagnostic(
-                limit,
-                super::expression::memory_release(),
-                || {
-                    let attempt = self.ir_hard_child(correction_index, correction);
-                    // the route's own value or decline (not a caught error)
-                    route_returned = attempt.is_ok();
-                    attempt
-                },
-            );
-            let attempt = match guarded {
-                Ok(attempt) => attempt,
-                Err(error) => {
-                    eprintln!(
-                        "IR_HARD_CHILD graph={} corr={correction_index} hard_loops={} omega={} outcome={} seconds={:.3} edges={}",
-                        self.graph.name,
-                        self.graph.n_loops(&correction.hard),
-                        correction.taylor_order,
-                        if super::ir_dirac::is_diagnostic_failure(&error) {
-                            "error:diagnostic"
-                        } else {
-                            "error:depth_strict"
-                        },
-                        started.elapsed().as_secs_f64(),
-                        self.edges(&correction.hard),
-                    );
-                    return Err(error);
-                }
-            };
-            attempt
-        };
+        let attempt = self.ir_hard_child(correction_index, correction)?;
         #[cfg(test)]
         drop(attempt_scope);
         let seconds = started.elapsed().as_secs_f64();
         let reduction = counted.elapsed().fields();
-        // with the switch on or check, a route decline after taken K3
-        // values (on) and a panic or error the guard caught are failures
-        // (pre-review of the U7a delta, findings 3 and 4): the diagram
-        // fails, nothing falls back silently
         if let Err(failure) = close_section(match &attempt {
             Ok(_) => super::uncontracted_ledger::SectionEnd::Kept,
-            Err(reason) if route_returned => {
-                super::uncontracted_ledger::SectionEnd::RouteDeclined(reason.clone())
-            }
-            Err(reason) if reason == "budget" => {
-                super::uncontracted_ledger::SectionEnd::GuardBudget
-            }
-            Err(reason) => super::uncontracted_ledger::SectionEnd::GuardFailure(reason.clone()),
+            Err(reason) => super::uncontracted_ledger::SectionEnd::RouteDeclined(reason.clone()),
         }) {
             eprintln!(
                 "IR_HARD_CHILD graph={} corr={correction_index} hard_loops={} omega={} outcome=error:uncontracted:{} seconds={seconds:.3}{reduction} edges={}",
@@ -2765,77 +2142,32 @@ impl<'a> Evaluation<'a> {
             Ok(outcome) => outcome,
             Err(reason) => {
                 eprintln!(
-                    "IR_HARD_CHILD graph={} corr={correction_index} hard_loops={} omega={} outcome=declined:{reason} seconds={seconds:.3}{reduction} edges={}",
+                    "IR_HARD_CHILD graph={} corr={correction_index} hard_loops={} omega={} outcome=error:declined:{reason} seconds={seconds:.3}{reduction} edges={}",
                     self.graph.name,
                     self.graph.n_loops(&correction.hard),
                     correction.taylor_order,
                     self.edges(&correction.hard),
                 );
-                return Ok(None);
+                return Err(eyre!(
+                    "graph {} IR correction corr={correction_index} (hard edges {}, omega {}): the IR hard part route declined ({reason}); there is no other IR route",
+                    self.graph.name,
+                    self.edges(&correction.hard),
+                    correction.taylor_order
+                ));
             }
-        };
-        let (value, check) = if mode == super::closed::ChildMode::Check {
-            let today_started = Instant::now();
-            let mut today = Atom::Zero;
-            for (term_index, term) in correction.preparation.iter().enumerate() {
-                if term
-                    .remainder
-                    .is_scaleless(self.graph, self.plan.marked_edge)
-                {
-                    continue;
-                }
-                today += self.ir_term_today(correction_index, correction, term_index, term)?;
-            }
-            let difference = self.poles(&(&today - &value))?;
-            // A massive-route quotient Z̃ (GAMMALOOP_IR_QUOTIENT massive or
-            // off) carries non-local log(mUV) pieces that cancel only in
-            // the complete sum; they depend on how the insertion is written
-            // (its boundary momenta), so the two routes may differ there
-            // alone. Classified, never accepted silently: `equal_mod_log_mUV`.
-            let verdict = if difference.is_zero() {
-                "equal"
-            } else {
-                let mass = GS.m_uv_vacuum;
-                let without = difference
-                    .replace_map(|view, _, out| {
-                        if let symbolica::atom::AtomView::Fun(function) = view
-                            && function.get_symbol() == Symbol::LOG
-                            && view.contains_symbol(mass)
-                        {
-                            **out = Atom::Zero;
-                        }
-                    })
-                    .expand();
-                ensure!(
-                    without.is_zero(),
-                    "GAMMALOOP_IR_HARD=child-check: the child IR hard part differs for {} corr={correction_index}: poles {difference}",
-                    self.graph.name
-                );
-                "equal_mod_log_mUV"
-            };
-            let today_zero = self.poles(&today)?.is_zero();
-            (
-                today,
-                format!(
-                    " check={verdict} today_poles_zero={today_zero} today_s={:.3}",
-                    today_started.elapsed().as_secs_f64()
-                ),
-            )
-        } else {
-            (value, String::new())
         };
         super::depth::note(&mut self.depth, |counts| &mut counts.taken);
         if self.plan.root_boundary.is_some() {
             super::depth::note(&mut self.depth, |counts| &mut counts.nested_taken);
         }
         eprintln!(
-            "IR_HARD_CHILD graph={} corr={correction_index} hard_loops={} omega={} outcome=child{stats}{check} seconds={seconds:.3}{reduction} edges={}",
+            "IR_HARD_CHILD graph={} corr={correction_index} hard_loops={} omega={} outcome=child{stats} seconds={seconds:.3}{reduction} edges={}",
             self.graph.name,
             self.graph.n_loops(&correction.hard),
             correction.taylor_order,
             self.edges(&correction.hard),
         );
-        Ok(Some(value))
+        Ok(value)
     }
 
     /// `GAMMALOOP_IR_HARD=child`: the integrated IR hard part of one
@@ -4134,197 +3466,6 @@ impl<'a> Evaluation<'a> {
         Ok(Ok(valuation))
     }
 
-    /// `GAMMALOOP_IR_OUTER=analytic` for one IR correction term of the
-    /// top-level root: `Σ_F Σ_j T_comp[c_j Z̃_F(E_j) closure]` with each
-    /// distinct hard coefficient `c_j` integrated once at fixed mass
-    /// (`h (M²)^{a-εL}`), the quotient counterterms and the closure computed
-    /// exactly as on the generic path, and the compensated outer Taylor
-    /// applied analytically ([`top_mass::compensation_factor`]); then the
-    /// generic path's summand simplification, root projection, regulation
-    /// and tensor finish. `Err(reason)` declines the term (generic path).
-    /// The hard integrals are requested deep enough for the poles of the
-    /// product: the generic path's depth, raised by the pole order of the
-    /// quotient factor.
-    #[allow(clippy::type_complexity)]
-    fn ir_outer_analytic(
-        &mut self,
-        hard: &RStarIntegrand,
-        forests: &[IrForestTerm],
-        moments: &[(Atom, Atom)],
-    ) -> Result<std::result::Result<(Atom, String), String>> {
-        use symbolica::{function, id::Replacement, poly::series::SeriesDepth};
-        // As on the generic path: a projected root is projected and regulated
-        // after the Taylor step; an unprojected one (a child root, a
-        // propagator-insertion pole part) goes to the tensor finish as is.
-        let projector = self.root_projector;
-        if self.epsilon != GS.dim_epsilon {
-            return Ok(Err("epsilon_symbol".into()));
-        }
-        let mode = self.top_mass.unwrap_or(TopMassTerms::Keep);
-        let degree = usize::try_from(self.root_taylor_order())?;
-        let loops = hard.region.loops;
-        let started = Instant::now();
-        // The quotient factors' orders, per use of a distinct coefficient.
-        let mut distinct = Vec::<Atom>::new();
-        let mut index = std::collections::HashMap::<Atom, usize>::new();
-        let mut uses = Vec::<(usize, Vec<Atom>)>::new();
-        for forest in forests {
-            for (coefficient, insertion) in moments {
-                if coefficient.is_zero() {
-                    continue;
-                }
-                let mut z = self.ir_forest(forest, insertion)?;
-                if z.is_zero() {
-                    continue;
-                }
-                if let Some(closure) = &self.root_closure {
-                    z *= closure;
-                }
-                let orders = match hard.ir_outer_orders(
-                    &z,
-                    &self.root_edges,
-                    degree,
-                    self.reference_mass_squared,
-                )? {
-                    Ok(orders) => orders,
-                    Err(reason) => return Ok(Err(reason)),
-                };
-                if orders.iter().all(Atom::is_zero) {
-                    continue;
-                }
-                let i = *index.entry(coefficient.clone()).or_insert_with(|| {
-                    distinct.push(coefficient.clone());
-                    distinct.len() - 1
-                });
-                uses.push((i, orders));
-            }
-        }
-        let quotient_seconds = started.elapsed().as_secs_f64();
-        // Depth: the lowest ε power of each coefficient's quotient factors.
-        let mut valuation = vec![0_i64; distinct.len()];
-        for (i, orders) in &uses {
-            for order in orders.iter().filter(|order| !order.is_zero()) {
-                let regulated = Integrated::dimensionally_regularized(order);
-                let series = regulated
-                    .series(GS.dim_epsilon, 0, SeriesDepth::relative(1))
-                    .wrap_err("could not find the Laurent order of an IR quotient factor")?;
-                if series.is_zero() {
-                    continue;
-                }
-                let exponent = series.get_trailing_exponent();
-                let Some(power) = exponent
-                    .is_integer()
-                    .then(|| exponent.numerator().to_i64())
-                    .flatten()
-                else {
-                    return Ok(Err("quotient_epsilon_power".into()));
-                };
-                valuation[*i] = valuation[*i].min(power);
-            }
-        }
-        let hard_started = Instant::now();
-        let mass = top_mass::auxiliary_mass_squared();
-        let mut integrals = Vec::with_capacity(distinct.len());
-        for (i, coefficient) in distinct.iter().enumerate() {
-            self.integration_id += 1;
-            let mut settings = self.settings.clone();
-            settings.number_of_terms_in_epsilon_expansion =
-                i64::try_from(loops)? - valuation[i].min(0);
-            let integral = match hard.integrate_hard_coefficient(
-                coefficient,
-                self.graph,
-                &self.root_edges,
-                self.reference_mass_squared,
-                &self.auxiliary_mass_squared,
-                self.vakint,
-                self.uv_settings,
-                &settings,
-                self.integration_id,
-                projector.is_some(),
-            )? {
-                Ok(integral) => integral,
-                Err(reason) => return Ok(Err(reason)),
-            };
-            let power = if integral.is_zero() {
-                0
-            } else {
-                match top_mass::mass_power(&integral, mass) {
-                    Some(power) => power,
-                    None => return Ok(Err("mass_power".into())),
-                }
-            };
-            integrals.push((integral, power));
-        }
-        let hard_seconds = hard_started.elapsed().as_secs_f64();
-        self.integration_elapsed += hard_started.elapsed();
-        let assemble_started = Instant::now();
-        let placeholder = symbolica::symbol!("top_mass_ir_hard_integral");
-        let mut assembled = Vec::new();
-        for (i, orders) in &uses {
-            let (integral, power) = &integrals[*i];
-            if integral.is_zero() {
-                continue;
-            }
-            let h = function!(placeholder, Atom::num(*i as i64));
-            for (order, value) in orders.iter().enumerate() {
-                if value.is_zero() {
-                    continue;
-                }
-                let factor = top_mass::compensation_factor(
-                    mode,
-                    *power,
-                    loops,
-                    order,
-                    degree,
-                    GS.dim_epsilon,
-                );
-                if factor.is_zero() {
-                    continue;
-                }
-                assembled.push(&h * factor * value);
-            }
-        }
-        self.integration_id += 1;
-        let id = self.integration_id;
-        let value = if assembled.is_empty() {
-            Atom::Zero
-        } else {
-            let sum = Atom::add_many(assembled.iter());
-            let simplified = RStarIntegrand::simplify_summands(sum.as_view())
-                .wrap_err("while simplifying an analytic IR outer polynomial")?;
-            let regulated = match projector {
-                Some(projector) => Integrated::dimensionally_regularized(
-                    &projector(&simplified)
-                        .wrap_err("while projecting an analytic IR outer polynomial")?,
-                ),
-                None => simplified,
-            };
-            let finished = RStarIntegrand::finish_tensor(regulated, id)?;
-            let replacements = integrals
-                .iter()
-                .enumerate()
-                .map(|(i, (integral, _))| {
-                    Replacement::new(
-                        function!(placeholder, Atom::num(i as i64)).to_pattern(),
-                        integral.clone(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            finished.replace_multiple(&replacements)
-        };
-        let stats = format!(
-            " distinct={} uses={} quotient_s={quotient_seconds:.3} hard_s={hard_seconds:.3} assemble_s={:.3} powers={:?}",
-            distinct.len(),
-            uses.len(),
-            assemble_started.elapsed().as_secs_f64(),
-            integrals
-                .iter()
-                .map(|(_, power)| *power)
-                .collect::<std::collections::BTreeSet<_>>(),
-        );
-        Ok(Ok((value, stats)))
-    }
-
     /// `GAMMALOOP_IR_HARD_KEYS`: one `IR_HARD` line per IR preparation term of
     /// this evaluation, with the canonical identity of its hard component
     /// (marked line coloured; `key_nomark` without it) and of the term (the
@@ -4380,7 +3521,7 @@ impl<'a> Evaluation<'a> {
                         })
                         .count();
                     let roots = soft.iter().filter(|edge| external.contains(edge)).count();
-                    let (slots, reps) = match super::closed::open_slot_list(routed) {
+                    let (slots, reps) = match super::ir_slots::open_slot_list(routed) {
                         Ok(list) => {
                             let mut by_rep = BTreeMap::<String, usize>::new();
                             for (rep, _) in &list {
@@ -4397,7 +3538,7 @@ impl<'a> Evaluation<'a> {
                         }
                         Err(reason) => ("na".to_owned(), reason.replace(char::is_whitespace, "_")),
                     };
-                    let mink = super::closed::open_slot_list(routed)
+                    let mink = super::ir_slots::open_slot_list(routed)
                         .map(|list| {
                             list.iter()
                                 .filter(|(rep, _)| rep.contains("mink"))
@@ -4405,7 +3546,7 @@ impl<'a> Evaluation<'a> {
                                 .to_string()
                         })
                         .unwrap_or_else(|_| "na".to_owned());
-                    let spinor = super::closed::open_slot_list(routed)
+                    let spinor = super::ir_slots::open_slot_list(routed)
                         .map(|list| {
                             list.iter()
                                 .filter(|(rep, _)| rep.contains("bis"))
@@ -4437,93 +3578,6 @@ impl<'a> Evaluation<'a> {
                 correction.forest.len(),
             );
         }
-    }
-
-    /// `GAMMALOOP_IR_HARD_DECLARE=1` (diagnostics): the boundary declaration
-    /// of one IR hard term on today's path, printed just before its hard
-    /// Taylor step, with the number of the next `GAMMALOOP_ALGEBRA_DUMP` file
-    /// (its `hard_routed-<n>` dump when that stage is dumped).
-    fn log_ir_hard_declaration(
-        &self,
-        correction_index: usize,
-        correction: &IrCorrection,
-        term_index: usize,
-        term: &UvPreparationTerm,
-        hard: &RStarIntegrand,
-    ) {
-        let routed = hard.routed_expression();
-        let external = self
-            .graph
-            .iter_edges_of(&self.graph.external_filter::<SuBitGraph>())
-            .map(|(_, edge, _)| usize::from(edge))
-            .collect::<std::collections::BTreeSet<_>>();
-        let slots = match super::closed::open_slot_list(routed) {
-            Ok(list) => list
-                .iter()
-                .map(|(rep, slot)| format!("{rep}|{slot}"))
-                .collect::<Vec<_>>()
-                .join(";"),
-            Err(reason) => format!("error:{reason}"),
-        };
-        let softs = hard
-            .soft_edges()
-            .iter()
-            .map(|edge| {
-                let edge = usize::from(*edge);
-                format!(
-                    "{edge}:{}",
-                    if external.contains(&edge) {
-                        "root"
-                    } else {
-                        "soft"
-                    }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(",");
-        let degree = usize::try_from(correction.taylor_order).unwrap_or(0);
-        let sectors = match super::closed::taylor_sectors(routed, hard.soft_edges(), degree) {
-            Ok(sectors) => sectors
-                .iter()
-                .map(|(edges, nonzero)| {
-                    format!(
-                        "[{}]{}",
-                        edges
-                            .iter()
-                            .map(usize::to_string)
-                            .collect::<Vec<_>>()
-                            .join(","),
-                        if *nonzero { "" } else { "=0" }
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(";"),
-            Err(error) => format!(
-                "error:{}",
-                format!("{error}").replace(char::is_whitespace, "_")
-            ),
-        };
-        let (loop_edges, routes) = hard.route_table();
-        eprintln!(
-            "IR_HARD_DECL graph={} next_dump={} corr={correction_index} term={term_index} hard_loops={} rem_loops={} children={:?} omega={} marked={} reference_mass={} slots={slots} softs={softs} sectors={sectors} loop_edges={loop_edges:?} routes={} routed_bytes={}",
-            self.graph.name,
-            crate::uv::approx::streamed::dump_next(),
-            self.graph.n_loops(&correction.hard),
-            term.remainder.loops,
-            term.counterterms
-                .iter()
-                .map(|call| call.argument.support.string_label())
-                .collect::<Vec<_>>(),
-            correction.taylor_order,
-            usize::from(self.plan.marked_edge),
-            self.reference_mass_squared,
-            routes
-                .iter()
-                .map(|(edge, momentum)| format!("{edge}:{momentum}"))
-                .collect::<Vec<_>>()
-                .join(";"),
-            routed.as_view().get_byte_size(),
-        );
     }
 
     fn log_ir_hard_keys(&self) {
@@ -5535,10 +4589,6 @@ impl<'a> Evaluation<'a> {
                 self.graph.name
             )
         })?;
-        // tests: the IR outer entry on this remainder's own routed product
-        // builds the same boundary (lane irb, V0 equivalence).
-        #[cfg(test)]
-        probe_supplied(remainder, &built, &request)?;
         drop(request);
         let built = match built {
             Built::Declined(decline, stats) => {
@@ -5643,272 +4693,6 @@ impl<'a> Evaluation<'a> {
             closed_root,
             mass_terms: self.top_mass.unwrap_or(TopMassTerms::Keep),
         })
-    }
-
-    /// The outer integration of one IR correction term's forest (lane irb,
-    /// DESIGN §3.1): `expression` (`closure · Σ_j c_j · Z̃_F(E_j)`, nonzero)
-    /// on the hard component `hard`, by the loops of its hard remainder and
-    /// the evaluation's remainder-boundary admission ([`Self::boundary_admits`],
-    /// the gate of ordinary remainders):
-    ///
-    /// - no loop: `route:ir_outer_local`, [`Self::integrate`] (no vakint call);
-    /// - `GAMMALOOP_IR_OUTER_BOUNDARY=off` (or the remainder boundary off):
-    ///   `fallback:ir_outer_boundary_off`, [`Self::integrate`];
-    /// - admitted: `route:ir_outer_boundary` (hard remainder of two or more
-    ///   loops) or `route:ir_outer_boundary_l1` (one loop: the shared gate
-    ///   `one_loop_tree_cut` is lifted on this base, lane vakint-single-route
-    ///   fix B), the remainder boundary ([`Self::integrate_ir_boundary`];
-    ///   check mode compares both routes);
-    /// - any other reason at a closed top-level root:
-    ///   `fallback:ir_outer_not_admitted` (an error in the strict scope);
-    ///   elsewhere (an open child or support root, whose ordinary remainders
-    ///   are not admitted either: the boundary needs a closed root) a counted
-    ///   route, `route:ir_outer_not_admitted:{scope}:{reason}` for a one-loop
-    ///   hard remainder and `route:ir_outer_not_admitted_2plus:{scope}:{reason}`
-    ///   for two or more loops (none at L ≤ 3; from L = 4, e.g. the 3-loop open
-    ///   children of Q_L4_0199: DESIGN §6.11, the owners' question).
-    ///
-    /// Route names carry `:{scope}` outside a top-level root.
-    fn integrate_ir_outer(
-        &mut self,
-        hard: &RStarIntegrand,
-        expression: &Atom,
-        at: IrOuterAt,
-    ) -> Result<Atom> {
-        let scope = self.boundary_scope();
-        let scoped = |name: &str| {
-            if scope == "root" {
-                name.to_owned()
-            } else {
-                format!("{name}:{scope}")
-            }
-        };
-        let loops = hard.region.loops;
-        if loops == 0 {
-            super::strict::route(&scoped("ir_outer_local"));
-            return self.integrate(hard, expression);
-        }
-        let remainder_mode = boundary::remainder_boundary_mode()?;
-        let mut mode = boundary::ir_outer_boundary_mode()?;
-        // The remainder boundary's check mode checks every boundary term.
-        if remainder_mode == BoundaryMode::Check && mode == boundary::IrOuterBoundary::On {
-            mode = boundary::IrOuterBoundary::Check;
-        }
-        let off = mode == boundary::IrOuterBoundary::Off || remainder_mode == BoundaryMode::Off;
-        match self.boundary_admits(&hard.region) {
-            Ok(()) if off => {
-                // An admitted term on the expanded path: a second route.
-                super::strict::fallback("ir_outer_boundary_off", || {
-                    format!(
-                        "graph {} IR correction {} term {} forest {} loops {loops}: GAMMALOOP_IR_OUTER_BOUNDARY=off (or GAMMALOOP_REMAINDER_BOUNDARY=off) puts an admitted IR outer integral on the expanded path",
-                        self.graph.name, at.correction, at.term, at.forest
-                    )
-                })?;
-                self.integrate(hard, expression)
-            }
-            Ok(()) => {
-                super::strict::route(&scoped(if loops == 1 {
-                    "ir_outer_boundary_l1"
-                } else {
-                    "ir_outer_boundary"
-                }));
-                if mode == boundary::IrOuterBoundary::Check {
-                    self.check_ir_boundary(hard, expression, at)
-                } else {
-                    self.integrate_ir_boundary(hard, expression, at, false)
-                }
-            }
-            Err(reason) if scope == "root" && self.closed_root.is_some() => {
-                super::strict::fallback("ir_outer_not_admitted", || {
-                    format!(
-                        "graph {} IR correction {} term {} forest {} loops {loops} scope {scope}: the IR outer integral is not admitted to the remainder boundary ({reason})",
-                        self.graph.name, at.correction, at.term, at.forest
-                    )
-                })?;
-                self.integrate(hard, expression)
-            }
-            Err(reason) => {
-                let name = if loops >= 2 {
-                    "ir_outer_not_admitted_2plus"
-                } else {
-                    "ir_outer_not_admitted"
-                };
-                super::strict::route(&format!("{name}:{scope}:{reason}"));
-                self.integrate(hard, expression)
-            }
-        }
-    }
-
-    /// One admitted IR outer integration on the remainder boundary, as
-    /// [`Self::integrate_admitted`] does for an ordinary remainder: integration
-    /// id `integration_id + 1` (consumed also by a zero boundary), depth the
-    /// hard remainder's loops, the root's outer degree. A decline prints
-    /// `BOUNDARY_FALLBACK … kind=ir_outer` and is `fallback:ir_outer_boundary_declined`;
-    /// under STRICT, when large or in check mode (`checking`) it is an
-    /// error, otherwise [`Self::integrate`] takes the term. Otherwise the
-    /// value of [`Self::evaluate_boundary`], unchanged.
-    fn integrate_ir_boundary(
-        &mut self,
-        hard: &RStarIntegrand,
-        expression: &Atom,
-        at: IrOuterAt,
-        checking: bool,
-    ) -> Result<Atom> {
-        let closed_root = self
-            .closed_root
-            .expect("admission requires the closed-root normalisation");
-        let id = self.integration_id + 1;
-        let loops = hard.region.loops;
-        let started = Instant::now();
-        let counted = vakint::timing::Snapshot::now();
-        let mut settings = self.settings.clone();
-        settings.number_of_terms_in_epsilon_expansion = i64::try_from(loops)?;
-        let built = boundary::build_ir_outer_boundary(
-            hard,
-            expression,
-            &self.boundary_request(id, &settings, closed_root)?,
-        )
-        .wrap_err_with(|| {
-            format!(
-                "while building the IR outer boundary {id} of {} (IR correction {} term {} forest {})",
-                self.graph.name, at.correction, at.term, at.forest
-            )
-        })?;
-        let built = match built {
-            Built::Declined(decline, stats) => {
-                let large = boundary::large_reason(&stats, loops, boundary::census_dump_active());
-                eprintln!(
-                    "BOUNDARY_FALLBACK graph={} id={id} loops={loops} stage={} reason={} contracted={} p_summands={} p_bytes={} large={} kind=ir_outer corr={} term={} forest={}",
-                    self.graph.name,
-                    decline.stage,
-                    decline.reason,
-                    stats.contracted,
-                    stats.p_summands,
-                    stats.p_bytes,
-                    large.is_some(),
-                    at.correction,
-                    at.term,
-                    at.forest,
-                );
-                super::strict::fallback("ir_outer_boundary_declined", || {
-                    format!(
-                        "graph {} IR correction {} term {} forest {} id {id} loops {loops}: {}:{}",
-                        self.graph.name, at.correction, at.term, at.forest, decline.stage, decline.reason
-                    )
-                })?;
-                self.summary.declined(&decline);
-                self.summary.contracted(&stats);
-                self.boundary_elapsed += started.elapsed();
-                self.summary.seconds_boundary += started.elapsed().as_secs_f64();
-                self.summary.add_boundary(counted.elapsed());
-                if large.is_some() || boundary::boundary_strict() || checking {
-                    self.summary.errors += 1;
-                    return Err(eyre!(
-                        "BOUNDARY strict: the IR outer boundary {id} of {} (IR correction {} term {} forest {}) declined at {}: {}{}",
-                        self.graph.name,
-                        at.correction,
-                        at.term,
-                        at.forest,
-                        decline.stage,
-                        decline.reason,
-                        large.map(|why| format!(" ({why})")).unwrap_or_default()
-                    ));
-                }
-                return self.integrate(hard, expression);
-            }
-            built => built,
-        };
-        let (outcome, groups, patterns, blocks) = match &built {
-            Built::Boundary(built, stats) => (
-                "boundary",
-                stats.groups,
-                built.boundary.patterns.len(),
-                built.boundary.blocks.len(),
-            ),
-            Built::Zero(stats) => ("zero", stats.groups, 0, 0),
-            Built::Declined(..) => unreachable!("declines are handled above"),
-        };
-        let value = self.evaluate_boundary(hard, built, &settings, id, started, counted)?;
-        if outcome == "zero" {
-            self.summary.ir_outer_zero += 1;
-        } else {
-            self.summary.ir_outer += 1;
-        }
-        eprintln!(
-            "IR_OUTER_BOUNDARY graph={} corr={} term={} forest={} id={id} loops={loops} groups={groups} patterns={patterns} blocks={blocks} outcome={outcome} seconds={:.3}",
-            self.graph.name,
-            at.correction,
-            at.term,
-            at.forest,
-            started.elapsed().as_secs_f64(),
-        );
-        Ok(value)
-    }
-
-    /// `GAMMALOOP_IR_OUTER_BOUNDARY=check` (DESIGN §4): the boundary's value
-    /// under id `id0 + 1`, then the expanded path under the same id; the
-    /// pole parts must agree (a difference is an error no fallback
-    /// declines). Logs `IR_OUTER_BOUNDARY_CHECK`, counts
-    /// `route:ir_outer_boundary_check` and returns the boundary's value.
-    fn check_ir_boundary(
-        &mut self,
-        hard: &RStarIntegrand,
-        expression: &Atom,
-        at: IrOuterAt,
-    ) -> Result<Atom> {
-        let id0 = self.integration_id;
-        let started = Instant::now();
-        let boundary = self.integrate_ir_boundary(hard, expression, at, true)?;
-        let boundary_seconds = started.elapsed().as_secs_f64();
-        ensure!(
-            self.integration_id == id0 + 1,
-            "the IR outer boundary consumed ids {}..={} instead of one",
-            id0 + 1,
-            self.integration_id
-        );
-        self.integration_id = id0;
-        let started = Instant::now();
-        let today = self.integrate(hard, expression)?;
-        let today_seconds = started.elapsed().as_secs_f64();
-        ensure!(
-            self.integration_id == id0 + 1,
-            "the expanded IR outer path consumed ids {}..={} instead of {}",
-            id0 + 1,
-            self.integration_id,
-            id0 + 1
-        );
-        let difference = &today - &boundary;
-        let poles = self.poles(&difference)?;
-        let exact = difference.expand().is_zero();
-        let equal = poles.is_zero();
-        eprintln!(
-            "IR_OUTER_BOUNDARY_CHECK graph={} corr={} term={} forest={} id={} loops={} poles_equal={equal} exact={exact} boundary_s={boundary_seconds:.3} today_s={today_seconds:.3}",
-            self.graph.name,
-            at.correction,
-            at.term,
-            at.forest,
-            id0 + 1,
-            hard.region.loops,
-        );
-        if !equal {
-            self.summary.errors += 1;
-            return Err(super::ir_dirac::diagnostic_failure(eyre!(
-                "GAMMALOOP_IR_OUTER_BOUNDARY=check: the IR outer boundary differs from the expanded path for {} corr={} term={} forest={} id={}: poles {poles}",
-                self.graph.name,
-                at.correction,
-                at.term,
-                at.forest,
-                id0 + 1
-            )));
-        }
-        self.summary.checks += 1;
-        super::strict::route("ir_outer_boundary_check");
-        // GAMMALOOP_REMAINDER_BOUNDARY=check returns today's values (as for
-        // ordinary remainders); GAMMALOOP_IR_OUTER_BOUNDARY=check the boundary's.
-        if boundary::remainder_boundary_mode()? == BoundaryMode::Check {
-            return Ok(today);
-        }
-        Ok(boundary)
     }
 
     /// Mode on: the value of a built boundary, finished as today's outer

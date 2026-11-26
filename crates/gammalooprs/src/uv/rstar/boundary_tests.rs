@@ -26,7 +26,7 @@ use crate::{
 use super::{
     RStarPlan, TaylorExpansion,
     boundary::{
-        BoundaryMode, BoundaryStats, ClosedRootNormalization, Grammar, Role, denominator_orders,
+        BoundaryMode, BoundaryStats, ClosedRootNormalization, Grammar, Role,
         fallback_max_bytes, fallback_max_summands, large_reason, split_into_blocks,
         take_logged_summaries, validate_remainder_boundary, verify_vakint_scalar,
         with_boundary_mode, with_census_dump,
@@ -100,93 +100,6 @@ fn synthetic_denominators() -> Vec<Atom> {
         den(3, bare(3), q(3) + q(X0), reference()),
         den(4, bare(2) - bare(3), q(2) - q(3) - q(X0), Atom::Zero),
     ]
-}
-
-/// Σ_{i+j≤deg} P_i D_j reassembled from the blocks and the denominator
-/// orders: equal to the outer Taylor polynomial of P·D (DESIGN 2c).
-#[test]
-fn graded_split_matches_the_outer_taylor_polynomial() -> Result<()> {
-    test_initialise()?;
-    let degree = 2;
-    let ms = reference();
-    let nf = Atom::var(symbol!("nf"));
-    let dim = Atom::var(GS.dim);
-    // A remainder numerator after σ: basis Q(2), Q(3), external Q(0); the
-    // reference mass to the powers 0, 1, 2; the scalar dimension; an opaque
-    // sum holding Q(0) inside a product, which is graded and not expanded.
-    let opaque = (dot(2, X0) + Atom::num(2) * dot(3, 3)) * dot(2, 3);
-    let p = Atom::num(3) * dot(2, 2) * dot(3, X0) * &ms
-        + &dim * dot(2, X0) * dot(3, X0)
-        + (dot(2, 3) + dot(2, X0)) * dot(X0, X0) * ms.pow(2) * &nf
-        + Atom::num(5) * dot(3, 3) * dot(2, X0).pow(3)
-        + opaque * (&dim - 2) * &ms
-        + Atom::num(7);
-    let denominators = synthetic_denominators();
-    let root_edges = [EdgeIndex::from(X0), EdgeIndex::from(1)];
-    let reference_symbol = *super::REFERENCE_MASS_SQUARED;
-    let auxiliary = auxiliary();
-
-    let mut grammar = Grammar::new(&BASIS, X0, degree, reference_symbol);
-    let mut stats = BoundaryStats::default();
-    let blocks = split_into_blocks(p.clone(), &mut grammar, &mut stats)?
-        .map_err(|decline| eyre!("{}:{}", decline.stage, decline.reason))?;
-    ensure!(stats.p_truncated > 0, "the rank-3 term must be truncated");
-    let (by_monomial, _) = denominator_orders(
-        &denominators,
-        &root_edges,
-        degree,
-        reference_symbol,
-        &auxiliary,
-    )?
-    .map_err(|decline| eyre!("{}:{}", decline.stage, decline.reason))?;
-    // D_j summed over the denominator monomials.
-    let orders = (0..=degree)
-        .map(|j| {
-            Atom::add_many(
-                by_monomial
-                    .iter()
-                    .map(|(monomial, orders)| monomial * &orders[j])
-                    .collect::<Vec<_>>()
-                    .iter(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let mut reassembled = Atom::Zero;
-    for (grade, block) in &blocks {
-        let a = grade.degree();
-        let b = grade.mass_power;
-        let mut sum = Atom::Zero;
-        for c in 0..=b {
-            let Some(limit) = degree.checked_sub(a + 2 * c) else {
-                break;
-            };
-            let binomial = (0..c).fold(1i64, |v, i| v * (b - i) as i64 / (i as i64 + 1));
-            let sign = if c % 2 == 0 { 1 } else { -1 };
-            for order in orders.iter().take(limit + 1) {
-                sum += Atom::num(binomial * sign) * order;
-            }
-        }
-        let structure = to_spenso(&grade.structure_atom(grammar.external()));
-        reassembled += to_spenso(block) * structure * auxiliary.pow(b as i64) * sum;
-    }
-    let parameter = symbol!("rstar_outer_taylor"; Scalar);
-    let taylor = TaylorExpansion::new(parameter, degree);
-    let product = &p * Atom::mul_many(denominators.iter());
-    let scaled = RStarIntegrand::scale_edges(&product, &root_edges, parameter);
-    let expected =
-        taylor.evaluate(&taylor.compensate_mass(&scaled, reference_symbol, &auxiliary))?;
-    let difference = (regulated(&reassembled) - regulated(&expected)).expand();
-    ensure!(
-        difference.is_zero(),
-        "the graded split differs from the outer Taylor polynomial: {difference}"
-    );
-    eprintln!(
-        "graded split: {} blocks, {} entries, {} truncated",
-        blocks.len(),
-        stats.graded_entries,
-        stats.p_truncated
-    );
-    Ok(())
 }
 
 fn decline_reason(p: Atom) -> Result<String> {

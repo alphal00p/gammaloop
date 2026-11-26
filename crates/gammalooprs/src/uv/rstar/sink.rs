@@ -493,7 +493,6 @@ impl EnvSnapshot {
 /// One row of the start-up table: variable, the accepted values (`None` =
 /// unset), where it is read.
 const ENVIRONMENT: &[(&str, &[Option<&str>])] = &[
-    ("GAMMALOOP_IR_HARD", &[Some("closed")]),
     ("GAMMALOOP_IR_OUTER", &[None]),
     ("GAMMALOOP_IR_QUOTIENT", &[None, Some("rstar")]),
     ("GAMMALOOP_REMAINDER_BOUNDARY", &[Some("1"), Some("on")]),
