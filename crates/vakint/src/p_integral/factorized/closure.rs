@@ -203,9 +203,13 @@ fn marker_edge(symbol: Symbol) -> Option<usize> {
 
 /// `factor` with every analytic line marker `gammalooprs::ep(Q(e, mink(D)), m)`
 /// replaced by `x_e^m` ([`line_marker`]); refused unless `e` is an internal,
-/// massless edge whose routed momentum carries no external momentum and `m`
-/// is a positive integer (the marker form, lane-stages/ep PROGRESS).
-fn marked_lines(value: &FactorizedNumerator, factor: &Atom) -> Result<Atom> {
+/// massless edge and `m` is a positive integer (the marker form,
+/// lane-stages/ep PROGRESS). A marked line whose routed momentum carries an
+/// external momentum (a MOVING marker) is accepted under a Taylor step
+/// (`taylor`): the step expands the marker with the line's denominator,
+/// `(q_λ²)^(−n) (−q_λ²/μ²)^(−mε)` as the line at power `ν = n + mε`
+/// ([`denominator_terms`]); without one (a pre-expanded sector) it is refused.
+fn marked_lines(value: &FactorizedNumerator, factor: &Atom, taylor: bool) -> Result<Atom> {
     let mut any = false;
     factor.visitor(&mut |part| {
         any |= matches!(part, AtomView::Fun(f) if f.get_symbol().get_name() == names::LINE_MARKER);
@@ -255,10 +259,10 @@ fn marked_lines(value: &FactorizedNumerator, factor: &Atom) -> Result<Atom> {
             error = refusal("the marked line is massive (the closing line or a massive propagator)".to_owned());
             return;
         }
-        if edge.momentum[loops..].iter().any(|c| *c != 0) {
+        if !taylor && edge.momentum[loops..].iter().any(|c| *c != 0) {
             error = refusal(
-                "the marked line's routed momentum carries an external momentum (the Taylor step does not act on \
-                 the marker: route the external momenta through other lines)"
+                "the marked line's routed momentum carries an external momentum and the record has no Taylor \
+                 step (a pre-expanded sector): route the external momenta through other lines"
                     .to_owned(),
             );
             return;
@@ -907,12 +911,23 @@ struct DenTerm {
     coefficient: Atom,
 }
 
+/// The symbol of the power `ν_e = n_e + m_e ε` of a line `e` carrying a moving
+/// marker ([`marked_lines`]) in the denominator series; replaced per block by
+/// the block's marker units ([`prepare`]).
+fn moving_power(edge: usize) -> Symbol {
+    symbolica::symbol!(format!("vakint::closure_nu_{edge}"))
+}
+
 /// Step 3 of the module documentation: the Taylor terms of the denominator
-/// product up to degree `w`.
+/// product up to degree `w`. A line of `moving` (a moving marker) is expanded
+/// at the symbolic power `ν_e` ([`moving_power`]): the coefficient
+/// `(−1)^m (ν)_m / (a! b!)` (rising factorial; `(n)_m = C(n+m−1, m) m!` at an
+/// integer power), a polynomial in `ν_e`.
 fn denominator_terms(
     value: &FactorizedNumerator,
     spec: &ClosureSpec,
     taylor: &TaylorSpec,
+    moving: &BTreeSet<usize>,
 ) -> Result<Vec<DenTerm>> {
     let loops = value.loops();
     let w = taylor.degree as i64;
@@ -951,6 +966,22 @@ fn denominator_terms(
                     continue;
                 }
                 let m = a_power + b_power;
+                if moving.contains(&edge.id) {
+                    let nu = Atom::var(moving_power(edge.id));
+                    let mut coefficient = Atom::num(if m % 2 == 0 { 1 } else { -1 })
+                        / Atom::num(factorial(a_power) * factorial(b_power));
+                    for i in 0..m {
+                        coefficient *= &nu + Atom::num(i);
+                    }
+                    if a_power > 0 {
+                        coefficient *= b.pow(Atom::num(a_power));
+                    }
+                    if b_power > 0 {
+                        coefficient *= c.pow(Atom::num(b_power));
+                    }
+                    own.push((m, (a_power + 2 * b_power) as u32, coefficient));
+                    continue;
+                }
                 let number = n
                     .checked_add(m - 1)
                     .and_then(|top| binomial(top, m))
@@ -1426,7 +1457,7 @@ fn prepare(
         .map(|e| &e.factor)
         .chain(value.vertices.iter().map(|v| &v.factor))
     {
-        let factor = marked_lines(value, factor)?;
+        let factor = marked_lines(value, factor, spec.taylor.is_some())?;
         network *= routed_factor(value, &factor, &lam, lambda, degree);
     }
     // the projector acts after the Taylor step: routed without lambda (never
@@ -1446,7 +1477,11 @@ fn prepare(
     // factor like any other: routed and lambda-scaled (its boundary momenta),
     // truncated, R-substituted, contracted with the rest
     for insertion in &value.insertions {
-        let product = marked_lines(value, &(&insertion.coefficient * &insertion.factor))?;
+        let product = marked_lines(
+            value,
+            &(&insertion.coefficient * &insertion.factor),
+            spec.taylor.is_some(),
+        )?;
         network *= routed_factor(value, &product, &lam, lambda, degree);
     }
     // lambda has done its work (the per-factor truncation): every lambda
@@ -1514,9 +1549,46 @@ fn prepare(
         );
     }
 
-    // step 2: blocks
+    // step 2: blocks; a block of a moving marker's units (its line carries an
+    // external momentum, [`marked_lines`]) holds one monomial of those units
     let started = Instant::now();
-    let split = graded_split(&scalar, lambda, projector_grade);
+    let moving = match &spec.taylor {
+        Some(_) => value
+            .edges
+            .iter()
+            .filter(|e| {
+                !e.is_external()
+                    && e.momentum[loops..].iter().any(|c| *c != 0)
+                    && scalar.contains_symbol(line_marker(e.id))
+            })
+            .map(|e| e.id)
+            .collect::<BTreeSet<_>>(),
+        None => BTreeSet::new(),
+    };
+    let split = if moving.is_empty() {
+        graded_split(&scalar, lambda, projector_grade)
+            .into_iter()
+            .map(|(s, d, b)| (s, d, b, BTreeMap::new()))
+            .collect::<Vec<_>>()
+    } else {
+        let variables = moving
+            .iter()
+            .map(|e| Atom::var(line_marker(*e)))
+            .collect::<Vec<_>>();
+        let mut split = Vec::new();
+        for (monomial, part) in scalar.coefficient_list::<i16>(&variables) {
+            let units = moving
+                .iter()
+                .zip(&variables)
+                .map(|(e, x)| (*e, monomial_power(&monomial, x) as i64))
+                .filter(|(_, m)| *m != 0)
+                .collect::<BTreeMap<_, _>>();
+            for (s, d, b) in graded_split(&part, lambda, projector_grade) {
+                split.push((s, d, &b * &monomial, units.clone()));
+            }
+        }
+        split
+    };
     if split.is_empty() {
         return Ok(Prepared {
             boundary: None,
@@ -1531,7 +1603,7 @@ fn prepare(
     // step 3: the denominator terms (or the sector as it is)
     let (den, w, orders) = match &spec.taylor {
         Some(taylor) => (
-            denominator_terms(value, spec, taylor)?,
+            denominator_terms(value, spec, taylor, &moving)?,
             taylor.degree,
             taylor.orders,
         ),
@@ -1664,13 +1736,23 @@ fn prepare(
             }
         }
         let mut pattern_terms = Vec::new();
-        for (block, (structure, degree, _)) in split.iter().enumerate() {
+        for (block, (structure, degree, _, units)) in split.iter().enumerate() {
             let mut den_sum = Atom::Zero;
             for term in terms {
                 let total = degree.saturating_add(term.degree);
                 if spec.taylor.is_none() || (total <= w && orders.keeps(total)) {
                     den_sum += &term.coefficient;
                 }
+            }
+            if !moving.is_empty() {
+                // ν_e = n_e + m_e ε with the block's units m_e
+                for e in &moving {
+                    let m = units.get(e).copied().unwrap_or(0);
+                    den_sum = den_sum
+                        .replace(Atom::var(moving_power(*e)))
+                        .with(Atom::num(base_powers[e]) + Atom::num(m) * &epsilon);
+                }
+                den_sum = den_sum.expand();
             }
             if den_sum.is_zero() {
                 continue;
@@ -1709,7 +1791,7 @@ fn prepare(
     let split_seconds = started.elapsed().as_secs_f64();
     let blocks = split
         .into_iter()
-        .map(|(_, _, block)| block.replace(d.clone()).with(in_epsilon.clone()))
+        .map(|(_, _, block, _)| block.replace(d.clone()).with(in_epsilon.clone()))
         .collect::<Vec<_>>();
     if boundary_patterns.is_empty() {
         return Ok(Prepared {

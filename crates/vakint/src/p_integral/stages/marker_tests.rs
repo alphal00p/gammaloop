@@ -302,7 +302,6 @@ fn markers_off_a_routed_propagator_are_refused() {
     within(120, "refusals", || {
         let value = record(ROOT_2);
         let settings = settings(RustRedMasterMode::Symbolic);
-        let loops = value.loops();
         let external = value.edges.iter().find(|e| e.is_external()).unwrap().id;
         let massive = value
             .edges
@@ -310,23 +309,14 @@ fn markers_off_a_routed_propagator_are_refused() {
             .find(|e| !e.mass_squared.is_zero())
             .unwrap()
             .id;
-        let carrying = value
-            .edges
-            .iter()
-            .find(|e| !e.is_external() && e.momentum[loops..].iter().any(|c| *c != 0))
-            .map(|e| e.id);
-        let mut cases = vec![
+        // (a line carrying the external momentum is accepted under the Taylor
+        // step: moving_markers_follow_the_taylor_step)
+        let cases = vec![
             ("an external leg", marker(&value, external, 1)),
             ("the massive closing line", marker(&value, massive, 1)),
             ("no edge", marker(&value, 999, 1)),
             ("m = 0", marker(&value, markable(&value)[0], 0)),
         ];
-        if let Some(edge) = carrying {
-            cases.push((
-                "a line carrying the external momentum",
-                marker(&value, edge, 1),
-            ));
-        }
         for (what, factor) in cases {
             let result = evaluate_factorized_closure(
                 &VAKINT,
@@ -378,11 +368,19 @@ const LOOP_FREE: [(&str, &str, usize, &[(usize, &str)]); 4] = [
 /// `text` with its loop basis on `loop_edge` and the edges' momentum vectors
 /// replaced.
 fn rerouted(text: &str, loop_edge: usize, momenta: &[(usize, &str)]) -> String {
+    rerouted_basis(text, &[(1, loop_edge)], momenta)
+}
+
+/// `text` with the loop basis edges `(loop number, edge)` and the edges'
+/// momentum vectors replaced.
+fn rerouted_basis(text: &str, basis: &[(usize, usize)], momenta: &[(usize, &str)]) -> String {
     text.lines()
         .map(|line| {
             let fields = line.split('\t').collect::<Vec<_>>();
             if fields.first() == Some(&"loop") && fields.len() >= 3 {
-                return format!("loop\t{}\tedge={loop_edge}", fields[1]);
+                if let Some((_, edge)) = basis.iter().find(|(l, _)| fields[1] == l.to_string()) {
+                    return format!("loop\t{}\tedge={edge}", fields[1]);
+                }
             }
             if fields.first() == Some(&"edge") && fields.len() >= 2 {
                 if let Some((_, momentum)) =
@@ -489,6 +487,178 @@ fn marked_lines_of_loop_free_cut_graphs() {
                 inserted,
                 RustRedMasterMode::Symbolic,
             );
+        }
+    }
+}
+
+/// A marked line whose routed momentum carries the external momentum (two
+/// holes covering both lines of a one-loop skeleton, lane-onegraph's L3
+/// request): the Taylor step expands the marker with the line,
+/// `ep(q+λp, m) (q+λp)^(−2n) = ep(q, m) Σ (−1)^j (n+mε)_j/(a! b!) (2λ q·p)^a
+/// (λ²p²)^b / (q²)^(n+j)`. Each case is a record and the SAME record with the
+/// loop momentum shifted (`k → k ± p`), so that the marked line carries `p` in
+/// one routing and not in the other: the Taylor-expanded integral does not
+/// depend on the routing, and the p-free routing is the established route
+/// (compared with the raised cut in the tests above). The moving routing is
+/// checked as every marker is (raised cut on the prepared patterns, immediate,
+/// staged) and equal to the p-free one.
+#[test]
+fn moving_markers_follow_the_taylor_step() {
+    // (name, text, rerouted basis, rerouted momenta, marked edges); the
+    // first routing of each pair is the dump's
+    let cases: [(&str, &str, &[(usize, usize)], &[(usize, &str)], &[usize]); 4] = [
+        (
+            "q L2 root, one loop (dump: edge 5 = −k+p)",
+            include_str!("fixtures/factorized/q-L2-root-q_L2_5-id2.record.txt"),
+            &[(1, 5)],
+            &[(5, "1,0"), (3, "-1,1")],
+            &[5],
+        ),
+        (
+            "q L3 root, one loop, two massless lines",
+            include_str!("fixtures/factorized/q-L3-root-q_L3_03-id4.record.txt"),
+            &[(1, 2)],
+            &[(2, "1,0"), (5, "1,-1"), (9, "1,-1")],
+            &[5, 9],
+        ),
+        (
+            "q L3 root2, two loops",
+            ROOT_3_INSERTION,
+            &[(1, 2), (2, 5)],
+            &[(2, "1,0,0"), (3, "-1,0,1"), (4, "1,0,-1"), (8, "1,1,-1")],
+            &[4, 8],
+        ),
+        (
+            "Q L2 root2, two loops",
+            ROOT_Q2,
+            &[(1, 2), (2, 5)],
+            &[(2, "1,0,0"), (3, "1,0,-1"), (4, "1,0,-1"), (6, "-1,1,1")],
+            &[3, 6],
+        ),
+    ];
+    let settings = settings(RustRedMasterMode::Symbolic);
+    let value_of = |v: &FactorizedNumerator| {
+        evaluate_factorized_closure(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(v),
+            &[v.prefactor.total()],
+        )
+        .unwrap_or_else(|error| panic!("{}: {error}", v.label))
+        .records[0]
+            .vakint_value
+            .clone()
+    };
+    for (name, text, basis, momenta, edges) in cases {
+        let dump = record(text);
+        let other = record(&rerouted_basis(text, basis, momenta));
+        let loops = dump.loops();
+        let carries = |v: &FactorizedNumerator, e: usize| {
+            v.edge(e).unwrap().momentum[loops..].iter().any(|c| *c != 0)
+        };
+        within(300, name, {
+            let (dump, other) = (dump.clone(), other.clone());
+            let value_of = move |v: &FactorizedNumerator| {
+                let settings = super::marker_tests::settings(RustRedMasterMode::Symbolic);
+                evaluate_factorized_closure(
+                    &VAKINT,
+                    &settings,
+                    std::slice::from_ref(v),
+                    &[v.prefactor.total()],
+                )
+                .unwrap()
+                .records[0]
+                    .vakint_value
+                    .clone()
+            };
+            move || assert_eq_exact("rerouting (no marker)", &value_of(&dump), &value_of(&other))
+        });
+        for &edge in edges {
+            assert_ne!(
+                carries(&dump, edge),
+                carries(&other, edge),
+                "{name}: edge {edge} moves in neither or both"
+            );
+            let (moving, fixed) = if carries(&dump, edge) {
+                (&dump, &other)
+            } else {
+                (&other, &dump)
+            };
+            let free = (0..moving.vertices.len())
+                .find(|&i| {
+                    moving
+                        .insertions
+                        .iter()
+                        .all(|ins| ins.vertex != moving.vertices[i].id)
+                })
+                .unwrap();
+            let at = |v: &FactorizedNumerator, factor: &Atom| {
+                let mut v = v.clone();
+                v.vertices[free].factor = &v.vertices[free].factor * factor;
+                v
+            };
+            let mut factors = vec![
+                ("m=1".to_owned(), marker(moving, edge, 1)),
+                ("m=2".to_owned(), marker(moving, edge, 2)),
+                // (ep3 on a two-loop record: L + Σm above some shapes of the
+                // ε-family library, refused with a named key in both routings)
+                (
+                    format!("2 + ε/5 ep1 − ep{}", if loops == 1 { 3 } else { 2 }),
+                    Atom::num(2) + parse_eps("1/5") * marker(moving, edge, 1)
+                        - marker(moving, edge, if loops == 1 { 3 } else { 2 }),
+                ),
+            ];
+            if loops == 1 {
+                factors.push(("m=3".to_owned(), marker(moving, edge, 3)));
+            }
+            for (what, factor) in factors {
+                let label = format!("{name}: edge {edge} {what}");
+                let moved = at(moving, &factor);
+                let established = at(fixed, &factor);
+                within(300, &label.clone(), move || {
+                    let settings = super::marker_tests::settings(RustRedMasterMode::Symbolic);
+                    let value_of = |v: &FactorizedNumerator| {
+                        evaluate_factorized_closure(
+                            &VAKINT,
+                            &settings,
+                            std::slice::from_ref(v),
+                            &[v.prefactor.total()],
+                        )
+                        .unwrap_or_else(|error| panic!("{label}: {error}"))
+                        .records[0]
+                            .vakint_value
+                            .clone()
+                    };
+                    assert_eq_exact(
+                        &format!("{label}: moving = p-free routing"),
+                        &value_of(&established),
+                        &value_of(&moved),
+                    );
+                });
+                check(
+                    &format!("{name}: edge {edge} {what} (moving)"),
+                    at(moving, &factor),
+                    RustRedMasterMode::Symbolic,
+                );
+            }
+            // a moving marker inside a ct: insertion
+            if !moving.insertions.is_empty() {
+                let put = |v: &FactorizedNumerator| {
+                    let mut v = v.clone();
+                    v.insertions[0].factor = &v.insertions[0].factor * marker(moving, edge, 2);
+                    v
+                };
+                assert_eq_exact(
+                    &format!("{name}: edge {edge} insertion: moving = p-free routing"),
+                    &value_of(&put(fixed)),
+                    &value_of(&put(moving)),
+                );
+                check(
+                    &format!("{name}: edge {edge} marker in a ct: insertion (moving)"),
+                    put(moving),
+                    RustRedMasterMode::Symbolic,
+                );
+            }
         }
     }
 }
