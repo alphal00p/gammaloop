@@ -335,11 +335,25 @@ fn staged_equals_inline_on_recorded_boundaries() {
             captures.push(capture);
         }
         let count = captures.len();
+        let member_bounds = captures
+            .iter()
+            .map(LoweredCapture::exact_through_bound)
+            .collect::<Vec<_>>();
         let clock = Instant::now();
         let (merged, report) = LoweredCapture::merge_all(captures).unwrap();
         let merge_seconds = clock.elapsed().as_secs_f64();
         bytes_per_row(&format!("merged graph {graph}"), &merged);
         let bound = merged.exact_through_bound().unwrap();
+        // The certificate of the merged bucket is the minimum over its
+        // contributions (external review 3, finding 1; production check).
+        assert_eq!(
+            Some(bound),
+            member_bounds.iter().flatten().copied().min(),
+            "graph {graph}: merged bound {bound}, contributions {member_bounds:?}"
+        );
+        eprintln!(
+            "DEPTH {graph}: merged bound {bound} = minimum over {count} contributions {member_bounds:?}"
+        );
         let clock = Instant::now();
         let (reduced, reduce_stats) =
             reduce(&vakint, &settings, &merged, &ReduceOptions::default()).unwrap();

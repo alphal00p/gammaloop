@@ -88,7 +88,7 @@ impl PlanBinding {
     ) -> Result<Self, VakintError> {
         Ok(Self {
             library: vakint.p_library()?,
-            epsilon: vk_symbol!(&settings.epsilon_symbol),
+            epsilon: super::stages::settings_symbol(&settings.epsilon_symbol),
         })
     }
 
@@ -2271,10 +2271,10 @@ impl MassiveClosure {
         numerator: impl IntoIterator<Item = &'a Atom>,
         settings: &crate::VakintSettings,
     ) -> bool {
-        let eps = vk_symbol!(&settings.epsilon_symbol);
         if super::epsilon_raising::has_marker(topology.as_view()) {
             return true;
         }
+        let eps = super::stages::settings_symbol(&settings.epsilon_symbol);
         numerator
             .into_iter()
             .any(|factor| Self::has_analytic_momentum(factor, eps) || has_loop_reciprocal(factor))

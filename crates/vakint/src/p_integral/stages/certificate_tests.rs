@@ -399,13 +399,32 @@ fn time_merge_of_single_key_captures() {
             remnant: Remnant::default(),
         }
     };
+    // VmRSS and VmHWM of the process, in kB.
+    let memory = || {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let field = |name: &str| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix(name))
+                .and_then(|rest| rest.split_whitespace().next())
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        (field("VmRSS:"), field("VmHWM:"))
+    };
+    let start = memory();
     let captures = (0..count).map(single).collect::<Vec<_>>();
+    let built = memory();
     let clock = Instant::now();
     let (merged, report) = LoweredCapture::merge_all(captures).unwrap();
     let seconds = clock.elapsed().as_secs_f64();
+    let after = memory();
     assert_eq!(merged.size().rows, count);
     assert_eq!(report.rows_out, count);
-    eprintln!("MERGE_TIMING n={count} seconds={seconds:.3}");
+    eprintln!(
+        "MERGE_TIMING n={count} seconds={seconds:.3} rss_kB start={} built={} after={} hwm_kB start={} built={} after={}",
+        start.0, built.0, after.0, start.1, built.1, after.1
+    );
 }
 
 fn with_inputs(inputs: InputValidity) -> LowerOptions {
