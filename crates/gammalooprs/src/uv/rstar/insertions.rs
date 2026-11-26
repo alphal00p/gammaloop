@@ -42,6 +42,8 @@ use super::{
     integrate_propagator,
 };
 
+#[cfg(test)]
+mod b4_children_tests;
 mod renormalized;
 mod skeleton;
 pub use skeleton::{HoleField, SkeletonHole, TwoPointRow};
