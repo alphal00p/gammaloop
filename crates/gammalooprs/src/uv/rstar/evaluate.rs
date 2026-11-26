@@ -871,6 +871,24 @@ impl RStarPlan {
     /// remainders take the remainder-boundary path with `p = Q(x0)` as the
     /// physical external momentum, as a closed quark root. `c` must come out
     /// free of every momentum (checked: an error otherwise).
+    ///
+    /// The first bubble of a quark hole's chain of `j >= 2` bubbles (survey
+    /// point 7) has three crown edges: the hole's near boundary edge `b0` and
+    /// the two strands of the next bubble ([`SelfEnergyCrown::Necklace`]).
+    /// There `p = Q(b0)`, the one crown edge that is not a strand, and no `σ`:
+    /// the crown momenta stay independent symbols. The closure is exact by
+    /// the same check: `V_nu` is linear in the crown momenta, so
+    /// `p^nu V_nu / p^2 = c` free of every momentum means
+    /// `p^nu (V_nu - c p_nu) = 0` as a polynomial in the independent dots
+    /// `p.p`, `p.Q(s)`, hence `V_nu = c p_nu` and `Delta = c pslash`, with no
+    /// relation among the crown momenta used. (Here it holds by structure:
+    /// the support's numerator is `e_j(Q(b0)) = A_j slash(Q(b0))` times unit
+    /// strands, homogeneous of the plan degree 1, so
+    /// `T^1[e_j X] = e_j T^0[X]` with `T^0[X]` a constant.) Its remainders
+    /// stay on the expanded path, which Taylor expands in every crown
+    /// momentum (`not_admitted=necklace_crown`): the boundary has one
+    /// external momentum and a `σ` for the others, which three independent
+    /// crown momenta do not have.
     fn dirac_self_energy_closed(
         &self,
         graph: &Graph,
@@ -879,12 +897,13 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         boundary: &DiracBoundary,
     ) -> Result<Atom> {
-        let (external, external_routing) = child_crown_routing(self, graph)?.ok_or_else(|| {
-            eyre!(
-                "the Dirac self-energy child of {} needs exactly two crown edges, each with one end on the child",
-                graph.name
-            )
-        })?;
+        let (external, external_routing, crown) =
+            child_crown_routing(self, graph)?.ok_or_else(|| {
+                eyre!(
+                    "the Dirac self-energy child of {} needs two crown edges, or one crown edge and necklace strands, each with one end on the child",
+                    graph.name
+                )
+            })?;
         use spenso::structure::representation::{Minkowski, RepName};
         let x0 = usize::from(external);
         let compact = symbolica::function!(
@@ -897,17 +916,18 @@ impl RStarPlan {
             &compact,
             &compact
         );
-        let child_root: Option<std::result::Result<ClosedRootNormalization, &'static str>> =
-            Some(Ok(ClosedRootNormalization {
+        let closed = ClosedRootNormalization {
             external,
             external_routing,
-                factor: &boundary.normalization / &p_squared,
-            }));
-        let Some(Ok(closed)) = child_root.as_ref() else {
-            unreachable!("constructed above")
+            factor: &boundary.normalization / &p_squared,
         };
+        let child_root: Option<std::result::Result<ClosedRootNormalization, &'static str>> =
+            Some(match crown {
+                SelfEnergyCrown::TwoPoint => Ok(closed.clone()),
+                SelfEnergyCrown::Necklace => Err("necklace_crown"),
+            });
         // gammaloop's own closed root: `factor · σ` on every input.
-        let typed = TypedRoot::everywhere(closed);
+        let typed = TypedRoot::everywhere(&closed);
         let normalize = |tensor: &Atom| -> Result<Atom> { Ok(typed.apply(tensor)) };
         let slash = GS.emr_mom.call((x0, &boundary.index));
         let mut evaluation = Evaluation::new(
@@ -5806,17 +5826,39 @@ pub(super) fn self_energy_closes(plan: &RStarPlan) -> Result<bool> {
         && super::uncontracted::switch().mode == super::uncontracted::Mode::Off)
 }
 
-/// B.4: the crown momentum `p = Q(x0)` of a support root with exactly two
-/// crown edges, each with one end on the support (a two-point child), and
-/// `σ`: `Q(x1, ..) -> -s0 s1 Q(x0, ..)` with `s = +1` for an edge whose sink
-/// is on the support (momentum flowing in) and `-1` otherwise, i.e.
-/// momentum conservation `s0 Q(x0) + s1 Q(x1) = 0` through the support.
-/// `x0` is the smaller edge index. `None` for a diagram root, another number
-/// of crown edges, or a crown edge with both ends on the support.
+/// B.4: how a closed Dirac self-energy child meets its crown
+/// ([`child_crown_routing`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SelfEnergyCrown {
+    /// Two crown edges: `p = Q(x0)`, `σ` maps the other onto `±p`; the
+    /// admitted remainders take the remainder boundary.
+    TwoPoint,
+    /// One crown edge `x0` that is not a necklace strand, the others strands
+    /// ([`super::plan::necklace_strands`]): the first bubble of a hole's
+    /// chain of two or more bubbles. `p = Q(x0)`, no `σ`; the remainders stay
+    /// on the expanded path (`not_admitted=necklace_crown`).
+    Necklace,
+}
+
+/// B.4: the crown momentum `p = Q(x0)` of a closed Dirac self-energy child
+/// (a support root whose non-dummy crown edges each have one end on the
+/// support) and its `σ`:
+/// - exactly two crown edges ([`SelfEnergyCrown::TwoPoint`], a two-point
+///   child; dummy attachment edges of a decorated quotient are not crown
+///   edges): `x0` is the smaller edge index and
+///   `σ: Q(x1, ..) -> -s0 s1 Q(x0, ..)` with `s = +1` for an edge whose sink
+///   is on the support (momentum flowing in) and `-1` otherwise, i.e.
+///   momentum conservation `s0 Q(x0) + s1 Q(x1) = 0` through the support;
+/// - three or more crown edges of which exactly one is not a necklace strand
+///   ([`SelfEnergyCrown::Necklace`]): `x0` is that edge (the hole's near
+///   boundary edge, whose momentum `e_j` carries) and `σ` is empty.
+///
+/// `None` for a diagram root, any other crown, or a crown edge with both
+/// ends on the support.
 pub(super) fn child_crown_routing(
     plan: &RStarPlan,
     graph: &Graph,
-) -> Result<Option<(EdgeIndex, Vec<symbolica::id::Replacement>)>> {
+) -> Result<Option<(EdgeIndex, Vec<symbolica::id::Replacement>, SelfEnergyCrown)>> {
     use linnet::half_edge::involution::{Flow, HedgePair};
     let Some(crown) = &plan.root_boundary else {
         return Ok(None);
@@ -5844,6 +5886,14 @@ pub(super) fn child_crown_routing(
             return Ok(None);
         }
     }
+    if inflow.len() > 2 {
+        let strands = super::plan::necklace_strands(graph);
+        let mut physical = inflow.keys().filter(|edge| !strands.contains(edge));
+        return Ok(match (physical.next(), physical.next()) {
+            (Some(&x0), None) => Some((x0, Vec::new(), SelfEnergyCrown::Necklace)),
+            _ => None,
+        });
+    }
     if inflow.len() != 2 {
         return Ok(None);
     }
@@ -5855,7 +5905,7 @@ pub(super) fn child_crown_routing(
         Atom::num(-s0 * s1)
             * symbolica::function!(GS.emr_mom, usize::from(x0), crate::utils::W_.x___),
     )];
-    Ok(Some((x0, routing)))
+    Ok(Some((x0, routing, SelfEnergyCrown::TwoPoint)))
 }
 
 /// B.4: the coefficient `c` of a closed Dirac self-energy child, which must be

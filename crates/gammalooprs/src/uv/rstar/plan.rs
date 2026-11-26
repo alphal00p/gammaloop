@@ -497,8 +497,11 @@ fn child_key_taylor_order(graph: &Graph, support: &SuBitGraph) -> i32 {
 /// by their particle, sorted), its open slots in the numerator over its
 /// support (Minkowski, bispinor, any other representation) and its Taylor
 /// degree. Printed `<legs>:m<M>s<S>[o<O>]:w<degree>`, e.g. `QQ:m2s0:w2` (a
-/// gluon self-energy), `Qcc:m1s0:w1`, `qq:m0s2:w1` (a quark self-energy); a
-/// zero-momentum operator leg has a Minkowski slot without a crown edge.
+/// gluon self-energy), `Qcc:m1s0:w1`, `qq:m0s2:w1` (a quark self-energy),
+/// `QQ+o:m3s0:w1` (a gluon self-energy carrying the zero-momentum operator
+/// leg), `QQ+n2:m2s0:w0` (two gluon legs and two necklace strands),
+/// `qq+h:m0s2:w1` (a one-bubble quark hole), `q+n2+h:m0s2:w1` (the first
+/// bubble of a longer quark-hole chain); see [`child_legs`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ChildKind {
     pub legs: String,
@@ -553,6 +556,10 @@ impl ChildRoute {
 pub(crate) struct ChildClass {
     pub kind: ChildKind,
     pub route: ChildRoute,
+    /// The seconds of the classification of this use (`classify_s=` on the
+    /// `UV_CHILD` line: the classification runs on every use, Δ-cache hits
+    /// included).
+    pub seconds: f64,
 }
 
 thread_local! {
@@ -568,31 +575,95 @@ pub(super) fn mark_quotient_child() {
     QUOTIENT_CHILD.with(|slot| slot.set(true));
 }
 
-/// The legs of the child `support`: the particle names of its crown edges
-/// (antiparticles by their particle's name), sorted and concatenated; `?` for
-/// an edge without a particle.
-fn child_legs(graph: &Graph, support: &SuBitGraph, model: &Model) -> String {
+/// The necklace strands of `graph` (beta skeleton mode, dressed skeletons):
+/// the edges of a scalar bubble chain (feynkit-graph
+/// `replace_region_with_chain`), i.e. the internal non-dummy edges with
+/// both ends at `scalar_insertion_*` chain vertices, numerator 1, and a
+/// parallel twin of the same kind (every chain link is two such edges). The
+/// hole's boundary edges have one end at a chain vertex only, and a
+/// physical propagator between two holes of one line, which joins two chain
+/// vertices, has no twin: neither is a strand.
+pub(super) fn necklace_strands(graph: &Graph) -> BTreeSet<EdgeIndex> {
+    let chain = |node: linnet::half_edge::NodeIndex| {
+        graph[node].name.value.starts_with("scalar_insertion")
+    };
+    let mut links = BTreeMap::<(usize, usize), Vec<EdgeIndex>>::new();
+    for (pair, edge, data) in graph.iter_edges() {
+        let HedgePair::Paired { source, sink } = pair else {
+            continue;
+        };
+        let (a, b) = (graph.node_id(source), graph.node_id(sink));
+        if data.data.is_dummy || !chain(a) || !chain(b) || data.data.num.value != Atom::num(1) {
+            continue;
+        }
+        let (a, b) = (usize::from(a), usize::from(b));
+        links.entry((a.min(b), a.max(b))).or_default().push(edge);
+    }
+    links
+        .into_values()
+        .filter(|edges| edges.len() >= 2)
+        .flatten()
+        .collect()
+}
+
+/// The legs of the child `support` ([`ChildKind::legs`]): the particle names
+/// of its crown edges that are not necklace strands (antiparticles by their
+/// particle's name, `?` for an edge without a particle), sorted and
+/// concatenated, then up to two markers:
+/// - `+n<k>`: `k` crown edges are necklace strands ([`necklace_strands`]:
+///   unit numerator, no slot), e.g. `QQ+n2` (two gluon legs and one bubble of
+///   a chain, the survey's `QQss`) or `q+n2+h` (the first bubble of a quark
+///   hole's chain of two or more bubbles: the near boundary edge and the two
+///   strands of the next bubble);
+/// - `+h`: the support holds a hole's coefficient vertex
+///   (`scalar_insertion_0`, carrying `e_j(p_near)` with the slots of both
+///   boundary half-edges; the far slot has no crown edge when the chain's
+///   far end is outside the child), e.g. `qq+h` (a one-bubble quark hole);
+/// - else `+o`: the numerator has one Minkowski slot more than the child has
+///   vector legs (the zero-momentum operator leg of a vertex function, owned
+///   by its vertex, with no crown edge), e.g. `QQ+o` (the survey's `QQZ`).
+///
+/// A label only (the census and the log): no route reads it.
+fn child_legs(graph: &Graph, support: &SuBitGraph, model: &Model, minkowski: usize) -> String {
     use crate::model::ParticleIdGammaLoopExt;
+    let strands = necklace_strands(graph);
     let crown = graph.dummy_less_full_crown(support);
-    let mut names = crown
-        .included_iter()
-        .map(|hedge| {
-            let edge = graph[&hedge];
-            match graph[edge].particle() {
-                Some(particle) => {
-                    let resolved = particle.resolve(model);
-                    if resolved.is_antiparticle() {
-                        resolved.antiparticle.resolve(model).name.clone()
-                    } else {
-                        resolved.name.clone()
-                    }
+    let mut names = Vec::new();
+    let mut chain = 0_usize;
+    let mut vectors = 0_usize;
+    for hedge in crown.included_iter() {
+        let edge = graph[&hedge];
+        if strands.contains(&edge) {
+            chain += 1;
+            continue;
+        }
+        names.push(match graph[edge].particle() {
+            Some(particle) => {
+                let resolved = particle.resolve(model);
+                vectors += usize::from(resolved.is_vector());
+                if resolved.is_antiparticle() {
+                    resolved.antiparticle.resolve(model).name.clone()
+                } else {
+                    resolved.name.clone()
                 }
-                None => "?".to_owned(),
             }
-        })
-        .collect::<Vec<_>>();
+            None => "?".to_owned(),
+        });
+    }
+    let hole = support
+        .included_iter()
+        .any(|hedge| graph[graph.node_id(hedge)].name.value == "scalar_insertion_0");
     names.sort();
-    names.concat()
+    let mut legs = names.concat();
+    if chain != 0 {
+        legs.push_str(&format!("+n{chain}"));
+    }
+    if hole {
+        legs.push_str("+h");
+    } else if minkowski == vectors + 1 {
+        legs.push_str("+o");
+    }
+    legs
 }
 
 /// `GAMMALOOP_UV_CHILDREN_LOG` (default on; `0`, `off` or `false` turn it
@@ -1551,7 +1622,12 @@ impl RStarPlan {
                 let reduction = counted.elapsed().fields();
                 // B.4: the child's closure route and kind (rstar routes only).
                 let closure = class.as_ref().map_or_else(String::new, |class| {
-                    format!(" closure={} child={}", class.route.as_str(), class.kind)
+                    format!(
+                        " closure={} child={} classify_s={:.4}",
+                        class.route.as_str(),
+                        class.kind,
+                        class.seconds
+                    )
                 });
                 eprintln!(
                     "UV_CHILD graph={} route={route} loops={} degree={} parent_loops={} seconds={:.3}{reduction} edges={}{}{closure}",
@@ -1650,7 +1726,7 @@ impl RStarPlan {
         let [minkowski, bispinor, other] =
             super::expression::RStarIntegrand::open_slot_counts(graph, support)?;
         let kind = ChildKind {
-            legs: child_legs(graph, support, model),
+            legs: child_legs(graph, support, model, minkowski),
             minkowski,
             bispinor,
             other,
@@ -1668,6 +1744,7 @@ impl RStarPlan {
                 return Ok(ChildClass {
                     kind,
                     route: ChildRoute::Isotropic(pairings),
+                    seconds: 0.0,
                 });
             }
         }
@@ -1681,11 +1758,13 @@ impl RStarPlan {
             return Ok(ChildClass {
                 kind,
                 route: ChildRoute::Dirac(mode, boundary),
+                seconds: 0.0,
             });
         }
         Ok(ChildClass {
             kind,
             route: ChildRoute::Open,
+            seconds: 0.0,
         })
     }
 
@@ -1706,7 +1785,9 @@ impl RStarPlan {
     ) -> Result<(Atom, ChildClass)> {
         let quotient = QUOTIENT_CHILD.with(|slot| slot.replace(false));
         let degree = child_key_taylor_order(graph, support);
-        let class = Self::classify_child(graph, support, model, degree, closure)?;
+        let classified = Instant::now();
+        let mut class = Self::classify_child(graph, support, model, degree, closure)?;
+        class.seconds = classified.elapsed().as_secs_f64();
         super::strict::route(&format!(
             "{}:{}:{}",
             if quotient {
@@ -1865,7 +1946,7 @@ impl RStarPlan {
         // (momentum conservation through the child, B.4): the open tensor is
         // compared in the same crown momentum.
         let open = match super::evaluate::child_crown_routing(plan, graph)? {
-            Some((_, routing))
+            Some((_, routing, _))
                 if boundary.kind == super::expression::DiracKind::SelfEnergy
                     && super::evaluate::self_energy_closes(plan)? =>
             {
