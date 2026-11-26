@@ -27,7 +27,7 @@
 //! WP2 (stages d) and e) as separate captured stages).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,7 @@ use symbolica::domains::rational::Rational;
 pub use rustred::algebra::Coefficient;
 pub use rustred::family::IntegralKey;
 pub use rustred::propagator::PresentationId;
+pub use crate::rustred_evaluation::p_data::p_package_source as package_library_source;
 
 use super::{
     BoundaryOptions, BoundaryStats, DirectClosureInput, MassiveClosure, ReducedPropagatorValue,
@@ -267,6 +268,210 @@ pub struct LowerOptions {
     pub origin: String,
     /// Copied into the header; never used in values.
     pub provenance: BTreeMap<String, String>,
+    /// How exact the coefficients of the inputs are (external review 3,
+    /// finding 8; added 2026-11-26). The default, [`InputValidity::Unstated`],
+    /// keeps the M1 behaviour and is recorded in the header.
+    pub inputs: InputValidity,
+}
+
+/// How exact one factor of an input coefficient is: the caller's
+/// certificate for a truncated ε series it supplies (external review 3,
+/// finding 8).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FactorValidity {
+    /// A lower bound of the leading ε power of the EXACT factor (for a
+    /// supplied series whose known coefficients are all zero,
+    /// `exact_through + 1`).
+    pub valuation: i64,
+    /// The supplied factor equals the exact one through `ε^exact_through`
+    /// (the first omitted coefficient is that of `ε^(exact_through+1)`);
+    /// `None`: the factor is exact (a polynomial or exact rational function
+    /// of ε, such as a nested pole polynomial).
+    pub exact_through: Option<i64>,
+}
+
+impl FactorValidity {
+    /// An exact factor whose leading power is at least `ε^valuation`.
+    pub fn exact(valuation: i64) -> Self {
+        Self {
+            valuation,
+            exact_through: None,
+        }
+    }
+
+    /// A truncated factor: leading power at least `ε^valuation`, exact
+    /// through `ε^exact_through`.
+    pub fn truncated(valuation: i64, exact_through: i64) -> Self {
+        Self {
+            valuation,
+            exact_through: Some(exact_through),
+        }
+    }
+}
+
+/// The validity certificate of one input's coefficient (the factor of the
+/// input that multiplies its integrals).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InputCertificate {
+    /// The coefficient is exact.
+    Exact,
+    /// The coefficient equals the exact one through `ε^k`.
+    ExactThrough(i64),
+    /// The coefficient is the product of these factors; it is exact through
+    /// `min_i (a_i + Σ_{j≠i} v_j)` over the truncated factors `i` (the
+    /// product rule; exact when no factor is truncated).
+    Product(Vec<FactorValidity>),
+}
+
+impl InputCertificate {
+    /// The absolute order the coefficient is exact through (`None`: exact).
+    /// `Invalid` for a factor with `exact_through < valuation − 1` or an
+    /// overflow.
+    pub fn exact_through(&self) -> Result<Option<i64>, StageError> {
+        match self {
+            InputCertificate::Exact => Ok(None),
+            InputCertificate::ExactThrough(order) => Ok(Some(*order)),
+            InputCertificate::Product(factors) => {
+                let overflow = || StageError::Invalid("an input certificate overflows".to_owned());
+                let mut total = 0i64;
+                for factor in factors {
+                    if let Some(order) = factor.exact_through
+                        && order < factor.valuation.saturating_sub(1)
+                    {
+                        return Err(StageError::Invalid(format!(
+                            "a factor certificate exact through {order} with valuation {}: \
+                             the valuation of a truncated factor is at most exact_through + 1",
+                            factor.valuation
+                        )));
+                    }
+                    total = total.checked_add(factor.valuation).ok_or_else(overflow)?;
+                }
+                let mut bound: Option<i64> = None;
+                for factor in factors {
+                    if let Some(order) = factor.exact_through {
+                        let value = order
+                            .checked_add(total - factor.valuation)
+                            .ok_or_else(overflow)?;
+                        bound = Some(bound.map_or(value, |b| b.min(value)));
+                    }
+                }
+                Ok(bound)
+            }
+        }
+    }
+}
+
+/// What the caller states about the exactness of its input coefficients
+/// (external review 3, finding 8): the stages cannot see the omitted tail of
+/// a truncated ε series, so its order must be stated to enter the depth
+/// certificate ([`LoweredCapture::exact_through_bound`]).
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum InputValidity {
+    /// No statement (the M1 default): every coefficient is taken as exact
+    /// and the header records `input_validity unstated`, so that a bucket
+    /// can refuse the capture ([`FinalizeOptions::require_stated_inputs`]).
+    /// Under any remnant policy other than [`RemnantPolicy::evaluate_all`]
+    /// (a capture job), an input whose coefficient depends on ε is refused
+    /// before any work ([`StageError::Precondition`]).
+    #[default]
+    Unstated,
+    /// The caller states that every coefficient is exact (header `exact`).
+    AllExact,
+    /// One certificate per input, in input order (per pattern of a
+    /// boundary); header `certified`.
+    PerInput(Vec<InputCertificate>),
+}
+
+/// The header spellings of [`InputValidity`], weakest first.
+pub(crate) const INPUTS_UNSTATED: &str = "unstated";
+pub(crate) const INPUTS_CERTIFIED: &str = "certified";
+pub(crate) const INPUTS_EXACT: &str = "exact";
+
+impl InputValidity {
+    fn spelling(&self) -> &'static str {
+        match self {
+            InputValidity::Unstated => INPUTS_UNSTATED,
+            InputValidity::AllExact => INPUTS_EXACT,
+            InputValidity::PerInput(_) => INPUTS_CERTIFIED,
+        }
+    }
+
+    /// The order every one of `units` inputs is exact through (`None`:
+    /// exact); `Invalid` for a certificate list of another length.
+    fn orders(&self, units: usize) -> Result<Vec<Option<i64>>, StageError> {
+        match self {
+            InputValidity::Unstated | InputValidity::AllExact => Ok(vec![None; units]),
+            InputValidity::PerInput(certificates) => {
+                if certificates.len() != units {
+                    return Err(StageError::Invalid(format!(
+                        "{} input certificates for {units} inputs",
+                        certificates.len()
+                    )));
+                }
+                certificates
+                    .iter()
+                    .map(InputCertificate::exact_through)
+                    .collect()
+            }
+        }
+    }
+}
+
+/// The producer versions of a merge: the sorted, deduplicated union of the
+/// comma-separated versions of both sides (independent of the merge order;
+/// external review 3, finding 10).
+fn merged_versions(left: &str, right: &str) -> String {
+    left.split(',')
+        .chain(right.split(','))
+        .filter(|version| !version.is_empty())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The weaker of two header input-validity spellings (a merge).
+fn weaker_inputs(left: &str, right: &str) -> String {
+    for spelling in [INPUTS_UNSTATED, INPUTS_CERTIFIED, INPUTS_EXACT] {
+        if left == spelling || right == spelling {
+            return spelling.to_owned();
+        }
+    }
+    INPUTS_UNSTATED.to_owned()
+}
+
+/// Finding 8: under a capture job's policy (anything but
+/// [`RemnantPolicy::evaluate_all`]) and no validity statement, refuse an
+/// input whose coefficient depends on ε (the symbol or an ε-dependent tag)
+/// before any work. An input with an analytic weight (`analytic`: an ε
+/// marker or an ε power of a momentum) is left to the policy's own refusal
+/// (`NotCapturable(Remnant(Analytic))`, also before any work) when the
+/// policy does not allow analytic remnants.
+pub(crate) fn check_unstated_inputs<'a>(
+    options: &LowerOptions,
+    epsilon: Symbol,
+    coefficients: impl IntoIterator<Item = (usize, &'a Atom, bool)>,
+) -> Result<(), StageError> {
+    if options.inputs != InputValidity::Unstated || options.remnant == RemnantPolicy::evaluate_all()
+    {
+        return Ok(());
+    }
+    for (index, coefficient, analytic) in coefficients {
+        if analytic && !options.remnant.allows(RemnantReason::Analytic) {
+            continue;
+        }
+        if coefficient.contains_symbol(epsilon) || super::massive::has_epsilon_tag(coefficient) {
+            return Err(StageError::Precondition(format!(
+                "input {index} has a coefficient that depends on ε and LowerOptions.inputs states \
+                 no validity: state InputValidity (the order of the first omitted coefficient of \
+                 each truncated series, or AllExact) for a capture job"
+            )));
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- statistics
@@ -376,6 +581,10 @@ impl ResourceProbe {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StageHeader {
     library: String,
+    /// The content identity of the library (external review 3, finding 4;
+    /// `PLibraryHandle::source`): a package digest, the shipped data, a
+    /// vouched injection source or a token of one injection.
+    library_source: String,
     families: String,
     /// Presentation id → family name of every top the library holds.
     presentations: BTreeMap<u32, &'static str>,
@@ -392,6 +601,10 @@ pub struct StageHeader {
     /// leaf (rows do not depend on the mode). `none` is compatible with
     /// every mode.
     remnant_mode: String,
+    /// What the producer stated about its input coefficients
+    /// ([`InputValidity`]: `unstated`, `certified` or `exact`; a merge keeps
+    /// the weakest). Never compared; a bucket may refuse `unstated`.
+    input_validity: String,
     /// Informational (never compared); written by the capture codec.
     vakint: String,
     provenance: BTreeMap<String, String>,
@@ -468,27 +681,15 @@ fn symbol_name(name: &str) -> String {
     settings_symbol(name).get_name().to_string()
 }
 
-/// `<finalizer version> catalogue <blake3 of the catalogue's Debug form, or
-/// none>`, as the finalised-plan checkpoints key it (massive.rs). The hash is
-/// computed once per catalogue instance.
+/// `<finalizer version> catalogue <sha256 content digest of the catalogue,
+/// or none>`: the catalogue's stable content digest (its file text; for an
+/// extension, the base digest and the added masters), the same in every
+/// process whatever the symbol registration order (external review 3,
+/// finding 9; the Debug rendering of its Atoms was not).
 fn finalizer_line(vakint: &Vakint) -> String {
-    type Memo = Option<(Arc<super::PMasterCatalogue>, String)>;
-    static MEMO: Mutex<Memo> = Mutex::new(None);
     let catalogue = match vakint.p_master_catalogue() {
         None => "none".to_owned(),
-        Some(catalogue) => {
-            let mut memo = MEMO.lock().unwrap_or_else(|poison| poison.into_inner());
-            match memo.as_ref() {
-                Some((cached, hash)) if Arc::ptr_eq(cached, &catalogue) => hash.clone(),
-                _ => {
-                    let hash = blake3::hash(format!("{catalogue:?}").as_bytes())
-                        .to_hex()
-                        .to_string();
-                    *memo = Some((catalogue, hash.clone()));
-                    hash
-                }
-            }
-        }
+        Some(catalogue) => format!("sha256:{}", catalogue.content_digest()),
     };
     format!(
         "{} catalogue {catalogue}",
@@ -525,6 +726,7 @@ impl StageHeader {
         let (families, presentations) = library_tables(&handle)?;
         Ok(Self {
             library: handle.library.identity(),
+            library_source: handle.source()?,
             families,
             presentations,
             semantics: STAGE_SEMANTICS.to_owned(),
@@ -539,6 +741,7 @@ impl StageHeader {
                 .to_ascii_lowercase(),
             finalizer: finalizer_line(vakint),
             remnant_mode: NO_REMNANT_MODE.to_owned(),
+            input_validity: INPUTS_UNSTATED.to_owned(),
             vakint: env!("CARGO_PKG_VERSION").to_owned(),
             provenance: BTreeMap::new(),
             origin: String::new(),
@@ -550,6 +753,7 @@ impl StageHeader {
     pub(crate) fn with_options(mut self, options: &LowerOptions) -> Self {
         self.provenance = options.provenance.clone();
         self.origin = options.origin.clone();
+        self.input_validity = options.inputs.spelling().to_owned();
         self
     }
 
@@ -565,9 +769,14 @@ impl StageHeader {
     /// The fields of [`Self::check_compatible`] without the remnant mode;
     /// the lowering-only fields (`zero_prune`, `fold`) only when `lowering`.
     fn check_fields(&self, other: &Self, lowering: bool) -> Result<(), StageError> {
-        let fields: [(&'static str, String, String); 11] = [
+        let fields: [(&'static str, String, String); 12] = [
             ("semantics", self.semantics.clone(), other.semantics.clone()),
             ("library", self.library.clone(), other.library.clone()),
+            (
+                "library_source",
+                self.library_source.clone(),
+                other.library_source.clone(),
+            ),
             ("families", self.families.clone(), other.families.clone()),
             (
                 "presentations",
@@ -605,6 +814,29 @@ impl StageHeader {
         Ok(())
     }
 
+    /// The header fields a value depends on (library, families,
+    /// presentations, ε, μ, normalisation, dot notation, finalizer and
+    /// remnant mode), as one line for value fingerprints: captures with
+    /// different value semantics never share a fingerprint (external review
+    /// 3, finding 10). The audit fields, the input-validity label and the
+    /// lowering-only modes are left out.
+    pub(crate) fn semantic_identity(&self) -> String {
+        format!(
+            "header library {} source {} families {} presentations {:?} epsilon {} mu_r_sq {} \
+             normalization {} dot_notation {} finalizer {} remnant_mode {}\n",
+            self.library,
+            self.library_source,
+            self.families,
+            self.presentations,
+            self.epsilon,
+            self.mu_r_sq,
+            self.normalization,
+            self.dot_notation,
+            self.finalizer,
+            self.remnant_mode
+        )
+    }
+
     /// The remnant mode of a merge of captures with these headers: equal
     /// modes, or the mode of the side that has one (`none` is neutral);
     /// `Incompatible` for two different modes.
@@ -624,6 +856,8 @@ impl StageHeader {
     /// ([`Self::combined_remnant_mode`]), provenance united, origin `merged`.
     fn merge_from(&mut self, other: &Self) -> Result<(), StageError> {
         self.remnant_mode = self.combined_remnant_mode(other)?;
+        self.input_validity = weaker_inputs(&self.input_validity, &other.input_validity);
+        self.vakint = merged_versions(&self.vakint, &other.vakint);
         merge_provenance(&mut self.provenance, &other.provenance);
         self.origin = "merged".to_owned();
         Ok(())
@@ -653,6 +887,14 @@ impl StageHeader {
         Ok(())
     }
 
+    /// What the producer stated about its input coefficients
+    /// ([`InputValidity`]): `unstated` (taken as exact without a statement),
+    /// `certified` (per-input certificates) or `exact`; the weakest of a
+    /// merge (2026-11-26, external review 3, finding 8).
+    pub fn input_validity(&self) -> &str {
+        &self.input_validity
+    }
+
     /// The master mode and coverage policy the remnant of the capture was
     /// evaluated with ([`remnant_mode_line`]), or `none` when the capture has
     /// no remnant leaf.
@@ -663,6 +905,13 @@ impl StageHeader {
     /// The RustRed p library identity (`PLibrary::identity`).
     pub fn library(&self) -> &str {
         &self.library
+    }
+
+    /// The content identity of the p library (external review 3, finding
+    /// 4): `package:<blake3>`, `shipped:<origin>:<identity>`, a vouched
+    /// injection source, or `injected:<token>` (not reusable elsewhere).
+    pub fn library_source(&self) -> &str {
+        &self.library_source
     }
 
     /// Free-form provenance of the producing call; never compared.
@@ -860,6 +1109,104 @@ pub(crate) struct LoweredGroup {
     /// V3 only (WP6): the absolute order the finalised group is truncated to.
     pub(crate) truncate: Option<i64>,
     pub(crate) folded: BTreeMap<Channel, FoldedInputs>,
+    /// The precision record of the context (external review 3, finding 1):
+    /// every loop count a contribution brought, with the smallest validity
+    /// order of its inputs. Kept when the rows cancel, merged by minimum, so
+    /// that the bound is a function of the multiset of contributions.
+    pub(crate) witnesses: Witnesses,
+}
+
+/// The precision witnesses of a context: channel loop count → the order
+/// `w = min(a, epsilon_terms − 1)` of the contributions at that loop count
+/// (`a`: the order their input coefficients are exact through; the
+/// expansion depth of each contribution caps it at creation), the minimum
+/// over the contributions; `None` (legacy, or a channel without a recorded
+/// witness): the group's own `epsilon_terms − 1`. A context is exact through
+/// `min_L (w_L − P_L)` and finalises loop count `L` at depth `w_L + 1`, so a
+/// merged context is exact through the minimum over its contributions, not
+/// through the smallest depth applied to every loop count (production check
+/// of external review 3). Merged per loop count by the minimum
+/// ([`merge_witnesses`]); never pruned with the rows.
+pub(crate) type Witnesses = BTreeMap<usize, Option<i64>>;
+
+/// `witnesses` with every `None` resolved to the group's `epsilon_terms − 1`
+/// (before a merge with a group of another depth).
+pub(crate) fn settled_witnesses(witnesses: &Witnesses, epsilon_terms: i64) -> Witnesses {
+    witnesses
+        .iter()
+        .map(|(&loops, &order)| (loops, Some(order.unwrap_or(epsilon_terms - 1))))
+        .collect()
+}
+
+/// The witness order of a contribution lowered at `epsilon_terms` whose
+/// inputs are exact through `order` (`None`: exact).
+pub(crate) fn witness_order(order: Option<i64>, epsilon_terms: i64) -> Option<i64> {
+    Some(order.map_or(epsilon_terms - 1, |order| order.min(epsilon_terms - 1)))
+}
+
+/// The depth at which loop count `loops` of a context is finalised: one more
+/// than its witness order (never deeper than any of its contributions was
+/// lowered), at least one; the group's `epsilon_terms` without a witness.
+pub(crate) fn witness_depth(witnesses: &Witnesses, loops: usize, epsilon_terms: i64) -> i64 {
+    match witnesses.get(&loops).copied().flatten() {
+        Some(order) => order.saturating_add(1).max(1),
+        None => epsilon_terms,
+    }
+}
+
+/// Merge `from` into `into`: per loop count the smaller input order (`None`,
+/// exact, is the largest). Commutative, associative and idempotent.
+pub(crate) fn merge_witnesses(into: &mut Witnesses, from: &Witnesses) {
+    for (&loops, &order) in from {
+        into.entry(loops)
+            .and_modify(|present| *present = min_order(*present, order))
+            .or_insert(order);
+    }
+}
+
+/// The order of the leading pole of a finalised value of `loops` channel
+/// loops in `context`: `cut + 1` for a lifted closure context, `loops + 1`
+/// for a key-plan closure context (the closing line adds a loop), `loops`
+/// for a plain context. The group bounds are `epsilon_terms − pole − 1`.
+pub(crate) fn leading_pole(context: &TerminalContext, loops: usize) -> i64 {
+    match (&context.finalizer, context.cut_loops) {
+        (Finalizer::Plain, _) => loops as i64,
+        (_, Some(cut)) => i64::from(cut) + 1,
+        (_, None) => loops as i64 + 1,
+    }
+}
+
+/// The absolute ε order a context is exact through (external review 3,
+/// findings 1 and 8): the minimum over its witnesses `(loops, a)` of
+/// `epsilon_terms − P − 1` (the expansion depth) and `a − P` (an input
+/// coefficient exact through `ε^a` times a value whose leading pole is
+/// `ε^−P`), at most `truncate`. `None` without witnesses.
+pub(crate) fn witness_bound(
+    context: &TerminalContext,
+    epsilon_terms: i64,
+    truncate: Option<i64>,
+    witnesses: &Witnesses,
+) -> Option<i64> {
+    witnesses
+        .iter()
+        .map(|(&loops, &order)| {
+            let pole = leading_pole(context, loops);
+            let value = order.map_or(epsilon_terms - pole - 1, |order| order.saturating_sub(pole));
+            truncate.map_or(value, |t| t.min(value))
+        })
+        .min()
+}
+
+impl LoweredGroup {
+    /// The witnesses with the loop count of every present channel (an exact
+    /// witness when none is recorded): what the bound and the files use.
+    pub(crate) fn effective_witnesses(&self) -> Witnesses {
+        let mut witnesses = self.witnesses.clone();
+        for channel in self.folded.keys() {
+            witnesses.entry(channel.loops).or_insert(None);
+        }
+        witnesses
+    }
 }
 
 /// What a staged call evaluated at once: finalised, Laurent in ε, expanded.
@@ -1073,6 +1420,7 @@ impl LoweredCapture {
         let mut hasher = blake3::Hasher::new();
         hasher.update(STAGE_SEMANTICS.as_bytes());
         hasher.update(b"\n");
+        hasher.update(self.header.semantic_identity().as_bytes());
         for CanonicalGroup {
             context,
             group,
@@ -1081,14 +1429,19 @@ impl LoweredCapture {
         {
             hasher.update(
                 format!(
-                    "context {} terms {} truncate {:?}\n",
+                    "context {} terms {} truncate {:?} witnesses {:?}\n",
                     context.canonical(),
                     group.epsilon_terms,
-                    group.truncate
+                    group.truncate,
+                    group.effective_witnesses()
                 )
                 .as_bytes(),
             );
             for CanonicalChannel { channel, bases, .. } in channels {
+                // A channel whose rows cancelled in a merge holds no value.
+                if bases.is_empty() {
+                    continue;
+                }
                 hasher.update(
                     format!(
                         "channel {} {} {} {}\n",
@@ -1123,24 +1476,27 @@ impl LoweredCapture {
     /// exact: the minimum over the groups (`epsilon_terms − cut − 2` with cut
     /// = `cut_loops` or each channel's loops; plain `epsilon_terms − L − 1`)
     /// and the remnant. `None` for an empty capture.
+    ///
+    /// A certificate (external review 3, findings 1 and 8): every context
+    /// keeps its precision witnesses also when its rows cancel, so the bound
+    /// is a function of the multiset of merged contributions (not of their
+    /// order, parenthesisation, cancellations or file round trips), and each
+    /// witness also bounds by the stated validity of its inputs
+    /// ([`LowerOptions::inputs`]: `a − P` for inputs exact through `ε^a` and a
+    /// leading pole `ε^−P`).
     pub fn exact_through_bound(&self) -> Option<i64> {
-        let mut bound: Option<i64> = None;
-        let mut take = |value: i64| bound = Some(bound.map_or(value, |b| b.min(value)));
-        for (context, group) in &self.groups {
-            for channel in group.folded.keys() {
-                let loops = channel.loops as i64;
-                let value = match (&context.finalizer, context.cut_loops) {
-                    (Finalizer::Plain, _) => group.epsilon_terms - loops - 1,
-                    (_, Some(cut)) => group.epsilon_terms - i64::from(cut) - 2,
-                    (_, None) => group.epsilon_terms - loops - 2,
-                };
-                take(group.truncate.map_or(value, |t| t.min(value)));
-            }
-        }
-        if let Some(order) = self.remnant.exact_through {
-            take(order);
-        }
-        bound
+        self.groups
+            .iter()
+            .filter_map(|(context, group)| {
+                witness_bound(
+                    context,
+                    group.epsilon_terms,
+                    group.truncate,
+                    &group.effective_witnesses(),
+                )
+            })
+            .chain(self.remnant.exact_through)
+            .min()
     }
 
     /// The flat RustRed inputs of every channel, in context and channel
@@ -1243,15 +1599,29 @@ pub struct SpectatorPart {
     pub capture: LoweredCapture,
 }
 
-/// Drop empty bases, then empty channels, then empty groups.
-fn prune(groups: &mut BTreeMap<TerminalContext, LoweredGroup>) {
+/// Drop empty bases, then empty channels; a group keeps its precision
+/// witnesses (every channel's loop count is recorded before it is dropped)
+/// and stays, without rows, as long as it has a witness (external review 3,
+/// finding 1: pruning a cancelled group lost its precision history).
+/// Drop empty bases, and with `channels` the channels left without rows
+/// (a fresh lowering). A merge keeps a channel whose rows cancelled
+/// (`channels` false), with its loop count and its diagnostic integral
+/// names: the channels and names of a merged capture are the union over its
+/// contributions, whatever the order, parenthesisation and file round trips
+/// of the merge (verification of external review 3: written bytes).
+fn prune(groups: &mut BTreeMap<TerminalContext, LoweredGroup>, channels: bool) {
     for group in groups.values_mut() {
+        for channel in group.folded.keys() {
+            group.witnesses.entry(channel.loops).or_insert(None);
+        }
         for inputs in group.folded.values_mut() {
             inputs.by_basis.retain(|_, keys| !keys.is_empty());
         }
-        group.folded.retain(|_, inputs| !inputs.by_basis.is_empty());
+        if channels {
+            group.folded.retain(|_, inputs| !inputs.by_basis.is_empty());
+        }
     }
-    groups.retain(|_, group| !group.folded.is_empty());
+    groups.retain(|_, group| !group.folded.is_empty() || !group.witnesses.is_empty());
 }
 
 /// The smaller of two optional orders, a `None` side ignored.
@@ -1268,6 +1638,11 @@ fn min_order(left: Option<i64>, right: Option<i64>) -> Option<i64> {
 /// sides.
 fn absorb_group(into: &mut LoweredGroup, from: LoweredGroup) -> (bool, usize) {
     let lowered = into.epsilon_terms != from.epsilon_terms;
+    into.witnesses = settled_witnesses(&into.effective_witnesses(), into.epsilon_terms);
+    merge_witnesses(
+        &mut into.witnesses,
+        &settled_witnesses(&from.effective_witnesses(), from.epsilon_terms),
+    );
     into.epsilon_terms = into.epsilon_terms.min(from.epsilon_terms);
     into.truncate = min_order(into.truncate, from.truncate);
     let mut overlaps = 0;
@@ -1293,15 +1668,18 @@ fn add_group(
 ) {
     match groups.entry(context) {
         std::collections::btree_map::Entry::Vacant(entry) => {
+            let witnesses = settled_witnesses(&group.effective_witnesses(), group.epsilon_terms);
             let LoweredGroup {
                 epsilon_terms,
                 truncate,
                 folded,
+                ..
             } = group;
             let target = entry.insert(LoweredGroup {
                 epsilon_terms,
                 truncate,
                 folded: BTreeMap::new(),
+                witnesses,
             });
             super::massive::absorb_folded(&mut target.folded, folded);
         }
@@ -1440,7 +1818,9 @@ impl LoweredCapture {
     /// field) unless the headers agree on everything but the vakint version,
     /// the provenance and the origin. Rows merge only on equal (context,
     /// channel, basis, presentation, powers), by exact rational addition;
-    /// zero rows, then empty bases, channels and groups are dropped.
+    /// zero rows, then empty bases and channels are dropped; a group whose
+    /// rows all cancelled stays, without rows, with its depth and precision
+    /// witnesses ([`Self::exact_through_bound`]).
     /// Different contexts stay separate groups; the same context keeps the
     /// smaller depth and truncation. Remnants add ([`Remnant`]); the
     /// provenance is merged and the origin becomes `merged`. Commutative and
@@ -1478,7 +1858,7 @@ impl LoweredCapture {
                 }
             }
         }
-        prune(&mut self.groups);
+        prune(&mut self.groups, false);
         self.remnant.absorb(remnant);
         self.header.merge_from(&header)?;
         report.rows_out = self.size().rows;
@@ -1574,7 +1954,7 @@ impl LoweredCapture {
             }
             add_group(&mut self.groups, renamed, LoweredGroup { folded, ..group });
         }
-        prune(&mut self.groups);
+        prune(&mut self.groups, false);
         self.remnant.value = rename(&self.remnant.value).expand();
         Ok(())
     }
@@ -1616,6 +1996,24 @@ impl LoweredCapture {
             remnant: Atom,
         }
         let mut parts = BTreeMap::<Vec<u32>, Part>::new();
+        // Every part keeps the depth and precision witnesses of every
+        // context of the whole (external review 3, finding 1): rows that
+        // cancelled carried no monomial, so their witnesses bound every part.
+        let records = self
+            .groups
+            .iter()
+            .map(|(context, group)| {
+                (
+                    context.clone(),
+                    LoweredGroup {
+                        epsilon_terms: group.epsilon_terms,
+                        truncate: group.truncate,
+                        folded: BTreeMap::new(),
+                        witnesses: group.effective_witnesses(),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
         for (context, group) in self.groups {
             for (channel, inputs) in group.folded {
                 let (exponents, rest) = split_monomial(&channel.coefficient, symbols)?;
@@ -1630,6 +2028,7 @@ impl LoweredCapture {
                         epsilon_terms: group.epsilon_terms,
                         truncate: group.truncate,
                         folded: BTreeMap::from([(channel, inputs)]),
+                        witnesses: Witnesses::new(),
                     },
                 );
             }
@@ -1647,6 +2046,11 @@ impl LoweredCapture {
         if parts.is_empty() {
             parts.insert(vec![0; symbols.len()], Part::default());
         }
+        for part in parts.values_mut() {
+            for (context, record) in &records {
+                add_group(&mut part.groups, context.clone(), record.clone());
+            }
+        }
         Ok(parts
             .into_iter()
             .map(|(exponents, part)| {
@@ -1658,7 +2062,7 @@ impl LoweredCapture {
                         monomial * Atom::var(*symbol).pow(Atom::num(i64::from(*exponent)))
                     });
                 let mut groups = part.groups;
-                prune(&mut groups);
+                prune(&mut groups, false);
                 SpectatorPart {
                     exponents,
                     monomial,
@@ -1732,9 +2136,13 @@ impl ReducedCapture {
                 }
                 std::collections::btree_map::Entry::Occupied(mut entry) => {
                     let target = entry.get_mut();
+                    target.loops = settled_witnesses(&target.loops, target.epsilon_terms);
+                    merge_witnesses(
+                        &mut target.loops,
+                        &settled_witnesses(&group.loops, group.epsilon_terms),
+                    );
                     target.epsilon_terms = target.epsilon_terms.min(group.epsilon_terms);
                     target.truncate = min_order(target.truncate, group.truncate);
-                    target.loops.extend(group.loops);
                 }
             }
         }
@@ -1768,6 +2176,9 @@ pub(crate) struct CaptureBuilder {
     pub(crate) remnant_mode: Option<String>,
     /// RustRed propagator requests folded into rows.
     pub(crate) propagator_requests: usize,
+    /// Per unit, the order its coefficient is exact through (`None`: exact),
+    /// from [`LowerOptions::inputs`] (finding 8).
+    input_orders: Vec<Option<i64>>,
 }
 
 /// The leaves of a staged call and what each unit announced.
@@ -1799,32 +2210,94 @@ impl CaptureBuilder {
             refusal: None,
             remnant_mode: None,
             propagator_requests: 0,
+            input_orders: vec![None; units],
         }
     }
 
-    /// Add folded rows to the group of `context` ([`super::massive::absorb_folded`]);
-    /// an existing group keeps the smaller depth.
+    /// The validity order of unit `input`, or with `None` the smallest over
+    /// every unit (rows that coalesce several units, e.g. boundary classes).
+    fn input_order(&self, input: Option<u32>) -> Option<i64> {
+        match input {
+            Some(input) => self.input_orders.get(input as usize).copied().flatten(),
+            None => self
+                .input_orders
+                .iter()
+                .copied()
+                .fold(None, min_order),
+        }
+    }
+
+    /// Add folded rows of unit `input` (`None`: of several units) to the
+    /// group of `context` ([`super::massive::absorb_folded`]); an existing
+    /// group keeps the smaller depth. Every channel's loop count becomes a
+    /// precision witness with the unit's validity order (finding 8), also
+    /// when its rows cancel.
     pub(crate) fn absorb(
         &mut self,
         context: TerminalContext,
         epsilon_terms: i64,
         folded: BTreeMap<Channel, FoldedInputs>,
+        input: Option<u32>,
     ) {
-        match self.groups.entry(context) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                let group = entry.insert(LoweredGroup {
-                    epsilon_terms,
-                    truncate: None,
-                    folded: BTreeMap::new(),
-                });
-                super::massive::absorb_folded(&mut group.folded, folded);
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                let group = entry.get_mut();
-                group.epsilon_terms = group.epsilon_terms.min(epsilon_terms);
-                super::massive::absorb_folded(&mut group.folded, folded);
-            }
-        }
+        let order = witness_order(self.input_order(input), epsilon_terms);
+        let witnesses = folded
+            .keys()
+            .map(|channel| (channel.loops, order))
+            .collect::<Witnesses>();
+        let group = self.groups.entry(context).or_insert_with(|| LoweredGroup {
+            epsilon_terms,
+            truncate: None,
+            folded: BTreeMap::new(),
+            witnesses: Witnesses::new(),
+        });
+        group.epsilon_terms = group.epsilon_terms.min(epsilon_terms);
+        merge_witnesses(&mut group.witnesses, &witnesses);
+        super::massive::absorb_folded(&mut group.folded, folded);
+    }
+
+    /// The precision witness of a zero input of unit `input` whose
+    /// coefficient is certified truncated (exact through `ε^a`): its omitted
+    /// tail multiplies an integral of `loops` loops in `context`, so the
+    /// context is exact only through `a` plus that integral's leading pole,
+    /// although the input has no row (verification of external review 3:
+    /// an all-zero known prefix). Nothing for an exact input.
+    pub(crate) fn witness_zero_input(
+        &mut self,
+        context: TerminalContext,
+        epsilon_terms: i64,
+        loops: usize,
+        input: u32,
+    ) {
+        let Some(order) = self.input_order(Some(input)) else {
+            return;
+        };
+        let group = self.groups.entry(context).or_insert_with(|| LoweredGroup {
+            epsilon_terms,
+            truncate: None,
+            folded: BTreeMap::new(),
+            witnesses: Witnesses::new(),
+        });
+        group.epsilon_terms = group.epsilon_terms.min(epsilon_terms);
+        merge_witnesses(
+            &mut group.witnesses,
+            &Witnesses::from([(loops, witness_order(Some(order), epsilon_terms))]),
+        );
+    }
+
+    /// Refuse (a stored [`StageError::Precondition`] and the sentinel) a zero
+    /// input or topology factor of unit `input` whose coefficient is
+    /// certified truncated, met where its integral is unknown (the ordinary
+    /// entry's Atom inputs): its tail cannot be bound to a context.
+    pub(crate) fn refuse_certified_zero(&mut self, input: u32, what: &str) -> Result<(), VakintError> {
+        let Some(order) = self.input_order(Some(input)) else {
+            return Ok(());
+        };
+        self.refusal = Some(StageError::Precondition(format!(
+            "input {input}: {what} with a truncated validity certificate (exact through ε^{order}): \
+             the integral its omitted tail multiplies is unknown here; pass it with its topology \
+             (StageInput::Direct or a boundary pattern) or state it exact"
+        )));
+        Err(VakintError::EvaluationError(REFUSAL_SENTINEL.to_owned()))
     }
 
     /// Unit `input` will have `leaves` more leaves.
@@ -1870,12 +2343,25 @@ impl CaptureBuilder {
 
     /// Add an evaluated value to the remnant, exact through the absolute
     /// order `exact_through` (also when it is zero: a truncated zero is exact
-    /// only through its order).
-    pub(crate) fn add_remnant(&mut self, value: Atom, exact_through: i64, reason: RemnantReason) {
+    /// only through its order), of unit `input` whose value has its leading
+    /// pole at `ε^−pole`: also at most `a − pole` for an input exact through
+    /// `ε^a` (finding 8).
+    pub(crate) fn add_remnant(
+        &mut self,
+        value: Atom,
+        exact_through: i64,
+        reason: RemnantReason,
+        input: u32,
+        pole: i64,
+    ) {
         debug_assert!(
             self.remnant_counts.contains_key(&reason),
             "a remnant value of an unrecorded reason {reason:?}"
         );
+        let exact_through = match self.input_order(Some(input)) {
+            Some(order) => exact_through.min(order.saturating_sub(pole)),
+            None => exact_through,
+        };
         self.remnant_value += value;
         self.remnant_exact_through = Some(
             self.remnant_exact_through
@@ -1943,7 +2429,7 @@ impl CaptureBuilder {
         }
         // Rows that cancelled leave empty bases, channels and groups: drop them.
         let mut groups = std::mem::take(&mut self.groups);
-        prune(&mut groups);
+        prune(&mut groups, true);
         for (context, group) in &groups {
             context.validate_with(group.folded.keys())?;
         }
@@ -2013,6 +2499,7 @@ impl StagedRun {
         let snapshot = crate::timing::Snapshot::now();
         let header = StageHeader::of(vakint, settings)?.with_options(options);
         let mut builder = CaptureBuilder::new(header, options, units);
+        builder.input_orders = options.inputs.orders(units)?;
         builder.remnant_mode = Some(remnant_mode_line(settings));
         Ok(Self {
             builder,
@@ -2262,8 +2749,14 @@ fn reduction_line(settings: &VakintSettings) -> String {
 /// The canonical order of reduced entries: context, loops, head, scale power
 /// and spectator by canonical text, then the terms digest (entries of the
 /// same channel from merged captures), the same in every process and for
-/// every merge order.
-fn entry_order_key(entry: &ReducedEntry) -> (String, usize, String, i64, String, String) {
+/// every merge order. Entries with equal terms digests are ordered by the
+/// remaining fields the writer emits (nonzero conditions, then the
+/// diagnostic integral names), so that the written bytes do not depend on
+/// the merge order either (external review 3, finding 10).
+#[allow(clippy::type_complexity)]
+fn entry_order_key(
+    entry: &ReducedEntry,
+) -> (String, usize, String, i64, String, String, Vec<String>, Vec<String>) {
     (
         entry.context.canonical(),
         entry.loops,
@@ -2271,6 +2764,13 @@ fn entry_order_key(entry: &ReducedEntry) -> (String, usize, String, i64, String,
         entry.scale_power,
         entry.spectator.to_canonical_string(),
         entry.channel.digest.clone(),
+        entry
+            .channel
+            .nonzero_conditions
+            .iter()
+            .map(|condition| condition.to_expression().to_canonical_string())
+            .collect(),
+        entry.channel.integrals.iter().cloned().collect(),
     )
 }
 
@@ -2282,25 +2782,16 @@ fn entry_order_key(entry: &ReducedEntry) -> (String, usize, String, i64, String,
 pub(crate) struct ReducedGroup {
     pub(crate) epsilon_terms: i64,
     pub(crate) truncate: Option<i64>,
-    pub(crate) loops: BTreeSet<usize>,
+    /// The precision witnesses of the lowered context
+    /// ([`LoweredGroup::effective_witnesses`]): loop count → input order.
+    pub(crate) loops: Witnesses,
 }
 
 impl ReducedGroup {
     /// The absolute order this group is exact through (`None` without
     /// channels).
     fn bound(&self, context: &TerminalContext) -> Option<i64> {
-        self.loops
-            .iter()
-            .map(|&loops| {
-                let loops = loops as i64;
-                let value = match (&context.finalizer, context.cut_loops) {
-                    (Finalizer::Plain, _) => self.epsilon_terms - loops - 1,
-                    (_, Some(cut)) => self.epsilon_terms - i64::from(cut) - 2,
-                    (_, None) => self.epsilon_terms - loops - 2,
-                };
-                self.truncate.map_or(value, |t| t.min(value))
-            })
-            .min()
+        witness_bound(context, self.epsilon_terms, self.truncate, &self.loops)
     }
 }
 
@@ -2328,6 +2819,8 @@ impl ReducedCapture {
         let mut hasher = blake3::Hasher::new();
         hasher.update(STAGE_SEMANTICS.as_bytes());
         hasher.update(b"\nreduced\n");
+        hasher.update(self.header.semantic_identity().as_bytes());
+        hasher.update(format!("reduction {}\n", self.reduction).as_bytes());
         for (context, group) in self.canonical_groups() {
             hasher.update(
                 format!(
@@ -2478,6 +2971,13 @@ impl PartialEq for SeriesCapture {
     }
 }
 
+/// `coefficient` depends on `epsilon`: the symbol itself or an ε-dependent
+/// tag (`PG`, `PGamma`, `PMaster`, `PResidual`) that keeps its dependence
+/// opaque (external review 3, finding 3).
+fn depends_on_epsilon(coefficient: &Atom, epsilon: Symbol) -> bool {
+    coefficient.contains_symbol(epsilon) || super::massive::has_epsilon_tag(coefficient)
+}
+
 /// The explicit power of `epsilon` of one factor (`ε`, `ε^k`), if it is one.
 fn epsilon_power_of(factor: AtomView, epsilon: Symbol) -> Option<i64> {
     match factor {
@@ -2579,10 +3079,15 @@ impl SeriesCapture {
     /// polynomial `Σ_i coefficients[i] · ε^(valuation + i)`. `false` for a
     /// value kept whole (`valuation` 0, one coefficient that depends on ε,
     /// such as a `Retain` finalisation).
+    ///
+    /// A coefficient with an ε-dependent tag (`PG`, `PGamma`, `PMaster`,
+    /// `PResidual`) depends on ε although it has no ε symbol (in the G
+    /// scheme `ε·PG(0,0) = 1`; external review 3, finding 3): it is not a
+    /// Laurent coefficient either.
     pub fn is_laurent(&self) -> bool {
         self.coefficients
             .iter()
-            .all(|coefficient| !coefficient.contains_symbol(self.epsilon))
+            .all(|coefficient| !depends_on_epsilon(coefficient, self.epsilon))
     }
 
     /// The series of `value` in `epsilon`: `value` is expanded and each term
@@ -2597,6 +3102,13 @@ impl SeriesCapture {
         epsilon: Symbol,
         exact_through: i64,
     ) -> Result<Self, StageError> {
+        if epsilon.get_name() != settings_symbol(&header.epsilon).get_name() {
+            return Err(StageError::Invalid(format!(
+                "the series variable {} is not the header's epsilon {}",
+                epsilon.get_name(),
+                header.epsilon
+            )));
+        }
         let expanded = value.expand();
         let mut powers = BTreeMap::<i64, Atom>::new();
         let mut add = |term: AtomView| -> Result<(), StageError> {
@@ -2630,7 +3142,7 @@ impl SeriesCapture {
         }
         if powers
             .values()
-            .any(|coefficient| coefficient.contains_symbol(epsilon))
+            .any(|coefficient| depends_on_epsilon(coefficient, epsilon))
         {
             return Ok(Self::from_powers(
                 header,
@@ -2751,6 +3263,11 @@ pub struct FinalizeOptions {
     /// through this absolute ε order.
     pub required_order: i64,
     pub target: EpsilonTarget,
+    /// Refuse ([`StageError::Precondition`], before any work) a capture
+    /// whose header records `input_validity unstated` (a producer that did
+    /// not state the validity of its input coefficients; finding 8, added
+    /// 2026-11-26). `false` from [`Self::new`].
+    pub require_stated_inputs: bool,
 }
 
 impl FinalizeOptions {
@@ -2759,7 +3276,27 @@ impl FinalizeOptions {
         Self {
             required_order,
             target: EpsilonTarget::AsCaptured,
+            require_stated_inputs: false,
         }
+    }
+
+    /// These options with [`Self::require_stated_inputs`] set.
+    pub fn requiring_stated_inputs(mut self) -> Self {
+        self.require_stated_inputs = true;
+        self
+    }
+
+    /// The refusal of a header whose input validity is unstated when
+    /// [`Self::require_stated_inputs`] is set.
+    fn check_inputs(&self, header: &StageHeader) -> Result<(), StageError> {
+        if self.require_stated_inputs && header.input_validity == INPUTS_UNSTATED {
+            return Err(StageError::Precondition(
+                "the capture's input validity is unstated (input_validity unstated) and the \
+                 caller requires stated inputs: lower with LowerOptions::inputs"
+                    .to_owned(),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -2959,7 +3496,7 @@ pub fn reduce(
                     ReducedGroup {
                         epsilon_terms: group.epsilon_terms,
                         truncate: group.truncate,
-                        loops: group.folded.keys().map(|channel| channel.loops).collect(),
+                        loops: group.effective_witnesses(),
                     },
                 )
             })
@@ -3034,6 +3571,31 @@ pub fn finalize(
                 .to_owned(),
         ));
     }
+    options.check_inputs(&input.header)?;
+    // External review 3, finding 5: a terminal kept by d)'s Retain coverage
+    // policy is finalised only when the caller's settings retain uncovered
+    // integrals too (the inline control returns OutsideBox otherwise).
+    let policy = reduction_line(settings);
+    if !policy.starts_with("uncovered=Retain")
+        && input.entries.iter().any(|entry| {
+            entry.channel.terms.iter().any(|term| {
+                matches!(
+                    &term.terminal,
+                    ReducedTerminal::Residual {
+                        retained: Some(_),
+                        ..
+                    }
+                )
+            })
+        })
+    {
+        return Err(StageError::Precondition(format!(
+            "the capture holds a terminal outside the library's coverage, kept by stage d) \
+             ({}), and these settings reject uncovered integrals ({policy}): finalise with \
+             rustred_p_uncovered = Retain and the Retain master mode",
+            input.reduction
+        )));
+    }
     let required = options.required_order;
     let bound = input.exact_through_bound();
     if let Some(bound) = bound
@@ -3106,7 +3668,12 @@ pub fn finalize(
             Ok(rendered)
         };
         for (context, entries) in by_context {
-            let Some(&ReducedGroup { epsilon_terms, .. }) = input.groups.get(context) else {
+            let Some(ReducedGroup {
+                epsilon_terms,
+                loops: witnesses,
+                ..
+            }) = input.groups.get(context)
+            else {
                 return Err(StageError::Invalid(format!(
                     "an entry of a context without group: {}",
                     context.canonical()
@@ -3118,7 +3685,22 @@ pub fn finalize(
                 ));
             };
             // The depth that finalises through `target` at cut loop count `cut`.
-            let depth = |cut: i64| target.map_or(epsilon_terms, |order| order + cut + 2);
+            // Without a target: loop count `loops` at its witness depth (a
+            // lifted context: the smallest over its loop counts).
+            let epsilon_terms = *epsilon_terms;
+            let depth = |cut: i64, loops: Option<usize>| {
+                target.map_or_else(
+                    || match loops {
+                        Some(loops) => witness_depth(witnesses, loops, epsilon_terms),
+                        None => witnesses
+                            .keys()
+                            .map(|loops| witness_depth(witnesses, *loops, epsilon_terms))
+                            .min()
+                            .unwrap_or(epsilon_terms),
+                    },
+                    |order| order + cut + 2,
+                )
+            };
             match context.cut_loops {
                 None => {
                     let mut values = BTreeMap::<(usize, Atom), Vec<ReducedPropagatorValue>>::new();
@@ -3138,7 +3720,8 @@ pub fn finalize(
                     }
                     for ((loops, _), values) in values {
                         let mut local = inner.clone();
-                        local.number_of_terms_in_epsilon_expansion = depth(loops as i64);
+                        local.number_of_terms_in_epsilon_expansion =
+                            depth(loops as i64, Some(loops));
                         value += closure.finalize(
                             vakint,
                             &values,
@@ -3170,7 +3753,7 @@ pub fn finalize(
                         });
                     }
                     let mut local = inner.clone();
-                    local.number_of_terms_in_epsilon_expansion = depth(i64::from(cut));
+                    local.number_of_terms_in_epsilon_expansion = depth(i64::from(cut), None);
                     value += closure.finalize(
                         vakint,
                         &values,
@@ -3195,7 +3778,9 @@ pub fn finalize(
         series = series.truncated(order);
     }
     series.required_order = Some(required);
-    series.master_mode = Some(format!("{mode:?}"));
+    // The master mode and the coverage policy of this call (external
+    // review 3, finding 5).
+    series.master_mode = Some(format!("{mode:?} {policy}"));
     if series.exact_through < required {
         return Err(StageError::DepthBelowRequired {
             required,
@@ -3288,6 +3873,7 @@ pub fn reduce_and_finalize_bucket(
     let merging = ResourceProbe::start();
     let (merged, merge, captures) = merge_stream(captures.into_iter())?;
     let merge_resources = merging.finish();
+    finalize_options.check_inputs(&merged.header)?;
     // Refuse a depth the merged capture cannot meet before any reduction
     // (finalize would refuse it only after d)).
     if let Some(bound) = merged.exact_through_bound()
@@ -3324,17 +3910,74 @@ pub fn reduce_and_finalize_bucket(
 /// The suffix of the lowered capture files of a bucket directory.
 const LOWERED_SUFFIX: &str = ".lowered.vks";
 
+/// The first line of a bucket manifest ([`run_bucket_manifest`]).
+pub const BUCKET_MANIFEST_SCHEMA: &str = "vakint.p-bucket-manifest.v1";
+
+/// The schema of the receipt of a published bucket generation.
+const BUCKET_RECEIPT_SCHEMA: &str = "vakint.p-bucket-receipt.v1";
+
+/// One named input of a bucket: its file name, path and the blake3 of its
+/// bytes when it was listed.
+struct BucketInput {
+    name: String,
+    path: std::path::PathBuf,
+    digest: String,
+}
+
+/// The blake3 of a named bucket input; `Invalid` naming the file when it
+/// cannot be read (a dangling link, a directory, no permission).
+fn input_digest(name: &str, path: &std::path::Path) -> Result<String, StageError> {
+    let bytes = std::fs::read(path).map_err(|error| {
+        StageError::Invalid(format!(
+            "the bucket input {name} ({}) cannot be read: {error}",
+            path.display()
+        ))
+    })?;
+    Ok(blake3::hash(&bytes).to_hex().to_string())
+}
+
+/// The `*.lowered.vks` entries of `directory` (any file type: an entry that
+/// is not a readable file is an error later, never skipped), by name.
+fn lowered_names(directory: &std::path::Path) -> Result<Vec<String>, StageError> {
+    let listing = |error: std::io::Error| {
+        StageError::Invalid(format!("cannot list {}: {error}", directory.display()))
+    };
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(directory).map_err(listing)? {
+        let name = entry.map_err(listing)?.file_name();
+        let Some(name) = name.to_str() else {
+            return Err(StageError::Invalid(format!(
+                "a bucket input name in {} is not UTF-8: {name:?}",
+                directory.display()
+            )));
+        };
+        if name.ends_with(LOWERED_SUFFIX) {
+            names.push(name.to_owned());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
 /// A lowered capture file, read with its file name prefixed to a codec
-/// refusal's location.
-fn read_capture_file(
-    vakint: &Vakint,
-    path: &std::path::Path,
-) -> Result<LoweredCapture, StageError> {
-    let file = std::fs::File::open(path)
-        .map_err(|error| StageError::Invalid(format!("cannot open {}: {error}", path.display())))?;
-    LoweredCapture::read(vakint, &mut std::io::BufReader::new(file)).map_err(|error| match error {
+/// refusal's location; `Invalid` when its bytes are not those listed
+/// (changed between listing and reading).
+fn read_bucket_input(vakint: &Vakint, input: &BucketInput) -> Result<LoweredCapture, StageError> {
+    let bytes = std::fs::read(&input.path).map_err(|error| {
+        StageError::Invalid(format!(
+            "the bucket input {} cannot be read: {error}",
+            input.name
+        ))
+    })?;
+    if blake3::hash(&bytes).to_hex().as_str() != input.digest {
+        return Err(StageError::Invalid(format!(
+            "the bucket input {} changed between listing and reading",
+            input.name
+        )));
+    }
+    LoweredCapture::read(vakint, &mut bytes.as_slice()).map_err(|error| match error {
         StageError::Damaged { location, detail } => StageError::Damaged {
-            location: format!("{}: {location}", path.display()),
+            location: format!("{}: {location}", input.path.display()),
             detail,
         },
         other => other,
@@ -3342,16 +3985,23 @@ fn read_capture_file(
 }
 
 /// The bucket job on a directory (A8 of the design): every
-/// `*.lowered.vks` file of `input_dir` in file-name order (the merge does not
+/// `*.lowered.vks` entry of `input_dir` in file-name order (the merge does not
 /// depend on the order, which only fixes the logs), with the settings `base`
 /// takes from the first capture's header ([`StageHeader::bucket_settings`]),
-/// through [`reduce_and_finalize_bucket`]. Writes `<bucket>.reduced.vks`
+/// through [`reduce_and_finalize_bucket`]. Every entry with the suffix must
+/// be a readable file: one that is not (a dangling link, a directory) is
+/// refused by name before any work (external review 3, finding 7), and an
+/// input whose bytes change between listing and reading is refused. The
+/// outputs are published as one generation ([`publish_bucket`]): the
+/// directory `<output_dir>/<bucket>.gen-<id>/` with `<bucket>.reduced.vks`
 /// ([`ReducedCapture::write`]), `<bucket>.series.txt`
-/// ([`SeriesCapture::write_text`]) and `<bucket>.stats.json` into
-/// `output_dir` (created if missing), each through a temporary name and a
-/// rename, only after every stage succeeded: a refusal writes nothing.
-/// `Invalid` for an empty directory or a bucket name that is not a plain
-/// file name.
+/// ([`SeriesCapture::write_text`]), `<bucket>.stats.json` and
+/// `<bucket>.receipt.json` (the blake3 of every input and output), made
+/// current by an atomic replacement of the link `<output_dir>/<bucket>.current`;
+/// a refusal or a failed publication leaves the previous generation current
+/// and no temporary file. `Invalid` for an empty directory or a bucket name
+/// that is not a plain file name. The directory alone cannot detect a graph
+/// that was never written: production buckets use [`run_bucket_manifest`].
 pub fn run_bucket_directory(
     vakint: &Vakint,
     base: &VakintSettings,
@@ -3361,35 +4011,144 @@ pub fn run_bucket_directory(
     reduce_options: &ReduceOptions,
     finalize_options: &FinalizeOptions,
 ) -> Result<BucketStats, StageError> {
+    check_bucket_name(bucket)?;
+    let mut inputs = Vec::new();
+    for name in lowered_names(input_dir)? {
+        let path = input_dir.join(&name);
+        let digest = input_digest(&name, &path)?;
+        inputs.push(BucketInput { name, path, digest });
+    }
+    if inputs.is_empty() {
+        return Err(StageError::Invalid(format!(
+            "empty bucket: no *{LOWERED_SUFFIX} file in {}",
+            input_dir.display()
+        )));
+    }
+    run_bucket_inputs(
+        vakint,
+        base,
+        &inputs,
+        output_dir,
+        bucket,
+        reduce_options,
+        finalize_options,
+    )
+}
+
+/// The bucket job on a manifest (external review 3, finding 7, added
+/// 2026-11-26): `manifest` is a text file whose first line is
+/// [`BUCKET_MANIFEST_SCHEMA`] and whose further lines are
+/// `<file name>\t<blake3 of the file>`, one per expected input, the inputs
+/// living next to the manifest. Refused (`Invalid`, before any work): a
+/// malformed line, a name without the `.lowered.vks` suffix or with a path,
+/// a duplicate name, a listed file that is missing, unreadable or has
+/// another digest, and a `*.lowered.vks` entry of the directory the manifest
+/// does not list. Then as [`run_bucket_directory`] (the receipt binds the
+/// same digests).
+pub fn run_bucket_manifest(
+    vakint: &Vakint,
+    base: &VakintSettings,
+    manifest: &std::path::Path,
+    output_dir: &std::path::Path,
+    bucket: &str,
+    reduce_options: &ReduceOptions,
+    finalize_options: &FinalizeOptions,
+) -> Result<BucketStats, StageError> {
+    check_bucket_name(bucket)?;
+    let text = std::fs::read_to_string(manifest).map_err(|error| {
+        StageError::Invalid(format!("cannot read the manifest {}: {error}", manifest.display()))
+    })?;
+    let directory = manifest
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    let bad = |line: usize, detail: String| {
+        StageError::Invalid(format!("manifest {} line {line}: {detail}", manifest.display()))
+    };
+    let mut lines = text.lines();
+    if lines.next() != Some(BUCKET_MANIFEST_SCHEMA) {
+        return Err(bad(1, format!("the first line is not {BUCKET_MANIFEST_SCHEMA}")));
+    }
+    let mut listed = BTreeMap::<String, String>::new();
+    for (offset, line) in lines.enumerate() {
+        let number = offset + 2;
+        let Some((name, digest)) = line.split_once('\t') else {
+            return Err(bad(number, format!("not <name>\\t<blake3>: {line:?}")));
+        };
+        if !name.ends_with(LOWERED_SUFFIX) || name.contains(['/', '\\', '\0']) || name.starts_with('.')
+        {
+            return Err(bad(number, format!("{name:?} is not a plain *{LOWERED_SUFFIX} name")));
+        }
+        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(bad(number, format!("{digest:?} is not a blake3 digest")));
+        }
+        if listed.insert(name.to_owned(), digest.to_ascii_lowercase()).is_some() {
+            return Err(bad(number, format!("{name} is listed twice")));
+        }
+    }
+    if listed.is_empty() {
+        return Err(StageError::Invalid(format!(
+            "empty bucket: the manifest {} lists no input",
+            manifest.display()
+        )));
+    }
+    if let Some(unlisted) = lowered_names(&directory)?
+        .into_iter()
+        .find(|name| !listed.contains_key(name))
+    {
+        return Err(StageError::Invalid(format!(
+            "the bucket input {unlisted} is not listed in the manifest {}",
+            manifest.display()
+        )));
+    }
+    let mut inputs = Vec::new();
+    for (name, expected) in listed {
+        let path = directory.join(&name);
+        let digest = input_digest(&name, &path)?;
+        if digest != expected {
+            return Err(StageError::Invalid(format!(
+                "the bucket input {name} has the digest {digest}, the manifest lists {expected}"
+            )));
+        }
+        inputs.push(BucketInput { name, path, digest });
+    }
+    run_bucket_inputs(
+        vakint,
+        base,
+        &inputs,
+        output_dir,
+        bucket,
+        reduce_options,
+        finalize_options,
+    )
+}
+
+fn check_bucket_name(bucket: &str) -> Result<(), StageError> {
     if bucket.is_empty() || bucket.starts_with('.') || bucket.contains(['/', '\\', '\0']) {
         return Err(StageError::Invalid(format!(
             "the bucket name {bucket:?} is not a plain file name"
         )));
     }
-    let entries = std::fs::read_dir(input_dir).map_err(|error| {
-        StageError::Invalid(format!("cannot list {}: {error}", input_dir.display()))
-    })?;
-    let mut files = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| {
-            StageError::Invalid(format!("cannot list {}: {error}", input_dir.display()))
-        })?;
-        let name = entry.file_name();
-        if name.to_string_lossy().ends_with(LOWERED_SUFFIX) && entry.path().is_file() {
-            files.push(entry.path());
-        }
-    }
-    files.sort_by(|left, right| left.file_name().cmp(&right.file_name()));
-    let Some((first, rest)) = files.split_first() else {
-        return Err(StageError::Invalid(format!(
-            "empty bucket: no *{LOWERED_SUFFIX} file in {}",
-            input_dir.display()
-        )));
-    };
-    let first = read_capture_file(vakint, first)?;
+    Ok(())
+}
+
+/// The bucket job on listed inputs, then [`publish_bucket`].
+fn run_bucket_inputs(
+    vakint: &Vakint,
+    base: &VakintSettings,
+    inputs: &[BucketInput],
+    output_dir: &std::path::Path,
+    bucket: &str,
+    reduce_options: &ReduceOptions,
+    finalize_options: &FinalizeOptions,
+) -> Result<BucketStats, StageError> {
+    let (first, rest) = inputs
+        .split_first()
+        .ok_or_else(|| StageError::Invalid("empty bucket".to_owned()))?;
+    let first = read_bucket_input(vakint, first)?;
     let settings = first.header().bucket_settings(base)?;
     let captures =
-        std::iter::once(Ok(first)).chain(rest.iter().map(|path| read_capture_file(vakint, path)));
+        std::iter::once(Ok(first)).chain(rest.iter().map(|input| read_bucket_input(vakint, input)));
     let output = reduce_and_finalize_bucket(
         vakint,
         &settings,
@@ -3407,27 +4166,96 @@ pub fn run_bucket_directory(
         (format!("{bucket}.series.txt"), series.into_bytes()),
         (format!("{bucket}.stats.json"), (stats + "\n").into_bytes()),
     ];
-    let io = |what: &std::path::Path, error: std::io::Error| {
-        StageError::Invalid(format!("cannot write {}: {error}", what.display()))
-    };
-    std::fs::create_dir_all(output_dir).map_err(|error| io(output_dir, error))?;
-    let temporary = |name: &str| output_dir.join(format!(".{name}.tmp-{}", std::process::id()));
-    let mut written = Vec::new();
-    for (name, bytes) in &outputs {
-        let path = temporary(name);
-        if let Err(error) = std::fs::write(&path, bytes) {
-            for path in written.iter().chain([&path]) {
-                let _ = std::fs::remove_file(path);
-            }
-            return Err(io(&path, error));
-        }
-        written.push(path);
-    }
-    for ((name, _), path) in outputs.iter().zip(&written) {
-        let target = output_dir.join(name);
-        std::fs::rename(path, &target).map_err(|error| io(&target, error))?;
-    }
+    publish_bucket(output_dir, bucket, inputs, &outputs)?;
     Ok(output.stats)
+}
+
+/// Publish the outputs of a bucket as one complete generation (external
+/// review 3, finding 7): the files and a receipt (`vakint.p-bucket-receipt.v1`:
+/// bucket, generation, the blake3 of every input and output) are written into
+/// a temporary directory private to this attempt, which is renamed to
+/// `<bucket>.gen-<id>` (`id`: blake3 over the outputs; an existing generation
+/// with the same receipt is kept), and the link `<bucket>.current` is
+/// replaced atomically by a renamed temporary link. On any failure the
+/// temporary entries are removed and the previous generation stays current.
+fn publish_bucket(
+    output_dir: &std::path::Path,
+    bucket: &str,
+    inputs: &[BucketInput],
+    outputs: &[(String, Vec<u8>)],
+) -> Result<std::path::PathBuf, StageError> {
+    let io = |what: &std::path::Path, error: std::io::Error| {
+        StageError::Invalid(format!("cannot publish {}: {error}", what.display()))
+    };
+    let mut generation = blake3::Hasher::new();
+    let mut digests = serde_json::Map::new();
+    for (name, bytes) in outputs {
+        let digest = blake3::hash(bytes).to_hex().to_string();
+        generation.update(format!("{name} {digest}\n").as_bytes());
+        digests.insert(name.clone(), serde_json::Value::String(digest));
+    }
+    let generation = format!("{bucket}.gen-{}", &generation.finalize().to_hex()[..16]);
+    let receipt = serde_json::json!({
+        "schema": BUCKET_RECEIPT_SCHEMA,
+        "bucket": bucket,
+        "generation": generation,
+        "inputs": inputs
+            .iter()
+            .map(|input| (input.name.clone(), serde_json::Value::String(input.digest.clone())))
+            .collect::<serde_json::Map<_, _>>(),
+        "outputs": digests,
+    });
+    let receipt = serde_json::to_string_pretty(&receipt)
+        .map_err(|error| StageError::Invalid(format!("bucket receipt: {error}")))?
+        + "\n";
+    std::fs::create_dir_all(output_dir).map_err(|error| io(output_dir, error))?;
+    let attempt = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos())
+    );
+    let temporary = output_dir.join(format!(".{bucket}.tmp-{attempt}"));
+    let target = output_dir.join(&generation);
+    let receipt_name = format!("{bucket}.receipt.json");
+    let written = (|| -> Result<(), StageError> {
+        std::fs::create_dir(&temporary).map_err(|error| io(&temporary, error))?;
+        for (name, bytes) in outputs
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+            .chain([(receipt_name.as_str(), receipt.as_bytes())])
+        {
+            let path = temporary.join(name);
+            let mut file = std::fs::File::create(&path).map_err(|error| io(&path, error))?;
+            std::io::Write::write_all(&mut file, bytes).map_err(|error| io(&path, error))?;
+            file.sync_all().map_err(|error| io(&path, error))?;
+        }
+        match std::fs::rename(&temporary, &target) {
+            Ok(()) => Ok(()),
+            Err(_) if std::fs::read(target.join(&receipt_name))
+                .is_ok_and(|existing| existing == receipt.as_bytes()) =>
+            {
+                // The same generation was published before (or by a
+                // concurrent attempt): keep it.
+                std::fs::remove_dir_all(&temporary).map_err(|error| io(&temporary, error))
+            }
+            Err(error) => Err(io(&target, error)),
+        }
+    })();
+    if let Err(error) = written {
+        let _ = std::fs::remove_dir_all(&temporary);
+        return Err(error);
+    }
+    let link = output_dir.join(format!(".{bucket}.current.tmp-{attempt}"));
+    let current = output_dir.join(format!("{bucket}.current"));
+    let pointed = std::os::unix::fs::symlink(&generation, &link)
+        .and_then(|()| std::fs::rename(&link, &current));
+    if let Err(error) = pointed {
+        let _ = std::fs::remove_file(&link);
+        return Err(io(&current, error));
+    }
+    Ok(target)
 }
 
 mod codec;
@@ -3437,5 +4265,17 @@ mod codec;
 mod tests;
 
 #[cfg(test)]
+#[path = "stages/certificate_tests.rs"]
+mod certificate_tests;
+
+#[cfg(test)]
 #[path = "stages/fixture_tests.rs"]
 mod fixture_tests;
+
+#[cfg(test)]
+#[path = "stages/integrity_tests.rs"]
+mod integrity_tests;
+
+#[cfg(test)]
+#[path = "stages/verify_tests.rs"]
+mod verify_tests;

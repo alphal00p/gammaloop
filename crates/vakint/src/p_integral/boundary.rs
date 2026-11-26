@@ -253,7 +253,7 @@ impl RemainderBoundary {
         settings: &VakintSettings,
         options: BoundaryOptions,
     ) -> Result<(Vec<LoweredClosure>, BoundaryStats), VakintError> {
-        self.lower_patterns(vakint, settings, options, |_| Ok(false))
+        self.lower_patterns(vakint, settings, options, |_| Ok(false), |_| {})
     }
 
     fn lower_patterns(
@@ -262,6 +262,7 @@ impl RemainderBoundary {
         settings: &VakintSettings,
         options: BoundaryOptions,
         mut evaluate_analytic: impl FnMut(usize) -> Result<bool, VakintError>,
+        mut on_empty: impl FnMut(usize),
     ) -> Result<(Vec<LoweredClosure>, BoundaryStats), VakintError> {
         let _timing = crate::timing::lower();
         let mut cache = crate::rustred_evaluation::p_lowering::BlockReadCache::default();
@@ -295,6 +296,13 @@ impl RemainderBoundary {
                 Ok(lowered) => {
                     route(Site::BoundaryPatternDirect);
                     stats.lowered += 1;
+                    // External review 3, finding 2: a pattern that lowered to
+                    // no channel (a zero input or a scaleless cut, or rows
+                    // that cancelled) is reported to the staged twin, which
+                    // records its zero reason.
+                    if lowered.size().0 == 0 {
+                        on_empty(index);
+                    }
                     let mut lowered = Some(lowered);
                     for class in classes.iter_mut() {
                         match class.absorb(lowered.take().unwrap()) {
@@ -493,7 +501,7 @@ impl RemainderBoundary {
                 } else {
                     Ok(false)
                 }
-            })?;
+            }, |_| {})?;
             stats.lower_seconds = planning.elapsed().as_secs_f64() - analytic_seconds;
             stats.analytic_seconds = analytic_seconds;
             stats.local = local;
@@ -542,7 +550,7 @@ impl RemainderBoundary {
         lower: &super::stages::LowerOptions,
     ) -> Result<(super::stages::LoweredCapture, super::stages::LowerStats), super::stages::StageError>
     {
-        use super::stages::{self, InputPath, Outcome, RemnantReason, TerminalContext};
+        use super::stages::{self, InputPath, Outcome, RemnantReason, TerminalContext, ZeroReason};
         let _timing = crate::timing::lower();
         stages::check_staged_here(settings)?;
         let _boundary = crate::public_result_boundary();
@@ -555,6 +563,29 @@ impl RemainderBoundary {
             inner.evaluation_order.0.first(),
             Some(crate::EvaluationMethod::RustRed(_))
         );
+        if lower.inputs == stages::InputValidity::Unstated {
+            let numerators = self
+                .patterns
+                .iter()
+                .map(|pattern| {
+                    let input = self.direct_input(pattern);
+                    let analytic = MassiveClosure::has_analytic_weight(
+                        &input.topology,
+                        &input.numerator,
+                        epsilon,
+                    );
+                    (input.numerator, analytic)
+                })
+                .collect::<Vec<_>>();
+            stages::check_unstated_inputs(
+                lower,
+                epsilon,
+                numerators
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (numerator, analytic))| (index, numerator, *analytic)),
+            )?;
+        }
         let mut run = stages::StagedRun::start(vakint, &inner, lower, self.patterns.len())?;
         let builder = &mut run.builder;
         let outcome = inner.with_resource_budget(|| {
@@ -563,6 +594,10 @@ impl RemainderBoundary {
             let mut analytic = std::collections::BTreeSet::new();
             let (mut local, mut local_seconds) = (0, 0.0);
             let cell = std::cell::RefCell::new(&mut *builder);
+            let mut empty = std::collections::BTreeSet::new();
+            let on_empty = |index| {
+                empty.insert(index);
+            };
             let (classes, mut stats) = self.lower_patterns(vakint, &inner, options, |index| {
                 let pattern = &self.patterns[index];
                 let input = self.direct_input(pattern);
@@ -591,8 +626,15 @@ impl RemainderBoundary {
                         .evaluate_loop_free(vakint, &inner, &input)?;
                     // finalize's target at cut loop count 0 (as the Local
                     // remnants of `lower_batch_staged`): terms - 0 - 2.
-                    cell.borrow_mut()
-                        .add_remnant(value, terms - 2, RemnantReason::Local);
+                    // r3 finding 8: unit `index`, leading pole ε^-1 (cut loop
+                    // count 0, as the Local remnants of `lower_batch_staged`).
+                    cell.borrow_mut().add_remnant(
+                        value,
+                        terms - 2,
+                        RemnantReason::Local,
+                        index as u32,
+                        1,
+                    );
                     // Not recorded again as `Rows` by the loop below.
                     analytic.insert(index);
                     let seconds = clock.elapsed().as_secs_f64();
@@ -626,12 +668,17 @@ impl RemainderBoundary {
                     .evaluate_raised_direct(vakint, &inner, &input)?
                     .ok_or_else(|| super::invalid("an analytic pattern without a raised cut"))?;
                 let physical = stages::cut_loop_count(input.topology.as_view()) as i64;
-                cell.borrow_mut()
-                    .add_remnant(value, terms - physical - 2, RemnantReason::Analytic);
+                cell.borrow_mut().add_remnant(
+                    value,
+                    terms - physical - 2,
+                    RemnantReason::Analytic,
+                    index as u32,
+                    physical + 1,
+                );
                 analytic.insert(index);
                 analytic_seconds += clock.elapsed().as_secs_f64();
                 Ok(true)
-            })?;
+            }, on_empty)?;
             let builder = cell.into_inner();
             stats.lower_seconds = planning.elapsed().as_secs_f64() - analytic_seconds;
             stats.analytic_seconds = analytic_seconds;
@@ -644,18 +691,48 @@ impl RemainderBoundary {
                 .collect::<std::collections::BTreeSet<_>>();
             for index in 0..self.patterns.len() {
                 if !analytic.contains(&index) && !declined.contains(&index) {
+                    // External review 3, finding 2: a zero input or a
+                    // scaleless cut (the numerator cannot change the
+                    // scaleless sector: the reader declines those before the
+                    // cut) is a certified zero; a pattern whose rows cancelled
+                    // stays a Rows leaf.
+                    let pattern = &self.patterns[index];
+                    let (outcome, detail) = if !empty.contains(&index) {
+                        (Outcome::Rows, String::new())
+                    } else if pattern.terms.is_empty() {
+                        // A certified truncated zero keeps its witness.
+                        let closure = self.closure(pattern);
+                        let head = closure.validated_head(&inner)?;
+                        builder.witness_zero_input(
+                            TerminalContext::closure(&closure, head),
+                            terms,
+                            stages::cut_loop_count(pattern.topology.as_view()),
+                            index as u32,
+                        );
+                        (Outcome::Zero(ZeroReason::ZeroInput), "zero input".to_owned())
+                    } else {
+                        let head = self.closure(pattern).validated_head(&inner)?;
+                        match crate::rustred_evaluation::p_lowering::match_cut(
+                            vakint,
+                            &inner,
+                            &pattern.topology,
+                            &head,
+                        )? {
+                            Ok(None) => (
+                                Outcome::Zero(ZeroReason::Scaleless),
+                                "scaleless p-integral".to_owned(),
+                            ),
+                            _ => (Outcome::Rows, String::new()),
+                        }
+                    };
                     builder.expect(index as u32, 1);
-                    builder.record(
-                        InputPath::unit(index as u32),
-                        Outcome::Rows,
-                        None,
-                        String::new(),
-                    )?;
+                    builder.record(InputPath::unit(index as u32), outcome, None, detail)?;
                 }
             }
             for class in classes {
                 let (closure, head, folded) = class.into_parts();
-                builder.absorb(TerminalContext::closure(&closure, head), terms, folded);
+                // A class coalesces patterns: the smallest order of all.
+                builder.absorb(TerminalContext::closure(&closure, head), terms, folded, None);
             }
             let ordinary = std::time::Instant::now();
             for (index, reason) in &stats.declined {

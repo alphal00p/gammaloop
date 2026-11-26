@@ -69,6 +69,56 @@ pub struct LoweredClosure {
         crate::rustred_evaluation::p_integral::Channel,
         crate::rustred_evaluation::p_integral::FoldedInputs,
     >,
+    /// External review 3, finding 4: the library and the ε symbol the plan
+    /// was lowered with; [`Self::absorb`] and [`Self::into_capture`] compare
+    /// them (`None` only for the placeholder of a merge).
+    binding: Option<PlanBinding>,
+}
+
+/// The library and ε symbol of a key plan (external review 3, finding 4).
+#[derive(Clone, Debug)]
+struct PlanBinding {
+    library: std::sync::Arc<crate::rustred_evaluation::p_data::PLibraryHandle>,
+    epsilon: Symbol,
+}
+
+impl PlanBinding {
+    fn new(
+        vakint: &Vakint,
+        settings: &crate::VakintSettings,
+    ) -> Result<Self, VakintError> {
+        Ok(Self {
+            library: vakint.p_library()?,
+            epsilon: super::stages::settings_symbol(&settings.epsilon_symbol),
+        })
+    }
+
+    /// The same library (the same handle, or equal identities and content
+    /// sources) and ε symbol; `Err((field, left, right))` names a difference.
+    fn check(&self, other: &Self) -> Result<(), (&'static str, String, String)> {
+        if self.epsilon != other.epsilon {
+            return Err((
+                "epsilon",
+                self.epsilon.get_name().to_owned(),
+                other.epsilon.get_name().to_owned(),
+            ));
+        }
+        if std::sync::Arc::ptr_eq(&self.library, &other.library) {
+            return Ok(());
+        }
+        let (left, right) = (self.library.library.identity(), other.library.library.identity());
+        if left != right {
+            return Err(("library", left, right));
+        }
+        let source = |handle: &crate::rustred_evaluation::p_data::PLibraryHandle| {
+            handle.source().unwrap_or_else(|error| format!("unknown ({error})"))
+        };
+        let (left, right) = (source(&self.library), source(&other.library));
+        if left != right || left.starts_with("unknown") {
+            return Err(("library_source", left, right));
+        }
+        Ok(())
+    }
 }
 
 impl LoweredClosure {
@@ -86,6 +136,13 @@ impl LoweredClosure {
     pub fn absorb(&mut self, other: LoweredClosure) -> Result<(), LoweredClosure> {
         if other.closing_key() != self.closing_key() {
             return Err(other);
+        }
+        // External review 3, finding 4: plans of different libraries (or ε
+        // symbols) are never merged.
+        match (&self.binding, &other.binding) {
+            (Some(left), Some(right)) if left.check(right).is_err() => return Err(other),
+            (None, Some(_)) => self.binding = other.binding.clone(),
+            _ => {}
         }
         absorb_folded(&mut self.folded, other.folded);
         Ok(())
@@ -120,6 +177,7 @@ impl LoweredClosure {
             closure,
             head,
             folded,
+            binding: None,
         }
     }
 
@@ -135,6 +193,25 @@ impl LoweredClosure {
     ) -> Result<super::stages::LoweredCapture, super::stages::StageError> {
         use super::stages;
         let header = stages::StageHeader::of(vakint, settings)?;
+        // External review 3, finding 4: the plan's library and ε symbol are
+        // those of this engine and these settings.
+        let own = PlanBinding::new(vakint, settings)?;
+        match &self.binding {
+            None => {
+                return Err(stages::StageError::Invalid(
+                    "a key plan without its library binding".to_owned(),
+                ));
+            }
+            Some(binding) => {
+                binding
+                    .check(&own)
+                    .map_err(|(field, left, right)| stages::StageError::Incompatible {
+                        field,
+                        left,
+                        right,
+                    })?;
+            }
+        }
         let options = stages::LowerOptions::default();
         let mut builder = stages::CaptureBuilder::new(header, &options, 1);
         builder.expect(0, 1);
@@ -151,6 +228,7 @@ impl LoweredClosure {
             stages::TerminalContext::closure(&closure, head),
             settings.number_of_terms_in_epsilon_expansion,
             folded,
+            Some(0),
         );
         Ok(builder.finish()?.0)
     }
@@ -407,7 +485,10 @@ impl LoweredClosure {
 
 /// Add the folded inputs `from` into `into`: exact rational sums per channel,
 /// ε-basis and key; entries that cancel are removed (the merge of
-/// [`LoweredClosure::absorb`] and of the stage captures).
+/// [`LoweredClosure::absorb`] and of the stage captures). Only the keys of
+/// `from` are visited (external review 3: the former scan of the whole
+/// accumulated basis map made a merge of n single-key captures quadratic);
+/// zero values of `from` are not inserted.
 pub(crate) fn absorb_folded(
     into: &mut std::collections::BTreeMap<
         crate::rustred_evaluation::p_integral::Channel,
@@ -424,12 +505,20 @@ pub(crate) fn absorb_folded(
         for (basis, values) in inputs.by_basis {
             let bucket = target.by_basis.entry(basis).or_default();
             for (key, value) in values {
-                let entry = bucket
-                    .entry(key)
-                    .or_insert_with(symbolica::domains::rational::Rational::zero);
-                *entry += &value;
+                match bucket.entry(key) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        if !value.is_zero() {
+                            entry.insert(value);
+                        }
+                    }
+                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                        *entry.get_mut() += &value;
+                        if entry.get().is_zero() {
+                            entry.remove();
+                        }
+                    }
+                }
             }
-            bucket.retain(|_, value| !value.is_zero());
         }
     }
 }
@@ -797,7 +886,10 @@ impl MassiveClosure {
         Ok((today.0, record))
     }
 
-    fn validated_head(&self, settings: &crate::VakintSettings) -> Result<Atom, VakintError> {
+    pub(crate) fn validated_head(
+        &self,
+        settings: &crate::VakintSettings,
+    ) -> Result<Atom, VakintError> {
         let (head, _) = external_head(&self.momentum)?;
         if self.mass_squared.contains_symbol(S.k)
             || self.mass_squared.contains_symbol(S.p)
@@ -1153,13 +1245,20 @@ impl MassiveClosure {
         let _timing = crate::timing::lower();
         use crate::rustred_evaluation::p_lowering as direct;
         let head = self.validated_head(settings)?;
+        let binding = PlanBinding::new(vakint, settings)?;
         let empty = || LoweredClosure {
             closure: self.clone(),
             head: head.clone(),
             folded: Default::default(),
+            binding: Some(binding.clone()),
         };
         if input.numerator.is_zero() {
             return Ok(Ok(empty()));
+        }
+        // External review 3, finding 2: before the cut may call the topology
+        // scaleless (an empty, zero lowering).
+        if Self::can_change_scaleless_sector(&input.topology, [&input.numerator], settings) {
+            return Ok(Err(SCALELESS_SECTOR_DECLINE));
         }
         let matching = std::time::Instant::now();
         let cut = match direct::match_cut(vakint, settings, &input.topology, &head)? {
@@ -1181,6 +1280,7 @@ impl MassiveClosure {
                 closure: self.clone(),
                 head,
                 folded,
+                binding: Some(binding),
             })),
             Err(declined) => Ok(Err(declined.0)),
         }
@@ -1207,13 +1307,28 @@ impl MassiveClosure {
         let _timing = crate::timing::lower();
         use crate::rustred_evaluation::p_lowering as direct;
         let head = self.validated_head(settings)?;
+        let binding = PlanBinding::new(vakint, settings)?;
         let empty = || LoweredClosure {
             closure: self.clone(),
             head: head.clone(),
             folded: Default::default(),
+            binding: Some(binding.clone()),
         };
         if terms.is_empty() {
             return Ok(Ok(empty()));
+        }
+        // External review 3, finding 2: as lower_direct_explained, on the
+        // blocks and coefficients the numerator is assembled from.
+        // Each block is examined once per boundary (the blocks are shared by
+        // all patterns), each coefficient here.
+        if Self::can_change_scaleless_sector(topology, terms.iter().map(|(_, coefficient)| coefficient), settings)
+            || terms.iter().any(|(block, _)| {
+                cache.block_changes_sector(*block, || {
+                    Self::can_change_scaleless_sector(&Atom::Zero, [&blocks[*block]], settings)
+                })
+            })
+        {
+            return Ok(Err(SCALELESS_SECTOR_DECLINE));
         }
         let matching = std::time::Instant::now();
         let cut = match direct::match_cut(vakint, settings, topology, &head)? {
@@ -1239,6 +1354,7 @@ impl MassiveClosure {
                 closure: self.clone(),
                 head,
                 folded,
+                binding: Some(binding),
             })),
             Err(declined) => Ok(Err(declined.0)),
         }
@@ -1256,6 +1372,11 @@ impl MassiveClosure {
         let head = self.validated_head(settings)?;
         if input.numerator.is_zero() {
             return Ok(Ok(Atom::Zero));
+        }
+        // External review 3, finding 2: decided before the cut may call the
+        // topology scaleless.
+        if Self::can_change_scaleless_sector(&input.topology, [&input.numerator], settings) {
+            return Ok(Err(Declined(SCALELESS_SECTOR_DECLINE)));
         }
         settings.validate_execution()?;
         if fold_check_log().is_some() {
@@ -1394,6 +1515,7 @@ impl MassiveClosure {
                                         closure: closure.clone(),
                                         head: Atom::Zero,
                                         folded: Default::default(),
+                                        binding: None,
                                     };
                                     break;
                                 }
@@ -1526,6 +1648,7 @@ impl MassiveClosure {
                                         closure: closure.clone(),
                                         head: Atom::Zero,
                                         folded: Default::default(),
+                                        binding: None,
                                     };
                                     break;
                                 }
@@ -2344,7 +2467,33 @@ impl MassiveClosure {
             || Self::has_analytic_momentum(numerator, eps)
     }
 
-    fn has_analytic_momentum(numerator: &Atom, eps: Symbol) -> bool {
+    /// External review 3, finding 2: `true` when the numerator (given as
+    /// the factors it is assembled from) can change the scaleless sector of
+    /// its cut, so that a topology-only decision ("the cut is scaleless,
+    /// the value is zero") is not valid: an analytic weight
+    /// ([`Self::has_analytic_weight`]: an `ep(..)` marker or an ε power of a
+    /// momentum) or a non-polynomial loop factor ([`has_loop_reciprocal`]:
+    /// a loop momentum under a negative, fractional or symbolic power, or
+    /// under `exp`, `log`, `sqrt`, `sin`, `cos`). A polynomial numerator
+    /// cannot give a scaleless cut a scale. The direct reader declines such
+    /// numerators before it matches the cut; the ordinary path evaluates
+    /// them (an analytic remnant in a capture, refused before any work by
+    /// [`super::stages::RemnantPolicy::capture_only`]).
+    pub(crate) fn can_change_scaleless_sector<'a>(
+        topology: &Atom,
+        numerator: impl IntoIterator<Item = &'a Atom>,
+        settings: &crate::VakintSettings,
+    ) -> bool {
+        if super::epsilon_raising::has_marker(topology.as_view()) {
+            return true;
+        }
+        let eps = super::stages::settings_symbol(&settings.epsilon_symbol);
+        numerator
+            .into_iter()
+            .any(|factor| Self::has_analytic_momentum(factor, eps) || has_loop_reciprocal(factor))
+    }
+
+    pub(crate) fn has_analytic_momentum(numerator: &Atom, eps: Symbol) -> bool {
         if super::epsilon_raising::has_marker(numerator.as_view()) {
             return true;
         }
@@ -2801,7 +2950,18 @@ impl MassiveClosure {
         let terms = inner.number_of_terms_in_epsilon_expansion;
         // Route census (p_integral::route_census), as evaluate_direct_batch
         // (merge of beta/vakint-single-route fix C with the stage API).
-        let epsilon = vk_symbol!(&inner.epsilon_symbol);
+        let epsilon = stages::settings_symbol(&inner.epsilon_symbol);
+        stages::check_unstated_inputs(
+            lower,
+            epsilon,
+            inputs.iter().enumerate().map(|(index, (_, input))| {
+                (
+                    index,
+                    &input.numerator,
+                    Self::has_analytic_weight(&input.topology, &input.numerator, epsilon),
+                )
+            }),
+        )?;
         let mut run = stages::StagedRun::start(vakint, &inner, lower, inputs.len())?;
         for (index, (closure, input)) in inputs.iter().enumerate() {
             let index = index as u32;
@@ -2839,9 +2999,19 @@ impl MassiveClosure {
                         } else {
                             (Outcome::Rows, String::new())
                         };
+                        let zero_input = matches!(outcome, Outcome::Zero(ZeroReason::ZeroInput));
                         builder.record(InputPath::unit(index), outcome, None, detail)?;
                         let (closure, head, folded) = lowered.into_parts();
-                        builder.absorb(TerminalContext::closure(&closure, head), terms, folded);
+                        let context = TerminalContext::closure(&closure, head);
+                        if zero_input {
+                            builder.witness_zero_input(
+                                context.clone(),
+                                terms,
+                                stages::cut_loop_count(input.topology.as_view()),
+                                index,
+                            );
+                        }
+                        builder.absorb(context, terms, folded, Some(index));
                         Ok(())
                     }
                     Err(reason) => {
@@ -2891,6 +3061,14 @@ impl MassiveClosure {
         stages::check_staged_here(settings)?;
         let _boundary = crate::public_result_boundary();
         let inner = crate::unknown_master_coefficients_carried(settings);
+        let epsilon = stages::settings_symbol(&inner.epsilon_symbol);
+        stages::check_unstated_inputs(
+            lower,
+            epsilon,
+            inputs.iter().enumerate().map(|(index, (_, input))| {
+                (index, input, Self::has_analytic_momentum(input, epsilon))
+            }),
+        )?;
         let mut run = stages::StagedRun::start(vakint, &inner, lower, inputs.len())?;
         for (chunk_index, chunk) in inputs.chunks(32).enumerate() {
             let units = (0..chunk.len())
@@ -2954,8 +3132,13 @@ impl MassiveClosure {
                     .raised_cut(vakint, settings, topology, numerator, head, mode)?
                     .ok_or_else(|| super::invalid("an analytic weight without a raised cut"))?;
                 let physical = cut_loop_count(topology.as_view()) as i64;
-                cell.borrow_mut()
-                    .add_remnant(value, terms - physical - 2, RemnantReason::Analytic);
+                cell.borrow_mut().add_remnant(
+                    value,
+                    terms - physical - 2,
+                    RemnantReason::Analytic,
+                    *input,
+                    physical + 1,
+                );
                 Ok(Some(Atom::Zero))
             },
             &mut |event| {
@@ -2964,6 +3147,7 @@ impl MassiveClosure {
                 match event {
                     PlanEvent::ZeroInput(owner) => {
                         let (input, via) = unit(owner);
+                        builder.refuse_certified_zero(input, "a zero input")?;
                         builder.expect(input, 1);
                         builder.record(
                             InputPath::unit(input),
@@ -2978,6 +3162,7 @@ impl MassiveClosure {
                     }
                     PlanEvent::Terms(owner, part, 0) => {
                         let (input, via) = unit(owner);
+                        builder.refuse_certified_zero(input, "a topology factor without terms")?;
                         builder.expect(input, 1);
                         builder.record(
                             InputPath::part(input, part),
@@ -3057,7 +3242,13 @@ impl MassiveClosure {
         // Loop-free parts (finalised in the plan): `results` holds nothing
         // else, the raised parts having returned zero.
         for owner in local {
-            builder.add_remnant(results[owner].clone(), terms - 2, RemnantReason::Local);
+            builder.add_remnant(
+                results[owner].clone(),
+                terms - 2,
+                RemnantReason::Local,
+                units[owner].0,
+                1,
+            );
         }
         if rustred_jobs.iter().any(|jobs| !jobs.is_empty()) {
             let handle = vakint.p_library()?;
@@ -3080,6 +3271,7 @@ impl MassiveClosure {
                     TerminalContext::closure(&inputs[owner].0, heads[owner].clone()),
                     terms,
                     folded,
+                    Some(units[owner].0),
                 );
             }
         }
@@ -3094,7 +3286,13 @@ impl MassiveClosure {
                     settings,
                     mode,
                 )?;
-                builder.add_remnant(value, terms - loops as i64 - 2, RemnantReason::Forcer);
+                builder.add_remnant(
+                    value,
+                    terms - loops as i64 - 2,
+                    RemnantReason::Forcer,
+                    units[owner].0,
+                    loops as i64 + 1,
+                );
             }
         }
         Ok(())
@@ -4223,7 +4421,40 @@ pub(crate) fn finalisation_key(mode: RustRedMasterMode, s: &crate::VakintSetting
 /// `PResidual`): the factored fast path expands a spectator as a rational
 /// function of ε only, so such a spectator goes through the joint expansion
 /// (gl-gate13, reviewer's control: `ε^3 PG(0,0)` gave 0).
-fn has_epsilon_tag(expression: &Atom) -> bool {
+/// The decline reason of [`MassiveClosure::can_change_scaleless_sector`].
+const SCALELESS_SECTOR_DECLINE: &str =
+    "a numerator that can change the scaleless sector (an analytic weight or a non-polynomial loop factor)";
+
+/// A loop momentum under a power that is not a non-negative integer, or
+/// under `exp`, `log`, `sqrt`, `sin` or `cos` (external review 3, finding 2).
+pub(crate) fn has_loop_reciprocal(numerator: &Atom) -> bool {
+    // One walk: only power and function nodes look into their arguments.
+    let transcendental = [
+        Symbol::EXP,
+        Symbol::LOG,
+        Symbol::SQRT,
+        Symbol::SIN,
+        Symbol::COS,
+    ];
+    let mut found = false;
+    numerator.visitor(&mut |part| {
+        found |= match part {
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                base.contains_symbol(S.k)
+                    && !matches!(i64::try_from(exponent), Ok(exponent) if exponent >= 0)
+            }
+            AtomView::Fun(function) => {
+                transcendental.contains(&function.get_symbol()) && part.contains_symbol(S.k)
+            }
+            _ => false,
+        };
+        !found
+    });
+    found
+}
+
+pub(crate) fn has_epsilon_tag(expression: &Atom) -> bool {
     let tags = [
         super::pg_symbol(),
         super::p_gamma_symbol(),

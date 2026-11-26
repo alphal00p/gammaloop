@@ -1065,6 +1065,16 @@ pub(crate) struct BlockReadCache {
     /// Block reads served from the cache / performed.
     pub hits: usize,
     pub reads: usize,
+    /// Per block index: whether the block can change the scaleless sector of
+    /// a cut (external review 3, finding 2), decided once per boundary.
+    sector: HashMap<usize, bool>,
+}
+
+impl BlockReadCache {
+    /// `decide(block)` for block `index`, computed once.
+    pub(crate) fn block_changes_sector(&mut self, index: usize, decide: impl FnOnce() -> bool) -> bool {
+        *self.sector.entry(index).or_insert_with(decide)
+    }
 }
 
 /// The numerator of one lowering: one expression, or `Σ blocks[t] · R_t`
@@ -1255,6 +1265,7 @@ pub(crate) fn lower_closure_source(
                 entries,
                 hits,
                 reads: read_count,
+                ..
             } = cache;
             let (table, reads) = entries
                 .entry(prefix)
