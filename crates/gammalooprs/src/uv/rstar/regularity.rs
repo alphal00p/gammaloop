@@ -345,6 +345,46 @@ fn structural(symbol: Symbol) -> bool {
         || symbol.has_tag(&tags.lower)
 }
 
+/// Lane nocontract: a product / power of scalar products of momenta only,
+/// `dot(Q(e, mink), Q(f, mink))` (no metric, no gamma, no trace): a kinematic
+/// invariant, which cannot hide an ε pole (only a trace of a metric or of the
+/// unit can) and needs no contraction to be read. E.g. the 1/p² of a skeleton
+/// necklace's hole coefficient inside an IR hard part.
+fn momentum_invariant(view: AtomView<'_>) -> bool {
+    let dot = SPENSO_TAG.dot;
+    let mut has_dot = false;
+    let mut only = true;
+    view.visitor(&mut |view| {
+        match view {
+            AtomView::Fun(f) if f.get_symbol() == dot => {
+                has_dot = true;
+                // each argument a linear combination of momenta Q(e, mink(..))
+                for argument in f.iter() {
+                    argument.visitor(&mut |inner| {
+                        if let AtomView::Fun(g) = inner {
+                            let symbol = g.get_symbol();
+                            if symbol == GS.emr_mom {
+                                return false;
+                            }
+                            only &= symbol.has_tag(&SPENSO_TAG.representation)
+                                || symbol.has_tag(&SPENSO_TAG.index);
+                            return false;
+                        }
+                        true
+                    });
+                }
+                false
+            }
+            AtomView::Fun(_) => {
+                only = false;
+                false
+            }
+            _ => true,
+        }
+    });
+    has_dot && only
+}
+
 fn holds_structure(view: AtomView<'_>) -> bool {
     let mut found = false;
     view.visitor(&mut |view| {
@@ -428,8 +468,8 @@ fn constant(symbol: Symbol) -> bool {
 
 fn short(view: AtomView<'_>) -> String {
     let text = view.to_owned().to_canonical_string();
-    if text.chars().count() > 240 {
-        format!("{}…", text.chars().take(240).collect::<String>())
+    if text.chars().count() > 1500 {
+        format!("{}…", text.chars().take(1500).collect::<String>())
     } else {
         text
     }
@@ -536,6 +576,9 @@ fn walk_inner(view: AtomView<'_>, denominator: bool, hard: bool, finite: bool) -
         AtomView::Fun(function) => {
             let symbol = function.get_symbol();
             if structural(symbol) {
+                if denominator && momentum_invariant(view) {
+                    return Ok(view.to_owned());
+                }
                 if denominator {
                     return Err((Refusal::UnresolvedTensor, short(view)));
                 }
@@ -560,6 +603,11 @@ fn walk_inner(view: AtomView<'_>, denominator: bool, hard: bool, finite: bool) -
                 return Ok(view.to_owned());
             }
             if constant(symbol) && function.iter().all(numeric) {
+                return Ok(view.to_owned());
+            }
+            // a scalar product of momenta (dot carries scalar tags, not tensor
+            // tags): a kinematic invariant, regular wherever it sits
+            if momentum_invariant(view) {
                 return Ok(view.to_owned());
             }
             if function.iter().any(holds_structure) {
@@ -587,7 +635,7 @@ fn walk_inner(view: AtomView<'_>, denominator: bool, hard: bool, finite: bool) -
                 _ => false,
             };
             let inside = denominator != inverted;
-            if inverted && hard && holds_structure(base) {
+            if inverted && hard && holds_structure(base) && !momentum_invariant(base) {
                 return Err((Refusal::UnresolvedTensor, short(base)));
             }
             if inverted && hard && base.contains_symbol(GS.dim) {
@@ -605,7 +653,7 @@ fn walk_inner(view: AtomView<'_>, denominator: bool, hard: bool, finite: bool) -
                     ));
                 }
             }
-            let base = if inverted && holds_structure(base) {
+            let base = if inverted && holds_structure(base) && !momentum_invariant(base) {
                 // A tensor structure in a denominator: only a closed trace,
                 // contracted, is admitted.
                 contract_closed(&base.to_owned())

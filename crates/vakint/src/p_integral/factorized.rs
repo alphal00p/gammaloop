@@ -4569,12 +4569,18 @@ impl FactorizedNumerator {
             };
             let (sets, elements) = rules.analyse(&insertion.factor)?;
             // Locality: every free slot is one of the boundary half-edges'
-            // (or an open port of a half-edge the graph does not have).
+            // (or an open port of a half-edge the graph does not have). A
+            // contracted child (`ct:`) may also carry the slot of a half-edge
+            // the record has elsewhere: a child that holds a skeleton hole's
+            // anchor but not its far end (lane nocontract); the network is
+            // contracted whole, and `check_contraction` still requires the
+            // slot to be contracted exactly once.
             for (key, slot) in &sets.free {
                 let local = slot.hedge().is_some_and(|h| insertion.hedges.contains(&h));
                 let absent_port = slot.hedge().is_some_and(|h| !present.contains(&h))
                     && self.ports.iter().any(|p| p.to_canonical_string() == *key);
-                if !local && !absent_port {
+                let partnered = vertex.rule.starts_with("ct:") && slot.hedge().is_some();
+                if !local && !absent_port && !partnered {
                     return Err(FactorizedError::IndexNotLocal {
                         slot: key.clone(),
                         location: Location::Insertion(v).to_string(),
@@ -4998,11 +5004,18 @@ impl FactorizedNumerator {
                 continue;
             }
             let local = self.local_hedges(*location);
+            // a contracted child's insertion may carry the slot of another
+            // location's half-edge (see `check_insertions`; lane nocontract)
+            let contracted_child = matches!(location, Location::Insertion(v)
+                if self.vertices.iter().any(|x| x.id == *v && x.rule.starts_with("ct:")));
             for (key, slot) in &sets.free {
                 // A slot of a half-edge the graph does not have is an open port
                 // (reader rule 1), accepted when it is one of the ports.
                 let absent_port =
                     slot.hedge().is_some_and(|h| !present.contains(&h)) && ports.contains(key);
+                if contracted_child && slot.hedge().is_some() {
+                    continue;
+                }
                 if !absent_port && !slot.hedge().is_some_and(|h| local.contains(&h)) {
                     return Err(FactorizedError::IndexNotLocal {
                         slot: key.clone(),
