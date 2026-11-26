@@ -190,7 +190,9 @@ pub(crate) enum Kind {
     /// K3: a remainder term of an IR hard part `H(γ)` on the child route
     /// (`c`; U7b).
     IrHard,
-    /// Inside the R* of a decorated IR quotient (`d`; inert here).
+    /// Inside the R* of a decorated IR quotient (`d`): its ordinary
+    /// remainders in the K2 frame, the remainder terms of its own IR hard
+    /// parts (three loops and up) in the K3 frame.
     Quotient,
     /// K5 (U7c): an insertion surrogate's records, its direct integral at
     /// <= 4 loops and the remainders of its own R* above (`e`; [`k5`]).
@@ -242,7 +244,7 @@ impl Kind {
     pub(crate) fn implemented(self) -> bool {
         matches!(
             self,
-            Self::Root | Self::Child | Self::IrHard | Self::Surrogate
+            Self::Root | Self::Child | Self::IrHard | Self::Quotient | Self::Surrogate
         )
     }
 
@@ -1695,7 +1697,7 @@ fn closure_name(site: &Site<'_>, kind: Kind) -> &'static str {
         matches!(closure.as_view(), AtomView::Fun(f)
             if f.get_nargs() == 2 && f.get_symbol().get_name().ends_with("::g"))
     };
-    if kind == Kind::IrHard {
+    if matches!(kind, Kind::IrHard | Kind::Quotient) && site.ir_hard.is_some() {
         return match site.ir_hard.and_then(|ir_hard| ir_hard.closure) {
             Some(boundary) => match boundary.kind {
                 super::expression::DiracKind::SelfEnergy => "ir_dirac_slash",
@@ -3820,9 +3822,17 @@ fn build(
             }
         }
         Kind::Child => child_frame(site, remainder)?,
-        // lane nocontract: the R* of a decorated IR quotient is a support-root
-        // evaluation; its remainders are K2-shaped records whose decorated
-        // vertex carries the hard part's moment as its factor
+        // The R* of a decorated IR quotient (lane quotient, CAUSE in
+        // lane-quotient/PROGRESS.md) has two record shapes. Its ordinary
+        // remainders (the support root's and its UV children's) are K2:
+        // every crown leg is a root leg of the support, the decorated vertex
+        // a vertex whose factor is the outer hard part's moment. From three
+        // loops on, the quotient has IR corrections of its own; a remainder
+        // term of such a nested IR hard part (the K3 hook, `site.ir_hard`)
+        // has the hard part's crown: the quotient's root legs that attach to
+        // it (`role=root`) AND its soft lines (`role=soft`), Taylor-expanded
+        // to grade ω: the K3 frame, whatever the scope's kind.
+        Kind::Quotient if site.ir_hard.is_some() => ir_hard_frame(site, remainder)?,
         Kind::Quotient if site.plan.root_boundary.is_some() => child_frame(site, remainder)?,
         Kind::IrHard => ir_hard_frame(site, remainder)?,
         Kind::Surrogate => k5::frame(site, remainder)?,
@@ -4382,8 +4392,9 @@ fn build(
     // (helper VH round 2 R2-M3)
     let path = super::uncontracted_ledger::current_path();
     let label = match site.ir_hard {
-        Some(ir_hard) if kind == Kind::IrHard => format!(
-            "u7b kind=ir-hard graph={} scope={scope}:{} corr={} term={} attempt={} hard={} remaining={} contracted={contracted_label} marked_edge={} omega={} depth={} closure={} path={path} id={id}",
+        Some(ir_hard) if matches!(kind, Kind::IrHard | Kind::Quotient) => format!(
+            "u7b kind={} graph={} scope={scope}:{} corr={} term={} attempt={} hard={} remaining={} contracted={contracted_label} marked_edge={} omega={} depth={} closure={} path={path} id={id}",
+            kind.as_str(),
             graph.name,
             super::plan::join_edge_ids(&super::plan::uv_child_edge_ids(graph, &site.plan.support)),
             ir_hard.correction,
