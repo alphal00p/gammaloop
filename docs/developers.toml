@@ -2808,7 +2808,7 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Highlight regressions add compile-time fixtures to their test producers.
 # Production asset cleanup and fixture ownership follow the existing
 # source tiers.
-digest = "d2434f9ddf8199e29e8a74d7c9ab0ba7c67c22e0"
+digest = "e2bd403679089c7a3bde036523492d582c6b427f"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
