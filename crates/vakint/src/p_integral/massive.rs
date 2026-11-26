@@ -697,6 +697,39 @@ impl MassiveClosure {
             && !topology.contains_symbol(S.k)
     }
 
+    /// Refuses a loop-free cut ([`Self::is_loop_free_cut`]) that is not the
+    /// tree factor of a one-loop remainder: a nonzero product of rational
+    /// numbers and integer powers of the closing square `dot(h,h)`, `h` the
+    /// closing head. Anything else (`0`, a lost topology such as `edge(..)`, a
+    /// symbol, the square of another momentum, an ε power) is a producer
+    /// error, in every mode. A loop momentum left in the routed numerator is
+    /// refused by [`Self::finalize`] itself.
+    pub(super) fn check_loop_free_cut(&self, topology: &Atom) -> Result<(), VakintError> {
+        let (head, _) = external_head(&self.momentum)?;
+        let square = function!(S.dot, head.clone(), head.clone());
+        let tree_factor = |factor: AtomView| match factor {
+            AtomView::Num(_) => symbolica::domains::rational::Rational::try_from(factor).is_ok(),
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                base == square.as_view() && crate::get_integer_from_atom(exponent).is_some()
+            }
+            _ => factor == square.as_view(),
+        };
+        let admitted = Self::is_loop_free_cut(topology)
+            && !topology.is_zero()
+            && match topology.as_view() {
+                AtomView::Mul(product) => product.iter().all(tree_factor),
+                factor => tree_factor(factor),
+            };
+        if admitted {
+            Ok(())
+        } else {
+            Err(super::invalid(format!(
+                "a loop-free cut must be a nonzero rational times integer powers of dot({head},{head}), not {topology}"
+            )))
+        }
+    }
+
     /// The value of a closure input whose cut is loop-free
     /// ([`Self::is_loop_free_cut`]: a one-loop vacuum remainder cut at its
     /// massive line). Exactly what [`Self::evaluate_batch`] does with the
@@ -705,18 +738,19 @@ impl MassiveClosure {
     /// cut loop count zero ([`Self::finalize`], scale power zero, the powers
     /// of the closing square read from the numerator), in the master mode of
     /// the first RustRed or Forcer method of the order (else symbolic).
+    /// The cut must pass [`Self::check_loop_free_cut`].
+    ///
+    /// Keep in step with the `topology == Atom::one()` branches of
+    /// `evaluate_batch_inner` and [`Self::evaluate`], which make the same
+    /// `finalize` call (one shared helper once beta/vakint-stages, which
+    /// rewrites those branches, is merged).
     pub(super) fn evaluate_loop_free(
         &self,
         vakint: &Vakint,
         settings: &crate::VakintSettings,
         input: &DirectClosureInput,
     ) -> Result<Atom, VakintError> {
-        if !Self::is_loop_free_cut(&input.topology) {
-            return Err(super::invalid(format!(
-                "a loop-free closure needs a cut without loops: {}",
-                input.topology
-            )));
-        }
+        self.check_loop_free_cut(&input.topology)?;
         let head = self.validated_head(settings)?;
         let ordinary = input.ordinary();
         if ordinary.is_zero() {

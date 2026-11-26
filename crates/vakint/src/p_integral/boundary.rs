@@ -184,7 +184,10 @@ impl RemainderBoundary {
 
     /// Read every pattern and absorb those with the same closing line into one
     /// key plan each. Returns the key plans and the patterns the reader
-    /// declined (an error naming the reason instead when strict).
+    /// declined (an error naming the reason instead when strict). A
+    /// loop-free pattern (a one-loop remainder) has no key plan: alone, the
+    /// lowering declines it (only [`Self::evaluate`] closes it); a malformed
+    /// one is an error in every mode.
     pub fn lower(
         &self,
         vakint: &Vakint,
@@ -311,6 +314,18 @@ impl RemainderBoundary {
         if MassiveClosure::is_loop_free_cut(&pattern.topology) {
             // A one-loop remainder: no p-integral family, no key plan;
             // `evaluate` closes it exactly (`MassiveClosure::evaluate_loop_free`).
+            // A malformed one is a producer error, in every mode.
+            self.closure(pattern)
+                .check_loop_free_cut(&pattern.topology)
+                .map_err(|error| match error {
+                    VakintError::InvalidIntegralFormat(detail) => {
+                        VakintError::InvalidIntegralFormat(format!(
+                            "{detail} (remainder boundary {:?}, pattern {index})",
+                            self.label
+                        ))
+                    }
+                    error => error,
+                })?;
             return Ok(Err(LOOP_FREE_CUT));
         }
         let closure = self.closure(pattern);
@@ -381,8 +396,12 @@ impl RemainderBoundary {
                         settings,
                         &self.direct_input(pattern),
                     )?;
+                    // A closed form too: its seconds count in
+                    // `analytic_seconds`, of which `local_seconds` is a share.
+                    let seconds = clock.elapsed().as_secs_f64();
                     local += 1;
-                    local_seconds += clock.elapsed().as_secs_f64();
+                    local_seconds += seconds;
+                    analytic_seconds += seconds;
                     return Ok(true);
                 }
                 let value = self.closure(pattern).evaluate_raised_direct(
@@ -398,8 +417,7 @@ impl RemainderBoundary {
                     Ok(false)
                 }
             })?;
-            stats.lower_seconds =
-                planning.elapsed().as_secs_f64() - analytic_seconds - local_seconds;
+            stats.lower_seconds = planning.elapsed().as_secs_f64() - analytic_seconds;
             stats.analytic_seconds = analytic_seconds;
             stats.local = local;
             stats.local_seconds = local_seconds;
@@ -461,7 +479,7 @@ pub struct BoundaryStats {
     pub expand_seconds: f64,
     /// Loop-free patterns (a one-loop remainder cut at its closing line),
     /// closed exactly by [`RemainderBoundary::evaluate`], and their seconds
-    /// (not in `lower_seconds`).
+    /// (a share of `analytic_seconds`, not in `lower_seconds`).
     pub local: usize,
     pub local_seconds: f64,
 }
