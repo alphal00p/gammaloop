@@ -358,7 +358,21 @@ fn momentum_invariant(view: AtomView<'_>) -> bool {
         match view {
             AtomView::Fun(f) if f.get_symbol() == dot => {
                 has_dot = true;
-                only &= f.iter().all(|a| matches!(a, AtomView::Fun(q) if q.get_symbol() == GS.emr_mom));
+                // each argument a linear combination of momenta Q(e, mink(..))
+                for argument in f.iter() {
+                    argument.visitor(&mut |inner| {
+                        if let AtomView::Fun(g) = inner {
+                            let symbol = g.get_symbol();
+                            if symbol == GS.emr_mom {
+                                return false;
+                            }
+                            only &= symbol.has_tag(&SPENSO_TAG.representation)
+                                || symbol.has_tag(&SPENSO_TAG.index);
+                            return false;
+                        }
+                        true
+                    });
+                }
                 false
             }
             AtomView::Fun(_) => {
@@ -454,8 +468,8 @@ fn constant(symbol: Symbol) -> bool {
 
 fn short(view: AtomView<'_>) -> String {
     let text = view.to_owned().to_canonical_string();
-    if text.chars().count() > 240 {
-        format!("{}…", text.chars().take(240).collect::<String>())
+    if text.chars().count() > 1500 {
+        format!("{}…", text.chars().take(1500).collect::<String>())
     } else {
         text
     }
@@ -589,6 +603,11 @@ fn walk_inner(view: AtomView<'_>, denominator: bool, hard: bool, finite: bool) -
                 return Ok(view.to_owned());
             }
             if constant(symbol) && function.iter().all(numeric) {
+                return Ok(view.to_owned());
+            }
+            // a scalar product of momenta (dot carries scalar tags, not tensor
+            // tags): a kinematic invariant, regular wherever it sits
+            if momentum_invariant(view) {
                 return Ok(view.to_owned());
             }
             if function.iter().any(holds_structure) {
