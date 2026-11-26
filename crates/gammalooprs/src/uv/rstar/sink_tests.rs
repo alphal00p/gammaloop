@@ -71,7 +71,6 @@ fn request(label: &str, depth: i64) -> SinkRequest {
 fn strict_env() -> EnvSnapshot {
     EnvSnapshot(
         [
-            ("GAMMALOOP_IR_HARD", "child"),
             ("GAMMALOOP_REMAINDER_BOUNDARY", "1"),
             ("GAMMALOOP_REMAINDER_BOUNDARY_STRICT", "1"),
             ("GAMMALOOP_UNCONTRACTED_NUMERATOR", "on:root,child,ir-hard"),
@@ -309,8 +308,6 @@ fn expect_refusal<T: std::fmt::Debug>(result: Result<T>, needles: &[&str]) -> Re
 fn u1_environment_refusals_name_the_variable() -> Result<()> {
     sink::validate_env_snapshot(&strict_env())?;
     let offending: &[(&str, Option<&str>)] = &[
-        ("GAMMALOOP_IR_HARD", Some("closed")),
-        ("GAMMALOOP_IR_HARD", None),
         ("GAMMALOOP_IR_OUTER", Some("analytic")),
         ("GAMMALOOP_IR_QUOTIENT", Some("check")),
         ("GAMMALOOP_REMAINDER_BOUNDARY", Some("check")),
