@@ -176,14 +176,16 @@ pub(super) fn has_context() -> bool {
 /// chain length j)`. The holes carry complete renormalized two-point rows
 /// whose closed-loop signs, n_f and colour are already in the coefficient
 /// (beta applies them to the row), so their region cycles are (0, 0); the
-/// original cycles are the term graph's own (the skeleton's weights are
-/// applied by the caller, as for every root record).
+/// original cycles are the SKELETON's (`skeleton`, each hole one vertex, as
+/// the caller's weights count them; in the term graph a scalar chain breaks a
+/// ghost or quark loop that passes through a hole).
 pub(crate) fn skeleton_provenance(
+    skeleton: &feynkit_graph::FeynmanDiagram,
     diagram: &feynkit_graph::FeynmanDiagram,
     holes: &[(usize, usize)],
 ) -> Result<Arc<Provenance>> {
-    let graph = diagram.to_gamma_loop_graph(None, true)?;
-    let table = edge_table(&graph, diagram.model());
+    let graph = skeleton.to_gamma_loop_graph(None, true)?;
+    let table = edge_table(&graph, skeleton.model());
     let internal = table
         .iter()
         .filter(|(_, info)| info.source.is_some() && info.target.is_some())

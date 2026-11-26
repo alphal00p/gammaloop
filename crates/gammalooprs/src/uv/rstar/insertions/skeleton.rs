@@ -329,7 +329,8 @@ impl PropagatorInsertionEvaluator {
         let mut sum = Atom::Zero;
         for (term, maps, chains) in necklace_terms(skeleton, holes, &rows)? {
             let graph = term.to_gamma_loop_graph(None, true)?;
-            let provenance = crate::uv::rstar::uncontracted::k5::skeleton_provenance(&term, &chains)?;
+            let provenance =
+                crate::uv::rstar::uncontracted::k5::skeleton_provenance(skeleton, &term, &chains)?;
             let mut plan = RStarPlan::with_automatic_edge(&graph, term.model(), &self.settings)?;
             if let Some(cache) = &self.counterterm_cache {
                 plan = plan.with_counterterm_cache(cache.clone());
@@ -385,8 +386,14 @@ impl PropagatorInsertionEvaluator {
             .map(|hole| hole.row.truncated(depth))
             .collect::<Result<Vec<_>>>()?;
         let mut total = TwoPointRow::zero(field, order);
-        for (term, _, _) in necklace_terms(skeleton, holes, &rows)? {
-            let coefficients = self.insertion_coefficients(&term, vakint, depth)?;
+        for (term, _, chains) in necklace_terms(skeleton, holes, &rows)? {
+            let provenance =
+                crate::uv::rstar::uncontracted::k5::skeleton_provenance(skeleton, &term, &chains)?;
+            let coefficients = crate::uv::rstar::expression::in_skeleton_scope(|| {
+                crate::uv::rstar::uncontracted::k5::in_skeleton_context(provenance, || {
+                    self.insertion_coefficients(&term, vakint, depth)
+                })
+            })?;
             let row = project_two_point(&term, &coefficients, depth)?;
             total.add_scaled(&row, &Atom::one())?;
         }
