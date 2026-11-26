@@ -186,8 +186,8 @@ impl<'a> MassiveUvEvaluator<'a> {
             .ok_or_else(|| eyre!("an R* contracted support contains an unpaired half-edge"))?;
         // Route before identifying nodes, using the original boundary rather
         // than treating the retained, consumed edges as new external carriers.
-        // The numerator-aware keys read the remainder numerator x insertions.
-        let numerator = if super::routing::needs_numerator() {
+        // The routing key reads the remainder numerator x insertions.
+        let numerator = {
             let mut numerator = self
                 .graph
                 .numerator(&region.remaining, &contracted.filter)
@@ -197,8 +197,6 @@ impl<'a> MassiveUvEvaluator<'a> {
                 numerator *= insertion;
             }
             Some(numerator)
-        } else {
-            None
         };
         graph.loop_momentum_basis = super::routing::remainder_basis(
             self.graph,

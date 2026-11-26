@@ -1382,33 +1382,11 @@ fn k1_root_fixture() -> Result<()> {
 
 #[test]
 fn k1_root_rc_fixture() -> Result<()> {
-    if std::env::var("GAMMALOOP_ROOT_ROUTING").is_ok_and(|v| v.trim() == "default") {
-        return Err(eyre!(
-            "k1-root-rc needs the num-est root routing (GAMMALOOP_ROOT_ROUTING unset)"
-        ));
-    }
     single_root_fixture(
         "k1-root-rc (L2 21, r_c = +p(1))",
         include_str!("testdata/u7a/l2-d21.dot"),
         include_str!("testdata/u7a/k1-root-rc.input.txt"),
         include_str!("testdata/u7a/k1-root-rc.value.txt"),
-        &[],
-    )
-}
-
-/// The r_c = 0 control of k1-root-rc: the default root routing, read once
-/// per process, so run alone with `GAMMALOOP_ROOT_ROUTING=default`.
-#[test]
-#[ignore = "needs GAMMALOOP_ROOT_ROUTING=default in its own process"]
-fn k1_root_rc0_fixture() -> Result<()> {
-    if !std::env::var("GAMMALOOP_ROOT_ROUTING").is_ok_and(|v| v.trim() == "default") {
-        return Err(eyre!("k1-root-rc0 needs GAMMALOOP_ROOT_ROUTING=default"));
-    }
-    single_root_fixture(
-        "k1-root-rc0 (L2 21, r_c = 0)",
-        include_str!("testdata/u7a/l2-d21.dot"),
-        include_str!("testdata/u7a/k1-root-rc0.input.txt"),
-        include_str!("testdata/u7a/k1-root-rc0.value.txt"),
         &[],
     )
 }
