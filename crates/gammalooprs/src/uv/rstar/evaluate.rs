@@ -1461,6 +1461,7 @@ impl TypedRoot {
     /// projection of such an input (B's root), counted as
     /// `route:closed_root_callback:metric` ([`Self::metric_callback`]).
     fn project(&self, expression: &Atom, callback: &RootProjector<'_>) -> Result<Atom> {
+        let _site = idenso::strict::site_guard("root_projection");
         if self.everywhere || self.covers(expression) {
             Ok(self.apply(expression))
         } else if expression.is_zero() {
@@ -1984,6 +1985,7 @@ impl<'a> Evaluation<'a> {
         term_index: usize,
         term: &UvPreparationTerm,
     ) -> Result<Atom> {
+        let _kind = idenso::strict::kind_guard("ir-term-today");
         let mut prepared = Atom::Zero;
         // The hard part feeds quotient counterterms (a `K` each): it
         // keeps its open root slots, closed after the quotient below.
@@ -3423,6 +3425,7 @@ impl<'a> Evaluation<'a> {
         remainder: RStarIntegrand,
         soft: &[EdgeIndex],
     ) -> Result<(Atom, usize)> {
+        let _kind = idenso::strict::kind_guard("ir-hard");
         let switch = super::uncontracted::switch();
         if switch.mode == super::uncontracted::Mode::Off {
             if !super::uncontracted_ledger::timing_enabled() {
@@ -3511,13 +3514,8 @@ impl<'a> Evaluation<'a> {
             finish_hook(hook, if value.is_ok() { "today" } else { "failed" });
             return value;
         }
-        let no_record = if term.remainder.loops == 0 {
-            Some(NoRecord::ZeroLoops)
-        } else if call.omega < 1 {
-            Some(NoRecord::OrderZero)
-        } else {
-            None
-        };
+        // lane nocontract: every Taylor order, ω = 0 included, is a record
+        let no_record = (term.remainder.loops == 0).then_some(NoRecord::ZeroLoops);
         if let Some(why) = no_record {
             let code = match why {
                 NoRecord::ZeroLoops => "zero_loops",
@@ -3807,6 +3805,8 @@ impl<'a> Evaluation<'a> {
         forests: &[IrForestTerm],
         rows: &[(Atom, Atom, usize)],
     ) -> Result<std::result::Result<(Atom, String, Vec<i64>, Vec<usize>), String>> {
+        let _kind = idenso::strict::kind_guard("ir-outer");
+        let _site = idenso::strict::site_guard("outer");
         use symbolica::{function, id::Replacement};
         // tests: a panic after the hard part's records (`with_outer_panic`)
         #[cfg(test)]
@@ -5148,6 +5148,7 @@ impl<'a> Evaluation<'a> {
     /// line, the off arm of a paired timing); on or check:
     /// [`Self::integrate_ordinary_uncontracted`].
     fn integrate_ordinary(&mut self, term: &UvPreparationTerm) -> Result<Atom> {
+        let _kind = idenso::strict::kind_guard(super::uncontracted::classify(self.plan.root_boundary.is_some()).as_str());
         let switch = super::uncontracted::switch();
         if switch.mode == super::uncontracted::Mode::Off {
             if !super::uncontracted_ledger::timing_enabled() {
@@ -5896,7 +5897,7 @@ impl<'a> Evaluation<'a> {
                         || super::strict::strict(),
                 };
                 let (evaluated, reads, hits, phases) =
-                    boundary::evaluate_boundary(&built.boundary, self.vakint, settings, options)
+                    idenso::strict::owned_by_vakint(|| boundary::evaluate_boundary(&built.boundary, self.vakint, settings, options))
                         .wrap_err_with(|| {
                             format!(
                                 "while evaluating the remainder boundary {id} of {}",
@@ -5997,7 +5998,7 @@ impl<'a> Evaluation<'a> {
                         || boundary::is_large(&stats, remainder.region.loops),
                 };
                 let (value, reads, hits, phases) =
-                    boundary::evaluate_boundary(&built.boundary, self.vakint, settings, options)
+                    idenso::strict::owned_by_vakint(|| boundary::evaluate_boundary(&built.boundary, self.vakint, settings, options))
                         .wrap_err_with(|| {
                             format!(
                                 "while evaluating the remainder boundary {id} of {}",

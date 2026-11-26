@@ -1594,7 +1594,7 @@ fn attempt_direct(
     settings.number_of_terms_in_epsilon_expansion = i64::try_from(loops)?;
     let prefactor = built.record.prefactor.total();
     let evaluate_started = Instant::now();
-    let result = evaluate_factorized_ports(vakint, &settings, &built.record, &prefactor);
+    let result = idenso::strict::owned_by_vakint(|| evaluate_factorized_ports(vakint, &settings, &built.record, &prefactor));
     attempt.evaluate_seconds = evaluate_started.elapsed().as_secs_f64();
     let value = match result {
         Ok(value) => value,

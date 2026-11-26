@@ -343,7 +343,9 @@ impl PropagatorInsertionEvaluator {
                 &self.settings,
                 || {
                     crate::uv::rstar::expression::in_dressed_scope(|| {
-                        project(&graph, term.model(), &plan)
+                        crate::uv::rstar::expression::in_skeleton_scope(|| {
+                            project(&graph, term.model(), &plan)
+                        })
                     })
                 },
             )?;
@@ -492,6 +494,8 @@ pub(super) fn project_two_point(
     coefficients: &[Atom],
     depth: usize,
 ) -> Result<TwoPointRow> {
+    let _kind = idenso::strict::kind_guard("twopoint_row");
+    let _site = idenso::strict::site_guard("twopoint_projection");
     let field = external_field(graph)?;
     let gl = graph.to_gamma_loop_graph(None, true)?;
     let boundary = gl.external_filter::<SuBitGraph>();

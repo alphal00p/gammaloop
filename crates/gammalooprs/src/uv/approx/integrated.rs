@@ -382,7 +382,7 @@ impl Integrated<'_> {
         }
         drop(dimension_stage);
         let tensor_stage = StageSpan::new("gamma.integrated.tensor_reduce");
-        integrand_vakint.tensor_reduce(self.vakint, self.vakint_settings)?;
+        idenso::strict::owned_by_vakint(|| integrand_vakint.tensor_reduce(self.vakint, self.vakint_settings))?;
         drop(tensor_stage);
         for (term_index, t) in integrand_vakint.0.iter().enumerate() {
             debug_tags!(#uv,#integrated,#vakint,#trace,#tensor_reduce;
@@ -393,7 +393,7 @@ impl Integrated<'_> {
             );
         }
         let evaluation_stage = StageSpan::new("gamma.integrated.evaluate_integral");
-        integrand_vakint.evaluate_integral(self.vakint, self.vakint_settings)?;
+        idenso::strict::owned_by_vakint(|| integrand_vakint.evaluate_integral(self.vakint, self.vakint_settings))?;
         drop(evaluation_stage);
         for (term_index, t) in integrand_vakint.0.iter().enumerate() {
             debug_tags!(#uv,#integrated,#vakint,#trace,#evaluate;

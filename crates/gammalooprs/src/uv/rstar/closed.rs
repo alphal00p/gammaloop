@@ -694,6 +694,7 @@ pub(super) fn closed_moments(
     simplify: &dyn Fn(&Atom) -> Result<(Atom, bool)>,
     stats: &mut ClosedStats,
 ) -> Result<std::result::Result<Vec<(Atom, Atom)>, String>> {
+    let _site = idenso::strict::site_guard("closed_moments");
     let parity_odd = [
         idenso::dirac::AGS.gamma5,
         idenso::dirac::AGS.projp,

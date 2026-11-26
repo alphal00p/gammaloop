@@ -404,8 +404,11 @@ pub(super) fn integrate_massive_vacuum(
         .replace(function!(minkowski, GS.dim, W_.x___))
         .with(function!(minkowski, &dimension, W_.x___));
     }
-    input.tensor_reduce(vakint, settings)?;
-    input.evaluate_integral(vakint, settings)?;
+    idenso::strict::owned_by_vakint(|| -> eyre::Result<()> {
+        input.tensor_reduce(vakint, settings)?;
+        input.evaluate_integral(vakint, settings)?;
+        Ok(())
+    })?;
     let result: Atom = input.into();
     RStarIntegrand::finish_tensor(result, unique_id)
 }

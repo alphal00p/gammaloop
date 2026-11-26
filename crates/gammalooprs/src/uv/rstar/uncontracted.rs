@@ -820,7 +820,7 @@ fn in_scope(scope: Scope) -> bool {
 pub(super) fn classify_ir_hard() -> Kind {
     if in_scope(Scope::Quotient) {
         Kind::Quotient
-    } else if super::expression::dressed_scope() {
+    } else if super::expression::dressed_scope() && !super::expression::skeleton_scope() {
         Kind::Surrogate
     } else {
         Kind::IrHard
@@ -834,7 +834,7 @@ pub(super) fn classify(support_root: bool) -> Kind {
         Kind::IrHard
     } else if in_scope(Scope::Quotient) {
         Kind::Quotient
-    } else if super::expression::dressed_scope() {
+    } else if super::expression::dressed_scope() && !super::expression::skeleton_scope() {
         Kind::Surrogate
     } else if support_root {
         Kind::Child
@@ -1453,12 +1453,14 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
     let evaluate_started = Instant::now();
     // the record was validated once, by the writer or the reader
     // (`ValidatedRecord`): the entry does not validate it again
-    let result = evaluate_validated_closure(
-        site.vakint,
-        &settings,
-        std::slice::from_ref(&built.record),
-        std::slice::from_ref(&prefactor),
-    );
+    let result = idenso::strict::owned_by_vakint(|| {
+        evaluate_validated_closure(
+            site.vakint,
+            &settings,
+            std::slice::from_ref(&built.record),
+            std::slice::from_ref(&prefactor),
+        )
+    });
     let delta = counted.elapsed();
     let evaluate_seconds = evaluate_started.elapsed().as_secs_f64();
     attempt.evaluate_seconds = evaluate_seconds;

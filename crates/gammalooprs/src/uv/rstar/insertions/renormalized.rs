@@ -43,6 +43,7 @@ impl PropagatorInsertionEvaluator {
     pub(super) fn insertion_coefficients_at(
         &self, insertion: &FeynmanDiagram, vakint: &Vakint, depth: usize,
     ) -> Result<Vec<Atom>> {
+        let _kind = idenso::strict::kind_guard("insertion");
         let n = insertion.loop_count();
         let compute = || -> Result<Vec<Atom>> {
             if n == 1 {
