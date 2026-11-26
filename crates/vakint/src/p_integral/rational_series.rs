@@ -550,11 +550,11 @@ impl RationalSeries {
     }
 
     pub(super) fn new(expression: &Atom, epsilon: Symbol) -> Option<Self> {
-        super::laurent::note_decline("rational_series:scan");
+        super::note_decline("rational_series:scan");
         if scan(expression.as_view(), epsilon, &mut 0, 0).is_none() {
             UnivariateScan::new(epsilon).scan(expression.as_view(), 0)?;
         }
-        super::laurent::note_decline("rational_series:validate_spectators");
+        super::note_decline("rational_series:validate_spectators");
         Self::validate_spectators(expression, epsilon)?;
         // A global Gaussian rational phase belongs to the epsilon-free factor.
         // Mixed complex sums currently fall back rather than changing domains.
@@ -574,13 +574,13 @@ impl RationalSeries {
             let common =
                 crate::rustred_evaluation::masters::common_exact_numeric_phase(&expression);
             if common.is_one() {
-                super::laurent::note_decline("rational_series:complex_phase");
+                super::note_decline("rational_series:complex_phase");
                 return None;
             }
             expression = (&expression / &common).expand();
             phase *= common;
         }
-        super::laurent::note_decline("rational_series:conversion");
+        super::note_decline("rational_series:conversion");
         let initial = Arc::new(vec![PolyVariable::Symbol(epsilon)]);
         let rational: RationalPolynomial<IntegerRing, u32> = expression
             .try_to_rational_polynomial(&Q, &Z, initial)
@@ -599,7 +599,7 @@ impl RationalSeries {
             || rational.numerator.degree(0) > MAX_DEGREE as u32
             || rational.denominator.degree(0) > MAX_DEGREE as u32
         {
-            super::laurent::note_decline("rational_series:variables_or_bounds");
+            super::note_decline("rational_series:variables_or_bounds");
             return None;
         }
         // Native conversion clears denominators into integer polynomials.
@@ -614,7 +614,7 @@ impl RationalSeries {
             .denominator
             .map_coeff(|coefficient| coefficient.into(), Q)
             .to_univariate(0);
-        super::laurent::note_decline("rational_series:denominator_zero");
+        super::note_decline("rational_series:denominator_zero");
         let denominator_start = denominator
             .coefficients()
             .iter()
@@ -632,7 +632,7 @@ impl RationalSeries {
         for coefficient in &denominator.coefficients()[denominator_start..] {
             let ratio = coefficient.lcoeff() / common.lcoeff();
             if *coefficient != common.clone().mul_coeff(ratio.clone()) {
-                super::laurent::note_decline("rational_series:denominator_not_proportional");
+                super::note_decline("rational_series:denominator_not_proportional");
                 return None;
             }
             numeric_denominator.push(ratio);
