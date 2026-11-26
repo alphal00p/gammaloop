@@ -842,12 +842,32 @@ pub(crate) fn expand_with(
 
 /// A spectator of [`expand_factored`]: an exact rational function of `ε`
 /// (spectator symbols allowed) without Γ functions or exponentials, prepared
-/// once for its exact valuation and series.
+/// once for its exact valuation and series. Its denominators are polynomials
+/// in `ε` with numeric coefficients times monomials in ε-free symbols and
+/// ε-free calls (`𝜋^-2`, `dot(p(0),p(0))^-1`: the loop measure and the outer
+/// external square of a ladder spectator).
 pub(crate) struct Spectator(rational_series::RationalSeries);
 
 impl Spectator {
-    /// `None` when `spectator` is not such a rational function, or a
-    /// denominator depends on another symbol (the caller expands the product).
+    /// Whether `spectator` has the FORM of the factored domain, decided
+    /// before any expansion: no Γ functions or exponentials, every
+    /// denominator a polynomial in ε times a monomial in ε-free symbols and
+    /// calls, and any imaginary unit an overall phase. Any other form (a
+    /// symbolic sum in a denominator, `(muvsq-ε)^-1`, `(1+z*ε)^-1`,
+    /// `(3*nf-6)^-1`; `exp(ε)`) belongs to the joint expansion of the product.
+    pub(crate) fn admits(spectator: &Atom, epsilon: Symbol) -> bool {
+        Self::epsilon_denominators(spectator.as_view(), epsilon)
+            && split(
+                &crate::Vakint::normalize_gamma_functions(spectator.as_view()),
+                epsilon,
+            )
+            .exponent
+            .is_empty()
+            && rational_series::RationalSeries::phase_admitted(spectator)
+    }
+
+    /// `None` when `spectator` is not admitted ([`Self::admits`]) or its
+    /// exact rational series cannot be prepared (size caps).
     pub(crate) fn new(spectator: &Atom, epsilon: Symbol) -> Option<Self> {
         if !Self::epsilon_denominators(spectator.as_view(), epsilon) {
             return None;
@@ -866,22 +886,41 @@ impl Spectator {
     /// A conservative guard for atom identity, not merely algebraic equality.
     /// RationalSeries keeps the ε-free denominator content as one atom:
     /// expanding a product can produce `(3*nf-6)^-1`, while separately
-    /// expanding its factors produces `1/3*(nf-2)^-1`. Admit only rational
-    /// denominators in ε, whose ε-free content is numeric. This also declines
-    /// harmless symbolic monomial denominators rather than assuming a more
-    /// general normalization identity.
+    /// expanding its factors produces `1/3*(nf-2)^-1`. Admit rational
+    /// denominators in ε and symbolic MONOMIAL denominator content (integer
+    /// powers of ε-free symbols and calls, times numbers): an integer inverse
+    /// of `c*x^a*f^b` normalizes to `c^-1*x^-a*f^-b`, so it combines
+    /// identically before or after factorization, as for the inner factors
+    /// ([`Self::scalar_denominators`]). A symbolic sum has no such rule and
+    /// stays out. (lane vsr-d: before, the monomials `𝜋^-2` and
+    /// `dot(p(0),p(0))^-1` of every ladder spectator were declined here and
+    /// the product was expanded jointly instead.)
     fn epsilon_denominators(expression: AtomView, epsilon: Symbol) -> bool {
-        Self::scalar_denominators(expression, epsilon, false)
+        Self::scalar_denominators_with(expression, epsilon, true, true)
     }
 
-    /// Inner factors also admit symbolic monomial denominator content. An
-    /// integer inverse of `c*x^a*y^b` normalizes to `c^-1*x^-a*y^-b`, so its
-    /// numerical content combines identically before or after factorization.
-    /// A symbolic sum such as `3*nf-6` has no such normalization rule.
+    /// With `symbolic_monomials`, also admit symbolic monomial denominator
+    /// content. An integer inverse of `c*x^a*f^b` (symbols `x`, ε-free calls
+    /// `f`, which the rational conversion treats as coordinates) normalizes
+    /// to `c^-1*x^-a*f^-b`, so its numerical content combines identically
+    /// before or after factorization. A symbolic sum such as `3*nf-6` has no
+    /// such normalization rule.
     fn scalar_denominators(
         expression: AtomView,
         epsilon: Symbol,
         symbolic_monomials: bool,
+    ) -> bool {
+        Self::scalar_denominators_with(expression, epsilon, symbolic_monomials, false)
+    }
+
+    /// [`Self::scalar_denominators`]; with `calls`, a monomial may also have
+    /// ε-free calls as bases (the spectator only, whose rational conversion
+    /// keeps such a call as one coordinate).
+    fn scalar_denominators_with(
+        expression: AtomView,
+        epsilon: Symbol,
+        symbolic_monomials: bool,
+        calls: bool,
     ) -> bool {
         fn epsilon_only(base: AtomView, epsilon: Symbol) -> bool {
             let mut only = true;
@@ -895,12 +934,24 @@ impl Spectator {
             });
             only
         }
-        fn monomial_factor(factor: AtomView, epsilon: Symbol) -> bool {
+        // A coordinate of the rational conversion: a symbol, or (`calls`) a
+        // call free of ε, kept whole (`dot(p(0),p(0))`).
+        fn coordinate(factor: AtomView, epsilon: Symbol, calls: bool) -> bool {
             match factor {
-                AtomView::Num(_) | AtomView::Var(_) => true,
+                AtomView::Var(_) => true,
+                AtomView::Fun(_) => calls && !factor.contains_symbol(epsilon),
+                _ => false,
+            }
+        }
+        fn monomial_factor(factor: AtomView, epsilon: Symbol, calls: bool) -> bool {
+            match factor {
+                AtomView::Num(_) => true,
+                AtomView::Var(_) | AtomView::Fun(_) => {
+                    coordinate(factor, epsilon, calls) || epsilon_only(factor, epsilon)
+                }
                 AtomView::Pow(power) => {
                     let (base, exponent) = power.get_base_exp();
-                    (matches!(base, AtomView::Var(_)) && get_integer_from_atom(exponent).is_some())
+                    (coordinate(base, epsilon, calls) && get_integer_from_atom(exponent).is_some())
                         || epsilon_only(factor, epsilon)
                 }
                 _ => epsilon_only(factor, epsilon),
@@ -930,8 +981,8 @@ impl Spectator {
                             && match base {
                                 AtomView::Mul(product) => product
                                     .iter()
-                                    .all(|factor| monomial_factor(factor, epsilon)),
-                                _ => monomial_factor(base, epsilon),
+                                    .all(|factor| monomial_factor(factor, epsilon, calls)),
+                                _ => monomial_factor(base, epsilon, calls),
                             });
                 }
             }
@@ -951,7 +1002,8 @@ impl Spectator {
 /// through every order the product needs and the result equals the exact
 /// expansion of the product.
 ///
-/// `None` (the caller then uses [`expand`] on the product) when a
+/// `None` (the caller refuses the value, naming it: its spectator has the
+/// form of the factored domain, [`Spectator::admits`]) when a
 /// rational denominator of `prefactor` or a master coefficient has
 /// non-monomial content in symbols other than ε, when a term of the inner series ends
 /// below `ε^(order - v_S)`, which only a tabulated master's unknown tail
@@ -1206,14 +1258,32 @@ mod tests {
             assert_ne!(old.to_canonical_string(), new.to_canonical_string());
             assert!((&old - &new).together().is_zero());
         }
+        for expression in ["ε/(3-2*ε)+ca/(nf-2*ca)", "1/(nf+ε)", "1/(nf+f(ca))"] {
+            let expression = vk_parse!(expression).unwrap();
+            assert!(super::Spectator::new(&expression, e).is_none());
+        }
+        // lane vsr-d: symbolic MONOMIAL denominators (symbols, ε-free calls)
+        // are admitted in the spectator, and the factored expansion is the
+        // joint one atom for atom.
         for expression in [
-            "ε/(3-2*ε)+ca/(nf-2*ca)",
             "(nf+3*ca)*nf^-2*(2+𝑖)",
             "(nf+ε)/(mass^2*ε*(3-2*ε))",
             "1/f(nf)",
+            "f(nf)^-2*(1-ε)/(3-2*ε)",
         ] {
             let expression = vk_parse!(expression).unwrap();
-            assert!(super::Spectator::new(&expression, e).is_none());
+            let prepared = super::Spectator::new(&expression, e).unwrap();
+            for order in [-1, 0, 1] {
+                let old = expand(&prefactor, &(&masters * &expression).expand(), e, order).unwrap();
+                let new = super::expand_factored(&prefactor, &masters, &prepared, e, order)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    old.to_canonical_string(),
+                    new.to_canonical_string(),
+                    "{expression} at order {order}"
+                );
+            }
         }
         for expression in [
             "ε/(3-2*ε)+ca/(nf-2*ca)",
@@ -1278,7 +1348,8 @@ mod tests {
             "1/mass^2+1/nf^2",
         ] {
             let factor = vk_parse!(factor).unwrap();
-            assert!(super::Spectator::new(&factor, e).is_none());
+            // lane vsr-d: admitted in the spectator too (before: declined).
+            assert!(super::Spectator::new(&factor, e).is_some(), "{factor}");
             assert!(super::Spectator::scalar_denominators(
                 factor.as_view(),
                 e,
@@ -1300,6 +1371,20 @@ mod tests {
                             "{factor} times {spectator} at order {order}"
                         );
                     }
+                }
+                // lane vsr-d: the factor inside the spectator.
+                let inside = (spectator * &factor).expand();
+                let prepared = super::Spectator::new(&inside, e).unwrap();
+                for order in [-1, 0, 1] {
+                    let old = expand(&one, &(&masters * &inside).expand(), e, order).unwrap();
+                    let new = super::expand_factored(&one, &masters, &prepared, e, order)
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(
+                        old.to_canonical_string(),
+                        new.to_canonical_string(),
+                        "spectator {inside} at order {order}"
+                    );
                 }
             }
         }

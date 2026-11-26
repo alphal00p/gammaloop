@@ -72,8 +72,6 @@ sites! {
         "fold_request with VAKINT_P_DIRECT_REQUESTS=off: the request goes to the ordinary split without trying the direct reader";
     PartsExpanded => "fallback:vakint_parts_expanded",
         "parts::numerator_parts: the grouped split is not admitted (or swallowed an error); the other route expands the whole numerator";
-    FinalizeJointExpansion => "fallback:vakint_finalize_joint_expansion",
-        "MassiveClosure::finalize_with_catalogue: the factored finalisation (masters and spectator expanded apart) declined; the other route expands the product jointly";
     SeriesGeneric => "fallback:vakint_series_generic",
         "laurent::monomial_term: the exact RationalSeries declined (syntax or size caps); the other route is Symbolica's generic series/valuation";
     RustRedOutsideCertified => "fallback:vakint_rustred_outside_certified",
@@ -109,7 +107,9 @@ sites! {
     RadialAnalytic => "route:vakint_radial_analytic",
         "MassiveClosure::analytic_radial_terms: a value with an analytic power of the closing square (classified by its marker before the integer-power reading)";
     FinalizeFactored => "route:vakint_finalize_factored",
-        "MassiveClosure::finalize_with_catalogue: a value with a spectator finalised factored (the denominator of fallback:vakint_finalize_joint_expansion)";
+        "MassiveClosure::finalize_with_catalogue: a value with a spectator (no epsilon tag, no residual, master mode not Retain) whose spectator has the form of the factored domain (laurent::Spectator::admits: no Gamma or exp, denominators a polynomial in epsilon times a monomial in epsilon-free symbols and calls, an overall phase), decided before any expansion: masters and spectator expanded apart; a decline there is an error naming the request";
+    FinalizeJoint => "route:vakint_finalize_joint",
+        "MassiveClosure::finalize_with_catalogue: a value with a spectator outside the factored domain by its form (a symbolic sum in a denominator, an exponential), decided before any expansion: the product expanded jointly (lane vsr-d: before, every value with a spectator tried the factored route first and fell back, fallback:vakint_finalize_joint_expansion)";
     ReadI128ToRational => "widen:vakint_read_i128_to_rational",
         "p_lowering: the machine-integer (i128) numerator read overflowed or met a non-integer, and the same numerator was read over exact rationals";
     SlotsIntegerToRational => "widen:vakint_slots_integer_to_rational",
