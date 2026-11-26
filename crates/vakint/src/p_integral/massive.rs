@@ -2551,18 +2551,25 @@ impl MassiveClosure {
             || Self::has_analytic_momentum(numerator.as_view(), eps)
     }
 
-    /// External review 3, finding 2: `true` when the numerator (given as
-    /// the factors it is assembled from) can change the scaleless sector of
-    /// its cut, so that a topology-only decision ("the cut is scaleless,
-    /// the value is zero") is not valid: an analytic weight
-    /// ([`Self::has_analytic_weight`]: an `ep(..)` marker or an ε power of a
-    /// momentum) or a non-polynomial loop factor ([`has_loop_reciprocal`]:
-    /// a loop momentum under a negative, fractional or symbolic power, or
-    /// under `exp`, `log`, `sqrt`, `sin`, `cos`). A polynomial numerator
-    /// cannot give a scaleless cut a scale. The direct reader declines such
-    /// numerators before it matches the cut; the ordinary path evaluates
-    /// them (an analytic remnant in a capture, refused before any work by
+    /// External review 3, finding 2: `true` when the topology or the
+    /// numerator (given as the factors it is assembled from) carries an
+    /// analytic weight ([`Self::has_analytic_weight`]: an `ep(..)` marker or
+    /// an ε power of a momentum). Such a weight can give a cut that is
+    /// scaleless by its line powers a scale, so a topology-only decision
+    /// ("the cut is scaleless, the value is zero") is not valid. The direct
+    /// reader declines these numerators before it matches the cut; the
+    /// ordinary path evaluates them through the raised cut (an analytic
+    /// remnant in a capture, refused before any work by
     /// [`super::stages::RemnantPolicy::capture_only`]).
+    ///
+    /// A non-polynomial loop factor (a reciprocal line square, an opaque or
+    /// singular factor) is not declined here. On a scaleless cut the source
+    /// certificate of [`crate::rustred_evaluation::p_lowering::scaleless_cut`]
+    /// decides it: a certified polynomial is a zero; otherwise the ordinary
+    /// normalization absorbs reciprocal line squares into line powers (a
+    /// zero only if the raised graph is still scaleless, a decline if it is
+    /// lifted) and refuses every other factor by name. On a cut with a scale
+    /// the reader declines it.
     pub(crate) fn can_change_scaleless_sector<'a>(
         topology: &Atom,
         numerator: impl IntoIterator<Item = &'a Atom>,
@@ -2574,7 +2581,7 @@ impl MassiveClosure {
         let eps = super::stages::settings_symbol(&settings.epsilon_symbol);
         numerator
             .into_iter()
-            .any(|factor| Self::has_analytic_momentum(factor.as_view(), eps) || has_loop_reciprocal(factor))
+            .any(|factor| Self::has_analytic_momentum(factor.as_view(), eps))
     }
 
     /// Whether `numerator` carries an analytic line marker: `ep(q,m)` or a power
@@ -4503,43 +4510,14 @@ pub(crate) fn finalisation_key(mode: RustRedMasterMode, s: &crate::VakintSetting
     // (lane unknown-masters).
 }
 
+/// The decline reason of [`MassiveClosure::can_change_scaleless_sector`].
+const SCALELESS_SECTOR_DECLINE: &str =
+    "a numerator with an analytic weight, which can change the scaleless sector";
+
 /// `expression` holds an ε-dependent tag (`PG`, `PGamma`, `PMaster`,
 /// `PResidual`): the factored fast path expands a spectator as a rational
 /// function of ε only, so such a spectator goes through the joint expansion
 /// (gl-gate13, reviewer's control: `ε^3 PG(0,0)` gave 0).
-/// The decline reason of [`MassiveClosure::can_change_scaleless_sector`].
-const SCALELESS_SECTOR_DECLINE: &str =
-    "a numerator that can change the scaleless sector (an analytic weight or a non-polynomial loop factor)";
-
-/// A loop momentum under a power that is not a non-negative integer, or
-/// under `exp`, `log`, `sqrt`, `sin` or `cos` (external review 3, finding 2).
-pub(crate) fn has_loop_reciprocal(numerator: &Atom) -> bool {
-    // One walk: only power and function nodes look into their arguments.
-    let transcendental = [
-        Symbol::EXP,
-        Symbol::LOG,
-        Symbol::SQRT,
-        Symbol::SIN,
-        Symbol::COS,
-    ];
-    let mut found = false;
-    numerator.visitor(&mut |part| {
-        found |= match part {
-            AtomView::Pow(power) => {
-                let (base, exponent) = power.get_base_exp();
-                base.contains_symbol(S.k)
-                    && !matches!(i64::try_from(exponent), Ok(exponent) if exponent >= 0)
-            }
-            AtomView::Fun(function) => {
-                transcendental.contains(&function.get_symbol()) && part.contains_symbol(S.k)
-            }
-            _ => false,
-        };
-        !found
-    });
-    found
-}
-
 pub(crate) fn has_epsilon_tag(expression: &Atom) -> bool {
     let tags = [
         super::pg_symbol(),

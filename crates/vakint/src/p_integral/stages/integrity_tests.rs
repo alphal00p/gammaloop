@@ -64,9 +64,9 @@ fn outcomes(stats: &LowerStats) -> Vec<Outcome> {
         .collect()
 }
 
-/// Finding 2 (review `pinched/check.rs`): an analytic factor or a
-/// non-polynomial loop factor on a pinched (scaleless) cut gives the cut a
-/// scale. No staged entry records such an input as zero: under
+/// Finding 2 (review `pinched/check.rs`): an analytic factor on a pinched
+/// (scaleless) cut gives the cut a scale (reciprocal loop factors:
+/// [`reciprocal_line_squares_on_scaleless_cuts_on_every_entry`]). No staged entry records such an input as zero: under
 /// `capture_only` every entry refuses it before any work
 /// (`NotCapturable(Remnant(Analytic))`); with remnants allowed every entry
 /// equals the ordinary control. A polynomial numerator on the same cut is a
@@ -196,6 +196,83 @@ fn the_direct_control_does_not_call_a_marked_pinched_cut_zero() {
             .unwrap();
     assert!(!ordinary.expand().is_zero());
     assert_eq_exact("direct control", &ordinary, &direct);
+}
+
+/// Finding 2 together with the reciprocal line squares (main F4): only an
+/// analytic weight is declined before the cut is matched; a reciprocal loop
+/// factor is decided by the scaleless-cut source certificate. On every staged
+/// entry and remnant policy:
+/// - a reciprocal line square that lifts the pinched cut (the bubble over
+///   `p²`, nonzero) is never a zero: refused, or equal to the ordinary
+///   control without a `Zero` disposition;
+/// - a reciprocal of the massless tadpole's own line square (the tadpole
+///   squared, scaleless) is an exact zero, as on the ordinary control.
+#[test]
+fn reciprocal_line_squares_on_scaleless_cuts_on_every_entry() {
+    let settings = settings(3, RustRedMasterMode::Symbolic);
+    let closure = closure("M2");
+    let tadpole = "topo(prop(1,edge(1,1),k(1),0,1)*prop(2,edge(1,2),p(1),0,1))";
+    let cases = [
+        ("lifting reciprocal", PINCHED, "x/dot(p(1)-k(1),p(1)-k(1))", false),
+        ("tadpole squared", tadpole, "x/dot(k(1),k(1))", true),
+    ];
+    for (name, topology, numerator, zero) in cases {
+        let input = DirectClosureInput {
+            topology: parse(topology),
+            numerator: parse(numerator),
+            routing: one_loop_routing(),
+        };
+        let boundary = RemainderBoundary::from_direct(&closure, &input);
+        let pair = [(closure.clone(), input.clone())];
+        let ordinary = [(closure.clone(), input.ordinary())];
+        let control = MassiveClosure::evaluate_batch(&VAKINT, &settings, &ordinary)
+            .unwrap_or_else(|error| panic!("{name}: ordinary control: {error}"))
+            .into_iter()
+            .fold(Atom::Zero, |sum, value| sum + value);
+        assert_eq!(control.expand().is_zero(), zero, "{name}: control {control}");
+        for (policy_name, policy) in [
+            ("capture_only", RemnantPolicy::capture_only()),
+            ("evaluate_all", RemnantPolicy::evaluate_all()),
+        ] {
+            let options = LowerOptions {
+                remnant: policy,
+                ..LowerOptions::default()
+            };
+            for (entry, input) in [
+                ("direct", StageInput::Direct(&pair)),
+                (
+                    "strict boundary",
+                    StageInput::Boundary(&boundary, BoundaryOptions { strict: true }),
+                ),
+                (
+                    "boundary",
+                    StageInput::Boundary(&boundary, BoundaryOptions { strict: false }),
+                ),
+                ("ordinary", StageInput::Closures(&ordinary)),
+            ] {
+                let what = format!("{name} / {policy_name} / {entry}");
+                match lower(&VAKINT, &settings, input, &options) {
+                    Ok((capture, stats)) => {
+                        if !zero {
+                            assert!(
+                                outcomes(&stats)
+                                    .iter()
+                                    .all(|outcome| !matches!(outcome, Outcome::Zero(_))),
+                                "{what}: {:?}",
+                                outcomes(&stats)
+                            );
+                        }
+                        assert_eq_exact(
+                            &what,
+                            &control,
+                            &evaluate(&VAKINT, &settings, &capture).unwrap(),
+                        );
+                    }
+                    Err(error) => assert!(!zero, "{what}: the scaleless zero was refused: {error}"),
+                }
+            }
+        }
+    }
 }
 
 fn boxed_kite_engine() -> Vakint {

@@ -1238,11 +1238,13 @@ fn the_closure_kind_refuses_what_it_does_not_support() {
     let mut v = l2_root(1, true);
     spec(&mut v).taylor.as_mut().unwrap().scaled_edges = vec![1, 20];
     refused(&v, "not an external leg");
-    // a momentum in the projector with a Taylor step
+    // a homogeneous momentum projector with a Taylor step is accepted (the
+    // projector acts after the Taylor step, fe7147123e; the refusal of an
+    // inhomogeneous one: `refusal_momentum_in_the_projector`)
     let mut v = l2_root(1, true);
     v.projector.as_mut().unwrap().tensor =
         atom(&format!("{}*{}", q(20, &hedge(120)), q(20, &hedge(121))));
-    refused(&v, "momentum-free");
+    v.validate().unwrap();
     // a pre-expanded sector whose internal edge still carries q
     let mut v = l2_root(1, true);
     spec(&mut v).taylor = None;
@@ -4303,7 +4305,14 @@ fn refusal_momentum_in_the_projector() {
         let p = v.projector.as_mut().unwrap();
         p.tensor = &p.tensor * (Atom::num(1) + atom(&format!("{}*{}", q(20, &hedge(122)), q(20, &hedge(122)))))
     });
-    assert_closure_refusal(&inhomogeneous, &good, "is not homogeneous in the external momenta");
+    // the detail is `the projector <tensor> is not homogeneous ...` (the
+    // REFUSALS fixture line); the tensor's spelling is not pinned
+    assert_closure_refusal(&inhomogeneous, &good, "the projector ");
+    assert!(
+        matches!(inhomogeneous.validate(), Err(FactorizedError::Closure { detail })
+            if detail.ends_with("is not homogeneous in the external momenta (every summand must carry the same number)")),
+        "the inhomogeneous projector's refusal"
+    );
     // without a Taylor step, an internal edge's momentum: the contract's
     // rule refuses a LOOP momentum first (the closure's "the projector
     // contains the momentum of internal edge" is reachable only for an
