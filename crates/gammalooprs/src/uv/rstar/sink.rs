@@ -1252,7 +1252,13 @@ impl RootSlot {
         let (lowered, census_before, census_after) =
             super::strict::with_owner(super::strict::Owner::Capture, || {
                 let before = vakint::p_integral::route_census::snapshot();
-                let lowered = boundary.lower_staged(vakint, &settings, options, &lower);
+                // vakint's strict scope for the capture call itself, whatever
+                // GAMMALOOP_VAKINT_STRICT says (review 8 finding 6: in counting
+                // mode the boundary reader records a pinched analytic weight as
+                // a scaleless zero; a capture never takes a counted decline).
+                let lowered = vakint::p_integral::route_census::in_strict_scope(|| {
+                    boundary.lower_staged(vakint, &settings, options, &lower)
+                });
                 lowering_probe();
                 (lowered, before, vakint::p_integral::route_census::snapshot())
             });
@@ -1515,8 +1521,9 @@ pub(super) fn lower_closures_if_armed(
         let (lowered, census_before, census_after) =
             super::strict::with_owner(super::strict::Owner::Capture, || {
                 let before = vakint::p_integral::route_census::snapshot();
-                let lowered =
-                    MassiveClosure::lower_batch_staged(vakint, &settings, std::slice::from_ref(input), &lower);
+                let lowered = vakint::p_integral::route_census::in_strict_scope(|| {
+                    MassiveClosure::lower_batch_staged(vakint, &settings, std::slice::from_ref(input), &lower)
+                });
                 lowering_probe();
                 (lowered, before, vakint::p_integral::route_census::snapshot())
             });
