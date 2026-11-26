@@ -205,7 +205,14 @@ fn marker_edge(symbol: Symbol) -> Option<usize> {
 /// replaced by `x_e^m` ([`line_marker`]); refused unless `e` is an internal,
 /// massless edge whose routed momentum carries no external momentum and `m`
 /// is a positive integer (the marker form, lane-stages/ep PROGRESS).
-fn marked_lines(value: &FactorizedNumerator, factor: &Atom) -> Result<Atom> {
+///
+/// A marker on the CLOSING line `closing` is accepted only in a one-loop
+/// record: its cut graph is loop-free, so every remaining line carries ±head
+/// and the marker is the radial weight `ep(head, m)` of the loop-free rule
+/// ([`lower_loop_free_marked`]); this is where a tagged vertex's marker lands
+/// when its two series edges are merged into the closing line (the four-gluon
+/// seagull, lane-onegraph). Elsewhere a marked closing line is refused.
+fn marked_lines(value: &FactorizedNumerator, factor: &Atom, closing: usize) -> Result<Atom> {
     let mut any = false;
     factor.visitor(&mut |part| {
         any |= matches!(part, AtomView::Fun(f) if f.get_symbol().get_name() == names::LINE_MARKER);
@@ -251,7 +258,8 @@ fn marked_lines(value: &FactorizedNumerator, factor: &Atom) -> Result<Atom> {
             error = refusal("an external leg is not a routed propagator".to_owned());
             return;
         }
-        if !edge.mass_squared.is_zero() {
+        let closing_loop_free = edge.id == closing && loops == 1;
+        if !edge.mass_squared.is_zero() && !closing_loop_free {
             error = refusal("the marked line is massive (the closing line or a massive propagator)".to_owned());
             return;
         }
@@ -1426,7 +1434,7 @@ fn prepare(
         .map(|e| &e.factor)
         .chain(value.vertices.iter().map(|v| &v.factor))
     {
-        let factor = marked_lines(value, factor)?;
+        let factor = marked_lines(value, factor, spec.edge)?;
         network *= routed_factor(value, &factor, &lam, lambda, degree);
     }
     // the projector acts after the Taylor step: routed without lambda (never
@@ -1446,7 +1454,7 @@ fn prepare(
     // factor like any other: routed and lambda-scaled (its boundary momenta),
     // truncated, R-substituted, contracted with the rest
     for insertion in &value.insertions {
-        let product = marked_lines(value, &(&insertion.coefficient * &insertion.factor))?;
+        let product = marked_lines(value, &(&insertion.coefficient * &insertion.factor), spec.edge)?;
         network *= routed_factor(value, &product, &lam, lambda, degree);
     }
     // lambda has done its work (the per-factor truncation): every lambda

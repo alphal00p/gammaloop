@@ -752,6 +752,17 @@ impl PropagatorInsertionEvaluator {
         order: usize,
         field: HoleField,
     ) -> Result<TwoPointRow> {
+        // Both external legs at one vertex (the four-gluon seagull): no
+        // external momentum enters any loop, every integral is scaleless and
+        // the massless two-point function vanishes identically.
+        let ends = skeleton
+            .edges()
+            .filter(|(_, _, edge)| edge.external.is_some())
+            .map(|(_, ends, _)| ends.source.or(ends.target))
+            .collect::<Vec<_>>();
+        if matches!(ends.as_slice(), [Some(a), Some(b)] if a == b) {
+            return Ok(TwoPointRow::zero(field, order));
+        }
         let powers = holes.iter().map(|h| h.row.loops()).sum::<usize>();
         let mut scaled = Vec::with_capacity(powers + 1);
         for t in 0..=powers {
