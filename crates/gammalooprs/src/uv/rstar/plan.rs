@@ -499,7 +499,7 @@ fn child_key_taylor_order(graph: &Graph, support: &SuBitGraph) -> i32 {
 /// degree. Printed `<legs>:m<M>s<S>[o<O>]:w<degree>`, e.g. `QQ:m2s0:w2` (a
 /// gluon self-energy), `Qcc:m1s0:w1`, `qq:m0s2:w1` (a quark self-energy),
 /// `QQ+o:m3s0:w1` (a gluon self-energy carrying the zero-momentum operator
-/// leg), `QQ+n2+h:m2s0:w0` (two gluon legs and two strand half-edges),
+/// leg), `QQ+n2+d:m2s0:w0` (two gluon legs and two strand half-edges),
 /// `qq+h:m0s2:w1` (a one-bubble quark hole), `q+n2+h:m0s2:w1` (the first
 /// bubble of a longer quark-hole chain); see [`child_legs`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -546,14 +546,15 @@ pub(crate) enum ChildRoute {
     ///   `g/d`; or `p_cbar.X / p_cbar^2`;
     /// - `QQ+o:m3s0:w1` (three gluons with the zero-momentum operator leg, 3
     ///   structures in one momentum): a 3-channel projector in `p`;
-    /// - `QQ+n2+h:m2s0:w0` (`g^{mu nu}`): the metric `g/d`, momentum free;
+    /// - `QQ+n2+d:m2s0:w0` (`QQss`, `g^{mu nu}`): the metric `g/d`, momentum
+    ///   free;
     /// - `QQ+h:m2s0:w2`, `cc+h:m0s0:w2`, `Q+n2+h`, `c+n2+h` (hole-tensor
     ///   bubbles, `e_j(p_near)` times a scalar constant): `e_j` factored out;
     /// - `Q+n2`, `c+n2`, `q+n2:m0s0:w0` (scalar bubble chains): closure 1;
     /// - `cc:m0s0:w2` (G/H ghost two-point, `c p_cbar.p`): a scalar in `p`;
-    /// - dressed children (`+d`, a hole wholly inside, e.g. `QQ+d:m3s0:w1`,
-    ///   `Qcc+d:m1s0:w1`): the closure of the same kind without the hole
-    ///   (the hole tensor is contracted inside).
+    /// - dressed children (`+d` without `+n`, a hole and its whole chain
+    ///   inside, e.g. `QQ+d:m3s0:w1`, `Qcc+d:m1s0:w1`): the closure of the
+    ///   same kind without the hole (the hole tensor is contracted inside).
     Open,
 }
 
@@ -631,9 +632,10 @@ pub(super) fn necklace_strands(graph: &Graph) -> BTreeSet<EdgeIndex> {
 /// concatenated, then up to two markers:
 /// - `+n<k>`: `k` crown half-edges are on necklace strands
 ///   ([`necklace_strands`]: unit numerator, no slot; a strand with both ends
-///   on the support but outside it counts twice), e.g. `QQ+n2+h` (the
-///   survey's `QQss`: two gluon legs, the loop through one strand of a
-///   bubble, the other strand of that bubble on the crown) or `q+n2+h` (the
+///   on the support but outside it counts twice), e.g. `QQ+n2+d` (the
+///   survey's `QQss`: two gluon legs, the loop through the hole and one
+///   strand of a bubble, the other strand of that bubble on the crown with
+///   both ends on the support) or `q+n2+h` (the
 ///   first bubble of a quark hole's chain of two or more bubbles: the near
 ///   boundary edge and the two strands of the next bubble);
 /// - `+h`: a hole-tensor bubble: the support holds a hole's coefficient
@@ -641,9 +643,11 @@ pub(super) fn necklace_strands(graph: &Graph) -> BTreeSet<EdgeIndex> {
 ///   both boundary half-edges) whose near boundary edge is a crown edge (the
 ///   far slot has no crown edge when the chain's far end is outside the
 ///   child), e.g. `qq+h` (a one-bubble quark hole); `+o` is not given;
-/// - else `+d`: a dressed child, a hole wholly inside the support (its
-///   coefficient vertex and both boundary edges), e.g. `QQ+d:m2s0:w2` (a
-///   dressed gluon self-energy, which needs `p`, unlike `QQ+h:m2s0:w2`);
+/// - else `+d`: a dressed child: the support holds a hole's coefficient
+///   vertex and its near boundary edge, hence (1PI) its far boundary edge and
+///   every chain vertex; every chain strand too unless `+n` marks one on the
+///   crown (`QQss`). E.g. `QQ+d:m2s0:w2` (a dressed gluon self-energy, which
+///   needs `p`, unlike the hole-tensor bubble `QQ+h:m2s0:w2`);
 /// - and `+o`: the numerator has one Minkowski slot more than the child has
 ///   vector legs (the zero-momentum operator leg of a vertex function, owned
 ///   by its vertex, with no crown edge), e.g. `QQ+o` (the survey's `QQZ`),
@@ -678,11 +682,12 @@ fn child_legs(graph: &Graph, support: &SuBitGraph, model: &Model, minkowski: usi
     }
     // The holes' coefficient vertices on the support. A hole-tensor bubble
     // (`+h`) has the near boundary edge of one on its crown (`e_j(p_near)` in
-    // a crown momentum); a dressed child (`+d`) has a hole wholly inside (the
-    // near boundary edge on the support). A 1PI child holding a coefficient
-    // vertex is one or the other: a boundary edge of a hole is a bridge of
-    // every subgraph that does not hold the hole's whole chain and its far
-    // boundary edge as well.
+    // a crown momentum); a dressed child (`+d`) holds the hole (the near
+    // boundary edge on the support). A 1PI child holding a coefficient vertex
+    // is one or the other: a boundary edge of a hole is a bridge of every
+    // subgraph that does not also hold the far boundary edge and every chain
+    // vertex (the chain joins the rest of the graph through its two boundary
+    // edges only).
     let coefficient = |hedge: linnet::half_edge::involution::Hedge| {
         let edge = graph[&hedge];
         graph[graph.node_id(hedge)].name.value == "scalar_insertion_0"
