@@ -766,7 +766,10 @@ anchor = "pub struct FeynmanDiagram {"
 # sharing on FeynmanDiagram, static ONE builder defaults, fragment-only revalidation
 # in with_numerator_fragments, and map_data handle-replacement invalidation; staged
 # graph ownership, serialization, routing, and numerator provenance are unchanged.
-digest = "e91e74a90f5e083929c2df2ae5b325a40bbc9744"
+# No-impact attestation 2026-11-26: the display stack adds renderer exports,
+# a drawing error and display regressions. Graph construction, routing,
+# retained tensors and persistence use the existing ownership boundaries.
+digest = "facc80e4f8a7f845caa6e658ccf8a21b0986555c"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
@@ -2801,7 +2804,11 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # No-impact attestation 2026-12-18 (pending owner confirmation): the gammalooprs
 # compileTimeTest roots add six UV run cards read by include_str! test fixtures;
 # production and runtime source-tier ownership are unchanged.
-digest = "c7e9432bc772bd1611b6ff58d92c0882bb63dc4d"
+# No-impact attestation 2026-11-26:
+# Highlight regressions add compile-time fixtures to their test producers.
+# Production asset cleanup and fixture ownership follow the existing
+# source tiers.
+digest = "d2434f9ddf8199e29e8a74d7c9ab0ba7c67c22e0"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -2877,7 +2884,10 @@ end_anchor = "\nin\n{\n  inherit"
 # Reviewed 2026-12-07: the publication check also requires the packaged Typst manuals and examples to compile.
 # No-impact attestation 2026-11-25: the publication check also requires the new
 # feynkit_uv Rustdoc component page; producers and cache reuse are unchanged.
-digest = "530056c1671339da78924d5398accd3b106cd22f"
+# No-impact attestation 2026-11-26:
+# The installed native notebook check also runs graph highlighting
+# regressions. Wheel production and runtime licensing are unchanged.
+digest = "93015e575351b49028da9e5bc9f764eb03be4c9f"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"

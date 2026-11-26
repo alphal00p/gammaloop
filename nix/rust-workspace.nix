@@ -590,6 +590,7 @@
       "crates/feynkit-py/tests/installed_graph_highlighting.py"
       "crates/clinnet/tests/resources/feynkit-casings.typ"
       "crates/clinnet/tests/resources/feynkit-bands.typ"
+      "crates/clinnet/tests/resources/feynkit-hull-counterterm.typ"
       "crates/feynkit-py/tests/native_forwarding.py"
       "crates/feynkit-py/tests/request_decorator_contract.py"
       "crates/feynkit-py/tests/staged_shorthand_contract.py"
