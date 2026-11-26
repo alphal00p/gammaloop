@@ -335,6 +335,17 @@ fn u1_environment_refusals_name_the_variable() -> Result<()> {
         ("VAKINT_P_FOLD_CHECK", Some("1")),
         ("VAKINT_P_DIRECT_STRICT", None),
         ("VAKINT_ALLOW_UNKNOWN_MASTER_COEFFICIENTS", Some("1")),
+        // review-exact finding 4 (accepted before: not in the table)
+        ("VAKINT_ALGEBRA_CHECK", Some("split_numeric")),
+        ("VAKINT_ALGEBRA_LEGACY", Some("split_numeric")),
+        ("VAKINT_LOWERING_SUMCHECK", Some("1")),
+        ("VAKINT_SERIES_COMPARE", Some("1")),
+        ("VAKINT_P_KEY_DUMP", Some("/tmp/x")),
+        ("VAKINT_DUMP_SPLIT_INPUTS", Some("/tmp/x")),
+        ("VAKINT_LOWERING_CENSUS", Some("1")),
+        ("GAMMALOOP_DELTA_KEY_DUMP", Some("1")),
+        ("GAMMALOOP_UNCONTRACTED_DUMP", Some("/tmp/x")),
+        ("GAMMALOOP_DELTA_VERIFY", Some("0")),
     ];
     for (name, value) in offending {
         let mut env = strict_env();
@@ -343,6 +354,77 @@ fn u1_environment_refusals_name_the_variable() -> Result<()> {
             None => env.0.remove(*name),
         };
         expect_refusal(sink::validate_env_snapshot(&env), &[name])?;
+    }
+    Ok(())
+}
+
+/// U1b (review-exact finding 4): every `VAKINT_*` / `GAMMALOOP_*` /
+/// `PINT6_*` variable named in the vakint and gammalooprs sources whose name
+/// is a check, dump, legacy, comparison, census or recording switch is
+/// refused when set (any value), naming it; the strict environment has none.
+#[test]
+fn u1b_every_diagnostic_switch_in_the_sources_is_refused() -> Result<()> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) -> Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                walk(&path, out)?;
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+        Ok(())
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    walk(&root.join("src"), &mut files)?;
+    walk(&root.join("../vakint/src"), &mut files)?;
+    let mut names = std::collections::BTreeSet::new();
+    for file in &files {
+        let text = std::fs::read_to_string(file)?;
+        for (start, _) in text.match_indices('"') {
+            let rest = &text[start + 1..];
+            let end = rest
+                .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+                .unwrap_or(rest.len());
+            let name = &rest[..end];
+            if rest[end..].starts_with('"')
+                && !name.ends_with('_')
+                && ["VAKINT_", "GAMMALOOP_", "PINT6_"].iter().any(|p| name.starts_with(p))
+            {
+                names.insert(name.to_owned());
+            }
+        }
+    }
+    let diagnostic = names
+        .iter()
+        .filter(|name| sink::is_diagnostic_switch(name))
+        .collect::<Vec<_>>();
+    ensure!(diagnostic.len() > 40, "the scan found only {} diagnostic switches", diagnostic.len());
+    for required in [
+        "VAKINT_ALGEBRA_CHECK",
+        "VAKINT_ALGEBRA_LEGACY",
+        "VAKINT_LOWERING_SUMCHECK",
+        "VAKINT_SERIES_COMPARE",
+        "VAKINT_P_KEY_DUMP",
+        "VAKINT_LOWERING_CENSUS",
+        "GAMMALOOP_DELTA_KEY_DUMP",
+        "GAMMALOOP_UNCONTRACTED_DUMP",
+    ] {
+        ensure!(
+            diagnostic.iter().any(|name| *name == required),
+            "{required} is not classified as a diagnostic switch"
+        );
+    }
+    for name in strict_env().0.keys() {
+        ensure!(!sink::is_diagnostic_switch(name), "the strict profile sets {name}");
+    }
+    for name in diagnostic {
+        for value in ["1", "0"] {
+            let mut env = strict_env();
+            env.0.insert(name.clone(), value.into());
+            expect_refusal(sink::validate_env_snapshot(&env), &[name])?;
+        }
     }
     Ok(())
 }
@@ -383,6 +465,76 @@ fn u2_evaluation_and_cache_inside_a_lowering_are_refused() -> Result<()> {
     );
     expect_refusal(result, &["through_cache", "R5"])?;
     ensure!(cache.stats().entries == 0, "a refused access left a cache entry");
+    // review-scope finding 4: every counterterm-cache lookup (not only the
+    // uncontracted ledger's) is refused inside a terminal lowering.
+    let (result, _) = sink::with_armed_for_tests(
+        ArmKind::Term(TermKind::K1TreeCut),
+        canonical_external(),
+        1,
+        || {
+            cache.counterterm_with(
+                &root.graph,
+                &root.plan.support,
+                &root.model,
+                "sink-u2-lookup".into(),
+                || Ok(Atom::num(7)),
+            )
+        },
+    );
+    expect_refusal(result, &["CountertermCache::lookup", "R5"])?;
+    ensure!(cache.stats().entries == 0, "a refused lookup left a cache entry");
+    // The same lookup unarmed is served (the guard is the only difference).
+    let value = cache.counterterm_with(
+        &root.graph,
+        &root.plan.support,
+        &root.model,
+        "sink-u2-lookup".into(),
+        || Ok(Atom::num(7)),
+    )?;
+    ensure!(value == Atom::num(7));
+    Ok(())
+}
+
+/// R13 (review-scope finding 2): a necklace term's relabeling that moves the
+/// root's external edge moves the root's `external` with it (the label the
+/// rebuilt terminal part takes), keeps `necklace_external`; a relabeling
+/// that cannot restore the external, or maps it to a non-momentum, is
+/// refused; the necklace terms are counted.
+#[test]
+fn r13_the_necklace_restore_moves_the_root_external() -> Result<()> {
+    test_initialise()?;
+    sink::mark_validated_for_tests();
+    let moved = |atom: &Atom| -> Result<Atom> {
+        Ok(atom
+            .replace(function!(GS.emr_mom, 3).to_pattern())
+            .with(function!(GS.emr_mom, 7).to_pattern()))
+    };
+    let harvest = in_strict_scope(|| sink::necklace_for_tests(3, moved))?;
+    ensure!(harvest.roots.len() == 1 && harvest.stats.necklace_terms == 1);
+    ensure!(harvest.roots[0].necklace == 1);
+    ensure!(
+        harvest.roots[0].external == function!(S.p, 7),
+        "external {} (expected p(7))",
+        harvest.roots[0].external
+    );
+    ensure!(harvest.roots[0].necklace_external == function!(S.p, 3));
+    let identity = |atom: &Atom| -> Result<Atom> { Ok(atom.clone()) };
+    let harvest = in_strict_scope(|| sink::necklace_for_tests(3, identity))?;
+    ensure!(harvest.roots[0].external == function!(S.p, 3));
+    let lost = |_: &Atom| -> Result<Atom> { Err(eyre!("symbolic owner 3 lies outside the retained region")) };
+    expect_refusal(
+        in_strict_scope(|| sink::necklace_for_tests(3, lost)),
+        &["cannot restore the root external", "R13"],
+    )?;
+    let split = |atom: &Atom| -> Result<Atom> {
+        Ok(atom
+            .replace(function!(GS.emr_mom, 3).to_pattern())
+            .with((function!(GS.emr_mom, 1) + function!(GS.emr_mom, 2)).to_pattern()))
+    };
+    expect_refusal(
+        in_strict_scope(|| sink::necklace_for_tests(3, split)),
+        &["not a single momentum", "R13"],
+    )?;
     Ok(())
 }
 
@@ -632,6 +784,14 @@ fn u8_t5_one_loop_root_captures_tree_cuts_and_reconstructs_exactly() -> Result<(
             "depth {depth}: plain {plain} != rebuilt {rebuilt}"
         );
         ensure!(harvest.stats.calls[0] as usize == captured.terms.len());
+        // R16 accounting (review-scope finding 1): the root's own tree cuts.
+        ensure!(
+            captured.stats.tree_cut_routes >= 1
+                && captured.stats.tree_cut_routes == captured.stats.k1_ordinary,
+            "depth {depth}: tree-cut routes {} vs ordinary K1 {}",
+            captured.stats.tree_cut_routes,
+            captured.stats.k1_ordinary
+        );
     }
     Ok(())
 }
@@ -654,6 +814,12 @@ fn k2_two_loop_background_root_reconstructs_exactly() -> Result<()> {
             let captured = &harvest.roots[0];
             let kinds = captured.terms.iter().map(|t| t.kind).collect::<Vec<_>>();
             ensure!(kinds.contains(&TermKind::K2Boundary), "no K2: {kinds:?}");
+            ensure!(
+                captured.stats.tree_cut_routes == captured.stats.k1_ordinary,
+                "tree-cut routes {} vs ordinary K1 {}",
+                captured.stats.tree_cut_routes,
+                captured.stats.k1_ordinary
+            );
             ensure!(
                 (&plain - &rebuilt).expand().is_zero(),
                 "{}: plain {plain} != rebuilt {rebuilt}",

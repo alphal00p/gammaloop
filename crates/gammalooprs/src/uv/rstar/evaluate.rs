@@ -5039,6 +5039,12 @@ impl<'a> Evaluation<'a> {
                 ));
             }
             super::strict::route(&format!("boundary_not_admitted:{reason}"));
+            // Terminal sink (R16): the claimed root's own tree-cut routes.
+            if reason == "one_loop_tree_cut"
+                && let Some(slot) = self.terminal.as_mut()
+            {
+                slot.note_tree_cut_route();
+            }
             *self.summary.not_admitted.entry(reason).or_default() += 1;
             if let Some(result) = self.integrate_streamed(&remainder)? {
                 return Ok(result);

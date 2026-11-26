@@ -284,6 +284,12 @@ pub struct RootStats {
     /// Armed K1 terms whose integration made no lowering call (every vacuum
     /// term local, zero or scaleless).
     pub armed_empty: u32,
+    /// The root's own ordinary remainders routed `boundary_not_admitted:
+    /// one_loop_tree_cut` (the census site, counted under this root's slot).
+    pub tree_cut_routes: u32,
+    /// The root's ordinary one-loop terms armed as K1 (captured or armed
+    /// empty). [`deliver`] requires `tree_cut_routes == k1_ordinary` (R16).
+    pub k1_ordinary: u32,
     pub rows: usize,
 }
 
@@ -296,9 +302,14 @@ pub struct RootCapture {
     pub necklace: u32,
     pub graph: String,
     pub closure: RootClosure,
-    /// The root's physical external `p(x0)` (vakint symbols), renamed to
-    /// [`canonical_external`] in `lowered`.
+    /// The root's physical external `p(x0)` (vakint symbols) in the labels of
+    /// the entry's graph, i.e. after the necklace relabelings of its necklace
+    /// term are restored (H11, R13); [`canonical_external`] in `lowered`
+    /// stands for it. Equal to `necklace_external` outside a necklace.
     pub external: Atom,
+    /// The same external in the necklace graph's own labels (what the root
+    /// was claimed with).
+    pub necklace_external: Atom,
     /// What the entry returned: `−K` of the immediate part.
     pub immediate: Atom,
     /// Σ of the root's captured terms: canonical labels, sign +, pre-K.
@@ -311,6 +322,9 @@ pub struct RootCapture {
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct SinkStats {
     pub roots: u32,
+    /// Necklace terms begun ([`begin_necklace`]) inside the request: every
+    /// one claims one root per closure of the caller.
+    pub necklace_terms: u32,
     /// Captured terms per kind (K1, K2, K3).
     pub calls: [u32; 3],
     pub rows: usize,
@@ -438,9 +452,41 @@ const ENVIRONMENT: &[(&str, &[Option<&str>])] = &[
     ("VAKINT_ALLOW_UNKNOWN_MASTER_COEFFICIENTS", &[None]),
 ];
 
+/// Name words of a check, dump, legacy, comparison, census or recording
+/// switch. Design §2.6: every such switch is refused at start-up, so beyond
+/// the table any `VAKINT_*`, `GAMMALOOP_*` or `PINT6_*` variable whose name
+/// has a word containing one of these is refused when it is set at all (any
+/// value, also `0`; review-exact finding 4: `VAKINT_ALGEBRA_CHECK`,
+/// `VAKINT_ALGEBRA_LEGACY`, `VAKINT_LOWERING_SUMCHECK`,
+/// `VAKINT_SERIES_COMPARE`, the `*_DUMP*` and census switches were accepted).
+pub const DIAGNOSTIC_WORDS: &[&str] = &[
+    "CHECK", "DUMP", "LEGACY", "COMPARE", "VERIFY", "CENSUS", "DRYRUN", "PROBE", "RECORD",
+    "REPLAY", "EXPERIMENT", "AUDIT", "WITNESS", "SNAPSHOT", "CAPTURE",
+];
+
+/// Whether `name` is a diagnostic switch of [`DIAGNOSTIC_WORDS`] (refused
+/// whenever set unless the table accepts it).
+pub fn is_diagnostic_switch(name: &str) -> bool {
+    ["VAKINT_", "GAMMALOOP_", "PINT6_"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+        && name
+            .split('_')
+            .any(|word| DIAGNOSTIC_WORDS.iter().any(|w| word.contains(w)))
+}
+
 /// The environment part of [`validate_environment`] (design §2.6): every
-/// variable of the table at an accepted value, else an error naming it.
+/// variable of the table at an accepted value, and no diagnostic switch
+/// ([`is_diagnostic_switch`]) outside the table set; else an error naming it.
 pub fn validate_env_snapshot(env: &EnvSnapshot) -> Result<()> {
+    for (name, value) in &env.0 {
+        if is_diagnostic_switch(name) && !ENVIRONMENT.iter().any(|(listed, _)| listed == name) {
+            refuse!(
+                "start-up: {name}=`{}` is refused under the sink (a check, dump, legacy, comparison or recording switch: unset it)",
+                value.trim()
+            );
+        }
+    }
     for (name, accepted) in ENVIRONMENT {
         let value = env.get(name);
         if !accepted.contains(&value) {
@@ -576,7 +622,7 @@ pub fn capture_roots<T>(request: SinkRequest, f: impl FnOnce() -> Result<T>) -> 
 
 /// I2 (H9): an error when a term is armed (the site must not run inside a
 /// terminal lowering).
-pub(super) fn refuse_if_armed(site: &'static str) -> Result<()> {
+pub(crate) fn refuse_if_armed(site: &'static str) -> Result<()> {
     if !armed() {
         return Ok(());
     }
@@ -798,6 +844,18 @@ pub(super) fn deliver(mut slot: RootSlot, immediate: &Atom) -> Result<()> {
     if let Some(clock) = slot.clock.take() {
         clock.finish(&mut slot.stats);
     }
+    // R16 (review-scope finding 1): every one-loop ordinary remainder of the
+    // root that took the tree-cut route was armed as K1, and nothing else
+    // was (the census counts children's tree cuts as well, so this is the
+    // per-root form of "K1 against the census").
+    if slot.stats.tree_cut_routes != slot.stats.k1_ordinary {
+        refuse!(
+            "graph {}: {} one-loop tree-cut routes but {} ordinary K1 terms armed (R16)",
+            slot.graph,
+            slot.stats.tree_cut_routes,
+            slot.stats.k1_ordinary
+        );
+    }
     slot.stats.rows = slot.lowered.as_ref().map_or(0, |capture| capture.size().rows);
     REQUEST.with(|cell| {
         let mut state = cell.borrow_mut();
@@ -824,6 +882,7 @@ pub(super) fn deliver(mut slot: RootSlot, immediate: &Atom) -> Result<()> {
             necklace: slot.necklace,
             graph: slot.graph,
             closure: slot.closure,
+            necklace_external: slot.external.clone(),
             external: slot.external,
             immediate: immediate.clone(),
             lowered: slot.lowered,
@@ -925,6 +984,12 @@ impl RootSlot {
             lower,
         });
         Ok(())
+    }
+
+    /// The census route `boundary_not_admitted:one_loop_tree_cut` of one of
+    /// this root's own ordinary remainders (R16).
+    pub(super) fn note_tree_cut_route(&mut self) {
+        self.stats.tree_cut_routes += 1;
     }
 
     /// `Built::Zero` of a root boundary (kind I, no vakint call).
@@ -1034,6 +1099,9 @@ impl RootSlot {
             .ok_or_else(|| refusal(format!("graph {}: the armed term vanished", self.graph)))?;
         let value = result?;
         add_merge(&mut self.merge, &armed.merge);
+        if kind == ArmKind::Term(TermKind::K1TreeCut) && matches!(label, TermLabel::Ordinary { .. }) {
+            self.stats.k1_ordinary += 1;
+        }
         match (kind, armed.lowered) {
             (ArmKind::Immediate, None) => self.stats.immediate_terms += 1,
             (ArmKind::Immediate, Some(_)) => refuse!(
@@ -1300,38 +1368,71 @@ pub(super) fn begin_necklace(index: usize) {
         if let Some(state) = slot.borrow_mut().as_mut() {
             state.necklace = index as u32;
             state.necklace_start = Some(state.roots.len());
+            state.stats.necklace_terms += 1;
         }
     });
 }
 
 /// H11 (R13): the relabelings of the necklace term restore the skeleton's
-/// notation on its value; on every capture delivered since
-/// [`begin_necklace`] they must be the identity (canonical labels only).
+/// notation on its value (`restore` maps a GammaLoop atom in the necklace
+/// graph's owners to the entry graph's). On every root delivered since
+/// [`begin_necklace`]:
+/// - the root's external `p(x0)` is restored: `restore(Q(x0))` must be a
+///   single momentum `Q(y0)`, and the root's [`RootCapture::external`]
+///   becomes `p(y0)`, so that the caller's `E -> external` rename of the
+///   rebuilt terminal part uses the same labels as the (restored) immediate
+///   part (review-scope finding 2);
+/// - the relabelings must be the identity on the captured atoms (a capture
+///   carries canonical labels and vakint symbols only; a GammaLoop owner in
+///   it would be moved here).
 pub(super) fn end_necklace(restore: impl Fn(&Atom) -> Result<Atom>) -> Result<()> {
     if !requested() {
         return Ok(());
     }
-    let atoms = REQUEST.with(|slot| -> Result<(String, Vec<Atom>)> {
-        let mut slot = slot.borrow_mut();
-        let state = slot.as_mut().expect("requested");
-        let start = state
-            .necklace_start
-            .take()
-            .ok_or_else(|| refusal(format!("{}: end_necklace without begin_necklace", state.request.label)))?;
-        let mut atoms = BTreeSet::new();
-        for root in &state.roots[start..] {
-            let Some(capture) = &root.lowered else {
-                continue;
-            };
-            for row in capture.rows() {
-                atoms.insert(row.spectator.clone());
-                atoms.insert(row.context.head.clone());
+    let (label, start, externals, atoms) =
+        REQUEST.with(|slot| -> Result<(String, usize, Vec<Atom>, Vec<Atom>)> {
+            let mut slot = slot.borrow_mut();
+            let state = slot.as_mut().expect("requested");
+            let start = state.necklace_start.take().ok_or_else(|| {
+                refusal(format!("{}: end_necklace without begin_necklace", state.request.label))
+            })?;
+            let mut atoms = BTreeSet::new();
+            let mut externals = Vec::new();
+            for root in &state.roots[start..] {
+                externals.push(root.necklace_external.clone());
+                let Some(capture) = &root.lowered else {
+                    continue;
+                };
+                for row in capture.rows() {
+                    atoms.insert(row.spectator.clone());
+                    atoms.insert(row.context.head.clone());
+                }
+                atoms.insert(capture.remnant().value.clone());
             }
-            atoms.insert(capture.remnant().value.clone());
-        }
-        Ok((state.request.label.clone(), atoms.into_iter().collect()))
-    })?;
-    let (label, atoms) = atoms;
+            Ok((state.request.label.clone(), start, externals, atoms.into_iter().collect()))
+        })?;
+    let mut restored_externals = Vec::with_capacity(externals.len());
+    for external in &externals {
+        let edge = external_edge(external).ok_or_else(|| {
+            refusal(format!("{label}: the root external {external} is not p(<edge>) (R13)"))
+        })?;
+        let gl = function!(crate::utils::GS.emr_mom, edge);
+        let restored = restore(&gl).map_err(|error| {
+            refusal(format!(
+                "{label}: the necklace relabeling cannot restore the root external {gl}: {error} (R13)"
+            ))
+        })?;
+        let target = match restored.as_view() {
+            AtomView::Fun(f) if f.get_symbol() == crate::utils::GS.emr_mom && f.get_nargs() == 1 => {
+                i64::try_from(f.iter().next().expect("one argument")).ok()
+            }
+            _ => None,
+        };
+        let Some(target) = target else {
+            refuse!("{label}: the necklace relabeling maps the root external {gl} to {restored}, not a single momentum (R13)");
+        };
+        restored_externals.push(function!(S.p, target));
+    }
     for atom in atoms {
         let restored = restore(&atom)?;
         if restored != atom {
@@ -1340,7 +1441,24 @@ pub(super) fn end_necklace(restore: impl Fn(&Atom) -> Result<Atom>) -> Result<()
             );
         }
     }
+    REQUEST.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let state = slot.as_mut().expect("requested");
+        for (root, external) in state.roots[start..].iter_mut().zip(restored_externals) {
+            root.external = external;
+        }
+    });
     Ok(())
+}
+
+/// `x` of a vakint `p(x)` with an integer label.
+fn external_edge(external: &Atom) -> Option<i64> {
+    match external.as_view() {
+        AtomView::Fun(f) if f.get_symbol() == S.p && f.get_nargs() == 1 => {
+            i64::try_from(f.iter().next()?).ok()
+        }
+        _ => None,
+    }
 }
 
 // ---------------------------------------------------------------- values
@@ -1393,6 +1511,32 @@ pub(super) fn take_call_for_tests(
     stats: &LowerStats,
 ) -> Result<LoweredCapture> {
     take_call(kind, external, settings, capture, stats, "test")
+}
+
+/// Tests: a request with one necklace term whose single root (external
+/// `p(edge)`, nothing captured) is delivered, then [`end_necklace`] with
+/// `restore`; returns the harvest.
+#[cfg(test)]
+pub(super) fn necklace_for_tests(
+    edge: usize,
+    restore: impl Fn(&Atom) -> Result<Atom>,
+) -> Result<Harvest> {
+    let ((), harvest) = capture_roots(
+        SinkRequest {
+            label: "test/necklace".into(),
+            depth: 1,
+            provenance: BTreeMap::new(),
+            ir_outer_multi_loop: IrOuterRoute::Refused,
+        },
+        || {
+            begin_necklace(1);
+            let slot = claim("test", RootClosure::Metric, EdgeIndex::from(edge))?
+                .ok_or_else(|| eyre::eyre!("no slot"))?;
+            deliver(slot, &Atom::Zero)?;
+            end_necklace(restore)
+        },
+    )?;
+    Ok(harvest)
 }
 
 /// Tests: [`check_atom`].

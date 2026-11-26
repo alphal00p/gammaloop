@@ -891,6 +891,9 @@ impl CountertermCache {
         compute: impl FnOnce() -> Result<(Atom, Option<CacheNote>)>,
         noted: bool,
     ) -> Result<(Atom, CacheLookup)> {
+        // Terminal sink (I2, R5; review-scope finding 4): no counterterm-cache
+        // access inside a terminal lowering. Every lookup passes here.
+        crate::uv::rstar::sink::refuse_if_armed("CountertermCache::lookup")?;
         // Sampled verify: a fresh value is computed in a private cold cache.
         if let Some(cold) = COLD_CACHE.with(|cold| cold.borrow().clone())
             && !std::ptr::eq(Arc::as_ptr(&cold), self)
