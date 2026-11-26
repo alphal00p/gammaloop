@@ -1,7 +1,7 @@
 //! Collect metric/vector components before materializing their products.
 
 mod factorized;
-pub(crate) use factorized::{FactorizedContraction, ReductionStatus};
+pub(crate) use factorized::{FactorizedContraction, FactorizedOutcome, ReductionStatus};
 
 use super::{Endpoint, SlotContraction};
 use crate::{

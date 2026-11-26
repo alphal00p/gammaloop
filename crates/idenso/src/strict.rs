@@ -15,8 +15,22 @@
 //! (beta stores them per evaluation next to the performance rows).
 //!
 //! The flag and the census are thread-local: work an evaluation hands to
-//! another thread is neither strict nor counted, and a counterterm-cache hit
-//! does not replay the counts of the work that filled the entry.
+//! another thread is neither strict nor counted. A counterterm-cache hit
+//! replays the counts of the work that filled the entry ([`replay`], beta R2
+//! audit finding 4: warm entries carried fewer route entries than cold ones)
+//! and counts `route:counterterm_cache_hit` besides.
+//!
+//! Tensor contraction (idenso, beta R2 audit finding 4 / review 1b finding
+//! 7): an input the factorized contractor excludes by its kind before any
+//! work (preflight) takes the counted ordered route
+//! (`route:idenso_contract_ordered`); an admitted factorization whose plan
+//! declines as a whole keeps none of its work, and the ordered route then
+//! starts from the unchanged source under its own key
+//! (`route:idenso_contract_ordered:declined_plan`); an admitted
+//! factorization that keeps the work of some components and would rewrite
+//! the refused ones by the ordered reducer is a fallback
+//! (`fallback:idenso_factorized_component_ordered`): a hard error inside the
+//! strict scope, raised by the planner's caller ([`defer`]).
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
@@ -101,6 +115,39 @@ pub fn route(what: &str) {
     count(format!("route:{what}"));
 }
 
+/// Add `census` to the counts of this thread (a counterterm-cache hit
+/// replays the census of the work that filled the entry).
+pub fn replay(census: &BTreeMap<String, u64>) {
+    CENSUS.with(|counts| {
+        let mut counts = counts.borrow_mut();
+        for (key, n) in census {
+            *counts.entry(key.clone()).or_default() += n;
+        }
+    });
+}
+
+thread_local! {
+    static DEFERRED: RefCell<Option<eyre::Report>> = const { RefCell::new(None) };
+}
+
+/// Keep a strict refusal raised where no error can propagate (a planner
+/// returning `Option`) for the caller that can return it
+/// ([`take_deferred`]). The first stands: it is the cause; the declines it
+/// provokes in enclosing scopes do not replace it.
+pub fn defer(refusal: eyre::Report) {
+    DEFERRED.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(refusal);
+        }
+    });
+}
+
+/// The refusal kept by [`defer`] since the last call, then cleared.
+pub fn take_deferred() -> Option<eyre::Report> {
+    DEFERRED.with(|slot| slot.borrow_mut().take())
+}
+
 /// The counts of this thread since the last call, then reset.
 pub fn take_census() -> BTreeMap<String, u64> {
     CENSUS.with(|census| std::mem::take(&mut *census.borrow_mut()))
@@ -125,5 +172,16 @@ mod tests {
         assert_eq!(census.get("fallback:site"), Some(&2));
         assert_eq!(census.get("route:kind"), Some(&1));
         assert!(take_census().is_empty());
+        replay(&census);
+        replay(&census);
+        let twice = take_census();
+        assert_eq!(twice.get("fallback:site"), Some(&4));
+        assert_eq!(twice.get("route:kind"), Some(&2));
+        defer(in_strict_scope(|| fallback("first", || "x".into())).unwrap_err());
+        defer(eyre::eyre!("second"));
+        let deferred = take_deferred().expect("deferred");
+        assert!(is_fallback(&deferred) && deferred.to_string().contains("`first`"));
+        assert!(take_deferred().is_none());
+        let _ = take_census();
     }
 }

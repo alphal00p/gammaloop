@@ -705,15 +705,31 @@ impl SymbolicTensor<PartialStructure> {
                 contractor
             }
         };
-        if let Some(contracted) =
-            contractor.contract_factorized(domain.expression.as_view(), order, settings.rank_one)
-        {
-            return Ok(crate::shorthands::schoonschip::FactorizedContraction {
-                root: self.with_identity_result(contracted.root, contracted.observations)?,
-                status: contracted.status,
-                observations: None,
-            });
-        }
+        use crate::shorthands::schoonschip::FactorizedOutcome;
+        // Preflight versus admission (beta R2 audit finding 4, review 1b
+        // finding 7): an input excluded by its kind before any work takes the
+        // classified ordered route (`idenso_contract_ordered`); an admitted
+        // factorization whose plan declined as a whole kept none of its work,
+        // and the same ordered route then starts from the unchanged source,
+        // counted under its own key; a strict refusal inside the planner (a
+        // mixed component) is a hard error here.
+        let outcome = contractor.contract_factorized_outcome(
+            domain.expression.as_view(),
+            order,
+            settings.rank_one,
+        );
+        deferred_refusal()?;
+        let route = match outcome {
+            FactorizedOutcome::Contracted(contracted) => {
+                return Ok(crate::shorthands::schoonschip::FactorizedContraction {
+                    root: self.with_identity_result(contracted.root, contracted.observations)?,
+                    status: contracted.status,
+                    observations: None,
+                });
+            }
+            FactorizedOutcome::Ineligible => "idenso_contract_ordered",
+            FactorizedOutcome::Declined => "idenso_contract_ordered:declined_plan",
+        };
         // Callback-sensitive leaves retain the existing ordered rewrite and
         // checked finisher. A changed result can expose intrinsic work (for
         // example alpha-equivalent dummy labels after metadata cleanup); retry
@@ -727,7 +743,7 @@ impl SymbolicTensor<PartialStructure> {
         // B22 of the skeleton-mode census: a route chosen by the kind of
         // input (normalisation needed, metric callbacks, non-intrinsic
         // interfaces), counted only.
-        crate::strict::route("idenso_contract_ordered");
+        crate::strict::route(route);
         let rewritten = contractor.contract_ordered(
             domain.expression.as_view(),
             settings.rank_one,
@@ -756,14 +772,26 @@ impl SymbolicTensor<PartialStructure> {
                     contractor
                 }
             };
-            if let Some(contracted) =
-                contractor.contract_factorized(root.expression.as_view(), None, settings.rank_one)
-            {
-                return Ok(crate::shorthands::schoonschip::FactorizedContraction {
-                    root: root.with_identity_result(contracted.root, contracted.observations)?,
-                    status: contracted.status,
-                    observations: None,
-                });
+            let outcome = contractor.contract_factorized_outcome(
+                root.expression.as_view(),
+                None,
+                settings.rank_one,
+            );
+            deferred_refusal()?;
+            match outcome {
+                FactorizedOutcome::Contracted(contracted) => {
+                    return Ok(crate::shorthands::schoonschip::FactorizedContraction {
+                        root: root.with_identity_result(contracted.root, contracted.observations)?,
+                        status: contracted.status,
+                        observations: None,
+                    });
+                }
+                FactorizedOutcome::Ineligible => {}
+                // the retry on the changed input was admitted and its plan
+                // declined (nothing kept: the ordered result stands)
+                FactorizedOutcome::Declined => {
+                    crate::strict::route("idenso_factorized_retry:declined_plan")
+                }
             }
         }
         // The ordered fallback supports spaces declined by the coefficient
@@ -787,6 +815,16 @@ impl SymbolicTensor<PartialStructure> {
                 ReductionStatus::Deferred
             },
         })
+    }
+}
+
+/// A strict refusal the factorized planner could not return itself (a mixed
+/// component, `fallback:idenso_factorized_component_ordered`, already
+/// counted): returned here as the hard error of the contraction.
+fn deferred_refusal() -> Result<(), TensorInferenceError> {
+    match crate::strict::take_deferred() {
+        Some(refusal) => Err(TensorInferenceError::invalid(refusal.to_string())),
+        None => Ok(()),
     }
 }
 

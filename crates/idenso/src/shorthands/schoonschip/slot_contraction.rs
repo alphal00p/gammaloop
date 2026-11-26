@@ -1,7 +1,7 @@
 //! Contract a metric or tagged vector by replacing one compatible tensor slot.
 
 mod components;
-pub(crate) use components::{FactorizedContraction, ReductionStatus};
+pub(crate) use components::{FactorizedContraction, FactorizedOutcome, ReductionStatus};
 
 use spenso::{
     network::{

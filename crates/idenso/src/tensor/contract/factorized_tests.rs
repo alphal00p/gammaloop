@@ -1097,3 +1097,116 @@ fn dot_requests_emit_frontier_scalars_in_dot_notation() {
         );
     }
 }
+
+/// Beta R2 audit finding 4 (review 1b finding 7, red R2-7.8): a mixed
+/// component (the colour component refuses while the Lorentz components
+/// contract) is a counted second route outside the strict scope and a hard
+/// strict error inside it, never an invisible partial retry.
+#[test]
+fn a_mixed_component_is_a_counted_fallback_and_a_strict_error() {
+    use crate::shorthands::schoonschip::FactorizedOutcome;
+    setup();
+    let source = input(
+        "(x+y)^3*(3*p(spenso::mink(4,mu))+2*q(spenso::mink(4,mu)))*q(spenso::mink(4,mu))*p(11,spenso::mink(4,nu))*q(13,spenso::mink(4,nu))*spenso::g(spenso::coad(8,a),spenso::coad(8,d))*spenso::f(spenso::coad(8,a),spenso::coad(8,b),spenso::coad(8,c))",
+    );
+    let typed = SymbolicTensor::infer(source.clone()).unwrap();
+    let settings = crate::tensor::ContractSettings {
+        collect_chains: false,
+        collect_traces: false,
+        ..Default::default()
+    };
+    let _ = crate::strict::take_census();
+    // outside the strict scope: the same exact partial result, counted
+    let direct = crate::shorthands::schoonschip::SlotContraction::new()
+        .contract_factorized(source.as_view(), None, true)
+        .expect("outside the strict scope the refused component is rewritten");
+    let census = crate::strict::take_census();
+    assert_eq!(
+        census.get("fallback:idenso_factorized_component_ordered"),
+        Some(&1),
+        "{census:?}"
+    );
+    assert!(crate::strict::take_deferred().is_none());
+    let relaxed = typed.contract(settings).unwrap();
+    assert_eq!(relaxed.expression, direct.root);
+    let _ = crate::strict::take_census();
+    // inside: the plan declines and leaves its refusal for the caller
+    let outcome = crate::strict::in_strict_scope(|| {
+        crate::shorthands::schoonschip::SlotContraction::new().contract_factorized_outcome(
+            source.as_view(),
+            None,
+            true,
+        )
+    });
+    assert!(matches!(outcome, FactorizedOutcome::Declined));
+    let refusal = crate::strict::take_deferred().expect("a deferred strict refusal");
+    assert!(crate::strict::is_fallback(&refusal), "{refusal}");
+    assert!(refusal.to_string().contains("mixed"), "{refusal}");
+    let _ = crate::strict::take_census();
+    // through the typed contraction: a hard error, no ordered-route event
+    let error = crate::strict::in_strict_scope(|| typed.contract(settings)).unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.contains("idenso_factorized_component_ordered") && text.contains("mixed"),
+        "{text}"
+    );
+    let census = crate::strict::take_census();
+    assert_eq!(
+        census.get("fallback:idenso_factorized_component_ordered"),
+        Some(&1),
+        "{census:?}"
+    );
+    assert!(
+        !census.keys().any(|k| k.starts_with("route:idenso_contract_ordered")),
+        "a refused mixed plan takes no ordered route: {census:?}"
+    );
+    assert!(crate::strict::take_deferred().is_none());
+    assert!(!crate::strict::strict());
+}
+
+/// Beta R2 audit finding 4 (red R2-7.7 / R2-7.8 b): an admitted
+/// factorization whose every component refuses keeps none of its work; the
+/// ordered route then starts from the unchanged source and is counted under
+/// its own key (`route:idenso_contract_ordered:declined_plan`), apart from
+/// the preflight-classified ordered route, once, with no fallback, cold or
+/// strict.
+#[test]
+fn an_all_refused_factorization_is_a_separately_counted_declined_plan() {
+    use crate::shorthands::schoonschip::FactorizedOutcome;
+    setup();
+    let colour = input(
+        "spenso::g(spenso::coad(8,a),spenso::coad(8,d))*spenso::f(spenso::coad(8,a),spenso::coad(8,b),spenso::coad(8,c))",
+    );
+    let typed = SymbolicTensor::infer(colour.clone()).unwrap();
+    let settings = crate::tensor::ContractSettings {
+        collect_chains: false,
+        collect_traces: false,
+        ..Default::default()
+    };
+    let _ = crate::strict::take_census();
+    let outcome = crate::shorthands::schoonschip::SlotContraction::new().contract_factorized_outcome(
+        colour.as_view(),
+        None,
+        true,
+    );
+    match outcome {
+        FactorizedOutcome::Declined => {}
+        FactorizedOutcome::Ineligible => {
+            panic!("fixture: the colour product is preflight-ineligible, not an all-refused admission")
+        }
+        FactorizedOutcome::Contracted(_) => {
+            panic!("fixture: the colour product contracted; it is not an all-refused admission")
+        }
+    }
+    assert!(crate::strict::take_deferred().is_none(), "no refusal: nothing was kept");
+    let relaxed = typed.contract(settings).unwrap();
+    let census = crate::strict::take_census();
+    let strict = crate::strict::in_strict_scope(|| typed.contract(settings)).unwrap();
+    let strict_census = crate::strict::take_census();
+    assert_eq!(strict.expression, relaxed.expression);
+    for census in [&census, &strict_census] {
+        assert_eq!(census.get("route:idenso_contract_ordered:declined_plan"), Some(&1), "{census:?}");
+        assert!(!census.contains_key("route:idenso_contract_ordered"), "{census:?}");
+        assert!(!census.keys().any(|k| k.starts_with("fallback:")), "{census:?}");
+    }
+}

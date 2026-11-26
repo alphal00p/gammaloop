@@ -1103,6 +1103,19 @@ impl<'src> ContractionScope<'src> {
     }
 }
 
+
+/// The outcome of a factorized contraction attempt
+/// ([`SlotContraction::contract_factorized_outcome`]).
+pub(crate) enum FactorizedOutcome {
+    /// The contraction (possibly with exact remaining factors).
+    Contracted(FactorizedContraction),
+    /// Excluded by the kind of input before any work: the ordered route is
+    /// the classified route (counted `route:idenso_contract_ordered`).
+    Ineligible,
+    /// Admitted, then the plan declined as a whole (none of its work kept).
+    Declined,
+}
+
 impl SlotContraction {
     fn contraction_settings(&self, rank_one: bool) -> ContractSettings<'_> {
         ContractSettings {
@@ -1514,6 +1527,26 @@ impl SlotContraction {
         order: Option<&[usize]>,
         rank_one: bool,
     ) -> Option<FactorizedContraction> {
+        match self.contract_factorized_outcome(source, order, rank_one) {
+            FactorizedOutcome::Contracted(contracted) => Some(contracted),
+            FactorizedOutcome::Ineligible | FactorizedOutcome::Declined => None,
+        }
+    }
+
+    /// [`Self::contract_factorized`] with the reason for no result: an input
+    /// excluded by its kind before any work (normalisation needed, a metric
+    /// callback, a non-intrinsic interface, no contraction scope) is
+    /// [`FactorizedOutcome::Ineligible`]; an admitted contraction whose plan
+    /// then declines (none of its work is kept) is
+    /// [`FactorizedOutcome::Declined`]. Inside the strict scope a mixed
+    /// component declines the whole plan and leaves its refusal for the
+    /// caller ([`crate::strict::take_deferred`]; beta R2 audit finding 4).
+    pub(crate) fn contract_factorized_outcome(
+        &self,
+        source: AtomView<'_>,
+        order: Option<&[usize]>,
+        rank_one: bool,
+    ) -> FactorizedOutcome {
         if rank_one && self.observations.is_none() && source.contains_symbol(self.tags.chain) {
             self.dummy_state().reserve_indices(source);
         }
@@ -1532,10 +1565,15 @@ impl SlotContraction {
             );
         if source.needs_normalization() || self.metric.get_evaluation_info().is_some() || !intrinsic
         {
-            return None;
+            return FactorizedOutcome::Ineligible;
         }
-        let scope = self.scope(source)?;
-        self.contract_graph(&scope, scope.root, order, rank_one)
+        let Some(scope) = self.scope(source) else {
+            return FactorizedOutcome::Ineligible;
+        };
+        match self.contract_graph(&scope, scope.root, order, rank_one) {
+            Some(contracted) => FactorizedOutcome::Contracted(contracted),
+            None => FactorizedOutcome::Declined,
+        }
     }
 
     fn power_scope(
@@ -2112,6 +2150,24 @@ impl SlotContraction {
                 // Preserve the checked whole-source fallback when factorized
                 // planning made no independent progress. In particular, an
                 // inexact coefficient must not become an admitted polynomial.
+                // Nothing of the plan is kept: the caller's ordered route
+                // starts from the unchanged source (counted as a declined plan).
+                return None;
+            }
+            // A mixed component (beta R2 audit finding 4): the work of the
+            // changed components is kept and the refused ones would be
+            // rewritten by the ordered reducer, a second route after
+            // admission. Counted; inside the strict scope the whole plan
+            // declines and its caller returns the refusal.
+            if let Err(refusal) = crate::strict::fallback("idenso_factorized_component_ordered", || {
+                format!(
+                    "{} of {} components of the admitted factorization refused while the others changed (mixed); \
+                     their ordered rewrite would be a second route",
+                    refused.len(),
+                    roots.len()
+                )
+            }) {
+                crate::strict::defer(refusal);
                 return None;
             }
             for position in refused {
