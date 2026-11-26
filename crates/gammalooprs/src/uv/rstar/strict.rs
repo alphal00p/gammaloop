@@ -12,4 +12,4 @@
 //! The implementation lives in `idenso::strict`, so that idenso,
 //! feynkit-graph and gammalooprs (and vakint, when it adopts it) share one
 //! flag and one census per thread.
-pub use idenso::strict::{fallback, in_strict_scope, route, strict, take_census};
+pub use idenso::strict::{fallback, in_strict_scope, replay, route, strict, take_census};

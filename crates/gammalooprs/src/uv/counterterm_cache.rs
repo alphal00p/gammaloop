@@ -469,6 +469,10 @@ pub struct CountertermCache {
     legacy_seen: Mutex<HashSet<u64>>,
     /// `GAMMALOOP_DELTA_STORE`: the store keys each entry's value depends on.
     store_deps: Mutex<HashMap<Key, Arc<delta_store::Deps>>>,
+    /// The route census (`uv::rstar::strict`) of the fill of each entry,
+    /// replayed by every hit (beta R2 audit finding 4: a warm entry carried
+    /// fewer route entries than a cold one).
+    census: Mutex<HashMap<Key, Arc<BTreeMap<String, u64>>>>,
 }
 
 /// At most `permits` concurrent computations of counterterms with at least
@@ -1034,7 +1038,19 @@ impl CountertermCache {
                 self.misses.fetch_add(1, Ordering::Relaxed);
                 let fill_timer = loops.map(delta_key::FillTimer::start);
                 let fill_started = Instant::now();
+                // The fill's own route census (its nested lookups replay
+                // theirs), kept with the entry for every later hit.
+                let outer_census = crate::uv::rstar::strict::take_census();
                 let result = compute.take().expect("one computation per lookup")();
+                let fill_census = crate::uv::rstar::strict::take_census();
+                crate::uv::rstar::strict::replay(&outer_census);
+                crate::uv::rstar::strict::replay(&fill_census);
+                if result.is_ok() {
+                    self.census
+                        .lock()
+                        .expect("counterterm cache poisoned")
+                        .insert(key.clone(), Arc::new(fill_census));
+                }
                 let compute_s = fill_started.elapsed().as_secs_f64();
                 drop(fill_timer);
                 let deps = collector.map(delta_store::Collector::finish);
@@ -1183,6 +1199,19 @@ impl CountertermCache {
             }
             let (value, _) = compute.take().expect("a hit keeps its computation")()?;
             return Ok((value, CacheLookup::Filled));
+        }
+        // A served hit (this lookup did not fill the entry) replays the route census
+        // of the fill, and is counted as one (beta R2 audit finding 4).
+        if !filled
+            && let Some(census) = self
+                .census
+                .lock()
+                .expect("counterterm cache poisoned")
+                .get(&key)
+                .cloned()
+        {
+            crate::uv::rstar::strict::replay(&census);
+            crate::uv::rstar::strict::route("counterterm_cache_hit");
         }
         let canonical = result.as_ref().map_err(CachedError::replay)?;
         debug_tags!(#uv, #integrated, #cache;
