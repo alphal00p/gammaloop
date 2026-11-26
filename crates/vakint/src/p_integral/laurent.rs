@@ -849,9 +849,25 @@ pub(crate) fn expand_with(
 pub(crate) struct Spectator(rational_series::RationalSeries);
 
 impl Spectator {
-    /// `None` when `spectator` is not such a rational function, or a
-    /// denominator has a symbolic sum (`(3*nf-6)^-1`, `(muvsq-ε)^-1`); the
-    /// caller refuses the value then (no other finalisation is tried).
+    /// Whether `spectator` has the FORM of the factored domain, decided
+    /// before any expansion: no Γ functions or exponentials, every
+    /// denominator a polynomial in ε times a monomial in ε-free symbols and
+    /// calls, and any imaginary unit an overall phase. Any other form (a
+    /// symbolic sum in a denominator, `(muvsq-ε)^-1`, `(1+z*ε)^-1`,
+    /// `(3*nf-6)^-1`; `exp(ε)`) belongs to the joint expansion of the product.
+    pub(crate) fn admits(spectator: &Atom, epsilon: Symbol) -> bool {
+        Self::epsilon_denominators(spectator.as_view(), epsilon)
+            && split(
+                &crate::Vakint::normalize_gamma_functions(spectator.as_view()),
+                epsilon,
+            )
+            .exponent
+            .is_empty()
+            && rational_series::RationalSeries::phase_admitted(spectator)
+    }
+
+    /// `None` when `spectator` is not admitted ([`Self::admits`]) or its
+    /// exact rational series cannot be prepared (size caps).
     pub(crate) fn new(spectator: &Atom, epsilon: Symbol) -> Option<Self> {
         if !Self::epsilon_denominators(spectator.as_view(), epsilon) {
             return None;
@@ -986,7 +1002,8 @@ impl Spectator {
 /// through every order the product needs and the result equals the exact
 /// expansion of the product.
 ///
-/// `None` (the caller refuses the value, naming it) when a
+/// `None` (the caller refuses the value, naming it: its spectator has the
+/// form of the factored domain, [`Spectator::admits`]) when a
 /// rational denominator of `prefactor` or a master coefficient has
 /// non-monomial content in symbols other than ε, when a term of the inner series ends
 /// below `ε^(order - v_S)`, which only a tabulated master's unknown tail

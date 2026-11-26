@@ -537,12 +537,14 @@ fn an_expanded_split_is_counted_and_refused_when_strict() {
 }
 
 /// massive.rs `finalize_with_catalogue` (V17; lane vsr-d): a value with a
-/// spectator has ONE route, the factored finalisation, in and out of a strict
-/// scope. A spectator with a symbolic sum in an ε denominator is outside its
-/// domain: an error naming the request in both modes (before lane vsr-d it
-/// was expanded jointly and counted as `fallback:vakint_finalize_joint_expansion`).
+/// spectator takes the route of the spectator's form, decided before any
+/// expansion, in and out of a strict scope: factored for a rational spectator
+/// with monomial symbolic denominators, joint for a symbolic sum in a
+/// denominator (whose generic series strict refuses at its own site). Before
+/// lane vsr-d every spectator tried the factored route first and fell back
+/// (`fallback:vakint_finalize_joint_expansion`).
 #[test]
-fn a_spectator_has_one_finalisation_route() {
+fn a_spectator_takes_the_route_of_its_form() {
     if environment_strict() {
         return;
     }
@@ -558,40 +560,40 @@ fn a_spectator_has_one_finalisation_route() {
     let c = closure();
     let topology = "topo(prop(1,edge(0,1),k(1),0,1)*prop(2,edge(0,1),p(1)-k(1),0,1))";
     let factored = parse(&format!("dot(k(1),p(1))/(3-2*ε)/nf^2*{topology}"));
-    let outside = parse(&format!("dot(k(1),p(1))/(muvsq-ε)*{topology}"));
-    take();
-    let value =
-        MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), factored.clone())]).unwrap();
-    let counts = take();
-    eprintln!("ROUTE_CENSUS factored {counts:?}");
-    assert!(count(&counts, Site::FinalizeFactored) >= 1);
-    assert_no_fallback(&counts);
-    let strict =
-        in_strict_scope(|| MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), factored)]))
-            .unwrap();
-    assert_eq!(value, strict);
-    let counts = take();
-    assert!(count(&counts, Site::FinalizeFactored) >= 1);
-    assert_no_fallback(&counts);
-    for outcome in [
-        MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), outside.clone())]),
-        in_strict_scope(|| MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), outside)])),
+    let joint = parse(&format!("dot(k(1),p(1))/(3*nf-6)*{topology}"));
+    let generic = parse(&format!("dot(k(1),p(1))/(muvsq-ε)*{topology}"));
+    for (numerator, site) in [
+        (&factored, Site::FinalizeFactored),
+        (&joint, Site::FinalizeJoint),
     ] {
-        let error = outcome.unwrap_err();
-        assert!(
-            matches!(error, VakintError::InvalidIntegralFormat(_)),
-            "{error:?}"
-        );
-        assert!(
-            error.to_string().contains("a massive closure of")
-                && error.to_string().contains("is not an admitted rational series"),
-            "{error}"
-        );
+        take();
+        let value =
+            MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), numerator.clone())]).unwrap();
+        let counts = take();
+        eprintln!("ROUTE_CENSUS {site:?} {counts:?}");
+        assert!(count(&counts, site) >= 1);
+        assert_no_fallback(&counts);
+        let strict = in_strict_scope(|| {
+            MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), numerator.clone())])
+        })
+        .unwrap();
+        assert_eq!(value, strict);
+        let counts = take();
+        assert!(count(&counts, site) >= 1);
+        assert_no_fallback(&counts);
     }
+    let value = MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), generic.clone())]);
+    assert!(!value.unwrap()[0].is_zero());
     let counts = take();
-    eprintln!("ROUTE_CENSUS outside {counts:?}");
+    eprintln!("ROUTE_CENSUS generic {counts:?}");
+    assert!(count(&counts, Site::FinalizeJoint) >= 1);
     assert_eq!(count(&counts, Site::FinalizeFactored), 0);
-    assert_no_fallback(&counts);
+    assert_refused(
+        in_strict_scope(|| MassiveClosure::evaluate_batch(&engine, &s, &[(c.clone(), generic)])),
+        Site::SeriesGeneric,
+        "exact rational series declined",
+    );
+    take();
 }
 
 /// laurent.rs `monomial_term` (V19): a rational factor with a symbolic
@@ -813,7 +815,8 @@ fn every_site_test_fails_with_its_site_removed() {
             Site::PartsExpanded,
             an_expanded_split_is_counted_and_refused_when_strict,
         ),
-        (Site::FinalizeFactored, a_spectator_has_one_finalisation_route),
+        (Site::FinalizeFactored, a_spectator_takes_the_route_of_its_form),
+        (Site::FinalizeJoint, a_spectator_takes_the_route_of_its_form),
         (
             Site::SeriesGeneric,
             a_generic_series_is_counted_and_refused_when_strict,

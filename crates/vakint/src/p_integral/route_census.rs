@@ -107,7 +107,9 @@ sites! {
     RadialAnalytic => "route:vakint_radial_analytic",
         "MassiveClosure::analytic_radial_terms: a value with an analytic power of the closing square (classified by its marker before the integer-power reading)";
     FinalizeFactored => "route:vakint_finalize_factored",
-        "MassiveClosure::finalize_with_catalogue: a value with a spectator (no epsilon tag, no residual, master mode not Retain; decided by its form) finalised factored, masters and spectator expanded apart; its only route: a spectator outside the admitted domain (a symbolic sum in a denominator) or a declined factored expansion is an error naming the request (lane vsr-d removed fallback:vakint_finalize_joint_expansion, the joint expansion of the product)";
+        "MassiveClosure::finalize_with_catalogue: a value with a spectator (no epsilon tag, no residual, master mode not Retain) whose spectator has the form of the factored domain (laurent::Spectator::admits: no Gamma or exp, denominators a polynomial in epsilon times a monomial in epsilon-free symbols and calls, an overall phase), decided before any expansion: masters and spectator expanded apart; a decline there is an error naming the request";
+    FinalizeJoint => "route:vakint_finalize_joint",
+        "MassiveClosure::finalize_with_catalogue: a value with a spectator outside the factored domain by its form (a symbolic sum in a denominator, an exponential), decided before any expansion: the product expanded jointly (lane vsr-d: before, every value with a spectator tried the factored route first and fell back, fallback:vakint_finalize_joint_expansion)";
     ReadI128ToRational => "widen:vakint_read_i128_to_rational",
         "p_lowering: the machine-integer (i128) numerator read overflowed or met a non-integer, and the same numerator was read over exact rationals";
     SlotsIntegerToRational => "widen:vakint_slots_integer_to_rational",

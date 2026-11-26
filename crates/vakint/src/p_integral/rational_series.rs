@@ -549,6 +549,25 @@ impl RationalSeries {
         valid.then_some(())
     }
 
+    /// Whether the imaginary units of `expression` form an exact overall
+    /// phase, as [`Self::new`] requires: a top-level complex number factor,
+    /// or a common exact phase of an expanded sum (a form check).
+    pub(super) fn phase_admitted(expression: &Atom) -> bool {
+        let rest = match expression.as_view() {
+            AtomView::Mul(product) => Atom::mul_many(
+                product
+                    .iter()
+                    .filter(|factor| {
+                        !(matches!(factor, AtomView::Num(_)) && factor.has_complex_coefficients())
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            _ => expression.clone(),
+        };
+        !rest.as_view().has_complex_coefficients()
+            || !crate::rustred_evaluation::masters::common_exact_numeric_phase(&rest).is_one()
+    }
+
     pub(super) fn new(expression: &Atom, epsilon: Symbol) -> Option<Self> {
         if scan(expression.as_view(), epsilon, &mut 0, 0).is_none() {
             UnivariateScan::new(epsilon).scan(expression.as_view(), 0)?;

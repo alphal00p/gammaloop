@@ -2320,11 +2320,11 @@ impl MassiveClosure {
                 && !value.spectator.as_ref().is_some_and(has_epsilon_tag)
                 && let Some(spectator) = &value.spectator
             {
-                // The only route of a value with a spectator (decided by the
-                // form above, before any attempt): masters and spectator
-                // expanded apart. A decline is an error naming the request;
-                // the product is never expanded jointly instead.
-                result += self.finalize_factored(
+                // A value with a spectator takes the route of its form,
+                // decided before any expansion: factored (masters and
+                // spectator expanded apart; a decline is an error naming the
+                // request) or the joint expansion of the product below.
+                match self.finalize_factored(
                     &value.reduced,
                     spectator,
                     value.scale_power,
@@ -2333,9 +2333,14 @@ impl MassiveClosure {
                     settings,
                     &mut prefactors,
                     &request,
-                )?;
-                route_census::route(Site::FinalizeFactored);
-                continue;
+                )? {
+                    SpectatorRoute::Factored(finalized) => {
+                        route_census::route(Site::FinalizeFactored);
+                        result += finalized;
+                        continue;
+                    }
+                    SpectatorRoute::Joint => route_census::route(Site::FinalizeJoint),
+                }
             }
             // The backend has already reduced a scalar numerator. Its PG(x,y)
             // factors are scalar master tags, not two-index vectors for the
@@ -2390,13 +2395,14 @@ impl MassiveClosure {
             .with(function!(Symbol::LOG, mu).to_pattern()))
     }
 
-    /// The Laurent expansion of one factored value `masters · spectator`,
-    /// with the masters and every radial coefficient of the spectator
-    /// expanded apart ([`laurent::expand_factored`]); the same atom as the
-    /// expansion of the product. An error naming `request` when a radial
-    /// coefficient is not an admitted rational spectator
-    /// ([`laurent::Spectator::new`]) or the factored expansion declines; no
-    /// other finalisation is tried.
+    /// The route of one value `masters · spectator`, decided by the form of
+    /// the spectator before any expansion: when every radial coefficient of
+    /// the spectator has the form of the factored domain
+    /// ([`laurent::Spectator::admits`]), the Laurent expansion with the
+    /// masters and the spectator expanded apart ([`laurent::expand_factored`],
+    /// the same atom as the expansion of the product), and an error naming
+    /// `request` when that declines (no other finalisation is tried);
+    /// otherwise [`SpectatorRoute::Joint`], before any expansion.
     ///
     /// Depth: [`laurent::expand_factored`] is exact through
     /// `ε^(number_of_terms_in_epsilon_expansion - loops - 1)`, the order the
@@ -2419,26 +2425,39 @@ impl MassiveClosure {
         settings: &crate::VakintSettings,
         prefactors: &mut std::collections::BTreeMap<(i64, i64), Atom>,
         request: &str,
-    ) -> Result<Atom, VakintError> {
+    ) -> Result<SpectatorRoute, VakintError> {
         let _timing = crate::timing::reduce();
         let _step = crate::timing::finalize();
         let epsilon = vk_symbol!(&settings.epsilon_symbol);
         let loops = cut_loops as i64 + 1;
         let target = settings.number_of_terms_in_epsilon_expansion - loops - 1;
         if masters.is_zero() {
-            return Ok(Atom::Zero);
+            return Ok(SpectatorRoute::Factored(Atom::Zero));
         }
         let terms = Self::analytic_radial_terms(&spectator.expand(), head, settings)?;
         if terms.is_empty() {
-            return Ok(Atom::Zero);
+            return Ok(SpectatorRoute::Factored(Atom::Zero));
         }
         Self::check_scalar(masters, head)?;
+        let terms = terms
+            .into_iter()
+            .map(|(radial_power, shift, coefficient)| {
+                let sign = Atom::num(self.radial_sign(radial_power));
+                (radial_power, shift, sign * coefficient)
+            })
+            .collect::<Vec<_>>();
+        // The domain, by form, before any expansion.
+        if !terms
+            .iter()
+            .all(|(_, _, coefficient)| laurent::Spectator::admits(coefficient, epsilon))
+        {
+            return Ok(SpectatorRoute::Joint);
+        }
         let mut spectators = Vec::with_capacity(terms.len());
         for (radial_power, shift, coefficient) in terms {
-            let coefficient = Atom::num(self.radial_sign(radial_power)) * coefficient;
             let Some(prepared) = laurent::Spectator::new(&coefficient, epsilon) else {
                 return Err(super::invalid(format!(
-                    "{request}: the spectator coefficient {coefficient} (radial power {radial_power}) is not an admitted rational series in {epsilon} (admitted: Γ-free rational functions of {epsilon} whose denominators are polynomials in {epsilon} times monomials in ε-free symbols and calls); the product is not expanded jointly instead"
+                    "{request}: the spectator coefficient {coefficient} (radial power {radial_power}) has the form of the factored domain but its exact rational series in {epsilon} cannot be prepared (size caps); the product is not expanded jointly instead"
                 )));
             };
             spectators.push((radial_power, shift, prepared));
@@ -2456,12 +2475,12 @@ impl MassiveClosure {
                 laurent::expand_factored(prefactor, masters, &prepared, epsilon, target)?
             else {
                 return Err(super::invalid(format!(
-                    "{request}: the factored expansion of the masters {masters} through {epsilon}^{target} declined (a symbolic sum in a denominator of the radial prefactor or of a master coefficient, a tabulated master's unknown tail below the needed order, or a spectator series beyond its caps); the product is not expanded jointly instead"
+                    "{request}: the spectator has the form of the factored domain, but the factored expansion of the masters {masters} through {epsilon}^{target} declined (a symbolic sum in a denominator of the radial prefactor or of a master coefficient, a tabulated master's unknown tail below the needed order, or a spectator series beyond its caps); the product is not expanded jointly instead"
                 )));
             };
             result += value;
         }
-        Ok(result)
+        Ok(SpectatorRoute::Factored(result))
     }
 
     /// The sign `(-1)^(power + radial_power)` of a radial term.
@@ -3036,48 +3055,125 @@ mod tests {
         );
     }
 
-    /// lane vsr-d: a spectator outside the factored domain (a symbolic sum in
-    /// a denominator) is an error naming the request, in and out of a strict
-    /// scope; the product is not expanded jointly instead (on 5cdd5c787e it
-    /// was, outside a strict scope).
+    /// lane vsr-d: a spectator outside the factored domain by its form (a
+    /// symbolic sum in a denominator, an exponential) takes the joint route,
+    /// decided before any expansion and counted `route:vakint_finalize_joint`:
+    /// the value is that of the product without a spectator, atom for atom.
+    /// ε-free sums are finalised inside a strict scope too (on 5cdd5c787e:
+    /// refused there, at the joint-expansion fallback); `muvsq-ε` meets the
+    /// generic series of the joint expansion, refused under strict at its own
+    /// site.
     #[test]
-    fn a_spectator_outside_the_factored_domain_is_an_error_naming_the_request() {
+    fn a_spectator_outside_the_factored_domain_takes_the_joint_route() {
         use super::super::route_census::{in_strict_scope, take};
         let settings = settings(6);
         let head = parse("p(1)");
         let closure = closure(2);
-        for spectator in ["gs^2/(muvsq-ε)", "gs^2/(3*nf-6)", "gs^2/(nf+pi)"] {
-            let run = || {
-                closure.finalize_with_catalogue(
-                    None,
-                    &[ReducedPropagatorValue {
-                        scale_power: 0,
-                        reduced: parse("(3-2*ε)^(-1)*PG(1,0)^2*PG(2,0)/ε"),
-                        spectator: Some(ladder_atom(spectator)),
-                    }],
-                    2,
-                    &head,
-                    &settings,
-                    RustRedMasterMode::Symbolic,
-                )
-            };
+        let masters = parse("(3-2*ε)^(-1)*PG(1,0)^2*PG(2,0)/ε");
+        let run = |reduced: Atom, spectator: Option<Atom>| {
+            closure.finalize_with_catalogue(
+                None,
+                &[ReducedPropagatorValue {
+                    scale_power: 0,
+                    reduced,
+                    spectator,
+                }],
+                2,
+                &head,
+                &settings,
+                RustRedMasterMode::Symbolic,
+            )
+        };
+        for (spectator, strict_ok) in [
+            ("gs^2/(3*nf-6)", true),
+            ("gs^2/(nf+pi)", true),
+            ("gs^2*(1/(x-10007)+y)^(-1)", true),
+            ("gs^2*exp(ε)/(3-2*ε)", true),
+            ("gs^2/(muvsq-ε)", false),
+        ] {
+            let spectator_atom = ladder_atom(spectator);
+            assert!(!laurent::Spectator::admits(
+                &spectator_atom,
+                vk_symbol!("ε")
+            ));
             take();
-            for outcome in [run(), in_strict_scope(run)] {
-                let error = outcome.unwrap_err();
-                assert!(
-                    matches!(error, VakintError::InvalidIntegralFormat(_)),
-                    "{spectator}: {error:?}"
-                );
-                let text = error.to_string();
-                assert!(
-                    text.contains("a massive closure of 2-loop p-integrals of external p(1)")
-                        && text.contains("is not an admitted rational series"),
-                    "{spectator}: {text}"
-                );
-            }
+            let joint = run(masters.clone(), Some(spectator_atom.clone())).unwrap();
             let counts = take();
-            assert!(counts.is_empty(), "{spectator}: {counts:?}");
+            assert_eq!(
+                counts.get(Site::FinalizeJoint.key()),
+                Some(&1),
+                "{spectator}: {counts:?}"
+            );
+            assert_eq!(counts.get(Site::FinalizeFactored.key()), None);
+            let product = run(&masters * &spectator_atom, None).unwrap();
+            take();
+            assert!(!joint.is_zero(), "{spectator}");
+            assert_eq!(joint, product, "{spectator}");
+            let strict = in_strict_scope(|| run(masters.clone(), Some(spectator_atom.clone())));
+            let counts = take();
+            if strict_ok {
+                assert_eq!(strict.unwrap(), joint, "{spectator}");
+                assert!(
+                    counts.keys().all(|key| !key.starts_with("fallback:")),
+                    "{spectator}: {counts:?}"
+                );
+            } else {
+                match strict {
+                    Err(VakintError::StrictFallback { site, .. }) => {
+                        assert_eq!(site, Site::SeriesGeneric.key(), "{spectator}")
+                    }
+                    other => panic!("{spectator}: {other:?}"),
+                }
+            }
         }
+    }
+
+    /// lane vsr-d: a value whose spectator HAS the form of the factored
+    /// domain is never expanded jointly: when the factored expansion declines
+    /// (here a symbolic sum in a denominator of a master coefficient) it is an
+    /// error naming the request, in and out of a strict scope (on 5cdd5c787e
+    /// it fell back to the joint expansion outside a strict scope).
+    #[test]
+    fn a_declined_factored_finalisation_is_an_error_naming_the_request() {
+        use super::super::route_census::{in_strict_scope, take};
+        let settings = settings(6);
+        let head = parse("p(1)");
+        let closure = closure(2);
+        let spectator = ladder_atom("gs^2*pi^(-2)/(3-2*ε)");
+        assert!(laurent::Spectator::admits(&spectator, vk_symbol!("ε")));
+        let run = || {
+            closure.finalize_with_catalogue(
+                None,
+                &[ReducedPropagatorValue {
+                    scale_power: 0,
+                    reduced: parse("PG(1,0)^2*PG(2,0)/(nf-2)"),
+                    spectator: Some(spectator.clone()),
+                }],
+                2,
+                &head,
+                &settings,
+                RustRedMasterMode::Symbolic,
+            )
+        };
+        take();
+        for outcome in [run(), in_strict_scope(run)] {
+            let error = outcome.unwrap_err();
+            assert!(
+                matches!(error, VakintError::InvalidIntegralFormat(_)),
+                "{error:?}"
+            );
+            let text = error.to_string();
+            assert!(
+                text.contains("a massive closure of 2-loop p-integrals of external p(1)")
+                    && text.contains("the factored expansion of the masters"),
+                "{text}"
+            );
+        }
+        let counts = take();
+        assert!(
+            counts.keys().all(|key| !key.starts_with("fallback:")),
+            "{counts:?}"
+        );
     }
 
     #[test]
@@ -3209,15 +3305,12 @@ mod tests {
     }
 
     /// Folded input poles and cancellations must survive the extra radial
-    /// pole. A spectator with a symbolic monomial denominator (`nf^-2`) is
-    /// finalised factored. Spectators outside the factored domain (an
-    /// exponential, a symbolic sum in an ε denominator) are an error naming
-    /// the request on the folded paths, where they are spectators; unfolded
-    /// they are part of the reduced value and finalised as before (lane
-    /// vsr-d: before, folded, they were expanded jointly, the fallback
-    /// `fallback:vakint_finalize_joint_expansion`).
+    /// pole. Spectators outside the factored domain (lane vsr-d: decided by
+    /// their form, `route:vakint_finalize_joint`) must give the same Laurent
+    /// series as multiplying the whole coefficient before finalizing; a
+    /// symbolic monomial denominator (`nf^-2`) is in the factored domain.
     #[test]
-    fn folded_closures_preserve_poles_cancellations_and_refuse_outside_spectators() {
+    fn folded_closures_preserve_poles_cancellations_and_fallback_spectators() {
         use crate::rustred_evaluation::p_integral as rr;
 
         let mut engine = Vakint::new().unwrap();
@@ -3235,11 +3328,6 @@ mod tests {
             &["T*exp(ε)/(3-2*ε)"],
             &["T/(muvsq-ε)"],
         ];
-        let outside = |coefficients: &[&str]| {
-            coefficients
-                .iter()
-                .any(|text| text.contains("exp") || text.contains("muvsq"))
-        };
         for epsilon_symbol in ["ε", "gammalooprs::{}::ε"] {
             let settings = VakintSettings {
                 epsilon_symbol: epsilon_symbol.into(),
@@ -3275,52 +3363,28 @@ mod tests {
                 >| {
                     values
                         .into_iter()
-                        .try_fold(Atom::Zero, |sum, ((loops, _), values)| {
-                            Ok::<_, VakintError>(
-                                sum + massive.finalize(
+                        .fold(Atom::Zero, |sum, ((loops, _), values)| {
+                            sum + massive
+                                .finalize(
                                     &VAKINT,
                                     &values,
                                     loops,
                                     &head,
                                     &settings,
                                     RustRedMasterMode::Symbolic,
-                                )?,
-                            )
+                                )
+                                .unwrap()
                         })
                 };
                 let reference = finalize(
                     rr::reduce_requests_unfolded(&engine, &settings, &requests, None, false)
                         .unwrap(),
                 );
-                if outside(coefficients) {
-                    let refused = |result: Result<Atom, VakintError>| {
-                        let error = result.unwrap_err().to_string();
-                        assert!(
-                            error.contains("a massive closure of 1-loop p-integrals of external p(1)")
-                                && error.contains("is not an admitted rational series"),
-                            "{coefficients:?}: {error}"
-                        );
-                    };
-                    // Unfolded, the whole coefficient is the reduced value (no
-                    // spectator): the ordinary finalisation, unchanged.
-                    assert!(!reference.unwrap().is_zero(), "{coefficients:?}");
-                    for mode in [rr::FoldMode::Basis, rr::FoldMode::Coefficient] {
-                        refused(finalize(
-                            rr::reduce_requests_folded(
-                                &engine, &settings, &requests, None, mode, true,
-                            )
-                            .unwrap(),
-                        ));
-                    }
-                    continue;
-                }
-                let reference = reference.unwrap();
                 for mode in [rr::FoldMode::Basis, rr::FoldMode::Coefficient] {
                     let actual = finalize(
                         rr::reduce_requests_folded(&engine, &settings, &requests, None, mode, true)
                             .unwrap(),
-                    )
-                    .unwrap();
+                    );
                     assert_equal(&actual, &reference);
                 }
                 if coefficients.len() == 3 {
@@ -3636,6 +3700,16 @@ fn has_epsilon_tag(expression: &Atom) -> bool {
         !found
     });
     found
+}
+
+/// The finalisation of a value with a spectator, decided by the form of the
+/// spectator before any expansion ([`MassiveClosure::finalize_factored`]).
+enum SpectatorRoute {
+    /// Masters and spectator expanded apart (`route:vakint_finalize_factored`).
+    Factored(Atom),
+    /// The spectator is outside the factored domain: the product is expanded
+    /// jointly (`route:vakint_finalize_joint`).
+    Joint,
 }
 
 /// `expression` holds a `PResidual(..)` terminal.
