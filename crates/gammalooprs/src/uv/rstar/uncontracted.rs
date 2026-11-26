@@ -1554,6 +1554,44 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
 /// record's value (`None`: an empty value), then the renames are undone and,
 /// with `finish`, the value reassembled (`finish_tensor`; the linear IR form
 /// reassembles each structure before its coefficient instead).
+/// Terminal sink (lane-sink cp, IR hard parts): the built record of
+/// `pending` is CAPTURED by `capture` (the record, the site's settings at its
+/// depth, the prefactor, the flavour and index renames, the depth) instead of
+/// being evaluated. `capture` returns `false` when the term is not capturable
+/// (a non-scalar soft-side coefficient): nothing was captured and the caller
+/// evaluates `pending` immediately. On `true` the attempt's value is 0 (the
+/// captured part is the bucket's). A refusal of the capture fails the diagram.
+pub(super) fn attempt_capture(
+    pending: &Pending,
+    capture: impl FnOnce(
+        &vakint::p_integral::factorized::FactorizedNumerator,
+        &VakintSettings,
+        &Atom,
+        &[(Symbol, Symbol)],
+        &[(Atom, Atom)],
+        usize,
+    ) -> Result<bool>,
+) -> Result<Option<Attempt>> {
+    let counted = vakint::timing::Snapshot::now();
+    let evaluate_started = Instant::now();
+    let captured = capture(
+        &pending.built.record,
+        &pending.settings,
+        &pending.prefactor,
+        &pending.built.flavour,
+        &pending.built.index_renames,
+        pending.depth,
+    )?;
+    if !captured {
+        return Ok(None);
+    }
+    let mut attempt = pending.attempt.clone();
+    attempt.delta = Some(counted.elapsed());
+    attempt.evaluate_seconds = evaluate_started.elapsed().as_secs_f64();
+    attempt.outcome = Outcome::Value(Atom::Zero);
+    Ok(Some(attempt))
+}
+
 pub(super) fn attempt_evaluate(
     pending: Pending,
     finish: bool,
