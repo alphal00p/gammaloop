@@ -1381,6 +1381,9 @@ impl Grammar {
                     None if base_map.keys().any(|grade| grade.mass_power > 0) => {
                         decline("fractional_reference_mass_power")
                     }
+                    None if exponent.contains_symbol(GS.dim_epsilon) => {
+                        self.analytic_line_taylor(base_map, exponent, stats)
+                    }
                     None => decline("graded_power"),
                 }
             }
@@ -1493,6 +1496,52 @@ impl Grammar {
     }
 
     /// `base^n` by binary powering, truncated.
+    /// A tagged skeleton vertex's line weight `(s0 + r)^e` whose line carries
+    /// the outer momentum (lane-onegraph DESIGN §3): `s0` its grade-zero part
+    /// (a loop-momentum square times `−1/μ²`), `r` the graded rest. The outer
+    /// Taylor expansion, truncated at the boundary degree, is
+    /// `s0^e Σ_n C(e, n) r^n s0^(−n)`; `s0^(−n)` is written as
+    /// `(−μ²)^n (−μ² s0)^(−n)` (a different base: an integer power of the
+    /// line square, never merged into the ε-power, which vakint marks).
+    fn analytic_line_taylor(
+        &mut self,
+        base_map: GradedMap,
+        exponent: AtomView<'_>,
+        stats: &mut BoundaryStats,
+    ) -> std::result::Result<GradedMap, Fail> {
+        let exponent = self.scalar(exponent)?;
+        let mut rest = base_map;
+        let Some(s0) = rest.remove(&Grade::default()) else {
+            return decline("analytic_line:no_grade_zero");
+        };
+        if s0.is_zero() {
+            return decline("analytic_line:no_grade_zero");
+        }
+        let mu = Atom::var(GS.mu_r_sq);
+        let square = (-&mu * &s0).expand();
+        let weight = s0.pow(&exponent);
+        let mut result = BTreeMap::<Grade, Vec<Atom>>::new();
+        let mut binomial = Atom::num(1);
+        let mut n: u64 = 0;
+        loop {
+            let term = self.power(&rest, n, stats)?;
+            if term.is_empty() {
+                break;
+            }
+            let factor = &weight * &binomial * (-&mu).pow(Atom::num(n as i64))
+                * square.pow(Atom::num(-(n as i64)));
+            for (grade, coefficient) in term {
+                result.entry(grade).or_default().push(&coefficient * &factor);
+            }
+            binomial = binomial * (&exponent - Atom::num(n as i64)) / Atom::num(n as i64 + 1);
+            n += 1;
+            if n as usize > self.degree {
+                break;
+            }
+        }
+        Ok(collect_map(result))
+    }
+
     fn power(
         &mut self,
         base: &GradedMap,
