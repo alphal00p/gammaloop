@@ -662,3 +662,186 @@ fn moving_markers_follow_the_taylor_step() {
         }
     }
 }
+
+/// The owner's stronger reading: the marker's derivative set to zero even
+/// when the marked line carries the external momentum. Each moving case of
+/// [`moving_markers_follow_the_taylor_step`] (one-loop records: both lines of
+/// a one-loop skeleton; two-loop records) evaluated with the marker held
+/// constant, against the routing-independent value (the same record rerouted
+/// so the marked line is p-free). Prints whether they differ and by what.
+#[test]
+fn a_moving_marker_with_its_derivative_forced_to_zero() {
+    let cases: [(&str, &str, &[(usize, usize)], &[(usize, &str)], usize); 3] = [
+        (
+            "q L2 root, one loop (edge 5 = -k+p)",
+            include_str!("fixtures/factorized/q-L2-root-q_L2_5-id2.record.txt"),
+            &[(1, 5)],
+            &[(5, "1,0"), (3, "-1,1")],
+            5,
+        ),
+        (
+            "q L3 root, one loop (edge 5 = k-p)",
+            include_str!("fixtures/factorized/q-L3-root-q_L3_03-id4.record.txt"),
+            &[(1, 2)],
+            &[(2, "1,0"), (5, "1,-1"), (9, "1,-1")],
+            5,
+        ),
+        (
+            "q L3 root2, two loops (edge 8 = k1+k2-p)",
+            ROOT_3_INSERTION,
+            &[(1, 2), (2, 5)],
+            &[(2, "1,0,0"), (3, "-1,0,1"), (4, "1,0,-1"), (8, "1,1,-1")],
+            8,
+        ),
+    ];
+    for (name, text, basis, momenta, edge) in cases {
+        let dump = record(text);
+        let other = record(&rerouted_basis(text, basis, momenta));
+        let loops = dump.loops();
+        let carries = |v: &FactorizedNumerator| {
+            v.edge(edge).unwrap().momentum[loops..]
+                .iter()
+                .any(|c| *c != 0)
+        };
+        let (moving, fixed) = if carries(&dump) {
+            (dump, other)
+        } else {
+            (other, dump)
+        };
+        let free = (0..moving.vertices.len())
+            .find(|&i| {
+                moving
+                    .insertions
+                    .iter()
+                    .all(|ins| ins.vertex != moving.vertices[i].id)
+            })
+            .unwrap();
+        for m in 1..=2 {
+            let factor = marker(&moving, edge, m);
+            let at = |v: &FactorizedNumerator| {
+                let mut v = v.clone();
+                v.vertices[free].factor = &v.vertices[free].factor * &factor;
+                v
+            };
+            let (moved, established) = (at(&moving), at(&fixed));
+            let label = format!("{name} m={m}");
+            within(300, &label.clone(), move || {
+                let settings = super::marker_tests::settings(RustRedMasterMode::Symbolic);
+                let value_of = |v: &FactorizedNumerator| {
+                    evaluate_factorized_closure(
+                        &VAKINT,
+                        &settings,
+                        std::slice::from_ref(v),
+                        &[v.prefactor.total()],
+                    )
+                    .unwrap()
+                    .records[0]
+                        .vakint_value
+                        .expand()
+                };
+                let truth = value_of(&established);
+                let rule = value_of(&moved);
+                crate::p_integral::factorized::FORCE_ZERO_DERIVATIVE.with(|f| f.set(true));
+                let zero = value_of(&moved);
+                crate::p_integral::factorized::FORCE_ZERO_DERIVATIVE.with(|f| f.set(false));
+                assert_eq_exact(
+                    &format!("{label}: derivative rule = p-free routing"),
+                    &truth,
+                    &rule,
+                );
+                let difference = (&truth - &zero).expand();
+                eprintln!(
+                    "FORCED_ZERO {label}: forced-zero {} the routing-independent value; difference = {}",
+                    if difference.is_zero() { "EQUALS" } else { "DIFFERS FROM" },
+                    difference
+                );
+                assert!(
+                    !difference.is_zero(),
+                    "{label}: forced zero equals the value"
+                );
+            });
+        }
+    }
+}
+
+/// `q_e · q_e` in the record's notation (a contracted slot pair on a fresh
+/// half-edge label), built from a `Q(x, mink(D, hedge(h, 1)))` of the record.
+fn line_square(value: &FactorizedNumerator, edge: usize, label: i64) -> Atom {
+    let mut found = None;
+    for factor in value.vertices.iter().map(|v| &v.factor).chain(value.edges.iter().map(|e| &e.factor)) {
+        factor.visitor(&mut |part| {
+            if found.is_none()
+                && let AtomView::Fun(f) = part
+                && f.get_symbol().get_name() == crate::p_integral::factorized::names::MOMENTUM
+                && f.get_nargs() == 2
+                && let Some(AtomView::Fun(slot)) = f.iter().nth(1)
+                && slot.get_nargs() == 2
+                && let Some(AtomView::Fun(index)) = slot.iter().nth(1)
+                && index.get_nargs() == 2
+            {
+                found = Some((
+                    f.get_symbol(),
+                    slot.get_symbol(),
+                    slot.iter().next().unwrap().to_owned(),
+                    index.get_symbol(),
+                ));
+            }
+            found.is_none()
+        });
+    }
+    let (q, mink, dimension, hedge) = found.expect("an indexed momentum");
+    let one = function!(q, Atom::num(edge as i64), function!(mink, dimension, function!(hedge, Atom::num(label), Atom::num(1))));
+    &one * &one
+}
+
+/// A marked line pinched by the numerator (integer part n − 1 = 0 of the
+/// line, the record power n = 1 times `q_e²`) and carrying the external
+/// momentum: the line enters the Taylor series at `n + mε` and the routed
+/// numerator `q_e²` is expanded in λ with the other factors, so the product is
+/// the series of `(q²)^(−mε)` alone. (A record cannot state power 0 on an
+/// internal line: n ≤ 0 arises only as such a pinch.) The one-loop record
+/// with three lines, against the same record rerouted so edge 5 is p-free,
+/// and with the derivative forced to zero.
+#[test]
+fn a_moving_marker_on_a_pinched_line() {
+    let text = include_str!("fixtures/factorized/q-L3-root-q_L3_03-id4.record.txt");
+    let fixed = record(text);
+    let moving = record(&rerouted_basis(text, &[(1, 2)], &[(2, "1,0"), (5, "1,-1"), (9, "1,-1")]));
+    for (what, squares) in [("q5^2", 1), ("q5^4", 2)] {
+        for m in 1..=2 {
+            let mut factor = marker(&moving, 5, m);
+            for i in 0..squares {
+                factor = &factor * line_square(&moving, 5, 990 + i);
+            }
+            let free = (0..fixed.vertices.len())
+                .find(|&i| fixed.insertions.iter().all(|ins| ins.vertex != fixed.vertices[i].id))
+                .unwrap();
+            let at = |v: &FactorizedNumerator| {
+                let mut v = v.clone();
+                v.vertices[free].factor = &v.vertices[free].factor * &factor;
+                v
+            };
+            let (a, b) = (at(&fixed), at(&moving));
+            let label = format!("pinched {what} m={m}");
+            within(300, &label.clone(), move || {
+                let settings = super::marker_tests::settings(RustRedMasterMode::Symbolic);
+                let value_of = |v: &FactorizedNumerator| {
+                    evaluate_factorized_closure(&VAKINT, &settings, std::slice::from_ref(v), &[v.prefactor.total()])
+                        .unwrap_or_else(|error| panic!("{label}: {error}"))
+                        .records[0]
+                        .vakint_value
+                        .expand()
+                };
+                let truth = value_of(&a);
+                let rule = value_of(&b);
+                crate::p_integral::factorized::FORCE_ZERO_DERIVATIVE.with(|f| f.set(true));
+                let zero = value_of(&b);
+                crate::p_integral::factorized::FORCE_ZERO_DERIVATIVE.with(|f| f.set(false));
+                assert_eq_exact(&format!("{label}: moving = p-free routing"), &truth, &rule);
+                let difference = (&truth - &zero).expand();
+                eprintln!("PINCHED {label}: EQ; forced zero differs by {difference}");
+                assert!(!difference.is_zero(), "{label}: forced zero equals the value");
+            });
+        }
+    }
+}
