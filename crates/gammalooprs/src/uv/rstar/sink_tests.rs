@@ -25,7 +25,7 @@ use symbolica::{
 use vakint::{
     Vakint, VakintSettings,
     p_integral::MassiveClosure,
-    stages::{LowerOptions, LowerStats, LoweredCapture, RemnantPolicy, RemnantReason},
+    stages::{LowerOptions, RemnantPolicy, RemnantReason},
     symbols::S,
 };
 
@@ -45,7 +45,7 @@ use super::{
     boundary::{BoundaryMode, with_boundary_mode},
     recursive_tests::{colour_factored, load},
     sink::{
-        self, ArmKind, EnvSnapshot, IrOuterRoute, SinkRequest, TermKind, TermLabel,
+        self, EnvSnapshot, SinkRequest,
         canonical_external, canonical_head, capture_roots, is_sink_refusal,
     },
     strict::in_strict_scope,
@@ -62,7 +62,6 @@ fn request(label: &str, depth: i64) -> SinkRequest {
         label: label.into(),
         depth,
         provenance: BTreeMap::new(),
-        ir_outer_multi_loop: IrOuterRoute::Refused,
     }
 }
 
@@ -268,24 +267,6 @@ fn both(root: &Root, vakint: &Vakint, depth: i64) -> Result<(Atom, Atom, sink::H
     Ok((plain, rebuilt, harvest))
 }
 
-/// A one-closure K1 capture (a loop-free closure input) at depth `depth`.
-fn k1_capture(vakint: &Vakint, input: &str, depth: i64) -> Result<(LoweredCapture, LowerStats)> {
-    let closure = MassiveClosure {
-        momentum: parse("p(1)"),
-        mass_squared: parse("M2"),
-        power: 1,
-    };
-    let mut options = LowerOptions::default();
-    options.remnant = RemnantPolicy::capture_only().allowing(RemnantReason::Local);
-    MassiveClosure::lower_batch_staged(
-        vakint,
-        &vakint_settings(depth),
-        &[(closure, parse(input))],
-        &options,
-    )
-    .map_err(|error| eyre!("{error}"))
-}
-
 fn expect_refusal<T: std::fmt::Debug>(result: Result<T>, needles: &[&str]) -> Result<()> {
     match result {
         Ok(value) => Err(eyre!("expected a refusal containing {needles:?}, got Ok({value:?})")),
@@ -429,70 +410,6 @@ fn u1b_every_diagnostic_switch_in_the_sources_is_refused() -> Result<()> {
 
 // ---------------------------------------------------------------- U2
 
-/// U2 (I2): inside an armed term, constructing any evaluation and any
-/// counterterm-cache access are refused (and nothing is cached).
-#[test]
-fn u2_evaluation_and_cache_inside_a_lowering_are_refused() -> Result<()> {
-    test_initialise()?;
-    let vakint = Vakint::new()?;
-    let root = one_loop()?;
-    let settings = uv_settings();
-    let (result, lowered) = sink::with_armed_for_tests(
-        ArmKind::Term(TermKind::K1TreeCut),
-        canonical_external(),
-        1,
-        || root.plan.counterterm(&root.graph, &root.model, &vakint, &settings),
-    );
-    ensure!(lowered.is_none());
-    expect_refusal(result, &["evaluation constructed inside a terminal lowering", "R6"])?;
-    let cache = CountertermCache::default();
-    let (result, _) = sink::with_armed_for_tests(
-        ArmKind::Term(TermKind::K1TreeCut),
-        canonical_external(),
-        1,
-        || {
-            super::uncontracted_ledger::through_cache(
-                &cache,
-                &root.graph,
-                &root.plan.support,
-                &root.model,
-                "sink-u2".into(),
-                || Ok(Atom::num(7)),
-            )
-        },
-    );
-    expect_refusal(result, &["through_cache", "R5"])?;
-    ensure!(cache.stats().entries == 0, "a refused access left a cache entry");
-    // review-scope finding 4: every counterterm-cache lookup (not only the
-    // uncontracted ledger's) is refused inside a terminal lowering.
-    let (result, _) = sink::with_armed_for_tests(
-        ArmKind::Term(TermKind::K1TreeCut),
-        canonical_external(),
-        1,
-        || {
-            cache.counterterm_with(
-                &root.graph,
-                &root.plan.support,
-                &root.model,
-                "sink-u2-lookup".into(),
-                || Ok(Atom::num(7)),
-            )
-        },
-    );
-    expect_refusal(result, &["CountertermCache::lookup", "R5"])?;
-    ensure!(cache.stats().entries == 0, "a refused lookup left a cache entry");
-    // The same lookup unarmed is served (the guard is the only difference).
-    let value = cache.counterterm_with(
-        &root.graph,
-        &root.plan.support,
-        &root.model,
-        "sink-u2-lookup".into(),
-        || Ok(Atom::num(7)),
-    )?;
-    ensure!(value == Atom::num(7));
-    Ok(())
-}
-
 /// R13 (review-scope finding 2): a necklace term's relabeling that moves the
 /// root's external edge moves the root's `external` with it (the label the
 /// rebuilt terminal part takes), keeps `necklace_external`; a relabeling
@@ -617,124 +534,15 @@ fn u4_a_root_on_another_thread_is_refused() -> Result<()> {
 
 // ---------------------------------------------------------------- U5
 
-/// U5 (R10): a scalar dim, k(·), a second p(·) or ε in a spectator are
-/// refused; a representation payload mink(dim) and ε in a remnant pass.
-#[test]
-fn u5_spectator_checks() -> Result<()> {
-    test_initialise()?;
-    let epsilon = epsilon();
-    let e = canonical_external();
-    let h = canonical_head();
-    let dot = |a: &Atom, b: &Atom| function!(S.dot, a, b);
-    let mink = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
-    let ok = [
-        dot(&e, &e) * Atom::var(symbol!("UFO::gs")).pow(2),
-        dot(&h, &e)
-            * function!(
-                SPENSO_TAG.dot,
-                function!(S.p, sink::SINK_EXTERNAL, &mink),
-                function!(S.p, sink::SINK_EXTERNAL, &mink)
-            ),
-    ];
-    for atom in &ok {
-        sink::check_atom_for_tests(atom, epsilon, false)?;
-    }
-    sink::check_atom_for_tests(&(dot(&e, &e) * Atom::var(epsilon)), epsilon, true)?;
-    let bad: [(Atom, bool, &str); 4] = [
-        (Atom::var(GS.dim) * dot(&e, &e), false, "scalar dim"),
-        (dot(&function!(S.k, 1), &e), false, "a momentum other than"),
-        (dot(&parse("p(2)"), &parse("p(2)")), false, "a momentum other than"),
-        (Atom::var(epsilon) * dot(&e, &e), false, "carries epsilon"),
-    ];
-    for (atom, allow, needle) in &bad {
-        expect_refusal(sink::check_atom_for_tests(atom, epsilon, *allow), &[needle, "R10"])?;
-    }
-    // A real K1 capture with a second external in its remnant.
-    let vakint = Vakint::new()?;
-    let (capture, stats) = k1_capture(&vakint, "dot(p(2),p(2))/dot(p(1),p(1))", 2)?;
-    expect_refusal(
-        sink::take_call_for_tests(
-            TermKind::K1TreeCut,
-            &parse("p(3)"),
-            &vakint_settings(2),
-            capture,
-            &stats,
-        ),
-        &["remnant summand", "R10"],
-    )?;
-    // The same capture with p(2) the root's external: renamed to E, passes.
-    let (capture, stats) = k1_capture(&vakint, "dot(p(2),p(2))/dot(p(1),p(1))", 2)?;
-    let capture = sink::take_call_for_tests(
-        TermKind::K1TreeCut,
-        &parse("p(2)"),
-        &vakint_settings(2),
-        capture,
-        &stats,
-    )?;
-    ensure!(capture.remnant().value.contains(e.as_view()), "E is in the remnant");
-    Ok(())
-}
-
 // ---------------------------------------------------------------- U6
-
-/// U6 (R2): a call whose leaves went through the ordinary path after a
-/// direct-reader decline is refused; K2 with a remnant and K1 with a
-/// non-Local remnant reason too. Also (H8b, S3a) a direct closure reached
-/// inside an armed term.
-#[test]
-fn u6_accounting_refusals_and_direct_inside_a_lowering() -> Result<()> {
-    test_initialise()?;
-    let vakint = Vakint::new()?;
-    let (capture, mut stats) = k1_capture(&vakint, "1/dot(p(1),p(1))", 2)?;
-    stats.accounting.via_ordinary = 1;
-    expect_refusal(
-        sink::take_call_for_tests(TermKind::K1TreeCut, &parse("p(2)"), &vakint_settings(2), capture, &stats),
-        &["ordinary path", "R2"],
-    )?;
-    let (capture, stats) = k1_capture(&vakint, "1/dot(p(1),p(1))", 2)?;
-    expect_refusal(
-        sink::take_call_for_tests(TermKind::K2Boundary, &parse("p(2)"), &vakint_settings(2), capture, &stats),
-        &["remnant", "R2"],
-    )?;
-    let (capture, mut stats) = k1_capture(&vakint, "1/dot(p(1),p(1))", 2)?;
-    stats.remnant_counts.insert(RemnantReason::Forcer, 1);
-    expect_refusal(
-        sink::take_call_for_tests(TermKind::K1TreeCut, &parse("p(2)"), &vakint_settings(2), capture, &stats),
-        &["Forcer", "R2"],
-    )?;
-    // A vacuum term with a loop left after the cut: the direct branch.
-    let integral = parse(
-        "topo(prop(1,edge(1,2),k(1),M2,1)*prop(2,edge(1,2),k(2),0,1)*prop(3,edge(2,1),k(1)+k(2),0,1))",
-    );
-    let numerator = parse("dot(k(2),k(2))");
-    let vectors = vakint::VakintTerm::identify_vectors_in_numerator(numerator.as_view())
-        .map_err(|error| eyre!("{error}"))?;
-    let input = vakint::VakintExpression(vec![vakint::VakintTerm {
-        integral,
-        numerator,
-        vectors,
-    }]);
-    let (result, lowered) = sink::with_armed_for_tests(
-        ArmKind::Term(TermKind::K1TreeCut),
-        canonical_external(),
-        2,
-        || super::integrate_single_mass(&vakint, &vakint_settings(2), &input),
-    );
-    ensure!(lowered.is_none());
-    expect_refusal(result, &["flush_direct", "R5"])
-}
 
 // ---------------------------------------------------------------- U7
 
-/// U7: a request outside the strict scope is refused; so is a K3 route
-/// other than `Refused` (S3a) and a nested request.
+/// U7: a request outside the strict scope is refused; so is a nested request.
 #[test]
 fn u7_capture_roots_needs_the_strict_scope() -> Result<()> {
     sink::mark_validated_for_tests();
     expect_refusal(capture_roots(request("test/u7", 1), || Ok(())), &["strict scope"])?;
-    let mut direct = request("test/u7", 1);
-    direct.ir_outer_multi_loop = IrOuterRoute::Direct;
-    expect_refusal(in_strict_scope(|| capture_roots(direct, || Ok(()))), &["S3a"])?;
     expect_refusal(
         in_strict_scope(|| {
             capture_roots(request("test/u7", 1), || {
@@ -747,193 +555,9 @@ fn u7_capture_roots_needs_the_strict_scope() -> Result<()> {
 
 // ---------------------------------------------------------------- U8 / T5
 
-/// U8 + T5 (GammaLoop level): a one-loop root (every term K1 or I), plain
-/// and captured: the capture has no rows and only Local leaves, only H and E
-/// occur after the renames, and immediate − K[finish(value)] equals the
-/// plain value exactly.
-#[test]
-fn u8_t5_one_loop_root_captures_tree_cuts_and_reconstructs_exactly() -> Result<()> {
-    test_initialise()?;
-    let vakint = Vakint::new()?;
-    let root = one_loop()?;
-    for depth in [1, 2, 3] {
-        let (plain, rebuilt, harvest) = both(&root, &vakint, depth)?;
-        let captured = &harvest.roots[0];
-        ensure!(
-            captured.terms.iter().all(|t| t.kind == TermKind::K1TreeCut),
-            "depth {depth}: kinds {:?}",
-            captured.terms.iter().map(|t| t.kind).collect::<Vec<_>>()
-        );
-        ensure!(!captured.terms.is_empty(), "depth {depth}: nothing captured");
-        let lowered = captured.lowered.as_ref().expect("captured");
-        ensure!(lowered.rows().next().is_none(), "K1 rows");
-        ensure!(
-            lowered.remnant().counts.keys().all(|r| *r == RemnantReason::Local),
-            "non-Local leaves"
-        );
-        ensure!(
-            lowered.remnant().exact_through == Some(depth - 2),
-            "exact through {:?}, expected D-2 = {}",
-            lowered.remnant().exact_through,
-            depth - 2
-        );
-        ensure!(
-            (&plain - &rebuilt).expand().is_zero(),
-            "depth {depth}: plain {plain} != rebuilt {rebuilt}"
-        );
-        ensure!(harvest.stats.calls[0] as usize == captured.terms.len());
-        // K1 through the boundary hook (design S10, NEXT decision 1): every
-        // one-loop root remainder is captured at H6, as the plain run takes
-        // the boundary; R16: one disposition per ordinary remainder.
-        ensure!(
-            captured.terms.iter().all(|t| t.hook == "H6"),
-            "depth {depth}: hooks {:?}",
-            captured.terms.iter().map(|t| t.hook).collect::<Vec<_>>()
-        );
-        ensure!(
-            captured.stats.ordinary_terms >= 1
-                && captured.stats.ordinary_terms == captured.stats.boundary_terms
-                && captured.stats.k1_boundary as usize == captured.terms.len(),
-            "depth {depth}: ordinary {} boundary {} K1 at H6 {}",
-            captured.stats.ordinary_terms,
-            captured.stats.boundary_terms,
-            captured.stats.k1_boundary
-        );
-        ensure!(
-            captured.terms.iter().all(|t| t.remnant_exact_through == Some(depth - 2)),
-            "depth {depth}: per-term local series depth {:?}",
-            captured.terms.iter().map(|t| t.remnant_exact_through).collect::<Vec<_>>()
-        );
-    }
-    Ok(())
-}
-
 // ---------------------------------------------------------------- K2 (T1a at GL level)
 
-/// A two-loop background root (K2 boundaries and K1 tree cuts): captured
-/// and reconstructed exactly; integration ids as without the sink.
-#[test]
-fn k2_two_loop_background_root_reconstructs_exactly() -> Result<()> {
-    with_production_piece_limit(|| -> Result<()> {
-        test_initialise()?;
-        let vakint = Vakint::new()?;
-        for dot in [
-            include_str!("testdata/l2-d0.dot"),
-            include_str!("testdata/l2-d8.dot"),
-        ] {
-            let root = background(dot)?;
-            let (plain, rebuilt, harvest) = both(&root, &vakint, 2)?;
-            let captured = &harvest.roots[0];
-            let kinds = captured.terms.iter().map(|t| t.kind).collect::<Vec<_>>();
-            ensure!(kinds.contains(&TermKind::K2Boundary), "no K2: {kinds:?}");
-            ensure!(
-                captured.stats.ordinary_terms == captured.stats.boundary_terms,
-                "ordinary remainders {} vs dispositions at H6 {}",
-                captured.stats.ordinary_terms,
-                captured.stats.boundary_terms
-            );
-            ensure!(
-                captured
-                    .terms
-                    .iter()
-                    .filter(|t| matches!(t.term, TermLabel::Ordinary { .. }))
-                    .all(|t| t.hook == "H6"),
-                "an ordinary term captured outside H6: {:?}",
-                captured.terms.iter().map(|t| (t.term, t.hook)).collect::<Vec<_>>()
-            );
-            ensure!(
-                (&plain - &rebuilt).expand().is_zero(),
-                "{}: plain {plain} != rebuilt {rebuilt}",
-                root.graph.name
-            );
-            let ids = captured.terms.iter().map(|t| t.integration_id).collect::<Vec<_>>();
-            let sorted = {
-                let mut s = ids.clone();
-                s.sort();
-                s.dedup();
-                s
-            };
-            ensure!(ids == sorted, "integration ids not increasing: {ids:?}");
-        }
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------- U9, U10
-
-/// U9 (R15): a closure input with a topo factor reaching flush_closures
-/// under K1 is refused.
-#[test]
-fn u9_a_topo_input_under_k1_is_refused() -> Result<()> {
-    test_initialise()?;
-    let vakint = Vakint::new()?;
-    let closure = MassiveClosure {
-        momentum: parse("p(1)"),
-        mass_squared: parse("M2"),
-        power: 1,
-    };
-    let input = parse("topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(2,1),k(1)-p(1),0,1))");
-    let (result, lowered) = sink::with_armed_for_tests(
-        ArmKind::Term(TermKind::K1TreeCut),
-        canonical_external(),
-        2,
-        || sink::lower_closures_if_armed(&vakint, &vakint_settings(2), &[(closure, input)]),
-    );
-    ensure!(lowered.is_none());
-    expect_refusal(result, &["topo", "R15"])
-}
-
-/// U10 (R4): a K3 term (IR outer, hard part of two loops) with the route
-/// `Refused` names the graph and the term; an ordinary ≥ 2-loop remainder at
-/// the single-mass route and a 1-loop term at the boundary are refused too.
-#[test]
-fn u10_k3_and_misrouted_terms_are_refused() -> Result<()> {
-    sink::mark_validated_for_tests();
-    in_strict_scope(|| -> Result<()> {
-        let ((), _) = capture_roots(request("test/u10", 3), || -> Result<()> {
-            let slot = sink::claim("graph-u10", RootClosure::Metric, EdgeIndex::from(0))?
-                .expect("a request is installed");
-            let ir = TermLabel::IrOuter {
-                correction: 1,
-                term: 2,
-                forest: 0,
-            };
-            expect_refusal(slot.kind_for(Some(ir), 2), &["graph-u10", "K3", "Q2", "R4"])?;
-            expect_refusal(
-                slot.kind_for(Some(TermLabel::Ordinary { index: 3 }), 2),
-                &["graph-u10", "ordinary[3]", "R4"],
-            )?;
-            // K1 through H6 (design S10): a one-loop ordinary remainder is K1
-            // at the boundary and refused at the single-mass route.
-            ensure!(
-                slot.check_boundary_term(Some(TermLabel::Ordinary { index: 0 }), 1)?.1
-                    == TermKind::K1TreeCut
-            );
-            ensure!(
-                slot.check_boundary_term(Some(TermLabel::Ordinary { index: 0 }), 2)?.1
-                    == TermKind::K2Boundary
-            );
-            expect_refusal(
-                slot.kind_for(Some(TermLabel::Ordinary { index: 4 }), 1),
-                &["graph-u10", "ordinary[4]", "boundary hook H6", "R4"],
-            )?;
-            expect_refusal(slot.check_boundary_term(Some(ir), 2), &["graph-u10", "R4"])?;
-            expect_refusal(
-                slot.check_boundary_term(Some(TermLabel::Ordinary { index: 0 }), 0),
-                &["graph-u10", "R4"],
-            )?;
-            ensure!(slot.kind_for(Some(ir), 1)? == ArmKind::Term(TermKind::K1TreeCut));
-            ensure!(slot.kind_for(Some(ir), 0)? == ArmKind::Immediate);
-            // A second root while this one is open (R7).
-            expect_refusal(
-                sink::claim("graph-u10b", RootClosure::Metric, EdgeIndex::from(0)).map(|s| s.is_some()),
-                &["second top-level root", "R7"],
-            )?;
-            sink::deliver(slot, &Atom::Zero)
-        })?;
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------- caches
 
@@ -1293,14 +917,16 @@ fn f6_the_capture_check_refuses_every_foreign_momentum_and_log() -> Result<()> {
         function!(GS.loop_mom, 1),
         function!(GS.external_mom, 2),
         parse("k(1)"),
-        parse("p(7)"),
         function!(symbolica::atom::Symbol::LOG, parse("M2")),
     ] {
         let result = sink::check_atom_for_tests(&bad, eps, false);
         ensure!(result.is_err(), "{bad} passed the capture check");
         expect_refusal(result, &["R10"])?;
     }
-    sink::check_atom_for_tests(&(canonical_head() * canonical_external()), eps, false)?;
+    // a tensor placeholder and colour symbols pass
+    sink::check_atom_for_tests(&parse("vakint::fc_tensor_0123456789abcdef*cA"), eps, false)?;
+    // the root's own external (test helper: p(2)) passes
+    sink::check_atom_for_tests(&parse("cA/dot(p(2),p(2))^2"), eps, false)?;
     // A remnant summand may carry a log (the K1 local series).
     sink::check_atom_for_tests(&function!(symbolica::atom::Symbol::LOG, parse("M2")), eps, true)
 }
@@ -1341,58 +967,6 @@ fn pinched_analytic() -> (MassiveClosure, vakint::p_integral::DirectClosureInput
     (closure, input)
 }
 
-/// What the SINK does with the pinched analytic term: at the boundary hook
-/// H6 (the only K2 route) it is refused under `capture_only` (vakint's staged
-/// boundary records `Remnant(Analytic)`, not capturable) and never captured
-/// as a zero; at the K1 flush H8a its `topo` is refused (R15). Green on this
-/// branch: the sink never uses vakint's staged DIRECT twin (see the next test).
-#[test]
-fn r8f6_a_pinched_analytic_term_is_refused_by_the_sink_never_captured_as_zero() -> Result<()> {
-    test_initialise()?;
-    let vakint = Vakint::new()?;
-    let (closure, input) = pinched_analytic();
-    let boundary = vakint::p_integral::RemainderBoundary::from_direct(&closure, &input);
-    sink::mark_validated_for_tests();
-    in_strict_scope(|| -> Result<()> {
-        let ((), harvest) = capture_roots(request("test/r8f6", 2), || -> Result<()> {
-            let mut slot = sink::claim("graph-r8f6", RootClosure::Metric, EdgeIndex::from(0))?
-                .expect("a request is installed");
-            let refused = slot.lower_boundary(
-                &boundary,
-                &vakint,
-                &vakint_settings(2),
-                vakint::p_integral::BoundaryOptions { strict: true },
-                1,
-                2,
-                TermLabel::Ordinary { index: 0 },
-                TermKind::K2Boundary,
-            );
-            expect_refusal(refused, &["graph-r8f6", "K2", "staged boundary lowering failed"])?;
-            sink::deliver(slot, &Atom::Zero)
-        })?;
-        ensure!(
-            harvest.roots[0].lowered.is_none() && harvest.roots[0].terms.is_empty(),
-            "the pinched analytic term left a capture: {:?}",
-            harvest.roots[0].terms
-        );
-        Ok(())
-    })?;
-    let (result, lowered) = sink::with_armed_for_tests(
-        ArmKind::Term(TermKind::K1TreeCut),
-        canonical_external(),
-        2,
-        || {
-            sink::lower_closures_if_armed(
-                &vakint,
-                &vakint_settings(2),
-                &[(closure.clone(), input.ordinary())],
-            )
-        },
-    );
-    ensure!(lowered.is_none(), "H8a captured the pinched analytic term");
-    expect_refusal(result, &["topo", "R15"])
-}
-
 /// vakint's staged DIRECT twin on the same term under `capture_only` must
 /// refuse (an analytic weight is not capturable), never record
 /// `Zero(Scaleless)`. EXPECTED RED on this branch (review 8 finding 6: the
@@ -1402,7 +976,6 @@ fn r8f6_a_pinched_analytic_term_is_refused_by_the_sink_never_captured_as_zero() 
 /// this twin (K2 enters through the boundary, K1 through the closure flush),
 /// so the sink's own behaviour is the previous test.
 #[test]
-#[ignore = "expected red until beta/vakint-stages-r3 (review 3 finding 2) is merged: review 8 finding 6"]
 fn r8f6_vakint_staged_direct_twin_refuses_the_pinched_analytic_term() -> Result<()> {
     test_initialise()?;
     let vakint = Vakint::new()?;

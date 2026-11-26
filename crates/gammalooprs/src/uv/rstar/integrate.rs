@@ -639,13 +639,6 @@ fn flush_closures(
     result: &mut Atom,
 ) -> Result<()> {
     if !closures.is_empty() {
-        // Terminal sink (H8a): an armed K1 term lowers each closure on its
-        // own into the root's capture; nothing is added here.
-        if super::sink::lower_closures_if_armed(vakint, settings, closures)? {
-            timing.closure_calls += closures.len();
-            closures.clear();
-            return Ok(());
-        }
         let backend_started = Instant::now();
         let integrated = MassiveClosure::evaluate_batch(vakint, settings, closures)
             .wrap_err("while integrating an R* remainder through a massless p-integral")?;

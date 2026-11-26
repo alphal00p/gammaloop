@@ -4783,18 +4783,9 @@ impl<'a> Evaluation<'a> {
         counted: vakint::timing::Snapshot,
     ) -> Result<Atom> {
         let loops = remainder.region.loops;
-        // Terminal sink (H6): a claimed root admits ordinary remainders only:
-        // K1 (one loop) and K2 (two or more loops).
-        let sink_term = match &self.terminal {
-            Some(slot) => Some(slot.check_boundary_term(self.term_label, loops)?),
-            None => None,
-        };
         let (value, mut stats, built) = match built {
             Built::Zero(stats) => {
                 self.summary.zero += 1;
-                if let Some(slot) = self.terminal.as_mut() {
-                    slot.note_built_zero();
-                }
                 (Atom::Zero, stats, None)
             }
             Built::Boundary(built, stats) => (Atom::Zero, stats, Some(built)),
@@ -4831,12 +4822,6 @@ impl<'a> Evaluation<'a> {
                     )
                 })?;
             }
-            if skipped && let Some((term, _)) = sink_term {
-                return Err(super::sink::error(format!(
-                    "graph {} term {term}: a census dump skipped the boundary evaluation of a captured root (R5)",
-                    self.graph.name
-                )));
-            }
             if !skipped {
                 // A large remainder runs vakint strict: a pattern decline is
                 // an error, never an `ordinary()` expansion (DESIGN 10c).
@@ -4845,27 +4830,7 @@ impl<'a> Evaluation<'a> {
                         || boundary::is_large(&stats, loops)
                         || super::strict::strict(),
                 };
-                if let (Some(slot), Some((term, kind))) = (self.terminal.as_mut(), sink_term) {
-                    // Terminal sink (H6): lowered at depth D and captured;
-                    // the value added here is 0 (the captured part is the
-                    // bucket's), `finish_tensor` and the id as below.
-                    slot.lower_boundary(
-                        &built.boundary,
-                        self.vakint,
-                        settings,
-                        options,
-                        id,
-                        loops,
-                        term,
-                        kind,
-                    )
-                    .wrap_err_with(|| {
-                        format!(
-                            "while capturing the remainder boundary {id} of {}",
-                            self.graph.name
-                        )
-                    })?;
-                } else {
+                {
                 let (evaluated, reads, hits, phases) =
                     idenso::strict::owned_by_vakint(|| boundary::evaluate_boundary(&built.boundary, self.vakint, settings, options))
                         .wrap_err_with(|| {
