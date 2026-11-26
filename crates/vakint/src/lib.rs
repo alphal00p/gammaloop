@@ -36,6 +36,9 @@ mod master_precision;
 pub mod matad;
 pub mod matad_numerics;
 pub mod p_integral;
+/// The p-integral stages as separate calls with captured boundaries
+/// ([`p_integral::stages`]).
+pub use p_integral::stages;
 pub mod precision;
 mod presentation;
 #[cfg(feature = "feynkit-ingress")]
@@ -643,6 +646,12 @@ pub enum VakintError {
     /// coefficients, or coefficients without the requested digits.
     #[error(transparent)]
     PMasterCatalogue(#[from] p_integral::PMasterCatalogueError),
+    /// Strict mode ([`p_integral::route_census`]): an attempted route
+    /// declined at fallback site `site` and no other route is taken.
+    #[error(
+        "vakint strict mode: fallback site `{site}` reached ({reason}); no alternative route is taken"
+    )]
+    StrictFallback { site: &'static str, reason: String },
     #[error("unknown vakint error")]
     Unknown,
 }

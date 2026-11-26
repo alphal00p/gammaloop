@@ -156,7 +156,9 @@ impl CachedError {
     /// A transient failure, never kept by the cache: an exhausted resource
     /// budget (a `ResourceLimitError` in the chain, also one replayed).
     pub(crate) fn is_transient(&self) -> bool {
-        is_resource_limit(&self.0)
+        // A terminal-sink refusal is a property of the request that was
+        // installed, never of the cached computation: never stored.
+        is_resource_limit(&self.0) || crate::uv::rstar::sink::is_sink_refusal(&self.0)
     }
 }
 
@@ -472,7 +474,7 @@ pub struct CountertermCache {
     /// The route census (`uv::rstar::strict`) of the fill of each entry,
     /// replayed by every hit (beta R2 audit finding 4: a warm entry carried
     /// fewer route entries than a cold one).
-    census: Mutex<HashMap<Key, Arc<BTreeMap<String, u64>>>>,
+    census: Mutex<HashMap<Key, Arc<crate::uv::rstar::strict::OwnedCensus>>>,
 }
 
 /// At most `permits` concurrent computations of counterterms with at least
@@ -893,6 +895,9 @@ impl CountertermCache {
         compute: impl FnOnce() -> Result<(Atom, Option<CacheNote>)>,
         noted: bool,
     ) -> Result<(Atom, CacheLookup)> {
+        // Terminal sink (I2, R5; review-scope finding 4): no counterterm-cache
+        // access inside a terminal lowering. Every lookup passes here.
+        crate::uv::rstar::sink::refuse_if_armed("CountertermCache::lookup")?;
         // Sampled verify: a fresh value is computed in a private cold cache.
         if let Some(cold) = COLD_CACHE.with(|cold| cold.borrow().clone())
             && !std::ptr::eq(Arc::as_ptr(&cold), self)
@@ -947,6 +952,13 @@ impl CountertermCache {
         // removed, the computing lookup returns the error unstored, and a
         // lookup that only waited on that entry computes again under its own
         // budget (MATRIX-R45 review, nested-and-cache finding 1).
+        // Census owner of the fill (sink r7, review 8 finding 7).
+        let owner = if kind.insertion() {
+            crate::uv::rstar::strict::Owner::Insertion
+        } else {
+            crate::uv::rstar::strict::Owner::Child
+        };
+        let compute = move || crate::uv::rstar::strict::with_owner(owner, compute);
         let mut compute = Some(compute);
         let mut rounds = 0_usize;
         // The filler's own value when the open-line transport cannot store it.
@@ -1040,11 +1052,13 @@ impl CountertermCache {
                 let fill_started = Instant::now();
                 // The fill's own route census (its nested lookups replay
                 // theirs), kept with the entry for every later hit.
-                let outer_census = crate::uv::rstar::strict::take_census();
+                // Kept per owner (terminal sink r7): a hit replays each event
+                // under the owner of the fill (child, insertion, ...).
+                let outer_census = crate::uv::rstar::strict::take_owned();
                 let result = compute.take().expect("one computation per lookup")();
-                let fill_census = crate::uv::rstar::strict::take_census();
-                crate::uv::rstar::strict::replay(&outer_census);
-                crate::uv::rstar::strict::replay(&fill_census);
+                let fill_census = crate::uv::rstar::strict::take_owned();
+                crate::uv::rstar::strict::replay_owned(&outer_census);
+                crate::uv::rstar::strict::replay_owned(&fill_census);
                 if result.is_ok() {
                     self.census
                         .lock()
@@ -1210,7 +1224,7 @@ impl CountertermCache {
                 .get(&key)
                 .cloned()
         {
-            crate::uv::rstar::strict::replay(&census);
+            crate::uv::rstar::strict::replay_owned(&census);
             crate::uv::rstar::strict::route("counterterm_cache_hit");
         }
         let canonical = result.as_ref().map_err(CachedError::replay)?;

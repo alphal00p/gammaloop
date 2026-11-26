@@ -58,6 +58,9 @@ mod propagator;
 mod recursive_tests;
 #[cfg(test)]
 mod scalar;
+pub mod sink;
+#[cfg(test)]
+mod sink_tests;
 pub mod strict;
 mod taylor;
 #[cfg(test)]

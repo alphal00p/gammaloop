@@ -319,9 +319,13 @@ pub fn validate_remainder_boundary() -> Result<BoundaryMode> {
 /// - empty, `0` or `off`: none, the path before the production default
 ///   (every child keeps `not_admitted=no_closed_root`);
 /// - `dirac`: children closed by the Dirac closure
-///   (`GAMMALOOP_UV_CHILD_CLOSURE=dirac`) of Taylor order 0, the vertex
-///   `c gamma^mu` (the degree-1 self-energy keeps the open index `nu` of
-///   `Tr[gamma_nu X]` and is not admitted: `child_open_index`);
+///   (`GAMMALOOP_UV_CHILD_CLOSURE=dirac`): the degree-0 vertex `c gamma^mu`,
+///   and the degree-1 self-energy `c pslash`, whose index `nu` of
+///   `Tr[gamma_nu X]` is closed with the crown momentum `p` after the
+///   Taylor step (`Tr[pslash X]` at degree 2, normalisation `1/(Tr[1] p^2)`;
+///   beta skeleton mode B.4, formerly not admitted as `child_open_index`;
+///   with `GAMMALOOP_UNCONTRACTED_NUMERATOR` on the self-energy keeps the
+///   open index and that decline);
 /// - `closed` (also unset): also children closed by the isotropic closure
 ///   (`GAMMALOOP_UV_CHILD_CLOSURE=isotropic,dirac`): a degree-0 four-slot
 ///   child through its three scalar metric channels, whose channel markers
@@ -2080,8 +2084,12 @@ pub(super) fn build_boundary(
     // whose radial factor `dot(p,p)` is a function but not a topology.
     for pattern in &patterns {
         match closure_route(&pattern.cut, true)? {
-            ClosureRoute::Direct => {}
-            ClosureRoute::Tree | ClosureRoute::Legacy => {
+            // A tree cut (a one-loop remainder): vakint closes the loop-free
+            // pattern exactly and refuses, in every mode, any cut that is not
+            // a rational times integer powers of the closing square (lane
+            // vakint-single-route, fix B).
+            ClosureRoute::Direct | ClosureRoute::Tree => {}
+            ClosureRoute::Legacy => {
                 declined!(Decline::new(
                     "cut",
                     "a non-topo cut (a tree cut's radial factor)"
@@ -2491,7 +2499,11 @@ pub(super) fn build_boundary(
             }
             true
         });
-        if heads.len() != 1 || !heads.contains(&closing.momentum) {
+        // A tree cut (a one-loop remainder, no `topo`) of the massive line
+        // alone is the number 1: no head at all.
+        let tree_without_head =
+            heads.is_empty() && !pattern.topology.contains_symbol(S.topo);
+        if !tree_without_head && (heads.len() != 1 || !heads.contains(&closing.momentum)) {
             declined!(Decline::new("verify", "vakint_contract:cut_head"));
         }
         if pattern.closure_power < 1 {

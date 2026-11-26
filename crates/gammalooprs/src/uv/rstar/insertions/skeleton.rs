@@ -327,7 +327,12 @@ impl PropagatorInsertionEvaluator {
             .map(|hole| hole.row.truncated(depth))
             .collect::<Result<Vec<_>>>()?;
         let mut sum = Atom::Zero;
-        for (term, maps) in necklace_terms(skeleton, holes, &rows)? {
+        for (necklace, (term, maps)) in necklace_terms(skeleton, holes, &rows)?
+            .into_iter()
+            .enumerate()
+        {
+            // Terminal sink (H11): the roots of this necklace term.
+            crate::uv::rstar::sink::begin_necklace(necklace);
             let graph = term.to_gamma_loop_graph(None, true)?;
             let mut plan = RStarPlan::with_automatic_edge(&graph, term.model(), &self.settings)?;
             if let Some(cache) = &self.counterterm_cache {
@@ -347,6 +352,15 @@ impl PropagatorInsertionEvaluator {
                     })
                 },
             )?;
+            // Terminal sink (H11, R13): the restore is the identity on the
+            // captured part (canonical labels only).
+            crate::uv::rstar::sink::end_necklace(|atom: &Atom| -> Result<Atom> {
+                let mut atom = atom.clone();
+                for map in maps.iter().rev() {
+                    atom = map.restore_atom(&atom)?;
+                }
+                Ok(atom)
+            })?;
             for map in maps.iter().rev() {
                 tagged = map.restore_atom(&tagged)?;
             }

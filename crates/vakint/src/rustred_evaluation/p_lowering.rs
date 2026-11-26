@@ -177,6 +177,19 @@ fn number(view: AtomView) -> Result<(Rational, bool), Declined> {
     }
 }
 
+/// lane vsr-a: a machine-size Gaussian rational `a + b𝑖` as `(a, b)`.
+fn gaussian(view: AtomView) -> Option<(Rational, Rational)> {
+    match view {
+        AtomView::Num(number) => match number.get_coeff_view() {
+            CoefficientView::Natural(nr, dr, ni, di) => {
+                Some((Rational::from((nr, dr)), Rational::from((ni, di))))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn fits_natural(value: &Rational) -> bool {
     matches!(value.numerator_ref(), Integer::Single(_))
         && matches!(value.denominator_ref(), Integer::Single(_))
@@ -711,16 +724,36 @@ impl<C: Coef> Reader<'_, C> {
     fn term_factors(&mut self, factors: Vec<AtomView<'_>>) -> Result<PolyC<C>, Declined> {
         let mut value = C::one();
         let mut imaginary = false;
+        // lane vsr-a: the term is `𝑖^imaginary · (value + 𝑖·other)`; `other`
+        // is set once a machine-size `a + b𝑖` with both parts is read
+        // (Symbolica collects `x·d + 𝑖x·d` into `(1+𝑖)·x·d`).
+        let mut other: Option<C> = None;
         let mut spectators = Vec::new();
         let mut loops = Vec::new();
         for factor in factors {
             match factor {
                 AtomView::Num(_) => {
+                    if let Some((a, b)) =
+                        gaussian(factor).filter(|(a, b)| !a.is_zero() && !b.is_zero())
+                    {
+                        let (a, b) = (C::from_rational(&a)?, C::from_rational(&b)?);
+                        let o = other.take().unwrap_or_else(C::zero);
+                        let mut real = value.mul(&a);
+                        real.add(&o.mul(&b).neg());
+                        let mut unit = value.mul(&b);
+                        unit.add(&o.mul(&a));
+                        value = real;
+                        other = Some(unit);
+                        continue;
+                    }
                     let (number, phase) = number(factor)?;
-                    value = value.mul(&C::from_rational(&number)?);
+                    let number = C::from_rational(&number)?;
+                    value = value.mul(&number);
+                    other = other.map(|o| o.mul(&number));
                     if phase {
                         if imaginary {
                             value = value.neg();
+                            other = other.map(C::neg);
                         }
                         imaginary = !imaginary;
                     }
@@ -742,6 +775,12 @@ impl<C: Coef> Reader<'_, C> {
         // Smallest factors first.
         loops.sort_by_key(|poly| poly.len());
         let mut product = PolyC::<C>::from([((spectator, 0), value)]);
+        if let Some(other) = other {
+            // `𝑖^imaginary · 𝑖 · other`, with `𝑖·𝑖 = -1`.
+            let other = if imaginary { other.neg() } else { other };
+            product.retain(|_, value| !value.is_zero());
+            add_into(&mut product, (spectator ^ IMAGINARY, 0), other);
+        }
         for poly in loops {
             product = self.multiply(&product, &poly)?;
         }
@@ -1187,7 +1226,13 @@ pub(crate) fn lower_closure_source(
                         &cut.factor,
                         stats,
                     ) {
-                        Ok(polynomial) => polynomial,
+                        Ok(polynomial) => {
+                            // The same numerator read over exact rationals.
+                            crate::p_integral::route_census::widen(
+                                crate::p_integral::route_census::Site::ReadI128ToRational,
+                            );
+                            polynomial
+                        }
                         Err(declined) => return Ok(Err(declined)),
                     }
                 }
@@ -1295,7 +1340,7 @@ pub(crate) fn lower_closure_source(
     // canonical loop monomial and symbolic part.
     let epsilon = vk_symbol!(&settings.epsilon_symbol);
     let head_square = function!(S.dot, &cut.head, &cut.head);
-    let mut images = HashMap::<u32, Rc<Vec<(Atom, Atom, Rational)>>>::new();
+    let mut images = HashMap::<u32, Rc<Vec<(Atom, Atom, Rational, bool)>>>::new();
     let mut monomials = Spectators::new();
     let mut bases = Spectators::new();
     let mut powered = HashMap::<(u32, u32), u32>::new();
@@ -1313,14 +1358,14 @@ pub(crate) fn lower_closure_source(
                     Ok(transformed) => transformed,
                     Err(declined) => return Ok(Err(declined)),
                 };
-                let terms = Rc::new(spectator_terms(&transformed, epsilon));
+                let terms = Rc::new(unit_phases(spectator_terms(&transformed, epsilon)));
                 images.insert(id, Rc::clone(&terms));
                 terms
             }
         };
         let j = (packed >> J_SHIFT) as u32;
         let loop_monomial = packed & loop_mask;
-        for (monomial, basis, coefficient) in image.iter() {
+        for (monomial, basis, coefficient, unit) in image.iter() {
             let monomial_id = monomials.intern(monomial.clone());
             let monomial_id = *powered.entry((monomial_id, j)).or_insert_with(|| {
                 if j == 0 {
@@ -1336,10 +1381,11 @@ pub(crate) fn lower_closure_source(
                 .entry((loop_monomial, monomial_id, basis_id))
                 .or_insert_with(|| (Rational::zero(), Rational::zero()));
             let contribution = &value * coefficient;
-            if imaginary {
-                entry.1 += &contribution;
-            } else {
-                entry.0 += &contribution;
+            // The phase `𝑖^imaginary · 𝑖^unit` ([`unit_phases`]): `𝑖·𝑖 = -1`.
+            match (imaginary, *unit) {
+                (false, false) => entry.0 += &contribution,
+                (true, true) => entry.0 -= &contribution,
+                _ => entry.1 += &contribution,
             }
         }
     }
@@ -1384,38 +1430,34 @@ pub(crate) fn lower_closure_source(
     let mut bucket_terms = Vec::<Vec<(u128, Rational)>>::new();
     let mut distinct = ahash::AHashSet::<u128>::new();
     for ((loop_monomial, monomial_id, basis_id), (real, imaginary)) in merged {
-        let (value, phase) = match (real.is_zero(), imaginary.is_zero()) {
-            (true, true) => continue,
-            (false, true) => (real, false),
-            (true, false) => (imaginary, true),
-            (false, false) => {
+        // lane vsr-a: a coefficient with real and imaginary parts `a + b𝑖`
+        // goes to the buckets of `monomial` (a) and `𝑖·monomial` (b).
+        for (value, phase) in [(real, false), (imaginary, true)] {
+            if value.is_zero() {
+                continue;
+            }
+            if !fits_natural(&value) {
                 return Ok(Err(Declined(
-                    "a canonical coefficient with real and imaginary parts",
+                    "a canonical coefficient beyond a machine rational",
                 )));
             }
-        };
-        if !fits_natural(&value) {
-            return Ok(Err(Declined(
-                "a canonical coefficient beyond a machine rational",
-            )));
+            let r = degree(loop_monomial, count) as i64;
+            let scale_power = 2 * loops as i64 - total_power + r;
+            distinct.insert(loop_monomial);
+            let next = bucket_terms.len();
+            let bucket = *bucket_ids
+                .entry((monomial_id, phase, scale_power, basis_id))
+                .or_insert_with(|| {
+                    bucket_terms.push(Vec::new());
+                    next
+                });
+            bucket_terms[bucket].push((loop_monomial, value));
         }
-        let r = degree(loop_monomial, count) as i64;
-        let scale_power = 2 * loops as i64 - total_power + r;
-        distinct.insert(loop_monomial);
-        let next = bucket_terms.len();
-        let bucket = *bucket_ids
-            .entry((monomial_id, phase, scale_power, basis_id))
-            .or_insert_with(|| {
-                bucket_terms.push(Vec::new());
-                next
-            });
-        bucket_terms[bucket].push((loop_monomial, value));
     }
     stats.distinct_monomials += distinct.len();
     // lane prune: with zero-sector pruning on, the census table of the top
     // (unknown: nothing is pruned). A lowering whose buckets share a channel
-    // and ε-basis is declined below when its buckets are not empty; pruning
-    // could empty one and so change that decline: such a lowering does not
+    // and ε-basis (summed below; lane vsr-a: no longer declined) does not
     // prune.
     let prune_mode = zero_prune();
     let zero_table = match prune_mode {
@@ -1476,7 +1518,12 @@ pub(crate) fn lower_closure_source(
             .and_then(|integer| substitute_integer(&terms, count, integer, &work))
         {
             Some(substituted) => substituted,
-            None => substitute(&mut terms, count, &forms, &work),
+            None => {
+                crate::p_integral::route_census::widen(
+                    crate::p_integral::route_census::Site::SlotsIntegerToRational,
+                );
+                substitute(&mut terms, count, &forms, &work)
+            }
         };
         // lane prune, `VAKINT_P_ZERO_PRUNE=check`: the bucket substituted
         // without pruning has the same keys outside zero sectors, with the
@@ -1575,13 +1622,27 @@ pub(crate) fn lower_closure_source(
             .or_default();
         target.integrals = BTreeSet::from([integral.clone()]);
         let basis = bases.atoms[basis_id as usize].clone();
-        let previous = target.by_basis.insert(basis, inputs);
-        if previous.is_some() {
-            return Ok(Err(Declined(
-                "two spectator classes share a channel and basis",
-            )));
+        // lane vsr-a: buckets of one channel and basis (after [`unit_phases`]
+        // only a monomial with a number factor beyond a machine rational can
+        // give them) are summed key by key, as the batch fold sums requests
+        // (`fold_requests`): R(A) + R(B) = R(A + B), exactly.
+        match target.by_basis.entry(basis) {
+            std::collections::btree_map::Entry::Vacant(vacant) => {
+                vacant.insert(inputs);
+            }
+            std::collections::btree_map::Entry::Occupied(mut occupied) => {
+                let sum = occupied.get_mut();
+                for (key, value) in inputs {
+                    *sum.entry(key).or_insert_with(Rational::zero) += &value;
+                }
+                sum.retain(|_, value| !value.is_zero());
+            }
         }
     }
+    folded.retain(|_, target| {
+        target.by_basis.retain(|_, inputs| !inputs.is_empty());
+        !target.by_basis.is_empty()
+    });
     stats.folded += folded.len();
     stats.finish_seconds += phase.elapsed().as_secs_f64();
     Ok(Ok(folded))
@@ -1935,6 +1996,46 @@ fn multiply_form(
         }
     }
     next
+}
+
+/// lane vsr-a: the terms `(monomial, basis, value)` of [`spectator_terms`]
+/// with the number factor of each monomial taken out, as a phase:
+/// `(monomial, basis, value, imaginary)`. `spectator_terms` keeps the unit of
+/// a purely imaginary number in the monomial, so an `𝑖` inside a loop-free
+/// spectator sum gave the bucket `(𝑖·m, real)` while the same `𝑖` read as a
+/// top-level number ([`Reader::term_factors`]) gives `(m, imaginary)`: two
+/// buckets with the one channel coefficient `𝑖·m`. Here a Gaussian rational
+/// factor `a + b𝑖` (machine size) of the monomial leaves it as the terms
+/// `(m, basis, value·a, false)` and `(m, basis, value·b, true)`, exactly
+/// (`value·(a + b𝑖)·m`), so that `m · 𝑖^phase` is one-to-one in
+/// `(m, phase)`. Any other number factor stays in the monomial.
+fn unit_phases(terms: Vec<(Atom, Atom, Rational)>) -> Vec<(Atom, Atom, Rational, bool)> {
+    let mut phased = Vec::with_capacity(terms.len());
+    for (monomial, basis, value) in terms {
+        let split = match monomial.as_view() {
+            view @ AtomView::Num(_) => gaussian(view).map(|parts| (parts, Atom::num(1))),
+            AtomView::Mul(product) => product.iter().find_map(gaussian).map(|parts| {
+                let rest = Atom::mul_many(
+                    product
+                        .iter()
+                        .filter(|factor| !matches!(factor, AtomView::Num(_))),
+                );
+                (parts, rest)
+            }),
+            _ => None,
+        };
+        let Some(((real, imaginary), rest)) = split else {
+            phased.push((monomial, basis, value, false));
+            continue;
+        };
+        if !real.is_zero() {
+            phased.push((rest.clone(), basis.clone(), &value * &real, false));
+        }
+        if !imaginary.is_zero() {
+            phased.push((rest, basis, &value * &imaginary, true));
+        }
+    }
+    phased
 }
 
 /// A loop-free spectator monomial after the numerator rewrites of the

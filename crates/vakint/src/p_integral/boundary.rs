@@ -36,6 +36,7 @@
 use symbolica::atom::{Atom, AtomCore};
 
 use super::massive::{DirectClosureInput, LoweredClosure, MassiveClosure};
+use super::route_census::{Site, fallback, route};
 use crate::{Vakint, VakintError, VakintSettings};
 
 /// One denominator power pattern of a remainder.
@@ -76,6 +77,9 @@ pub struct RemainderBoundary {
 pub struct BoundaryOptions {
     /// Fail with an error naming the reason instead of expanding the pattern
     /// on the ordinary path. Also enabled by `VAKINT_P_DIRECT_STRICT=1`.
+    /// A strict scope or `VAKINT_STRICT=1` ([`super::route_census`]) refuses
+    /// this decline as well (with `VakintError::StrictFallback`), and every
+    /// other fallback site of the p-integral paths.
     pub strict: bool,
 }
 
@@ -83,6 +87,33 @@ impl BoundaryOptions {
     fn strict(&self) -> bool {
         self.strict || std::env::var("VAKINT_P_DIRECT_STRICT").as_deref() == Ok("1")
     }
+}
+
+/// The lowering's reason for a loop-free pattern (a one-loop remainder): it
+/// has no key plan; [`RemainderBoundary::evaluate`] closes it exactly.
+const LOOP_FREE_CUT: &str =
+    "a loop-free cut (a one-loop remainder): no key plan, closed exactly by evaluate";
+
+/// Whether `atom` may carry an analytic weight: an `ep(..)` marker, or a power
+/// with a non-numeric (e.g. ε-dependent) exponent of something holding a
+/// momentum. A superset of the guard of `MassiveClosure::evaluate_raised_direct`
+/// (which decides), applied to the pieces of a pattern so that its numerator
+/// need not be assembled.
+fn analytic_weight(atom: &Atom) -> bool {
+    use crate::symbols::S;
+    use symbolica::atom::AtomView;
+    if super::epsilon_raising::has_marker(atom.as_view()) {
+        return true;
+    }
+    let mut found = false;
+    if atom.contains_symbol(S.k) || atom.contains_symbol(S.p) {
+        atom.visitor(&mut |part| {
+            found |= matches!(part, AtomView::Pow(p) if !matches!(p.get_exp(), AtomView::Num(_))
+                && (p.get_base().contains_symbol(S.k) || p.get_base().contains_symbol(S.p)));
+            !found
+        });
+    }
+    found
 }
 
 impl RemainderBoundary {
@@ -179,7 +210,10 @@ impl RemainderBoundary {
 
     /// Read every pattern and absorb those with the same closing line into one
     /// key plan each. Returns the key plans and the patterns the reader
-    /// declined (an error naming the reason instead when strict).
+    /// declined (an error naming the reason instead when strict). A
+    /// loop-free pattern (a one-loop remainder) has no key plan: alone, the
+    /// lowering declines it (only [`Self::evaluate`] closes it); a malformed
+    /// one is an error in every mode.
     pub fn lower(
         &self,
         vakint: &Vakint,
@@ -236,14 +270,30 @@ impl RemainderBoundary {
             patterns: self.patterns.len(),
             ..BoundaryStats::default()
         };
+        // The strict scope or VAKINT_STRICT (not the options: their old
+        // meaning is kept), read once per call.
+        let scope_strict = super::route_census::strict();
+        // Whether each block carries an analytic weight (strict mode, once).
+        let mut block_weights = vec![None; self.blocks.len()];
         let mut classes = Vec::<LoweredClosure>::new();
         for index in 0..self.patterns.len() {
             // A checkpoint between patterns: the resource budget and the
             // execution limits of the settings apply to every pattern.
             settings.validate_execution()?;
             crate::execution::checkpoint().map_err(VakintError::from)?;
+            // Strict: a pattern with an analytic weight is classified before
+            // any attempt and takes the analytic path (when the caller has
+            // one), so no decline of the direct reader is followed by it.
+            if scope_strict
+                && self.pattern_has_analytic_weight(index, &mut block_weights)
+                && evaluate_analytic(index)?
+            {
+                route(Site::BoundaryAnalyticWeight);
+                continue;
+            }
             match self.lower_one(vakint, settings, index, &mut cache, &mut direct)? {
                 Ok(lowered) => {
+                    route(Site::BoundaryPatternDirect);
                     stats.lowered += 1;
                     let mut lowered = Some(lowered);
                     for class in classes.iter_mut() {
@@ -256,14 +306,33 @@ impl RemainderBoundary {
                         classes.push(lowered);
                     }
                 }
-                Err(_) if evaluate_analytic(index)? => {}
+                // A loop-free pattern (a one-loop remainder): its route, in
+                // every mode, is the exact closure of `evaluate` (not a
+                // decline; `lower` alone has none and falls through).
+                Err(_)
+                    if MassiveClosure::is_loop_free_cut(&self.patterns[index].topology)
+                        && evaluate_analytic(index)? =>
+                {
+                    route(Site::BoundaryLoopFree);
+                }
+                // Not strict (strict classified analytic patterns above).
+                Err(_) if !scope_strict && evaluate_analytic(index)? => {
+                    route(Site::BoundaryAnalyticWeight);
+                }
                 Err(reason) if options.strict() => {
-                    return Err(super::invalid(format!(
+                    // Counted. The options alone (or VAKINT_P_DIRECT_STRICT):
+                    // their old error; a strict scope: StrictFallback.
+                    let refusal = format!(
                         "remainder boundary {:?}: the direct reader declined pattern {index}: {reason} (strict mode)",
                         self.label
-                    )));
+                    );
+                    fallback(Site::BoundaryPatternDeclined, || refusal.clone())?;
+                    return Err(super::invalid(refusal));
                 }
-                Err(reason) => stats.declined.push((index, reason.to_string())),
+                Err(reason) => {
+                    fallback(Site::BoundaryPatternDeclined, || reason.to_string())?;
+                    stats.declined.push((index, reason.to_string()))
+                }
             }
         }
         stats.key_plans = classes.len();
@@ -294,6 +363,22 @@ impl RemainderBoundary {
             .map_err(str::to_string))
     }
 
+    /// Whether pattern `index` carries an analytic weight in its topology,
+    /// one of its blocks or one of its coefficients.
+    fn pattern_has_analytic_weight(
+        &self,
+        index: usize,
+        block_weights: &mut [Option<bool>],
+    ) -> bool {
+        let pattern = &self.patterns[index];
+        super::epsilon_raising::has_marker(pattern.topology.as_view())
+            || pattern.terms.iter().any(|(block, coefficient)| {
+                analytic_weight(coefficient)
+                    || *block_weights[*block]
+                        .get_or_insert_with(|| analytic_weight(&self.blocks[*block]))
+            })
+    }
+
     fn lower_one(
         &self,
         vakint: &Vakint,
@@ -303,6 +388,23 @@ impl RemainderBoundary {
         direct: &mut crate::rustred_evaluation::p_lowering::DirectStats,
     ) -> Result<Result<LoweredClosure, &'static str>, VakintError> {
         let pattern = &self.patterns[index];
+        if MassiveClosure::is_loop_free_cut(&pattern.topology) {
+            // A one-loop remainder: no p-integral family, no key plan;
+            // `evaluate` closes it exactly (`MassiveClosure::evaluate_loop_free`).
+            // A malformed one is a producer error, in every mode.
+            self.closure(pattern)
+                .check_loop_free_cut(&pattern.topology)
+                .map_err(|error| match error {
+                    VakintError::InvalidIntegralFormat(detail) => {
+                        VakintError::InvalidIntegralFormat(format!(
+                            "{detail} (remainder boundary {:?}, pattern {index})",
+                            self.label
+                        ))
+                    }
+                    error => error,
+                })?;
+            return Ok(Err(LOOP_FREE_CUT));
+        }
         let closure = self.closure(pattern);
         let reuse = !matches!(
             std::env::var("VAKINT_P_BOUNDARY_BLOCKS").as_deref(),
@@ -325,7 +427,10 @@ impl RemainderBoundary {
     }
 
     /// The value of the remainder: Σ over patterns of the closed p-integral,
-    /// one reduction per closing line.
+    /// one reduction per closing line. A loop-free pattern (topology `1` or a
+    /// tree factor in the closing square: a one-loop remainder) is closed
+    /// exactly, as the expanded path closes a one-loop cut
+    /// (`MassiveClosure::evaluate_loop_free`); it is not a decline.
     pub fn evaluate(
         &self,
         vakint: &Vakint,
@@ -355,10 +460,27 @@ impl RemainderBoundary {
         settings.with_resource_budget(|| {
             let planning = std::time::Instant::now();
             let mut analytic_seconds = 0.0;
+            let (mut local, mut local_seconds) = (0, 0.0);
             let mut result = Atom::Zero;
             let (classes, mut stats) = self.lower_patterns(vakint, settings, options, |index| {
                 let clock = std::time::Instant::now();
                 let pattern = &self.patterns[index];
+                if MassiveClosure::is_loop_free_cut(&pattern.topology) {
+                    // A one-loop remainder: the closing line alone, in closed
+                    // form (what the expanded path does with its cut).
+                    result += self.closure(pattern).evaluate_loop_free(
+                        vakint,
+                        settings,
+                        &self.direct_input(pattern),
+                    )?;
+                    // A closed form too: its seconds count in
+                    // `analytic_seconds`, of which `local_seconds` is a share.
+                    let seconds = clock.elapsed().as_secs_f64();
+                    local += 1;
+                    local_seconds += seconds;
+                    analytic_seconds += seconds;
+                    return Ok(true);
+                }
                 let value = self.closure(pattern).evaluate_raised_direct(
                     vakint,
                     settings,
@@ -374,6 +496,8 @@ impl RemainderBoundary {
             })?;
             stats.lower_seconds = planning.elapsed().as_secs_f64() - analytic_seconds;
             stats.analytic_seconds = analytic_seconds;
+            stats.local = local;
+            stats.local_seconds = local_seconds;
             let reducing = std::time::Instant::now();
             for class in classes {
                 result += class.evaluate(vakint, settings)?;
@@ -388,7 +512,7 @@ impl RemainderBoundary {
                     &[(self.closure(pattern), self.direct_input(pattern).ordinary())],
                 )?
                 .pop()
-                .unwrap_or_default();
+                .ok_or_else(|| super::invalid("the ordinary path returned no value"))?;
             }
             stats.ordinary_seconds = ordinary.elapsed().as_secs_f64();
             let expand = std::time::Instant::now();
@@ -397,10 +521,167 @@ impl RemainderBoundary {
             Ok((result, stats))
         })
     }
+
+    /// The stage c) twin of [`Self::evaluate_with_stats`]
+    /// ([`super::stages`]): every pattern is read as the control reads it
+    /// ([`Self::lower_patterns`]); the key plans become rows of the groups
+    /// `{Closure, head, None, 0, 0}` with one `Rows` leaf per lowered
+    /// pattern; an analytic pattern is evaluated as the control evaluates it
+    /// ([`MassiveClosure::evaluate_raised_direct`]) into the remnant (refused
+    /// before it runs when the policy does not allow it); a declined pattern
+    /// goes through the ordinary twin on `(closure, direct input.ordinary())`
+    /// with `via_ordinary` set to the reason (the control's `evaluate_batch`).
+    /// Strict mode refuses declines as the control does. `analytic_seconds`
+    /// counts the analytic evaluations, `ordinary_seconds` the ordinary
+    /// lowering of declines; nothing is reduced or expanded here.
+    pub fn lower_staged(
+        &self,
+        vakint: &Vakint,
+        settings: &VakintSettings,
+        options: BoundaryOptions,
+        lower: &super::stages::LowerOptions,
+    ) -> Result<(super::stages::LoweredCapture, super::stages::LowerStats), super::stages::StageError>
+    {
+        use super::stages::{self, InputPath, Outcome, RemnantReason, TerminalContext};
+        let _timing = crate::timing::lower();
+        stages::check_staged_here(settings)?;
+        let _boundary = crate::public_result_boundary();
+        let inner = crate::unknown_master_coefficients_carried(settings);
+        let terms = inner.number_of_terms_in_epsilon_expansion;
+        let epsilon = crate::utils::vakint_macros::vk_symbol!(&inner.epsilon_symbol);
+        // evaluate_raised_direct's own guards: the analytic weight, then
+        // RustRed as the first method of the order.
+        let rustred_first = matches!(
+            inner.evaluation_order.0.first(),
+            Some(crate::EvaluationMethod::RustRed(_))
+        );
+        let mut run = stages::StagedRun::start(vakint, &inner, lower, self.patterns.len())?;
+        let builder = &mut run.builder;
+        let outcome = inner.with_resource_budget(|| {
+            let planning = std::time::Instant::now();
+            let mut analytic_seconds = 0.0;
+            let mut analytic = std::collections::BTreeSet::new();
+            let (mut local, mut local_seconds) = (0, 0.0);
+            let cell = std::cell::RefCell::new(&mut *builder);
+            let (classes, mut stats) = self.lower_patterns(vakint, &inner, options, |index| {
+                let pattern = &self.patterns[index];
+                let input = self.direct_input(pattern);
+                // A loop-free pattern (a one-loop remainder; merge of
+                // beta/vakint-single-route fix B with the stage API): closed
+                // exactly as `evaluate_with_stats` closes it, into a `Local`
+                // remnant (refused before it runs when the policy does not
+                // allow it). First: the closed form needs neither the
+                // analytic weight nor RustRed first. `lower_patterns` counts
+                // it as `route(Site::BoundaryLoopFree)`; `lower_one` has
+                // already refused a malformed loop-free cut.
+                if MassiveClosure::is_loop_free_cut(&pattern.topology) {
+                    let clock = std::time::Instant::now();
+                    {
+                        let mut builder = cell.borrow_mut();
+                        builder.expect(index as u32, 1);
+                        builder.record(
+                            InputPath::unit(index as u32),
+                            Outcome::Remnant(RemnantReason::Local),
+                            None,
+                            "loop-free term".to_owned(),
+                        )?;
+                    }
+                    let value = self
+                        .closure(pattern)
+                        .evaluate_loop_free(vakint, &inner, &input)?;
+                    // finalize's target at cut loop count 0 (as the Local
+                    // remnants of `lower_batch_staged`): terms - 0 - 2.
+                    cell.borrow_mut()
+                        .add_remnant(value, terms - 2, RemnantReason::Local);
+                    // Not recorded again as `Rows` by the loop below.
+                    analytic.insert(index);
+                    let seconds = clock.elapsed().as_secs_f64();
+                    analytic_seconds += seconds;
+                    local += 1;
+                    local_seconds += seconds;
+                    return Ok(true);
+                }
+                if !rustred_first
+                    || !MassiveClosure::has_analytic_weight(
+                        &input.topology,
+                        &input.numerator,
+                        epsilon,
+                    )
+                {
+                    return Ok(false);
+                }
+                let clock = std::time::Instant::now();
+                {
+                    let mut builder = cell.borrow_mut();
+                    builder.expect(index as u32, 1);
+                    builder.record(
+                        InputPath::unit(index as u32),
+                        Outcome::Remnant(RemnantReason::Analytic),
+                        None,
+                        input.topology.to_canonical_string(),
+                    )?;
+                }
+                let value = self
+                    .closure(pattern)
+                    .evaluate_raised_direct(vakint, &inner, &input)?
+                    .ok_or_else(|| super::invalid("an analytic pattern without a raised cut"))?;
+                let physical = stages::cut_loop_count(input.topology.as_view()) as i64;
+                cell.borrow_mut()
+                    .add_remnant(value, terms - physical - 2, RemnantReason::Analytic);
+                analytic.insert(index);
+                analytic_seconds += clock.elapsed().as_secs_f64();
+                Ok(true)
+            })?;
+            let builder = cell.into_inner();
+            stats.lower_seconds = planning.elapsed().as_secs_f64() - analytic_seconds;
+            stats.analytic_seconds = analytic_seconds;
+            stats.local = local;
+            stats.local_seconds = local_seconds;
+            let declined = stats
+                .declined
+                .iter()
+                .map(|(index, _)| *index)
+                .collect::<std::collections::BTreeSet<_>>();
+            for index in 0..self.patterns.len() {
+                if !analytic.contains(&index) && !declined.contains(&index) {
+                    builder.expect(index as u32, 1);
+                    builder.record(
+                        InputPath::unit(index as u32),
+                        Outcome::Rows,
+                        None,
+                        String::new(),
+                    )?;
+                }
+            }
+            for class in classes {
+                let (closure, head, folded) = class.into_parts();
+                builder.absorb(TerminalContext::closure(&closure, head), terms, folded);
+            }
+            let ordinary = std::time::Instant::now();
+            for (index, reason) in &stats.declined {
+                let pattern = &self.patterns[*index];
+                MassiveClosure::lower_ordinary_into(
+                    vakint,
+                    &inner,
+                    &[(self.closure(pattern), self.direct_input(pattern).ordinary())],
+                    &[(*index as u32, Some(reason.clone()))],
+                    builder,
+                )?;
+            }
+            stats.ordinary_seconds = ordinary.elapsed().as_secs_f64();
+            stats.reduce_finalize_seconds = 0.0;
+            stats.expand_seconds = 0.0;
+            Ok(stats)
+        });
+        match outcome {
+            Ok(stats) => run.finish(Some(stats)),
+            Err(error) => Err(run.builder.take_refusal(error)),
+        }
+    }
 }
 
 /// What one boundary lowering / evaluation did (R9 of the producer design).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct BoundaryStats {
     /// Patterns of the boundary, patterns lowered directly, key plans formed.
     pub patterns: usize,
@@ -430,6 +711,14 @@ pub struct BoundaryStats {
     pub lower_seconds: f64,
     pub analytic_seconds: f64,
     pub expand_seconds: f64,
+    /// Loop-free patterns (a one-loop remainder cut at its closing line),
+    /// closed exactly by [`RemainderBoundary::evaluate`], and their seconds
+    /// (a share of `analytic_seconds`, not in `lower_seconds`). Default when
+    /// absent: stage records written before the loop-free route.
+    #[serde(default)]
+    pub local: usize,
+    #[serde(default)]
+    pub local_seconds: f64,
 }
 
 impl BoundaryStats {
@@ -1693,3 +1982,7 @@ mod tests {
         assert_eq!(boundary.ordinary()[0].1, input.ordinary());
     }
 }
+
+#[cfg(test)]
+#[path = "boundary_one_loop_tests.rs"]
+mod one_loop_tests;

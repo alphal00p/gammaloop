@@ -1215,6 +1215,8 @@ pub(super) fn through_cache(
     settings_key: String,
     compute: impl FnOnce() -> Result<Atom>,
 ) -> Result<Atom> {
+    // Terminal sink (H9, I2): no counterterm cache inside a terminal lowering.
+    super::sink::refuse_if_armed("through_cache")?;
     if uncontracted::switch().mode == Mode::Off {
         let kind = crate::uv::counterterm_cache::KeyKind::RstarChildDelta;
         if !timing_enabled() {

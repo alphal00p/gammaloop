@@ -2,6 +2,9 @@
 
 mod soft_pair;
 
+use soft_pair::SoftLine;
+pub(super) use soft_pair::soft_line_zero;
+
 use std::{
     collections::BTreeMap,
     sync::Arc,
@@ -532,18 +535,35 @@ impl RStarPlan {
     ) -> Result<Atom> {
         let typed = TypedRoot::on_closed_scalars(closed_root, closure);
         let projection = |tensor: &Atom| typed.project(tensor, root_normalization);
-        let mut evaluation = Evaluation::new_counterterm(
-            self,
-            graph,
-            model,
-            vakint,
-            uv_settings,
-            Some(&projection),
-        )?
-        .closing_root_with(closure, closed_root.external)?;
+        // Terminal sink (H3): the one entry that claims a top-level root
+        // (`None` without a capture request on this thread).
+        let slot = super::sink::claim_whole(
+            &graph.name,
+            closure,
+            closed_root.external,
+            self.root_boundary.is_none(),
+            Some(uv_settings),
+        )?;
+        let mut evaluation = {
+            let _claiming = slot.as_ref().map(|_| super::sink::Claiming::enter());
+            Evaluation::new_counterterm(
+                self,
+                graph,
+                model,
+                vakint,
+                uv_settings,
+                Some(&projection),
+            )?
+            .closing_root_with(closure, closed_root.external)?
+        };
         evaluation.closed_root = Some(closed_root);
         evaluation.typed_root = Some(typed.clone());
-        evaluation.counterterm()
+        evaluation.terminal = slot;
+        let value = evaluation.counterterm()?;
+        if let Some(slot) = evaluation.terminal.take() {
+            super::sink::deliver(slot, &value)?;
+        }
+        Ok(value)
     }
 
     /// Tests: [`Self::projected_counterterm_closing_root_scalar`] with the
@@ -800,6 +820,9 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         boundary: &DiracBoundary,
     ) -> Result<Atom> {
+        if boundary.kind == DiracKind::SelfEnergy && self_energy_closes(self)? {
+            return self.dirac_self_energy_closed(graph, model, vakint, uv_settings, boundary);
+        }
         // Repair RC-S1: the callback IS the typed form (one object).
         let typed = TypedRoot::scalar(&boundary.normalization);
         let normalize = |tensor: &Atom| -> Result<Atom> { Ok(typed.apply(tensor)) };
@@ -839,6 +862,118 @@ impl RStarPlan {
         );
         let trace = evaluation.counterterm()?;
         Ok(trace * &boundary.structure)
+    }
+
+    /// The degree-1 Dirac self-energy child as a closed child (beta
+    /// results/skeleton-mode, orchestrator B.4, formerly `child_open_index`).
+    ///
+    /// Its counterterm is `Delta = V_nu gamma^nu` with
+    /// `V_nu = Tr[gamma_nu Delta] / Tr[1]`, linear in the two crown momenta
+    /// ([`Self::dirac_counterterm`]). Momentum is conserved through the
+    /// child, so with `p = Q(x0)` the momentum of the first crown edge and
+    /// `σ: Q(x1) -> ±Q(x0)` ([`child_crown_routing`]) `V_nu` is a vector
+    /// linear in `p` alone with momentum-free coefficients: `V_nu = c p_nu`
+    /// and `c = p^nu V_nu / p^2`. The index `nu` is closed with `p` after the
+    /// Taylor step: `p` is homogeneous of degree one in the outer Taylor
+    /// scaling, so `p^nu T^1[Tr[gamma_nu X]] = T^2[Tr[pslash X]]` term by
+    /// term, i.e. the root closure `gamma(column, row, nu) Q(x0, nu)` with
+    /// the root Taylor degree raised by one (as the quark root's
+    /// [`RootClosure::DiracSlash`]) and the normalisation `1/(Tr[1] p^2)`
+    /// (with `σ`) after Taylor. `K` and the Taylor operator are linear and
+    /// `p^nu / p^2` is a constant of the loop integrations, so
+    ///
+    /// `Delta = c pslash`, `c = K Rbar[ Tr[pslash X] ] σ / (Tr[1] p^2)`,
+    ///
+    /// equal to `V_nu gamma^nu` wherever `Delta` is inserted (every
+    /// remainder that contracts the child routes its crown edges through one
+    /// vertex, where `σ` holds). Every remainder is a closed scalar: the
+    /// child is a closed child (`dirac_self_energy`) whose admitted
+    /// remainders take the remainder-boundary path with `p = Q(x0)` as the
+    /// physical external momentum, as a closed quark root. `c` must come out
+    /// free of every momentum (checked: an error otherwise).
+    ///
+    /// The first bubble of a quark hole's chain of `j >= 2` bubbles (survey
+    /// point 7) has three crown edges: the hole's near boundary edge `b0` and
+    /// the two strands of the next bubble ([`SelfEnergyCrown::Necklace`]).
+    /// There `p = Q(b0)`, the one crown edge that is not a strand, and no `σ`:
+    /// the crown momenta stay independent symbols. The closure is exact by
+    /// the same check: `V_nu` is linear in the crown momenta, so
+    /// `p^nu V_nu / p^2 = c` free of every momentum means
+    /// `p^nu (V_nu - c p_nu) = 0` as a polynomial in the independent dots
+    /// `p.p`, `p.Q(s)`, hence `V_nu = c p_nu` and `Delta = c pslash`, with no
+    /// relation among the crown momenta used. (Here it holds by structure:
+    /// the support's numerator is `e_j(Q(b0)) = A_j slash(Q(b0))` times unit
+    /// strands, homogeneous of the plan degree 1, so
+    /// `T^1[e_j X] = e_j T^0[X]` with `T^0[X]` a constant.) Its remainders
+    /// stay on the expanded path, which Taylor expands in every crown
+    /// momentum (`not_admitted=necklace_crown`): the boundary has one
+    /// external momentum and a `σ` for the others, which three independent
+    /// crown momenta do not have.
+    fn dirac_self_energy_closed(
+        &self,
+        graph: &Graph,
+        model: &Model,
+        vakint: &Vakint,
+        uv_settings: &UVgenerationSettings,
+        boundary: &DiracBoundary,
+    ) -> Result<Atom> {
+        let (external, external_routing, crown) =
+            child_crown_routing(self, graph)?.ok_or_else(|| {
+                eyre!(
+                    "the Dirac self-energy child of {} needs two crown edges, or one crown edge and necklace strands, each with one end on the child; its crown is {}",
+                    graph.name,
+                    crown_description(self, graph)
+                )
+            })?;
+        use spenso::structure::representation::{Minkowski, RepName};
+        let x0 = usize::from(external);
+        let compact = symbolica::function!(
+            GS.emr_mom,
+            x0,
+            Minkowski {}.new_rep(GS.dim).to_symbolic([])
+        );
+        let p_squared = symbolica::function!(
+            spenso::network::tags::SPENSO_TAG.dot,
+            &compact,
+            &compact
+        );
+        let closed = ClosedRootNormalization {
+            external,
+            external_routing,
+            factor: &boundary.normalization / &p_squared,
+        };
+        let child_root: Option<std::result::Result<ClosedRootNormalization, &'static str>> =
+            Some(match crown {
+                SelfEnergyCrown::TwoPoint => Ok(closed.clone()),
+                SelfEnergyCrown::Necklace => Err("necklace_crown"),
+            });
+        // gammaloop's own closed root: `factor · σ` on every input.
+        let typed = TypedRoot::everywhere(&closed);
+        let normalize = |tensor: &Atom| -> Result<Atom> { Ok(typed.apply(tensor)) };
+        let slash = GS.emr_mom.call((x0, &boundary.index));
+        let mut evaluation = Evaluation::new(
+            self,
+            graph,
+            model,
+            vakint,
+            uv_settings,
+            Some(&normalize),
+            None,
+            ChildMass::Reference,
+        )?;
+        evaluation.root_closure = Some(&boundary.closure * &slash);
+        evaluation.closure_degree = 1;
+        evaluation.typed_root = Some(typed.clone());
+        evaluation.channel = ("dirac self-energy pslash", "1/(Tr[1] p^2)");
+        evaluation.close_child(child_root.as_ref(), "dirac_self_energy");
+        let value = evaluation.counterterm()?;
+        let coefficient = momentum_free_coefficient(&value, &p_squared).wrap_err_with(|| {
+            format!(
+                "the closed Dirac self-energy child of {} (crown edge {x0})",
+                graph.name
+            )
+        })?;
+        Ok(coefficient * &boundary.structure * slash)
     }
 
     /// Reconstruct all poles of the bare, infrared-finite massless propagator
@@ -927,6 +1062,7 @@ impl RStarPlan {
         uv_settings: &UVgenerationSettings,
         terms: usize,
     ) -> Result<BTreeMap<usize, Atom>> {
+        super::sink::refuse_if_requested("physical_uv_terms_by_loops")?;
         let (_, external_routing) = RStarIntegrand::physical_external_routing(
             graph,
             &graph.external_filter::<SuBitGraph>(),
@@ -1324,6 +1460,9 @@ const PROJECTOR_SCOPE: &str = "projector_scope";
 struct Evaluation<'a> {
     plan: &'a RStarPlan,
     soft_pair_zeros: Option<Vec<bool>>,
+    /// What this evaluation does with the plan's marked soft-line
+    /// corrections ([`RStarPlan::ir_soft_line`]), decided when it starts.
+    soft_line: SoftLine,
     graph: &'a Graph,
     model: &'a Model,
     vakint: &'a Vakint,
@@ -1400,6 +1539,11 @@ struct Evaluation<'a> {
     /// IRH-DEPTH counts of the child-route IR corrections
     /// (`IR_HARD_DEPTH_SUMMARY`).
     depth: super::depth::DepthCounts,
+    /// Terminal sink (H1): the slot of a claimed top-level root (`None`
+    /// without a capture request and for every nested evaluation).
+    terminal: Option<super::sink::RootSlot>,
+    /// Terminal sink (H4, H5): the root term being integrated.
+    term_label: Option<super::sink::TermLabel>,
 }
 
 impl<'a> Evaluation<'a> {
@@ -1444,6 +1588,9 @@ impl<'a> Evaluation<'a> {
         child_mass: ChildMass,
         compute_children: bool,
     ) -> Result<Self> {
+        // Terminal sink (H2): I1 (a second top-level evaluation under a
+        // request) and I2 (any evaluation inside a terminal lowering).
+        super::sink::check_construction(plan.root_boundary.is_none(), &graph.name)?;
         let started = Instant::now();
         let counted = vakint::timing::Snapshot::now();
         // GAMMALOOP_UNCONTRACTED_NUMERATOR (on / check, or the timing lines):
@@ -1485,6 +1632,9 @@ impl<'a> Evaluation<'a> {
             );
         }
         let ir_dirac = super::ir_dirac::ir_dirac_mode()?;
+        // The soft-line rule's gates, decided before any work (check mode
+        // refuses a closed gate early).
+        let soft_line = SoftLine::of(plan, graph, model)?;
         let settings = uv_settings.vakint.true_settings();
         let epsilon = parse!(&settings.epsilon_symbol)
             .get_symbol()
@@ -1523,6 +1673,7 @@ impl<'a> Evaluation<'a> {
         Ok(Self {
             plan,
             soft_pair_zeros: None,
+            soft_line,
             graph,
             model,
             vakint,
@@ -1566,6 +1717,8 @@ impl<'a> Evaluation<'a> {
             closure_data: None,
             ledger,
             depth: Default::default(),
+            terminal: None,
+            term_label: None,
         })
     }
 
@@ -1705,6 +1858,14 @@ impl<'a> Evaluation<'a> {
             })?;
         }
         if ir_hard_dryrun() {
+            // Terminal sink (review 7 finding 3): refused at the point of use
+            // under a request, whatever the start-up check saw.
+            if super::sink::request_installed() {
+                return Err(super::sink::error(format!(
+                    "graph {}: GAMMALOOP_IR_HARD_DRYRUN (memoised) is on under a capture request",
+                    self.graph.name
+                )));
+            }
             super::strict::fallback("ir_hard_dryrun", || {
                 format!(
                     "graph {}: GAMMALOOP_IR_HARD_DRYRUN returns the counterterm as zero",
@@ -1714,7 +1875,7 @@ impl<'a> Evaluation<'a> {
             self.log_timing();
             return Ok(Atom::Zero);
         }
-        for term in &self.plan.ordinary_uv {
+        for (index, term) in self.plan.ordinary_uv.iter().enumerate() {
             if term
                 .remainder
                 .is_scaleless(self.graph, self.plan.marked_edge)
@@ -1725,10 +1886,28 @@ impl<'a> Evaluation<'a> {
             if !self.keeps_term(!term.counterterms.is_empty()) {
                 continue;
             }
-            prepared += self.integrate_ordinary(term)?;
+            // Terminal sink (H4): the term label of this remainder; a claimed
+            // root counts it (R16: one disposition at H6 each).
+            self.term_label = Some(super::sink::TermLabel::Ordinary {
+                index: u32::try_from(index)?,
+            });
+            if let Some(slot) = self.terminal.as_mut() {
+                slot.note_ordinary_term();
+            }
+            let value = self.integrate_ordinary(term);
+            self.term_label = None;
+            prepared += value?;
         }
         let plan = self.plan;
+        let dropping = self.soft_line == SoftLine::Drop;
+        if dropping {
+            self.log_soft_lines();
+        }
         for (correction_index, correction) in plan.ir.iter().enumerate() {
+            // The soft-line rule: a structural zero, skipped whole.
+            if dropping && plan.ir_soft_line.contains(&correction_index) {
+                continue;
+            }
             if self.rstar_terms.keeps(true) {
                 let skip = match &self.soft_pair_zeros {
                     Some(zeros) => zeros[correction_index],
@@ -1765,6 +1944,35 @@ impl<'a> Evaluation<'a> {
         self.log_top_level();
         self.log_timing();
         Ok(result)
+    }
+
+    /// The corrections this evaluation drops by the soft-line rule
+    /// ([`RStarPlan::ir_soft_line`], [`SoftLine::Drop`]): one
+    /// `route:ir_soft_line_dropped` per correction and evaluation (a Q root
+    /// counts once per closure), and an `IR_SOFT_LINE` line with the soft
+    /// edges.
+    fn log_soft_lines(&self) {
+        for _ in &self.plan.ir_soft_line {
+            super::strict::route("ir_soft_line_dropped");
+        }
+        if super::plan::uv_children_log() {
+            let soft = self
+                .plan
+                .ir_soft_line
+                .iter()
+                .map(|&index| {
+                    self.edges(&self.plan.ir[index].forest[0].steps[0].argument.remaining)
+                })
+                .collect::<Vec<_>>()
+                .join(";");
+            eprintln!(
+                "IR_SOFT_LINE graph={} channel={} dropped={} kept={} soft={soft}",
+                self.graph.name,
+                self.channel.0.replace(' ', "_"),
+                self.plan.ir_soft_line.len(),
+                self.plan.ir.len() - self.plan.ir_soft_line.len()
+            );
+        }
     }
 
     /// One IR correction term on today's path (closed or projected moments,
@@ -1828,19 +2036,56 @@ impl<'a> Evaluation<'a> {
             None
         } else {
             let mut generic = Atom::Zero;
-            for forest in &correction.forest {
+            // GAMMALOOP_IR_SOFT_LINE=check: a correction the soft-line rule
+            // matches must be literally zero here, in every forest.
+            let checking = self.soft_line == SoftLine::Check
+                && self.plan.ir_soft_line.contains(&correction_index);
+            for (forest_index, forest) in correction.forest.iter().enumerate() {
                 let mut expression = Atom::Zero;
                 for (coefficient, insertion) in &moments {
                     expression += coefficient * self.ir_forest(forest, insertion)?;
                 }
+                // Decided on the integrand (closed moments times the
+                // immediate quotient values), identically with and without
+                // the sink: the same integration ids are consumed.
                 if !expression.is_zero() {
+                    if checking {
+                        // A failed check, which no fallback declines.
+                        return Err(super::ir_dirac::diagnostic_failure(eyre!(
+                            "GAMMALOOP_IR_SOFT_LINE=check: the one-line soft correction {} corr={correction_index} term={term_index} (hard {}, soft {}) is not literally zero: {} moments give {expression}",
+                            self.graph.name,
+                            self.edges(&correction.hard),
+                            self.edges(&forest.steps[0].argument.remaining),
+                            moments.len()
+                        )));
+                    }
                     if let Some(closure) = &self.root_closure {
                         expression *= closure;
                     }
                     // The IR outer integral has no boundary entry yet (note
                     // 10 §4(b)(1)): counted, not an alternative route.
                     super::strict::route("ir_outer_integral");
-                    generic += self.integrate(&hard, &expression)?;
+                    // Terminal sink (H5): the label of this outer integration.
+                    self.term_label = Some(super::sink::TermLabel::IrOuter {
+                        correction: u32::try_from(correction_index)?,
+                        term: u32::try_from(term_index)?,
+                        forest: u32::try_from(forest_index)?,
+                    });
+                    let value = self.integrate(&hard, &expression);
+                    self.term_label = None;
+                    generic += value?;
+                }
+            }
+            if checking {
+                super::strict::route("ir_soft_line_checked");
+                if super::plan::uv_children_log() {
+                    eprintln!(
+                        "IR_SOFT_LINE_CHECK graph={} channel={} corr={correction_index} term={term_index} soft={} moments={} zero=true",
+                        self.graph.name,
+                        self.channel.0.replace(' ', "_"),
+                        self.edges(&correction.forest[0].steps[0].argument.remaining),
+                        moments.len()
+                    );
                 }
             }
             prepared += &generic;
@@ -4660,13 +4905,13 @@ impl<'a> Evaluation<'a> {
             top_mass::IrQuotient::Auto => call.argument.loops > 4,
             _ => false,
         };
-        let (result, route) = match mode {
+        let (result, route, class) = match mode {
             top_mass::IrQuotient::Check => {
                 let reference = massive(self)?;
                 let massive_seconds = started.elapsed().as_secs_f64();
                 let rstar_started = Instant::now();
-                let outcome = match self.quotient_rstar(call, insertion)? {
-                    Ok(value) => {
+                let outcome = match super::strict::with_owner(super::strict::Owner::Quotient, || self.quotient_rstar(call, insertion))? {
+                    Ok((value, _)) => {
                         let difference = (&reference - &value).expand();
                         let without_muv =
                             difference.replace(GS.m_uv_vacuum).with(Atom::Zero).expand();
@@ -4697,10 +4942,10 @@ impl<'a> Evaluation<'a> {
                     call.argument.loops,
                     call.argument.remaining.string_label()
                 );
-                (reference, "massive")
+                (reference, "massive", None)
             }
-            _ if use_rstar => match self.quotient_rstar(call, insertion)? {
-                Ok(value) => (value, "rstar"),
+            _ if use_rstar => match super::strict::with_owner(super::strict::Owner::Quotient, || self.quotient_rstar(call, insertion))? {
+                Ok((value, class)) => (value, "rstar", class),
                 Err(reason) => {
                     eprintln!(
                         "IR_QUOTIENT graph={} loops={} declined={reason} edges={}",
@@ -4718,15 +4963,25 @@ impl<'a> Evaluation<'a> {
                             call.argument.remaining.string_label()
                         )
                     })?;
-                    (massive(self)?, "massive_declined")
+                    (massive(self)?, "massive_declined", None)
                 }
             },
-            _ => (massive(self)?, "massive"),
+            _ => (massive(self)?, "massive", None),
         };
         super::strict::route(&format!("ir_quotient:{route}"));
         if mode != top_mass::IrQuotient::Off && mode != top_mass::IrQuotient::Check {
+            // B.4: the quotient root's closure route, kind and the seconds of
+            // its classification (as on `UV_CHILD` lines).
+            let closure = class.as_ref().map_or_else(String::new, |class| {
+                format!(
+                    " closure={} child={} classify_s={:.4}",
+                    class.route.as_str(),
+                    class.kind,
+                    class.seconds
+                )
+            });
             eprintln!(
-                "IR_QUOTIENT graph={} loops={} route={route} seconds={:.3}{} edges={}",
+                "IR_QUOTIENT graph={} loops={} route={route} seconds={:.3}{} edges={}{closure}",
                 self.graph.name,
                 call.argument.loops,
                 started.elapsed().as_secs_f64(),
@@ -4745,13 +5000,16 @@ impl<'a> Evaluation<'a> {
     /// insertion polynomial), through [`RStarPlan::rstar_child_counterterm`] (automatic
     /// marked line, recursive R* children, Δ-cache under the R* route's key).
     /// `Err(reason)` when the quotient is not an admissible R* support root.
+    /// With the R* root's [`super::plan::ChildClass`] (`None` for a quotient
+    /// that vanishes before R*: no loop, a zero insertion, a negative degree).
+    #[allow(clippy::type_complexity)]
     fn quotient_rstar(
         &self,
         call: &CountertermCall,
         insertion: &Atom,
-    ) -> Result<std::result::Result<Atom, String>> {
+    ) -> Result<std::result::Result<(Atom, Option<super::plan::ChildClass>), String>> {
         if call.argument.loops == 0 || insertion.is_zero() {
-            return Ok(Ok(Atom::Zero));
+            return Ok(Ok((Atom::Zero, None)));
         }
         // The decorated vertex carries the insertion's own momentum degree:
         // R* power-counts UV and IR subgraphs with it (the massive forest
@@ -4767,7 +5025,7 @@ impl<'a> Evaluation<'a> {
         )?;
         let support = &call.argument.remaining;
         if graph.compute_dod(support) < 0 {
-            return Ok(Ok(Atom::Zero));
+            return Ok(Ok((Atom::Zero, None)));
         }
         if !RStarPlan::admits_support_root(&graph, support) {
             return Ok(Err("support_structure".into()));
@@ -4783,7 +5041,10 @@ impl<'a> Evaluation<'a> {
         // GAMMALOOP_UNCONTRACTED_NUMERATOR: records inside are of kind
         // quotient (a plain call with the switch off).
         let delta = super::uncontracted::scoped(super::uncontracted::Scope::Quotient, || {
-            RStarPlan::rstar_child_counterterm(
+            // B.4: the route of the quotient's R* root is counted as
+            // `uv_child_quotient:<route>:<kind>`.
+            super::plan::mark_quotient_child();
+            RStarPlan::rstar_child_counterterm_classified(
                 &cache,
                 &graph,
                 support,
@@ -4800,7 +5061,7 @@ impl<'a> Evaluation<'a> {
                 call.argument.remaining.string_label()
             )
         })?;
-        Ok(Ok(delta))
+        Ok(Ok((delta.0, Some(delta.1))))
     }
 
     fn ir_forest(&mut self, forest: &IrForestTerm, insertion: &Atom) -> Result<Atom> {
@@ -4847,7 +5108,7 @@ impl<'a> Evaluation<'a> {
     /// counted, never an error, except the vakint gates under STRICT.
     /// Read from the remainder's region alone (its loop count), so that it is
     /// decided before the remainder is built.
-    fn boundary_admits(&self, region: &super::GraphRegion) -> std::result::Result<(), String> {
+    fn boundary_admits(&self, _region: &super::GraphRegion) -> std::result::Result<(), String> {
         if self.closed_root.is_none() {
             // GAMMALOOP_CHILD_BOUNDARY: a closed child that is not admitted
             // names its reason.
@@ -4860,9 +5121,9 @@ impl<'a> Evaluation<'a> {
         if self.plan.root_boundary.is_some() && self.closed_child.is_none() {
             return Err("proper_support_root".into());
         }
-        if region.loops < 2 {
-            return Err("one_loop_tree_cut".into());
-        }
+        // A one-loop root remainder (`region.loops < 2`, a tree cut) is admitted:
+        // vakint's remainder boundary closes a loop-free pattern exactly
+        // (lane vakint-single-route, fix B; orchestrator B.1).
         if !RStarIntegrand::plain_remainder_contraction() {
             return Err("edge_contraction".into());
         }
@@ -4934,6 +5195,14 @@ impl<'a> Evaluation<'a> {
         term: &UvPreparationTerm,
         switch: super::uncontracted::Switch,
     ) -> Result<Atom> {
+        // Terminal sink (H9).
+        super::sink::refuse_if_armed("integrate_ordinary_uncontracted")?;
+        if self.terminal.is_some() {
+            return Err(super::sink::error(format!(
+                "graph {}: an uncontracted record on a claimed root (R5)",
+                self.graph.name
+            )));
+        }
         use super::uncontracted::{self as uncontracted, Mode};
         let kind = uncontracted::classify(self.plan.root_boundary.is_some());
         let enabled = switch.enabled(kind);
@@ -5148,10 +5417,9 @@ impl<'a> Evaluation<'a> {
                     self.graph.name
                 ));
             }
-            // A counted route in every scope, top-level roots included: a
-            // one-loop root remainder (`one_loop_tree_cut`) stays on the
-            // expanded path until vakint's remainder boundary takes one-loop
-            // patterns (orchestrator B.1, DESIGN §15.2).
+            // A counted route in every scope, top-level roots included (a
+            // one-loop root remainder is admitted since vakint's remainder
+            // boundary takes loop-free patterns: orchestrator B.1).
             super::strict::route(&format!(
                 "boundary_not_admitted:{}:{reason}",
                 self.boundary_scope()
@@ -5314,9 +5582,18 @@ impl<'a> Evaluation<'a> {
         counted: vakint::timing::Snapshot,
     ) -> Result<Atom> {
         let loops = remainder.region.loops;
+        // Terminal sink (H6): a claimed root admits ordinary remainders only:
+        // K1 (one loop) and K2 (two or more loops).
+        let sink_term = match &self.terminal {
+            Some(slot) => Some(slot.check_boundary_term(self.term_label, loops)?),
+            None => None,
+        };
         let (value, mut stats, built) = match built {
             Built::Zero(stats) => {
                 self.summary.zero += 1;
+                if let Some(slot) = self.terminal.as_mut() {
+                    slot.note_built_zero();
+                }
                 (Atom::Zero, stats, None)
             }
             Built::Boundary(built, stats) => (Atom::Zero, stats, Some(built)),
@@ -5353,6 +5630,12 @@ impl<'a> Evaluation<'a> {
                     )
                 })?;
             }
+            if skipped && let Some((term, _)) = sink_term {
+                return Err(super::sink::error(format!(
+                    "graph {} term {term}: a census dump skipped the boundary evaluation of a captured root (R5)",
+                    self.graph.name
+                )));
+            }
             if !skipped {
                 // A large remainder runs vakint strict: a pattern decline is
                 // an error, never an `ordinary()` expansion (DESIGN 10c).
@@ -5361,6 +5644,27 @@ impl<'a> Evaluation<'a> {
                         || boundary::is_large(&stats, loops)
                         || super::strict::strict(),
                 };
+                if let (Some(slot), Some((term, kind))) = (self.terminal.as_mut(), sink_term) {
+                    // Terminal sink (H6): lowered at depth D and captured;
+                    // the value added here is 0 (the captured part is the
+                    // bucket's), `finish_tensor` and the id as below.
+                    slot.lower_boundary(
+                        &built.boundary,
+                        self.vakint,
+                        settings,
+                        options,
+                        id,
+                        loops,
+                        term,
+                        kind,
+                    )
+                    .wrap_err_with(|| {
+                        format!(
+                            "while capturing the remainder boundary {id} of {}",
+                            self.graph.name
+                        )
+                    })?;
+                } else {
                 let (evaluated, reads, hits, phases) =
                     boundary::evaluate_boundary(&built.boundary, self.vakint, settings, options)
                         .wrap_err_with(|| {
@@ -5373,6 +5677,7 @@ impl<'a> Evaluation<'a> {
                 stats.block_reads = reads;
                 stats.block_hits = hits;
                 split = phases;
+                }
             }
         }
         let evaluate_seconds = evaluate_started.elapsed().as_secs_f64() - dump_seconds;
@@ -5435,6 +5740,15 @@ impl<'a> Evaluation<'a> {
         started: Instant,
         counted: vakint::timing::Snapshot,
     ) -> Result<Atom> {
+        // Terminal sink (H9): no check mode inside a terminal lowering or on
+        // a claimed root.
+        super::sink::refuse_if_armed("check_boundary")?;
+        if self.terminal.is_some() {
+            return Err(super::sink::error(format!(
+                "graph {}: the boundary check mode on a claimed root (R5)",
+                self.graph.name
+            )));
+        }
         let (built, mut stats) = match built {
             Built::Zero(stats) => {
                 self.summary.zero += 1;
@@ -5574,8 +5888,16 @@ impl<'a> Evaluation<'a> {
     /// id (it labels the restored dummy indices of [`RStarIntegrand::integrate`]).
     /// `None` when the stream does not apply; the caller takes the whole path.
     fn integrate_streamed(&mut self, remainder: &RStarIntegrand) -> Result<Option<Atom>> {
+        // Terminal sink (H9).
+        super::sink::refuse_if_armed("integrate_streamed")?;
         if super::expression::uv_stream() == super::expression::UvStream::Off {
             return Ok(None);
+        }
+        if self.terminal.is_some() {
+            return Err(super::sink::error(format!(
+                "graph {}: a streamed remainder on a claimed root (R5)",
+                self.graph.name
+            )));
         }
         let id = self.integration_id + 1;
         let mut settings = self.settings.clone();
@@ -5655,23 +5977,45 @@ impl<'a> Evaluation<'a> {
             normalisation: self.channel.1,
             uv_child_truncate: remainder.truncation_dump_label(),
         };
-        let result = super::pint6_dump::with_channel(channel, || {
-            top_mass::in_root_scope(self.top_mass, || {
-                remainder.integrate(
-                    expression,
-                    self.graph,
-                    &self.root_edges,
-                    usize::try_from(self.root_taylor_order())?,
-                    self.reference_mass_squared,
-                    &self.auxiliary_mass_squared,
-                    self.vakint,
-                    self.uv_settings,
-                    &settings,
-                    self.integration_id,
-                    self.root_projector,
-                )
+        // Terminal sink (H7): a claimed root arms the term with its kind
+        // (from the label and the remainder's loops); the lowering hooks
+        // of the integration (H8a) capture it, the local part is returned.
+        let mut slot = self.terminal.take();
+        let degree = usize::try_from(self.root_taylor_order());
+        let run = || {
+            super::pint6_dump::with_channel(channel, || {
+                top_mass::in_root_scope(self.top_mass, || {
+                    remainder.integrate(
+                        expression,
+                        self.graph,
+                        &self.root_edges,
+                        degree?,
+                        self.reference_mass_squared,
+                        &self.auxiliary_mass_squared,
+                        self.vakint,
+                        self.uv_settings,
+                        &settings,
+                        self.integration_id,
+                        self.root_projector,
+                    )
+                })
             })
-        });
+        };
+        let result = match slot.as_mut() {
+            None => run(),
+            Some(slot) => slot
+                .kind_for(self.term_label, remainder.region.loops)
+                .and_then(|kind| {
+                    slot.armed(
+                        self.integration_id,
+                        remainder.region.loops,
+                        self.term_label,
+                        kind,
+                        run,
+                    )
+                }),
+        };
+        self.terminal = slot;
         self.integration_elapsed += started.elapsed();
         self.summary.seconds_today += started.elapsed().as_secs_f64();
         self.summary.add_today(counted.elapsed());
@@ -5844,8 +6188,11 @@ fn child_closed_root(
         return Ok(Some(Err("child_isotropic_off")));
     }
     if plan.taylor_order != 0 {
-        // The Dirac self-energy (degree 1): `Tr[gamma_nu X]` keeps the open
-        // Lorentz index `nu`, outside the vakint boundary contract.
+        // The Dirac self-energy (degree 1) on today's open-index path
+        // (`GAMMALOOP_UNCONTRACTED_NUMERATOR` on): `Tr[gamma_nu X]` keeps the
+        // open Lorentz index `nu`, outside the vakint boundary contract.
+        // Otherwise it is a closed child of its own normalisation
+        // ([`RStarPlan::dirac_self_energy_closed`], B.4) and never comes here.
         return Ok(Some(Err("child_open_index")));
     }
     let root_edges = root_edges_of(plan, graph);
@@ -5867,6 +6214,170 @@ fn child_closed_root(
         external_routing,
         factor: factor.clone(),
     })))
+}
+
+/// B.4: whether a degree-1 Dirac self-energy child of `plan` is computed as
+/// a closed child ([`RStarPlan::dirac_self_energy_closed`]): a support root,
+/// `GAMMALOOP_CHILD_BOUNDARY=dirac|closed`, the remainder boundary on, and no
+/// uncontracted hand-over records (whose closure data describe the open
+/// index). Otherwise its trace keeps the open index `nu` (today's path, not
+/// admitted to the boundary path: `child_open_index`).
+pub(super) fn self_energy_closes(plan: &RStarPlan) -> Result<bool> {
+    Ok(plan.root_boundary.is_some()
+        && boundary::child_boundary_mode()? >= boundary::ChildBoundary::Dirac
+        && boundary::remainder_boundary_mode()? != BoundaryMode::Off
+        && super::uncontracted::switch().mode == super::uncontracted::Mode::Off)
+}
+
+/// B.4: how a closed Dirac self-energy child meets its crown
+/// ([`child_crown_routing`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SelfEnergyCrown {
+    /// Two crown edges: `p = Q(x0)`, `σ` maps the other onto `±p`; the
+    /// admitted remainders take the remainder boundary.
+    TwoPoint,
+    /// One crown edge `x0` that is not a necklace strand, the others strands
+    /// ([`super::plan::necklace_strands`]): the first bubble of a hole's
+    /// chain of two or more bubbles. `p = Q(x0)`, no `σ`; the remainders stay
+    /// on the expanded path (`not_admitted=necklace_crown`).
+    Necklace,
+}
+
+/// B.4: the crown momentum `p = Q(x0)` of a closed Dirac self-energy child
+/// (a support root whose non-dummy crown edges each have one end on the
+/// support) and its `σ`:
+/// - exactly two crown edges ([`SelfEnergyCrown::TwoPoint`], a two-point
+///   child; dummy attachment edges of a decorated quotient are not crown
+///   edges): `x0` is the smaller edge index and
+///   `σ: Q(x1, ..) -> -s0 s1 Q(x0, ..)` with `s = +1` for an edge whose sink
+///   is on the support (momentum flowing in) and `-1` otherwise, i.e.
+///   momentum conservation `s0 Q(x0) + s1 Q(x1) = 0` through the support;
+/// - three or more crown edges of which exactly one is not a necklace strand
+///   ([`SelfEnergyCrown::Necklace`]): `x0` is that edge (the hole's near
+///   boundary edge, whose momentum `e_j` carries) and `σ` is empty.
+///
+/// `None` for a diagram root, any other crown, or a crown edge with both
+/// ends on the support.
+pub(super) fn child_crown_routing(
+    plan: &RStarPlan,
+    graph: &Graph,
+) -> Result<Option<(EdgeIndex, Vec<symbolica::id::Replacement>, SelfEnergyCrown)>> {
+    use linnet::half_edge::involution::{Flow, HedgePair};
+    let Some(crown) = &plan.root_boundary else {
+        return Ok(None);
+    };
+    let mut inflow = BTreeMap::<EdgeIndex, i64>::new();
+    for (pair, edge, _) in graph.iter_edges_of(crown) {
+        let sign = match pair {
+            HedgePair::Split {
+                split: Flow::Sink, ..
+            }
+            | HedgePair::Unpaired {
+                flow: Flow::Sink, ..
+            } => 1,
+            HedgePair::Split {
+                split: Flow::Source,
+                ..
+            }
+            | HedgePair::Unpaired {
+                flow: Flow::Source,
+                ..
+            } => -1,
+            HedgePair::Paired { .. } => return Ok(None),
+        };
+        if inflow.insert(edge, sign).is_some() {
+            return Ok(None);
+        }
+    }
+    if inflow.len() > 2 {
+        let strands = super::plan::necklace_strands(graph);
+        let mut physical = inflow.keys().filter(|edge| !strands.contains(edge));
+        return Ok(match (physical.next(), physical.next()) {
+            (Some(&x0), None) => Some((x0, Vec::new(), SelfEnergyCrown::Necklace)),
+            _ => None,
+        });
+    }
+    if inflow.len() != 2 {
+        return Ok(None);
+    }
+    let mut edges = inflow.into_iter();
+    let (x0, s0) = edges.next().expect("two crown edges");
+    let (x1, s1) = edges.next().expect("two crown edges");
+    Ok(Some((
+        x0,
+        vec![two_point_sigma(x0, s0, x1, s1)],
+        SelfEnergyCrown::TwoPoint,
+    )))
+}
+
+/// B.4: `σ: Q(x1, ..) -> -s0 s1 Q(x0, ..)` of a two-point crown, `s = +1`
+/// for an edge whose momentum flows into the support and `-1` otherwise:
+/// momentum conservation `s0 Q(x0) + s1 Q(x1) = 0` through the support.
+pub(super) fn two_point_sigma(
+    x0: EdgeIndex,
+    s0: i64,
+    x1: EdgeIndex,
+    s1: i64,
+) -> symbolica::id::Replacement {
+    symbolica::id::Replacement::new(
+        symbolica::function!(GS.emr_mom, usize::from(x1), crate::utils::W_.x___).to_pattern(),
+        Atom::num(-s0 * s1)
+            * symbolica::function!(GS.emr_mom, usize::from(x0), crate::utils::W_.x___),
+    )
+}
+
+/// B.4: the crown of a child plan for an error message: each non-dummy
+/// crown half-edge as `<edge>:<in|out|paired>`, `+s` on a necklace strand.
+pub(super) fn crown_description(plan: &RStarPlan, graph: &Graph) -> String {
+    use linnet::half_edge::involution::{Flow, HedgePair};
+    let Some(crown) = &plan.root_boundary else {
+        return "no crown (a diagram root)".into();
+    };
+    let strands = super::plan::necklace_strands(graph);
+    graph
+        .iter_edges_of(crown)
+        .map(|(pair, edge, _)| {
+            let flow = match pair {
+                HedgePair::Split {
+                    split: Flow::Sink, ..
+                }
+                | HedgePair::Unpaired {
+                    flow: Flow::Sink, ..
+                } => "in",
+                HedgePair::Split { .. } | HedgePair::Unpaired { .. } => "out",
+                HedgePair::Paired { .. } => "paired",
+            };
+            let strand = if strands.contains(&edge) { "+s" } else { "" };
+            format!("{}:{flow}{strand}", usize::from(edge))
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// B.4: the coefficient `c` of a closed Dirac self-energy child, which must be
+/// free of every momentum: `p^2` (`p_squared`, the compact `dot(p, p)`) may
+/// remain only as a power that cancels (it is replaced by a marker that must
+/// drop out); any other momentum is an error.
+pub(super) fn momentum_free_coefficient(value: &Atom, p_squared: &Atom) -> Result<Atom> {
+    let expanded = value.expand();
+    if !expanded.contains_symbol(GS.emr_mom) {
+        return Ok(expanded);
+    }
+    let marker = symbol!("gammalooprs::uv_dirac_self_energy_p_squared");
+    let replaced = expanded
+        .replace(p_squared.to_pattern())
+        .with(Atom::var(marker))
+        .expand();
+    ensure!(
+        !replaced.contains_symbol(GS.emr_mom),
+        "a momentum other than p^2 remains in the closed self-energy coefficient: {replaced}"
+    );
+    let cancelled = replaced.together().expand();
+    ensure!(
+        !cancelled.contains_symbol(marker),
+        "the closed self-energy coefficient depends on p^2: {cancelled}"
+    );
+    Ok(cancelled)
 }
 
 /// The momentum degree of a homogeneous insertion polynomial: the common

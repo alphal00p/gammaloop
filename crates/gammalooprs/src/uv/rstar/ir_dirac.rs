@@ -543,6 +543,11 @@ impl std::error::Error for DiagnosticFailure {}
 
 /// `report` (its whole text) as a [`DiagnosticFailure`].
 pub(crate) fn diagnostic_failure(report: eyre::Report) -> eyre::Report {
+    // A terminal-sink refusal keeps its type (it is a diagnostic failure
+    // already; review 7 finding 4).
+    if super::sink::is_sink_refusal(&report) {
+        return report;
+    }
     eyre::Report::new(DiagnosticFailure(format!("{report:#}")))
 }
 
@@ -551,6 +556,8 @@ pub(crate) fn diagnostic_failure(report: eyre::Report) -> eyre::Report {
 pub(crate) fn is_diagnostic_failure(report: &eyre::Report) -> bool {
     report.chain().any(|cause| {
         cause.is::<DiagnosticFailure>()
+            // A terminal-sink refusal is a diagnostic failure too.
+            || cause.is::<super::sink::SinkRefusal>()
             || cause
                 .downcast_ref::<crate::uv::counterterm_cache::CachedError>()
                 .is_some_and(|cached| is_diagnostic_failure(cached.cause()))
