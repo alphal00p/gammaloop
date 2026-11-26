@@ -2495,7 +2495,11 @@ pub(super) fn build_boundary(
             }
             true
         });
-        if heads.len() != 1 || !heads.contains(&closing.momentum) {
+        // A tree cut (a one-loop remainder, no `topo`) of the massive line
+        // alone is the number 1: no head at all.
+        let tree_without_head =
+            heads.is_empty() && !pattern.topology.contains_symbol(S.topo);
+        if !tree_without_head && (heads.len() != 1 || !heads.contains(&closing.momentum)) {
             declined!(Decline::new("verify", "vakint_contract:cut_head"));
         }
         if pattern.closure_power < 1 {
