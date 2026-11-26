@@ -405,7 +405,7 @@ impl RStarPlan {
         // Repair RC-S1: ONE projection object for every term and route
         // (TypedRoot::project): the typed form on closed scalars, the
         // callback elsewhere.
-        let typed = TypedRoot::on_closed_scalars(closed_root);
+        let typed = TypedRoot::on_closed_scalars(closed_root, RootClosure::Metric);
         let projection = |tensor: &Atom| typed.project(tensor, root_normalization);
         let mut evaluation = Evaluation::new(
             self,
@@ -439,7 +439,7 @@ impl RStarPlan {
         // Repair RC-S1: ONE projection object for every term and route
         // (TypedRoot::project): the typed form on closed scalars, the
         // callback elsewhere.
-        let typed = TypedRoot::on_closed_scalars(closed_root);
+        let typed = TypedRoot::on_closed_scalars(closed_root, RootClosure::Metric);
         let projection = |tensor: &Atom| typed.project(tensor, root_normalization);
         let mut evaluation = Evaluation::new(
             self,
@@ -495,7 +495,7 @@ impl RStarPlan {
         // Repair RC-S1: ONE projection object for every term and route
         // (TypedRoot::project): the typed form on closed scalars, the
         // callback elsewhere.
-        let typed = TypedRoot::on_closed_scalars(closed_root);
+        let typed = TypedRoot::on_closed_scalars(closed_root, RootClosure::Metric);
         let projection = |tensor: &Atom| typed.project(tensor, root_normalization);
         let mut evaluation = Evaluation::new_counterterm(
             self,
@@ -530,7 +530,7 @@ impl RStarPlan {
         closed_root: &ClosedRootNormalization,
         closure: RootClosure,
     ) -> Result<Atom> {
-        let typed = TypedRoot::on_closed_scalars(closed_root);
+        let typed = TypedRoot::on_closed_scalars(closed_root, closure);
         let projection = |tensor: &Atom| typed.project(tensor, root_normalization);
         let mut evaluation = Evaluation::new_counterterm(
             self,
@@ -1211,6 +1211,17 @@ struct TypedRoot {
     /// projection on closed scalars only, the callback acting on every other
     /// input ([`Self::project`]).
     everywhere: bool,
+    /// Skeleton mode (orchestrator B.3; S3 audit finding 1): whether the
+    /// caller's callback is a designed projection of the inputs this form
+    /// does not cover. It is for the metric closure: the closed metric root
+    /// (beta's B root, DESIGN §15.1 "the metric, as in production", and the
+    /// production closed-metric entry points) projects every input that is
+    /// not a closed scalar with the production metric callback, counted as
+    /// `route:closed_root_callback:metric`. For every other closure (the
+    /// smart projectors of Q, c, q, ccQ, qqQ) the closure is the projector,
+    /// and the callback would be a second projection route
+    /// (`fallback:closed_root_callback`, a hard error in the strict scope).
+    metric_callback: bool,
 }
 
 impl TypedRoot {
@@ -1221,17 +1232,23 @@ impl TypedRoot {
             routing,
             certifiable,
             everywhere,
+            metric_callback: false,
         }
     }
 
-    /// The caller's closed metric root as data: the projection on closed
-    /// scalars (the callback acts on every other input).
-    fn on_closed_scalars(closed_root: &ClosedRootNormalization) -> Self {
-        Self::new(
-            closed_root.factor.clone(),
-            closed_root.external_routing.clone(),
-            false,
-        )
+    /// The caller's closed root as data, closed by `closure`: the projection
+    /// on closed scalars (the callback acts on every other input; a
+    /// designed route for [`RootClosure::Metric`] only, see
+    /// [`Self::metric_callback`]).
+    fn on_closed_scalars(closed_root: &ClosedRootNormalization, closure: RootClosure) -> Self {
+        Self {
+            metric_callback: closure == RootClosure::Metric,
+            ..Self::new(
+                closed_root.factor.clone(),
+                closed_root.external_routing.clone(),
+                false,
+            )
+        }
     }
 
     /// gammaloop's own closed root (`factor · σ` on every input).
@@ -1264,22 +1281,29 @@ impl TypedRoot {
     /// contract that it equals `factor · σ` there; beta's metric root is that
     /// by construction, closed_root_scalar_normalization).
     ///
-    /// Skeleton mode (strict scope, orchestrator B.3): the typed closed root
-    /// is the only projection; an input it does not cover would go to the
-    /// caller's callback, a second projection route, and is a hard error
-    /// (`fallback:closed_root_callback`).
+    /// Skeleton mode (strict scope, orchestrator B.3): for a closure other
+    /// than the metric the typed closed root is the only projection; an
+    /// input it does not cover would go to the caller's callback, a second
+    /// projection route, and is a hard error (`fallback:closed_root_callback`).
+    /// For the metric closure the callback is the production metric
+    /// projection of such an input (B's root), counted as
+    /// `route:closed_root_callback:metric` ([`Self::metric_callback`]).
     fn project(&self, expression: &Atom, callback: &RootProjector<'_>) -> Result<Atom> {
         if self.everywhere || self.covers(expression) {
             Ok(self.apply(expression))
         } else if expression.is_zero() {
             Ok(Atom::Zero)
         } else {
-            super::strict::fallback("closed_root_callback", || {
-                format!(
-                    "an input of {} bytes is not a closed dot scalar",
-                    expression.as_view().get_byte_size()
-                )
-            })?;
+            if self.metric_callback {
+                super::strict::route("closed_root_callback:metric");
+            } else {
+                super::strict::fallback("closed_root_callback", || {
+                    format!(
+                        "an input of {} bytes is not a closed dot scalar",
+                        expression.as_view().get_byte_size()
+                    )
+                })?;
+            }
             callback(expression)
         }
     }
@@ -5880,4 +5904,64 @@ fn insertion_degree(insertion: &Atom) -> Option<i32> {
     }
     let expanded = insertion.expand();
     count(expanded.as_view()).and_then(|degree| i32::try_from(degree).ok())
+}
+
+/// S3 audit finding 1 (orchestrator B.3): an input the typed closed root
+/// does not cover goes to the caller's callback as a counted route for the
+/// metric closure (B's production metric projection) and is a strict
+/// fallback for every other closure; a zero input never reaches either.
+#[cfg(test)]
+mod typed_root_tests {
+    use super::*;
+    use crate::uv::rstar::strict;
+    use spenso::network::tags::SPENSO_TAG;
+    use symbolica::{function, symbol};
+
+    #[test]
+    fn the_callback_is_a_route_for_the_metric_closure_only() {
+        let closed = ClosedRootNormalization {
+            external: EdgeIndex::from(0),
+            external_routing: Vec::new(),
+            factor: Atom::num(3),
+        };
+        let open = function!(
+            SPENSO_TAG.trace,
+            Atom::var(symbol!("gammalooprs::typed_root_test_x"))
+        );
+        assert!(!super::super::expression::closed_dot_scalar(open.as_view()));
+        let scalar = Atom::var(symbol!("gammalooprs::typed_root_test_y"));
+        let five = Atom::num(5);
+        let three = Atom::num(3);
+        let callback = |tensor: &Atom| -> Result<Atom> { Ok(tensor * &five) };
+        let _ = strict::take_census();
+        let metric = TypedRoot::on_closed_scalars(&closed, RootClosure::Metric);
+        let value = strict::in_strict_scope(|| metric.project(&open, &callback))
+            .expect("the metric callback is a route");
+        assert_eq!(value, &open * &five);
+        let value = strict::in_strict_scope(|| metric.project(&scalar, &callback))
+            .expect("a closed scalar takes the typed form");
+        assert_eq!(value, &scalar * &three);
+        for closure in [
+            RootClosure::Scalar,
+            RootClosure::DiracVertex,
+            RootClosure::DiracSlash,
+            RootClosure::Momentum,
+            RootClosure::Transverse,
+            RootClosure::Longitudinal,
+        ] {
+            let typed = TypedRoot::on_closed_scalars(&closed, closure);
+            let error = strict::in_strict_scope(|| typed.project(&open, &callback))
+                .expect_err("a second projection route");
+            assert!(
+                format!("{error:#}").contains("`closed_root_callback`"),
+                "{closure:?}: {error:#}"
+            );
+            let zero = strict::in_strict_scope(|| typed.project(&Atom::Zero, &callback))
+                .expect("a zero input");
+            assert!(zero.is_zero(), "{closure:?}");
+        }
+        let census = strict::take_census();
+        assert_eq!(census.get("route:closed_root_callback:metric"), Some(&1));
+        assert_eq!(census.get("fallback:closed_root_callback"), Some(&6));
+    }
 }

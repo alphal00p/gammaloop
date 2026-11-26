@@ -2941,8 +2941,9 @@ impl RStarIntegrand {
             return Ok(Err("kept_edges".into()));
         }
         // Fail-closed under a scoped budget (GAMMALOOP_IR_HARD_BUDGET_GIB over
-        // the RSS now): an exhausted budget, an error or a panic declines the
-        // term to today's path.
+        // the RSS now): only an exhausted budget declines the term to today's
+        // path (an error in the strict scope); any other error or panic is an
+        // error (orchestrator B.5, `closed::guarded`).
         let limit = super::closed::budget_extra_bytes()
             .and_then(|extra| process_rss_bytes().map(|rss| rss + extra));
         super::closed::guarded(limit, MEMORY_RELEASE.get().copied(), || {

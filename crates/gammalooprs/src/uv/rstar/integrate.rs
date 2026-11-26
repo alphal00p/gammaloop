@@ -297,7 +297,10 @@ pub fn integrate_single_mass(
             // Export only: the request is recorded and not evaluated (its
             // value would stay zero; a hard error inside the strict scope).
             super::strict::fallback("pint6_dump_skipped", || {
-                format!("a {}-loop closure: PINT6_CLOSURE_DUMP exports it without evaluating it", cut.loops)
+                format!(
+                    "a {}-loop closure: PINT6_CLOSURE_DUMP exports it without evaluating it",
+                    cut.loops
+                )
             })?;
             timing.closure_preparation += preparation_started.elapsed();
             continue;
@@ -781,11 +784,21 @@ pub(super) fn closure_route(cut: &VacuumCut, direct_lowering: bool) -> Result<Cl
         });
     }
     let square = function!(S.dot, &cut.closure.momentum, &cut.closure.momentum);
+    // `VacuumCut::new` writes each tree line as `(c² dot(p,p))^(-power)`; a
+    // routing coefficient `c ≠ ±1` (not produced by a one-loop routing, where
+    // every line carries ±p) keeps its number in the base.
+    let radial_base = |base: AtomView<'_>| {
+        base == square.as_view()
+            || matches!(base, AtomView::Mul(product)
+                if product.get_nargs() == 2
+                    && product.iter().any(|factor| factor == square.as_view())
+                    && product.iter().any(|factor| matches!(factor, AtomView::Num(_))))
+    };
     let radial_factor = |factor: AtomView<'_>| match factor {
         AtomView::Num(_) => true,
         AtomView::Pow(power) => {
             let (base, exponent) = power.get_base_exp();
-            base == square.as_view() && i64::try_from(exponent).is_ok_and(|exponent| exponent < 0)
+            radial_base(base) && i64::try_from(exponent).is_ok_and(|exponent| exponent < 0)
         }
         _ => false,
     };
@@ -1436,7 +1449,9 @@ mod tests {
             closure_route(&cut, direct_lowering).map(|route| (route, cut.integrand))
         };
         let numerator_line = "topo(prop(1,edge(1,2),k(7),mass2,2)*prop(2,edge(2,1),k(7),0,-1))";
-        let cut = cut_frame(&parse(numerator_line), &Atom::one()).unwrap().unwrap();
+        let cut = cut_frame(&parse(numerator_line), &Atom::one())
+            .unwrap()
+            .unwrap();
         assert_eq!(cut.integrand, parse("dot(p(1),p(1))"));
         assert!(matches!(cut.integrand.as_view(), AtomView::Fun(_)));
         for direct_lowering in [true, false] {
@@ -1448,10 +1463,16 @@ mod tests {
         }
         let input = VakintExpression::try_from(parse(numerator_line)).unwrap();
         let error = integrate_single_mass(&VAKINT, &settings(), &input).unwrap_err();
-        assert!(format!("{error:#}").contains("neither a topo(..)"), "{error:#}");
+        assert!(
+            format!("{error:#}").contains("neither a topo(..)"),
+            "{error:#}"
+        );
         // Tree cuts of positive powers (one line, two lines, none) are the tree route.
         for (integral, radial) in [
-            ("topo(prop(1,edge(1,2),k(7),mass2,2)*prop(2,edge(2,1),k(7),0,1))", "1/dot(p(1),p(1))"),
+            (
+                "topo(prop(1,edge(1,2),k(7),mass2,2)*prop(2,edge(2,1),k(7),0,1))",
+                "1/dot(p(1),p(1))",
+            ),
             (
                 "topo(prop(1,edge(1,2),k(7),mass2,1)*prop(2,edge(2,3),k(7),0,1)*prop(3,edge(3,1),-k(7),0,2))",
                 "dot(p(1),p(1))^-3",
@@ -1462,6 +1483,38 @@ mod tests {
             assert_eq!(kind, ClosureRoute::Tree, "{integral}");
             assert_eq!(integrand, parse(radial), "{integral}");
         }
+        // A net positive power of the radial factor (a power -2 line, or a
+        // power -2 line beside a power 1 line) is refused as well; a net
+        // negative one (a power -1 line beside a power 2 line) is a tree.
+        for integral in [
+            "topo(prop(1,edge(1,2),k(7),mass2,2)*prop(2,edge(2,1),k(7),0,-2))",
+            "topo(prop(1,edge(1,2),k(7),mass2,1)*prop(2,edge(2,3),k(7),0,1)*prop(3,edge(3,1),-k(7),0,-2))",
+        ] {
+            let error = route(integral, true).unwrap_err();
+            assert!(
+                format!("{error:#}").contains("neither a topo(..) nor a tree cut's radial factor"),
+                "{integral}: {error:#}"
+            );
+        }
+        let mixed = "topo(prop(1,edge(1,2),k(7),mass2,1)*prop(2,edge(2,3),k(7),0,2)*prop(3,edge(3,1),-k(7),0,-1))";
+        let (kind, integrand) = route(mixed, true).unwrap();
+        assert_eq!(kind, ClosureRoute::Tree, "{mixed}");
+        assert_eq!(integrand, parse("1/dot(p(1),p(1))"), "{mixed}");
+        // A routing coefficient 2 (radial factor `(4 dot(p,p))^-1`, in
+        // whichever normal form) keeps the tree route.
+        let tree = "topo(prop(1,edge(1,2),k(7),mass2,2)*prop(2,edge(2,1),k(7),0,1))";
+        for scaled in ["(4*dot(p(1),p(1)))^-1", "(4*dot(p(1),p(1)))^-2*3"] {
+            let cut = VacuumCut {
+                integrand: parse(scaled),
+                ..cut_frame(&parse(tree), &Atom::one()).unwrap().unwrap()
+            };
+            assert_eq!(
+                closure_route(&cut, true).unwrap(),
+                ClosureRoute::Tree,
+                "{scaled}: {}",
+                cut.integrand
+            );
+        }
         // A loop cut keeps its topology: the direct lowering (legacy: the
         // closure batch), also with a massless line of power -1 inside it,
         // whose admission is the p-integral owner's.
@@ -1469,8 +1522,16 @@ mod tests {
             "topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(2,1),k(1)-k(2),0,1)*prop(3,edge(2,1),k(2),1,2))",
             "topo(prop(1,edge(1,2),k(1),0,-1)*prop(2,edge(2,1),k(1)-k(2),0,1)*prop(3,edge(2,1),k(2),1,2))",
         ] {
-            assert_eq!(route(integral, true).unwrap().0, ClosureRoute::Direct, "{integral}");
-            assert_eq!(route(integral, false).unwrap().0, ClosureRoute::Legacy, "{integral}");
+            assert_eq!(
+                route(integral, true).unwrap().0,
+                ClosureRoute::Direct,
+                "{integral}"
+            );
+            assert_eq!(
+                route(integral, false).unwrap().0,
+                ClosureRoute::Legacy,
+                "{integral}"
+            );
         }
     }
 

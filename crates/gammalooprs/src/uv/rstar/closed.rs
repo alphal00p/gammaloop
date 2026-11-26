@@ -200,19 +200,72 @@ fn reason_token(prefix: &str, message: &str) -> String {
     format!("{prefix}:{token}")
 }
 
+/// What a guarded attempt may decline on, outside the strict scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Declines {
+    /// Only an exhausted budget ([`guarded`], the closed path's guard).
+    Budget,
+    /// An exhausted budget, any other error or a panic
+    /// ([`guarded_declining`], the IR hard child route's opt-in guard).
+    Any,
+}
+
 /// Runs one closed term fail-closed under a scoped resource budget
 /// (`max_process_rss_bytes = limit`; a nested budget never relaxes an outer
-/// one), as `simplify_hard_taylor_or_keep` does for today's contraction:
-/// - an exhausted budget (idenso's/spenso's `resource budget exhausted`
-///   panics, or an error carrying a `ResourceLimitError`) declines with
-///   `budget`, after the freed pages are returned (`release`);
-/// - any other error or panic declines with `error:..` / `panic:..`;
-/// - but the fatal IRH-DEPTH alarm ([`super::depth::DepthAlarm`], also one
-///   of a nested evaluation or replayed by the counterterm cache) is never
-///   declined: it is returned as the error.
+/// one), as `simplify_hard_taylor_or_keep` does for today's contraction.
 ///
-/// The caller then computes a declined term on today's path, unchanged.
+/// Orchestrator B.5 (skeleton-mode census G1; notes/10 §4(b)(2)): only an
+/// exhausted budget may do anything other than propagate.
+/// - An exhausted budget (idenso's/spenso's `resource budget exhausted`
+///   panics, or an error carrying a `ResourceLimitError`, also one replayed
+///   by the counterterm cache) declines with `budget`, after the freed pages
+///   are returned (`release`); the caller then computes the term on today's
+///   path. Inside the strict scope (skeleton mode) it is an error too
+///   (`fallback:ir_closed_budget`), after the pages are returned.
+/// - Any other error propagates unchanged (a nested strict fallback keeps its
+///   own site name, as does the fatal IRH-DEPTH alarm,
+///   [`super::depth::DepthAlarm`]).
+/// - Any other panic is an error (`fallback:ir_closed_panic` in the strict
+///   scope).
+///
+/// A decline reason of `work` itself (`Ok(Err(reason))`) is its outcome and
+/// passes through; the caller's `ir_closed_declined` site refuses it in the
+/// strict scope.
 pub(super) fn guarded<T>(
+    limit: Option<u64>,
+    release: Option<fn()>,
+    work: impl FnOnce() -> Result<std::result::Result<T, String>>,
+) -> Result<std::result::Result<T, String>> {
+    guard(Declines::Budget, limit, release, work)
+}
+
+/// [`guarded`] for the IR hard child route (`GAMMALOOP_IR_HARD_CHILD_GUARD=1`,
+/// opt-in, never in skeleton mode: `GAMMALOOP_IR_HARD=closed` there), whose
+/// design declines its correction to the closed path on any error or panic
+/// (`error:..` / `panic:..`) as well as on an exhausted budget
+/// ([`super::ir_dirac::guarded_unless_diagnostic`] returns its diagnostic
+/// failures as errors). Inside the strict scope it is [`guarded`].
+pub(super) fn guarded_declining<T>(
+    limit: Option<u64>,
+    release: Option<fn()>,
+    work: impl FnOnce() -> Result<std::result::Result<T, String>>,
+) -> Result<std::result::Result<T, String>> {
+    guard(Declines::Any, limit, release, work)
+}
+
+/// Whether `error` is a strict fallback refusal ([`idenso::strict::FallbackError`]),
+/// also one replayed by the counterterm cache.
+fn is_strict_fallback(error: &eyre::Report) -> bool {
+    error.chain().any(|cause| {
+        cause.is::<idenso::strict::FallbackError>()
+            || cause
+                .downcast_ref::<crate::uv::counterterm_cache::CachedError>()
+                .is_some_and(|cached| is_strict_fallback(cached.cause()))
+    })
+}
+
+fn guard<T>(
+    declines: Declines,
     limit: Option<u64>,
     release: Option<fn()>,
     work: impl FnOnce() -> Result<std::result::Result<T, String>>,
@@ -223,24 +276,23 @@ pub(super) fn guarded<T>(
         ..ResourceLimits::default()
     });
     let started = std::time::Instant::now();
+    let strict = super::strict::strict();
+    let declines_any = declines == Declines::Any && !strict;
     let attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| budget.run(work)));
     let (message, panicked, limit_error) = match attempt {
         Ok(Ok(outcome)) => return Ok(outcome),
         Ok(Err(error)) if super::depth::is_alarm(&error) => return Err(error),
+        // A nested strict refusal keeps its own site, even when its detail
+        // quotes an exhausted budget (S3 audit finding 15).
+        Ok(Err(error)) if is_strict_fallback(&error) => return Err(error),
         Ok(Err(error)) => {
             // Also a budget error replayed by the counterterm cache
             // (MATRIX-R45 review): its class is in the cached cause.
             let limit_error = crate::uv::counterterm_cache::is_resource_limit(&error);
             let message = format!("{error:#}");
-            // Skeleton mode (strict scope, G1 of its census, orchestrator
-            // B.5): an error that is not an exhausted budget is never a
-            // decline; it propagates unchanged, so a nested strict fallback
-            // keeps its own site name. An exhausted budget (and a panic) is
-            // refused below as `fallback:ir_closed_budget` (`_panic`).
-            if super::strict::strict()
-                && !limit_error
-                && !message.contains("resource budget exhausted")
-            {
+            // B.5: an error that is not an exhausted budget is never a
+            // decline; it propagates unchanged.
+            if !declines_any && !limit_error && !message.contains("resource budget exhausted") {
                 return Err(error);
             }
             (message, false, limit_error)
@@ -262,12 +314,16 @@ pub(super) fn guarded<T>(
     let exhausted = limit_error || message.contains("resource budget exhausted");
     // Skeleton mode (strict scope, orchestrator B.5): a panic propagates as
     // an error and an exhausted budget is an error too; neither declines.
-    if super::strict::strict() {
+    if strict {
         if exhausted && let Some(release) = release {
             // The aborted frontier's pages, before the evaluation fails.
             release();
         }
-        let site = if exhausted { "ir_closed_budget" } else { "ir_closed_panic" };
+        let site = if exhausted {
+            "ir_closed_budget"
+        } else {
+            "ir_closed_panic"
+        };
         super::strict::fallback(site, || {
             format!(
                 "after {:.1}s, limit {}: {}",
@@ -276,6 +332,15 @@ pub(super) fn guarded<T>(
                 message.lines().next().unwrap_or_default()
             )
         })?;
+    }
+    // B.5 outside the strict scope: a panic that is not an exhausted budget
+    // is an error of the closed path's guard (it never declines).
+    if panicked && !exhausted && !declines_any {
+        return Err(eyre::eyre!(
+            "IR_CLOSED_GUARD: a closed term panicked after {:.1}s: {}",
+            started.elapsed().as_secs_f64(),
+            message.lines().next().unwrap_or_default()
+        ));
     }
     let outcome = if exhausted {
         "budget"
@@ -1132,8 +1197,10 @@ mod tests {
         Ok(())
     }
 
-    /// The guard declines on an exhausted budget (panic or error), on any
-    /// other error or panic, and passes outcomes through unchanged.
+    /// The guard declines on an exhausted budget (panic or error) only, and
+    /// passes outcomes through unchanged; any other error propagates and any
+    /// other panic is an error (orchestrator B.5). The IR hard child route's
+    /// guard (`guarded_declining`) still declines those.
     #[test]
     fn guard_declines_fail_closed() -> Result<()> {
         use symbolica::utils::resources::{ResourceLimitError, checkpoint};
@@ -1159,11 +1226,23 @@ mod tests {
             }))
         })?;
         assert_eq!(typed, Err("budget".to_owned()));
+        let error = guarded::<u8>(None, None, || Err(eyre!("taylor failed here")))
+            .expect_err("an error that is not a budget must propagate");
+        assert_eq!(format!("{error:#}"), "taylor failed here");
+        let panic = guarded::<u8>(None, None, || panic!("boom"))
+            .expect_err("a panic that is not a budget must be an error");
+        assert!(format!("{panic:#}").contains("panicked") && format!("{panic:#}").contains("boom"));
+        // The child route's guard keeps its declines.
         let error: std::result::Result<u8, String> =
-            guarded(None, None, || Err(eyre!("taylor failed here")))?;
+            guarded_declining(None, None, || Err(eyre!("taylor failed here")))?;
         assert_eq!(error, Err("error:taylor_failed_here".to_owned()));
-        let panic: std::result::Result<u8, String> = guarded(None, None, || panic!("boom"))?;
+        let panic: std::result::Result<u8, String> =
+            guarded_declining(None, None, || panic!("boom"))?;
         assert_eq!(panic, Err("panic:boom".to_owned()));
+        let budget: std::result::Result<u8, String> = guarded_declining(None, None, || {
+            panic!("resource budget exhausted in a factorized contraction: test")
+        })?;
+        assert_eq!(budget, Err("budget".to_owned()));
         // IRH-DEPTH round 4: the strict alarm is never declined, also wrapped
         // in context (a nested evaluation's).
         let alarm = guarded::<u8>(None, None, || {
@@ -1245,7 +1324,10 @@ mod tests {
             })
         })
         .expect_err("an exhausted budget must be an error");
-        assert!(format!("{budget:#}").contains("`ir_closed_budget`"), "{budget:#}");
+        assert!(
+            format!("{budget:#}").contains("`ir_closed_budget`"),
+            "{budget:#}"
+        );
         let typed = strict::in_strict_scope(|| {
             guarded::<u8>(None, None, || {
                 Err(eyre::Report::new(ResourceLimitError::MonitorUnavailable {
@@ -1255,19 +1337,49 @@ mod tests {
             })
         })
         .expect_err("a budget error must be an error");
-        assert!(format!("{typed:#}").contains("`ir_closed_budget`"), "{typed:#}");
+        assert!(
+            format!("{typed:#}").contains("`ir_closed_budget`"),
+            "{typed:#}"
+        );
         let panic = strict::in_strict_scope(|| guarded::<u8>(None, None, || panic!("boom")))
             .expect_err("a panic must be an error");
-        assert!(format!("{panic:#}").contains("`ir_closed_panic`"), "{panic:#}");
+        assert!(
+            format!("{panic:#}").contains("`ir_closed_panic`"),
+            "{panic:#}"
+        );
         // A closure's own decline reason still reaches the caller, whose
         // `ir_closed_declined` site refuses it.
-        let declined = strict::in_strict_scope(|| {
-            guarded::<u8>(None, None, || Ok(Err("slots:5".to_owned())))
-        })
-        .expect("a decline reason is an outcome");
+        let declined =
+            strict::in_strict_scope(|| guarded::<u8>(None, None, || Ok(Err("slots:5".to_owned()))))
+                .expect("a decline reason is an outcome");
         assert_eq!(declined, Err("slots:5".to_owned()));
+        // S3 audit finding 15: a nested strict refusal whose detail quotes an
+        // exhausted budget keeps its own site (not renamed `ir_closed_budget`).
+        let nested = strict::in_strict_scope(|| {
+            guarded::<u8>(None, None, || {
+                strict::fallback("nested_site", || "resource budget exhausted: test".into())
+                    .map_err(|error| error.wrap_err("while closing a term"))?;
+                Ok(Ok(0))
+            })
+        })
+        .expect_err("a nested refusal must propagate");
+        assert!(
+            format!("{nested:#}").contains("`nested_site`"),
+            "{nested:#}"
+        );
+        assert!(
+            !format!("{nested:#}").contains("`ir_closed_budget`"),
+            "{nested:#}"
+        );
+        // The child route's guard is `guarded` inside the strict scope.
+        let child = strict::in_strict_scope(|| {
+            guarded_declining::<u8>(None, None, || Err(eyre!("taylor failed here")))
+        })
+        .expect_err("an error must propagate in the strict scope");
+        assert_eq!(format!("{child:#}"), "taylor failed here");
         let census = strict::take_census();
         assert_eq!(census.get("fallback:ir_closed_budget"), Some(&2));
         assert_eq!(census.get("fallback:ir_closed_panic"), Some(&1));
+        assert_eq!(census.get("fallback:nested_site"), Some(&1));
     }
 }

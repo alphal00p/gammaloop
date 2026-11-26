@@ -61,7 +61,7 @@ use crate::{
 use super::{
     TaylorExpansion,
     expression::RStarIntegrand,
-    integrate::{VacuumCut, cut_frame, tensor_reduce_by_factors},
+    integrate::{ClosureRoute, VacuumCut, closure_route, cut_frame, tensor_reduce_by_factors},
 };
 
 // ---------------------------------------------------------------------------
@@ -2072,11 +2072,22 @@ pub(super) fn build_boundary(
     if scaleless != 0 {
         declined!(Decline::new("cut", "scaleless patterns beside others"));
     }
-    if patterns
-        .iter()
-        .any(|pattern| !matches!(pattern.cut.integrand.as_view(), AtomView::Fun(_)))
-    {
-        declined!(Decline::new("cut", "a non-topo cut"));
+    // The explicit vakint `topo` head, as the expanded path tests it
+    // ([`closure_route`], M4/G36 of the skeleton-mode census): a tree cut's
+    // radial factor (a one-loop remainder, no loop left after the cut)
+    // declines; anything else is an error in every scope. A test for any
+    // function head would pass a tree cut with a massless line of power -1,
+    // whose radial factor `dot(p,p)` is a function but not a topology.
+    for pattern in &patterns {
+        match closure_route(&pattern.cut, true)? {
+            ClosureRoute::Direct => {}
+            ClosureRoute::Tree | ClosureRoute::Legacy => {
+                declined!(Decline::new(
+                    "cut",
+                    "a non-topo cut (a tree cut's radial factor)"
+                ))
+            }
+        }
     }
     clock.lap(&mut stats, "cut");
 

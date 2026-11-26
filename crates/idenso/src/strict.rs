@@ -20,7 +20,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
-use eyre::{Result, eyre};
+use eyre::Result;
 
 thread_local! {
     static STRICT: Cell<bool> = const { Cell::new(false) };
@@ -48,15 +48,49 @@ fn count(key: String) {
     CENSUS.with(|census| *census.borrow_mut().entry(key).or_default() += 1);
 }
 
+/// The hard error of a fallback site reached inside the strict scope
+/// ([`fallback`]). Typed, so that a guard that classifies errors (budget or
+/// not) can recognise a nested refusal and return it unchanged
+/// ([`is_fallback`]).
+#[derive(Debug)]
+pub struct FallbackError {
+    site: String,
+    detail: String,
+}
+
+impl FallbackError {
+    /// The site name (the census key without `fallback:`).
+    pub fn site(&self) -> &str {
+        &self.site
+    }
+}
+
+impl std::fmt::Display for FallbackError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "skeleton mode is strict: fallback site `{}` reached ({}); no alternative route is taken",
+            self.site, self.detail
+        )
+    }
+}
+
+impl std::error::Error for FallbackError {}
+
+/// Whether `error` (or a cause in its chain) is a strict fallback refusal.
+pub fn is_fallback(error: &eyre::Report) -> bool {
+    error.chain().any(|cause| cause.is::<FallbackError>())
+}
+
 /// A fallback site was reached: counted as `fallback:<site>`; inside the
-/// strict scope a hard error naming the site and `detail`.
+/// strict scope a hard error naming the site and `detail` ([`FallbackError`]).
 pub fn fallback(site: &str, detail: impl FnOnce() -> String) -> Result<()> {
     count(format!("fallback:{site}"));
     if strict() {
-        return Err(eyre!(
-            "skeleton mode is strict: fallback site `{site}` reached ({}); no alternative route is taken",
-            detail()
-        ));
+        return Err(eyre::Report::new(FallbackError {
+            site: site.to_owned(),
+            detail: detail(),
+        }));
     }
     Ok(())
 }
@@ -82,6 +116,9 @@ mod tests {
         assert!(fallback("site", || "detail".into()).is_ok());
         let error = in_strict_scope(|| fallback("site", || "detail".into())).unwrap_err();
         assert!(error.to_string().contains("`site`"));
+        assert!(is_fallback(&error));
+        assert!(is_fallback(&error.wrap_err("while testing")));
+        assert!(!is_fallback(&eyre::eyre!("fallback site `site` reached")));
         assert!(!strict());
         route("kind");
         let census = take_census();
