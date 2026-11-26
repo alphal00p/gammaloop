@@ -6550,7 +6550,7 @@ fn vsr_a_assert_canonical(folded: &BTreeMap<Channel, FoldedInputs>) {
             _ => Vec::new(),
         };
         assert!(
-            numbers.is_empty() || numbers == vec![Atom::i()],
+            numbers.is_empty() || numbers == vec![Atom::i()] || numbers == vec![Atom::num(1)],
             "a number in the channel coefficient {}",
             channel.coefficient
         );
@@ -6607,18 +6607,11 @@ fn vsr_a_hidden_and_top_level_unit_share_one_bucket() {
 /// finalized as one request equals the sum of its two spectator terms
 /// evaluated as two requests (each taken by the direct lowering on the base
 /// revision too), and equals the expanded numerator (every `𝑖` top level).
-/// The same for the shape of the c_L4_0658 collision fed as remainder blocks
-/// (`Σ blocks[t]·R_t`, [`NumeratorSource::Blocks`]): a counterterm sum of
-/// purely imaginary terms times `−𝑖` against its collapsed twin.
 #[test]
 fn vsr_a_merged_classes_equal_separate_requests() {
-    use super::super::p_lowering::{
-        BlockReadCache, DirectStats, MatchedCut, NumeratorSource, lower_closure_source,
-    };
     let engine = library_engine();
     let settings = settings(RustRedMasterMode::Symbolic, None);
     let handle = engine.p_library().unwrap();
-    let epsilon = Atom::var(vk_symbol!(&settings.epsilon_symbol));
     let (i, x, y, dot) = (
         Atom::i(),
         parse("vsr_x"),
@@ -6634,6 +6627,22 @@ fn vsr_a_merged_classes_equal_separate_requests() {
     let expanded = vsr_a_direct(&engine, &settings, &handle, &(&first + &second).expand());
     assert!(vsr_a_same(&merged, &expanded), "{merged} != {expanded}");
     assert!(!merged.is_zero());
+}
+
+/// The shape of the c_L4_0658 collision fed as remainder blocks
+/// (`Σ blocks[t]·R_t`, [`NumeratorSource::Blocks`]): a counterterm sum of
+/// purely imaginary terms times `−𝑖` against its collapsed twin lowers, and
+/// equals the blocks evaluated as separate requests and the expanded sum.
+#[test]
+fn vsr_a_remainder_blocks_of_the_c_l4_0658_shape() {
+    use super::super::p_lowering::{
+        BlockReadCache, DirectStats, MatchedCut, NumeratorSource, lower_closure_source,
+    };
+    let engine = library_engine();
+    let settings = settings(RustRedMasterMode::Symbolic, None);
+    let handle = engine.p_library().unwrap();
+    let epsilon = Atom::var(vk_symbol!(&settings.epsilon_symbol));
+    let (i, dot) = (Atom::i(), parse("dot(k(1),p(1))"));
 
     // c_L4_0658 remainder 2, pattern 0, in one loop: block A
     // `((4−2ε)·9𝑖/16·g + (−9𝑖/8)·g)·(−𝑖)·h`, block B `9/8·g·h`, both with
@@ -6759,4 +6768,170 @@ fn vsr_a_three_channels_from_four_classes() {
         .map(|part| vsr_a_direct(&engine, &settings, &handle, part))
         .fold(Atom::Zero, |sum, value| sum + value);
     assert!(vsr_a_same(&merged, &separate), "{merged} != {separate}");
+}
+
+/// The value of `numerator` on `P1L(1,1)` through the ordinary split
+/// ([`reduce_requests_unfolded`], no direct lowering), finalized.
+fn vsr_a_ordinary(engine: &Vakint, settings: &VakintSettings, numerator: &Atom) -> Atom {
+    let reduced =
+        reduce_requests_unfolded(engine, settings, &[vsr_a_request(numerator)], None, false)
+            .unwrap();
+    finalize_reduced(
+        engine,
+        settings,
+        reduced,
+        &BTreeMap::new(),
+        RustRedMasterMode::Symbolic,
+    )
+    .unwrap()
+}
+
+/// Review of vsr-a (findings 1 and 2): the direct lowering against the
+/// ordinary split, which does not use `p_lowering`. Every numerator must be
+/// taken by the direct lowering, carry no number but `𝑖` in its channel
+/// coefficients, and give the ordinary value. The cases: the spectator-decline
+/// reproducer; machine-size `a + b𝑖` inside a spectator sum (the split of
+/// `unit_phases`) and at top level (`Reader::term_factors`: Symbolica collects
+/// `x·d + 𝑖x·d` into `(1+𝑖)·x·d`, declined as "a complex, large or inexact
+/// number" before), also times a spectator sum and an `ε` basis; products of
+/// sums and `𝑖·𝑖`; `dot(k,k)` and `dot(p,p)` factors; cancellations; and a
+/// number beyond a machine rational inside a sum colliding with the same
+/// monomial under a top-level `𝑖` (the merge of buckets of one channel).
+#[test]
+fn vsr_a_direct_equals_the_ordinary_split() {
+    let engine = library_engine();
+    let settings = settings(RustRedMasterMode::Symbolic, None);
+    let handle = engine.p_library().unwrap();
+    let epsilon = Atom::var(vk_symbol!(&settings.epsilon_symbol));
+    let i = Atom::i();
+    let (x, y, z, w) = (
+        parse("vsr_x"),
+        parse("vsr_y"),
+        parse("vsr_z"),
+        parse("vsr_w"),
+    );
+    let (dot, kk, pp) = (
+        parse("dot(k(1),p(1))"),
+        parse("dot(k(1),k(1))"),
+        parse("dot(p(1),p(1))"),
+    );
+    let gaussian = |a: i64, b: i64, d: i64| (Atom::num(a) + Atom::num(b) * &i) / Atom::num(d);
+    let big = parse("10^30");
+    let one_minus = Atom::num(1) - Atom::num(2) * &epsilon;
+    let cases: Vec<(&str, Atom)> = vec![
+        ("reproducer", (&i * &x + &i * &y) * &dot + &i * &x * &dot),
+        ("hidden gaussian", (gaussian(1, 2, 1) * &x + &y) * &dot),
+        (
+            "hidden gaussian + top-level parts",
+            (gaussian(1, 2, 1) * &x + &y) * &dot + &x * &dot + &i * &x * &dot,
+        ),
+        ("top-level gaussian", &x * &dot + &i * &x * &dot),
+        ("top-level gaussian, rational parts", gaussian(4, -3, 5) * &x * &dot),
+        ("top-level gaussian alone", gaussian(2, 7, 3) * &dot),
+        (
+            "top-level gaussian times a sum",
+            gaussian(-1, 1, 1) * (&x + &y) * &dot + &i * &x * &dot,
+        ),
+        (
+            "top-level gaussian with kk",
+            gaussian(3, 1, 2) * &x * &kk + (&i * &x + &y) * &kk * &dot + &z * &dot,
+        ),
+        ("nested product of sums", (&i * &x + &y) * (&i * &z + &w) * &dot),
+        ("i times hidden i", &i * (&i * &x + &y) * &dot),
+        ("i times hidden i, rank 2", &i * (&i * &x + &y) * &dot * &dot),
+        (
+            "hidden i with kk",
+            (&i * &x + &y) * &kk * &dot + &i * &x * &kk * &dot + &z * &dot,
+        ),
+        ("hidden i with pp", (&i * &pp + &x) * &dot + &i * &pp * &dot),
+        ("eps basis", (&i * &x * &one_minus + &y) * &dot + &i * &x * &dot),
+        (
+            "eps basis, top-level gaussian",
+            (&i * &x * &epsilon + &y) * &dot + gaussian(1, 1, 1) * &x * &epsilon * &dot,
+        ),
+        (
+            "four classes",
+            (&i * &x * &one_minus + &z) * &dot
+                + Atom::num(3) * &i * &x * &dot
+                + &z * &dot
+                + &i * &z * &dot,
+        ),
+        (
+            "cancel the hidden units",
+            (&i * &x + &i * &y) * &dot - &i * &x * &dot - &i * &y * &dot + &z * &dot,
+        ),
+        (
+            "cancel a top-level gaussian",
+            (gaussian(1, 1, 1) * &x + &y) * &dot - gaussian(1, 1, 1) * &x * &dot,
+        ),
+        (
+            "large number merge",
+            (&i * &big * &x + &y) * &dot + &i * (&big * &x + &z) * &dot,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, numerator) in &cases {
+        let folded = match vsr_a_lower(&settings, &handle, numerator) {
+            Ok(folded) => folded,
+            Err(reason) => {
+                failures.push(format!("{name}: declined: {reason}"));
+                continue;
+            }
+        };
+        if *name != "large number merge" {
+            // A number beyond a machine rational stays in its monomial.
+            vsr_a_assert_canonical(&folded);
+        }
+        let direct = vsr_a_value(&engine, &settings, &handle, folded);
+        let ordinary = vsr_a_ordinary(&engine, &settings, numerator);
+        if ordinary.is_zero() {
+            failures.push(format!("{name}: zero value"));
+        } else if !vsr_a_same(&direct, &ordinary) {
+            failures.push(format!("{name}: direct {direct} != ordinary {ordinary}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Review of vsr-a (finding 1): `x·d + 𝑖x·d`, collected by Symbolica into
+/// `(1+𝑖)·x·d`, lowers to the two channels `x` and `𝑖·x` with equal inputs;
+/// `(2 − 3𝑖)·x·d` to `x` and `𝑖·x` with inputs in the ratio `2 : −3`.
+#[test]
+fn vsr_a_top_level_gaussian_splits_in_two_phases() {
+    let settings = settings(RustRedMasterMode::Symbolic, None);
+    let engine = library_engine();
+    let handle = engine.p_library().unwrap();
+    let (i, x, dot) = (Atom::i(), parse("vsr_x"), parse("dot(k(1),p(1))"));
+    for (a, b) in [(1, 1), (2, -3)] {
+        let numerator = (Atom::num(a) + Atom::num(b) * &i) * &x * &dot;
+        let folded = vsr_a_lower(&settings, &handle, &numerator)
+            .unwrap_or_else(|reason| panic!("{numerator}: declined: {reason}"));
+        let unit = vsr_a_lower(&settings, &handle, &(&x * &dot)).unwrap();
+        let [(unit_channel, unit_inputs)] = unit.iter().collect::<Vec<_>>()[..] else {
+            panic!("{unit:?}")
+        };
+        assert_eq!(unit_channel.coefficient, x);
+        let scaled = |factor: i64| {
+            unit_inputs
+                .by_basis
+                .iter()
+                .map(|(basis, keys)| {
+                    let keys = keys
+                        .iter()
+                        .map(|(key, value)| (key.clone(), value * &Rational::from(factor)))
+                        .collect::<BTreeMap<_, _>>();
+                    (basis.clone(), keys)
+                })
+                .collect::<BTreeMap<_, _>>()
+        };
+        let by_coefficient = folded
+            .iter()
+            .map(|(channel, inputs)| (channel.coefficient.clone(), inputs.by_basis.clone()))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(
+            by_coefficient,
+            BTreeMap::from([(x.clone(), scaled(a)), (&i * &x, scaled(b))]),
+            "{numerator}"
+        );
+    }
 }

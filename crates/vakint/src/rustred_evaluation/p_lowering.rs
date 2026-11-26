@@ -177,6 +177,19 @@ fn number(view: AtomView) -> Result<(Rational, bool), Declined> {
     }
 }
 
+/// lane vsr-a: a machine-size Gaussian rational `a + b𝑖` as `(a, b)`.
+fn gaussian(view: AtomView) -> Option<(Rational, Rational)> {
+    match view {
+        AtomView::Num(number) => match number.get_coeff_view() {
+            CoefficientView::Natural(nr, dr, ni, di) => {
+                Some((Rational::from((nr, dr)), Rational::from((ni, di))))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn fits_natural(value: &Rational) -> bool {
     matches!(value.numerator_ref(), Integer::Single(_))
         && matches!(value.denominator_ref(), Integer::Single(_))
@@ -711,16 +724,36 @@ impl<C: Coef> Reader<'_, C> {
     fn term_factors(&mut self, factors: Vec<AtomView<'_>>) -> Result<PolyC<C>, Declined> {
         let mut value = C::one();
         let mut imaginary = false;
+        // lane vsr-a: the term is `𝑖^imaginary · (value + 𝑖·other)`; `other`
+        // is set once a machine-size `a + b𝑖` with both parts is read
+        // (Symbolica collects `x·d + 𝑖x·d` into `(1+𝑖)·x·d`).
+        let mut other: Option<C> = None;
         let mut spectators = Vec::new();
         let mut loops = Vec::new();
         for factor in factors {
             match factor {
                 AtomView::Num(_) => {
+                    if let Some((a, b)) =
+                        gaussian(factor).filter(|(a, b)| !a.is_zero() && !b.is_zero())
+                    {
+                        let (a, b) = (C::from_rational(&a)?, C::from_rational(&b)?);
+                        let o = other.take().unwrap_or_else(C::zero);
+                        let mut real = value.mul(&a);
+                        real.add(&o.mul(&b).neg());
+                        let mut unit = value.mul(&b);
+                        unit.add(&o.mul(&a));
+                        value = real;
+                        other = Some(unit);
+                        continue;
+                    }
                     let (number, phase) = number(factor)?;
-                    value = value.mul(&C::from_rational(&number)?);
+                    let number = C::from_rational(&number)?;
+                    value = value.mul(&number);
+                    other = other.map(|o| o.mul(&number));
                     if phase {
                         if imaginary {
                             value = value.neg();
+                            other = other.map(C::neg);
                         }
                         imaginary = !imaginary;
                     }
@@ -742,6 +775,12 @@ impl<C: Coef> Reader<'_, C> {
         // Smallest factors first.
         loops.sort_by_key(|poly| poly.len());
         let mut product = PolyC::<C>::from([((spectator, 0), value)]);
+        if let Some(other) = other {
+            // `𝑖^imaginary · 𝑖 · other`, with `𝑖·𝑖 = -1`.
+            let other = if imaginary { other.neg() } else { other };
+            product.retain(|_, value| !value.is_zero());
+            add_into(&mut product, (spectator ^ IMAGINARY, 0), other);
+        }
         for poly in loops {
             product = self.multiply(&product, &poly)?;
         }
@@ -1960,15 +1999,6 @@ fn multiply_form(
 /// (`value·(a + b𝑖)·m`), so that `m · 𝑖^phase` is one-to-one in
 /// `(m, phase)`. Any other number factor stays in the monomial.
 fn unit_phases(terms: Vec<(Atom, Atom, Rational)>) -> Vec<(Atom, Atom, Rational, bool)> {
-    let gaussian = |view: AtomView| match view {
-        AtomView::Num(number) => match number.get_coeff_view() {
-            CoefficientView::Natural(nr, dr, ni, di) => {
-                Some((Rational::from((nr, dr)), Rational::from((ni, di))))
-            }
-            _ => None,
-        },
-        _ => None,
-    };
     let mut phased = Vec::with_capacity(terms.len());
     for (monomial, basis, value) in terms {
         let split = match monomial.as_view() {
