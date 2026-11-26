@@ -2204,7 +2204,12 @@ pub fn lower_factorized_closure_staged(
         Some(capture) => capture,
         // every record exactly zero: an empty capture of these settings
         None => {
-            crate::p_integral::MassiveClosure::lower_batch_staged(vakint, &pinned, &[], options)?.0
+            // no input is lowered: no certificate is stated for it
+            let mut empty = options.clone();
+            if matches!(empty.inputs, InputValidity::PerInput(_)) {
+                empty.inputs = InputValidity::PerInput(Vec::new());
+            }
+            crate::p_integral::MassiveClosure::lower_batch_staged(vakint, &pinned, &[], &empty)?.0
         }
     };
     let size = capture.size();
