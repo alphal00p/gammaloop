@@ -11,6 +11,16 @@
 //!   text and reduced, gives the recorded `terms_blake3` (8.3.2).
 //! - `bench_default_path` (ignored): the inline values of the recorded
 //!   boundaries with their stage seconds (protocol P, 8.4).
+//!
+//! Acceptance (external review 3, finding 11): an input that is skipped (an
+//! unreadable record, a request without a result mate or without a recorded
+//! output) fails the run unless `VAKINT_TEST_STAGE_DISCOVERY=1` (permissive
+//! discovery). `VAKINT_TEST_STAGE_EXPECT=<file>` binds the run to its
+//! expected identifiers and typed outcomes (lines `record <file> EQ|ERR`,
+//! `graph <graph> EQ`, `request <file> equal`), compared in both directions.
+//! The request-dump comparison is a stage d) test only (native reduction
+//! digests from prepared RustRed inputs: no stage c) construction, ε-basis
+//! remapping, terminal rendering or Laurent comparison) and is labelled so.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -73,6 +83,105 @@ fn bytes_per_row(what: &str, capture: &LoweredCapture) -> Vec<u8> {
     bytes
 }
 
+/// `true` with `VAKINT_TEST_STAGE_DISCOVERY=1`: skipped inputs are reported,
+/// not failures (finding 11).
+fn discovery() -> bool {
+    std::env::var("VAKINT_TEST_STAGE_DISCOVERY").as_deref() == Ok("1")
+}
+
+/// The difference between the `kind` lines of an expectation file
+/// (`<kind> <identifier> <outcome>`) and the observed outcomes, in both
+/// directions: missing, unexpected and different identifiers (finding 11).
+fn compare_expected(
+    text: &str,
+    kind: &str,
+    observed: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut expected = BTreeMap::new();
+    for line in text.lines() {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        if fields.first() != Some(&kind) {
+            continue;
+        }
+        let [_, identifier, outcome] = fields[..] else {
+            return Err(format!("malformed expectation line {line:?}"));
+        };
+        if expected
+            .insert(identifier.to_owned(), outcome.to_owned())
+            .is_some()
+        {
+            return Err(format!("{kind} {identifier} is expected twice"));
+        }
+    }
+    let missing = expected
+        .keys()
+        .filter(|identifier| !observed.contains_key(*identifier))
+        .collect::<Vec<_>>();
+    let unexpected = observed
+        .keys()
+        .filter(|identifier| !expected.contains_key(*identifier))
+        .collect::<Vec<_>>();
+    let different = expected
+        .iter()
+        .filter_map(|(identifier, outcome)| {
+            observed
+                .get(identifier)
+                .filter(|seen| *seen != outcome)
+                .map(|seen| format!("{identifier}: expected {outcome}, observed {seen}"))
+        })
+        .collect::<Vec<_>>();
+    if missing.is_empty() && unexpected.is_empty() && different.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{kind}: missing {missing:?}, unexpected {unexpected:?}, different {different:?}"
+        ))
+    }
+}
+
+/// [`compare_expected`] against `VAKINT_TEST_STAGE_EXPECT` when it is set.
+fn check_expected(kind: &str, observed: &BTreeMap<String, String>) {
+    if let Some(path) = std::env::var_os("VAKINT_TEST_STAGE_EXPECT") {
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("VAKINT_TEST_STAGE_EXPECT {path:?}: {error}"));
+        if let Err(difference) = compare_expected(&text, kind, observed) {
+            panic!("the acceptance run differs from its expectation: {difference}");
+        }
+        eprintln!(
+            "{kind}: {} identifiers equal to the expectation in both directions",
+            observed.len()
+        );
+    }
+}
+
+/// Finding 11: the expectation comparison fails on a missing, an unexpected
+/// and a differently typed identifier, and passes on the exact set.
+#[test]
+fn acceptance_compares_the_expected_set_both_ways() {
+    let text = "request a equal\nrequest b equal\nrecord x EQ\n";
+    let observed = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(name, outcome)| (name.to_string(), outcome.to_string()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    assert!(compare_expected(text, "request", &observed(&[("a", "equal"), ("b", "equal")])).is_ok());
+    assert!(compare_expected(text, "request", &observed(&[("a", "equal")])).is_err());
+    assert!(
+        compare_expected(
+            text,
+            "request",
+            &observed(&[("a", "equal"), ("b", "equal"), ("c", "equal")])
+        )
+        .is_err()
+    );
+    assert!(
+        compare_expected(text, "request", &observed(&[("a", "equal"), ("b", "no-result")])).is_err()
+    );
+    assert!(compare_expected(text, "record", &observed(&[("x", "EQ")])).is_ok());
+    assert!(compare_expected("request a\n", "request", &BTreeMap::new()).is_err());
+}
+
 /// EQ when both succeed; the same error text when both fail.
 fn same_outcome(
     what: &str,
@@ -118,6 +227,7 @@ fn staged_equals_inline_on_recorded_boundaries() {
     type Member = (String, VakintSettings, LoweredCapture, Atom);
     let mut graphs = BTreeMap::<String, Vec<Member>>::new();
     let (mut equal, mut same_error, mut unreadable) = (0, 0, 0);
+    let mut observed = BTreeMap::<String, String>::new();
     for path in std::env::split_paths(&files) {
         let name = file_name(&path);
         // Records of a newer producer format than this revision's reader
@@ -127,6 +237,7 @@ fn staged_equals_inline_on_recorded_boundaries() {
             Err(error) => {
                 eprintln!("UNREADABLE {name}: {error}");
                 unreadable += 1;
+                observed.insert(name, "UNREADABLE".to_owned());
                 continue;
             }
         };
@@ -160,6 +271,7 @@ fn staged_equals_inline_on_recorded_boundaries() {
         } else {
             same_error += 1;
         }
+        observed.insert(name.clone(), if ok { "EQ" } else { "ERR" }.to_owned());
         // The capture through its file.
         let bytes = bytes_per_row(&name, &capture);
         let back = LoweredCapture::read(&vakint, &mut bytes.as_slice()).unwrap();
@@ -197,6 +309,12 @@ fn staged_equals_inline_on_recorded_boundaries() {
         "records: {equal} EQ, {same_error} with the same error in both paths, {unreadable} unreadable by this revision's record reader"
     );
     assert!(equal > 0, "no record evaluated");
+    assert!(
+        unreadable == 0 || discovery(),
+        "{unreadable} records unreadable (VAKINT_TEST_STAGE_DISCOVERY=1 for discovery)"
+    );
+    check_expected("record", &observed);
+    let mut graphs_observed = BTreeMap::<String, String>::new();
     let keep = std::env::var_os("VAKINT_TEST_STAGE_CAPTURE_DIR").map(PathBuf::from);
     let temporary = tempfile::tempdir().unwrap();
     for (graph, members) in graphs {
@@ -266,7 +384,12 @@ fn staged_equals_inline_on_recorded_boundaries() {
         )
         .unwrap();
         let written = SeriesCapture::read_text(
-            &std::fs::read_to_string(output.join(format!("{graph}.series.txt"))).unwrap(),
+            &std::fs::read_to_string(
+                output
+                    .join(format!("{graph}.current"))
+                    .join(format!("{graph}.series.txt")),
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -279,6 +402,7 @@ fn staged_equals_inline_on_recorded_boundaries() {
             reduced.fingerprint(),
             "graph {graph}"
         );
+        graphs_observed.insert(graph.clone(), "EQ".to_owned());
         eprintln!(
             "BUCKET {graph}: run_bucket_directory on {} EQ; stats {}",
             directory.display(),
@@ -292,6 +416,7 @@ fn staged_equals_inline_on_recorded_boundaries() {
             .unwrap()
         );
     }
+    check_expected("graph", &graphs_observed);
 }
 
 /// One recorded p request: the inputs rebuilt from their text, and what the
@@ -398,6 +523,7 @@ fn request_dumps_reduce_to_recorded_digests() {
         .and_then(|threads| threads.parse().ok())
         .unwrap_or(1);
     let (mut equal, mut failed, mut skipped) = (0, 0, 0);
+    let mut observed = BTreeMap::<String, String>::new();
     for directory in std::env::split_paths(&directories) {
         let mut requests = std::fs::read_dir(&directory)
             .unwrap()
@@ -412,6 +538,7 @@ fn request_dumps_reduce_to_recorded_digests() {
             let Ok(result) = std::fs::read_to_string(&result_path) else {
                 eprintln!("REQUEST {name}: no result file, skipped");
                 skipped += 1;
+                observed.insert(name, "no-result".to_owned());
                 continue;
             };
             let result: serde_json::Value = serde_json::from_str(&result).unwrap();
@@ -421,6 +548,7 @@ fn request_dumps_reduce_to_recorded_digests() {
                     result["error"]
                 );
                 skipped += 1;
+                observed.insert(name, "no-output".to_owned());
                 continue;
             };
             let request = recorded_request(&path, &handle);
@@ -462,6 +590,10 @@ fn request_dumps_reduce_to_recorded_digests() {
             let entry = by_loops.entry(request.loops).or_default();
             entry.0 += 1;
             entry.1 += seconds;
+            observed.insert(
+                name.clone(),
+                if digest == expected { "equal" } else { "different" }.to_owned(),
+            );
             if digest == expected {
                 equal += 1;
             } else {
@@ -483,9 +615,18 @@ fn request_dumps_reduce_to_recorded_digests() {
             directory.display()
         );
     }
-    eprintln!("request dumps: {equal} equal, {failed} different, {skipped} skipped");
+    eprintln!(
+        "request dumps (stage d only: native reduction digests from prepared RustRed inputs; no \
+         stage c construction, epsilon-basis remapping, rendering or Laurent comparison): {equal} \
+         equal, {failed} different, {skipped} skipped"
+    );
     assert_eq!(failed, 0, "{failed} recorded reductions differ");
     assert!(equal > 0, "no recorded request was compared");
+    assert!(
+        skipped == 0 || discovery(),
+        "{skipped} requests skipped (VAKINT_TEST_STAGE_DISCOVERY=1 for discovery)"
+    );
+    check_expected("request", &observed);
 }
 
 /// Protocol P (section 8.4): the inline values of the recorded boundaries
