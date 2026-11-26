@@ -644,3 +644,62 @@ fn hidden_markers_are_never_zero_on_any_entry() {
         }
     }
 }
+
+/// Production check (step 4 i): contributions of different loop counts at
+/// different depths in one context. A one-loop contribution at 3 terms
+/// (exact through 0) and a two-loop one at 5 terms (exact through 1): the
+/// merged context is exact through the minimum, 0 (before: the smaller depth
+/// applied to both loop counts gave −1), and its series at 0 equals the deep
+/// evaluation truncated there, in either merge order and through a file.
+#[test]
+fn merged_depth_is_the_minimum_over_contributions_of_different_loop_counts() {
+    let one = lowered(
+        &settings(3, LoopNormalizationFactor::FMFTandMATAD, RustRedMasterMode::Symbolic),
+        &[(closure(), parse("topo(P1L(p(1),2,1))"))],
+        InputValidity::AllExact,
+    );
+    let two = lowered(
+        &settings(5, LoopNormalizationFactor::FMFTandMATAD, RustRedMasterMode::Symbolic),
+        &[(closure(), parse("topo(P2L(p(1),2,1,1,1,1))"))],
+        InputValidity::AllExact,
+    );
+    assert_eq!(one.exact_through_bound(), Some(0));
+    assert_eq!(two.exact_through_bound(), Some(1));
+    let deep = settings(8, LoopNormalizationFactor::FMFTandMATAD, RustRedMasterMode::Symbolic);
+    let truth = evaluate(
+        &VAKINT,
+        &deep,
+        &lowered(
+            &deep,
+            &[
+                (closure(), parse("topo(P1L(p(1),2,1))")),
+                (closure(), parse("topo(P2L(p(1),2,1,1,1,1))")),
+            ],
+            InputValidity::AllExact,
+        ),
+    )
+    .unwrap();
+    let header = one.header().clone();
+    let truth = SeriesCapture::from_atom(header, &truth, settings_symbol("ε"), 0)
+        .unwrap()
+        .truncated(0)
+        .to_atom();
+    for (left, right) in [(&one, &two), (&two, &one)] {
+        let mut sum = left.clone();
+        sum.absorb(right.clone()).unwrap();
+        let sum = LoweredCapture::read(&VAKINT, &mut bytes_of(&sum).as_slice()).unwrap();
+        assert_eq!(sum.exact_through_bound(), Some(0));
+        let shallow = settings(3, LoopNormalizationFactor::FMFTandMATAD, RustRedMasterMode::Symbolic);
+        let (reduced, _) = reduce(&VAKINT, &shallow, &sum, &ReduceOptions::default()).unwrap();
+        let reduced = ReducedCapture::read(&VAKINT, &mut {
+            let mut bytes = Vec::new();
+            reduced.write(&mut bytes).unwrap();
+            bytes
+        }
+        .as_slice())
+        .unwrap();
+        let (series, _) = finalize(&VAKINT, &shallow, &reduced, &FinalizeOptions::new(0)).unwrap();
+        assert_eq!(series.exact_through, 0);
+        assert_eq_exact("merged depths", &truth, &series.truncated(0).to_atom());
+    }
+}

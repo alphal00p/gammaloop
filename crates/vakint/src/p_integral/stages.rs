@@ -1116,11 +1116,43 @@ pub(crate) struct LoweredGroup {
     pub(crate) witnesses: Witnesses,
 }
 
-/// The precision witnesses of a context: channel loop count → the absolute
-/// ε order through which the coefficients of the inputs that contributed at
-/// that loop count are exact (`None`: exact). Merged per loop count by the
-/// minimum ([`merge_witnesses`]); never pruned with the rows.
+/// The precision witnesses of a context: channel loop count → the order
+/// `w = min(a, epsilon_terms − 1)` of the contributions at that loop count
+/// (`a`: the order their input coefficients are exact through; the
+/// expansion depth of each contribution caps it at creation), the minimum
+/// over the contributions; `None` (legacy, or a channel without a recorded
+/// witness): the group's own `epsilon_terms − 1`. A context is exact through
+/// `min_L (w_L − P_L)` and finalises loop count `L` at depth `w_L + 1`, so a
+/// merged context is exact through the minimum over its contributions, not
+/// through the smallest depth applied to every loop count (production check
+/// of external review 3). Merged per loop count by the minimum
+/// ([`merge_witnesses`]); never pruned with the rows.
 pub(crate) type Witnesses = BTreeMap<usize, Option<i64>>;
+
+/// `witnesses` with every `None` resolved to the group's `epsilon_terms − 1`
+/// (before a merge with a group of another depth).
+pub(crate) fn settled_witnesses(witnesses: &Witnesses, epsilon_terms: i64) -> Witnesses {
+    witnesses
+        .iter()
+        .map(|(&loops, &order)| (loops, Some(order.unwrap_or(epsilon_terms - 1))))
+        .collect()
+}
+
+/// The witness order of a contribution lowered at `epsilon_terms` whose
+/// inputs are exact through `order` (`None`: exact).
+pub(crate) fn witness_order(order: Option<i64>, epsilon_terms: i64) -> Option<i64> {
+    Some(order.map_or(epsilon_terms - 1, |order| order.min(epsilon_terms - 1)))
+}
+
+/// The depth at which loop count `loops` of a context is finalised: one more
+/// than its witness order (never deeper than any of its contributions was
+/// lowered), at least one; the group's `epsilon_terms` without a witness.
+pub(crate) fn witness_depth(witnesses: &Witnesses, loops: usize, epsilon_terms: i64) -> i64 {
+    match witnesses.get(&loops).copied().flatten() {
+        Some(order) => order.saturating_add(1).max(1),
+        None => epsilon_terms,
+    }
+}
 
 /// Merge `from` into `into`: per loop count the smaller input order (`None`,
 /// exact, is the largest). Commutative, associative and idempotent.
@@ -1159,10 +1191,7 @@ pub(crate) fn witness_bound(
         .iter()
         .map(|(&loops, &order)| {
             let pole = leading_pole(context, loops);
-            let mut value = epsilon_terms - pole - 1;
-            if let Some(order) = order {
-                value = value.min(order.saturating_sub(pole));
-            }
+            let value = order.map_or(epsilon_terms - pole - 1, |order| order.saturating_sub(pole));
             truncate.map_or(value, |t| t.min(value))
         })
         .min()
@@ -1609,11 +1638,13 @@ fn min_order(left: Option<i64>, right: Option<i64>) -> Option<i64> {
 /// sides.
 fn absorb_group(into: &mut LoweredGroup, from: LoweredGroup) -> (bool, usize) {
     let lowered = into.epsilon_terms != from.epsilon_terms;
+    into.witnesses = settled_witnesses(&into.effective_witnesses(), into.epsilon_terms);
+    merge_witnesses(
+        &mut into.witnesses,
+        &settled_witnesses(&from.effective_witnesses(), from.epsilon_terms),
+    );
     into.epsilon_terms = into.epsilon_terms.min(from.epsilon_terms);
     into.truncate = min_order(into.truncate, from.truncate);
-    let witnesses = into.effective_witnesses();
-    into.witnesses = witnesses;
-    merge_witnesses(&mut into.witnesses, &from.effective_witnesses());
     let mut overlaps = 0;
     for (channel, inputs) in &from.folded {
         let Some(target) = into.folded.get(channel) else {
@@ -1637,7 +1668,7 @@ fn add_group(
 ) {
     match groups.entry(context) {
         std::collections::btree_map::Entry::Vacant(entry) => {
-            let witnesses = group.effective_witnesses();
+            let witnesses = settled_witnesses(&group.effective_witnesses(), group.epsilon_terms);
             let LoweredGroup {
                 epsilon_terms,
                 truncate,
@@ -2105,9 +2136,13 @@ impl ReducedCapture {
                 }
                 std::collections::btree_map::Entry::Occupied(mut entry) => {
                     let target = entry.get_mut();
+                    target.loops = settled_witnesses(&target.loops, target.epsilon_terms);
+                    merge_witnesses(
+                        &mut target.loops,
+                        &settled_witnesses(&group.loops, group.epsilon_terms),
+                    );
                     target.epsilon_terms = target.epsilon_terms.min(group.epsilon_terms);
                     target.truncate = min_order(target.truncate, group.truncate);
-                    merge_witnesses(&mut target.loops, &group.loops);
                 }
             }
         }
@@ -2204,7 +2239,7 @@ impl CaptureBuilder {
         folded: BTreeMap<Channel, FoldedInputs>,
         input: Option<u32>,
     ) {
-        let order = self.input_order(input);
+        let order = witness_order(self.input_order(input), epsilon_terms);
         let witnesses = folded
             .keys()
             .map(|channel| (channel.loops, order))
@@ -2243,7 +2278,10 @@ impl CaptureBuilder {
             witnesses: Witnesses::new(),
         });
         group.epsilon_terms = group.epsilon_terms.min(epsilon_terms);
-        merge_witnesses(&mut group.witnesses, &Witnesses::from([(loops, Some(order))]));
+        merge_witnesses(
+            &mut group.witnesses,
+            &Witnesses::from([(loops, witness_order(Some(order), epsilon_terms))]),
+        );
     }
 
     /// Refuse (a stored [`StageError::Precondition`] and the sentinel) a zero
@@ -3619,7 +3657,12 @@ pub fn finalize(
             Ok(rendered)
         };
         for (context, entries) in by_context {
-            let Some(&ReducedGroup { epsilon_terms, .. }) = input.groups.get(context) else {
+            let Some(ReducedGroup {
+                epsilon_terms,
+                loops: witnesses,
+                ..
+            }) = input.groups.get(context)
+            else {
                 return Err(StageError::Invalid(format!(
                     "an entry of a context without group: {}",
                     context.canonical()
@@ -3631,7 +3674,22 @@ pub fn finalize(
                 ));
             };
             // The depth that finalises through `target` at cut loop count `cut`.
-            let depth = |cut: i64| target.map_or(epsilon_terms, |order| order + cut + 2);
+            // Without a target: loop count `loops` at its witness depth (a
+            // lifted context: the smallest over its loop counts).
+            let epsilon_terms = *epsilon_terms;
+            let depth = |cut: i64, loops: Option<usize>| {
+                target.map_or_else(
+                    || match loops {
+                        Some(loops) => witness_depth(witnesses, loops, epsilon_terms),
+                        None => witnesses
+                            .keys()
+                            .map(|loops| witness_depth(witnesses, *loops, epsilon_terms))
+                            .min()
+                            .unwrap_or(epsilon_terms),
+                    },
+                    |order| order + cut + 2,
+                )
+            };
             match context.cut_loops {
                 None => {
                     let mut values = BTreeMap::<(usize, Atom), Vec<ReducedPropagatorValue>>::new();
@@ -3651,7 +3709,8 @@ pub fn finalize(
                     }
                     for ((loops, _), values) in values {
                         let mut local = inner.clone();
-                        local.number_of_terms_in_epsilon_expansion = depth(loops as i64);
+                        local.number_of_terms_in_epsilon_expansion =
+                            depth(loops as i64, Some(loops));
                         value += closure.finalize(
                             vakint,
                             &values,
@@ -3683,7 +3742,7 @@ pub fn finalize(
                         });
                     }
                     let mut local = inner.clone();
-                    local.number_of_terms_in_epsilon_expansion = depth(i64::from(cut));
+                    local.number_of_terms_in_epsilon_expansion = depth(i64::from(cut), None);
                     value += closure.finalize(
                         vakint,
                         &values,
