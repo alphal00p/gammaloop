@@ -47,7 +47,9 @@ use super::p_data::{PDataPresence, PLibraryHandle, PTop};
 use super::{MatchedContribution, MathSpan, RustRedEvaluationError, RustRedMasterMode};
 use crate::p_integral::master_catalogue::{PMasterCatalogue, PMasterSource};
 use crate::p_integral::parts::{self, Fraction, PDot, PMonomial};
-use crate::p_integral::stages::{ReducedChannel, ReducedTerm, ReducedTerminal, RustRedRequestStats};
+use crate::p_integral::stages::{
+    ReducedChannel, ReducedTerm, ReducedTerminal, RustRedRequestStats,
+};
 use crate::p_integral::{
     P_FAMILIES, P_INTEGRAL_LOOP_COUNTS, PropagatorRequest, ReducedPropagatorValue, external_head,
     finalize, masters, p_gamma_symbol, p_master_symbol, phases,
@@ -1919,7 +1921,7 @@ pub(crate) fn d_coefficient(
     limits: ExactAlgebraLimits,
 ) -> Result<Coefficient, RustRedEvaluationError> {
     let parameter = context
-        .parameter(&d.get_name())
+        .parameter(d.get_name())
         .or_else(|| context.parameter(d.get_stripped_name()))
         .ok_or_else(|| invalid(format!("the p library has no parameter {}", d.get_name())))?;
     epsilon_coefficient(context, view, d, &parameter, limits)
@@ -2568,8 +2570,9 @@ pub(crate) fn terminal_atom(
                     );
                 }
             }
-            let mut builder = symbolica::atom::FunctionBuilder::new(crate::p_integral::p_residual_symbol())
-                .add_arg(Atom::var(data_symbol(node)));
+            let mut builder =
+                symbolica::atom::FunctionBuilder::new(crate::p_integral::p_residual_symbol())
+                    .add_arg(Atom::var(data_symbol(node)));
             for &power in powers {
                 builder = builder.add_arg(Atom::num(power));
             }
@@ -2671,11 +2674,11 @@ pub(crate) fn reduce_folded_channels_captured(
         let clock = std::time::Instant::now();
         let reduction = reduce_inputs(&reducer, &channel, inputs, &integrals)?;
         let seconds = clock.elapsed().as_secs_f64();
-        let digest = super::request_dump::p_output_digest(&handle.library, &reduction)
-            ["terms_blake3"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
+        let digest =
+            super::request_dump::p_output_digest(&handle.library, &reduction)["terms_blake3"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
         let PReduction {
             terms,
             nonzero_conditions,
@@ -2779,7 +2782,9 @@ thread_local! {
 /// per input `p<presentation>\n`, the key powers joined by `,` and `\n`
 /// (`hash_key`), the canonical coefficient and `\n`.
 #[cfg(test)]
-pub(crate) fn request_input_digest(inputs: &[(PresentationId, IntegralKey, Coefficient)]) -> String {
+pub(crate) fn request_input_digest(
+    inputs: &[(PresentationId, IntegralKey, Coefficient)],
+) -> String {
     let mut hasher = blake3::Hasher::new();
     for (presentation, key, coefficient) in inputs {
         hasher.update(format!("p{}\n", presentation.0).as_bytes());
@@ -2816,8 +2821,7 @@ pub(crate) fn direct_reduction_digest(
         epsilon: crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol),
     };
     let reduction = reduce_inputs(&reducer, channel, inputs, integrals)?;
-    let digest = super::request_dump::p_output_digest(&handle.library, &reduction)
-        ["terms_blake3"]
+    let digest = super::request_dump::p_output_digest(&handle.library, &reduction)["terms_blake3"]
         .as_str()
         .unwrap_or_default()
         .to_owned();

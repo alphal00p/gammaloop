@@ -8,6 +8,8 @@
 //! One small staged chain also runs end to end through the public API and
 //! the capture files, against the inline entry point.
 
+#![allow(clippy::type_complexity)]
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -103,6 +105,14 @@ fn m1_signatures_are_frozen() {
     let _: fn(&LoweredCapture) -> Option<i64> = LoweredCapture::exact_through_bound;
     let _: fn(&LoweredCapture, &Vakint) -> Result<Vec<RustRedChannelInputs>, StageError> =
         LoweredCapture::rustred_inputs;
+    // Added after the freeze (design "M1 API changes", 2026-11-26).
+    let _: fn(
+        &LoweredCapture,
+        &Vakint,
+        &VakintSettings,
+    ) -> Result<Vec<RustRedChannelInputs>, StageError> = LoweredCapture::rustred_inputs_with;
+    let _: fn(&SeriesCapture) -> bool = SeriesCapture::is_laurent;
+    let _: fn(&StageHeader) -> &str = StageHeader::remnant_mode;
     let _: fn(&LoweredCapture) -> String = LoweredCapture::write_text;
     let _: fn(&Vakint, &str) -> Result<LoweredCapture, StageError> = LoweredCapture::read_text;
     let _: fn(&mut LoweredCapture, LoweredCapture) -> Result<MergeReport, StageError> =
