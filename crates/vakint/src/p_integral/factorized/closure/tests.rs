@@ -1228,8 +1228,8 @@ fn the_closure_kind_refuses_what_it_does_not_support() {
     refused(&v, "power");
     // Taylor degree above the limit
     let mut v = l2_root(2, true);
-    spec(&mut v).taylor.as_mut().unwrap().degree = 5;
-    refused(&v, "Taylor degree 5");
+    spec(&mut v).taylor.as_mut().unwrap().degree = 3;
+    refused(&v, "Taylor degree 3");
     // a scaled-edge set that does not scale every external momentum
     let mut v = l2_child(1);
     spec(&mut v).taylor.as_mut().unwrap().scaled_edges = vec![20];
@@ -3983,11 +3983,11 @@ fn refusal_zero_loops() {
 }
 
 #[test]
-fn refusal_taylor_degree_above_four() {
+fn refusal_taylor_degree_above_two() {
     let good = l2_root(2, true);
     let mut bad = good.clone();
-    spec(&mut bad).taylor.as_mut().unwrap().degree = 5;
-    assert_closure_refusal(&bad, &good, "Taylor degree 5 above 4");
+    spec(&mut bad).taylor.as_mut().unwrap().degree = 3;
+    assert_closure_refusal(&bad, &good, "Taylor degree 3 above 2");
 }
 
 /// The order filter that keeps nothing (by a UNIT test of the function
@@ -4296,9 +4296,11 @@ fn refusal_momentum_in_the_projector() {
         v.projector.as_mut().unwrap().tensor =
             atom(&format!("{}*{}", q(20, &hedge(120)), q(20, &hedge(121))))
     });
-    // an external momentum in the projector is inside the Taylor step
-    // (lane nocontract): accepted
-    bad.validate().unwrap();
+    assert_closure_refusal(
+        &bad,
+        &good,
+        "the projector contains Q(20, ..): with a Taylor step",
+    );
     // without a Taylor step, an internal edge's momentum: the contract's
     // rule refuses a LOOP momentum first (the closure's "the projector
     // contains the momentum of internal edge" is reachable only for an

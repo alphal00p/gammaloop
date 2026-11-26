@@ -36,6 +36,7 @@ refusal	Closure	the closure's vacuum lines are not one closing line among massle
 refusal	Closure	the depth <> is out of range: no truncation order for <> loops
 refusal	Closure	the depth <> is out of range: with the insertions' raise <> a marked value asks for at most <> ε terms
 refusal	Closure	the insertions' cycles overflow u32
+refusal	Closure	the projector contains Q(<>, ..): with a Taylor step it acts after the step and must be momentum-free
 refusal	Closure	the projector contains the momentum of internal edge <>
 refusal	Closure	the reference mass <> in the prefactor (it is substituted in the integrand only)
 refusal	Closure	the reference mass <> is not a symbol (it is substituted everywhere)
