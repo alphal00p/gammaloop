@@ -2533,9 +2533,9 @@ const ABSENT_HEDGE_BASE: usize = 200_000;
 /// Lane nocontract: name the record's indices so that vakint's locality rules
 /// hold, renaming index NAMES only (nothing is moved, multiplied out,
 /// contracted or simplified; the projector, momenta included, is applied by
-/// vakint after the Taylor step). A slot index that is not a half-edge index
-/// and that exactly one record factor (vertex or edge) carries — the
-/// amputated zero-momentum gluon's `vertex(v, k)` — is renamed, in that factor
+/// vakint after the Taylor step). A vertex slot index `vertex(v, k)` (the
+/// amputated zero-momentum gluon's) that exactly one record factor (vertex or
+/// edge) carries is renamed, in that factor
 /// and in the projector when it has it, to a fresh absent half-edge index and
 /// becomes a port: closed by the projector, or open (then the value is renamed
 /// back with the returned pairs). Indices internal to the projector (the
@@ -2545,6 +2545,7 @@ fn localize_indices(
     projector: Option<Projector>,
     edges: &mut [FactorizedEdge],
     vertices: &mut [FactorizedVertex],
+    insertions: &mut [Insertion],
 ) -> (Option<Projector>, BTreeSet<usize>, Vec<(Atom, Atom)>) {
     let mink = symbolica::symbol!("spenso::mink");
     let bis = symbolica::symbol!("spenso::bis");
@@ -2555,7 +2556,8 @@ fn localize_indices(
                 && f.get_nargs() == 2
                 && let Some(index) = f.iter().nth(1)
             {
-                if !matches!(index, AtomView::Fun(i) if i.get_symbol() == GS.hedgeaind) {
+                // only the amputated zero-momentum leg's vertex(v, k) slots
+                if matches!(index, AtomView::Fun(i) if i.get_symbol() == GS.vertexaind) {
                     out.push(index.to_owned());
                 }
                 return false;
@@ -2566,6 +2568,7 @@ fn localize_indices(
     let mut indices = Vec::new();
     vertices.iter().for_each(|v| collect(&v.factor, &mut indices));
     edges.iter().for_each(|e| collect(&e.factor, &mut indices));
+    insertions.iter().for_each(|i| collect(&i.factor, &mut indices));
     indices.sort_by_key(|i| i.to_canonical_string());
     indices.dedup();
     let mut tensor = projector.as_ref().map(|p| p.tensor.clone());
@@ -2584,7 +2587,13 @@ fn localize_indices(
             .filter(|(_, e)| e.factor.as_view().contains(index.as_view()))
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
-        if in_vertices.len() + in_edges.len() != 1 {
+        let in_insertions = insertions
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.factor.as_view().contains(index.as_view()))
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        if in_vertices.len() + in_edges.len() + in_insertions.len() != 1 {
             continue;
         }
         let id = ABSENT_HEDGE_BASE + absent.len();
@@ -2594,6 +2603,8 @@ fn localize_indices(
             vertices[i].factor = vertices[i].factor.replace(index.clone()).with(name.clone());
         } else if let Some(&i) = in_edges.first() {
             edges[i].factor = edges[i].factor.replace(index.clone()).with(name.clone());
+        } else if let Some(&i) = in_insertions.first() {
+            insertions[i].factor = insertions[i].factor.replace(index.clone()).with(name.clone());
         }
         let closed = tensor.as_ref().is_some_and(|t| t.as_view().contains(index.as_view()));
         if let Some(t) = tensor.as_mut() {
@@ -4171,7 +4182,7 @@ fn build(
     // lane nocontract: the projector (momenta included: p-slash, p^mu,
     // p^mu p^nu) goes to vakint as it is and acts after the Taylor step, so
     // the degree stays the kind's own; only index names are localised.
-    let (projector, absent, index_renames) = localize_indices(projector, &mut edges, &mut vertices);
+    let (projector, absent, index_renames) = localize_indices(projector, &mut edges, &mut vertices, &mut insertions);
     let ports = if absent.is_empty() {
         ports
     } else {
