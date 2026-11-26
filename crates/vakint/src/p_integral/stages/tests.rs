@@ -5,6 +5,8 @@
 //! `(a − b).expand().is_zero()` AND equal canonical strings of `a.expand()`
 //! and `b.expand()`.
 
+#![allow(clippy::type_complexity)]
+
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
@@ -766,6 +768,19 @@ fn capture_rows_match_lowered_closure() {
                 })
             })
             .collect::<Vec<_>>();
+        // rows() follows the canonical order (channels by loops, head, scale
+        // power and spectator text, bases by text, then keys), not Atom Ord.
+        let mut expected = expected;
+        expected.sort_by_cached_key(|(loops, scale_power, spectator, basis, presentation, powers, _)| {
+            (
+                *loops,
+                *scale_power,
+                spectator.to_canonical_string(),
+                basis.to_canonical_string(),
+                *presentation,
+                powers.clone(),
+            )
+        });
         let capture = lowered.clone().into_capture(&VAKINT, &settings).unwrap();
         let actual = capture
             .rows()
@@ -1529,7 +1544,17 @@ fn captured_digest_matches_p_output_digest() {
         else {
             continue;
         };
-        let inputs = capture.rustred_inputs(&VAKINT).unwrap();
+        let mut inputs = capture.rustred_inputs(&VAKINT).unwrap();
+        // The reduced entries are in the canonical order (entry_order_key).
+        inputs.sort_by_cached_key(|channel| {
+            (
+                channel.context.canonical(),
+                channel.loops,
+                channel.head.to_canonical_string(),
+                channel.scale_power,
+                channel.spectator.to_canonical_string(),
+            )
+        });
         assert_eq!(inputs.len(), reduced.entries().len(), "{name}");
         let handle = VAKINT.p_library().unwrap();
         for (channel, entry) in inputs.into_iter().zip(reduced.entries()) {
@@ -2362,7 +2387,14 @@ fn scaled_copies_cancel() {
     assert!(x.rows().next().is_none(), "rows left");
     assert!(x.remnant().value.is_zero(), "remnant {}", x.remnant().value);
     assert!(x.is_empty());
-    assert_eq!(x.remnant().dispositions, original.remnant().dispositions);
+    // Each of the three merged captures audits its own leaves (A6: one
+    // record per leaf, counts equal to the Remnant records).
+    let mut thrice = [original.remnant().dispositions.clone(), original.remnant().dispositions.clone(), original.remnant().dispositions.clone()].concat();
+    thrice.sort();
+    assert_eq!(x.remnant().dispositions, thrice);
+    for (reason, count) in &original.remnant().counts {
+        assert_eq!(x.remnant().counts[reason], 3 * count, "{reason:?}");
+    }
     // The empty merge writes and reads back.
     assert_eq!(read_back(&written(&x)).unwrap().fingerprint(), x.fingerprint());
     // scale(0) empties the values and keeps the audit data.
@@ -3021,4 +3053,476 @@ fn bucket_directory_job() {
         Err(StageError::Invalid(message)) if message == "invalid stage input: empty bucket" || message == "empty bucket"
     ));
     eprintln!("bucket stats: {json}");
+}
+
+// ------------------------------------------------- review fixes (M1 review)
+
+/// `settings` with the RustRed master mode `mode`.
+fn in_mode(settings: VakintSettings, mode: RustRedMasterMode) -> VakintSettings {
+    VakintSettings {
+        evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(
+            RustRedEvaluationOptions { master_mode: mode },
+        )]),
+        ..settings
+    }
+}
+
+/// Review R1: a Retain value keeps unexpanded master factors with poles
+/// (`Γ(−1+3ε)`), so splitting off the explicit powers of ε does not give the
+/// coefficients of the powers of ε. The series keeps such a value whole,
+/// `truncated` keeps every term and `AbsoluteOrder` is refused under Retain.
+/// Under Symbolic the series is Laurent and `AbsoluteOrder(bound)` equals the
+/// captured series truncated at the bound.
+#[test]
+fn retain_values_are_kept_whole() {
+    let inputs = vec![
+        (closure(2, "1"), direct(BUBBLE, "dot(k(1),p(1))^2", 1)),
+        (closure(1, "1"), direct(KITE, "dot(k(1),k(2))", 2)),
+    ];
+    for mode in [RustRedMasterMode::Symbolic, RustRedMasterMode::Retain] {
+        let settings = in_mode(rustred(2, LoopNormalizationFactor::FMFTandMATAD), mode);
+        let what = format!("{mode:?}");
+        let control =
+            sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &settings, &inputs).unwrap());
+        let capture = lowered(&settings, StageInput::Direct(&inputs), "retain review");
+        let capture = read_back(&written(&capture)).unwrap();
+        let bound = capture.exact_through_bound().unwrap();
+        let series = chain(&settings, &capture).unwrap();
+        assert_eq_exact(&what, &control, &series.to_atom());
+        let (reduced, _) = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).unwrap();
+        let mut absolute = FinalizeOptions::new(bound);
+        absolute.target = EpsilonTarget::AbsoluteOrder(bound);
+        let before = crate::timing::Snapshot::now();
+        let result = finalize(&VAKINT, &settings, &reduced, &absolute);
+        let text = SeriesCapture::read_text(&series.write_text()).unwrap();
+        assert_eq!(text, series, "{what}: series text round trip");
+        let mut twice = series.clone();
+        twice.add(&series).unwrap();
+        assert_eq_exact(&what, &(series.to_atom() * Atom::num(2)), &twice.to_atom());
+        match mode {
+            RustRedMasterMode::Retain => {
+                assert!(!series.is_laurent(), "{what}: {:?}", series.coefficients);
+                assert_eq!((series.valuation, series.coefficients.len()), (0, 1));
+                assert!(
+                    matches!(&result, Err(StageError::Invalid(message)) if message.contains("Retain")),
+                    "{what}: {result:?}"
+                );
+                assert_eq!(delta(&before), (0, 0.0), "{what}: the refused call finalised");
+                let kept = series.truncated(bound - 1);
+                assert_eq_exact(&what, &series.to_atom(), &kept.to_atom());
+                assert_eq!(kept.exact_through, bound - 1);
+                assert!(!twice.is_laurent());
+                eprintln!(
+                    "{what}: kept whole (exact through {}), AbsoluteOrder refused: {}",
+                    series.exact_through,
+                    result.unwrap_err()
+                );
+            }
+            _ => {
+                assert!(series.is_laurent());
+                let absolute = result.unwrap().0;
+                assert_eq_exact(
+                    &what,
+                    &series.truncated(bound).to_atom(),
+                    &absolute.to_atom(),
+                );
+                assert!(twice.is_laurent());
+            }
+        }
+    }
+    // from_atom keeps the explicit-power split for a Laurent value.
+    let header = StageHeader::of(&VAKINT, &rustred(2, LoopNormalizationFactor::MSbar)).unwrap();
+    let epsilon = settings_symbol("ε");
+    let laurent = SeriesCapture::from_atom(header.clone(), &parse("2/ε^2+3/ε+5*ε"), epsilon, 1).unwrap();
+    assert!(laurent.is_laurent());
+    assert_eq!((laurent.valuation, laurent.coefficients.len()), (-2, 4));
+    let whole = SeriesCapture::from_atom(header, &parse("gamma(-1+ε)/ε+1"), epsilon, -1).unwrap();
+    assert!(!whole.is_laurent());
+    assert_eq_exact("whole", &parse("gamma(-1+ε)/ε+1"), &whole.to_atom());
+}
+
+/// Review R2: the master mode a remnant was evaluated with is part of the
+/// header. A capture with a remnant leaf is refused by d) and e) in another
+/// mode and does not merge with a remnant of another mode; a rows-only
+/// capture (mode `none`) is accepted in every mode.
+#[test]
+fn remnant_mode_is_bound() {
+    let symbolic = in_mode(
+        rustred(4, LoopNormalizationFactor::FMFTandMATAD),
+        RustRedMasterMode::Symbolic,
+    );
+    let retain = in_mode(symbolic.clone(), RustRedMasterMode::Retain);
+    let rows_only = vec![(closure(2, "1"), parse(BUBBLE) * parse("dot(k(1),p(1))"))];
+    let with_local = vec![(
+        closure(2, "1"),
+        parse(BUBBLE) * parse("dot(k(1),p(1))") + parse("dot(p(1),p(1))"),
+    )];
+    // Rows only: mode `none`, finalised in Retain EQ the Retain control.
+    let capture = lowered(&symbolic, StageInput::Closures(&rows_only), "rows");
+    assert_eq!(capture.header().remnant_mode(), NO_REMNANT_MODE);
+    let control = sum(MassiveClosure::evaluate_batch(&VAKINT, &retain, &rows_only).unwrap());
+    assert_eq_exact(
+        "rows only in Retain",
+        &control,
+        &evaluate(&VAKINT, &retain, &capture).unwrap(),
+    );
+    // A Symbolic remnant: refused by d) and e) under Retain, through files too.
+    let local = lowered(&symbolic, StageInput::Closures(&with_local), "local");
+    assert_eq!(local.header().remnant_mode(), remnant_mode_line(&symbolic));
+    assert!(local.header().remnant_mode().starts_with("master=Symbolic"));
+    let local = read_back(&written(&local)).unwrap();
+    assert_eq!(local.header().remnant_mode(), remnant_mode_line(&symbolic));
+    let refused = |result: Result<(), StageError>, what: &str| match result {
+        Err(StageError::Incompatible { field, .. }) => assert_eq!(field, "remnant_mode", "{what}"),
+        other => panic!("{what}: {other:?}"),
+    };
+    refused(
+        reduce(&VAKINT, &retain, &local, &ReduceOptions::default()).map(|_| ()),
+        "reduce",
+    );
+    let (reduced, _) = reduce(&VAKINT, &symbolic, &local, &ReduceOptions::default()).unwrap();
+    let bound = local.exact_through_bound().unwrap();
+    refused(
+        finalize(&VAKINT, &retain, &reduced, &FinalizeOptions::new(bound)).map(|_| ()),
+        "finalize",
+    );
+    let control = sum(MassiveClosure::evaluate_batch(&VAKINT, &symbolic, &with_local).unwrap());
+    assert_eq_exact(
+        "Symbolic remnant in Symbolic",
+        &control,
+        &evaluate(&VAKINT, &symbolic, &local).unwrap(),
+    );
+    // A Retain analytic remnant: merges with a rows-only Symbolic capture
+    // (the result keeps the Retain mode), the bucket is refused under
+    // Symbolic and EQ the sum of the Retain controls under Retain; it does
+    // not merge with the Symbolic remnant.
+    let analytic_retain = in_mode(analytic_settings(), RustRedMasterMode::Retain);
+    let analytic = lowered(&analytic_retain, StageInput::Closures(&analytic_batch()), "analytic");
+    assert!(analytic.header().remnant_mode().starts_with("master=Retain"));
+    let bubble = vec![(closure(2, "1"), parse(BUBBLE) * parse("dot(k(1),p(1))"))];
+    let analytic_symbolic = in_mode(analytic_settings(), RustRedMasterMode::Symbolic);
+    let rows = lowered(&analytic_symbolic, StageInput::Closures(&bubble), "bubble");
+    let (merged, _) = LoweredCapture::merge_all([rows.clone(), analytic.clone()]).unwrap();
+    assert_eq!(merged.header().remnant_mode(), analytic.header().remnant_mode());
+    let (other_order, _) = LoweredCapture::merge_all([analytic.clone(), rows]).unwrap();
+    assert_eq!(other_order.fingerprint(), merged.fingerprint());
+    let bucket = |settings: &VakintSettings| {
+        reduce_and_finalize_bucket(
+            &VAKINT,
+            settings,
+            [Ok(merged.clone())],
+            &ReduceOptions::default(),
+            &FinalizeOptions::new(merged.exact_through_bound().unwrap()),
+        )
+    };
+    refused(bucket(&analytic_symbolic).map(|_| ()), "Symbolic bucket");
+    let retain_control = sum(MassiveClosure::evaluate_batch(&VAKINT, &analytic_retain, &bubble).unwrap())
+        + sum(MassiveClosure::evaluate_batch(&VAKINT, &analytic_retain, &analytic_batch()).unwrap());
+    assert_eq_exact(
+        "Retain bucket",
+        &retain_control,
+        &bucket(&analytic_retain).unwrap().series.to_atom(),
+    );
+    let mut mixed = analytic.clone();
+    let symbolic_local = lowered(
+        &analytic_symbolic,
+        StageInput::Closures(&with_local),
+        "local symbolic",
+    );
+    refused(mixed.absorb(symbolic_local).map(|_| ()), "merge");
+}
+
+/// The child half of [`fingerprints_do_not_depend_on_symbol_order`]: with the
+/// spectator symbols registered in `order`, write (or read and compare) the
+/// capture, its fingerprints, its rewritten bytes and its row order.
+fn symbol_order_child(spec: &str) {
+    let mut fields = spec.split(' ');
+    let (order, mode, directory) = (
+        fields.next().unwrap(),
+        fields.next().unwrap(),
+        std::path::PathBuf::from(fields.next().unwrap()),
+    );
+    for name in order.chars() {
+        let _ = parse(&format!("stage_order::s{name}"));
+    }
+    let (a, b) = (parse("stage_order::sa"), parse("stage_order::sb"));
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let inputs = vec![
+        (closure(2, "1"), parse(BUBBLE) * &a),
+        (closure(2, "1"), parse(BUBBLE) * &b),
+        (closure(3, "1"), parse(BUBBLE) * &a * parse("dot(k(1),p(1))")),
+    ];
+    let control = sum(MassiveClosure::evaluate_batch(&VAKINT, &settings, &inputs).unwrap());
+    let record = |capture: &LoweredCapture| {
+        let (reduced, _) = reduce(&VAKINT, &settings, capture, &ReduceOptions::default()).unwrap();
+        let mut reduced_bytes = Vec::new();
+        reduced.write(&mut reduced_bytes).unwrap();
+        let rows = capture
+            .rows()
+            .map(|row| format!("{} {:?}", row.spectator.to_canonical_string(), row.powers))
+            .collect::<Vec<_>>()
+            .join(";");
+        (
+            capture.fingerprint(),
+            reduced.fingerprint(),
+            blake3::hash(&reduced_bytes).to_hex().to_string(),
+            capture.write_text(),
+            rows,
+        )
+    };
+    let lowered_file = directory.join("capture.lowered.vks");
+    let capture = if mode == "write" {
+        let capture = lowered(&settings, StageInput::Closures(&inputs), "order");
+        std::fs::write(&lowered_file, written(&capture)).unwrap();
+        capture
+    } else {
+        read_back(&std::fs::read(&lowered_file).unwrap()).unwrap()
+    };
+    assert_eq_exact(
+        &format!("{order} {mode}"),
+        &control,
+        &evaluate(&VAKINT, &settings, &capture).unwrap(),
+    );
+    let (fingerprint, reduced, reduced_bytes, text, rows) = record(&capture);
+    let bytes = blake3::hash(&written(&capture)).to_hex().to_string();
+    let text = blake3::hash(text.as_bytes()).to_hex().to_string();
+    // Whether this process's Atom order puts sa before sb (it follows the
+    // registration order: the two orders must differ for the test to bite).
+    let atom_order = a < b;
+    let line = format!("{fingerprint} {reduced} {reduced_bytes} {bytes} {text} {rows}");
+    std::fs::write(
+        directory.join(format!("{order}-{mode}.out")),
+        format!("{atom_order}\n{line}\n"),
+    )
+    .unwrap();
+}
+
+/// Review R3: the fingerprints, the written bytes (binary, text and the
+/// reduced file) and the row order do not depend on the process's symbol
+/// registration order. Three child processes of this test binary: order
+/// `ab` writes, `ba` and `ab` read; all must record the same line, and the
+/// two orders must give different Atom orders of the spectators.
+#[test]
+fn fingerprints_do_not_depend_on_symbol_order() {
+    const CHILD: &str = "VAKINT_TEST_STAGE_ORDER_CHILD";
+    if let Ok(spec) = std::env::var(CHILD) {
+        symbol_order_child(&spec);
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let executable = std::env::current_exe().unwrap();
+    let run = |order: &str, mode: &str| {
+        let output = std::process::Command::new(&executable)
+            .args([
+                "--exact",
+                "p_integral::stages::tests::fingerprints_do_not_depend_on_symbol_order",
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
+            .env(CHILD, format!("{order} {mode} {}", directory.path().display()))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child {order} {mode}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = std::fs::read_to_string(directory.path().join(format!("{order}-{mode}.out")))
+            .unwrap_or_else(|error| panic!("child {order} {mode} wrote nothing: {error}"));
+        let (atom_order, line) = text.trim_end().split_once('\n').unwrap();
+        (atom_order == "true", line.to_owned())
+    };
+    let (ab_order, written_line) = run("ab", "write");
+    let (ba_order, read_ba) = run("ba", "read");
+    let (_, read_ab) = run("ab", "read");
+    eprintln!("Atom order sa<sb: ab {ab_order}, ba {ba_order}\nwritten {written_line}\nread ba {read_ba}");
+    assert_ne!(ab_order, ba_order, "the two registration orders give the same Atom order");
+    assert_eq!(read_ba, written_line, "the order ba changes fingerprints, bytes or rows");
+    assert_eq!(read_ab, written_line);
+}
+
+/// Review R6 / A6: merged remnants keep one disposition per leaf, so
+/// `counts[r]` stays the number of `Remnant(r)` dispositions, through files;
+/// a reader refuses a capture whose counts disagree.
+#[test]
+fn merged_dispositions_keep_one_record_per_leaf() {
+    let (settings, batch) = accounting_batch();
+    let per_reason = |remnant: &Remnant| {
+        let mut seen = BTreeMap::<RemnantReason, usize>::new();
+        for leaf in &remnant.dispositions {
+            if let Outcome::Remnant(reason) = leaf.outcome {
+                *seen.entry(reason).or_default() += 1;
+            }
+        }
+        seen
+    };
+    let x = lowered(&settings, StageInput::Closures(&batch), "graph=1");
+    let mut doubled = x.clone();
+    doubled.absorb(x.clone()).unwrap();
+    assert_eq!(doubled.remnant().dispositions.len(), 2 * x.remnant().dispositions.len());
+    assert_eq!(per_reason(doubled.remnant()), doubled.remnant().counts);
+    assert_eq!(doubled.remnant().counts[&RemnantReason::Local], 2 * x.remnant().counts[&RemnantReason::Local]);
+    let back = read_back(&written(&doubled)).unwrap();
+    assert_eq!(back.remnant().dispositions, doubled.remnant().dispositions);
+    let text = LoweredCapture::read_text(&VAKINT, &doubled.write_text()).unwrap();
+    assert_eq!(text.remnant().counts, doubled.remnant().counts);
+    // Two graphs lowered with the default (empty) origin.
+    let g1 = vec![(closure(2, "1"), parse("dot(p(1),p(1))"))];
+    let g2 = vec![(closure(3, "1"), parse("dot(p(1),p(1))"))];
+    let lower_default = |inputs: &Vec<(MassiveClosure, Atom)>| {
+        lower(&VAKINT, &settings, StageInput::Closures(inputs), &LowerOptions::default())
+            .unwrap()
+            .0
+    };
+    let (merged, _) = LoweredCapture::merge_all([lower_default(&g1), lower_default(&g2)]).unwrap();
+    assert_eq!(merged.remnant().counts, BTreeMap::from([(RemnantReason::Local, 2)]));
+    assert_eq!(per_reason(merged.remnant()), merged.remnant().counts);
+    let control = sum(MassiveClosure::evaluate_batch(&VAKINT, &settings, &g1).unwrap())
+        + sum(MassiveClosure::evaluate_batch(&VAKINT, &settings, &g2).unwrap());
+    assert_eq_exact("two graphs", &control, &evaluate(&VAKINT, &settings, &merged).unwrap());
+    let back = read_back(&written(&merged)).unwrap();
+    assert_eq!(per_reason(back.remnant()), back.remnant().counts);
+    // A reduced merge keeps them too.
+    let (reduced, _) = reduce(&VAKINT, &settings, &doubled, &ReduceOptions::default()).unwrap();
+    let mut reduced_twice = reduced.clone();
+    reduced_twice.absorb(reduced.clone()).unwrap();
+    assert_eq!(per_reason(reduced_twice.remnant()), reduced_twice.remnant().counts);
+    let mut bytes = Vec::new();
+    reduced_twice.write(&mut bytes).unwrap();
+    ReducedCapture::read(&VAKINT, &mut bytes.as_slice()).unwrap();
+    // Counts that disagree with the dispositions are refused by the readers.
+    let mut bad = merged.clone();
+    bad.remnant.counts.insert(RemnantReason::Local, 3);
+    for result in [
+        read_back(&written(&bad)),
+        LoweredCapture::read_text(&VAKINT, &bad.write_text()),
+    ] {
+        assert!(
+            matches!(&result, Err(StageError::Damaged { detail, .. }) if detail.contains("counts")),
+            "{result:?}"
+        );
+    }
+}
+
+/// Review (V1 direct accounting): a zero numerator and a scaleless cut are
+/// certified zeros on the direct path, as on the ordinary twin.
+#[test]
+fn direct_zero_inputs_are_certified_zeros() {
+    let settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let tadpole = "topo(prop(1,edge(1,2),k(1),0,1))";
+    for (what, topology, numerator, reason) in [
+        ("zero numerator", BUBBLE, "0", ZeroReason::ZeroInput),
+        ("scaleless cut", tadpole, "dot(k(1),k(1))", ZeroReason::Scaleless),
+    ] {
+        let inputs = vec![(closure(2, "1"), direct(topology, numerator, 1))];
+        let (value, capture, stats) =
+            staged_value(what, &settings, StageInput::Direct(&inputs), &LowerOptions::default())
+                .unwrap();
+        let control = sum(MassiveClosure::evaluate_direct_batch(&VAKINT, &settings, &inputs).unwrap());
+        assert_eq_exact(what, &control, &value);
+        assert_eq!((stats.accounting.rows, stats.accounting.zero), (0, 1), "{what}: {:?}", stats.dispositions);
+        assert_eq!(stats.dispositions[0].outcome, Outcome::Zero(reason), "{what}");
+        assert_eq!(capture.remnant().dispositions, stats.dispositions, "{what}");
+        let ordinary = vec![(inputs[0].0.clone(), inputs[0].1.ordinary())];
+        let (_, _, batch) =
+            staged_value(what, &settings, StageInput::Closures(&ordinary), &LowerOptions::default())
+                .unwrap();
+        assert_eq!(batch.accounting.zero, batch.accounting.leaves, "{what}: {:?}", batch.dispositions);
+    }
+    // A direct input with rows stays a Rows leaf.
+    let inputs = vec![(closure(2, "1"), direct(BUBBLE, "dot(k(1),p(1))", 1))];
+    let (_, _, stats) =
+        staged_value("rows", &settings, StageInput::Direct(&inputs), &LowerOptions::default()).unwrap();
+    assert_eq!(stats.dispositions[0].outcome, Outcome::Rows);
+}
+
+/// Review: a bucket whose merged capture cannot meet the required order is
+/// refused before any reduction; d) and e) ignore the lowering-only header
+/// fields (`zero_prune`, `fold`), which merging still compares.
+#[test]
+fn bucket_refusals_and_stage_fields() {
+    let (settings, batch) = accounting_batch();
+    let capture = lowered(&settings, StageInput::Closures(&batch), "graph=1");
+    let bound = capture.exact_through_bound().unwrap();
+    let before = crate::timing::Snapshot::now();
+    match reduce_and_finalize_bucket(
+        &VAKINT,
+        &settings,
+        [Ok(capture.clone())],
+        &ReduceOptions::default(),
+        &FinalizeOptions::new(bound + 1),
+    ) {
+        Err(StageError::DepthBelowRequired {
+            required,
+            exact_through,
+        }) => assert_eq!((required, exact_through), (bound + 1, bound)),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(delta(&before), (0, 0.0), "the refused bucket reduced or finalised");
+    let mut elsewhere = capture.clone();
+    elsewhere.header.zero_prune = "lowered-elsewhere".to_owned();
+    elsewhere.header.fold = "lowered-elsewhere".to_owned();
+    let control = sum(MassiveClosure::evaluate_batch(&VAKINT, &settings, &batch).unwrap());
+    assert_eq_exact(
+        "lowering-only fields",
+        &control,
+        &evaluate(&VAKINT, &settings, &elsewhere).unwrap(),
+    );
+    match capture.header().check_compatible(elsewhere.header()) {
+        Err(StageError::Incompatible { field, .. }) => assert_eq!(field, "zero_prune"),
+        other => panic!("{other:?}"),
+    }
+    // rustred_inputs_with the settings equals rustred_inputs at the defaults.
+    let default = capture.rustred_inputs(&VAKINT).unwrap();
+    let with = capture.rustred_inputs_with(&VAKINT, &settings).unwrap();
+    assert_eq!(default.len(), with.len());
+    for (left, right) in default.iter().zip(&with) {
+        assert_eq!(left.inputs.len(), right.inputs.len());
+        for (l, r) in left.inputs.iter().zip(&right.inputs) {
+            assert_eq!((l.0, &l.1), (r.0, &r.1));
+            assert_eq!(l.2.to_expression(), r.2.to_expression());
+        }
+    }
+}
+
+/// Review: series of different master modes do not add, and a series file
+/// whose `variable` line names another symbol than the header's ε is refused.
+#[test]
+fn series_refuse_mixed_modes_and_foreign_variables() {
+    let (settings, batch) = accounting_batch();
+    let capture = lowered(&settings, StageInput::Closures(&batch), "graph=1");
+    let series = chain(&settings, &capture).unwrap();
+    let mut retain = series.clone();
+    retain.master_mode = Some("Retain".to_owned());
+    let mut sum = series.clone();
+    match sum.add(&retain) {
+        Err(StageError::Incompatible { field, .. }) => assert_eq!(field, "master_mode"),
+        other => panic!("{other:?}"),
+    }
+    let mut unrecorded = series.clone();
+    unrecorded.master_mode = None;
+    sum.add(&unrecorded).unwrap();
+    assert_eq!(sum.master_mode, series.master_mode);
+    let text = series.write_text();
+    let content = text
+        .lines()
+        .filter(|line| !line.starts_with("digest blake3 "))
+        .map(|line| {
+            if line.starts_with("variable ") {
+                "variable stage_test::x".to_owned()
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    assert_ne!(content, text, "no variable line");
+    let resealed = format!("{content}digest blake3 {}\n", blake3::hash(content.as_bytes()).to_hex());
+    match SeriesCapture::read_text(&resealed) {
+        Err(StageError::Damaged { detail, .. }) => assert!(detail.contains("variable"), "{detail}"),
+        other => panic!("{other:?}"),
+    }
 }

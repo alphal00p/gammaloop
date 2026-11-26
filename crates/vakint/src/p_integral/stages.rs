@@ -395,6 +395,11 @@ pub struct StageHeader {
     zero_prune: String,
     fold: String,
     finalizer: String,
+    /// The master mode and coverage policy the remnant was evaluated with
+    /// ([`remnant_mode_line`]), or `none` when the capture has no remnant
+    /// leaf (rows do not depend on the mode). `none` is compatible with
+    /// every mode.
+    remnant_mode: String,
     /// Informational (never compared); written by the capture codec.
     vakint: String,
     provenance: BTreeMap<String, String>,
@@ -539,6 +544,7 @@ impl StageHeader {
             fold: format!("{:?}", crate::rustred_evaluation::p_integral::fold_mode())
                 .to_ascii_lowercase(),
             finalizer: finalizer_line(vakint),
+            remnant_mode: NO_REMNANT_MODE.to_owned(),
             vakint: env!("CARGO_PKG_VERSION").to_owned(),
             provenance: BTreeMap::new(),
             origin: String::new(),
@@ -554,9 +560,17 @@ impl StageHeader {
     }
 
     /// `Ok` when captures with these headers may be merged: every field
-    /// except the vakint version, the provenance and the origin agrees.
+    /// except the vakint version, the provenance and the origin agrees, and
+    /// the remnant modes agree unless one side has no remnant leaf (`none`).
     /// Otherwise [`StageError::Incompatible`] names the first difference.
     pub fn check_compatible(&self, other: &Self) -> Result<(), StageError> {
+        self.check_fields(other, true)?;
+        self.combined_remnant_mode(other).map(|_| ())
+    }
+
+    /// The fields of [`Self::check_compatible`] without the remnant mode;
+    /// the lowering-only fields (`zero_prune`, `fold`) only when `lowering`.
+    fn check_fields(&self, other: &Self, lowering: bool) -> Result<(), StageError> {
         let fields: [(&'static str, String, String); 11] = [
             (
                 "semantics",
@@ -595,11 +609,65 @@ impl StageHeader {
             ),
         ];
         for (field, left, right) in fields {
+            if !lowering && (field == "zero_prune" || field == "fold") {
+                continue;
+            }
             if left != right {
                 return Err(StageError::Incompatible { field, left, right });
             }
         }
         Ok(())
+    }
+
+    /// The remnant mode of a merge of captures with these headers: equal
+    /// modes, or the mode of the side that has one (`none` is neutral);
+    /// `Incompatible` for two different modes.
+    fn combined_remnant_mode(&self, other: &Self) -> Result<String, StageError> {
+        match (self.remnant_mode.as_str(), other.remnant_mode.as_str()) {
+            (left, right) if left == right => Ok(left.to_owned()),
+            (NO_REMNANT_MODE, mode) | (mode, NO_REMNANT_MODE) => Ok(mode.to_owned()),
+            (left, right) => Err(StageError::Incompatible {
+                field: "remnant_mode",
+                left: left.to_owned(),
+                right: right.to_owned(),
+            }),
+        }
+    }
+
+    /// Merge `other` into this header: remnant modes combined
+    /// ([`Self::combined_remnant_mode`]), provenance united, origin `merged`.
+    fn merge_from(&mut self, other: &Self) -> Result<(), StageError> {
+        self.remnant_mode = self.combined_remnant_mode(other)?;
+        merge_provenance(&mut self.provenance, &other.provenance);
+        self.origin = "merged".to_owned();
+        Ok(())
+    }
+
+    /// `Ok` when stage d) or e) with `settings` (whose header is `own`) may
+    /// take a capture with this header: every field d) and e) depend on
+    /// agrees (not the lowering-only `zero_prune` and `fold`, which the
+    /// lowering process's environment sets), and a capture with a remnant
+    /// leaf was evaluated in the master mode and coverage policy of
+    /// `settings` (a remnant of another mode would be added to rows
+    /// finalised in this one).
+    pub(crate) fn check_stage(&self, own: &Self, settings: &VakintSettings) -> Result<(), StageError> {
+        own.check_fields(self, false)?;
+        let mode = remnant_mode_line(settings);
+        if self.remnant_mode != NO_REMNANT_MODE && self.remnant_mode != mode {
+            return Err(StageError::Incompatible {
+                field: "remnant_mode",
+                left: self.remnant_mode.clone(),
+                right: mode,
+            });
+        }
+        Ok(())
+    }
+
+    /// The master mode and coverage policy the remnant of the capture was
+    /// evaluated with ([`remnant_mode_line`]), or `none` when the capture has
+    /// no remnant leaf.
+    pub fn remnant_mode(&self) -> &str {
+        &self.remnant_mode
     }
 
     /// The RustRed p library identity (`PLibrary::identity`).
@@ -765,6 +833,34 @@ impl TerminalContext {
     }
 }
 
+/// The key of a channel in the canonical order (canonical strings: the same
+/// in every process).
+fn channel_order_key(channel: &Channel) -> (usize, String, i64, String) {
+    (
+        channel.loops,
+        channel.head.to_canonical_string(),
+        channel.scale_power,
+        channel.coefficient.to_canonical_string(),
+    )
+}
+
+/// The rows of one basis of a channel: (presentation, powers) → value.
+pub(crate) type KeyRows = BTreeMap<(PresentationId, Vec<i64>), Rational>;
+
+/// One channel of [`LoweredCapture::canonical_groups`], bases sorted.
+pub(crate) struct CanonicalChannel<'a> {
+    pub(crate) channel: &'a Channel,
+    pub(crate) inputs: &'a FoldedInputs,
+    pub(crate) bases: Vec<(&'a Atom, &'a KeyRows)>,
+}
+
+/// One group of [`LoweredCapture::canonical_groups`], channels sorted.
+pub(crate) struct CanonicalGroup<'a> {
+    pub(crate) context: &'a TerminalContext,
+    pub(crate) group: &'a LoweredGroup,
+    pub(crate) channels: Vec<CanonicalChannel<'a>>,
+}
+
 /// The rows of one [`TerminalContext`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LoweredGroup {
@@ -868,11 +964,60 @@ impl LoweredCapture {
         &self.groups
     }
 
-    /// Every row, sorted by context, channel, basis and key.
+    /// The groups, channels and bases in the canonical order: contexts by
+    /// [`TerminalContext::canonical`], channels by (loops, head, scale power,
+    /// spectator), bases by canonical string, keys by (presentation, powers).
+    /// Unlike the maps' own order (Atom `Ord`, which follows the process's
+    /// symbol registration order), it is the same in every process: the
+    /// fingerprints, the written bytes and [`Self::rows`] follow it.
+    pub(crate) fn canonical_groups(&self) -> Vec<CanonicalGroup<'_>> {
+        let mut groups = self
+            .groups
+            .iter()
+            .map(|(context, group)| {
+                let mut channels = group
+                    .folded
+                    .iter()
+                    .map(|(channel, inputs)| {
+                        let mut bases = inputs.by_basis.iter().collect::<Vec<_>>();
+                        bases.sort_by_cached_key(|(basis, _)| basis.to_canonical_string());
+                        (
+                            channel_order_key(channel),
+                            CanonicalChannel {
+                                channel,
+                                inputs,
+                                bases,
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                channels.sort_by(|left, right| left.0.cmp(&right.0));
+                (
+                    context.canonical(),
+                    CanonicalGroup {
+                        context,
+                        group,
+                        channels: channels.into_iter().map(|(_, channel)| channel).collect(),
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        groups.sort_by(|left, right| left.0.cmp(&right.0));
+        groups.into_iter().map(|(_, group)| group).collect()
+    }
+
+    /// Every row, in the canonical order ([`Self::canonical_groups`]: by
+    /// context, channel, basis and key, the same in every process).
     pub fn rows(&self) -> impl Iterator<Item = LoweredRow<'_>> {
-        self.groups.iter().flat_map(move |(context, group)| {
-            group.folded.iter().flat_map(move |(channel, inputs)| {
-                inputs.by_basis.iter().flat_map(move |(basis, keys)| {
+        self.canonical_groups().into_iter().flat_map(move |canonical| {
+            let CanonicalGroup {
+                context,
+                group,
+                channels,
+            } = canonical;
+            channels.into_iter().flat_map(move |canonical| {
+                let CanonicalChannel { channel, bases, .. } = canonical;
+                bases.into_iter().flat_map(move |(basis, keys)| {
                     keys.iter()
                         .map(move |((presentation, powers), value)| LoweredRow {
                             context,
@@ -936,7 +1081,12 @@ impl LoweredCapture {
         let mut hasher = blake3::Hasher::new();
         hasher.update(STAGE_SEMANTICS.as_bytes());
         hasher.update(b"\n");
-        for (context, group) in &self.groups {
+        for CanonicalGroup {
+            context,
+            group,
+            channels,
+        } in self.canonical_groups()
+        {
             hasher.update(
                 format!(
                     "context {} terms {} truncate {:?}\n",
@@ -946,7 +1096,7 @@ impl LoweredCapture {
                 )
                 .as_bytes(),
             );
-            for (channel, inputs) in &group.folded {
+            for CanonicalChannel { channel, bases, .. } in channels {
                 hasher.update(
                     format!(
                         "channel {} {} {} {}\n",
@@ -957,7 +1107,7 @@ impl LoweredCapture {
                     )
                     .as_bytes(),
                 );
-                for (basis, keys) in &inputs.by_basis {
+                for (basis, keys) in bases {
                     hasher.update(format!("basis {}\n", basis.to_canonical_string()).as_bytes());
                     for ((presentation, powers), value) in keys {
                         hasher.update(
@@ -1007,9 +1157,24 @@ impl LoweredCapture {
     /// [`reduce`] sends (the per-key coefficient `Σ_basis value · basis(d)`
     /// built by the inline coefficient fold, zero values dropped). Channels
     /// without a nonzero input, which [`reduce`] does not send, are left out.
-    /// The capture must belong to the loaded p library. The exact-algebra
-    /// limits are the default settings' (they bound the work, not the values).
+    /// The capture must belong to the loaded p library.
+    ///
+    /// **Limits:** the exact-algebra limits are those of
+    /// `VakintSettings::default()` (they bound the work, not the values), so
+    /// this can refuse a capture that [`reduce`] handles with raised limits;
+    /// [`Self::rustred_inputs_with`] uses the caller's settings.
     pub fn rustred_inputs(&self, vakint: &Vakint) -> Result<Vec<RustRedChannelInputs>, StageError> {
+        self.rustred_inputs_with(vakint, &VakintSettings::default())
+    }
+
+    /// [`Self::rustred_inputs`] with the exact-algebra limits of `settings`
+    /// (`rustred_application_options.reduction_limits.exact_algebra`, as
+    /// [`reduce`] uses them).
+    pub fn rustred_inputs_with(
+        &self,
+        vakint: &Vakint,
+        settings: &VakintSettings,
+    ) -> Result<Vec<RustRedChannelInputs>, StageError> {
         let handle = vakint.p_library()?;
         let identity = handle.library.identity();
         if identity != self.header.library {
@@ -1020,7 +1185,7 @@ impl LoweredCapture {
             });
         }
         let context = handle.library.coefficient_context();
-        let exact = VakintSettings::default()
+        let exact = settings
             .rustred_application_options
             .reduction_limits
             .exact_algebra;
@@ -1178,9 +1343,11 @@ fn merge_provenance(into: &mut BTreeMap<String, String>, other: &BTreeMap<String
 
 impl Remnant {
     /// Add `other`: values summed, the smaller order (a `None` side ignored),
-    /// counts summed per reason, dispositions concatenated, sorted and
-    /// deduplicated (an identical record audits the same leaf of the same
-    /// call, e.g. after merging a capture with a scaled copy of itself).
+    /// counts summed per reason, dispositions concatenated and sorted. Equal
+    /// records are kept, one per leaf of each merged capture (two graphs
+    /// lowered with the same origin, or a capture merged with a scaled copy
+    /// of itself, audit two leaves each), so `counts[r]` stays the number of
+    /// `Remnant(r)` dispositions ([`Self::check_counts`]).
     fn absorb(&mut self, other: Remnant) {
         self.value = (&self.value + &other.value).expand();
         self.exact_through = min_order(self.exact_through, other.exact_through);
@@ -1189,7 +1356,28 @@ impl Remnant {
         }
         self.dispositions.extend(other.dispositions);
         self.dispositions.sort();
-        self.dispositions.dedup();
+        debug_assert!(self.check_counts().is_ok(), "{:?}", self.check_counts());
+    }
+
+    /// The A6 invariant of a remnant: `counts[r]` is the number of
+    /// `Remnant(r)` dispositions for every reason, no count is zero, and no
+    /// disposition is a `Rows` leaf. `Err` names the first violation.
+    pub(crate) fn check_counts(&self) -> Result<(), String> {
+        let mut seen = BTreeMap::<RemnantReason, usize>::new();
+        for leaf in &self.dispositions {
+            match leaf.outcome {
+                Outcome::Remnant(reason) => *seen.entry(reason).or_default() += 1,
+                Outcome::Rows => return Err(format!("a Rows leaf in the remnant: {leaf:?}")),
+                Outcome::Zero(_) => {}
+            }
+        }
+        if seen != self.counts {
+            return Err(format!(
+                "remnant counts {:?} differ from the Remnant dispositions per reason {seen:?}",
+                self.counts
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -1299,8 +1487,7 @@ impl LoweredCapture {
         }
         prune(&mut self.groups);
         self.remnant.absorb(remnant);
-        merge_provenance(&mut self.header.provenance, &header.provenance);
-        self.header.origin = "merged".to_owned();
+        self.header.merge_from(&header)?;
         report.rows_out = self.size().rows;
         report.cancelled = report.rows_in - report.rows_out - overlaps;
         Ok(report)
@@ -1541,6 +1728,7 @@ impl ReducedCapture {
             });
         }
         self.entries.extend(other.entries);
+        self.sort_entries();
         for (context, group) in other.groups {
             match self.groups.entry(context) {
                 std::collections::btree_map::Entry::Vacant(entry) => {
@@ -1555,8 +1743,7 @@ impl ReducedCapture {
             }
         }
         self.remnant.absorb(other.remnant);
-        merge_provenance(&mut self.header.provenance, &other.header.provenance);
-        self.header.origin = "merged".to_owned();
+        self.header.merge_from(&other.header)?;
         Ok(())
     }
 }
@@ -1580,6 +1767,9 @@ pub(crate) struct CaptureBuilder {
     origin: String,
     ledger: Ledger,
     refusal: Option<StageError>,
+    /// The remnant mode a remnant leaf records ([`remnant_mode_line`]);
+    /// `None` for a builder that never evaluates (key plans).
+    pub(crate) remnant_mode: Option<String>,
     /// RustRed propagator requests folded into rows.
     pub(crate) propagator_requests: usize,
 }
@@ -1611,6 +1801,7 @@ impl CaptureBuilder {
                 ..Ledger::default()
             },
             refusal: None,
+            remnant_mode: None,
             propagator_requests: 0,
         }
     }
@@ -1777,6 +1968,14 @@ impl CaptureBuilder {
                 accounting.via_ordinary += 1;
             }
         }
+        if !self.remnant_counts.is_empty() {
+            // A builder without a mode never evaluates; an unknown mode is
+            // compatible with no finalising mode.
+            self.header.remnant_mode = self
+                .remnant_mode
+                .take()
+                .unwrap_or_else(|| "unknown".to_owned());
+        }
         let remnant = Remnant {
             value: self.remnant_value.expand(),
             exact_through: self.remnant_exact_through,
@@ -1817,8 +2016,10 @@ impl StagedRun {
         let probe = ResourceProbe::start();
         let snapshot = crate::timing::Snapshot::now();
         let header = StageHeader::of(vakint, settings)?.with_options(options);
+        let mut builder = CaptureBuilder::new(header, options, units);
+        builder.remnant_mode = Some(remnant_mode_line(settings));
         Ok(Self {
-            builder: CaptureBuilder::new(header, options, units),
+            builder,
             probe,
             snapshot,
         })
@@ -1859,9 +2060,12 @@ impl StagedRun {
 pub enum StageInput<'a> {
     /// V2: the twin of [`RemainderBoundary::evaluate_with_stats`].
     Boundary(&'a RemainderBoundary, BoundaryOptions),
-    /// V1 direct: the twin of the SUM of [`MassiveClosure::evaluate_direct_batch`].
+    /// V1 direct: the twin of the SUM of [`MassiveClosure::evaluate_direct_batch`]
+    /// (when every control value succeeds: unknown master coefficients are
+    /// refused once, on the staged sum; see [`finalize`]).
     Direct(&'a [(MassiveClosure, DirectClosureInput)]),
-    /// V1 ordinary: the twin of the SUM of [`MassiveClosure::evaluate_batch`].
+    /// V1 ordinary: the twin of the SUM of [`MassiveClosure::evaluate_batch`]
+    /// (when every control value succeeds, as for `Direct`).
     Closures(&'a [(MassiveClosure, Atom)]),
 }
 
@@ -2049,6 +2253,21 @@ fn reduction_line(settings: &VakintSettings) -> String {
     )
 }
 
+/// The canonical order of reduced entries: context, loops, head, scale power
+/// and spectator by canonical text, then the terms digest (entries of the
+/// same channel from merged captures), the same in every process and for
+/// every merge order.
+fn entry_order_key(entry: &ReducedEntry) -> (String, usize, String, i64, String, String) {
+    (
+        entry.context.canonical(),
+        entry.loops,
+        entry.head.to_canonical_string(),
+        entry.scale_power,
+        entry.spectator.to_canonical_string(),
+        entry.channel.digest.clone(),
+    )
+}
+
 /// The depth of one context of a reduced capture and the loop counts of all
 /// its lowered channels (also those without a nonzero input, which have no
 /// entry): the order the context is exact through does not depend on
@@ -2103,7 +2322,7 @@ impl ReducedCapture {
         let mut hasher = blake3::Hasher::new();
         hasher.update(STAGE_SEMANTICS.as_bytes());
         hasher.update(b"\nreduced\n");
-        for (context, group) in &self.groups {
+        for (context, group) in self.canonical_groups() {
             hasher.update(
                 format!(
                     "context {} terms {} truncate {:?} loops {:?}\n",
@@ -2115,7 +2334,7 @@ impl ReducedCapture {
                 .as_bytes(),
             );
         }
-        for entry in &self.entries {
+        for entry in self.canonical_entries() {
             hasher.update(
                 format!(
                     "entry {} {} {} {} {} {} {}\n",
@@ -2148,6 +2367,28 @@ impl ReducedCapture {
             .as_bytes(),
         );
         hasher.finalize().to_hex().to_string()
+    }
+
+    /// The groups by [`TerminalContext::canonical`] (the same order in every
+    /// process, unlike Atom `Ord`).
+    pub(crate) fn canonical_groups(&self) -> Vec<(&TerminalContext, &ReducedGroup)> {
+        let mut groups = self.groups.iter().collect::<Vec<_>>();
+        groups.sort_by_cached_key(|(context, _)| context.canonical());
+        groups
+    }
+
+    /// The entries in the canonical order ([`entry_order_key`]).
+    pub(crate) fn canonical_entries(&self) -> Vec<&ReducedEntry> {
+        let mut entries = self.entries.iter().collect::<Vec<_>>();
+        entries.sort_by_cached_key(|entry| entry_order_key(entry));
+        entries
+    }
+
+    /// Put the entries in the canonical order (after a reduction or a merge),
+    /// so that the written bytes, a read-back capture and [`Self::entries`]
+    /// agree in every process.
+    fn sort_entries(&mut self) {
+        self.entries.sort_by_cached_key(entry_order_key);
     }
 
     /// The absolute ε order through which [`finalize`] of this capture is
@@ -2195,7 +2436,14 @@ impl ReducedCapture {
 /// exact through. Under `RustRedMasterMode::Symbolic` every coefficient is
 /// free of ε; under `Retain` a coefficient may hold unexpanded ε-dependent
 /// master factors (the inline Retain value is not a Laurent polynomial
-/// either), and only the explicit powers of ε are split off.
+/// either; for example `Γ(−1+3ε)` carries a pole). Such a value is kept
+/// whole ([`Self::is_laurent`] false): `valuation` 0 and one coefficient,
+/// the expanded value, since splitting off the explicit powers of ε would
+/// not give the coefficients of the powers of ε. It is not truncated by
+/// order ([`Self::truncated`] keeps every term), and [`finalize`] refuses
+/// [`EpsilonTarget::AbsoluteOrder`] under `Retain`. `exact_through` stays
+/// the order through which the value agrees with the exact result (a
+/// conservative bound under `Retain`, whose finalisation does not truncate).
 ///
 /// Equality compares the values (header, ε, valuation, coefficients and
 /// `exact_through`), not the audit lines of the finalisation (the order the
@@ -2323,8 +2571,21 @@ impl SeriesCapture {
         hasher.finalize().to_hex().to_string()
     }
 
+    /// `true` when every coefficient is free of ε: the series is the Laurent
+    /// polynomial `Σ_i coefficients[i] · ε^(valuation + i)`. `false` for a
+    /// value kept whole (`valuation` 0, one coefficient that depends on ε,
+    /// such as a `Retain` finalisation).
+    pub fn is_laurent(&self) -> bool {
+        self.coefficients
+            .iter()
+            .all(|coefficient| !coefficient.contains_symbol(self.epsilon))
+    }
+
     /// The series of `value` in `epsilon`: `value` is expanded and each term
-    /// is split into its explicit power of ε and the rest. Exact:
+    /// is split into its explicit power of ε and the rest. When a rest still
+    /// depends on ε (an unexpanded `Retain` value), the value is kept whole
+    /// instead: `valuation` 0 and the expanded value as the only coefficient
+    /// ([`Self::is_laurent`] false). Exact either way:
     /// `from_atom(h, x, ε, t).to_atom() == x.expand()`.
     pub fn from_atom(
         header: StageHeader,
@@ -2363,11 +2624,24 @@ impl SeriesCapture {
             other if !expanded.is_zero() => add(other)?,
             _ => {}
         }
+        if powers
+            .values()
+            .any(|coefficient| coefficient.contains_symbol(epsilon))
+        {
+            return Ok(Self::from_powers(
+                header,
+                epsilon,
+                BTreeMap::from([(0, expanded)]),
+                exact_through,
+            ));
+        }
         Ok(Self::from_powers(header, epsilon, powers, exact_through))
     }
 
-    /// Add `other` (same ε and a compatible header): coefficients add,
-    /// `exact_through` is the minimum.
+    /// Add `other` (same ε, a compatible header and, when both record one,
+    /// the same master mode): coefficients add, `exact_through` is the
+    /// minimum. A sum with a value kept whole ([`Self::is_laurent`] false) is
+    /// kept whole.
     pub fn add(&mut self, other: &SeriesCapture) -> Result<(), StageError> {
         self.header.check_compatible(&other.header)?;
         if self.epsilon != other.epsilon {
@@ -2377,32 +2651,55 @@ impl SeriesCapture {
                 right: other.epsilon.get_name().to_string(),
             });
         }
-        let mut powers = self.powers();
-        for (power, coefficient) in other.powers() {
-            let entry = powers.entry(power).or_insert(Atom::Zero);
-            *entry = (&*entry + coefficient).expand();
-        }
+        let master_mode = match (&self.master_mode, &other.master_mode) {
+            (Some(left), Some(right)) if left != right => {
+                return Err(StageError::Incompatible {
+                    field: "master_mode",
+                    left: left.clone(),
+                    right: right.clone(),
+                });
+            }
+            (Some(mode), _) | (None, Some(mode)) => Some(mode.clone()),
+            (None, None) => None,
+        };
+        let mut header = self.header.clone();
+        header.remnant_mode = self.header.combined_remnant_mode(&other.header)?;
         let required_order = match (self.required_order, other.required_order) {
             (Some(left), Some(right)) => Some(left.min(right)),
             _ => None,
         };
-        let master_mode = (self.master_mode == other.master_mode)
-            .then(|| self.master_mode.clone())
-            .flatten();
-        *self = Self::from_powers(
-            self.header.clone(),
-            self.epsilon,
-            powers,
-            self.exact_through.min(other.exact_through),
-        );
+        let exact_through = self.exact_through.min(other.exact_through);
+        *self = if self.is_laurent() && other.is_laurent() {
+            let mut powers = self.powers();
+            for (power, coefficient) in other.powers() {
+                let entry = powers.entry(power).or_insert(Atom::Zero);
+                *entry = (&*entry + coefficient).expand();
+            }
+            Self::from_powers(header, self.epsilon, powers, exact_through)
+        } else {
+            Self::from_atom(
+                header,
+                &(self.to_atom() + other.to_atom()),
+                self.epsilon,
+                exact_through,
+            )?
+        };
         self.required_order = required_order;
         self.master_mode = master_mode;
         Ok(())
     }
 
     /// The series without the powers above `order`, exact through
-    /// `min(exact_through, order)`.
+    /// `min(exact_through, order)`. A value kept whole ([`Self::is_laurent`]
+    /// false, e.g. `Retain`) cannot be truncated by order: every term is kept
+    /// (it is still exact through `min(exact_through, order)`).
     pub fn truncated(&self, order: i64) -> SeriesCapture {
+        if !self.is_laurent() {
+            let mut kept = self.clone();
+            kept.exact_through = self.exact_through.min(order);
+            kept.required_order = self.required_order.map(|required| required.min(order));
+            return kept;
+        }
         let powers = self
             .powers()
             .into_iter()
@@ -2559,6 +2856,19 @@ fn master_mode(settings: &VakintSettings) -> RustRedMasterMode {
         .unwrap_or(RustRedMasterMode::Symbolic)
 }
 
+/// The remnant mode of a header without a remnant leaf.
+pub(crate) const NO_REMNANT_MODE: &str = "none";
+
+/// The remnant mode a staged lowering with `settings` records when it
+/// evaluates a remnant leaf: the master mode of the first RustRed method and
+/// the coverage policy (`master=<Symbolic|Retain> uncovered=<Reject|Retain>
+/// onto_masters=true`). Under `Retain` a remnant is kept unexpanded, under
+/// `Symbolic` it is Laurent-expanded: a remnant finalised (added to rows) in
+/// another mode would equal neither control.
+pub(crate) fn remnant_mode_line(settings: &VakintSettings) -> String {
+    format!("master={:?} {}", master_mode(settings), reduction_line(settings))
+}
+
 /// Stage d): reduce every channel of `input` with RustRed, one request per
 /// (context, channel) in context and channel order, and keep RustRed's
 /// native output ([`ReducedCapture`]). The inputs and requests are those of
@@ -2575,7 +2885,9 @@ pub fn reduce(
 ) -> Result<(ReducedCapture, ReduceStats), StageError> {
     let ReduceOptions {} = options;
     let probe = ResourceProbe::start();
-    StageHeader::of(vakint, settings)?.check_compatible(&input.header)?;
+    input
+        .header
+        .check_stage(&StageHeader::of(vakint, settings)?, settings)?;
     check_staged_here(settings)?;
     let handle = vakint.p_library()?;
     let mut entries = Vec::new();
@@ -2649,6 +2961,8 @@ pub fn reduce(
             .collect(),
         remnant: input.remnant.clone(),
     };
+    let mut capture = capture;
+    capture.sort_entries();
     stats.resources = probe.finish();
     Ok((capture, stats))
 }
@@ -2677,13 +2991,27 @@ fn additive_terms(value: &Atom) -> usize {
 /// then the remnant is added, the sum expanded, and unknown master
 /// coefficients refused once, on the sum (as the inline public entries do).
 ///
-/// Refused before any rendering: settings whose ε, μ², normalisation, dot
-/// notation or finaliser differ from the header (`Incompatible`), the
-/// numerical master mode (`Precondition`), a capture not exact through
-/// `options.required_order` (`DepthBelowRequired`), an
-/// `AbsoluteOrder(k)` below the required order or above the capture's
-/// bound, and plain or truncated contexts (WP6) (`Invalid`). The series is
-/// checked against the required order again at the end.
+/// Refused before any rendering: settings whose library, ε, μ²,
+/// normalisation, dot notation or finaliser differ from the header, or a
+/// capture with a remnant leaf evaluated in another master mode or coverage
+/// policy than the settings' ([`StageHeader::remnant_mode`])
+/// (`Incompatible`), the numerical master mode (`Precondition`), a capture
+/// not exact through `options.required_order` (`DepthBelowRequired`), an
+/// `AbsoluteOrder(k)` under the Retain master mode, below the required order
+/// or above the capture's bound, and plain or truncated contexts (WP6)
+/// (`Invalid`). The series is checked against the required order again at
+/// the end.
+///
+/// Error order: the inline reduction renders each channel right after
+/// reducing it, the staged chain reduces every channel at d) and renders at
+/// e). A capture that fails both in a rendering (an untabulated master, a
+/// nonzero condition vanishing at `d = 4 − 2ε`) and in a later channel's
+/// reduction reports the reduction error staged and the rendering error
+/// inline. Unknown master coefficients are refused once, on the sum: V1
+/// inputs whose `UNKNOWN` tails cancel across inputs are accepted staged,
+/// while `evaluate_batch` / `evaluate_direct_batch` refuse the first value.
+/// The staged twins equal the SUM of the controls when every control
+/// succeeds.
 pub fn finalize(
     vakint: &Vakint,
     settings: &VakintSettings,
@@ -2691,27 +3019,9 @@ pub fn finalize(
     options: &FinalizeOptions,
 ) -> Result<(SeriesCapture, FinalizeStats), StageError> {
     let probe = ResourceProbe::start();
-    let own = StageHeader::of(vakint, settings)?;
-    let fields: [(&'static str, String, String); 5] = [
-        ("epsilon", input.header.epsilon.clone(), own.epsilon),
-        ("mu_r_sq", input.header.mu_r_sq.clone(), own.mu_r_sq),
-        (
-            "normalization",
-            input.header.normalization.clone(),
-            own.normalization,
-        ),
-        (
-            "dot_notation",
-            input.header.dot_notation.to_string(),
-            own.dot_notation.to_string(),
-        ),
-        ("finalizer", input.header.finalizer.clone(), own.finalizer),
-    ];
-    for (field, left, right) in fields {
-        if left != right {
-            return Err(StageError::Incompatible { field, left, right });
-        }
-    }
+    input
+        .header
+        .check_stage(&StageHeader::of(vakint, settings)?, settings)?;
     let mode = master_mode(settings);
     if mode == RustRedMasterMode::Numerical {
         return Err(StageError::Precondition(
@@ -2732,6 +3042,12 @@ pub fn finalize(
     let target = match options.target {
         EpsilonTarget::AsCaptured => None,
         EpsilonTarget::AbsoluteOrder(order) => {
+            if mode == RustRedMasterMode::Retain {
+                return Err(StageError::Invalid(format!(
+                    "AbsoluteOrder({order}) under the Retain master mode: a Retain value keeps \
+                     unexpanded master factors with poles and cannot be truncated by order"
+                )));
+            }
             if order < required {
                 return Err(StageError::Invalid(format!(
                     "the target order {order} is below the required order {required}"
@@ -2952,7 +3268,9 @@ pub struct BucketOutput {
 /// capture plus one), reduce once ([`reduce`]), drop the lowered capture,
 /// finalise once ([`finalize`]). `Invalid("empty bucket")` for no capture;
 /// the first error of the stream, a merge refusal or a stage refusal
-/// (`DepthBelowRequired` included) is returned as is.
+/// (`DepthBelowRequired` included) is returned as is. A merged capture not
+/// exact through the required order is refused (`DepthBelowRequired`)
+/// before the reduction.
 pub fn reduce_and_finalize_bucket(
     vakint: &Vakint,
     settings: &VakintSettings,
@@ -2964,6 +3282,16 @@ pub fn reduce_and_finalize_bucket(
     let merging = ResourceProbe::start();
     let (merged, merge, captures) = merge_stream(captures.into_iter())?;
     let merge_resources = merging.finish();
+    // Refuse a depth the merged capture cannot meet before any reduction
+    // (finalize would refuse it only after d)).
+    if let Some(bound) = merged.exact_through_bound()
+        && bound < finalize_options.required_order
+    {
+        return Err(StageError::DepthBelowRequired {
+            required: finalize_options.required_order,
+            exact_through: bound,
+        });
+    }
     let lowered = merged.size();
     let (reduced, reduce_stats) = reduce(vakint, settings, &merged, reduce_options)?;
     drop(merged);

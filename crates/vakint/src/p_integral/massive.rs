@@ -106,6 +106,7 @@ impl LoweredClosure {
     }
 
     /// The input with these parts (the inverse of [`Self::into_parts`]).
+    #[cfg(test)]
     pub(crate) fn from_parts(
         closure: MassiveClosure,
         head: Atom,
@@ -621,6 +622,13 @@ fn stage_mark(stage: &'static str, started: &mut std::time::Instant) {
     }
     *started = std::time::Instant::now();
 }
+
+/// The analytic-part callback of [`MassiveClosure::plan_batch`] (its
+/// `raised` parameter: called for every analytic part with the owner, the
+/// part and the part's closure and atoms).
+pub(crate) type RaisedFn<'a> =
+    dyn FnMut(usize, u32, &MassiveClosure, &Atom, &Atom, &Atom) -> Result<Option<Atom>, VakintError>
+        + 'a;
 
 /// One decision of [`MassiveClosure::plan_batch`], reported to its observer
 /// BEFORE the action it leads to. `owner` is the index of the input in the
@@ -1426,14 +1434,7 @@ impl MassiveClosure {
         settings: &crate::VakintSettings,
         inputs: &[(Self, Atom)],
         mode: RustRedMasterMode,
-        raised: &mut dyn FnMut(
-            usize,
-            u32,
-            &Self,
-            &Atom,
-            &Atom,
-            &Atom,
-        ) -> Result<Option<Atom>, VakintError>,
+        raised: &mut RaisedFn<'_>,
         observe: &mut dyn FnMut(PlanEvent) -> Result<(), VakintError>,
     ) -> Result<BatchPlan, VakintError> {
         let mut results = vec![Atom::Zero; inputs.len()];
@@ -2542,7 +2543,7 @@ impl MassiveClosure {
         lower: &super::stages::LowerOptions,
     ) -> Result<(super::stages::LoweredCapture, super::stages::LowerStats), super::stages::StageError>
     {
-        use super::stages::{self, InputPath, Outcome, TerminalContext};
+        use super::stages::{self, InputPath, Outcome, TerminalContext, ZeroReason};
         let _timing = crate::timing::lower();
         stages::check_staged_here(settings)?;
         // Lowering returns no value: nothing is refused here; the remnant is
@@ -2559,7 +2560,31 @@ impl MassiveClosure {
                 match closure.lower_direct_explained(vakint, &inner, input, &mut stats)? {
                     Ok(lowered) => {
                         builder.expect(index, 1);
-                        builder.record(InputPath::unit(index), Outcome::Rows, None, String::new())?;
+                        // A zero numerator and a cut the reader finds scaleless
+                        // lower to no rows: certified zeros, as the ordinary
+                        // twin records them (an empty lowering of a nonzero,
+                        // non-scaleless input stays a Rows leaf).
+                        let (outcome, detail) = if !lowered.folded.is_empty() {
+                            (Outcome::Rows, String::new())
+                        } else if input.numerator.is_zero() {
+                            (Outcome::Zero(ZeroReason::ZeroInput), "zero input".to_owned())
+                        } else if matches!(
+                            crate::rustred_evaluation::p_lowering::match_cut(
+                                vakint,
+                                &inner,
+                                &input.topology,
+                                &lowered.head,
+                            )?,
+                            Ok(None)
+                        ) {
+                            (
+                                Outcome::Zero(ZeroReason::Scaleless),
+                                "scaleless p-integral".to_owned(),
+                            )
+                        } else {
+                            (Outcome::Rows, String::new())
+                        };
+                        builder.record(InputPath::unit(index), outcome, None, detail)?;
                         let (closure, head, folded) = lowered.into_parts();
                         builder.absorb(TerminalContext::closure(&closure, head), terms, folded);
                         Ok(())
@@ -2633,7 +2658,7 @@ impl MassiveClosure {
         use crate::rustred_evaluation::p_integral as rr;
         let mode = Self::batch_mode(settings);
         let terms = settings.number_of_terms_in_epsilon_expansion;
-        let epsilon = vk_symbol!(&settings.epsilon_symbol);
+        let epsilon = super::stages::settings_symbol(&settings.epsilon_symbol);
         let cell = std::cell::RefCell::new(builder);
         let mut local = std::collections::BTreeSet::new();
         let plan = Self::plan_batch(

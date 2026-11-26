@@ -1919,7 +1919,7 @@ pub(crate) fn d_coefficient(
     limits: ExactAlgebraLimits,
 ) -> Result<Coefficient, RustRedEvaluationError> {
     let parameter = context
-        .parameter(&d.get_name())
+        .parameter(d.get_name())
         .or_else(|| context.parameter(d.get_stripped_name()))
         .ok_or_else(|| invalid(format!("the p library has no parameter {}", d.get_name())))?;
     epsilon_coefficient(context, view, d, &parameter, limits)

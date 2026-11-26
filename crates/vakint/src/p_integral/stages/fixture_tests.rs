@@ -228,18 +228,29 @@ fn staged_equals_inline_on_recorded_boundaries() {
         let (series, _) =
             finalize(&vakint, &settings, &reduced, &FinalizeOptions::new(bound)).unwrap();
         let bucket_seconds = clock.elapsed().as_secs_f64();
-        let expected =
-            SeriesCapture::from_atom(merged.header().clone(), &control, series.epsilon, bound)
-                .unwrap()
-                .truncated(bound)
-                .to_atom();
-        assert_eq_exact(
-            &format!("graph {graph}"),
-            &expected,
-            &series.truncated(bound).to_atom(),
-        );
+        // A Laurent series (Symbolic) is compared truncated at the merged
+        // bound (the members' depths differ). A Retain value keeps unexpanded
+        // master factors with poles: it cannot be truncated by order, and its
+        // finalisation does not depend on the depth, so the merged value must
+        // equal the plain sum of the controls.
+        let comparison = if series.is_laurent() {
+            let expected =
+                SeriesCapture::from_atom(merged.header().clone(), &control, series.epsilon, bound)
+                    .unwrap()
+                    .truncated(bound)
+                    .to_atom();
+            assert_eq_exact(
+                &format!("graph {graph}"),
+                &expected,
+                &series.truncated(bound).to_atom(),
+            );
+            "the truncated sum"
+        } else {
+            assert_eq_exact(&format!("graph {graph}"), &control, &series.to_atom());
+            "the untruncated sum (Retain)"
+        };
         eprintln!(
-            "GRAPH {graph}: {count} records merged EQ the sum of the controls (exact through {bound}); merge {report:?} in {merge_seconds:.2} s; {} requests ({} pairs) reduced and finalised in {bucket_seconds:.2} s",
+            "GRAPH {graph}: {count} records merged EQ {comparison} of the controls (exact through {bound}); merge {report:?} in {merge_seconds:.2} s; {} requests ({} pairs) reduced and finalised in {bucket_seconds:.2} s",
             reduce_stats.requests, reduce_stats.input_pairs
         );
         // The bucket job on the written captures.

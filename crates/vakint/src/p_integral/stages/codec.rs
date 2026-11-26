@@ -5,10 +5,14 @@
 //! of RustRed's native terminals and coefficients in `d`) and
 //! `vakint.p-series.v1` (capture 3, text).
 //!
-//! Writes are byte-stable: rows are written in capture order (sorted maps)
-//! and dispositions sorted. Readers refuse with [`StageError::Damaged`]
-//! (naming the line, field or body byte) or, for the library and families
-//! lines, [`StageError::Incompatible`].
+//! Writes are byte-stable across processes: contexts, channels, bases and
+//! entries are written in the canonical order (canonical strings, not Atom
+//! `Ord`, which follows the symbol registration order of the process), and
+//! dispositions sorted (equal records kept: one per leaf of merged captures).
+//! Every header carries a `remnant_mode` line ([`StageHeader::remnant_mode`]).
+//! Readers refuse with [`StageError::Damaged`] (naming the line, field or
+//! body byte) or, for the library and families lines,
+//! [`StageError::Incompatible`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -85,7 +89,7 @@ fn unescape(text: &str) -> Option<String> {
 fn header_lines(schema: &str, header: &StageHeader) -> String {
     let mut text = format!(
         "schema {schema}\nsemantics {}\nlibrary {}\nfamilies {}\nepsilon {}\nmu_r_sq {}\n\
-         normalization {}\ndot_notation {}\nzero_prune {}\nfold {}\nfinalizer {}\nvakint {}\n",
+         normalization {}\ndot_notation {}\nzero_prune {}\nfold {}\nfinalizer {}\nremnant_mode {}\nvakint {}\n",
         header.semantics,
         header.library,
         header.families,
@@ -96,6 +100,7 @@ fn header_lines(schema: &str, header: &StageHeader) -> String {
         header.zero_prune,
         header.fold,
         header.finalizer,
+        escape(&header.remnant_mode),
         escape(&header.vakint),
     );
     for (key, value) in &header.provenance {
@@ -133,6 +138,7 @@ impl<'a> HeaderText<'a> {
             "zero_prune",
             "fold",
             "finalizer",
+            "remnant_mode",
             "vakint",
             "origin",
         ];
@@ -231,6 +237,7 @@ impl<'a> HeaderText<'a> {
             zero_prune: self.get("zero_prune")?.1.to_owned(),
             fold: self.get("fold")?.1.to_owned(),
             finalizer: self.get("finalizer")?.1.to_owned(),
+            remnant_mode: self.text("remnant_mode")?,
             vakint: self.text("vakint")?,
             provenance,
             origin: self.text("origin")?,
@@ -389,29 +396,21 @@ fn parse_disposition(location: &str, fields: &[&str]) -> Result<Disposition, Sta
     })
 }
 
-/// Remnant dispositions must be strictly increasing and never `Rows`.
-fn check_dispositions(location: &str, dispositions: &[Disposition]) -> Result<(), StageError> {
-    for (index, pair) in dispositions.windows(2).enumerate() {
-        if pair[0] >= pair[1] {
+/// Remnant dispositions must be sorted (equal records are leaves of merged
+/// captures, one each), never `Rows`, and `counts[r]` must be the number of
+/// `Remnant(r)` dispositions ([`Remnant::check_counts`]).
+fn check_dispositions(location: &str, remnant: &Remnant) -> Result<(), StageError> {
+    for (index, pair) in remnant.dispositions.windows(2).enumerate() {
+        if pair[0] > pair[1] {
             return Err(damaged(
                 location,
-                format!(
-                    "dispositions {index} and {} are unsorted or repeated",
-                    index + 1
-                ),
+                format!("dispositions {index} and {} are unsorted", index + 1),
             ));
         }
     }
-    if let Some(leaf) = dispositions
-        .iter()
-        .find(|leaf| leaf.outcome == Outcome::Rows)
-    {
-        return Err(damaged(
-            location,
-            format!("a Rows leaf in the remnant: {leaf:?}"),
-        ));
-    }
-    Ok(())
+    remnant
+        .check_counts()
+        .map_err(|detail| damaged(location, detail))
 }
 
 fn parse_atom(location: &str, text: &str) -> Result<Atom, StageError> {
@@ -944,7 +943,13 @@ fn deflate(bytes: &[u8]) -> Result<Vec<u8>, StageError> {
 }
 
 fn inflate(location: &str, bytes: &[u8], expected: usize) -> Result<Vec<u8>, StageError> {
-    let mut out = Vec::with_capacity(expected.min(1 << 30));
+    // The declared size is unverified until the digest: cap the reservation
+    // (the Vec grows if a large body really inflates that far).
+    let mut out = Vec::with_capacity(
+        expected
+            .min(bytes.len().saturating_mul(64))
+            .min(1 << 26),
+    );
     flate2::read::DeflateDecoder::new(bytes)
         .take(expected as u64 + 1)
         .read_to_end(&mut out)
@@ -1011,6 +1016,9 @@ impl DForms {
     }
 }
 
+/// The rows of one (channel, basis) block of one presentation, as written.
+type KeyBlock = (u32, Vec<(Vec<i64>, Rational)>);
+
 /// The binary body of a capture.
 fn lowered_body(capture: &LoweredCapture) -> Result<LoweredBody, StageError> {
     let handle = capture.header.handle.0.clone().ok_or_else(|| {
@@ -1045,7 +1053,12 @@ fn lowered_body(capture: &LoweredCapture) -> Result<LoweredBody, StageError> {
     };
     // Rows first (ids of presentations are resolved to indices below).
     let mut blocks = Vec::new();
-    for (context, group) in &capture.groups {
+    for CanonicalGroup {
+        context,
+        group,
+        channels,
+    } in capture.canonical_groups()
+    {
         let (kind, momentum, mass, power) = match &context.finalizer {
             Finalizer::Closure {
                 momentum,
@@ -1067,7 +1080,12 @@ fn lowered_body(capture: &LoweredCapture) -> Result<LoweredBody, StageError> {
             epsilon_terms: group.epsilon_terms,
             truncate: group.truncate.unwrap_or(NONE_ORDER),
         });
-        for (channel, inputs) in &group.folded {
+        for CanonicalChannel {
+            channel,
+            inputs,
+            bases: by_basis,
+        } in channels
+        {
             if channel.head != context.head {
                 return Err(StageError::Invalid(format!(
                     "a channel head {} differs from its context head {}",
@@ -1082,10 +1100,10 @@ fn lowered_body(capture: &LoweredCapture) -> Result<LoweredBody, StageError> {
                 spectator: atoms.id(&channel.coefficient),
                 integrals: inputs.integrals.iter().cloned().collect(),
             });
-            for (basis, keys) in &inputs.by_basis {
+            for (basis, keys) in by_basis {
                 let basis_id = atoms.id(basis);
                 bases.insert(basis_id, basis);
-                let mut current: Option<(u32, Vec<(Vec<i64>, Rational)>)> = None;
+                let mut current: Option<KeyBlock> = None;
                 for ((presentation, powers), value) in keys {
                     let id = presentation_index(presentation.0, powers.len())?;
                     match &mut current {
@@ -1432,7 +1450,7 @@ fn assemble(
                 )
             })?;
     }
-    check_dispositions("remnant dispositions", &parts.remnant.dispositions)?;
+    check_dispositions("remnant dispositions", &parts.remnant)?;
     Ok(LoweredCapture {
         header,
         groups,
@@ -1501,14 +1519,24 @@ impl LoweredCapture {
     pub fn write_text(&self) -> String {
         let mut text = header_lines(LOWERED_SCHEMA, &self.header);
         text.push_str(&lowered_counts(self));
-        for (index, (context, group)) in self.groups.iter().enumerate() {
+        for (index, canonical) in self.canonical_groups().into_iter().enumerate() {
+            let CanonicalGroup {
+                context,
+                group,
+                channels,
+            } = canonical;
             text.push_str(&format!(
                 "context\t{index}\t{}\t{}\t{}\n",
                 context_fields(context),
                 group.epsilon_terms,
                 order_text(group.truncate)
             ));
-            for (channel, inputs) in &group.folded {
+            for CanonicalChannel {
+                channel,
+                inputs,
+                bases,
+            } in channels
+            {
                 text.push_str(&format!(
                     "channel\t{index}\t{}\t{}\t{}",
                     channel.loops,
@@ -1520,7 +1548,7 @@ impl LoweredCapture {
                     text.push_str(&escape(name));
                 }
                 text.push('\n');
-                for (basis, keys) in &inputs.by_basis {
+                for (basis, keys) in bases {
                     let basis = basis.to_canonical_string();
                     for ((presentation, powers), value) in keys {
                         text.push_str(&format!(
@@ -1554,7 +1582,6 @@ impl LoweredCapture {
         let (content, digest) = text
             .strip_suffix('\n')
             .and_then(|rest| rest.rsplit_once('\n'))
-            .map(|(content, last)| (content, last))
             .ok_or_else(|| damaged("digest line", "missing digest line"))?;
         let digest = digest
             .strip_prefix("digest blake3 ")
@@ -2059,14 +2086,14 @@ impl ReducedCapture {
             self.entries.len(),
             self.remnant.dispositions.len()
         ));
-        let ids = self
-            .groups
-            .keys()
+        let groups = self.canonical_groups();
+        let ids = groups
+            .iter()
             .enumerate()
-            .map(|(index, context)| (context, index))
+            .map(|(index, (context, _))| (*context, index))
             .collect::<BTreeMap<_, _>>();
         let mut body = String::new();
-        for (index, (context, group)) in self.groups.iter().enumerate() {
+        for (index, (context, group)) in groups.iter().enumerate() {
             body.push_str(&format!(
                 "group\t{index}\t{}\t{}\t{}\t{}\n",
                 context_fields(context),
@@ -2080,7 +2107,7 @@ impl ReducedCapture {
                     .join(",")
             ));
         }
-        for entry in &self.entries {
+        for entry in self.canonical_entries() {
             let id = ids.get(&entry.context).ok_or_else(|| {
                 StageError::Invalid(format!(
                     "an entry of a context without group: {}",
@@ -2252,7 +2279,7 @@ impl ReducedCapture {
             }
         }
         let remnant = remnant.finish()?;
-        check_dispositions("remnant dispositions", &remnant.dispositions)?;
+        check_dispositions("remnant dispositions", &remnant)?;
         let mut checked = Vec::with_capacity(entries.len());
         for (location, terms, entry) in entries {
             if entry.channel.terms.len() != terms {
@@ -2329,7 +2356,7 @@ impl SeriesCapture {
             "master_mode {}\n",
             self.master_mode.as_deref().unwrap_or("none")
         ));
-        text.push_str(&format!("variable {}\n", escape(&self.epsilon.get_name())));
+        text.push_str(&format!("variable {}\n", escape(self.epsilon.get_name())));
         text.push_str(&format!(
             "series {} {} {}\n",
             self.valuation,
@@ -2399,7 +2426,18 @@ impl SeriesCapture {
             "none" => None,
             mode => Some(mode.to_owned()),
         };
+        let (variable_line, _) = header_text.get("variable")?;
         let epsilon = settings_symbol(&header_text.text("variable")?);
+        if epsilon.get_name() != settings_symbol(&header.epsilon).get_name() {
+            return Err(damaged(
+                format!("line {variable_line}"),
+                format!(
+                    "the variable {} is not the header's epsilon {}",
+                    epsilon.get_name(),
+                    header.epsilon
+                ),
+            ));
+        }
         let location = format!("line {}", series_line + 1);
         let fields = lines[series_line].split(' ').collect::<Vec<_>>();
         if fields.len() != 4 {
