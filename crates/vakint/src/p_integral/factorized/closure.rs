@@ -2188,6 +2188,12 @@ fn lower_prepared_boundary(
         options
     };
     let lifting = Instant::now();
+    let direct = boundary.patterns.iter().all(
+        |p| matches!(p.topology.as_view(), AtomView::Fun(f) if f.get_symbol() == S.topo),
+    );
+    if !direct && has_line_markers(&boundary) {
+        return lower_loop_free_marked(vakint, local, boundary, &per_unit, lifting);
+    }
     let mut lifted_inputs = Vec::new();
     if has_line_markers(&boundary) {
         // the marker symbols of the boundary
@@ -2374,6 +2380,96 @@ fn lower_prepared_boundary(
     })
 }
 
+/// The radial symbol that stands for every marker of a loop-free cut graph
+/// ([`lower_loop_free_marked`]).
+fn head_marker() -> Symbol {
+    crate::p_integral::stages::settings_symbol("vakint::fc_ep_head")
+}
+
+/// `numerator` with every marker `x_e^m` of a loop-free cut graph turned into
+/// the radial weight `ep(head, Σm)`: the cut fixes every remaining line's
+/// momentum to `±head`, so `(−q_e²/μ²)^(−m ε) = (−head²/μ²)^(−m ε)`, and the
+/// markers of one monomial multiply into one power.
+fn loop_free_markers(numerator: &Atom, head: &Atom) -> Atom {
+    let y = Atom::var(head_marker());
+    let mut replacements = Vec::new();
+    numerator.visitor(&mut |part| {
+        if let AtomView::Var(v) = part
+            && marker_edge(v.get_symbol()).is_some()
+        {
+            replacements.push(symbolica::id::Replacement::new(
+                part.to_owned().to_pattern(),
+                y.to_pattern(),
+            ));
+        }
+        true
+    });
+    let merged = numerator.replace_multiple(&replacements).expand();
+    Atom::add_many(
+        merged
+            .coefficient_list::<i16>(std::slice::from_ref(&y))
+            .into_iter()
+            .map(|(monomial, part)| {
+                let power = monomial_power(&monomial, &y) as i64;
+                if power == 0 {
+                    part
+                } else {
+                    part * S.ep.call((head, Atom::num(power)))
+                }
+            }),
+    )
+}
+
+/// Stage c) of a marked boundary whose cut graphs are LOOP-FREE (a one-loop
+/// remainder: after the cut nothing is left to integrate): nothing goes to a
+/// RustRed family. Every marker becomes the radial weight `ep(head, Σm)`
+/// ([`loop_free_markers`]) and the patterns are lowered as every loop-free
+/// pattern is, by the ordinary twin ([`crate::p_integral::MassiveClosure::lower_batch_staged`]):
+/// a `Local` remnant, finalised in closed form by the massive closure with the
+/// radial shift (cut loop count 0) — the raised cut's own finalisation of a
+/// marker on the closing momentum. A cut graph with a loop momentum in a
+/// non-`topo` pattern is refused.
+fn lower_loop_free_marked(
+    vakint: &Vakint,
+    local: &VakintSettings,
+    boundary: RemainderBoundary,
+    per_unit: &dyn Fn(usize) -> crate::p_integral::stages::LowerOptions,
+    lifting: Instant,
+) -> std::result::Result<PreparedLowering, crate::p_integral::stages::StageError> {
+    use crate::p_integral::stages::StageError;
+    if let Some(pattern) = boundary.patterns.iter().find(|p| {
+        matches!(p.topology.as_view(), AtomView::Fun(f) if f.get_symbol() == S.topo)
+            || p.topology.contains_symbol(S.k)
+    }) {
+        return Err(StageError::Precondition(format!(
+            "{}: an analytic line marker in a boundary mixing loop-free and looped cut graphs: {}",
+            boundary.label, pattern.topology
+        )));
+    }
+    let inputs = boundary
+        .ordinary()
+        .into_iter()
+        .map(|(closure, input)| {
+            let marked = loop_free_markers(&input, &closure.momentum);
+            (closure, marked)
+        })
+        .collect::<Vec<_>>();
+    let lift_seconds = lifting.elapsed().as_secs_f64();
+    let lifted_patterns = inputs.len();
+    let (capture, stats) = crate::p_integral::MassiveClosure::lower_batch_staged(
+        vakint,
+        local,
+        &inputs,
+        &per_unit(inputs.len()),
+    )?;
+    Ok(PreparedLowering {
+        capture: Some(capture),
+        stats: Some(stats),
+        lift_seconds,
+        lifted_patterns,
+    })
+}
+
 /// The power of `variable` in the monomial `monomial`.
 fn monomial_power(monomial: &Atom, variable: &Atom) -> usize {
     let factors = match monomial.as_view() {
@@ -2417,6 +2513,33 @@ pub(crate) fn raised_cut_reference(
         for pattern in &boundary.patterns {
             let input = boundary.direct_input(pattern);
             let mut numerator = input.routed_numerator();
+            if !matches!(pattern.topology.as_view(), AtomView::Fun(f) if f.get_symbol() == S.topo) {
+                // a loop-free cut: the marker as the literal power the old
+                // contracting route handed over, (−head²/μ²)^(−m ε)
+                let head = &boundary.momentum;
+                let mu = Atom::var(crate::p_integral::stages::settings_symbol(&local.mu_r_sq_symbol));
+                let epsilon = Atom::var(crate::p_integral::stages::settings_symbol(&local.epsilon_symbol));
+                let base = -S.dot.call((head, head)) / &mu;
+                let mut replacements = Vec::new();
+                numerator.visitor(&mut |part| {
+                    if let AtomView::Var(v) = part
+                        && marker_edge(v.get_symbol()).is_some()
+                    {
+                        replacements.push(symbolica::id::Replacement::new(
+                            part.to_owned().to_pattern(),
+                            base.pow(-&epsilon).to_pattern(),
+                        ));
+                    }
+                    true
+                });
+                numerator = numerator.replace_multiple(&replacements);
+                let closure = boundary.closure(pattern);
+                let ordinary = &pattern.topology * &numerator;
+                total += closure
+                    .evaluate(vakint, &local, ordinary.as_view())
+                    .map_err(|e| internal("reference loop-free", e))?;
+                continue;
+            }
             let graph = crate::p_integral::input::PGraph::parse(pattern.topology.as_view())
                 .map_err(|e| internal("reference", e))?;
             let mut replacements = Vec::new();
@@ -3211,6 +3334,87 @@ mod ep_normalisation {
                 }
                 (raised, family) => panic!("m={m}: raised {raised:?}, ε-family {family:?}"),
             }
+        }
+    }
+
+    /// The neighbouring case (lane-stages/ep): a marked line PINCHED by the
+    /// numerator (its integer power reaches 0 or below while it carries ε
+    /// units). The key sent to RustRed keeps the line at integer part <= 0 in
+    /// the ε-shifted presentation (`n + mε` with `n <= 0` is no pinch);
+    /// value equal to the raised cut.
+    #[test]
+    fn a_marked_line_pinched_by_the_numerator() {
+        let vakint = Vakint::new().unwrap();
+        let settings = VakintSettings {
+            evaluation_order: crate::EvaluationOrder(vec![crate::EvaluationMethod::RustRed(
+                crate::RustRedEvaluationOptions {
+                    master_mode: crate::RustRedMasterMode::Symbolic,
+                },
+            )]),
+            number_of_terms_in_epsilon_expansion: 3,
+            use_dot_product_notation: true,
+            n_cores: 1,
+            ..Default::default()
+        };
+        let topology = parse("topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(2,1),k(1)-p(1),0,1))");
+        for (numerator, m) in [("dot(k(1),k(1))", 1i64), ("dot(k(1),k(1))^2", 1), ("dot(k(1),k(1))", 2)] {
+            let boundary = RemainderBoundary::new(
+                "pinched",
+                parse("p(1)"),
+                parse("1"),
+                vec![(parse("k(1)"), parse("k(1)")), (parse("p(1)"), parse("p(1)"))],
+                vec![parse(numerator) * Atom::var(line_marker(1)).pow(Atom::num(m))],
+                vec![BoundaryPattern {
+                    topology: topology.clone(),
+                    closure_power: 2,
+                    terms: vec![(0, Atom::num(1))],
+                }],
+            )
+            .unwrap();
+            let options = stages::LowerOptions {
+                inputs: stages::InputValidity::AllExact,
+                ..Default::default()
+            };
+            let capture = lower_prepared_boundary(&vakint, &settings, boundary, &options)
+                .unwrap()
+                .capture
+                .unwrap();
+            let keys = capture
+                .rows()
+                .map(|row| format!("presentation {} ({}) powers {:?} value {}", row.presentation, row.family, row.powers, row.value))
+                .collect::<Vec<_>>();
+            let handle = vakint.p_library().unwrap();
+            let eps = capture
+                .rows()
+                .map(|row| {
+                    handle.library.presentation(rustred::propagator::PresentationId(row.presentation)).slots.iter().map(|slot| match slot {
+                        rustred::propagator::presentation::Slot::Line(line) => line.eps_units as i64,
+                        _ => -1,
+                    }).collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            eprintln!("PINCHED {numerator} m={m}: keys {keys:?} slot eps units {eps:?}");
+            let bound = capture.exact_through_bound().unwrap();
+            let (reduced, _) = stages::reduce(&vakint, &settings, &capture, &Default::default()).unwrap();
+            let family = stages::finalize(&vakint, &settings, &reduced, &stages::FinalizeOptions::new(bound))
+                .unwrap()
+                .0
+                .to_atom()
+                .expand();
+            let closure = crate::p_integral::MassiveClosure {
+                momentum: parse("p(1)"),
+                mass_squared: parse("1"),
+                power: 2,
+            };
+            let raised = closure
+                .evaluate(
+                    &vakint,
+                    &settings,
+                    (&topology * parse(numerator) * S.ep.call((parse("k(1)"), Atom::num(m)))).as_view(),
+                )
+                .unwrap()
+                .expand();
+            assert_eq!((&raised - &family).expand(), Atom::Zero, "{numerator} m={m}");
         }
     }
 }
