@@ -3426,5 +3426,9 @@ mod codec;
 mod tests;
 
 #[cfg(test)]
+#[path = "stages/certificate_tests.rs"]
+mod certificate_tests;
+
+#[cfg(test)]
 #[path = "stages/fixture_tests.rs"]
 mod fixture_tests;
