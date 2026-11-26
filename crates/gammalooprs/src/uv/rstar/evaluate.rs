@@ -1638,17 +1638,7 @@ impl<'a> Evaluation<'a> {
         // astra-impl-1b finding 8). Enforced here, where the closure is
         // installed, so that every caller (skeleton-probe, the smart-closure
         // API, the ladder run) inherits it.
-        if kind.degree() > 0
-            && let Some(mode) = self.top_mass.filter(|mode| *mode != TopMassTerms::Keep)
-        {
-            return Err(eyre!(
-                "root closure {} raises the root Taylor degree by {}: GAMMALOOP_RSTAR_TOP_MASS_TERMS={} is not admitted \
-                 with a positive-degree closure (only keep commutes with the shift; audit 1b finding 8)",
-                kind.as_str(),
-                kind.degree(),
-                mode.as_str()
-            ));
-        }
+        admit_root_closure(kind, self.top_mass)?;
         super::strict::route(&format!("root_closure:{}", kind.as_str()));
         self.root_closure = Some(RStarIntegrand::root_closure_of(
             self.graph,
@@ -5929,6 +5919,69 @@ fn insertion_degree(insertion: &Atom) -> Option<i32> {
 /// does not cover goes to the caller's callback as a counted route for the
 /// metric closure (B's production metric projection) and is a strict
 /// fallback for every other closure; a zero input never reaches either.
+/// The precondition of installing the root closure `kind` on a top-level
+/// root whose top-mass mode is `top_mass` (`None`: a child plan): a closure
+/// carrying p (positive degree) admits only `keep` (audit astra-impl-1b
+/// finding 8; see `closing_root_with`).
+fn admit_root_closure(kind: RootClosure, top_mass: Option<TopMassTerms>) -> Result<()> {
+    if kind.degree() > 0
+        && let Some(mode) = top_mass.filter(|mode| *mode != TopMassTerms::Keep)
+    {
+        return Err(eyre!(
+            "root closure {} raises the root Taylor degree by {}: GAMMALOOP_RSTAR_TOP_MASS_TERMS={} is not admitted \
+             with a positive-degree closure (only keep commutes with the shift; audit 1b finding 8)",
+            kind.as_str(),
+            kind.degree(),
+            mode.as_str()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod root_closure_admission_tests {
+    use super::*;
+
+    /// Beta R2 audit finding 7 (red R2-8.3): the installation precondition of
+    /// every smart closure, for every top-mass mode. Positive-degree closures
+    /// (the Q, k = 2 momentum closure among them) refuse drop and drop-odd
+    /// and admit keep; degree-0 closures and child plans admit every mode.
+    /// The keep numerical control (-4/3 nf I2R/eps on Q_L1_2) and the refusal
+    /// through the public skeleton-probe entry are red R2-8.0/8.1/8.2.
+    #[test]
+    fn positive_degree_closures_admit_keep_only() {
+        let all = [
+            RootClosure::Metric,
+            RootClosure::Scalar,
+            RootClosure::DiracVertex,
+            RootClosure::DiracSlash,
+            RootClosure::Momentum,
+            RootClosure::Transverse,
+            RootClosure::Longitudinal,
+        ];
+        assert!(all.iter().any(|kind| kind.degree() == 2), "a k = 2 closure exists");
+        let mut refused = 0;
+        for kind in all {
+            assert!(admit_root_closure(kind, None).is_ok(), "{}: child plan", kind.as_str());
+            assert!(admit_root_closure(kind, Some(TopMassTerms::Keep)).is_ok(), "{}: keep", kind.as_str());
+            for mode in [TopMassTerms::Drop, TopMassTerms::DropOdd] {
+                let result = admit_root_closure(kind, Some(mode));
+                if kind.degree() > 0 {
+                    let error = result.expect_err(kind.as_str()).to_string();
+                    assert!(
+                        error.contains("GAMMALOOP_RSTAR_TOP_MASS_TERMS") && error.contains(mode.as_str()),
+                        "{error}"
+                    );
+                    refused += 1;
+                } else {
+                    assert!(result.is_ok(), "{} (degree 0) under {}", kind.as_str(), mode.as_str());
+                }
+            }
+        }
+        assert!(refused >= 2, "{refused}");
+    }
+}
+
 #[cfg(test)]
 mod typed_root_tests {
     use super::*;
