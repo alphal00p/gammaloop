@@ -626,9 +626,8 @@ fn stage_mark(stage: &'static str, started: &mut std::time::Instant) {
 /// The analytic-part callback of [`MassiveClosure::plan_batch`] (its
 /// `raised` parameter: called for every analytic part with the owner, the
 /// part and the part's closure and atoms).
-pub(crate) type RaisedFn<'a> =
-    dyn FnMut(usize, u32, &MassiveClosure, &Atom, &Atom, &Atom) -> Result<Option<Atom>, VakintError>
-        + 'a;
+pub(crate) type RaisedFn<'a> = dyn FnMut(usize, u32, &MassiveClosure, &Atom, &Atom, &Atom) -> Result<Option<Atom>, VakintError>
+    + 'a;
 
 /// One decision of [`MassiveClosure::plan_batch`], reported to its observer
 /// BEFORE the action it leads to. `owner` is the index of the input in the
@@ -2567,7 +2566,10 @@ impl MassiveClosure {
                         let (outcome, detail) = if !lowered.folded.is_empty() {
                             (Outcome::Rows, String::new())
                         } else if input.numerator.is_zero() {
-                            (Outcome::Zero(ZeroReason::ZeroInput), "zero input".to_owned())
+                            (
+                                Outcome::Zero(ZeroReason::ZeroInput),
+                                "zero input".to_owned(),
+                            )
                         } else if matches!(
                             crate::rustred_evaluation::p_lowering::match_cut(
                                 vakint,
@@ -2818,10 +2820,14 @@ impl MassiveClosure {
         if !forcer_requests.is_empty() {
             let values = forcer::reduce_inputs(&forcer_requests, settings)?;
             for ((owner, loops), values) in forcer_owners.iter().copied().zip(values) {
-                let value =
-                    inputs[owner]
-                        .0
-                        .finalize(vakint, &values, loops, &heads[owner], settings, mode)?;
+                let value = inputs[owner].0.finalize(
+                    vakint,
+                    &values,
+                    loops,
+                    &heads[owner],
+                    settings,
+                    mode,
+                )?;
                 builder.add_remnant(value, terms - loops as i64 - 2, RemnantReason::Forcer);
             }
         }

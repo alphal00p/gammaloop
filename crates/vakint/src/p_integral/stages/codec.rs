@@ -945,11 +945,7 @@ fn deflate(bytes: &[u8]) -> Result<Vec<u8>, StageError> {
 fn inflate(location: &str, bytes: &[u8], expected: usize) -> Result<Vec<u8>, StageError> {
     // The declared size is unverified until the digest: cap the reservation
     // (the Vec grows if a large body really inflates that far).
-    let mut out = Vec::with_capacity(
-        expected
-            .min(bytes.len().saturating_mul(64))
-            .min(1 << 26),
-    );
+    let mut out = Vec::with_capacity(expected.min(bytes.len().saturating_mul(64)).min(1 << 26));
     flate2::read::DeflateDecoder::new(bytes)
         .take(expected as u64 + 1)
         .read_to_end(&mut out)

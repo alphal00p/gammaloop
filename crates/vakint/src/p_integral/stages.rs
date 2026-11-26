@@ -108,9 +108,7 @@ impl From<crate::RustRedEvaluationError> for StageError {
 
 /// Why an input part was evaluated at capture time into the [`Remnant`].
 #[non_exhaustive]
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum RemnantReason {
     /// A loop-free (local) term: finalised at cut loop count zero.
     Local,
@@ -122,9 +120,7 @@ pub enum RemnantReason {
 
 /// Why an input part is a certified zero.
 #[non_exhaustive]
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ZeroReason {
     /// The input atom is zero.
     ZeroInput,
@@ -136,9 +132,7 @@ pub enum ZeroReason {
 
 /// What became of one leaf of a staged call.
 #[non_exhaustive]
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Outcome {
     /// Lowered into rows of the capture.
     Rows,
@@ -152,9 +146,7 @@ pub enum Outcome {
 /// slice, or the boundary pattern), and when the unit went through the
 /// ordinary path, the index of its topology factor (`part`) and of the term in
 /// that factor's expression (`term`).
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct InputPath {
     pub input: u32,
     pub part: Option<u32>,
@@ -414,7 +406,9 @@ pub struct StageHeader {
 /// A loaded p library, held by a header for the codec; equal to every
 /// other (headers compare by the library identity).
 #[derive(Clone, Default)]
-pub(crate) struct LibraryRef(pub(crate) Option<Arc<crate::rustred_evaluation::p_data::PLibraryHandle>>);
+pub(crate) struct LibraryRef(
+    pub(crate) Option<Arc<crate::rustred_evaluation::p_data::PLibraryHandle>>,
+);
 
 impl PartialEq for LibraryRef {
     fn eq(&self, _: &Self) -> bool {
@@ -572,11 +566,7 @@ impl StageHeader {
     /// the lowering-only fields (`zero_prune`, `fold`) only when `lowering`.
     fn check_fields(&self, other: &Self, lowering: bool) -> Result<(), StageError> {
         let fields: [(&'static str, String, String); 11] = [
-            (
-                "semantics",
-                self.semantics.clone(),
-                other.semantics.clone(),
-            ),
+            ("semantics", self.semantics.clone(), other.semantics.clone()),
             ("library", self.library.clone(), other.library.clone()),
             ("families", self.families.clone(), other.families.clone()),
             (
@@ -602,11 +592,7 @@ impl StageHeader {
                 other.zero_prune.clone(),
             ),
             ("fold", self.fold.clone(), other.fold.clone()),
-            (
-                "finalizer",
-                self.finalizer.clone(),
-                other.finalizer.clone(),
-            ),
+            ("finalizer", self.finalizer.clone(), other.finalizer.clone()),
         ];
         for (field, left, right) in fields {
             if !lowering && (field == "zero_prune" || field == "fold") {
@@ -650,7 +636,11 @@ impl StageHeader {
     /// leaf was evaluated in the master mode and coverage policy of
     /// `settings` (a remnant of another mode would be added to rows
     /// finalised in this one).
-    pub(crate) fn check_stage(&self, own: &Self, settings: &VakintSettings) -> Result<(), StageError> {
+    pub(crate) fn check_stage(
+        &self,
+        own: &Self,
+        settings: &VakintSettings,
+    ) -> Result<(), StageError> {
         own.check_fields(self, false)?;
         let mode = remnant_mode_line(settings);
         if self.remnant_mode != NO_REMNANT_MODE && self.remnant_mode != mode {
@@ -1009,36 +999,38 @@ impl LoweredCapture {
     /// Every row, in the canonical order ([`Self::canonical_groups`]: by
     /// context, channel, basis and key, the same in every process).
     pub fn rows(&self) -> impl Iterator<Item = LoweredRow<'_>> {
-        self.canonical_groups().into_iter().flat_map(move |canonical| {
-            let CanonicalGroup {
-                context,
-                group,
-                channels,
-            } = canonical;
-            channels.into_iter().flat_map(move |canonical| {
-                let CanonicalChannel { channel, bases, .. } = canonical;
-                bases.into_iter().flat_map(move |(basis, keys)| {
-                    keys.iter()
-                        .map(move |((presentation, powers), value)| LoweredRow {
-                            context,
-                            epsilon_terms: group.epsilon_terms,
-                            loops: channel.loops,
-                            scale_power: channel.scale_power,
-                            spectator: &channel.coefficient,
-                            basis,
-                            presentation: presentation.0,
-                            family: self
-                                .header
-                                .presentations
-                                .get(&presentation.0)
-                                .copied()
-                                .unwrap_or("?"),
-                            powers: powers.as_slice(),
-                            value,
-                        })
+        self.canonical_groups()
+            .into_iter()
+            .flat_map(move |canonical| {
+                let CanonicalGroup {
+                    context,
+                    group,
+                    channels,
+                } = canonical;
+                channels.into_iter().flat_map(move |canonical| {
+                    let CanonicalChannel { channel, bases, .. } = canonical;
+                    bases.into_iter().flat_map(move |(basis, keys)| {
+                        keys.iter()
+                            .map(move |((presentation, powers), value)| LoweredRow {
+                                context,
+                                epsilon_terms: group.epsilon_terms,
+                                loops: channel.loops,
+                                scale_power: channel.scale_power,
+                                spectator: &channel.coefficient,
+                                basis,
+                                presentation: presentation.0,
+                                family: self
+                                    .header
+                                    .presentations
+                                    .get(&presentation.0)
+                                    .copied()
+                                    .unwrap_or("?"),
+                                powers: powers.as_slice(),
+                                value,
+                            })
+                    })
                 })
             })
-        })
     }
 
     /// The remnant: what was evaluated at capture time.
@@ -1110,9 +1102,8 @@ impl LoweredCapture {
                 for (basis, keys) in bases {
                     hasher.update(format!("basis {}\n", basis.to_canonical_string()).as_bytes());
                     for ((presentation, powers), value) in keys {
-                        hasher.update(
-                            format!("{} {powers:?} {value}\n", presentation.0).as_bytes(),
-                        );
+                        hasher
+                            .update(format!("{} {powers:?} {value}\n", presentation.0).as_bytes());
                     }
                 }
             }
@@ -1393,7 +1384,9 @@ fn split_monomial(atom: &Atom, symbols: &[Symbol]) -> Result<(Vec<u32>, Atom), S
         other => vec![other],
     };
     let index_of = |view: AtomView| match view {
-        AtomView::Var(var) => symbols.iter().position(|symbol| *symbol == var.get_symbol()),
+        AtomView::Var(var) => symbols
+            .iter()
+            .position(|symbol| *symbol == var.get_symbol()),
         _ => None,
     };
     for factor in factors {
@@ -1604,7 +1597,10 @@ impl LoweredCapture {
     /// `Invalid` (naming the atom) for a σ with a negative or non-integer
     /// exponent, a σ inside a function argument, a sum or another power, and
     /// a σ in a context (closing momentum, mass², head).
-    pub fn partition_spectators(self, symbols: &[Symbol]) -> Result<Vec<SpectatorPart>, StageError> {
+    pub fn partition_spectators(
+        self,
+        symbols: &[Symbol],
+    ) -> Result<Vec<SpectatorPart>, StageError> {
         for context in self.groups.keys() {
             for atom in context_atoms(context) {
                 if symbols.iter().any(|symbol| atom.contains_symbol(*symbol)) {
@@ -2165,7 +2161,6 @@ pub(crate) fn cut_loop_count(topology: AtomView) -> usize {
     momenta.len()
 }
 
-
 // ---------------------------------------------------------------- capture 2
 
 /// RustRed's own name of a terminal of a reduction (capture after d)): no
@@ -2479,9 +2474,7 @@ fn epsilon_power_of(factor: AtomView, epsilon: Symbol) -> Option<i64> {
         AtomView::Pow(power) => {
             let (base, exponent) = power.get_base_exp();
             match base {
-                AtomView::Var(var) if var.get_symbol() == epsilon => {
-                    i64::try_from(exponent).ok()
-                }
+                AtomView::Var(var) if var.get_symbol() == epsilon => i64::try_from(exponent).ok(),
                 _ => None,
             }
         }
@@ -2866,7 +2859,11 @@ pub(crate) const NO_REMNANT_MODE: &str = "none";
 /// `Symbolic` it is Laurent-expanded: a remnant finalised (added to rows) in
 /// another mode would equal neither control.
 pub(crate) fn remnant_mode_line(settings: &VakintSettings) -> String {
-    format!("master={:?} {}", master_mode(settings), reduction_line(settings))
+    format!(
+        "master={:?} {}",
+        master_mode(settings),
+        reduction_line(settings)
+    )
 }
 
 /// Stage d): reduce every channel of `input` with RustRed, one request per
@@ -2898,10 +2895,7 @@ pub fn reduce(
     };
     {
         let _timing = crate::timing::reduce();
-        crate::rustred_evaluation::p_relations::install(
-            settings,
-            handle.relations_root.as_deref(),
-        );
+        crate::rustred_evaluation::p_relations::install(settings, handle.relations_root.as_deref());
         for (index, (context, group)) in input.groups.iter().enumerate() {
             let mut requests = Vec::new();
             let reduced = rr::reduce_folded_channels_captured(
@@ -3184,7 +3178,8 @@ pub fn finalize(
         vakint.refuse_unknown_master_coefficients(settings, &value)?;
     }
     let exact_through = target.or(bound).unwrap_or(i64::MAX);
-    let mut series = SeriesCapture::from_atom(input.header.clone(), &value, epsilon, exact_through)?;
+    let mut series =
+        SeriesCapture::from_atom(input.header.clone(), &value, epsilon, exact_through)?;
     if let Some(order) = target {
         series = series.truncated(order);
     }
@@ -3320,7 +3315,10 @@ const LOWERED_SUFFIX: &str = ".lowered.vks";
 
 /// A lowered capture file, read with its file name prefixed to a codec
 /// refusal's location.
-fn read_capture_file(vakint: &Vakint, path: &std::path::Path) -> Result<LoweredCapture, StageError> {
+fn read_capture_file(
+    vakint: &Vakint,
+    path: &std::path::Path,
+) -> Result<LoweredCapture, StageError> {
     let file = std::fs::File::open(path)
         .map_err(|error| StageError::Invalid(format!("cannot open {}: {error}", path.display())))?;
     LoweredCapture::read(vakint, &mut std::io::BufReader::new(file)).map_err(|error| match error {
@@ -3352,10 +3350,7 @@ pub fn run_bucket_directory(
     reduce_options: &ReduceOptions,
     finalize_options: &FinalizeOptions,
 ) -> Result<BucketStats, StageError> {
-    if bucket.is_empty()
-        || bucket.starts_with('.')
-        || bucket.contains(['/', '\\', '\0'])
-    {
+    if bucket.is_empty() || bucket.starts_with('.') || bucket.contains(['/', '\\', '\0']) {
         return Err(StageError::Invalid(format!(
             "the bucket name {bucket:?} is not a plain file name"
         )));
@@ -3382,8 +3377,8 @@ pub fn run_bucket_directory(
     };
     let first = read_capture_file(vakint, first)?;
     let settings = first.header().bucket_settings(base)?;
-    let captures = std::iter::once(Ok(first))
-        .chain(rest.iter().map(|path| read_capture_file(vakint, path)));
+    let captures =
+        std::iter::once(Ok(first)).chain(rest.iter().map(|path| read_capture_file(vakint, path)));
     let output = reduce_and_finalize_bucket(
         vakint,
         &settings,

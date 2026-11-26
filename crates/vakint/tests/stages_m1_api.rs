@@ -103,8 +103,11 @@ fn m1_signatures_are_frozen() {
     let _: fn(&LoweredCapture, &Vakint) -> Result<Vec<RustRedChannelInputs>, StageError> =
         LoweredCapture::rustred_inputs;
     // Added after the freeze (design "M1 API changes", 2026-11-26).
-    let _: fn(&LoweredCapture, &Vakint, &VakintSettings) -> Result<Vec<RustRedChannelInputs>, StageError> =
-        LoweredCapture::rustred_inputs_with;
+    let _: fn(
+        &LoweredCapture,
+        &Vakint,
+        &VakintSettings,
+    ) -> Result<Vec<RustRedChannelInputs>, StageError> = LoweredCapture::rustred_inputs_with;
     let _: fn(&SeriesCapture) -> bool = SeriesCapture::is_laurent;
     let _: fn(&StageHeader) -> &str = StageHeader::remnant_mode;
     let _: fn(&LoweredCapture) -> String = LoweredCapture::write_text;
