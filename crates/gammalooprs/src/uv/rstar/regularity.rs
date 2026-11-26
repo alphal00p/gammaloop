@@ -620,6 +620,29 @@ fn walk_inner(view: AtomView<'_>, denominator: bool, hard: bool, finite: bool) -
         }
         AtomView::Pow(power) => {
             let (base, exponent) = power.get_base_exp();
+            // A tagged skeleton vertex's line weight (−q²/μ²)^(−mε)
+            // (lane-onegraph): ε-regular (valuation 0, no pole) when the base
+            // is a momentum invariant over μ² free of ε and the exponent an
+            // integer multiple of ε.
+            if !matches!(exponent, AtomView::Num(_)) {
+                let m = (exponent.to_owned() / Atom::var(epsilon)).expand();
+                let multiple = matches!(m.as_view(), AtomView::Num(_)) && i64::try_from(m.as_view()).is_ok();
+                let factors = match base {
+                    AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+                    other => vec![other],
+                };
+                let invariant_base = !base.contains_symbol(epsilon)
+                    && !base.contains_symbol(GS.dim_epsilon)
+                    && factors.iter().any(|f| momentum_invariant(*f))
+                    && factors.iter().all(|f| {
+                        momentum_invariant(*f)
+                            || matches!(f, AtomView::Num(_))
+                            || !(f.contains_symbol(SPENSO_TAG.dot) || holds_structure(*f))
+                    });
+                if multiple && invariant_base {
+                    return Ok(view.to_owned());
+                }
+            }
             let AtomView::Num(number) = exponent else {
                 return Err((Refusal::OpaqueFunction, short(view)));
             };

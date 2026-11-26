@@ -1455,12 +1455,21 @@ impl RStarPlan {
         } else {
             Vec::new()
         };
+        // lane-onegraph: a tagged skeleton vertex's lines carry a line weight
+        // (ep marker) that vakint lowers in an ε-shifted family; the closing
+        // (massive) line must not carry one. Prefer untagged lines; only a
+        // graph whose every line is tagged keeps the full candidate set.
+        let tagged = super::routing::analytic_line_edges(graph, &support);
+        let untagged_exists = graph
+            .iter_edges_of(&support)
+            .any(|(pair, edge, _)| pair.is_paired() && !tagged.contains(&edge));
         let marked_edge = if let Some(marked_edge) = marked_edge {
             marked_edge
         } else {
             graph
                 .iter_edges_of(&support)
                 .filter(|(pair, _, _)| pair.is_paired())
+                .filter(|(_, edge, _)| !untagged_exists || !tagged.contains(edge))
                 .map(|(_, edge, _)| {
                     let cost = if overall_divergent {
                         RStarCost::estimate(graph, &support, edge, &ordinary_uv, &ir)

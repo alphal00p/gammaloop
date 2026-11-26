@@ -520,6 +520,20 @@ impl PropagatorInsertionEvaluator {
         vakint: &Vakint,
         depth: usize,
     ) -> Result<Option<(FeynmanDiagram, Vec<DiagramRelabeling>, Vec<(usize, usize)>)>> {
+        self.onegraph_skeleton_scaled(skeleton, holes, vakint, depth, 1)
+    }
+
+    /// [`Self::onegraph_skeleton`] with every tagged line weight x^m
+    /// multiplied by `scale^m` (the power split of the two-point rows,
+    /// DESIGN §9; scale 1 is the skeleton itself).
+    pub(super) fn onegraph_skeleton_scaled(
+        &self,
+        skeleton: &FeynmanDiagram,
+        holes: &[SkeletonHole<'_>],
+        vakint: &Vakint,
+        depth: usize,
+        scale: i64,
+    ) -> Result<Option<(FeynmanDiagram, Vec<DiagramRelabeling>, Vec<(usize, usize)>)>> {
         ensure!(
             skeleton.cuts().is_empty(),
             "skeleton evaluation requires an uncut amplitude"
@@ -569,7 +583,7 @@ impl PropagatorInsertionEvaluator {
                     Ok(Atom::add_many(
                         collected
                             .into_iter()
-                            .map(|(m, c)| c * x.pow(Atom::num(m as i64))),
+                            .map(|(m, c)| if m == 0 { c } else { c * Atom::num(scale).pow(Atom::num(m as i64)) * x.pow(Atom::num(m as i64)) }),
                     ))
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -674,12 +688,31 @@ impl PropagatorInsertionEvaluator {
         vakint: &Vakint,
         depth: usize,
     ) -> Result<TwoPointRow> {
+        self.skeleton_two_point_row_with(SkeletonVertex::Necklace, skeleton, holes, vakint, depth)
+    }
+
+    /// [`Self::skeleton_two_point_row`] on an explicit route. `OneGraph`: the
+    /// one-graph skeleton through ONE renormalized two-point evaluation, split
+    /// by line-weight power before integration (DESIGN §9).
+    pub fn skeleton_two_point_row_with(
+        &self,
+        route: SkeletonVertex,
+        skeleton: &FeynmanDiagram,
+        holes: &[SkeletonHole<'_>],
+        vakint: &Vakint,
+        depth: usize,
+    ) -> Result<TwoPointRow> {
         let order = skeleton.loop_count() + holes.iter().map(|h| h.row.loops()).sum::<usize>();
         ensure!(
             order <= depth,
             "two-point skeleton order {order} exceeds the requested depth {depth}"
         );
         let field = external_field(skeleton)?;
+        if route == SkeletonVertex::OneGraph && !holes.is_empty() {
+            return self
+                .onegraph_two_point_row(skeleton, holes, vakint, depth, order, field)
+                .wrap_err_with(|| format!("one-graph two-point row of {}", skeleton.name()));
+        }
         let rows = holes
             .iter()
             .map(|hole| hole.row.truncated(depth))
@@ -704,6 +737,50 @@ impl PropagatorInsertionEvaluator {
                     .map(|value| truncate(value, depth as i64 - order as i64 + k as i64 - 1))
                     .collect::<Result<Vec<_>>>()?,
             );
+        }
+        Ok(truncated)
+    }
+}
+
+impl PropagatorInsertionEvaluator {
+    fn onegraph_two_point_row(
+        &self,
+        skeleton: &FeynmanDiagram,
+        holes: &[SkeletonHole<'_>],
+        vakint: &Vakint,
+        depth: usize,
+        order: usize,
+        field: HoleField,
+    ) -> Result<TwoPointRow> {
+        // Both external legs at one vertex (the four-gluon seagull): no
+        // external momentum enters any loop, every integral is scaleless and
+        // the massless two-point function vanishes identically.
+        let ends = skeleton
+            .edges()
+            .filter(|(_, _, edge)| edge.external.is_some())
+            .map(|(_, ends, _)| ends.source.or(ends.target))
+            .collect::<Vec<_>>();
+        if matches!(ends.as_slice(), [Some(a), Some(b)] if a == b) {
+            return Ok(TwoPointRow::zero(field, order));
+        }
+        let powers = holes.iter().map(|h| h.row.loops()).sum::<usize>();
+        let mut scaled = Vec::with_capacity(powers + 1);
+        for t in 0..=powers {
+            match self.onegraph_skeleton_scaled(skeleton, holes, vakint, depth, t as i64)? {
+                Some((graph, _, _)) => scaled.push(graph),
+                None => return Ok(TwoPointRow::zero(field, order)),
+            }
+        }
+        let term = scaled[1].clone();
+        let coefficients =
+            self.renormalized_insertion_core(&term, vakint, depth, Some((order, &scaled)))?;
+        let row = project_two_point_order(&term, &coefficients, depth, order)?;
+        let mut truncated = TwoPointRow::zero(field, order);
+        for (k, values) in row.coefficients.iter().enumerate() {
+            truncated.coefficients[k] = values
+                .iter()
+                .map(|value| truncate(value, depth as i64 - order as i64 + k as i64 - 1))
+                .collect::<Result<Vec<_>>>()?;
         }
         Ok(truncated)
     }
@@ -813,6 +890,17 @@ pub(super) fn project_two_point(
     coefficients: &[Atom],
     depth: usize,
 ) -> Result<TwoPointRow> {
+    project_two_point_order(graph, coefficients, depth, graph.loop_count())
+}
+
+/// [`project_two_point`] of a graph of order `order` (its loops plus the
+/// orders of its tagged vertices): `e_j` truncated at `eps^(depth - order + j - 1)`.
+pub(super) fn project_two_point_order(
+    graph: &FeynmanDiagram,
+    coefficients: &[Atom],
+    depth: usize,
+    order: usize,
+) -> Result<TwoPointRow> {
     let _kind = idenso::strict::kind_guard("twopoint_row");
     let _site = idenso::strict::site_guard("twopoint_projection");
     let field = external_field(graph)?;
@@ -822,7 +910,7 @@ pub(super) fn project_two_point(
     let external = usize::from(external);
     let shape = super::super::propagator::insertion_shape(&gl)?
         .map_err(|reason| eyre!("two-point graph {} has no closed form: {reason}", graph.name()))?;
-    let n = graph.loop_count() as i64;
+    let n = order as i64;
     let p2_symbol = symbol!("gammalooprs::skeleton_projection_p2");
     let p2 = Atom::var(p2_symbol);
     let d = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
@@ -927,4 +1015,50 @@ pub(super) fn project_two_point(
         field,
         coefficients: rows,
     })
+}
+
+/// Every tagged line weight `(…)^(−mε)` (m a positive integer) of `atom`
+/// multiplied by `t^m` (lane-onegraph DESIGN §9: the power split of a
+/// two-point row before integration). Nothing else is touched.
+pub(crate) fn scale_line_weights(atom: &Atom, t: i64) -> Atom {
+    let eps = Atom::var(GS.dim_epsilon);
+    atom.replace_map(|view, _, out| {
+        let AtomView::Pow(power) = view else { return };
+        let (_, exponent) = power.get_base_exp();
+        if !exponent.contains_symbol(GS.dim_epsilon) {
+            return;
+        }
+        let m = (exponent.to_owned() / -&eps).expand();
+        let Ok(m) = i64::try_from(m.as_view()) else { return };
+        if m < 1 {
+            return;
+        }
+        **out = Atom::num(t).pow(Atom::num(m)) * view.to_owned();
+    })
+}
+
+/// The coefficients `P_0 .. P_M` of the polynomial `P(t) = Σ_m P_m t^m` from
+/// its values `values[i] = P(i)` at `t = 0 .. M` (exact Lagrange inversion).
+pub(crate) fn power_parts(values: &[Atom]) -> Vec<Atom> {
+    let n = values.len();
+    let mut parts = vec![Atom::Zero; n];
+    for (i, value) in values.iter().enumerate() {
+        // L_i(t) = Π_{j != i} (t − j) / (i − j), as coefficients in t
+        let mut basis = vec![Atom::num(1)];
+        for j in (0..n).filter(|j| *j != i) {
+            let scale = Atom::num(1) / Atom::num(i as i64 - j as i64);
+            let mut next = vec![Atom::Zero; basis.len() + 1];
+            for (k, c) in basis.iter().enumerate() {
+                next[k] = &next[k] - c * Atom::num(j as i64) * &scale;
+                next[k + 1] = &next[k + 1] + c * &scale;
+            }
+            basis = next;
+        }
+        for (m, c) in basis.iter().enumerate() {
+            if !c.is_zero() {
+                parts[m] = &parts[m] + c * value;
+            }
+        }
+    }
+    parts
 }

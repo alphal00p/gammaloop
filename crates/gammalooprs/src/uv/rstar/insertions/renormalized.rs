@@ -513,9 +513,44 @@ impl PropagatorInsertionEvaluator {
         vakint: &Vakint,
         parent_loops: usize,
     ) -> Result<Vec<Atom>> {
-        let loops = insertion.loop_count();
+        self.renormalized_insertion_core(insertion, vakint, parent_loops, None)
+    }
+
+    /// The attached-necklace coefficients of a two-point graph. With
+    /// `tagged = Some((N, scaled))` the graph carries tagged skeleton vertices
+    /// (the one-graph route, lane-onegraph DESIGN §9): N is its order (loops
+    /// plus the hole orders) and `scaled[t]` the graph with every tagged line
+    /// weight x^m multiplied by t^m (t = 0..M, M the total hole order). Every
+    /// integrated value is split by its total line-weight power m BEFORE
+    /// integration (values at t = 0..M, exact inversion), so each part scales
+    /// as X^(−nε) with n = loops + m (bare) or k + m (a remainder of k loops),
+    /// and is normalised by B^n as in the integer-power case.
+    pub(super) fn renormalized_insertion_core(
+        &self,
+        insertion: &FeynmanDiagram,
+        vakint: &Vakint,
+        parent_loops: usize,
+        tagged: Option<(usize, &[FeynmanDiagram])>,
+    ) -> Result<Vec<Atom>> {
+        let loops = tagged.map_or(insertion.loop_count(), |(order, _)| order);
+        let line_powers = tagged.map_or(0, |(_, scaled)| scaled.len().saturating_sub(1));
         let started = Instant::now();
-        let bare = self.integrate_cached(insertion, vakint, parent_loops)?;
+        let bare_parts = match tagged {
+            None => vec![(insertion.loop_count(), self.integrate_cached(insertion, vakint, parent_loops)?)],
+            Some((_, scaled)) => {
+                let values = scaled
+                    .iter()
+                    .map(|graph| self.integrate_cached(graph, vakint, parent_loops))
+                    .collect::<Result<Vec<_>>>()?;
+                super::skeleton::power_parts(&values)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(m, part)| (insertion.loop_count() + m, part.expand()))
+                    .filter(|(_, part)| !part.is_zero())
+                    .collect()
+            }
+        };
+        let bare = Atom::add_many(bare_parts.iter().map(|(_, part)| part));
         let bubble = scalar_bubble(insertion)?;
         let bubble_integral = self.integrate_cached(&bubble, vakint, parent_loops)?;
         let external = insertion
@@ -552,6 +587,7 @@ impl PropagatorInsertionEvaluator {
             vakint,
             &self.settings,
             parent_loops,
+            line_powers,
         )?;
         let groups = groups
             .into_iter()
@@ -564,7 +600,11 @@ impl PropagatorInsertionEvaluator {
         let delta = -pole(&total)?;
         // ctilde_k, normalized by B^k.
         let mut normalized = vec![Atom::Zero; loops + 1];
-        normalized[loops] = &bare / bubble_integral.pow(loops as i64);
+        for (n, part) in &bare_parts {
+            ensure!(*n <= loops, "a bare part scales beyond the two-point order");
+            let part = continued(part)?;
+            normalized[*n] = &normalized[*n] + part / bubble_integral.pow(*n as i64);
+        }
         for (&k, value) in &groups {
             ensure!(
                 k < loops,
