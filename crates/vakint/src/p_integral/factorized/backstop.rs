@@ -1276,7 +1276,7 @@ fn after() { let _ = symbol!("witness::kept_b"); }
         ("rustred_evaluation/p_integral.rs", "vk_symbol!", "&settings.epsilon_symbol", 5, "settings"),
         ("rustred_evaluation/p_integral.rs", "vk_symbol!", "name.as_str()", 1, "data"),
         ("rustred_evaluation/p_integral.rs", "vk_symbol!", "node.trim()", 1, "data"),
-        ("rustred_evaluation/p_lowering.rs", "vk_symbol!", "&settings.epsilon_symbol", 1, "settings"),
+        ("rustred_evaluation/p_lowering.rs", "vk_symbol!", "&settings.epsilon_symbol", 2, "settings"),
         ("symbolica_community_module/inspection.rs", "vakint_parse!", "&name", 1, "caller"),
         ("symbolica_community_module/mod.rs", "vakint_symbol!", "self.settings.epsilon_symbol.clone()", 2, "settings"),
         ("symbolica_community_module/numerical.rs", "vakint_parse!", "&name", 1, "caller"),

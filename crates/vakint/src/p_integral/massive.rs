@@ -534,6 +534,41 @@ pub(crate) fn lowering_mode() -> &'static str {
     MODE.as_str()
 }
 
+/// The Forcer inputs of one batched closure request (Forcer selected, or
+/// RustRed above the rank limit): its reciprocal line squares absorbed first
+/// (`super::reciprocal::absorb`), one input per derived request, each on the
+/// request's family and external head (so its scale powers stay those of
+/// the request) and returned for the same closure owner; requests without
+/// parts are skipped.
+fn forcer_inputs(
+    request: &crate::p_integral::PropagatorRequest,
+    settings: &crate::VakintSettings,
+) -> Result<Vec<forcer::ForcerInput>, VakintError> {
+    let epsilon = vk_symbol!(&settings.epsilon_symbol);
+    let derived = super::reciprocal::absorb_request(request)?;
+    let children = match &derived {
+        Some(derived) => derived
+            .iter()
+            .map(|child| (child.powers.as_slice(), child.numerator.as_view()))
+            .collect::<Vec<_>>(),
+        None => vec![(request.powers, request.canonical_numerator)],
+    };
+    let mut inputs = Vec::with_capacity(children.len());
+    for (powers, numerator) in children {
+        if let Some(input) = forcer::forcer_input_with_epsilon(
+            request.family,
+            powers,
+            numerator,
+            &request.external,
+            epsilon,
+        )? && !input.parts.is_empty()
+        {
+            inputs.push(input);
+        }
+    }
+    Ok(inputs)
+}
+
 /// Highest power of loop momenta in a scalar p-integral numerator: `dot(k,k)`
 /// counts two, `dot(k,p)` one (an upper bound for nested sums).
 pub(crate) fn loop_rank(view: AtomView) -> usize {
@@ -1263,7 +1298,20 @@ impl MassiveClosure {
         let matching = std::time::Instant::now();
         let cut = match direct::match_cut(vakint, settings, &input.topology, &head)? {
             Ok(Some(cut)) => cut,
-            Ok(None) => return Ok(Ok(empty())),
+            Ok(None) => {
+                // Scaleless by the line powers: zero only as the numerator allows.
+                return Ok(
+                    match direct::scaleless_cut(
+                        settings,
+                        &input.topology,
+                        &input.routing,
+                        direct::NumeratorSource::Single(input.numerator.as_view()),
+                    )? {
+                        Ok(()) => Ok(empty()),
+                        Err(declined) => Err(declined.0),
+                    },
+                );
+            }
             Err(declined) => return Ok(Err(declined.0)),
         };
         stats.match_seconds += matching.elapsed().as_secs_f64();
@@ -1333,7 +1381,24 @@ impl MassiveClosure {
         let matching = std::time::Instant::now();
         let cut = match direct::match_cut(vakint, settings, topology, &head)? {
             Ok(Some(cut)) => cut,
-            Ok(None) => return Ok(Ok(empty())),
+            Ok(None) => {
+                // Scaleless by the line powers: zero only as the numerator allows.
+                return Ok(
+                    match direct::scaleless_cut(
+                        settings,
+                        topology,
+                        routing,
+                        direct::NumeratorSource::Blocks {
+                            blocks,
+                            terms,
+                            cache,
+                        },
+                    )? {
+                        Ok(()) => Ok(empty()),
+                        Err(declined) => Err(declined.0),
+                    },
+                );
+            }
             Err(declined) => return Ok(Err(declined.0)),
         };
         stats.match_seconds += matching.elapsed().as_secs_f64();
@@ -1410,7 +1475,20 @@ impl MassiveClosure {
         let matching = std::time::Instant::now();
         let cut = match direct::match_cut(vakint, settings, &input.topology, &head)? {
             Ok(Some(cut)) => cut,
-            Ok(None) => return Ok(Ok(Atom::Zero)),
+            Ok(None) => {
+                // Scaleless by the line powers: zero only as the numerator allows.
+                return Ok(
+                    match direct::scaleless_cut(
+                        settings,
+                        &input.topology,
+                        &input.routing,
+                        direct::NumeratorSource::Single(input.numerator.as_view()),
+                    )? {
+                        Ok(()) => Ok(Atom::Zero),
+                        Err(declined) => Err(declined),
+                    },
+                );
+            }
             Err(declined) => return Ok(Err(declined)),
         };
         stats.match_seconds += matching.elapsed().as_secs_f64();
@@ -1790,6 +1868,7 @@ impl MassiveClosure {
             settings.validate_execution()?;
             let mut clock = std::time::Instant::now();
             let mut topologies = Vec::new();
+            let mut non_finite = None;
             input.visitor(&mut |part| {
                 if let AtomView::Fun(function) = part
                     && function.get_symbol() == S.topo
@@ -1797,8 +1876,17 @@ impl MassiveClosure {
                     topologies.push(part.to_owned());
                     return false;
                 }
+                // A division by an identically zero expression, expanded
+                // (`⧞`), is refused in this same pass: as a loop-free factor
+                // it would otherwise ride along as a closure coefficient.
+                if non_finite.is_none() && super::reciprocal::non_finite_number(part) {
+                    non_finite = Some(part.to_owned());
+                }
                 true
             });
+            if let Some(number) = non_finite {
+                return Err(super::reciprocal::non_finite("a closure input", &number));
+            }
             topologies.sort();
             topologies.dedup();
             stage_mark("topology_scan", &mut clock);
@@ -1904,21 +1992,14 @@ impl MassiveClosure {
                                     "batched massive closures need one master mode",
                                 ));
                             }
-                            let forcer_input = forcer::forcer_input_with_epsilon(
-                                request.family,
-                                request.powers,
-                                request.canonical_numerator,
-                                &request.external,
-                                vk_symbol!(&settings.epsilon_symbol),
-                            )?
-                            .filter(|input| !input.parts.is_empty());
+                            let inputs = forcer_inputs(&request, settings)?;
                             observe(PlanEvent::Forcer {
                                 owner,
                                 part,
                                 term: index,
-                                empty: forcer_input.is_none(),
+                                empty: inputs.is_empty(),
                             })?;
-                            if let Some(input) = forcer_input {
+                            for input in inputs {
                                 forcer_requests.push(input);
                                 forcer_owners.push((owner, request.family.loops));
                             }
@@ -1933,21 +2014,14 @@ impl MassiveClosure {
                                     "batched massive closures need one master mode",
                                 ));
                             }
-                            let forcer_input = forcer::forcer_input_with_epsilon(
-                                request.family,
-                                request.powers,
-                                request.canonical_numerator,
-                                &request.external,
-                                vk_symbol!(&settings.epsilon_symbol),
-                            )?
-                            .filter(|input| !input.parts.is_empty());
+                            let inputs = forcer_inputs(&request, settings)?;
                             observe(PlanEvent::Forcer {
                                 owner,
                                 part,
                                 term: index,
-                                empty: forcer_input.is_none(),
+                                empty: inputs.is_empty(),
                             })?;
-                            if let Some(input) = forcer_input {
+                            for input in inputs {
                                 forcer_requests.push(input);
                                 forcer_owners.push((owner, request.family.loops));
                             }
@@ -2195,6 +2269,7 @@ impl MassiveClosure {
             // Separate the local remainder here so closing a tree or a local
             // counterterm also receives its final massive loop integration.
             let mut topologies = Vec::new();
+            let mut non_finite = None;
             input.visitor(&mut |part| {
                 if let AtomView::Fun(function) = part
                     && function.get_symbol() == S.topo
@@ -2202,8 +2277,17 @@ impl MassiveClosure {
                     topologies.push(part.to_owned());
                     return false;
                 }
+                // A division by an identically zero expression, expanded
+                // (`⧞`), is refused in this same pass: as a loop-free factor
+                // it would otherwise ride along as a closure coefficient.
+                if non_finite.is_none() && super::reciprocal::non_finite_number(part) {
+                    non_finite = Some(part.to_owned());
+                }
                 true
             });
+            if let Some(number) = non_finite {
+                return Err(super::reciprocal::non_finite("a closure input", &number));
+            }
             topologies.sort();
             topologies.dedup();
             // Terms finalized in `Numerical` mode get their constants
@@ -2464,7 +2548,7 @@ impl MassiveClosure {
     /// or an analytic (ε-dependent) power of a momentum in the numerator.
     pub(crate) fn has_analytic_weight(topology: &Atom, numerator: &Atom, eps: Symbol) -> bool {
         super::epsilon_raising::has_marker(topology.as_view())
-            || Self::has_analytic_momentum(numerator, eps)
+            || Self::has_analytic_momentum(numerator.as_view(), eps)
     }
 
     /// External review 3, finding 2: `true` when the numerator (given as
@@ -2490,11 +2574,13 @@ impl MassiveClosure {
         let eps = super::stages::settings_symbol(&settings.epsilon_symbol);
         numerator
             .into_iter()
-            .any(|factor| Self::has_analytic_momentum(factor, eps) || has_loop_reciprocal(factor))
+            .any(|factor| Self::has_analytic_momentum(factor.as_view(), eps) || has_loop_reciprocal(factor))
     }
 
-    pub(crate) fn has_analytic_momentum(numerator: &Atom, eps: Symbol) -> bool {
-        if super::epsilon_raising::has_marker(numerator.as_view()) {
+    /// Whether `numerator` carries an analytic line marker: `ep(q,m)` or a power
+    /// with an ε-dependent exponent of a momentum-dependent base.
+    pub(crate) fn has_analytic_momentum(numerator: AtomView, eps: Symbol) -> bool {
+        if super::epsilon_raising::has_marker(numerator) {
             return true;
         }
         let mut found = false;
@@ -3066,7 +3152,7 @@ impl MassiveClosure {
             lower,
             epsilon,
             inputs.iter().enumerate().map(|(index, (_, input))| {
-                (index, input, Self::has_analytic_momentum(input, epsilon))
+                (index, input, Self::has_analytic_momentum(input.as_view(), epsilon))
             }),
         )?;
         let mut run = stages::StagedRun::start(vakint, &inner, lower, inputs.len())?;

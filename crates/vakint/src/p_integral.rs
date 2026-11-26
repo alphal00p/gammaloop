@@ -33,6 +33,7 @@ pub(crate) mod masters;
 pub(crate) mod mzv;
 pub(crate) mod parts;
 pub(crate) mod phases;
+pub(crate) mod reciprocal;
 #[cfg(test)]
 mod rustred_battery_tests;
 pub mod stages;
@@ -1603,14 +1604,33 @@ pub(crate) fn admit_numerator(
     };
     let mut tensor = None;
     let mut malformed = None;
+    let mut non_finite = None;
     scalar.visitor(&mut |view| {
         if malformed.is_some() {
+            return false;
+        }
+        if reciprocal::non_finite_number(view) {
+            // A division by an identically zero expression, once expanded
+            // or written in dot notation (no extra pass: this visitor sees
+            // every number outside a scalar product).
+            non_finite = Some(view.to_owned());
             return false;
         }
         let AtomView::Fun(function) = view else {
             return true;
         };
         if function.get_symbol() == S.dot {
+            // A non-finite vector argument (`dot(k(1),p(1/0))`): scalar
+            // products are small, so this inner pass costs nothing.
+            view.visitor(&mut |part| {
+                if non_finite.is_none() && reciprocal::non_finite_number(part) {
+                    non_finite = Some(part.to_owned());
+                }
+                non_finite.is_none()
+            });
+            if non_finite.is_some() {
+                return false;
+            }
             if tensor.is_none() && view.contains_symbol(S.k) {
                 let mut foreign = None;
                 view.visitor(&mut |part| {
@@ -1640,6 +1660,9 @@ pub(crate) fn admit_numerator(
         }
         true
     });
+    if let Some(number) = non_finite {
+        return Err(reciprocal::non_finite("a p-integral term", &number));
+    }
     if let Some(detail) = malformed {
         return Err(VakintError::InvalidNumerator(format!(
             "p-integral: tensor p-integrals are not supported yet: {detail}"
@@ -1665,13 +1688,49 @@ impl VakintTerm {
         if infer_kind(self.integral.as_view())? != IntegralKind::Propagator {
             // The same scaleless rule makes a massless vacuum integral zero.
             if input::is_massless_vacuum(self.integral.as_view()) {
+                // Zero only for validated graph data and a numerator whose
+                // only loop-dependent denominators are the graph's own line
+                // squares, leaving polynomials in its bound loop momenta
+                // (`reciprocal::certify_vacuum`).
+                reciprocal::certify_vacuum(self.integral.as_view(), self.numerator.as_view())?;
                 self.numerator = Atom::Zero;
                 return Ok(false);
             }
             return Ok(true);
         }
-        match PGraph::parse(self.integral.as_view())?.normalize()? {
+        let graph = PGraph::parse(self.integral.as_view())?;
+        let mut normalized = graph.clone().normalize()?;
+        // Reciprocal line squares of the numerator are matched to the graph's
+        // own lines before normalization contracts a pinched line (power
+        // <= 0) or decides scalelessness from the powers alone
+        // (`reciprocal::lift_graph`); other graphs keep them for the
+        // request-level absorption.
+        if (matches!(normalized, Normalized::Zero) || reciprocal::has_pinched_loop_line(&graph))
+            && reciprocal::has_reciprocal_loop_factor(self.numerator.as_view())
+        {
+            match reciprocal::lift_graph(&graph, self.numerator.as_view())? {
+                reciprocal::GraphLift::Unchanged => {}
+                reciprocal::GraphLift::Zero => {
+                    // Every term was certified on its raised graph.
+                    self.numerator = Atom::Zero;
+                    return Ok(false);
+                }
+                reciprocal::GraphLift::Lifted(lifted, numerator) => {
+                    self.numerator = numerator;
+                    normalized = lifted.normalize()?;
+                }
+            }
+        }
+        match normalized {
             Normalized::Zero => {
+                // A zero from the topology alone needs a domain-valid
+                // numerator polynomial in the graph's bound loop momenta
+                // (loop-free spectators are arbitrary).
+                reciprocal::certify_polynomial(
+                    format_args!("the graph {}", self.integral),
+                    self.numerator.as_view(),
+                    &graph.loop_labels(),
+                )?;
                 self.numerator = Atom::Zero;
                 Ok(false)
             }

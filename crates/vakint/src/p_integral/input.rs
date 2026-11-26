@@ -143,6 +143,71 @@ pub(super) fn is_massless_vacuum(integral: AtomView) -> bool {
     })
 }
 
+/// The validated lines of a massless vacuum long form
+/// ([`is_massless_vacuum`]): their momenta and the loop labels `j` of the
+/// `k(j)` they carry (the loop momenta the graph binds). Every `prop` has an
+/// integer id (distinct), `edge(a,b)` with nonnegative integer vertices, a
+/// momentum that is a nonzero integer combination of loop momenta `k(j)`
+/// alone (integer labels; no external momentum: homogeneous in the loop
+/// momenta), mass `0` and an integer power. Momentum conservation is not
+/// required: the scaling argument of a vacuum zero does not use it.
+pub(super) fn massless_vacuum_lines(
+    integral: AtomView,
+) -> Result<(Vec<Atom>, BTreeSet<i64>), VakintError> {
+    let argument = topology_argument(integral)
+        .ok_or_else(|| invalid(format!("expected topo(...), found {integral}")))?;
+    let mut ids = BTreeSet::new();
+    let mut momenta = Vec::new();
+    let mut bound = BTreeSet::new();
+    for factor in factors(argument) {
+        let malformed = || {
+            invalid(format!(
+                "a massless vacuum line {factor} is not prop(id,edge(a,b),q,0,power) with integer id, vertices and power"
+            ))
+        };
+        let AtomView::Fun(prop) = factor else {
+            return Err(malformed());
+        };
+        let arguments = prop.iter().collect::<Vec<_>>();
+        if prop.get_symbol() != S.prop || arguments.len() != 5 || !arguments[3].is_zero() {
+            return Err(malformed());
+        }
+        let id = get_integer_from_atom(arguments[0]).ok_or_else(malformed)?;
+        if !ids.insert(id) {
+            return Err(invalid("prop ids must be distinct"));
+        }
+        match arguments[1] {
+            AtomView::Fun(edge) if edge.get_symbol() == S.edge && edge.get_nargs() == 2 => {
+                if !edge
+                    .iter()
+                    .all(|vertex| get_integer_from_atom(vertex).is_some_and(|v| v >= 0))
+                {
+                    return Err(malformed());
+                }
+            }
+            _ => return Err(malformed()),
+        }
+        get_integer_from_atom(arguments[4]).ok_or_else(malformed)?;
+        let momentum = line_momentum(id, arguments[2])?;
+        if momentum.is_empty() || momentum.keys().any(is_external) {
+            return Err(invalid(format!(
+                "prop {id}: the momentum {} of a massless vacuum line must be a nonzero \
+                 combination of loop momenta alone",
+                arguments[2]
+            )));
+        }
+        for head in momentum.keys() {
+            if let AtomView::Fun(function) = head.as_view()
+                && let Some(label) = function.iter().next().and_then(get_integer_from_atom)
+            {
+                bound.insert(label);
+            }
+        }
+        momenta.push(arguments[2].to_owned());
+    }
+    Ok((momenta, bound))
+}
+
 fn integer(view: AtomView, what: impl Fn() -> String) -> Result<i64, VakintError> {
     get_integer_from_atom(view).ok_or_else(|| invalid(what()))
 }
@@ -597,6 +662,24 @@ impl PGraph {
         })
     }
 
+    /// The labels `j` of the loop momenta `k(j)` the graph's lines carry (its
+    /// bound loop momenta, pinched lines included).
+    pub(crate) fn loop_labels(&self) -> BTreeSet<i64> {
+        self.lines
+            .iter()
+            .flat_map(|line| {
+                linear_momentum(line.momentum.as_view())
+                    .unwrap_or_default()
+                    .into_keys()
+            })
+            .filter(|head| !is_external(head))
+            .filter_map(|head| match head.as_view() {
+                AtomView::Fun(function) => function.iter().next().and_then(get_integer_from_atom),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The cycle rank must equal the number of loop momenta (item 4).
     fn check_loop_count(&self) -> Result<(), VakintError> {
         let ends = self.lines.iter().map(|line| line.ends).collect::<Vec<_>>();
@@ -620,6 +703,13 @@ impl PGraph {
     /// contracted (a negative power becomes `dot(q,q)^(-a)`), and a scaleless
     /// result is an exact zero.
     pub(crate) fn normalize(self) -> Result<Normalized, VakintError> {
+        // Every power is negated below; `i64::MIN` has no negation.
+        if let Some(line) = self.lines.iter().find(|line| line.power == i64::MIN) {
+            return Err(invalid(format!(
+                "prop {}: the line power {} is out of range",
+                line.id, line.power
+            )));
+        }
         let mut factor = Atom::one();
         let mut classes = VertexClasses::default();
         let mut kept: Vec<PLine> = Vec::new();
@@ -646,7 +736,16 @@ impl PGraph {
                 .map(|(head, c)| (head, if negative { -c } else { c }))
                 .collect();
             if let Some(&index) = quadrics.get(&key) {
-                kept[index].power += line.power;
+                kept[index].power = kept[index]
+                    .power
+                    .checked_add(line.power)
+                    .filter(|power| *power != i64::MIN)
+                    .ok_or_else(|| {
+                        invalid(format!(
+                            "prop {}: the merged line power {} + {} is out of range",
+                            line.id, kept[index].power, line.power
+                        ))
+                    })?;
                 classes.merge(line.ends);
             } else {
                 quadrics.insert(key, kept.len());

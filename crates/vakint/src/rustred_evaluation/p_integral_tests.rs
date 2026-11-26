@@ -6668,6 +6668,7 @@ fn vsr_a_remainder_blocks_of_the_c_l4_0658_shape() {
         factor: Atom::num(1),
         rules: crate::ReplacementRules::default(),
         scaleless: false,
+        bound: Default::default(),
     };
     let routing = vec![(parse("k(1)"), parse("k(1)")), (head.clone(), head)];
     let mut cache = BlockReadCache::default();

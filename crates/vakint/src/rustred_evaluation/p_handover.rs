@@ -223,6 +223,7 @@ pub fn match_lines(
         factor: Atom::num(1),
         rules: rules.clone(),
         scaleless: false,
+        bound: (1..=request.family.loops as i64).collect(),
     };
     // Images of k(i), p(1) through the FIRST match (the canonical form's
     // momenta); lower_closure maps those through the second match itself.

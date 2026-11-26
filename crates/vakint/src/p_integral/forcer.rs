@@ -977,6 +977,31 @@ pub(crate) fn reduce_p(
     settings: &VakintSettings,
 ) -> Result<Vec<ReducedPropagatorValue>, VakintError> {
     let _stage = StageSpan::new("p_integral.forcer.reduce_dispatch");
+    // Reciprocal line squares raise their lines term by term
+    // (`super::reciprocal`): one reduction per shift vector, summed.
+    if let Some(derived) = super::reciprocal::absorb(family, powers, canonical_numerator, external)?
+    {
+        let mut values = BTreeMap::<i64, Atom>::new();
+        for request in &derived {
+            for value in reduce_p(
+                family,
+                &request.powers,
+                request.numerator.as_view(),
+                external,
+                settings,
+            )? {
+                *values.entry(value.scale_power).or_default() += value.value().into_owned();
+            }
+        }
+        return Ok(values
+            .into_iter()
+            .map(|(scale_power, reduced)| ReducedPropagatorValue {
+                scale_power,
+                reduced,
+                spectator: None,
+            })
+            .collect());
+    }
     let started = Instant::now();
     let preparation_started = Instant::now();
     let epsilon = vk_symbol!(&settings.epsilon_symbol);
