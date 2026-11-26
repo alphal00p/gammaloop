@@ -2517,6 +2517,69 @@ fn minkowski() -> Atom {
     Minkowski {}.new_rep(GS.dim).to_symbolic([])
 }
 
+/// Lane nocontract: move the momentum factors `Q(x, ..)` of a projector that
+/// is ONE product onto the factor of the record's external leg `x` (the
+/// factors are partitioned, not multiplied out). A projector that is a sum
+/// (the gluon's transverse closure) or whose momentum is not an external
+/// leg's is refused: `projector_sum` / `projector_momentum_edge`.
+fn attach_projector_momenta(
+    projector: Projector,
+    edges: &mut [FactorizedEdge],
+) -> std::result::Result<Projector, Decline> {
+    let factors = match projector.tensor.as_view() {
+        AtomView::Mul(product) => product.iter().map(|f| f.to_owned()).collect::<Vec<_>>(),
+        AtomView::Add(_) => {
+            return Err(Decline::new(
+                "projector_sum",
+                format!(
+                    "the momentum-carrying projector {} is a sum: one record per summand is not built",
+                    projector.tensor
+                ),
+            ));
+        }
+        view => vec![view.to_owned()],
+    };
+    let mut kept = Atom::num(1);
+    let mut moved = BTreeMap::<usize, Atom>::new();
+    for factor in factors {
+        let leg = match factor.as_view() {
+            AtomView::Fun(f) if f.get_symbol() == GS.emr_mom && f.get_nargs() == 2 => {
+                i64::try_from(f.get(0)).ok().and_then(|e| usize::try_from(e).ok())
+            }
+            _ => None,
+        };
+        match leg {
+            Some(leg) => {
+                let entry = moved.entry(leg).or_insert_with(|| Atom::num(1));
+                *entry = &*entry * &factor;
+            }
+            None if factor.contains_symbol(GS.emr_mom) => {
+                return Err(Decline::new(
+                    "projector_momentum_edge",
+                    format!("the projector factor {factor} is not a single momentum Q(x, slot)"),
+                ));
+            }
+            None => kept = kept * &factor,
+        }
+    }
+    for (leg, factor) in moved {
+        let Some(edge) = edges
+            .iter_mut()
+            .find(|edge| edge.id == leg && (edge.source == Endpoint::External || edge.target == Endpoint::External))
+        else {
+            return Err(Decline::new(
+                "projector_momentum_edge",
+                format!("the projector momentum Q({leg}, ..) is not an external leg of the record"),
+            ));
+        };
+        edge.factor = &edge.factor * &factor;
+    }
+    Ok(Projector {
+        tensor: kept,
+        p2_power: projector.p2_power,
+    })
+}
+
 /// The c-split of the closed-root factor: `c = s · dot(Q(x0),Q(x0))^k`, with
 /// `k` the exponent of that dot in `c`, and `s` free of momenta.
 pub(super) fn split_root_factor(
@@ -4058,6 +4121,27 @@ fn build(
             }),
             Atom::num(1),
         ),
+    };
+    // lane nocontract (owner, 2026-11-26: "we can let R* do this for now"):
+    // the momentum factors of a projector (p-slash's Q(x0, rho), the ghost-
+    // gluon root's Q(x0, mu)) are attached to the record as the factor of the
+    // external leg x0 (inside the Taylor step, routed and lambda-scaled by
+    // vakint like every factor); the projector slot keeps the momentum-free
+    // rest; the degree raise is R*'s (`closure_degree`). A structural split of
+    // one product: nothing is contracted, simplified or expanded here.
+    let (projector, ports) = match projector {
+        Some(projector) if projector.tensor.contains_symbol(GS.emr_mom) => {
+            let projector = attach_projector_momenta(projector, &mut edges)?;
+            let factor_atoms = edges
+                .iter()
+                .map(|edge| &edge.factor)
+                .chain(vertices.iter().map(|vertex| &vertex.factor))
+                .chain(insertions.iter().map(|insertion| &insertion.factor))
+                .collect::<Vec<_>>();
+            let ports = slots_of(&factor_atoms, &port_hedges);
+            (Some(projector), ports)
+        }
+        other => (other, ports),
     };
     let internal = table
         .iter()
