@@ -62,18 +62,10 @@ pub enum Owner {
     Insertion,
     Quotient,
     Capture,
-    /// The soft-side coefficients C_j of the linear IR form (lane irlin),
-    /// computed immediately by design inside vakint's linear entries on both
-    /// legs; how often vakint asks for a structure differs between the
-    /// immediate and the staged entry, so these counts are not compared.
-    Soft,
-    /// A capture call whose outcome is not known yet (reassigned to
-    /// `Capture` or `Aborted` by [`reassign`]).
+    /// A capture call whose outcome is not known yet: reassigned by
+    /// [`reassign`] to `Capture`, or to `Immediate` when it stopped before
+    /// capturing (never stored).
     Pending,
-    /// A capture call that stopped before capturing anything (an IR hard
-    /// term with a non-scalar C_j): its work was done, then the term was
-    /// evaluated immediately.
-    Aborted,
     /// A claimed root's terminal work that is NOT deferred (a declined
     /// record on today's path, an IR outer integral): evaluated immediately
     /// on the sink leg, by the root on the plain leg.
@@ -88,9 +80,7 @@ impl Owner {
             Owner::Insertion => "insertion",
             Owner::Quotient => "quotient",
             Owner::Capture => "capture",
-            Owner::Soft => "soft",
             Owner::Pending => "pending",
-            Owner::Aborted => "aborted",
             Owner::Immediate => "immediate",
         }
     }

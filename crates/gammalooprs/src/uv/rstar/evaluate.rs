@@ -3225,9 +3225,7 @@ impl<'a> Evaluation<'a> {
                                 let structure = rename(structure);
                                 // the soft side is GammaLoop's work (census), not vakint's
                                 let outcome = idenso::strict::owned_by_caller(|| {
-                                    super::strict::with_owner(super::strict::Owner::Soft, || {
-                                        this.ir_structure_coefficient(&structure, loops)
-                                    })
+                                    this.ir_structure_coefficient(&structure, loops)
                                 });
                                 let (text, failure) = match outcome {
                                     Ok(Ok(coefficient)) => return Ok(coefficient),

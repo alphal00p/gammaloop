@@ -1647,11 +1647,11 @@ pub(super) fn capture_record(
 /// Run `f` (nested GammaLoop work requested from inside a capture call: the
 /// soft-side coefficient C_j of an IR hard record) as on the plain leg: the
 /// capture window and the record capture are suspended (evaluations and
-/// cache lookups are allowed), and its census events are owned by `soft`
-/// (as the immediate callback's on the plain leg).
+/// cache lookups are allowed), and its census events are the root's (as the
+/// immediate callback's on the plain leg).
 fn nested_from_capture<T>(f: impl FnOnce() -> T) -> T {
     let armed = ARMED.with(|slot| slot.borrow_mut().take());
-    let result = suspended(|| super::strict::with_owner(super::strict::Owner::Soft, f));
+    let result = suspended(|| super::strict::with_owner(super::strict::Owner::Root, f));
     ARMED.with(|slot| *slot.borrow_mut() = armed);
     result
 }
@@ -1756,8 +1756,9 @@ pub(super) fn capture_record_linear(
     let inside = window.close()?;
     if non_scalar.is_some() {
         // nothing was captured (the staged call stopped at the callback):
-        // its work (vakint's contraction of the record) is `aborted`
-        super::strict::reassign(super::strict::Owner::Pending, super::strict::Owner::Aborted);
+        // its work (vakint's contraction of the record) belongs to the term's
+        // immediate evaluation that follows
+        super::strict::reassign(super::strict::Owner::Pending, super::strict::Owner::Immediate);
         slot.stats.ir_non_scalar += 1;
         return Ok(false);
     }
