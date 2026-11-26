@@ -1291,3 +1291,20 @@ fn f6_the_capture_check_refuses_every_foreign_momentum_and_log() -> Result<()> {
     // A remnant summand may carry a log (the K1 local series).
     sink::check_atom_for_tests(&function!(symbolica::atom::Symbol::LOG, parse("M2")), eps, true)
 }
+
+/// Stage accounting (r7, orchestrator decision 2 as refined by the L3 run): a
+/// vakint stage d/e site counted inside a capture call is refused, naming it;
+/// a-c sites and d/e sites counted outside (before == after) pass.
+#[test]
+fn deferred_sites_inside_a_capture_call_are_refused() -> Result<()> {
+    let before: BTreeMap<&'static str, u64> =
+        [("route:vakint_finalize_factored", 3), ("route:vakint_boundary_loop_free", 1)].into_iter().collect();
+    let mut after = before.clone();
+    *after.get_mut("route:vakint_boundary_loop_free").unwrap() += 4;
+    sink::check_no_deferred_sites_for_tests(&before, &after)?;
+    *after.get_mut("route:vakint_finalize_factored").unwrap() += 1;
+    expect_refusal(
+        sink::check_no_deferred_sites_for_tests(&before, &after),
+        &["route:vakint_finalize_factored", "inside the capture call", "R2"],
+    )
+}

@@ -1247,8 +1247,10 @@ impl RootSlot {
         lower.provenance = self.provenance.clone();
         let settings = settings_at(settings, self.depth);
         let window = self.lowering_window(kind, term);
+        let census_before = vakint::p_integral::route_census::snapshot();
         let lowered = boundary.lower_staged(vakint, &settings, options, &lower);
         lowering_probe();
+        let census_after = vakint::p_integral::route_census::snapshot();
         let inside = window.close()?;
         let (capture, stats) = lowered.map_err(|error| {
             refusal(format!(
@@ -1265,6 +1267,7 @@ impl RootSlot {
             );
         }
         let what = format!("graph {} term {term} ({})", self.graph, kind.as_str());
+        check_no_deferred_sites(&census_before, &census_after, &what)?;
         let capture = take_call(kind, &self.external, &settings, capture, &stats, &what)?;
         let mut summary = LowerSummary::default();
         summary.add(&stats);
@@ -1401,6 +1404,60 @@ pub(super) fn with_lowering_probe<R>(probe: Box<dyn FnMut()>, f: impl FnOnce() -
     result
 }
 
+/// vakint's census sites of stages d) (reduction) and e) (master substitution,
+/// ε expansion): deferred to the bucket jobs, so none of them may be counted
+/// INSIDE a capture call (H6, H8a). Classification: lane-sink r7
+/// ACCOUNTING.md (beta `sink_accounting.rs`). Immediate evaluations outside
+/// the capture calls (children Δ) run them as without a request.
+pub const DEFERRED_SITES: &[&str] = &[
+    "fallback:vakint_rustred_outside_certified",
+    "route:vakint_channel_replay",
+    "route:vakint_channel_replay_off_strict",
+    "route:vakint_channel_resumed",
+    "fallback:vakint_finalize_joint_expansion",
+    "route:vakint_finalize_factored",
+    "fallback:vakint_series_generic",
+    "fallback:vakint_vacuum_alias_lacks_data",
+    "fallback:vakint_master_transport_skipped",
+    "fallback:vakint_constant_definition_legacy",
+];
+
+/// The deferred sites counted between two `route_census::snapshot()`s.
+fn deferred_counted(
+    before: &BTreeMap<&'static str, u64>,
+    after: &BTreeMap<&'static str, u64>,
+) -> Vec<(&'static str, u64)> {
+    DEFERRED_SITES
+        .iter()
+        .filter_map(|key| {
+            let n = after.get(key).copied().unwrap_or(0).saturating_sub(before.get(key).copied().unwrap_or(0));
+            (n > 0).then_some((*key, n))
+        })
+        .collect()
+}
+
+/// R2 (stage accounting, r7): no stage d)/e) site inside a capture call.
+fn check_no_deferred_sites(
+    before: &BTreeMap<&'static str, u64>,
+    after: &BTreeMap<&'static str, u64>,
+    what: &str,
+) -> Result<()> {
+    let counted = deferred_counted(before, after);
+    if !counted.is_empty() {
+        refuse!("{what}: vakint stage d/e sites counted inside the capture call: {counted:?} (R2)");
+    }
+    Ok(())
+}
+
+/// Tests: [`check_no_deferred_sites`].
+#[cfg(test)]
+pub(super) fn check_no_deferred_sites_for_tests(
+    before: &BTreeMap<&'static str, u64>,
+    after: &BTreeMap<&'static str, u64>,
+) -> Result<()> {
+    check_no_deferred_sites(before, after, "test")
+}
+
 /// `settings` with `number_of_terms_in_epsilon_expansion = depth`.
 fn settings_at(settings: &VakintSettings, depth: i64) -> VakintSettings {
     let mut settings = settings.clone();
@@ -1450,6 +1507,7 @@ pub(super) fn lower_closures_if_armed(
         lower.remnant = RemnantPolicy::capture_only().allowing(RemnantReason::Local);
         lower.origin = format!("{origin}/c{index}");
         lower.provenance = provenance.clone();
+        let census_before = vakint::p_integral::route_census::snapshot();
         let lowered = MassiveClosure::lower_batch_staged(
             vakint,
             &settings,
@@ -1457,6 +1515,7 @@ pub(super) fn lower_closures_if_armed(
             &lower,
         );
         lowering_probe();
+        let census_after = vakint::p_integral::route_census::snapshot();
         let (capture, stats) = lowered
         .map_err(|error| {
             refusal(format!(
@@ -1464,6 +1523,7 @@ pub(super) fn lower_closures_if_armed(
             ))
         })?;
         let what = format!("graph {graph} term {term} (K1)");
+        check_no_deferred_sites(&census_before, &census_after, &what)?;
         let capture = take_call(TermKind::K1TreeCut, &external, &settings, capture, &stats, &what)?;
         ARMED.with(|slot| -> Result<()> {
             let mut slot = slot.borrow_mut();
