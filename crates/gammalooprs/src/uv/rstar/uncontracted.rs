@@ -1505,6 +1505,9 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
     for (original, placeholder) in &built.flavour {
         value_back = value_back.replace(Atom::var(*placeholder)).with(Atom::var(*original));
     }
+    for (original, renamed) in &built.index_renames {
+        value_back = value_back.replace(renamed.clone()).with(original.clone());
+    }
     let finished = match RStarIntegrand::finish_tensor(value_back, id) {
         Ok(finished) => finished,
         Err(error) => {
@@ -2352,6 +2355,9 @@ pub(super) struct Built {
     /// Flavour symbols renamed in the record `(original, placeholder)`, renamed
     /// back in the value (skeleton mode).
     pub flavour: Vec<(Symbol, Symbol)>,
+    /// Open-port index names renamed in the record `(original, renamed)`,
+    /// renamed back in the value.
+    pub index_renames: Vec<(Atom, Atom)>,
 }
 
 /// One edge of the diagram, for the line kinds and the closed cycles.
@@ -2524,64 +2530,86 @@ fn minkowski() -> Atom {
 /// (above every graph half-edge and every paired-leg record id).
 const ABSENT_HEDGE_BASE: usize = 200_000;
 
-/// Lane nocontract: name the projector's indices so that vakint's locality
-/// rules hold, renaming index NAMES only (nothing is moved into the numerator,
-/// multiplied out, contracted or simplified). The projector, momenta
-/// included, is applied by vakint AFTER the Taylor step, so the record keeps
-/// the kind's own degree. An index of the projector that is not a half-edge
-/// index and that a record factor also carries (the amputated zero-momentum
-/// gluon's `vertex(v, k)`) is renamed, in the projector and in that factor,
-/// to a fresh absent half-edge index and declared a port (once in the
-/// factors, once in the projector). Indices internal to the projector (the
-/// p-slash's dummy) are left alone. Returns the projector and the absent
-/// half-edge ids it declared.
-fn localize_projector(
-    projector: Projector,
+/// Lane nocontract: name the record's indices so that vakint's locality rules
+/// hold, renaming index NAMES only (nothing is moved, multiplied out,
+/// contracted or simplified; the projector, momenta included, is applied by
+/// vakint after the Taylor step). A slot index that is not a half-edge index
+/// and that exactly one record factor (vertex or edge) carries — the
+/// amputated zero-momentum gluon's `vertex(v, k)` — is renamed, in that factor
+/// and in the projector when it has it, to a fresh absent half-edge index and
+/// becomes a port: closed by the projector, or open (then the value is renamed
+/// back with the returned pairs). Indices internal to the projector (the
+/// p-slash's dummy) are left alone. Returns the projector, the absent
+/// half-edge ids and the `(original, renamed)` index pairs.
+fn localize_indices(
+    projector: Option<Projector>,
     edges: &mut [FactorizedEdge],
     vertices: &mut [FactorizedVertex],
-) -> (Projector, BTreeSet<usize>) {
+) -> (Option<Projector>, BTreeSet<usize>, Vec<(Atom, Atom)>) {
     let mink = symbolica::symbol!("spenso::mink");
     let bis = symbolica::symbol!("spenso::bis");
-    let mut indices = Vec::new();
-    projector.tensor.as_view().visitor(&mut |view| {
-        if let AtomView::Fun(f) = view
-            && (f.get_symbol() == mink || f.get_symbol() == bis)
-            && f.get_nargs() == 2
-            && let Some(index) = f.iter().nth(1)
-        {
-            if !matches!(index, AtomView::Fun(i) if i.get_symbol() == GS.hedgeaind) {
-                indices.push(index.to_owned());
+    let collect = |atom: &Atom, out: &mut Vec<Atom>| {
+        atom.as_view().visitor(&mut |view| {
+            if let AtomView::Fun(f) = view
+                && (f.get_symbol() == mink || f.get_symbol() == bis)
+                && f.get_nargs() == 2
+                && let Some(index) = f.iter().nth(1)
+            {
+                if !matches!(index, AtomView::Fun(i) if i.get_symbol() == GS.hedgeaind) {
+                    out.push(index.to_owned());
+                }
+                return false;
             }
-            return false;
-        }
-        true
-    });
+            true
+        });
+    };
+    let mut indices = Vec::new();
+    vertices.iter().for_each(|v| collect(&v.factor, &mut indices));
+    edges.iter().for_each(|e| collect(&e.factor, &mut indices));
     indices.sort_by_key(|i| i.to_canonical_string());
     indices.dedup();
-    let mut tensor = projector.tensor;
+    let mut tensor = projector.as_ref().map(|p| p.tensor.clone());
     let mut absent = BTreeSet::new();
+    let mut renames = Vec::new();
     for index in indices {
-        let in_vertex = vertices.iter().position(|v| v.factor.as_view().contains(index.as_view()));
-        let in_edge = edges.iter().position(|e| e.factor.as_view().contains(index.as_view()));
-        if in_vertex.is_none() && in_edge.is_none() {
+        let in_vertices = vertices
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.factor.as_view().contains(index.as_view()))
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        let in_edges = edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.factor.as_view().contains(index.as_view()))
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>();
+        if in_vertices.len() + in_edges.len() != 1 {
             continue;
         }
         let id = ABSENT_HEDGE_BASE + absent.len();
         absent.insert(id);
         let name = function!(GS.hedgeaind, id, 1);
-        if let Some(i) = in_vertex {
+        if let Some(&i) = in_vertices.first() {
             vertices[i].factor = vertices[i].factor.replace(index.clone()).with(name.clone());
-        } else if let Some(i) = in_edge {
+        } else if let Some(&i) = in_edges.first() {
             edges[i].factor = edges[i].factor.replace(index.clone()).with(name.clone());
         }
-        tensor = tensor.replace(index).with(name);
+        let closed = tensor.as_ref().is_some_and(|t| t.as_view().contains(index.as_view()));
+        if let Some(t) = tensor.as_mut() {
+            *t = t.replace(index.clone()).with(name.clone());
+        }
+        if !closed {
+            renames.push((index, name));
+        }
     }
     (
-        Projector {
+        projector.zip(tensor).map(|(p, tensor)| Projector {
             tensor,
-            p2_power: projector.p2_power,
-        },
+            p2_power: p.p2_power,
+        }),
         absent,
+        renames,
     )
 }
 
@@ -4143,21 +4171,19 @@ fn build(
     // lane nocontract: the projector (momenta included: p-slash, p^mu,
     // p^mu p^nu) goes to vakint as it is and acts after the Taylor step, so
     // the degree stays the kind's own; only index names are localised.
-    let (projector, ports) = match projector {
-        Some(projector) => {
-            let (projector, absent) = localize_projector(projector, &mut edges, &mut vertices);
-            let factor_atoms = edges
-                .iter()
-                .map(|edge| &edge.factor)
-                .chain(vertices.iter().map(|vertex| &vertex.factor))
-                .chain(insertions.iter().map(|insertion| &insertion.factor))
-                .collect::<Vec<_>>();
-            let mut hedges = port_hedges.clone();
-            hedges.extend(absent);
-            let ports = slots_of(&factor_atoms, &hedges);
-            (Some(projector), ports)
-        }
-        None => (None, ports),
+    let (projector, absent, index_renames) = localize_indices(projector, &mut edges, &mut vertices);
+    let ports = if absent.is_empty() {
+        ports
+    } else {
+        let factor_atoms = edges
+            .iter()
+            .map(|edge| &edge.factor)
+            .chain(vertices.iter().map(|vertex| &vertex.factor))
+            .chain(insertions.iter().map(|insertion| &insertion.factor))
+            .collect::<Vec<_>>();
+        let mut hedges = port_hedges.clone();
+        hedges.extend(absent);
+        slots_of(&factor_atoms, &hedges)
     };
     let internal = table
         .iter()
@@ -4347,6 +4373,7 @@ fn build(
         insertions: n_insertions,
         conserved,
         flavour,
+        index_renames,
     }))
 }
 
