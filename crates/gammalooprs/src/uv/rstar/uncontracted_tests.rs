@@ -630,10 +630,23 @@ fn compare_fixture_of(
         "{what}: outcome {}",
         attempt.outcome
     );
-    let value = attempt
-        .value
-        .as_ref()
-        .ok_or_else(|| eyre!("{what}: no value"))?;
+    // a K3 record of mode on is a LINEAR record (Σ C_j S_j, lane irlin): its
+    // captured value is not the integral; the record itself is evaluated by
+    // vakint's factorised entry here (the oracle), against the stored value
+    let oracle;
+    let value = if kind == Kind::IrHard {
+        oracle = super::uncontracted_oracle_tests::oracle_value(
+            &Vakint::new()?,
+            attempt.text.as_ref().unwrap(),
+            attempt.id,
+        )?;
+        &oracle
+    } else {
+        attempt
+            .value
+            .as_ref()
+            .ok_or_else(|| eyre!("{what}: no value"))?
+    };
     let expected = fixture_value(value_text);
     let order = valid_through(value_text);
     ensure!(
@@ -2214,7 +2227,10 @@ fn k3_dirac_fixture() -> Result<()> {
         );
         let expected = fixture_value(term1);
         let order = valid_through(term1);
-        let ours = with_child.value.as_ref().ok_or_else(|| eyre!("no value"))?;
+        // the record of mode on is LINEAR (Σ C_j S_j): evaluated by vakint's
+        // factorised entry here (the oracle), against the site's stored value
+        let ours = super::uncontracted_oracle_tests::oracle_value(&Vakint::new()?, text, with_child.id)?;
+        let ours = &ours;
         ensure!(
             equal_through(ours, &expected, order)?,
             "k3-dirac term 1: the value differs from the site's through eps^{order}\nours {ours}\nsite {expected}"

@@ -376,7 +376,7 @@ fn the_pint6_dump_in_the_environment_is_refused() -> Result<()> {
     let error = refused
         .err()
         .ok_or_else(|| eyre!("mode on initialised with the PINT6 dump"))?;
-    ensure!(format!("{error}").contains("pint6_dump"), "{error}");
+    ensure!(format!("{error}").contains("PINT6_CLOSURE_DUMP"), "{error}");
     ensure!(
         read.is_err(),
         "the switch was read with the PINT6 dump: {read:?}"
@@ -558,8 +558,7 @@ fn one_line_per_diagram_and_kind() -> Result<()> {
 
 /// A Δ-cache hit is its own disposition: the hit counts the fill's records
 /// with the fill's dispositions (expected does not depend on the cache
-/// order; at the base a hit skipped them silently); a hit whose fill left no
-/// note (an off fill) is unchecked and fails the diagram.
+/// order; at the base a hit skipped them silently).
 #[test]
 fn delta_cache_hits_count_the_fill() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
@@ -593,20 +592,8 @@ fn delta_cache_hits_count_the_fill() -> Result<()> {
         );
         // the root kind never hits (a root value never reaches the cache)
         ensure!(count(disposition(&hit.lines, Kind::Root)?, "cache_hit") == 0);
-        // a cache an off evaluation filled (helper VH R2-M1): loud, not silent
-        let mixed = Arc::new(CountertermCache::default());
-        let _ = run(L2_22, Switch::OFF, Some(mixed.clone()), None)?.value?;
-        let unchecked = run(L2_22, check, Some(mixed), None)?;
-        ensure!(
-            unchecked.value.is_err(),
-            "a run served by an off fill passed"
-        );
-        let served = disposition(&unchecked.lines, Kind::Child)?;
-        ensure!(
-            field(served, "cache_hit_fill").is_some_and(|f| f.contains("unchecked"))
-                && field(served, "outcome") == Some("uncovered"),
-            "{served}"
-        );
+        // (a cache an off evaluation filled is never served to mode on: the
+        // enabled child kind is in the Δ-cache key, `#uncontracted=child`)
         Ok(())
     })
 }
@@ -1076,19 +1063,14 @@ fn inert_remainders_are_listed() -> Result<()> {
 }
 
 /// refusal-integrity 1, the key: an R* child Δ looked up inside a scope of a
-/// kind the switch does not enable carries `#uncontracted-inert=<kind>`
-/// (on and check); an enabled kind's key is unchanged, and off has no suffix.
+/// kind the switch does not enable carries `#uncontracted-inert=<kind>`; an
+/// enabled kind's key is unchanged, and off has no suffix.
 #[test]
 fn inert_scope_child_keys_are_their_own() {
-    let check = Switch::new(Mode::On, &ROOT_CHILD);
     let on = Switch::new(Mode::On, &ROOT_CHILD);
-    assert_eq!(with_switch(check, uncontracted::cache_key_suffix), None);
     assert_eq!(
-        with_switch(check, || super::expression::in_dressed_scope(
-            uncontracted::cache_key_suffix
-        ))
-        .as_deref(),
-        Some("#uncontracted-inert=surrogate")
+        with_switch(on, uncontracted::cache_key_suffix).as_deref(),
+        Some("#uncontracted=child")
     );
     assert_eq!(
         with_switch(on, || super::expression::in_dressed_scope(
@@ -1188,7 +1170,7 @@ fn the_run_fails_a_kind_with_nothing_taken() -> Result<()> {
         tally.add(
             "x/000011",
             Some(&evidence(
-                Some("on:root,child,ir-hard:strict".into()),
+                Some("on:root:strict".into()),
                 compared,
             )),
             true,
