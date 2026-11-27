@@ -477,10 +477,11 @@ fn identity_names_mode_kinds_and_strictness() {
         ledger::identity_of(Switch::new(Mode::On, &[Kind::Root, Kind::Quotient]), &none).as_deref(),
         Some("on:root,quotient:strict")
     );
-    // L4 49 id 8, the single-propagator shape: the emitter's own decline
-    // `one_loop_tree_cut` (lane B; at the base vakint's `all_massive`)
+    // a named exception of a designed local decline (the single-propagator
+    // shape `one_loop_tree_cut` is a record since lane sites' site 2, so it
+    // is no designed code any more: `insertion_mass_symbol` stands in)
     let named = ledger::parse_exceptions(
-        "# graph\tkind\tcode\treason\nB_self_energy_L4_0049\troot\tone_loop_tree_cut\ta massive tadpole\n",
+        "# graph\tkind\tcode\treason\nB_self_energy_L4_0049\troot\tinsertion_mass_symbol\ta reference mass in an insertion\n",
     )
     .unwrap();
     assert_eq!(
@@ -488,8 +489,8 @@ fn identity_names_mode_kinds_and_strictness() {
         vec![Exception {
             graph: "B_self_energy_L4_0049".into(),
             kind: Kind::Root,
-            code: "one_loop_tree_cut".into(),
-            reason: "a massive tadpole".into(),
+            code: "insertion_mass_symbol".into(),
+            reason: "a reference mass in an insertion".into(),
         }]
     );
     for designed in [
