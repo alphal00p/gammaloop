@@ -161,6 +161,8 @@ pub(super) fn prepare_expanded(
         tensor_seconds: 0.0,
         idenso_calls: 1,
         survivors: BTreeMap::new(),
+        zero_boundary: None,
+        vanished: false,
     })
 }
 

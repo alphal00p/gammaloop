@@ -141,20 +141,23 @@ pub(super) fn prepare(
             split.push((structure, *b, loop_scalar));
         }
     }
-    let empty = |split_seconds: f64, tensors: Vec<(Atom, Atom)>, reduced: usize, tensor_seconds: f64| Prepared {
-        boundary: None,
-        tree: None,
-        tensors,
-        blocks: 0,
-        reduced_monomials: reduced,
-        contract_seconds,
-        split_seconds,
-        tensor_seconds,
-        idenso_calls: contractions,
-        survivors: BTreeMap::new(),
-    };
+    // every block's contracted network vanished before a pattern was formed
+    // (astra-impl-9 finding 3: no topology is known for a witness)
     if split.is_empty() {
-        return Ok(empty(started.elapsed().as_secs_f64(), Vec::new(), 0, 0.0));
+        return Ok(Prepared {
+            boundary: None,
+            tree: None,
+            tensors: Vec::new(),
+            blocks: 0,
+            reduced_monomials: 0,
+            contract_seconds,
+            split_seconds: started.elapsed().as_secs_f64(),
+            tensor_seconds: 0.0,
+            idenso_calls: contractions,
+            survivors: BTreeMap::new(),
+            zero_boundary: None,
+            vanished: true,
+        });
     }
     let base_powers = value
         .edges
@@ -208,6 +211,10 @@ pub(super) fn prepare(
         Ok(reduced)
     };
     let mut boundary_patterns = Vec::new();
+    // patterns with a block coefficient whose every reduced coefficient
+    // vanished: one zero term each, the precision witness of a truncated
+    // record (astra-impl-9 finding 3, as in super::prepare)
+    let mut zero_patterns = Vec::new();
     let mut routing = None::<Vec<(Atom, Atom)>>;
     let mut blocks_used = BTreeSet::new();
     for (n, pattern) in expansion.patterns.iter().enumerate() {
@@ -235,8 +242,10 @@ pub(super) fn prepare(
             Some(_) => return Err(internal("vacuum lines", "the cut routing differs between patterns")),
         }
         let mut pattern_terms = Vec::new();
+        let mut has_coefficient = false;
         for (index, (structure, b, _)) in split.iter().enumerate() {
             let Some(c) = coefficients.get(&(n, *b)) else { continue };
+            has_coefficient |= !c.is_zero();
             let small = (structure * c).expand();
             let mut coefficient = Atom::Zero;
             for (monomial, _, number) in graded_split(&small, lambda, 0) {
@@ -260,6 +269,13 @@ pub(super) fn prepare(
             }
         }
         if pattern_terms.is_empty() {
+            if has_coefficient {
+                zero_patterns.push(BoundaryPattern {
+                    topology: to_head(&cut.topology),
+                    closure_power: cut.line.power,
+                    terms: vec![(0, Atom::Zero)],
+                });
+            }
             continue;
         }
         boundary_patterns.push(BoundaryPattern {
@@ -270,13 +286,40 @@ pub(super) fn prepare(
     }
     let split_seconds = started.elapsed().as_secs_f64();
     let reduced_monomials = memo.len();
-    if boundary_patterns.is_empty() {
-        return Ok(empty(split_seconds, tensors, reduced_monomials, tensor_seconds));
-    }
     let blocks = split
         .into_iter()
         .map(|(_, _, block)| block.replace(d.clone()).with(in_epsilon.clone()))
         .collect::<Vec<_>>();
+    let zero_boundary = match (&routing, zero_patterns.is_empty()) {
+        (Some(routing), false) => Some(
+            RemainderBoundary::new(
+                value.label.clone(),
+                head.clone(),
+                closing_mass.clone(),
+                routing.clone(),
+                blocks.clone(),
+                zero_patterns,
+            )
+            .map_err(|e| internal("zero patterns", e))?,
+        ),
+        _ => None,
+    };
+    if boundary_patterns.is_empty() {
+        return Ok(Prepared {
+            boundary: None,
+            tree: None,
+            tensors,
+            blocks: 0,
+            reduced_monomials,
+            contract_seconds,
+            split_seconds,
+            tensor_seconds,
+            idenso_calls: contractions,
+            survivors: marker_survivors(value),
+            zero_boundary,
+            vanished: false,
+        });
+    }
     let boundary = RemainderBoundary::new(
         value.label.clone(),
         head,
@@ -297,5 +340,7 @@ pub(super) fn prepare(
         tensor_seconds,
         idenso_calls: contractions,
         survivors: marker_survivors(value),
+        zero_boundary,
+        vanished: false,
     })
 }
