@@ -118,19 +118,32 @@ fn decline(detail: impl Into<String>) -> Decline {
 /// (`insertions/skeleton.rs` STATIC_SCALAR_PREFIX).
 const STATIC_SCALAR_PREFIX: &str = "gammalooprs::rsigma_";
 
-/// Whether `factor` mentions an opaque static insertion scalar (the hole's
-/// coefficient on the opaque form, R16-2).
-fn mentions_static_scalar(factor: &Atom) -> bool {
-    let mut found = false;
-    factor.as_view().visitor(&mut |part| {
-        if let AtomView::Var(v) = part
-            && v.get_symbol().get_name().starts_with(STATIC_SCALAR_PREFIX)
-        {
-            found = true;
-        }
-        !found
-    });
-    found
+/// Whether a hole factor is on the OPAQUE form (R16-2): every summand of its
+/// expansion carries an opaque static insertion scalar; a hole with one
+/// written-out coefficient beside static scalars is written out.
+fn fully_opaque(factor: &Atom) -> bool {
+    let mentions = |view: AtomView<'_>| {
+        let mut found = false;
+        view.visitor(&mut |part| {
+            if let AtomView::Var(v) = part
+                && v.get_symbol().get_name().starts_with(STATIC_SCALAR_PREFIX)
+            {
+                found = true;
+            }
+            !found
+        });
+        found
+    };
+    let expanded = factor.expand();
+    match expanded.as_view() {
+        AtomView::Add(sum) => sum.iter().all(mentions),
+        view => !expanded.is_zero() && mentions(view),
+    }
+}
+
+/// The refusal of a zero that may come from a truncated coefficient (R16-2).
+fn bounded_zero(detail: String) -> Decline {
+    Decline::new("rstar_taylor_bounded_zero", detail)
 }
 
 /// The namespace of R*'s own Taylor symbols (λ, the grade tag, the per-edge
@@ -367,7 +380,10 @@ pub(crate) fn applies(record: &FactorizedNumerator) -> bool {
 /// is the evaluation's ε (the exponent `n + mε` of a moving marked line).
 /// `Ok(false)`: no term of the kept grades survives, the record is an EXACT
 /// zero (top mode: its whole value lies in the classes with an M² power,
-/// DESIGN §0) and is not handed to vakint.
+/// DESIGN §0) and is not handed to vakint — decided only independently of
+/// every truncated coefficient (R16-2): a skeleton hole that reads zero, or
+/// an empty result of a record with a written-out hole whose kept grades are
+/// not empty by structure, is the refusal `rstar_taylor_bounded_zero`.
 pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symbol) -> Result<bool, Decline> {
     let FactorizedKind::Closure(spec) = &record.kind else {
         return Ok(true);
@@ -435,7 +451,7 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
     };
     let written_out_hole = locations
         .iter()
-        .any(|(location, factor)| is_hole(location) && (factor.is_zero() || !mentions_static_scalar(factor)));
+        .any(|(location, factor)| is_hole(location) && !fully_opaque(factor));
     // whether any location depends on the external momenta (λ after the
     // substitution): with no moving line and no such location the kept grade
     // ω > 0 is empty by the record's STRUCTURE (a contact), whatever any
@@ -461,7 +477,7 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
         if f.is_zero() && is_hole(location) {
             // R16-2: a hole that reads zero is a BOUNDED zero (its truncated
             // series), never an exact one: refused, not dropped
-            return Err(decline(format!(
+            return Err(bounded_zero(format!(
                 "the truncated hole factor at {location:?} reads zero: a bounded zero, not an exact one (R16-2: refused, never dropped)"
             )));
         }
@@ -670,8 +686,9 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
         // no location depending on the external momenta); on the opaque form
         // (static scalars) the decision reads no truncated value
         if written_out_hole && !(w > 0 && moving.is_empty() && !lambda_support) {
-            return Err(decline(
-                "no term of the top grade survives in a record whose hole is written out as its truncated series: the zero may come from a truncated coefficient (R16-2: refused, never dropped)",
+            return Err(bounded_zero(
+                "no term of the kept grades survives in a record whose hole is written out as its truncated series, and the kept grades are not empty by the record's structure: the zero may come from a truncated coefficient, a bounded zero (R16-2: refused, never dropped)"
+                    .into(),
             ));
         }
         return Ok(false);
