@@ -4927,8 +4927,13 @@ pub(super) fn unit_bubble_record(
     };
     let mut settings = settings.clone();
     settings.number_of_terms_in_epsilon_expansion = i64::try_from(terms)?;
-    let value = idenso::strict::owned_by_vakint(|| {
-        vakint::p_integral::factorized::evaluate_factorized_ports(vakint, &settings, &record, &Atom::num(1))
+    // census owner `insertion`, as when B was a counterterm-cache fill of the
+    // insertion route: the sink's accounting compares the vakint request memo
+    // (a hit on the sink leg) as sink <= plain for that owner, not for `root`
+    let value = super::strict::with_owner(super::strict::Owner::Insertion, || {
+        idenso::strict::owned_by_vakint(|| {
+            vakint::p_integral::factorized::evaluate_factorized_ports(vakint, &settings, &record, &Atom::num(1))
+        })
     })
     .map_err(|error| eyre!("the unit scalar bubble record: {error}"))?
     .value;
