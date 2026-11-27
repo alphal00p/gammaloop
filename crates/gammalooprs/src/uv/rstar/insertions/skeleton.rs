@@ -534,6 +534,52 @@ pub fn static_scalar(c: &Atom, exact_through: i64) -> Result<Atom> {
     Ok(eps.pow(Atom::num(-i64::from(pole))) * Atom::var(symbol))
 }
 
+/// A row coefficient split by its colour and flavour monomials: `c = Σ_κ κ c_κ`
+/// with `κ` a monomial in the `beta::` symbols (the colour invariants and n_f
+/// the sink partitions captures by) and `c_κ` free of them (lane-rows2, the
+/// owner's form). Zero parts are dropped.
+pub fn colour_monomials(c: &Atom) -> Vec<(Atom, Atom)> {
+    let is_colour = |view: AtomView<'_>| match view {
+        AtomView::Var(v) => v.get_symbol().get_namespace() == "beta",
+        AtomView::Pow(p) => {
+            matches!(p.get_base(), AtomView::Var(v) if v.get_symbol().get_namespace() == "beta")
+                && matches!(p.get_exp(), AtomView::Num(_))
+        }
+        _ => false,
+    };
+    let expanded = c.expand();
+    let terms = match expanded.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+        _ if expanded.is_zero() => Vec::new(),
+        _ => vec![expanded.clone()],
+    };
+    let mut parts = std::collections::BTreeMap::<String, (Atom, Vec<Atom>)>::new();
+    for term in terms {
+        let factors = match term.as_view() {
+            AtomView::Mul(m) => m.iter().map(|f| f.to_owned()).collect::<Vec<_>>(),
+            _ => vec![term.clone()],
+        };
+        let (mut monomial, mut rest) = (Atom::num(1), Atom::num(1));
+        for f in factors {
+            if is_colour(f.as_view()) {
+                monomial = monomial * f;
+            } else {
+                rest = rest * f;
+            }
+        }
+        parts
+            .entry(monomial.to_canonical_string())
+            .or_insert_with(|| (monomial, Vec::new()))
+            .1
+            .push(rest);
+    }
+    parts
+        .into_values()
+        .map(|(monomial, rests)| (monomial, Atom::add_many(rests.iter()).expand()))
+        .filter(|(_, part)| !part.is_zero())
+        .collect()
+}
+
 /// The static scalars a value or record factor mentions.
 pub fn static_scalars_in(value: &Atom) -> Vec<Symbol> {
     let mut found = std::collections::BTreeSet::new();
@@ -970,11 +1016,17 @@ impl PropagatorInsertionEvaluator {
             // (the T+L validation switch) gets one scalar per structure (q² g and
             // q q). The hole's certified order (capture certificate): depth − N − 1.
             let exact_through = depth as i64 - row.loops() as i64 - 1;
+            // one static scalar per (hole, marker power, colour/n_f monomial):
+            // the hole's colour and n_f stay explicit beside the scalar (the
+            // owner's "(C_A/ep + nf/ep + ..)"; the sink's bucket split reads
+            // them, as before the static form), each scalar a pure ε-series
             let scalar = |list: &[(u32, Atom)]| -> Result<Atom> {
                 let mut terms = Vec::with_capacity(list.len());
                 for (m, c) in list {
-                    let s = static_scalar(c, exact_through)?;
-                    terms.push(if *m == 0 { s } else { s * x.pow(Atom::num(*m as i64)) });
+                    for (monomial, part) in colour_monomials(c) {
+                        let s = monomial * static_scalar(&part, exact_through)?;
+                        terms.push(if *m == 0 { s } else { s * x.pow(Atom::num(*m as i64)) });
+                    }
                 }
                 Ok(Atom::add_many(terms.iter()))
             };
@@ -1496,6 +1548,26 @@ mod row_depth_tests {
     //! as data; a parent that needs more orders than the row has is refused
     //! with the row's identity and both depths; the depth is content.
     use super::*;
+
+    /// lane-rows2, the owner's form: a hole coefficient splits into colour /
+    /// n_f monomials (the `beta::` symbols) times parts free of them; the parts
+    /// sum back to the coefficient.
+    #[test]
+    fn colour_monomials_split_and_sum_back() {
+        let e = eps();
+        let ca = Atom::var(symbolica::symbol!("beta::cA"));
+        let nf = Atom::var(symbolica::symbol!("beta::nf"));
+        let i2r = Atom::var(symbolica::symbol!("beta::I2R"));
+        let gs = Atom::var(symbolica::symbol!("UFO::gs"));
+        let c = (&gs * &gs) * (&ca * Atom::num(5) / &e - &ca * &e + &i2r * &nf * Atom::num(4) / &e + Atom::num(7));
+        let parts = colour_monomials(&c);
+        assert_eq!(parts.len(), 3);
+        for (monomial, part) in &parts {
+            assert!(!part.contains_symbol(ca.get_symbol().unwrap()) && !part.contains_symbol(nf.get_symbol().unwrap()), "{monomial}: {part}");
+        }
+        let back = Atom::add_many(parts.iter().map(|(m, p)| m * p).collect::<Vec<_>>().iter());
+        assert!((back - &c).expand().is_zero());
+    }
 
     fn eps() -> Atom {
         Atom::var(GS.dim_epsilon)
