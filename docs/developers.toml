@@ -350,7 +350,10 @@ anchor = "pub struct FeynmanDiagram {"
 # No-impact attestation 2026-11-26: the display stack adds renderer exports,
 # a drawing error and display regressions. Graph construction, routing,
 # retained tensors and persistence use the existing ownership boundaries.
-digest = "ce8b2dffbcd6967db831266d17f19f0aab64be59"
+# No-impact attestation 2026-11-27: the crate root re-exports the miniature
+# stamp weight constant of the scene options. Graph construction, routing,
+# retained tensors and persistence are unchanged.
+digest = "ca137c5a7ed2c9fff4fda213292dbbad04c0bedf"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
