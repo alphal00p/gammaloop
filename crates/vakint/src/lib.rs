@@ -9135,7 +9135,7 @@ mod tests {
             .map(|m| function!(S.topo, m.get(&S.props_).unwrap()))
             .collect::<std::collections::BTreeSet<_>>();
         let vars = vars.iter().collect::<Vec<_>>();
-        let grouped = Vakint::group_by_topology(input.as_view(), &vars).expect("record shape");
+        let grouped = VakintExpression::group_by_topology(input.as_view(), &vars).expect("record shape");
         assert_eq!(grouped, input.coefficient_list::<i8>(&vars));
         assert_eq!(grouped.len(), 3);
         for declined in [
@@ -9150,7 +9150,7 @@ mod tests {
                 .map(|m| function!(S.topo, m.get(&S.props_).unwrap()))
                 .collect::<std::collections::BTreeSet<_>>();
             let vars = vars.iter().collect::<Vec<_>>();
-            assert!(Vakint::group_by_topology(input.as_view(), &vars).is_none(), "{declined}");
+            assert!(VakintExpression::group_by_topology(input.as_view(), &vars).is_none(), "{declined}");
         }
     }
 
