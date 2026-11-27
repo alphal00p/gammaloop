@@ -4135,7 +4135,11 @@ impl FactorizedNumerator {
         let fields = self
             .record_atoms()
             .into_iter()
-            .filter(|(field, _)| !field.starts_with("insertion "))
+            // an insertion's expansion pieces (lane-taylor: R* writes an
+            // insertion location's piece as coefficient × factor) carry the
+            // coefficient's poles, whose order is the insertion's own: the
+            // depth raise reads it from the insertion coefficient
+            .filter(|(field, _)| !field.starts_with("insertion ") && !field.contains(" piece insertion:"))
             .collect::<Vec<_>>();
         let known = epsilon.or_else(|| {
             self.insertions.iter().find_map(|i| {
