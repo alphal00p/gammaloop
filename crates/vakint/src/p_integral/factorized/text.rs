@@ -14,7 +14,7 @@ use super::{
     ClosureSpec, ColourBranchInfo, DirectRecord, Endpoint, FACTORIZED_SCHEMA, FACTORIZED_SCHEMA_V3,
     FactorizedEdge, FactorizedError, FactorizedKind, FactorizedNumerator, FactorizedVertex,
     Insertion, LineKind, Prefactor, Projector, ReaderChange, Result, SoftLeg, TaylorOrders,
-    TaylorSpec, Expansion, ExpansionBlock, ExpansionPattern, ExpansionTerm, FactorLocation,
+    TaylorSpec, Expansion, ExpansionPattern, FactorLocation,
 };
 use symbolica::atom::{Atom, AtomCore, AtomView};
 
@@ -508,27 +508,23 @@ const IGNORED_KEYS: [&str; 6] = [
 /// `pattern<TAB>n<TAB>raise=e:r,..|-<TAB>terms=T` followed by `T` lines
 /// `pterm<TAB>block=b<TAB><coefficient>`.
 fn write_expansion(expansion: &Expansion, lines: &mut Vec<String>) -> Result<()> {
+    let locations = if expansion.locations.is_empty() {
+        "-".to_owned()
+    } else {
+        expansion.locations.iter().map(|l| l.as_text()).collect::<Vec<_>>().join(",")
+    };
     lines.push(format!(
-        "expansion\tblocks={}\tpatterns={}",
+        "expansion\ttags={}\tlocations={locations}\tblocks={}\tpatterns={}",
+        expansion.tags.len(),
         expansion.blocks.len(),
         expansion.patterns.len()
     ));
+    for tag in &expansion.tags {
+        lines.push(format!("tag\t{}", one_atom(&Atom::var(*tag), "expansion tag")?));
+    }
+    lines.push(format!("numerator\t{}", one_atom(&expansion.numerator, "expansion numerator")?));
     for (b, block) in expansion.blocks.iter().enumerate() {
-        lines.push(format!("block\t{b}\tterms={}", block.terms.len()));
-        for term in &block.terms {
-            lines.push(format!(
-                "term\tpieces={}\t{}",
-                term.pieces.len(),
-                one_atom(&term.coefficient, "expansion term coefficient")?
-            ));
-            for (location, piece) in &term.pieces {
-                lines.push(format!(
-                    "piece\t{}\t{}",
-                    location.as_text(),
-                    one_atom(piece, "expansion piece")?
-                ));
-            }
-        }
+        lines.push(format!("block\t{b}\t{}", one_atom(block, "expansion block")?));
     }
     for (n, pattern) in expansion.patterns.iter().enumerate() {
         let raise = if pattern.raise.is_empty() {
@@ -554,8 +550,30 @@ fn write_expansion(expansion: &Expansion, lines: &mut Vec<String>) -> Result<()>
 
 fn read_expansion(reader: &mut Reader<'_>) -> Result<Expansion> {
     let line = reader.expect("expansion")?;
+    let n_tags: usize = number(line.number, field(&line, "tags")?, "tags")?;
+    let text = field(&line, "locations")?;
+    let mut locations = Vec::new();
+    if text != "-" {
+        for part in text.split(',') {
+            locations.push(
+                FactorLocation::parse(part)
+                    .ok_or_else(|| reader.syntax(line.number, format!("expansion location {part:?}")))?,
+            );
+        }
+    }
     let n_blocks: usize = number(line.number, field(&line, "blocks")?, "blocks")?;
     let n_patterns: usize = number(line.number, field(&line, "patterns")?, "patterns")?;
+    let mut tags = Vec::with_capacity(reader.bounded(n_tags));
+    for _ in 0..n_tags {
+        let line = reader.expect("tag")?;
+        let tag = last_atom(&line, 0)?;
+        match tag.as_view() {
+            AtomView::Var(v) => tags.push(v.get_symbol()),
+            _ => return Err(reader.syntax(line.number, format!("expansion tag {tag}: not a symbol"))),
+        }
+    }
+    let line = reader.expect("numerator")?;
+    let numerator = last_atom(&line, 0)?;
     let mut blocks = Vec::with_capacity(reader.bounded(n_blocks));
     for b in 0..n_blocks {
         let line = reader.expect("block")?;
@@ -563,23 +581,7 @@ fn read_expansion(reader: &mut Reader<'_>) -> Result<Expansion> {
         if index != b {
             return Err(reader.syntax(line.number, format!("block {index}, expected {b}")));
         }
-        let n_terms: usize = number(line.number, field(&line, "terms")?, "terms")?;
-        let mut terms = Vec::with_capacity(reader.bounded(n_terms));
-        for _ in 0..n_terms {
-            let line = reader.expect("term")?;
-            let n_pieces: usize = number(line.number, field(&line, "pieces")?, "pieces")?;
-            let coefficient = last_atom(&line, 1)?;
-            let mut pieces = Vec::with_capacity(reader.bounded(n_pieces));
-            for _ in 0..n_pieces {
-                let line = reader.expect("piece")?;
-                let text = line.fields.first().copied().unwrap_or("");
-                let location = FactorLocation::parse(text)
-                    .ok_or_else(|| reader.syntax(line.number, format!("piece location {text:?}")))?;
-                pieces.push((location, last_atom(&line, 1)?));
-            }
-            terms.push(ExpansionTerm { coefficient, pieces });
-        }
-        blocks.push(ExpansionBlock { terms });
+        blocks.push(last_atom(&line, 1)?);
     }
     let mut patterns = Vec::with_capacity(reader.bounded(n_patterns));
     for n in 0..n_patterns {
@@ -607,7 +609,13 @@ fn read_expansion(reader: &mut Reader<'_>) -> Result<Expansion> {
         }
         patterns.push(ExpansionPattern { raise, terms });
     }
-    Ok(Expansion { blocks, patterns })
+    Ok(Expansion {
+        tags,
+        locations,
+        numerator,
+        blocks,
+        patterns,
+    })
 }
 
 fn skip_ignored(reader: &mut Reader<'_>, ignored: &mut Vec<String>) -> Result<()> {

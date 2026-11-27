@@ -266,34 +266,27 @@ impl TaylorOrders {
 /// The Taylor terms of an R* remainder, expanded by the CALLER (R*) without
 /// contracting anything (lane-taylor DESIGN.md §1): the record's graph carries
 /// the λ = 0 momenta (no external momentum on an internal edge) and the fixed
-/// closing mass; the value is
-/// `Σ_π Σ_{(b, c) ∈ π.terms} c · N_b / Π_e D_e^(power_e + π.raise_e)`, where
-/// `N_b = Σ_{t ∈ blocks[b].terms} t.coefficient · Π factors` with the record's
-/// factor at every location of `t.pieces` replaced by that piece (the
-/// projector multiplies every block). Pieces and coefficients are written in
+/// closing mass. `numerator` replaces the product of the record's factors at
+/// `locations` (the factors elsewhere are the record's own); it is written in
 /// the record's notation (`Q(e, ..)`, compact `spenso::dot(Q(e, mink(D)),
-/// Q(f, mink(D)))`, the evaluation's ε, the closing mass); a line marker stays
-/// on its line. vakint contracts every block once and lowers all patterns of
-/// the record together; it knows no grade and no λ.
+/// Q(f, mink(D)))`, the evaluation's ε, the closing mass; a line marker stays
+/// on its line) and is a polynomial in the scalar `tags` the record declares:
+/// `N = Σ_b blocks[b] · N_b`, each `blocks[b]` a monomial in the tags. The
+/// value is `Σ_π Σ_{(b, c) ∈ π.terms} c · N_b / Π_e D_e^(power_e + π.raise_e)`
+/// (the projector multiplies the numerator). vakint contracts the numerator
+/// ONCE (with the projector and the other factors), splits the contracted
+/// scalar by the tag monomials and lowers all patterns of the record
+/// together; it knows no grade and no λ: the tags are the record's data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Expansion {
-    pub blocks: Vec<ExpansionBlock>,
+    /// Scalar symbols that occur only in `numerator` and `blocks`.
+    pub tags: Vec<Symbol>,
+    /// Sorted, each location once.
+    pub locations: Vec<FactorLocation>,
+    pub numerator: Atom,
+    /// Per block its tag monomial (`1` for none), all distinct.
+    pub blocks: Vec<Atom>,
     pub patterns: Vec<ExpansionPattern>,
-}
-
-/// One numerator block: a sum of factorised products.
-#[derive(Clone, Debug, PartialEq, Default)]
-pub struct ExpansionBlock {
-    pub terms: Vec<ExpansionTerm>,
-}
-
-/// One factorised product of a block: a scalar coefficient and the factors
-/// that differ from the record's own.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ExpansionTerm {
-    pub coefficient: Atom,
-    /// Sorted by location, each location at most once.
-    pub pieces: Vec<(FactorLocation, Atom)>,
 }
 
 /// Where a factor of the record sits.
@@ -3698,15 +3691,8 @@ impl FactorizedNumerator {
                 } = spec;
                 out.push(("closure mass".to_string(), mass_squared));
                 out.push(("taylor auxiliary mass".to_string(), auxiliary_mass_squared));
-                if let Some(Expansion { blocks, patterns }) = expansion {
-                    for (b, block) in blocks.iter_mut().enumerate() {
-                        for (t, term) in block.terms.iter_mut().enumerate() {
-                            out.push((format!("expansion block {b} term {t} coefficient"), &mut term.coefficient));
-                            for (location, piece) in term.pieces.iter_mut() {
-                                out.push((format!("expansion block {b} term {t} piece {}", location.as_text()), piece));
-                            }
-                        }
-                    }
+                if let Some(Expansion { numerator, patterns, .. }) = expansion {
+                    out.push(("expansion numerator".to_string(), numerator));
                     for (n, pattern) in patterns.iter_mut().enumerate() {
                         for (b, coefficient) in pattern.terms.iter_mut() {
                             out.push((format!("expansion pattern {n} block {b} coefficient"), coefficient));
@@ -4135,11 +4121,11 @@ impl FactorizedNumerator {
         let fields = self
             .record_atoms()
             .into_iter()
-            // an insertion's expansion pieces (lane-taylor: R* writes an
-            // insertion location's piece as coefficient × factor) carry the
-            // coefficient's poles, whose order is the insertion's own: the
-            // depth raise reads it from the insertion coefficient
-            .filter(|(field, _)| !field.starts_with("insertion ") && !field.contains(" piece insertion:"))
+            // the expansion numerator (lane-taylor: R* writes an insertion
+            // location as coefficient × factor) carries the insertions'
+            // poles, whose order is the insertions' own: the depth raise
+            // reads it from the insertion coefficients
+            .filter(|(field, _)| !field.starts_with("insertion ") && *field != "expansion numerator")
             .collect::<Vec<_>>();
         let known = epsilon.or_else(|| {
             self.insertions.iter().find_map(|i| {
@@ -4310,15 +4296,8 @@ impl FactorizedNumerator {
                 } = spec;
                 out.push(("closure mass".to_string(), mass_squared));
                 out.push(("taylor auxiliary mass".to_string(), auxiliary_mass_squared));
-                if let Some(Expansion { blocks, patterns }) = expansion {
-                    for (b, block) in blocks.iter().enumerate() {
-                        for (t, term) in block.terms.iter().enumerate() {
-                            out.push((format!("expansion block {b} term {t} coefficient"), &term.coefficient));
-                            for (location, piece) in term.pieces.iter() {
-                                out.push((format!("expansion block {b} term {t} piece {}", location.as_text()), piece));
-                            }
-                        }
-                    }
+                if let Some(Expansion { numerator, patterns, .. }) = expansion {
+                    out.push(("expansion numerator".to_string(), numerator));
                     for (n, pattern) in patterns.iter().enumerate() {
                         for (b, coefficient) in pattern.terms.iter() {
                             out.push((format!("expansion pattern {n} block {b} coefficient"), coefficient));

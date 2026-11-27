@@ -153,6 +153,7 @@ pub(super) fn prepare_expanded(
     Ok(Prepared {
         boundary: None,
         tree: (!tree.is_zero()).then_some(tree),
+        weights: vec![0; tensors.len()],
         tensors,
         blocks,
         reduced_monomials: 0,
@@ -161,8 +162,6 @@ pub(super) fn prepare_expanded(
         tensor_seconds: 0.0,
         idenso_calls: 1,
         survivors: BTreeMap::new(),
-        zero_boundary: None,
-        vanished: false,
     })
 }
 

@@ -1,13 +1,16 @@
 //! A PRE-EXPANDED closure record ([`super::super::Expansion`], lane-taylor
 //! DESIGN.md §1): R* has done the Taylor step and the mass rearrangement on
-//! the uncontracted factors and states numerator blocks (sums of factorised
-//! products) and denominator patterns (raised powers, each with the blocks it
-//! multiplies and their scalar coefficients). Here: every block is contracted
-//! ONCE (idenso, with the projector), mapped and split into q-structures ×
-//! loop scalars (step 2 of the module header); per pattern the structures are
-//! multiplied by the pattern's coefficients and tensor-reduced (step 4,
-//! memoised); all patterns form ONE [`RemainderBoundary`] (step 5). No λ, no
-//! grade, no denominator series, no mass substitution.
+//! the uncontracted factors and states ONE numerator for the factors at its
+//! locations, a polynomial in the scalar tags the record declares, the blocks
+//! as tag monomials and the denominator patterns (raised powers, each with
+//! the blocks it multiplies and their scalar coefficients). Here: the
+//! numerator times the record's other factors and the projector is
+//! contracted ONCE (idenso), mapped, split by the blocks' tag monomials and
+//! into q-structures × loop scalars (step 2 of the module header); per
+//! pattern the structures are multiplied by the pattern's coefficients and
+//! tensor-reduced (step 4, memoised); all patterns form ONE
+//! [`RemainderBoundary`] (step 5). No λ, no grade, no denominator series, no
+//! mass substitution: the tags are the record's data.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Instant;
@@ -17,21 +20,28 @@ use symbolica::atom::{Atom, AtomCore};
 use super::super::{ClosureSpec, Expansion, FactorLocation, FactorizedKind, FactorizedNumerator, Result};
 use super::{
     Prepared, VacuumBackend, VacuumLine, closure_inputs, graded_split, internal, lambda_symbol,
-    map_to_vakint_vacuum, mapping_view, marked_lines, marker_survivors, placeholder, routed_factor,
-    tadpole, vacuum_lines, vacuum_topology,
+    map_to_vakint_vacuum, mapping_view, marked_lines, marker_survivors, mentions, monomial_power, placeholder,
+    refuse, routed_factor, tadpole, vacuum_lines, vacuum_topology, weight_markers,
 };
 use crate::p_integral::{BoundaryPattern, RemainderBoundary};
 use crate::symbols::S;
 use crate::{Vakint, VakintSettings};
 
-/// The record's own factor at every location, routed (markers replaced).
-fn base_factors(value: &FactorizedNumerator, spec: &ClosureSpec) -> Result<BTreeMap<FactorLocation, Atom>> {
+/// The network: the record's factors outside the expansion's locations and
+/// the numerator, routed (markers replaced), times the projector.
+fn network(value: &FactorizedNumerator, spec: &ClosureSpec, expansion: &Expansion) -> Result<Atom> {
     let lambda = lambda_symbol();
     let one = Atom::num(1);
-    let mut out = BTreeMap::new();
+    let listed = expansion.locations.iter().copied().collect::<BTreeSet<_>>();
+    let mut network = match &value.projector {
+        Some(projector) => routed_factor(value, &projector.tensor, &one, lambda, None),
+        None => Atom::num(1),
+    };
     let mut put = |location: FactorLocation, factor: &Atom| -> Result<()> {
-        let factor = marked_lines(value, factor, spec.edge, false)?;
-        out.insert(location, routed_factor(value, &factor, &one, lambda, None));
+        if !listed.contains(&location) {
+            let factor = marked_lines(value, factor, spec.edge, false)?;
+            network = &network * routed_factor(value, &factor, &one, lambda, None);
+        }
         Ok(())
     };
     for edge in &value.edges {
@@ -46,11 +56,14 @@ fn base_factors(value: &FactorizedNumerator, spec: &ClosureSpec) -> Result<BTree
             &(&insertion.coefficient * &insertion.factor),
         )?;
     }
-    Ok(out)
+    let numerator = marked_lines(value, &expansion.numerator, spec.edge, false)?;
+    Ok(network * routed_factor(value, &numerator, &one, lambda, None))
 }
 
 /// Steps 1-5 for a pre-expanded record (`spec.expansion`); the caller's
-/// prefactor, `(p²)^p2_power`, `D` and `4 − 2ε` as in [`super::prepare`].
+/// prefactor, `(p²)^p2_power`, `D` and `4 − 2ε` as in [`super::prepare`];
+/// `weights`: the linear form's analytic weights (review 12 finding 6), one
+/// placeholder per (tensor, weight).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     vakint: &Vakint,
@@ -62,52 +75,48 @@ pub(super) fn prepare(
     p2: &Atom,
     d: &Atom,
     in_epsilon: &Atom,
+    weights: bool,
 ) -> Result<Prepared> {
     let lambda = lambda_symbol();
     let loops = value.loops();
     let started = Instant::now();
-    let base = base_factors(value, spec)?;
-    let one = Atom::num(1);
-    let projector = match &value.projector {
-        Some(projector) => routed_factor(value, &projector.tensor, &one, lambda, None),
-        None => Atom::num(1),
-    };
     let view = mapping_view(value)?;
-    // step 1: every block contracted once (only the blocks a pattern uses)
+    // step 1: ONE contraction of the whole network
+    let network = network(value, spec, expansion)?;
+    let contracted = super::super::oracle::contract_with_idenso_unexpanded(&network, false)?;
+    let contracted = map_to_vakint_vacuum(&view, &contracted)?;
+    // split by the blocks' tag monomials (the record's data)
     let used = expansion
         .patterns
         .iter()
         .flat_map(|p| p.terms.iter().map(|(b, _)| *b))
         .collect::<BTreeSet<_>>();
+    let block_of = expansion
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(b, m)| (m.to_canonical_string(), b))
+        .collect::<HashMap<_, _>>();
+    let tags = expansion.tags.iter().map(|t| Atom::var(*t)).collect::<Vec<_>>();
     let mut scalars = BTreeMap::<usize, Atom>::new();
-    let mut contractions = 0;
-    for b in &used {
-        let block = &expansion.blocks[*b];
-        let mut network = Atom::Zero;
-        for term in &block.terms {
-            let mut product = term.coefficient.clone();
-            let mut pieces = term.pieces.iter().peekable();
-            for (location, factor) in &base {
-                match pieces.peek() {
-                    Some((at, piece)) if at == location => {
-                        let piece = marked_lines(value, piece, spec.edge, false)?;
-                        product *= routed_factor(value, &piece, &one, lambda, None);
-                        pieces.next();
-                    }
-                    _ => product *= factor,
-                }
-            }
-            network += product;
-        }
-        if network.is_zero() {
+    let parts = if tags.is_empty() {
+        vec![(Atom::num(1), contracted)]
+    } else {
+        crate::utils::coefficient_list_linear(contracted.as_view(), &tags)
+    };
+    for (monomial, part) in parts {
+        if part.is_zero() {
             continue;
         }
-        let network = &projector * network;
-        contractions += 1;
-        let contracted = super::super::oracle::contract_with_idenso_unexpanded(&network, false)?;
-        let scalar = map_to_vakint_vacuum(&view, &contracted)?;
-        if !scalar.is_zero() {
-            scalars.insert(*b, scalar);
+        let Some(b) = block_of.get(&monomial.to_canonical_string()) else {
+            return Err(refuse(format!(
+                "{}: the contracted numerator has the tag monomial {monomial}, which is no block of the record",
+                value.label
+            )));
+        };
+        if used.contains(b) {
+            let slot = scalars.entry(*b).or_insert(Atom::Zero);
+            *slot = &*slot + part;
         }
     }
     let contract_seconds = started.elapsed().as_secs_f64();
@@ -129,35 +138,60 @@ pub(super) fn prepare(
                 scalar += c * s;
             }
         }
+        // the linear form: a marker of a zero-loop record sits on a line of
+        // external momenta only; its weight is no power of the closing mass
+        if weights
+            && mentions(scalar.as_view(), &|name| {
+                name.starts_with("vakint::fc_ep_line_") || name == "vakint::fc_ep_closing"
+            })
+        {
+            return Err(refuse(format!(
+                "{}: a line marker in a zero-loop record of the linear form (its analytic weight is not a power of \
+                 the closing mass)",
+                value.label
+            )));
+        }
         let mut prepared =
             super::tree::prepare_expanded(&scalar.expand(), lambda, prefactor, p2, d, in_epsilon, contract_seconds)?;
-        prepared.idenso_calls = contractions;
+        prepared.idenso_calls = 1;
         return Ok(prepared);
     }
-    // step 2: per block the q-structures and their loop scalars
-    let mut split = Vec::<(Atom, usize, Atom)>::new();
+    // step 2: per block the q-structures, their loop scalars and (linear
+    // form) the analytic weight: the total power of the line markers
+    let mut split = Vec::<(Atom, usize, Atom, u32)>::new();
     for (b, scalar) in &scalars {
-        for (structure, _, loop_scalar) in graded_split(scalar, lambda, 0) {
-            split.push((structure, *b, loop_scalar));
+        let weighted = if weights { weight_markers(value, scalar, loops)? } else { Vec::new() };
+        if weighted.is_empty() {
+            for (structure, _, loop_scalar) in graded_split(scalar, lambda, 0) {
+                split.push((structure, *b, loop_scalar, 0));
+            }
+            continue;
+        }
+        for (monomial, part) in crate::utils::coefficient_list_linear(scalar.as_view(), &weighted) {
+            let weight = weighted.iter().map(|x| monomial_power(&monomial, x)).sum::<usize>();
+            let weight = u32::try_from(weight).map_err(|_| internal("analytic weight", "overflows u32"))?;
+            for (structure, _, loop_scalar) in graded_split(&part, lambda, 0) {
+                split.push((structure, *b, &loop_scalar * &monomial, weight));
+            }
         }
     }
-    // every block's contracted network vanished before a pattern was formed
-    // (astra-impl-9 finding 3: no topology is known for a witness)
-    if split.is_empty() {
-        return Ok(Prepared {
+    let empty = |split_seconds: f64, tensors: Vec<(Atom, Atom)>, weights: Vec<u32>, reduced: usize, tensor_seconds: f64| {
+        Prepared {
             boundary: None,
             tree: None,
-            tensors: Vec::new(),
+            tensors,
+            weights,
             blocks: 0,
-            reduced_monomials: 0,
+            reduced_monomials: reduced,
             contract_seconds,
-            split_seconds: started.elapsed().as_secs_f64(),
-            tensor_seconds: 0.0,
-            idenso_calls: contractions,
+            split_seconds,
+            tensor_seconds,
+            idenso_calls: 1,
             survivors: BTreeMap::new(),
-            zero_boundary: None,
-            vanished: true,
-        });
+        }
+    };
+    if split.is_empty() {
+        return Ok(empty(started.elapsed().as_secs_f64(), Vec::new(), Vec::new(), 0, 0.0));
     }
     let base_powers = value
         .edges
@@ -189,8 +223,9 @@ pub(super) fn prepare(
         VacuumBackend::Family => return Err(internal("vacuum lines", "every line is massive (validated)")),
     };
     let mut memo = HashMap::<Atom, Vec<(Atom, Atom)>>::new();
-    let mut tensor_index = BTreeMap::<Atom, usize>::new();
+    let mut tensor_index = BTreeMap::<(Atom, u32), usize>::new();
     let mut tensors = Vec::<(Atom, Atom)>::new();
+    let mut tensor_weights = Vec::<u32>::new();
     let mut tensor_seconds = 0.0;
     let mut reduce = |monomial: &Atom| -> Result<Vec<(Atom, Atom)>> {
         if let Some(found) = memo.get(monomial) {
@@ -211,10 +246,6 @@ pub(super) fn prepare(
         Ok(reduced)
     };
     let mut boundary_patterns = Vec::new();
-    // patterns with a block coefficient whose every reduced coefficient
-    // vanished: one zero term each, the precision witness of a truncated
-    // record (astra-impl-9 finding 3, as in super::prepare)
-    let mut zero_patterns = Vec::new();
     let mut routing = None::<Vec<(Atom, Atom)>>;
     let mut blocks_used = BTreeSet::new();
     for (n, pattern) in expansion.patterns.iter().enumerate() {
@@ -242,20 +273,21 @@ pub(super) fn prepare(
             Some(_) => return Err(internal("vacuum lines", "the cut routing differs between patterns")),
         }
         let mut pattern_terms = Vec::new();
-        let mut has_coefficient = false;
-        for (index, (structure, b, _)) in split.iter().enumerate() {
+        for (index, (structure, b, _, weight)) in split.iter().enumerate() {
             let Some(c) = coefficients.get(&(n, *b)) else { continue };
-            has_coefficient |= !c.is_zero();
             let small = (structure * c).expand();
             let mut coefficient = Atom::Zero;
             for (monomial, _, number) in graded_split(&small, lambda, 0) {
                 for (tensor, reduced) in reduce(&monomial)? {
-                    let slot = match tensor_index.get(&tensor) {
+                    // one placeholder per (tensor, analytic weight)
+                    let key = (tensor, *weight);
+                    let slot = match tensor_index.get(&key) {
                         Some(i) => *i,
                         None => {
                             let i = tensors.len();
-                            tensor_index.insert(tensor.clone(), i);
-                            tensors.push((placeholder(i), &tensor * p2));
+                            tensors.push((placeholder(i), &key.0 * p2));
+                            tensor_weights.push(*weight);
+                            tensor_index.insert(key, i);
                             i
                         }
                     };
@@ -269,13 +301,6 @@ pub(super) fn prepare(
             }
         }
         if pattern_terms.is_empty() {
-            if has_coefficient {
-                zero_patterns.push(BoundaryPattern {
-                    topology: to_head(&cut.topology),
-                    closure_power: cut.line.power,
-                    terms: vec![(0, Atom::Zero)],
-                });
-            }
             continue;
         }
         boundary_patterns.push(BoundaryPattern {
@@ -286,40 +311,13 @@ pub(super) fn prepare(
     }
     let split_seconds = started.elapsed().as_secs_f64();
     let reduced_monomials = memo.len();
+    if boundary_patterns.is_empty() {
+        return Ok(empty(split_seconds, tensors, tensor_weights, reduced_monomials, tensor_seconds));
+    }
     let blocks = split
         .into_iter()
-        .map(|(_, _, block)| block.replace(d.clone()).with(in_epsilon.clone()))
+        .map(|(_, _, block, _)| block.replace(d.clone()).with(in_epsilon.clone()))
         .collect::<Vec<_>>();
-    let zero_boundary = match (&routing, zero_patterns.is_empty()) {
-        (Some(routing), false) => Some(
-            RemainderBoundary::new(
-                value.label.clone(),
-                head.clone(),
-                closing_mass.clone(),
-                routing.clone(),
-                blocks.clone(),
-                zero_patterns,
-            )
-            .map_err(|e| internal("zero patterns", e))?,
-        ),
-        _ => None,
-    };
-    if boundary_patterns.is_empty() {
-        return Ok(Prepared {
-            boundary: None,
-            tree: None,
-            tensors,
-            blocks: 0,
-            reduced_monomials,
-            contract_seconds,
-            split_seconds,
-            tensor_seconds,
-            idenso_calls: contractions,
-            survivors: marker_survivors(value),
-            zero_boundary,
-            vanished: false,
-        });
-    }
     let boundary = RemainderBoundary::new(
         value.label.clone(),
         head,
@@ -333,14 +331,13 @@ pub(super) fn prepare(
         boundary: Some(boundary),
         tree: None,
         tensors,
+        weights: tensor_weights,
         blocks: blocks_used.len(),
         reduced_monomials,
         contract_seconds,
         split_seconds,
         tensor_seconds,
-        idenso_calls: contractions,
+        idenso_calls: 1,
         survivors: marker_survivors(value),
-        zero_boundary,
-        vanished: false,
     })
 }

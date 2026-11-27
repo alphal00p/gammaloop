@@ -909,7 +909,7 @@ impl FactorizedNumerator {
             // may carry the closing mass
             let carries_mass = insertion.is_some()
                 || field.starts_with("expansion pattern ")
-                || field.contains(" piece insertion:");
+                || field == "expansion numerator";
             let detail = if !carries_mass
                 && contains_atom(atom.as_view(), spec.mass_squared.as_view())
             {
@@ -982,34 +982,49 @@ pub struct ClosureValue {
 
 /// The vakint vector `Σ c_i v(i)` of `coefficients` over `head`.
 impl FactorizedNumerator {
-    /// The structural rules of an [`super::Expansion`]: every pattern names
-    /// existing blocks and raises internal lines by at least one, every
-    /// piece sits at a location of the record (at most once per term). The
-    /// atoms are checked with the record's other atoms (`record_atoms`).
+    /// The structural rules of an [`super::Expansion`]: the locations exist,
+    /// sorted and once each; the tags are distinct symbols that occur nowhere
+    /// but in the numerator and the blocks; every block is a distinct
+    /// monomial of the tags; every pattern names existing blocks and raises
+    /// internal lines by at least one. The atoms are checked with the
+    /// record's other atoms (`record_atoms`).
     fn validate_expansion(&self, expansion: &super::Expansion) -> Result<()> {
         use super::FactorLocation;
         if expansion.patterns.is_empty() {
             return Err(refuse("an expansion without a pattern"));
         }
+        for location in &expansion.locations {
+            let exists = match location {
+                FactorLocation::Edge(e) => self.edge(*e).is_some(),
+                FactorLocation::Vertex(v) => self.vertex(*v).is_some(),
+                FactorLocation::Insertion(v) => self.insertion(*v).is_some(),
+            };
+            if !exists {
+                return Err(refuse(format!("expansion: no factor at {}", location.as_text())));
+            }
+        }
+        if expansion.locations.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(refuse("expansion: locations not sorted or repeated"));
+        }
+        let tags = expansion.tags.iter().copied().collect::<BTreeSet<_>>();
+        if tags.len() != expansion.tags.len() {
+            return Err(refuse("expansion: a tag twice"));
+        }
+        for (field, atom) in self.record_atoms() {
+            if field != "expansion numerator" && tags.iter().any(|t| atom.contains_symbol(*t)) {
+                return Err(refuse(format!("expansion: a tag in {field} (tags occur only in the numerator)")));
+            }
+        }
+        let variables = expansion.tags.iter().map(|t| Atom::var(*t)).collect::<Vec<_>>();
+        let mut seen = BTreeSet::new();
         for (b, block) in expansion.blocks.iter().enumerate() {
-            for term in &block.terms {
-                let mut seen = BTreeSet::new();
-                for (location, _) in &term.pieces {
-                    if !seen.insert(*location) {
-                        return Err(refuse(format!("expansion block {b}: {} twice in a term", location.as_text())));
-                    }
-                    let exists = match location {
-                        FactorLocation::Edge(e) => self.edge(*e).is_some(),
-                        FactorLocation::Vertex(v) => self.vertex(*v).is_some(),
-                        FactorLocation::Insertion(v) => self.insertion(*v).is_some(),
-                    };
-                    if !exists {
-                        return Err(refuse(format!("expansion block {b}: no factor at {}", location.as_text())));
-                    }
-                }
-                if term.pieces.windows(2).any(|w| w[0].0 >= w[1].0) {
-                    return Err(refuse(format!("expansion block {b}: pieces not sorted by location")));
-                }
+            let parts = block.coefficient_list::<i16>(&variables);
+            let monomial = matches!(parts.as_slice(), [(m, c)] if *c == Atom::num(1) && m == block);
+            if !monomial {
+                return Err(refuse(format!("expansion block {b}: {block} is not a monomial of the tags")));
+            }
+            if !seen.insert(block.to_canonical_string()) {
+                return Err(refuse(format!("expansion block {b}: {block} twice")));
             }
         }
         for (n, pattern) in expansion.patterns.iter().enumerate() {
@@ -1639,7 +1654,7 @@ fn prepare(
     };
     // a pre-expanded record (R* did the Taylor step): closure/expanded.rs
     if let Some(expansion) = &spec.expansion {
-        return expanded::prepare(vakint, settings, value, spec, expansion, &prefactor, &p2, &d, &in_epsilon);
+        return expanded::prepare(vakint, settings, value, spec, expansion, &prefactor, &p2, &d, &in_epsilon, weights);
     }
     // step 1: the network, R substituted, w = 0 truncated; idenso
     let started = Instant::now();

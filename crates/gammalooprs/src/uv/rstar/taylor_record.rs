@@ -22,7 +22,7 @@ use symbolica::{
     function,
 };
 use vakint::p_integral::factorized::{
-    ClosureSpec, Expansion, ExpansionBlock, ExpansionPattern, ExpansionTerm, FactorLocation,
+    ClosureSpec, Expansion, ExpansionPattern, FactorLocation,
     FactorizedKind, FactorizedNumerator,
 };
 
@@ -44,7 +44,14 @@ fn lambda() -> Symbol {
     symbolica::symbol!("gammalooprs::rstar_taylor_lambda")
 }
 
-/// The tag `X_e` of a moving marker's units on line `e` (removed by [`split_units`]).
+/// The grade tag `τ` of the pre-expanded numerator (`τ^g` marks grade g):
+/// the record's data, by which vakint splits the contracted numerator.
+fn grade_tag() -> Symbol {
+    symbolica::symbol!("gammalooprs::rstar_taylor_grade")
+}
+
+/// The tag `X_e` of a moving marker's units on line `e` (a tag of the
+/// pre-expanded numerator, like the grade tag).
 fn units_tag(edge: usize) -> Symbol {
     symbolica::symbol!(format!("gammalooprs::rstar_taylor_units_{edge}"))
 }
@@ -260,14 +267,6 @@ fn pieces(factor: &Atom, w: u32) -> Vec<Atom> {
     out
 }
 
-fn binomial(n: i64, k: i64) -> i64 {
-    let mut out = 1i128;
-    for i in 0..k {
-        out = out * (i128::from(n) - i128::from(i)) / (i128::from(i) + 1);
-    }
-    out as i64
-}
-
 fn factorial(n: i64) -> i64 {
     (1..=n).product::<i64>().max(1)
 }
@@ -285,8 +284,6 @@ pub(crate) fn applies(record: &FactorizedNumerator) -> bool {
     matches!(&record.kind, FactorizedKind::Closure(spec) if spec.taylor.is_some())
 }
 
-/// One choice of a location's piece: grade, moving-marker units, the part.
-type Choice = (u32, BTreeMap<usize, i64>, Atom);
 
 /// Turn a closure record with a Taylor step into a pre-expanded one; `epsilon`
 /// is the evaluation's ε (the exponent `n + mε` of a moving marked line).
@@ -339,7 +336,12 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
     // a marker on the closing line is its radial weight (vakint): it may not
     // move (vakint refuses it as well)
     let closing_tag = units_tag(spec.edge);
-    let mut table: Vec<(FactorLocation, bool, Vec<Choice>)> = Vec::new();
+    // per location its graded pieces (moving-marker units still tagged) and
+    // the (grade, units) keys they carry; a location is LISTED when it has a
+    // piece of positive grade or a tagged unit, else the record's own factor
+    // (its grade-0 piece) stands for it
+    let mut table: Vec<(FactorLocation, bool, Vec<Atom>)> = Vec::new();
+    let mut keys: Vec<(u32, BTreeMap<usize, i64>)> = vec![(0, BTreeMap::new())];
     for (location, factor) in &locations {
         let f = substituted(record, factor, &reference, &mass_image)?;
         if f.contains_symbol(closing_tag) {
@@ -347,58 +349,94 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
                 "a marker on the closing line whose routed momentum carries an external momentum",
             ));
         }
-        let mut choices = Vec::new();
-        for (g, piece) in pieces(&f, w).into_iter().enumerate() {
-            if piece.is_zero() {
+        let graded = pieces(&f, w);
+        if graded.iter().all(|piece| piece.is_zero()) {
+            // a vanishing factor: the record is zero
+            return Ok(false);
+        }
+        let mut own = Vec::<(u32, BTreeMap<usize, i64>)>::new();
+        for (g, piece) in graded.iter().enumerate() {
+            if !piece.is_zero() {
+                for (units, part) in split_units(piece, &moving) {
+                    if !part.is_zero() {
+                        own.push((g as u32, units));
+                    }
+                }
+            }
+        }
+        let listed = own.iter().any(|(g, units)| *g > 0 || !units.is_empty());
+        if listed {
+            let mut next = Vec::new();
+            for (grade, units) in &keys {
+                for (g, u) in &own {
+                    if grade + g > w {
+                        continue;
+                    }
+                    let mut units = units.clone();
+                    for (e, m) in u {
+                        *units.entry(*e).or_insert(0) += m;
+                    }
+                    units.retain(|_, m| *m != 0);
+                    let key = (grade + g, units);
+                    if !next.contains(&key) {
+                        next.push(key);
+                    }
+                }
+            }
+            keys = next;
+        }
+        table.push((*location, listed, graded));
+    }
+    // ONE numerator for the listed locations, truncated at grade w factor by
+    // factor (nested: P_g <- Σ_k P_(g-k) F^(k)); grade tagged by τ^g, the
+    // moving units by their own tags: the record's data, vakint splits by them
+    let tau = Atom::var(grade_tag());
+    let mut by_grade = vec![Atom::Zero; w as usize + 1];
+    by_grade[0] = Atom::num(1);
+    for (_, listed, graded) in &table {
+        if !*listed {
+            continue;
+        }
+        let mut next = vec![Atom::Zero; w as usize + 1];
+        for (d, partial) in by_grade.iter().enumerate() {
+            if partial.is_zero() {
                 continue;
             }
-            for (units, part) in split_units(&piece, &moving) {
-                if !part.is_zero() {
-                    choices.push((g as u32, units, part));
+            for (k, piece) in graded.iter().enumerate() {
+                if d + k <= w as usize && !piece.is_zero() {
+                    next[d + k] = &next[d + k] + partial * piece;
                 }
             }
         }
-        let grade0 = choices.iter().filter(|(g, _, _)| *g == 0).collect::<Vec<_>>();
-        let implicit = grade0.len() == 1 && grade0[0].1.is_empty();
-        table.push((*location, implicit, choices));
+        by_grade = next;
     }
-    // numerator blocks by (grade, units): Σ over the choices
-    type State = (u32, BTreeMap<usize, i64>, Vec<(FactorLocation, Atom)>);
-    let mut partial: Vec<State> = vec![(0, BTreeMap::new(), Vec::new())];
-    for (location, implicit, choices) in &table {
-        let mut next = Vec::new();
-        for (grade, units, chosen) in &partial {
-            if *implicit {
-                next.push((*grade, units.clone(), chosen.clone()));
-            }
-            for (g, u, part) in choices {
-                if (*implicit && *g == 0) || grade + g > w {
-                    continue;
-                }
-                let mut units = units.clone();
-                for (e, m) in u {
-                    *units.entry(*e).or_insert(0) += m;
-                }
-                let mut chosen = chosen.clone();
-                chosen.push((*location, part.clone()));
-                next.push((grade + g, units, chosen));
-            }
+    let mut numerator = Atom::Zero;
+    for (g, partial) in by_grade.iter().enumerate() {
+        if !partial.is_zero() {
+            numerator = numerator + tau.pow(Atom::num(g as i64)) * partial;
         }
-        partial = next;
     }
-    let mut block_index = BTreeMap::<(u32, BTreeMap<usize, i64>), usize>::new();
-    let mut blocks: Vec<ExpansionBlock> = Vec::new();
-    for (grade, units, mut chosen) in partial {
-        chosen.sort_by_key(|(l, _)| *l);
-        let index = *block_index.entry((grade, units)).or_insert_with(|| {
-            blocks.push(ExpansionBlock::default());
-            blocks.len() - 1
-        });
-        blocks[index].terms.push(ExpansionTerm {
-            coefficient: Atom::num(1),
-            pieces: chosen,
-        });
-    }
+    let mut tags = vec![grade_tag()];
+    tags.extend(moving.iter().map(|e| units_tag(*e)).filter(|t| numerator.contains_symbol(*t)));
+    keys.sort();
+    let block_index = keys
+        .iter()
+        .enumerate()
+        .map(|(b, key)| (key.clone(), b))
+        .collect::<BTreeMap<_, _>>();
+    let blocks = keys
+        .iter()
+        .map(|(g, units)| {
+            units.iter().fold(tau.pow(Atom::num(i64::from(*g))), |m, (e, u)| {
+                m * Atom::var(units_tag(*e)).pow(Atom::num(*u))
+            })
+        })
+        .collect::<Vec<_>>();
+    let listed_locations = table
+        .iter()
+        .filter(|(_, listed, _)| *listed)
+        .map(|(location, _, _)| *location)
+        .collect::<Vec<_>>();
     // the denominators' series; a moving line at the symbolic exponent ν_e
     let dimension = record.dimension;
     let mut terms = vec![DenTerm {
@@ -534,7 +572,7 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
     let at_one = |atom: &Atom| -> Result<Atom, Decline> { Ok(atom.replace(reference.clone()).with(mass.clone())) };
     let implicit = table
         .iter()
-        .map(|(location, implicit, _)| (*location, *implicit))
+        .map(|(location, listed, _)| (*location, !*listed))
         .collect::<BTreeMap<_, _>>();
     let own = |location: FactorLocation, atom: &Atom| {
         if implicit[&location] { at_zero(atom) } else { at_one(atom) }
@@ -584,6 +622,14 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
     out.taylor = None;
     out.mass_squared = mass.clone();
     out.auxiliary_mass_squared = mass;
-    out.expansion = Some(Expansion { blocks, patterns });
+    let mut locations = listed_locations;
+    locations.sort();
+    out.expansion = Some(Expansion {
+        tags,
+        locations,
+        numerator,
+        blocks,
+        patterns,
+    });
     Ok(true)
 }
