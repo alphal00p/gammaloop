@@ -255,10 +255,18 @@ fn reconstructed(vakint: &Vakint, harvest: &sink::Harvest, depth: i64) -> Result
 fn both(root: &Root, vakint: &Vakint, depth: i64) -> Result<(Atom, Atom, sink::Harvest)> {
     let plain = in_strict_scope(|| root.evaluate(vakint))?;
     sink::mark_validated_for_tests();
+    let mark = sink::captures_pushed();
     let (immediate, harvest) = in_strict_scope(|| {
         capture_roots(request("test/root", depth), || root.evaluate(vakint))
     })?;
     ensure!(harvest.roots.len() == 1, "{} roots claimed", harvest.roots.len());
+    // R-store: every capture moves the thread's deferred-part mark
+    let terms = harvest.roots.iter().map(|r| r.terms.len() as u64).sum::<u64>();
+    ensure!(
+        sink::captures_pushed() - mark == terms,
+        "the deferred-part mark moved {} for {terms} captured terms",
+        sink::captures_pushed() - mark
+    );
     ensure!(
         harvest.roots[0].immediate == immediate,
         "the returned value is the root's immediate part"
