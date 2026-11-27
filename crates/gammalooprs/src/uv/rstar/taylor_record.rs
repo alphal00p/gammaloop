@@ -114,6 +114,63 @@ fn decline(detail: impl Into<String>) -> Decline {
     Decline::new("rstar_taylor", detail.into())
 }
 
+/// The namespace of R*'s own Taylor symbols (λ, the grade tag, the per-edge
+/// unit tags and exponents): `gammalooprs::rstar_taylor_*`.
+const RESERVED: &str = "gammalooprs::rstar_taylor_";
+
+/// R16-3 (review 16 finding 3): the first field of `record` that names a
+/// symbol of R*'s Taylor namespace ([`RESERVED`]), as `(field, symbol)`.
+/// The step substitutes λ and prunes by λ and the tags, so an input symbol of
+/// that name would be set to zero or graded as a tag: such a record is
+/// REFUSED before any substitution, never expanded.
+fn reserved_symbol(record: &FactorizedNumerator) -> Option<(String, String)> {
+    let mut fields = Vec::<(String, &Atom)>::new();
+    for edge in &record.edges {
+        fields.push((format!("edge {} factor", edge.id), &edge.factor));
+        fields.push((format!("edge {} mass", edge.id), &edge.mass_squared));
+    }
+    for vertex in &record.vertices {
+        fields.push((format!("vertex {} factor", vertex.id), &vertex.factor));
+    }
+    for insertion in &record.insertions {
+        fields.push((format!("insertion {} coefficient", insertion.vertex), &insertion.coefficient));
+        fields.push((format!("insertion {} factor", insertion.vertex), &insertion.factor));
+    }
+    for (i, port) in record.ports.iter().enumerate() {
+        fields.push((format!("port {i}"), port));
+    }
+    if let Some(projector) = &record.projector {
+        fields.push(("projector".into(), &projector.tensor));
+    }
+    fields.push(("prefactor overall".into(), &record.prefactor.overall));
+    fields.push(("prefactor scalars".into(), &record.prefactor.scalars));
+    fields.push(("prefactor colour".into(), &record.prefactor.colour));
+    if let FactorizedKind::Closure(spec) = &record.kind {
+        fields.push(("closure mass".into(), &spec.mass_squared));
+        fields.push(("closure auxiliary mass".into(), &spec.auxiliary_mass_squared));
+    }
+    for (field, atom) in fields {
+        let mut found = None;
+        atom.as_view().visitor(&mut |part| {
+            let symbol = match part {
+                AtomView::Var(v) => Some(v.get_symbol()),
+                AtomView::Fun(f) => Some(f.get_symbol()),
+                _ => None,
+            };
+            if let Some(symbol) = symbol
+                && symbol.get_name().starts_with(RESERVED)
+            {
+                found = Some(symbol.get_name().to_string());
+            }
+            found.is_none()
+        });
+        if let Some(name) = found {
+            return Some((field, name));
+        }
+    }
+    None
+}
+
 /// `Q(id, slot)` with the head of `like`.
 fn q(head: Symbol, id: usize, slot: AtomView<'_>) -> Atom {
     function!(head, Atom::num(id as i64), slot.to_owned())
@@ -300,6 +357,13 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
         return Ok(true);
     };
     let spec: ClosureSpec = spec.clone();
+    // R16-3: a record naming R*'s own Taylor symbols is refused before the
+    // substitution (λ would be set to zero in it, a tag graded)
+    if let Some((field, name)) = reserved_symbol(record) {
+        return Err(decline(format!(
+            "{field} names {name}, a symbol of R*'s Taylor step (namespace {RESERVED}*): refused before the expansion"
+        )));
+    }
     let loops = record.loops();
     let w = taylor.degree;
     let reference = spec.mass_squared.clone();
