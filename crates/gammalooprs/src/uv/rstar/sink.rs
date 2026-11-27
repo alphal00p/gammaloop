@@ -1235,6 +1235,15 @@ pub(super) fn absorb_into(
     }
 }
 
+// Test-only negative control (no production switch): drop every IR record's
+// capture after it was lowered, as a defective sink would; the record still
+// reports itself captured, so it contributes nothing anywhere. A capture
+// check on a root with IR records must then fail.
+#[cfg(test)]
+thread_local! {
+    pub(super) static TEST_DROP_IR_CAPTURES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl RootSlot {
     /// The claimed root's graph name.
     pub(super) fn graph_name(&self) -> &str {
@@ -1251,6 +1260,10 @@ impl RootSlot {
         lower: LowerSummary,
         hook: &'static str,
     ) -> Result<()> {
+        #[cfg(test)]
+        if hook == "ir" && TEST_DROP_IR_CAPTURES.with(std::cell::Cell::get) {
+            return Ok(());
+        }
         CAPTURES_PUSHED.with(|count| count.set(count.get() + 1));
         let fingerprint = capture.fingerprint();
         let size = capture.size();

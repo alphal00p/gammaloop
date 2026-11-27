@@ -1152,6 +1152,39 @@ fn cp_ir_hard_records_are_captured_in_linear_form_and_reconstruct_exactly() -> R
     })
 }
 
+/// Negative control of the test above (sensitivity of the capture check to
+/// the IR records): with every IR record's capture dropped after lowering
+/// (test-only hook `TEST_DROP_IR_CAPTURES`, no production switch) the
+/// reconstruction must DIFFER from the plain value on a root whose IR records
+/// contribute, so a sink that silently lost them would be caught.
+#[test]
+fn cp_dropping_the_ir_records_breaks_the_reconstruction() -> Result<()> {
+    with_production_piece_limit(|| -> Result<()> {
+        test_initialise()?;
+        let vakint = Vakint::new()?;
+        let mut differing = vec![];
+        for dot in [include_str!("testdata/l2-d0.dot"), include_str!("testdata/l2-d8.dot")] {
+            let root = background(dot)?;
+            super::uncontracted::with_switch(records_on(), || -> Result<()> {
+                sink::TEST_DROP_IR_CAPTURES.with(|drop| drop.set(true));
+                let result = both(&root, &vakint, 2);
+                sink::TEST_DROP_IR_CAPTURES.with(|drop| drop.set(false));
+                let (plain, rebuilt, harvest) = result?;
+                ensure!(
+                    harvest.roots[0].terms.iter().all(|t| t.hook != "ir"),
+                    "an IR record was captured although the hook drops them"
+                );
+                if !(&plain - &rebuilt).expand().is_zero() {
+                    differing.push(root.graph.name.clone());
+                }
+                Ok(())
+            })?;
+        }
+        ensure!(!differing.is_empty(), "dropping every IR record's capture left both reconstructions equal to plain");
+        Ok(())
+    })
+}
+
 /// R-quotient (F15): inside the R* of a decorated IR quotient (kind
 /// quotient, the soft side C_j) nothing is captured: the capture entries'
 /// guard refuses there and admits outside.
