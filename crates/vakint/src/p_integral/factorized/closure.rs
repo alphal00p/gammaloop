@@ -3083,7 +3083,15 @@ fn lower_staged(
                     for pattern in &mut boundary.patterns {
                         pattern.terms.retain(|(_, c)| !c.expand().is_zero());
                     }
+                    let before = boundary.patterns.len();
                     boundary.patterns.retain(|pattern| !pattern.terms.is_empty());
+                    // counted per dropped pattern (the immediate linear entry
+                    // lowers it: one boundary_pattern_direct more there)
+                    for _ in boundary.patterns.len()..before {
+                        crate::p_integral::route_census::route(
+                            crate::p_integral::route_census::Site::StagedZeroCoefficientPattern,
+                        );
+                    }
                 }
                 stats.patterns = boundary.patterns.len();
                 if boundary.patterns.is_empty() {
