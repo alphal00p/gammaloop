@@ -618,6 +618,16 @@ impl ResourceProbe {
 
 // ---------------------------------------------------------------- header
 
+/// One opaque scalar of a producer ([`StageHeader::scalars`]): `value` a
+/// polynomial in ε with non-negative powers, exact through ε^exact_through
+/// (informational for the consumer: the capture's input certificate already
+/// states the truncation of the inputs that carry the scalar).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpaqueScalar {
+    pub value: Atom,
+    pub exact_through: i64,
+}
+
 /// The identity of a capture: everything its rows and remnant mean depends
 /// on. Captures merge only when [`Self::check_compatible`] holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -658,6 +668,14 @@ pub struct StageHeader {
     /// text), so captures of different records and graphs merge; merging
     /// unites the tables and refuses one name with two tensors.
     tensors: BTreeMap<String, Atom>,
+    /// The producer's opaque scalars ([`OpaqueScalar`]; lane-rows2, the
+    /// owner's static insertion form: one symbol per hole and marker power
+    /// stands for its ε-series): symbol name → value. The rows carry the
+    /// symbols as spectator symbols (never partition symbols); [`finalize`]
+    /// substitutes them after stage e), after the external tensors. Names
+    /// are content addressed by the producer; merging unites the tables and
+    /// refuses one name with two entries.
+    scalars: BTreeMap<String, OpaqueScalar>,
     /// Informational (never compared); written by the capture codec.
     origin: String,
     /// The library the header was made from or checked against (the
@@ -795,6 +813,7 @@ impl StageHeader {
             vakint: env!("CARGO_PKG_VERSION").to_owned(),
             provenance: BTreeMap::new(),
             tensors: BTreeMap::new(),
+            scalars: BTreeMap::new(),
             origin: String::new(),
             handle: LibraryRef(Some(handle)),
         })
@@ -815,6 +834,7 @@ impl StageHeader {
     pub fn check_compatible(&self, other: &Self) -> Result<(), StageError> {
         self.check_fields(other, true)?;
         self.check_tensors(other)?;
+        self.check_scalars(other)?;
         self.combined_remnant_mode(other).map(|_| ())
     }
 
@@ -877,6 +897,9 @@ impl StageHeader {
             .tensors
             .iter()
             .map(|(name, tensor)| format!("tensor {name} {}\n", tensor.to_canonical_string()))
+            .chain(self.scalars.iter().map(|(name, scalar)| {
+                format!("scalar {name} {} {}\n", scalar.exact_through, scalar.value.to_canonical_string())
+            }))
             .collect::<String>();
         tensors
             + format!(
@@ -957,6 +980,91 @@ impl StageHeader {
         value.replace_multiple(&replacements).expand()
     }
 
+    /// The producer's opaque scalars of the capture ([`OpaqueScalar`]).
+    pub fn scalars(&self) -> &BTreeMap<String, OpaqueScalar> {
+        &self.scalars
+    }
+
+    /// `Incompatible` when a scalar name of both tables stands for two
+    /// different entries.
+    fn check_scalars(&self, other: &Self) -> Result<(), StageError> {
+        for (name, scalar) in &other.scalars {
+            if let Some(present) = self.scalars.get(name)
+                && present != scalar
+            {
+                return Err(StageError::Incompatible {
+                    field: "scalars",
+                    left: format!("{name} = {} (exact through {})", present.value.to_canonical_string(), present.exact_through),
+                    right: format!("{name} = {} (exact through {})", scalar.value.to_canonical_string(), scalar.exact_through),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Add `scalars` to the table: each value a polynomial in the header's ε
+    /// with non-negative integer powers (substituted after e), it cannot
+    /// lower an order), free of every scalar name of the table; one name, one
+    /// entry.
+    pub(crate) fn add_scalars(&mut self, scalars: BTreeMap<String, OpaqueScalar>) -> Result<(), StageError> {
+        let epsilon = settings_symbol(&self.epsilon);
+        for (name, scalar) in scalars {
+            let value = scalar.value.expand();
+            let terms = match value.as_view() {
+                AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+                _ => vec![value.clone()],
+            };
+            for term in &terms {
+                let factors = match term.as_view() {
+                    AtomView::Mul(product) => product.iter().map(|f| f.to_owned()).collect::<Vec<_>>(),
+                    _ => vec![term.clone()],
+                };
+                for factor in &factors {
+                    match epsilon_power_of(factor.as_view(), epsilon) {
+                        Some(power) if power < 0 => {
+                            return Err(StageError::Invalid(format!("the opaque scalar {name} carries ε^{power}: its value must not have poles")));
+                        }
+                        Some(_) => {}
+                        None if factor.contains_symbol(epsilon) => {
+                            return Err(StageError::Invalid(format!("the opaque scalar {name}: ε inside {factor} (a polynomial in ε is required)")));
+                        }
+                        None => {}
+                    }
+                }
+            }
+            if let Some(present) = self.scalars.get(&name)
+                && *present != scalar
+            {
+                return Err(StageError::Incompatible {
+                    field: "scalars",
+                    left: format!("{name} = {} (exact through {})", present.value.to_canonical_string(), present.exact_through),
+                    right: format!("{name} = {} (exact through {})", scalar.value.to_canonical_string(), scalar.exact_through),
+                });
+            }
+            self.scalars.insert(name, scalar);
+        }
+        let names = self.scalars.keys().map(|name| settings_symbol(name)).collect::<Vec<_>>();
+        if let Some((name, _)) = self.scalars.iter().find(|(_, s)| names.iter().any(|n| s.value.contains_symbol(*n))) {
+            return Err(StageError::Invalid(format!("the opaque scalar {name}: its value carries an opaque scalar")));
+        }
+        Ok(())
+    }
+
+    /// `value` with every opaque scalar of the table replaced by its value.
+    pub(crate) fn substitute_scalars(&self, value: Atom) -> Atom {
+        if self.scalars.is_empty() {
+            return value;
+        }
+        let replacements = self
+            .scalars
+            .iter()
+            .map(|(name, scalar)| {
+                symbolica::id::Replacement::new(Atom::var(settings_symbol(name)).to_pattern(), scalar.value.to_pattern())
+            })
+            .collect::<Vec<_>>();
+        value.replace_multiple(&replacements).expand()
+    }
+
     /// The remnant mode of a merge of captures with these headers: equal
     /// modes, or the mode of the side that has one (`none` is neutral);
     /// `Incompatible` for two different modes.
@@ -978,6 +1086,10 @@ impl StageHeader {
         self.check_tensors(other)?;
         for (name, tensor) in &other.tensors {
             self.tensors.insert(name.clone(), tensor.clone());
+        }
+        self.check_scalars(other)?;
+        for (name, scalar) in &other.scalars {
+            self.scalars.insert(name.clone(), scalar.clone());
         }
         self.remnant_mode = self.combined_remnant_mode(other)?;
         self.input_validity = weaker_inputs(&self.input_validity, &other.input_validity);
@@ -1512,6 +1624,12 @@ impl LoweredCapture {
     }
 
     /// Contexts, channels, distinct bases, rows and remnant dispositions.
+    /// Add the producer's opaque scalars to the header
+    /// ([`StageHeader::scalars`], [`StageHeader::add_scalars`]'s conditions).
+    pub fn add_opaque_scalars(&mut self, scalars: BTreeMap<String, OpaqueScalar>) -> Result<(), StageError> {
+        self.header.add_scalars(scalars)
+    }
+
     /// Add the external tensors of a factorised closure record to the header
     /// ([`StageHeader::tensors`]).
     pub(crate) fn add_tensors(
@@ -4001,6 +4119,10 @@ pub fn finalize(
     // The external tensors of a factorised closure capture, after e) (they
     // are ε-free: the series below is that of the substituted value).
     let value = input.header.substitute_tensors(value);
+    // The producer's opaque scalars (lane-rows2, the static insertion form),
+    // after e): ε-polynomials without poles; the capture's certificate states
+    // their truncation, so the series below is exact through its bound.
+    let value = input.header.substitute_scalars(value);
     let exact_through = target.or(bound).unwrap_or(i64::MAX);
     let mut series =
         SeriesCapture::from_atom(input.header.clone(), &value, epsilon, exact_through)?;

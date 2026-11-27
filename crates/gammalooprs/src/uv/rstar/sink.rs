@@ -1576,6 +1576,73 @@ fn continue_dimension(atom: AtomView<'_>, dimension: Symbol, epsilon: Symbol) ->
     }
 }
 
+/// The (valuation, exact-through order) of a skeleton hole's factor in the
+/// owner's static form (R15-1, R15-7): every summand is `ε^k × C × R` with
+/// exactly one static insertion scalar `C` (series `S = ε^p c_m`, exact through
+/// ε^(p+a), its data), `k = −p` and `R` free of ε (the exact tensor structure
+/// and the line markers); the summand is `c_m R`, exact through ε^a, of
+/// valuation `k + val(S)`. A summand of another shape is refused.
+pub(super) fn hole_certificate(factor: &Atom, epsilon: Symbol, what: &str) -> Result<(i64, i64)> {
+    let expanded = factor.expand();
+    let summands = match expanded.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+        _ if expanded.is_zero() => Vec::new(),
+        _ => vec![expanded.clone()],
+    };
+    if summands.is_empty() {
+        refuse!("{what}: a zero hole factor (no certificate)");
+    }
+    let mut least: Option<i64> = None;
+    let mut exact: Option<i64> = None;
+    for summand in &summands {
+        let factors = match summand.as_view() {
+            AtomView::Mul(product) => product.iter().map(|f| f.to_owned()).collect::<Vec<_>>(),
+            _ => vec![summand.clone()],
+        };
+        let mut power = 0i64;
+        let mut scalar = None;
+        for f in &factors {
+            match f.as_view() {
+                AtomView::Var(v) if v.get_symbol() == epsilon => power += 1,
+                AtomView::Pow(p) if matches!(p.get_base(), AtomView::Var(v) if v.get_symbol() == epsilon) => {
+                    power += i64::try_from(p.get_exp())
+                        .map_err(|_| refusal(format!("{what}: a non-integer power of ε in {summand} (R15-1)")))?;
+                }
+                AtomView::Var(v) if v.get_symbol().get_name().starts_with(super::insertions::STATIC_SCALAR_PREFIX) => {
+                    if scalar.replace(v.get_symbol()).is_some() {
+                        refuse!("{what}: two static insertion scalars in one summand {summand} (R15-1)");
+                    }
+                }
+                _ => {
+                    if f.contains_symbol(epsilon) {
+                        refuse!("{what}: ε outside the static scalar's explicit pole, in {f} of {summand}: the tensor structure must be exact and ε-free (R15-1)");
+                    }
+                    if !super::insertions::static_scalars_in(f).is_empty() {
+                        refuse!("{what}: a static insertion scalar inside {f} of {summand} (R15-1)");
+                    }
+                }
+            }
+        }
+        let Some(scalar) = scalar else {
+            refuse!("{what}: a hole summand without its static insertion scalar: {summand} (the expanded form has no certificate)");
+        };
+        let data = super::insertions::static_scalar_data(scalar)?;
+        if power != -i64::from(data.pole) {
+            refuse!(
+                "{what}: the static scalar {} carries ε^{power}, its data says pole order {} (R15-7)",
+                scalar.get_name(),
+                data.pole
+            );
+        }
+        let series_valuation = super::insertions::laurent_valuation(&data.series)?
+            .ok_or_else(|| refusal(format!("{what}: the static scalar {} has a zero series", scalar.get_name())))?;
+        let v = power + series_valuation;
+        least = Some(least.map_or(v, |l| l.min(v)));
+        exact = Some(exact.map_or(data.exact_through, |e| e.min(data.exact_through)));
+    }
+    Ok((least.expect("summands"), exact.expect("summands")))
+}
+
 /// The validity certificate of one root record (MERGE-NOTE-r3 §2.1, §6): the
 /// order through which `prefactor × Π insertion coefficients × Π insertion
 /// factors` is exact. A `ct:` insertion (a child Δ: a pole polynomial) and
@@ -1596,6 +1663,23 @@ pub(super) fn record_certificate(
     use vakint::stages::{FactorValidity, InputCertificate};
     let mut factors = Vec::new();
     let mut shown = Vec::new();
+    // R15-1 (review 15 finding 1): a static insertion scalar is certified only
+    // inside its hole's `ins:` factor; anywhere else (prefactor, an edge or
+    // vertex factor, a `ct:` child, an insertion coefficient) its truncation
+    // would be stated as exact
+    let stray = |atom: &Atom, place: String| -> Result<()> {
+        if !super::insertions::static_scalars_in(atom).is_empty() {
+            refuse!("{what}: a static insertion scalar outside its hole's factor ({place}): no certificate can be stated (R15-1)");
+        }
+        Ok(())
+    };
+    stray(prefactor, "the prefactor".to_owned())?;
+    for edge in &record.edges {
+        stray(&edge.factor, format!("edge {}", edge.id))?;
+    }
+    for vertex in &record.vertices {
+        stray(&vertex.factor, format!("vertex {}", vertex.id))?;
+    }
     let continued = continue_dimension(prefactor.as_view(), record.dimension, epsilon);
     match eps_valuation(&continued, epsilon, &format!("{what}: prefactor"))? {
         Some(0) | None => {}
@@ -1611,6 +1695,10 @@ pub(super) fn record_certificate(
             .find(|vertex| vertex.id == insertion.vertex)
             .map(|vertex| vertex.rule.as_str())
             .unwrap_or("");
+        stray(&insertion.coefficient, format!("the coefficient of the insertion at {}", insertion.vertex))?;
+        if !rule.starts_with("ins:") {
+            stray(&insertion.factor, format!("the `{rule}` insertion at {}", insertion.vertex))?;
+        }
         let content = continue_dimension(
             (&insertion.coefficient * &insertion.factor).as_view(),
             record.dimension,
@@ -1628,10 +1716,29 @@ pub(super) fn record_certificate(
                     insertion.vertex
                 );
             };
-            let a = depth - loops as i64 + j as i64 - 1;
+            let certified = depth - loops as i64 + j as i64 - 1;
+            // the owner's static form: the hole's order and valuation are the
+            // scalars' DATA (R15-7: depth as data), its tensor exact and ε-free
+            // (R15-1)
+            let coefficient = continue_dimension(insertion.coefficient.as_view(), record.dimension, epsilon);
+            if coefficient.contains_symbol(epsilon) {
+                refuse!(
+                    "{what}: the hole insertion at {} has an ε-dependent coefficient {coefficient}: the truncated form must be wholly in its factor (R15-1)",
+                    insertion.vertex
+                );
+            }
+            let factor = continue_dimension(insertion.factor.as_view(), record.dimension, epsilon);
+            let (v, a) = hole_certificate(&(&coefficient * &factor), epsilon, &format!("{what}: hole at {}", insertion.vertex))?;
             // known only through ε^a: its valuation is at most a + 1 (a higher
-            // one would rest on stored terms beyond the truncation)
-            let v = valuation.map_or(a + 1, |v| v.min(a + 1));
+            // one would rest on stored terms beyond the truncation; review 16
+            // finding 1, lane-sink2)
+            let v = v.min(a + 1);
+            if a > certified {
+                refuse!(
+                    "{what}: the hole at {} states its scalars exact through ε^{a}, beyond its certified order ε^{certified} (N={loops}, j={j}, depth {depth})",
+                    insertion.vertex
+                );
+            }
             factors.push(FactorValidity::truncated(v, a));
             shown.push(format!("hole@{}(N={loops},j={j}):truncated({v},{a})", insertion.vertex));
         } else {
@@ -1812,6 +1919,7 @@ pub(super) fn capture_record(
     for summand in &summands {
         check_record_atom(summand, epsilon, true, Some(&external), &what, "remnant summand")?;
     }
+    attach_static_scalars(&mut capture, &what)?;
     let mut summary = LowerSummary::default();
     summary.add(&stats);
     RECORD_CAPTURE.with(|slot| -> Result<()> {
@@ -2018,6 +2126,7 @@ pub(super) fn capture_record_linear(
             refuse!("{what}: the renamed open index {index} reaches a remnant summand (R10)");
         }
     }
+    attach_static_scalars(&mut capture, &what)?;
     let mut summary = LowerSummary::default();
     summary.add(&stats);
     for r in &stats.factorized {
@@ -2029,6 +2138,39 @@ pub(super) fn capture_record_linear(
     slot.push_term(id, kind, term, loops, capture, summary, "ir")?;
     slot.stats.ir_records_captured += 1;
     Ok(true)
+}
+
+/// The owner's static insertion form on the capture route (lane-rows2): a
+/// record's hole vertex is `Σ_m ε^(−p) C x^m × T` with `C` an opaque static
+/// scalar; the capture keeps `C` opaque in its rows (a channel, never a
+/// partition symbol: its colour and n_f stay inside its series) and carries
+/// the table `C → (ε^p c_m, exact through p + a)` in its header, which stage
+/// e) substitutes ([`vakint::stages::StageHeader::scalars`]). The record's
+/// certificate states the hole's truncation ([`record_certificate`]).
+fn attach_static_scalars(capture: &mut vakint::stages::LoweredCapture, what: &str) -> Result<()> {
+    let mut symbols = BTreeSet::new();
+    for row in capture.rows() {
+        symbols.extend(super::insertions::static_scalars_in(row.spectator));
+        symbols.extend(super::insertions::static_scalars_in(&row.context.head));
+    }
+    symbols.extend(super::insertions::static_scalars_in(&capture.remnant().value));
+    if symbols.is_empty() {
+        return Ok(());
+    }
+    let mut table = BTreeMap::new();
+    for symbol in symbols {
+        let data = super::insertions::static_scalar_data(symbol)?;
+        table.insert(
+            symbol.get_name().to_owned(),
+            vakint::stages::OpaqueScalar {
+                value: data.series.clone(),
+                exact_through: i64::from(data.pole) + data.exact_through,
+            },
+        );
+    }
+    capture
+        .add_opaque_scalars(table)
+        .map_err(|error| refusal(format!("{what}: the static insertion scalars' table: {error}")))
 }
 
 /// R10 for a record capture's atoms: no vakint `k(·)`, no GammaLoop momentum

@@ -1470,3 +1470,23 @@ fn r13_2_an_insertion_pole_written_in_d_is_valued_like_its_eps_spelling() -> Res
     ensure!(format!("{error:#}").contains("inside a function"), "{error:#}");
     Ok(())
 }
+
+/// Review 15 finding 1 (lane-rows2, the static insertion form): a hole's
+/// certificate is read from its static scalars' DATA (valuation −p + val(S),
+/// exact through the scalar's order); ε beside the scalar (a non-exact tensor)
+/// and a summand without its static scalar are refused.
+#[test]
+fn hole_certificates_come_from_the_static_scalar_data() {
+    use crate::utils::GS;
+    use symbolica::atom::Atom;
+    let eps = Atom::var(GS.dim_epsilon);
+    let ca = Atom::var(symbolica::symbol!("gammalooprs::test_hole_cA"));
+    let t = Atom::var(symbolica::symbol!("gammalooprs::test_hole_T"));
+    let c0 = super::insertions::static_scalar(&(&ca / &eps + Atom::num(1) + &eps), 4).unwrap();
+    let c1 = super::insertions::static_scalar(&(&eps * &ca), 4).unwrap();
+    let read = |factor: &Atom| super::sink::hole_certificate(factor, GS.dim_epsilon, "test");
+    assert_eq!(read(&((&c0 + &c1) * &t)).unwrap(), (-1, 4));
+    assert_eq!(read(&(&c1 * &t)).unwrap(), (1, 4));
+    assert!(read(&(&c0 * (&t + &eps))).is_err(), "ε in the tensor beside a static scalar");
+    assert!(read(&(&ca / &eps * &t)).is_err(), "a hole summand without its static scalar");
+}

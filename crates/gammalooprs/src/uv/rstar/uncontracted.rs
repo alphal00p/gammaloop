@@ -1263,14 +1263,15 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
         let mut attempt = pending.attempt;
         let counted = vakint::timing::Snapshot::now();
         let evaluate_started = Instant::now();
-        // the capture sees the explicit coefficients (static scalars written out)
-        let (written_out, flavour) = with_static_scalars_written_out(&pending.built.record, &pending.built.flavour)?;
+        // the owner's static form on the capture route too (lane-rows2): the
+        // record keeps its opaque insertion scalars, through R*'s Taylor step
+        // (review 16 finding 2), and the capture carries their table
         super::sink::capture_record(
             site.vakint,
             &pending.settings,
-            &written_out,
+            &pending.built.record,
             &pending.prefactor,
-            &flavour,
+            &pending.built.flavour,
             &pending.built.index_renames,
             id,
             site.term.remainder.loops,
@@ -1319,13 +1320,13 @@ pub(super) fn attempt_capture(
 ) -> Result<Option<Attempt>> {
     let counted = vakint::timing::Snapshot::now();
     let evaluate_started = Instant::now();
-    // the capture sees the explicit coefficients (static scalars written out)
-    let (written_out, flavour) = with_static_scalars_written_out(&pending.built.record, &pending.built.flavour)?;
+    // the record keeps its opaque insertion scalars (lane-rows2: the capture
+    // carries their table, [`super::sink`])
     let captured = capture(
-        &written_out,
+        &pending.built.record,
         &pending.settings,
         &pending.prefactor,
-        &flavour,
+        &pending.built.flavour,
         &pending.built.index_renames,
         pending.depth,
     )?;
@@ -4209,40 +4210,47 @@ fn build(
 /// `atom` becomes `gammalooprs::ep(Q(e, mink(D)), m)`. Nothing else is touched.
 pub(super) fn line_weight_markers(atom: &Atom) -> Atom {
     let marker = symbolica::symbol!("gammalooprs::ep");
-    let dot = SPENSO_TAG.dot;
     let index_free = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
     atom.replace_map(|view, _, out| {
-        let AtomView::Pow(power) = view else { return };
-        let (base, exponent) = power.get_base_exp();
-        let m = (exponent.to_owned() / -Atom::var(GS.dim_epsilon)).expand();
-        let Ok(m) = i64::try_from(m.as_view()) else { return };
-        if m < 1 {
-            return;
-        }
-        let mut edge = None;
-        base.visitor(&mut |part| {
-            if let AtomView::Fun(f) = part
-                && f.get_symbol() == dot
-                && f.get_nargs() == 2
-                && let (Some(AtomView::Fun(a)), Some(AtomView::Fun(b))) = (f.iter().next(), f.iter().nth(1))
-                && a.get_symbol() == GS.emr_mom
-                && b.get_symbol() == GS.emr_mom
-                && let (Some(ea), Some(eb)) = (a.iter().next(), b.iter().next())
-                && ea == eb
-            {
-                edge = i64::try_from(ea).ok();
-                return false;
-            }
-            true
-        });
-        let Some(e) = edge else { return };
-        let q = function!(GS.emr_mom, e, &index_free);
-        let expected = -function!(dot, &q, &q) / Atom::var(GS.mu_r_sq);
-        if !(base.to_owned() / expected).expand().is_one() {
-            return;
-        }
-        **out = function!(marker, q, m);
+        let Some((e, m)) = physical_line_marker(view) else { return };
+        **out = function!(marker, function!(GS.emr_mom, e, &index_free), m);
     })
+}
+
+/// The writer's physical line marker (shared with the depth predicate,
+/// review 15 finding 7): `Some((e, m))` when `view` is
+/// `(−dot(Q(e,·),Q(e,·))/μ_r²)^(−m ε)` with an integer `m >= 1` — its base the
+/// physical square of ONE line `e` over μ_r², nothing else.
+pub(super) fn physical_line_marker(view: AtomView<'_>) -> Option<(i64, i64)> {
+    let dot = SPENSO_TAG.dot;
+    let AtomView::Pow(power) = view else { return None };
+    let (base, exponent) = power.get_base_exp();
+    let m = (exponent.to_owned() / -Atom::var(GS.dim_epsilon)).expand();
+    let m = i64::try_from(m.as_view()).ok()?;
+    if m < 1 {
+        return None;
+    }
+    let mut edge = None;
+    base.visitor(&mut |part| {
+        if let AtomView::Fun(f) = part
+            && f.get_symbol() == dot
+            && f.get_nargs() == 2
+            && let (Some(AtomView::Fun(a)), Some(AtomView::Fun(b))) = (f.iter().next(), f.iter().nth(1))
+            && a.get_symbol() == GS.emr_mom
+            && b.get_symbol() == GS.emr_mom
+            && let (Some(ea), Some(eb)) = (a.iter().next(), b.iter().next())
+            && ea == eb
+        {
+            edge = i64::try_from(ea).ok();
+            return false;
+        }
+        true
+    });
+    let e = edge?;
+    let index_free = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
+    let q = function!(GS.emr_mom, e, &index_free);
+    let expected = -function!(dot, &q, &q) / Atom::var(GS.mu_r_sq);
+    (base.to_owned() / expected).expand().is_one().then_some((e, m))
 }
 
 /// lane-rows: the one-loop massless scalar bubble `B` at the external
@@ -4566,64 +4574,6 @@ pub(super) fn restore_record_static_scalars(
         .map_err(|e| eyre!("the record's truncation order for its static insertion scalars: {e}"))?;
     let prefactor_pole = super::insertions::laurent_valuation(prefactor)?.unwrap_or(0).min(0);
     super::insertions::restore_static_scalars(value, target.map(|t| t + prefactor_pole))
-}
-
-/// A record with its static insertion scalars written out (`ε^(−p) C -> c`): the
-/// form a capture takes (capture spectators must stay ε-free; the table of the
-/// scalars in the capture is the bucket lane's "fill in at the end" option, not
-/// yet defined: until then the capture sees the explicit coefficients, exactly as
-/// before the owner's form). The series carry the hole rows' flavour symbols
-/// (`nf`), which the record's opaque scalars hid from [`rename_flavour`]: the
-/// written-out atoms take the record's flavour placeholders, extended by a new
-/// placeholder for a flavour symbol only a series carries; the extended list
-/// is returned for the capture's rename back (vakint's reader reserves `nf`).
-pub(super) fn with_static_scalars_written_out(
-    record: &vakint::p_integral::factorized::FactorizedNumerator,
-    flavour: &[(Symbol, Symbol)],
-) -> Result<(vakint::p_integral::factorized::FactorizedNumerator, Vec<(Symbol, Symbol)>)> {
-    let mut out = record.clone();
-    let mut pairs = flavour.to_vec();
-    let mut put = |atom: &mut Atom| -> Result<()> {
-        if super::insertions::static_scalars_in(atom).is_empty() {
-            return Ok(());
-        }
-        let mut restored = super::insertions::restore_static_scalars(atom, None)?;
-        let mut found = Vec::<Symbol>::new();
-        restored.as_view().visitor(&mut |part| {
-            if let AtomView::Var(v) = part {
-                let symbol = v.get_symbol();
-                let name = symbol.get_name();
-                if (name == "nf" || name.ends_with("::nf")) && !found.contains(&symbol) {
-                    found.push(symbol);
-                }
-            }
-            true
-        });
-        for symbol in found {
-            let placeholder = match pairs.iter().find(|(original, _)| *original == symbol) {
-                Some((_, placeholder)) => *placeholder,
-                None => {
-                    let placeholder = flavour_placeholder(pairs.len());
-                    pairs.push((symbol, placeholder));
-                    placeholder
-                }
-            };
-            restored = restored.replace(Atom::var(symbol)).with(Atom::var(placeholder));
-        }
-        *atom = restored;
-        Ok(())
-    };
-    for edge in &mut out.edges {
-        put(&mut edge.factor)?;
-    }
-    for vertex in &mut out.vertices {
-        put(&mut vertex.factor)?;
-    }
-    for insertion in &mut out.insertions {
-        put(&mut insertion.coefficient)?;
-        put(&mut insertion.factor)?;
-    }
-    Ok((out, pairs))
 }
 
 /// The opaque record name of a flavour symbol (see [`rename_flavour`]).
