@@ -553,8 +553,6 @@ impl Evaluation<'_> {
             || !crate::uv::rstar::expression::dressed_scope()
             || top_mass::ir_quotient()? != top_mass::IrQuotient::Rstar
             || super::ir_hard_dryrun()
-            || crate::uv::rstar::uncontracted::switch().mode
-                == crate::uv::rstar::uncontracted::Mode::Check
             || self.ir_dirac == crate::uv::rstar::IrDiracMode::Check
             || self.plan.massive_routes == crate::uv::rstar::MassiveRoutes::Check
             || top_mass::ir_outer()? == top_mass::IrOuter::Check

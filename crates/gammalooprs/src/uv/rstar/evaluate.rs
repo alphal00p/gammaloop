@@ -1438,18 +1438,6 @@ impl RStarPlan {
     }
 }
 
-thread_local! {
-    /// Check mode: the value of the K3 record just compared (ours), taken by
-    /// the IR hard child route right after the term
-    /// ([`Evaluation::ir_route_on_values`]).
-    static K3_OURS: std::cell::RefCell<Option<Atom>> = const { std::cell::RefCell::new(None) };
-}
-
-/// The value [`K3_OURS`] holds (cleared).
-fn take_k3_ours() -> Option<Atom> {
-    K3_OURS.with(|slot| slot.borrow_mut().take())
-}
-
 /// End the hook occurrence of an uncontracted record (`GAMMALOOP_UNCONTRACTED_NUMERATOR`
 /// on / check, or `GAMMALOOP_UNCONTRACTED_TIMING=1`) by `route`; nothing
 /// without one ([`super::uncontracted_ledger::Hook::finish`]).
@@ -2466,11 +2454,6 @@ impl<'a> Evaluation<'a> {
             .and_then(|boundary| boundary.as_ref().ok())
             .cloned();
         let dirac_check = closure.is_some() && self.ir_dirac == IrDiracMode::Check;
-        // GAMMALOOP_UNCONTRACTED_NUMERATOR=check: the K3 records' own values
-        // (today's where a term has none) are summed too, and the route's
-        // value-dependent steps run on them as well (pre-review of the U7a
-        // delta, finding 4: what mode on would do with the new values)
-        let k3_check = super::uncontracted::switch().mode == super::uncontracted::Mode::Check;
         // IRH-DEPTH round 8b: THE certificate (TOPOLOGICAL-BOUND.md, the
         // coordinator's decision): `B = L_q + Σ k`, from the graph and the
         // declared order of every factor on the quotient side, each read on
@@ -2676,8 +2659,6 @@ impl<'a> Evaluation<'a> {
             let mut linear_terms = 0_usize;
             let mut groups = BTreeMap::<usize, Atom>::new();
             // check mode: H(γ) per loop count from the K3 records' values
-            let mut on_groups = BTreeMap::<usize, Atom>::new();
-            let mut any_ours = false;
             // The open H(γ) per loop count and the times (IR_DIRAC_CHECK).
             let mut open_groups = BTreeMap::<usize, Atom>::new();
             let (mut closed_seconds, mut open_seconds) = (0.0, 0.0);
@@ -2743,12 +2724,6 @@ impl<'a> Evaluation<'a> {
                         SoftFailure::Declined(reason) => Ok(Err(reason)),
                     };
                 }
-                let ours = take_k3_ours();
-                if k3_check {
-                    any_ours |= ours.is_some();
-                    *on_groups.entry(term.remainder.loops).or_insert(Atom::Zero) +=
-                        ours.unwrap_or_else(|| value.clone());
-                }
                 eprintln!(
                     "IR_HARD_CHILD_TERM graph={} corr={correction_index} term={term_index} attempt={attempts} hard_loops={hard_loops} rem_loops={} children={} omega={omega} edge={edge_basis} extra_depth={extra} routed_bytes={routed_bytes} h_bytes={} closures={} seconds={:.3}{} edges={}",
                     self.graph.name,
@@ -2784,8 +2759,17 @@ impl<'a> Evaluation<'a> {
                     None => None,
                 };
                 if let Some(boundary) = &dirac {
+                    // `open:<reason>`: the hard part has no open Dirac line
+                    // (`no_spinor`) or a shape that is neither a Dirac vertex
+                    // nor a self-energy, so the IR Dirac closure does not apply
+                    // and its correction goes to vakint as open-tensor records
+                    // (a case distinction, not a fallback: the census key
+                    // `route:ir_dirac_open:<reason>`)
                     let outcome = match boundary {
                         Ok(_) => "closed".to_owned(),
+                        Err(reason) if super::expression::dirac_decline_is_kind(reason) => {
+                            format!("open:{reason}")
+                        }
                         Err(reason) => format!("declined:{reason}"),
                     };
                     self.log_ir_dirac(
@@ -2906,26 +2890,6 @@ impl<'a> Evaluation<'a> {
                         .into_iter()
                         .map(|(h, insertion)| (h, insertion, *loops)),
                 );
-            }
-            if k3_check
-                && any_ours
-                && let Some(head) =
-                    self.ir_route_on_values(&on_groups, &soft, closure.as_ref(), &rows)?
-            {
-                let code = format!(
-                    "ir_hard_route:{}",
-                    head.split(':').next().unwrap_or_default()
-                );
-                super::uncontracted_ledger::record_error(super::uncontracted::Kind::IrHard, &code);
-                eprintln!(
-                    "IR_HARD_CHILD_ON_VALUES graph={} corr={correction_index} attempt={attempts} outcome=error:{code} reason={head} edges={}",
-                    self.graph.name,
-                    self.edges(&correction.hard),
-                );
-                return Err(super::ir_dirac::diagnostic_failure(eyre!(
-                    "UNCONTRACTED check: on the K3 records' values the IR hard child route of {} corr={correction_index} declines ({head}) where today's values pass: mode on would fall back to the closed path on a failure of the new path (error:{code})",
-                    self.graph.name
-                )));
             }
             if let (true, Some(boundary)) = (dirac_check, &closure) {
                 let mut all_loops = groups
@@ -3101,68 +3065,6 @@ impl<'a> Evaluation<'a> {
                 ),
             )))
         }
-    }
-
-    /// Check mode (pre-review of the U7a delta, finding 4): the value-
-    /// dependent steps of the IR hard child route ([`Self::ir_hard_child`])
-    /// on `on_groups`, the `H(γ)` per remainder loop count summed from the
-    /// K3 records' own values (today's for a term without one), given that
-    /// they passed on today's values (`rows`): the moment split
-    /// ([`hard_moments`], `moments:`), the Dirac reassembly (`dirac_*`), the
-    /// mass power of every coefficient (`mass_power`) and the insertions
-    /// (`rows`: an insertion today's split does not have would enter the
-    /// quotient, whose valuation decides the depth retry). The first step
-    /// that fails (where mode on, taking these values, would decline), or
-    /// `None`.
-    fn ir_route_on_values(
-        &self,
-        on_groups: &BTreeMap<usize, Atom>,
-        soft: &[EdgeIndex],
-        closure: Option<&super::expression::DiracBoundary>,
-        rows: &[(Atom, Atom, usize)],
-    ) -> Result<Option<String>> {
-        let mass = top_mass::auxiliary_mass_squared();
-        for (loops, h) in on_groups {
-            if h.is_zero() {
-                continue;
-            }
-            let moments = match hard_moments(h, soft) {
-                Ok(moments) => moments,
-                Err(error) => {
-                    let reason = format!("{error}")
-                        .chars()
-                        .map(|c| if c.is_whitespace() { '_' } else { c })
-                        .take(120)
-                        .collect::<String>();
-                    return Ok(Some(format!("moments:{reason}")));
-                }
-            };
-            let moments = match closure {
-                Some(boundary) => match super::ir_dirac::reassemble(&moments, boundary) {
-                    Ok(reassembled) => reassembled,
-                    Err(reason) => return Ok(Some(format!("dirac_{reason}"))),
-                },
-                None => moments,
-            };
-            for (coefficient, insertion) in &moments {
-                if coefficient.is_zero() || coefficient.expand().is_zero() {
-                    continue;
-                }
-                if top_mass::mass_power(coefficient, mass).is_none() {
-                    return Ok(Some("mass_power".into()));
-                }
-                let known = rows.iter().any(|(_, today, today_loops)| {
-                    today_loops == loops
-                        && (today == insertion
-                            || (today - insertion).expand().is_zero()
-                            || super::uncontracted::agree(today, insertion).unwrap_or(false))
-                });
-                if !known {
-                    return Ok(Some(format!("rows:loops={loops}")));
-                }
-            }
-        }
-        Ok(None)
     }
 
     /// One remainder term of an IR hard part `H(γ)` ([`Self::ir_hard_child`]),
@@ -3416,58 +3318,7 @@ impl<'a> Evaluation<'a> {
         #[cfg(any(test, feature = "uncontracted-witness"))]
         let attempt = super::uncontracted_ledger::mutate_k3(attempt);
         let uncontracted_elapsed = started.elapsed();
-        if switch.mode == Mode::Check {
-            // a refusal that is not designed fails the diagram (review B1/B2)
-            if attempt.is_error() {
-                uncontracted::report(&attempt, None);
-                finish_hook(hook, &attempt.outcome_name());
-                return Err(super::ir_dirac::diagnostic_failure(
-                    uncontracted::error_failure(&attempt, switch.mode),
-                ));
-            }
-            let today_started = Instant::now();
-            let (today, routed_bytes) = match self.integrate_ir_hard_today(&call, remainder, soft) {
-                Ok(today) => today,
-                Err(error) => {
-                    uncontracted::report(&attempt, None);
-                    finish_hook(hook, "failed");
-                    return Err(error);
-                }
-            };
-            let check = attempt.value().map(|ours| {
-                uncontracted::compare(
-                    &today,
-                    &ours,
-                    self.epsilon,
-                    attempt.order,
-                    today_started.elapsed().as_secs_f64(),
-                    uncontracted_elapsed.as_secs_f64(),
-                )
-            });
-            uncontracted::report(&attempt, check.as_ref());
-            finish_hook(
-                hook,
-                &if check.is_some() {
-                    "check".to_owned()
-                } else {
-                    attempt.outcome_name()
-                },
-            );
-            if let Some(check) = &check
-                && !check.equal
-            {
-                return Err(super::ir_dirac::diagnostic_failure(
-                    uncontracted::check_failure(&attempt, check, self.epsilon),
-                ));
-            }
-            // our value, for the route's steps on the K3 values
-            // ([`Self::ir_route_on_values`])
-            if let Some(ours) = attempt.value() {
-                K3_OURS.with(|slot| *slot.borrow_mut() = Some(ours));
-            }
-            return Ok((today, routed_bytes, false));
-        }
-        uncontracted::report(&attempt, None);
+        uncontracted::report(&attempt);
         if attempt.is_error() {
             // strict is the only behaviour of mode on (R2-I1)
             finish_hook(hook, &attempt.outcome_name());
@@ -3475,30 +3326,23 @@ impl<'a> Evaluation<'a> {
                 uncontracted::error_failure(&attempt, switch.mode),
             ));
         }
-        match attempt.value() {
-            Some(value) => {
-                self.integration_id = id;
-                self.integration_elapsed += uncontracted_elapsed;
-                IntegrationTimings::boundary(
-                    started,
-                    0.0,
-                    attempt.build_seconds,
-                    attempt.evaluate_seconds,
-                    attempt.finish_seconds,
-                )
-                .log(self.graph, id, term.remainder.loops, "uncontracted");
-                finish_hook(hook, &attempt.outcome_name());
-                Ok((value, remainder.routed_bytes(), linear))
-            }
-            None => {
-                if let Some(slot) = self.terminal.as_mut() {
-                    slot.note_ir_term_immediate(super::sink::IrImmediate::Declined);
-                }
-                let value = self.integrate_ir_hard_today(&call, remainder, soft);
-                finish_hook(hook, &attempt.outcome_name());
-                unlinear(value)
-            }
-        }
+        // every attempt that is not an error has a value (no designed
+        // declines: a refusal failed the diagram above)
+        let value = attempt
+            .value()
+            .ok_or_else(|| eyre!("graph {} id {id}: a K3 record without a value", self.graph.name))?;
+        self.integration_id = id;
+        self.integration_elapsed += uncontracted_elapsed;
+        IntegrationTimings::boundary(
+            started,
+            0.0,
+            attempt.build_seconds,
+            attempt.evaluate_seconds,
+            attempt.finish_seconds,
+        )
+        .log(self.graph, id, term.remainder.loops, "uncontracted");
+        finish_hook(hook, &attempt.outcome_name());
+        Ok((value, remainder.routed_bytes(), linear))
     }
 
     /// IRH-DEPTH round 8b: the child route DECLINES one correction to the
@@ -4885,14 +4729,6 @@ impl<'a> Evaluation<'a> {
                         slot.note_built_zero();
                     }
                 }
-                // a designed decline of the record builder (e.g.
-                // `one_loop_tree_cut`): the term takes today's path below,
-                // immediately, on both legs (main's route for it); counted
-                uncontracted::Outcome::Declined(_) => {
-                    if let Some(slot) = self.terminal.as_mut() {
-                        slot.note_ordinary_immediate();
-                    }
-                }
                 _ => {
                     return Err(super::sink::error(format!(
                         "graph {} id {id}: the captured root record was not captured: {} (R5)",
@@ -4903,55 +4739,7 @@ impl<'a> Evaluation<'a> {
             }
         }
         let uncontracted_elapsed = started.elapsed();
-        if switch.mode == Mode::Check {
-            // a refusal that is not designed fails the diagram (review B1/B2)
-            if attempt.is_error() {
-                uncontracted::report(&attempt, None);
-                finish_hook(hook, &attempt.outcome_name());
-                return Err(super::ir_dirac::diagnostic_failure(
-                    uncontracted::error_failure(&attempt, switch.mode),
-                ));
-            }
-            let today_started = Instant::now();
-            let today = match self.integrate_ordinary_today(term) {
-                Ok(today) => today,
-                Err(error) => {
-                    // today's path fails the diagram; our attempt is still
-                    // logged and counted (unchecked) in the diagram's ledger
-                    uncontracted::report(&attempt, None);
-                    finish_hook(hook, "failed");
-                    return Err(error);
-                }
-            };
-            let check = attempt.value().map(|ours| {
-                uncontracted::compare(
-                    &today,
-                    &ours,
-                    self.epsilon,
-                    attempt.order,
-                    today_started.elapsed().as_secs_f64(),
-                    uncontracted_elapsed.as_secs_f64(),
-                )
-            });
-            uncontracted::report(&attempt, check.as_ref());
-            finish_hook(
-                hook,
-                &if check.is_some() {
-                    "check".to_owned()
-                } else {
-                    attempt.outcome_name()
-                },
-            );
-            if let Some(check) = &check
-                && !check.equal
-            {
-                return Err(super::ir_dirac::diagnostic_failure(
-                    uncontracted::check_failure(&attempt, check, self.epsilon),
-                ));
-            }
-            return Ok(today);
-        }
-        uncontracted::report(&attempt, None);
+        uncontracted::report(&attempt);
         if attempt.is_error() {
             // strict is the only behaviour of mode on (R2-I1)
             finish_hook(hook, &attempt.outcome_name());
@@ -4959,49 +4747,37 @@ impl<'a> Evaluation<'a> {
                 uncontracted::error_failure(&attempt, switch.mode),
             ));
         }
-        match attempt.value() {
-            Some(value) => {
-                self.integration_id = id;
-                self.integration_elapsed += uncontracted_elapsed;
-                // today's bookkeeping for a record vakint took (review M3):
-                // the remainder count, the RR_OUTER line of its id, and the
-                // uncontracted interval of the boundary summary
-                if matches!(
-                    boundary::remainder_boundary_mode(),
-                    Ok(BoundaryMode::On | BoundaryMode::Check)
-                ) {
-                    self.summary.remainders += 1;
-                }
-                self.summary.uncontracted += 1;
-                self.summary.seconds_uncontracted += uncontracted_elapsed.as_secs_f64();
-                if let Some(delta) = attempt.delta {
-                    self.summary.add_uncontracted(delta);
-                }
-                IntegrationTimings::boundary(
-                    started,
-                    0.0,
-                    attempt.build_seconds,
-                    attempt.evaluate_seconds,
-                    attempt.finish_seconds,
-                )
-                .log(self.graph, id, term.remainder.loops, "uncontracted");
-                finish_hook(hook, &attempt.outcome_name());
-                Ok(value)
-            }
-            None => {
-                // a declined record's term is evaluated immediately, outside
-                // the claimed root's capture (the slot is set aside)
-                let slot = self.terminal.take();
-                let value = if slot.is_some() {
-                    super::strict::with_owner(super::strict::Owner::Immediate, || self.integrate_ordinary_today(term))
-                } else {
-                    self.integrate_ordinary_today(term)
-                };
-                self.terminal = slot;
-                finish_hook(hook, &attempt.outcome_name());
-                value
-            }
+        // every attempt that is not an error has a value (no designed
+        // declines: a refusal failed the diagram above)
+        let value = attempt
+            .value()
+            .ok_or_else(|| eyre!("graph {} id {id}: a record without a value", self.graph.name))?;
+        self.integration_id = id;
+        self.integration_elapsed += uncontracted_elapsed;
+        // today's bookkeeping for a record vakint took (review M3):
+        // the remainder count, the RR_OUTER line of its id, and the
+        // uncontracted interval of the boundary summary
+        if matches!(
+            boundary::remainder_boundary_mode(),
+            Ok(BoundaryMode::On | BoundaryMode::Check)
+        ) {
+            self.summary.remainders += 1;
         }
+        self.summary.uncontracted += 1;
+        self.summary.seconds_uncontracted += uncontracted_elapsed.as_secs_f64();
+        if let Some(delta) = attempt.delta {
+            self.summary.add_uncontracted(delta);
+        }
+        IntegrationTimings::boundary(
+            started,
+            0.0,
+            attempt.build_seconds,
+            attempt.evaluate_seconds,
+            attempt.finish_seconds,
+        )
+        .log(self.graph, id, term.remainder.loops, "uncontracted");
+        finish_hook(hook, &attempt.outcome_name());
+        Ok(value)
     }
 
     /// The borrowed view of this evaluation that an uncontracted record is

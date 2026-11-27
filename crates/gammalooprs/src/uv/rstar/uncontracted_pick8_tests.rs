@@ -497,17 +497,12 @@ fn forced_child_run(
     })
 }
 
-fn check_switch() -> Switch {
-    Switch::new(Mode::Check, &[Kind::Root, Kind::Child])
-}
-
 fn on_switch() -> Switch {
     Switch::new(Mode::On, &[Kind::Root, Kind::Child])
 }
 
 /// The child of `diagram` with edge ids `support` at the forced Taylor order
-/// `order`: off, check (== off, every record compared equal) and on (equal
-/// to off); at least one evaluated record has `taylor degree=order`, a
+/// `order`: off and on (equal to off); at least one evaluated record has `taylor degree=order`, a
 /// `100000 + e` leg, and (with `renamed`) an insertion factor naming it.
 /// Returns off.
 fn positive_degree(
@@ -521,19 +516,17 @@ fn positive_degree(
     let (off, nothing) = forced_child_run(&diagram, support, Some(order), Switch::OFF)?;
     let off = off.map_err(|e| eyre!("{name} order {order} off: {e:#}"))?;
     ensure!(nothing.is_empty());
-    for (mode, switch) in [("check", check_switch()), ("on", on_switch())] {
+    for (mode, switch) in [("on", on_switch())] {
         let (value, captured) = forced_child_run(&diagram, support, Some(order), switch)?;
         let value = value.map_err(|e| eyre!("{name} order {order} {mode}: {e:#}"))?;
         let mut paired = 0;
         let mut named = 0;
         for attempt in &captured {
             eprintln!(
-                "PICK8 REAL {name} order={order} {mode} kind={} id={} outcome={} equal={:?} first={:?}",
+                "PICK8 REAL {name} order={order} {mode} kind={} id={} outcome={}",
                 attempt.kind.as_str(),
                 attempt.id,
-                attempt.outcome,
-                attempt.equal,
-                attempt.first_difference
+                attempt.outcome
             );
             ensure!(
                 attempt.outcome == "uncontracted" || attempt.outcome == "zero",
@@ -541,13 +534,6 @@ fn positive_degree(
                 attempt.id,
                 attempt.outcome
             );
-            if mode == "check" && attempt.outcome == "uncontracted" {
-                ensure!(
-                    attempt.equal == Some(true),
-                    "{name} order {order} check: id {} not compared equal",
-                    attempt.id
-                );
-            }
             let Some(text) = attempt.text.as_deref() else {
                 continue;
             };

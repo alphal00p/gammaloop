@@ -1,32 +1,28 @@
 //! Helper VH's C7 (every exponent in a marked record an integer literal; no
 //! exp, sqrt or log): the written statement's settings exceptions
 //! (results/consolidation/format-c5-c15/c7-normalisation.md sections 7-8,
-//! U7-PLAN item 33) are refused with `GAMMALOOP_UNCONTRACTED_NUMERATOR` on
-//! or check, and a Δ that would carry a non-local or non-literal form into a
-//! record's `insertion` line is the error `insertion_nonlocal`.
-//!
-//! These tests use only the interfaces of 292b5362a7 (the U7a delta after
-//! its pre-review fixes), so this file compiles there unchanged and each
-//! test FAILS there (the before-run) and passes with the refusals:
+//! U7-PLAN item 33) are refused with `GAMMALOOP_UNCONTRACTED_NUMERATOR` on,
+//! and a Δ that would carry a non-local or non-literal form into a record's
+//! `insertion` line is the error `insertion_nonlocal`.
 //!
 //! * E2: `GAMMALOOP_IR_QUOTIENT` other than `rstar` (`massive`, `off`,
 //!   `check`, `auto`) is refused at the switch's initialisation (the beta's
 //!   start-up check); `rstar`, unset, and the switch off are accepted.
 //! * E1: `uv.vakint.normalization` other than `MSbar` is an error of every
-//!   record (`vakint_normalization`), in check and in on (at 292b5362a7 the
-//!   records were built and evaluated under it); MSbar is unchanged.
+//!   record (`vakint_normalization`); MSbar is unchanged.
 //! * E3: a vakint evaluation method other than `rustred` and `forcer` is an
-//!   error of every record (`vakint_evaluation_methods`), in check and in
-//!   on; the beta's two orders are unchanged.
+//!   error of every record (`vakint_evaluation_methods`); the beta's two
+//!   orders are unchanged.
 //! * `insertion_nonlocal`: a Δ about to be written as an insertion with a
 //!   log, μᵣ² / log_mu_sq, EulerGamma, exp, sqrt or a non-integer /
-//!   non-literal power is an error of its record (it fails the diagram), in
-//!   check and in on (at 292b5362a7 the record was written and evaluated);
-//!   a mass symbol stays the designed `insertion_mass_symbol`, and a
-//!   non-local zero by momentum conservation is removed first (L3 016's
-//!   production Δ with M_aux² = 2).
-//!   `additional_normalization` other than "1" stays the designed decline
-//!   `additional_normalization` (confirmed here; passes before and after).
+//!   non-literal power is an error of its record (it fails the diagram); a
+//!   mass symbol is the error `insertion_mass_symbol`, and a non-local zero
+//!   by momentum conservation is removed first (L3 016's production Δ with
+//!   M_aux² = 2).
+//! * `additional_normalization` other than "1" is an error of every record.
+//!
+//! (There are no designed declines and no check mode: tag
+//! `pre-removal/designed-declines`.)
 
 use eyre::{Result, ensure, eyre};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
@@ -145,8 +141,7 @@ fn fails_with(run: &Run, code: &str, what: &str) -> Result<()> {
     let root = disposition(&run.lines, Kind::Root)?;
     ensure!(
         field(root, "outcome") == Some("error")
-            && field(root, "error").is_some_and(|e| e.starts_with(&format!("{code}:")))
-            && field(root, "declined") == Some("none"),
+            && field(root, "error").is_some_and(|e| e.starts_with(&format!("{code}:"))),
         "{what}: {root}"
     );
     let summaries = lines_of(&run.lines, "UNCONTRACTED_SUMMARY ");
@@ -180,7 +175,7 @@ fn initialise_with_quotient(switch: &str, quotient: Option<&str>) -> Result<Resu
     Ok(super::validate_uncontracted())
 }
 
-/// E2: refused in check and in on, naming the variable and its value.
+/// E2: refused with the switch on, naming the variable and its value.
 fn quotient_is_refused(switch: &str, quotient: &str) -> Result<()> {
     let error = initialise_with_quotient(switch, Some(quotient))?
         .err()
@@ -198,18 +193,13 @@ fn quotient_is_refused(switch: &str, quotient: &str) -> Result<()> {
 }
 
 #[test]
-fn e2_ir_quotient_massive_is_refused_in_check() -> Result<()> {
-    quotient_is_refused("check:root,child", "massive")
-}
-
-#[test]
 fn e2_ir_quotient_massive_is_refused_in_on() -> Result<()> {
     quotient_is_refused("on:root,child", "massive")
 }
 
 #[test]
 fn e2_ir_quotient_off_is_refused() -> Result<()> {
-    quotient_is_refused("check:root,child", "off")
+    quotient_is_refused("on:root,child", "off")
 }
 
 #[test]
@@ -220,14 +210,14 @@ fn e2_ir_quotient_check_is_refused() -> Result<()> {
 /// `auto` is massive for every quotient of at most four loops.
 #[test]
 fn e2_ir_quotient_auto_is_refused() -> Result<()> {
-    quotient_is_refused("check:root,child", "auto")
+    quotient_is_refused("on:root,child", "auto")
 }
 
 /// Controls (pass before and after): the production route, unset or
 /// explicit, and the switch off with any route.
 #[test]
 fn e2_ir_quotient_rstar_is_accepted() -> Result<()> {
-    initialise_with_quotient("check:root,child", Some("rstar"))?
+    initialise_with_quotient("on:root,child", Some("rstar"))?
 }
 
 #[test]
@@ -240,9 +230,8 @@ fn e2_ir_quotient_massive_with_the_switch_off_is_accepted() -> Result<()> {
     initialise_with_quotient("off", Some("massive"))?
 }
 
-/// E1: every normalisation but MSbar is an error of every record, in check
-/// and in on; MSbar (the beta's) is the control, whose check compares and
-/// whose on agrees with off.
+/// E1: every normalisation but MSbar is an error of every record; MSbar
+/// (the beta's) is the control, whose on agrees with off.
 #[test]
 fn e1_a_normalisation_other_than_msbar_is_an_error() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
@@ -250,7 +239,6 @@ fn e1_a_normalisation_other_than_msbar_is_an_error() -> Result<()> {
         let msbar = settings();
         let off = run(L2_22, &msbar, Switch::OFF)?.value?;
         for (mode, switch) in [
-            ("check", Switch::new(Mode::Check, &ROOT)),
             ("on", Switch::new(Mode::On, &ROOT)),
         ] {
             let control = run(L2_22, &msbar, switch)?;
@@ -272,44 +260,16 @@ fn e1_a_normalisation_other_than_msbar_is_an_error() -> Result<()> {
     })
 }
 
-/// `additional_normalization` other than "1" stays the DESIGNED decline of
-/// every record (not an error, not a settings refusal): each root record of
-/// L2 22 is `declined:additional_normalization`, in check and in on. (The
-/// diagram then fails by the all-declined rule unless an exception names it:
-/// `uncontracted_prereview_tests`.)
+/// `additional_normalization` other than "1" is an error of every record
+/// (there are no designed declines): the diagram fails naming the record.
 #[test]
-fn additional_normalization_stays_declined() -> Result<()> {
+fn additional_normalization_is_an_error() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         let mut uv = settings();
         uv.vakint.additional_normalization = "-1".into();
-        for (mode, switch) in [
-            ("check", Switch::new(Mode::Check, &ROOT)),
-            ("on", Switch::new(Mode::On, &ROOT)),
-        ] {
-            let declined = run(L2_22, &uv, switch)?;
-            let roots = declined
-                .captured
-                .iter()
-                .filter(|a| a.kind == Kind::Root)
-                .collect::<Vec<_>>();
-            ensure!(
-                !roots.is_empty()
-                    && roots
-                        .iter()
-                        .all(|a| a.outcome == "declined:additional_normalization"),
-                "{mode}: {:?}",
-                roots.iter().map(|a| a.outcome.clone()).collect::<Vec<_>>()
-            );
-            let root = disposition(&declined.lines, Kind::Root)?;
-            ensure!(
-                field(root, "error") == Some("none")
-                    && field(root, "declined")
-                        .is_some_and(|d| d.starts_with("additional_normalization:")),
-                "{mode}: {root}"
-            );
-        }
-        Ok(())
+        let failed = run(L2_22, &uv, Switch::new(Mode::On, &ROOT))?;
+        fails_with(&failed, "additional_normalization", "on")
     })
 }
 
@@ -324,7 +284,6 @@ fn e3_an_evaluation_method_outside_rustred_and_forcer_is_an_error() -> Result<()
         test_initialise()?;
         let off = run(L2_22, &settings(), Switch::OFF)?.value?;
         for (mode, switch) in [
-            ("check", Switch::new(Mode::Check, &ROOT)),
             ("on", Switch::new(Mode::On, &ROOT)),
         ] {
             for order in [["rustred", "forcer"]] {
@@ -394,7 +353,6 @@ fn a_nonlocal_insertion_is_an_error() -> Result<()> {
         let uv = settings();
         let off = run(L2_22, &uv, Switch::OFF)?.value?;
         for (mode, switch) in [
-            ("check", Switch::new(Mode::Check, &ROOT)),
             ("on", Switch::new(Mode::On, &ROOT)),
         ] {
             let control = run(L2_22, &uv, switch)?;
@@ -435,7 +393,6 @@ fn a_massive_quotient_m_uv_vacuum_in_an_insertion_is_an_error() -> Result<()> {
         let uv = settings();
         let m_uv = Atom::var(GS.m_uv_vacuum);
         for (mode, switch) in [
-            ("check", Switch::new(Mode::Check, &ROOT)),
             ("on", Switch::new(Mode::On, &ROOT)),
         ] {
             for (name, form) in [
@@ -463,10 +420,10 @@ fn a_massive_quotient_m_uv_vacuum_in_an_insertion_is_an_error() -> Result<()> {
     })
 }
 
-/// A mass symbol stays the designed `insertion_mass_symbol` (decided before
-/// the new guard), log(M_aux²) included: never `insertion_nonlocal`.
+/// A mass symbol is the error `insertion_mass_symbol` (decided before the
+/// new guard), log(M_aux²) included: never `insertion_nonlocal`.
 #[test]
-fn a_mass_log_in_an_insertion_stays_the_designed_decline() -> Result<()> {
+fn a_mass_log_in_an_insertion_is_the_mass_error() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         let uv = settings();
@@ -476,23 +433,14 @@ fn a_mass_log_in_an_insertion_stays_the_designed_decline() -> Result<()> {
         );
         let count = Rc::new(RefCell::new(0));
         let hooked = with_insertion_hook(times(form, count.clone()), || {
-            run(L2_22, &uv, Switch::new(Mode::Check, &ROOT))
+            run(L2_22, &uv, Switch::new(Mode::On, &ROOT))
         })?;
         ensure!(*count.borrow() > 0, "no root record has an insertion");
-        let outcomes = hooked
-            .captured
-            .iter()
-            .filter(|a| a.kind == Kind::Root)
-            .map(|a| a.outcome.clone())
-            .collect::<Vec<_>>();
         ensure!(
-            outcomes
-                .iter()
-                .any(|o| o == "declined:insertion_mass_symbol")
-                && !outcomes.iter().any(|o| o.contains("insertion_nonlocal")),
-            "{outcomes:?}"
+            !hooked.captured.iter().any(|a| a.outcome.contains("insertion_nonlocal")),
+            "a mass log read as insertion_nonlocal"
         );
-        Ok(())
+        fails_with(&hooked, "insertion_mass_symbol", "log(M_aux^2)")
     })
 }
 
@@ -503,8 +451,8 @@ const L3_016_DELTA: &str = include_str!("testdata/u7a/l3-016-delta.txt");
 /// `log(μᵣ²)` only times `Q(1) - Q(2) - Q(3)`, a zero by momentum
 /// conservation at the root remainder's `ct:` node. With M_aux² = 2 no mass
 /// symbol is left, so the mass step does not run: the new guard must apply
-/// the conservation step itself and write the record (check: compared and
-/// equal), not fail it with `insertion_nonlocal`.
+/// the conservation step itself and write the record (taken), not fail it
+/// with `insertion_nonlocal`.
 #[test]
 fn a_nonlocal_zero_by_conservation_is_removed_not_refused() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
@@ -535,7 +483,7 @@ fn a_nonlocal_zero_by_conservation_is_removed_not_refused() -> Result<()> {
         let callback = |tensor: &Atom| -> Result<Atom> {
             Ok(tensor.replace_multiple(&closed_root.external_routing) * &closed_root.factor)
         };
-        let (value, captured) = with_switch(Switch::new(Mode::Check, &ROOT), || {
+        let (value, captured) = with_switch(Switch::new(Mode::On, &ROOT), || {
             with_strict(true, || {
                 with_boundary_mode(BoundaryMode::On, false, || {
                     with_capture(|| {
@@ -555,13 +503,13 @@ fn a_nonlocal_zero_by_conservation_is_removed_not_refused() -> Result<()> {
         let _ = ledger::take_lines();
         let outcomes = captured
             .iter()
-            .map(|a| (a.id, a.outcome.clone(), a.conserved, a.equal))
+            .map(|a| (a.id, a.outcome.clone(), a.conserved))
             .collect::<Vec<_>>();
         ensure!(value.is_ok(), "{:#}: {outcomes:?}", value.unwrap_err());
         ensure!(
             captured
                 .iter()
-                .any(|a| a.conserved > 0 && a.outcome == "uncontracted" && a.equal == Some(true))
+                .any(|a| a.conserved > 0 && a.outcome == "uncontracted")
                 && !captured
                     .iter()
                     .any(|a| a.outcome.contains("insertion_nonlocal")),

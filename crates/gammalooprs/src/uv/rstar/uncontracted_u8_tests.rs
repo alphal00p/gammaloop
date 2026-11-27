@@ -18,7 +18,7 @@ use super::{
         k5::{HoleCut, with_hole_cut},
         with_switch,
     },
-    uncontracted_ledger::{self as ledger, Exceptions, Routes},
+    uncontracted_ledger::{self as ledger, Routes},
 };
 
 fn parse(value: Option<&str>) -> Switch {
@@ -26,7 +26,7 @@ fn parse(value: Option<&str>) -> Switch {
 }
 
 fn init(switch: Switch, routes: Routes, pint6: bool) -> Result<ledger::Initialised, String> {
-    ledger::initialise(switch, None, None, || routes, || pint6, None)
+    ledger::initialise(switch, None, None, || routes, || pint6)
 }
 
 fn routes(uv_children_rstar: bool, ir_hard_child: bool) -> Routes {
@@ -38,7 +38,7 @@ fn routes(uv_children_rstar: bool, ir_hard_child: bool) -> Routes {
 }
 
 /// The default kinds are root, child and ir-hard (one list for the unset
-/// switch and a bare `on` / `check`); surrogate must be listed (ruling
+/// switch and a bare `on`); surrogate must be listed (ruling
 /// 18:28Z).
 #[test]
 fn default_kinds_are_root_child_ir_hard() {
@@ -52,7 +52,7 @@ fn default_kinds_are_root_child_ir_hard() {
     }
     assert_eq!(Switch::DEFAULT_ON.enabled_kinds(), DEFAULT_KINDS.to_vec());
     assert_eq!(parse(Some("on")).enabled_kinds(), DEFAULT_KINDS.to_vec());
-    assert_eq!(parse(Some("check")).enabled_kinds(), DEFAULT_KINDS.to_vec());
+    assert!(Switch::parse(Some("check")).is_err(), "the check mode is removed");
     assert!(Switch::DEFAULT_ON.inert_kinds().is_empty());
 }
 
@@ -64,7 +64,7 @@ fn switch_source_explicit_bits() {
     assert_eq!(default.mode, Mode::On);
     assert_eq!(default.source(), Source::Default);
     assert!(default.is_default() && default.explicit_kinds().is_empty());
-    for bare in ["on", "1", "check", " on "] {
+    for bare in ["on", "1", " on "] {
         let switch = parse(Some(bare));
         assert_eq!(switch.source(), Source::Bare, "{bare}");
         assert!(!switch.is_default(), "{bare}");
@@ -74,7 +74,7 @@ fn switch_source_explicit_bits() {
     assert_eq!(listed.source(), Source::Listed);
     assert_eq!(listed.explicit_kinds(), vec![Kind::Root, Kind::Child]);
     assert!(listed.explicit(Kind::Root) && !listed.explicit(Kind::IrHard));
-    assert_eq!(parse(Some("check:c")).explicit_kinds(), vec![Kind::IrHard]);
+    assert_eq!(parse(Some("on:c")).explicit_kinds(), vec![Kind::IrHard]);
     // an inert listed kind is never binding (it is not enabled)
     assert_eq!(
         parse(Some("on:root,insertion")).explicit_kinds(),
@@ -128,7 +128,7 @@ fn unset_follows_the_default_and_empty_is_off() {
 fn default_identity_equals_the_explicit_default_list() {
     let identity = |switch: Switch| {
         with_hole_cut(HoleCut::Form, || {
-            ledger::identity_of(switch, &Exceptions::default())
+            ledger::identity_of(switch)
         })
     };
     let default = identity(Switch::DEFAULT_ON);
@@ -190,11 +190,11 @@ fn default_kind_route_off_is_dropped() -> Result<()> {
         "{initialised:?}"
     );
     // written values keep their refusals (bare and listed)
-    for value in ["on", "check", "on:ir-hard", "on:root,child,ir-hard,surrogate"] {
+    for value in ["on", "on:ir-hard", "on:root,child,ir-hard,surrogate"] {
         let error = init(parse(Some(value)), routes(true, false), false).unwrap_err();
         ensure!(error.contains("GAMMALOOP_IR_HARD"), "{value}: {error}");
     }
-    for value in ["on", "check:child"] {
+    for value in ["on", "on:child"] {
         let error = init(parse(Some(value)), routes(false, true), false).unwrap_err();
         ensure!(
             error.contains("GAMMALOOP_UV_CHILDREN=massive"),
@@ -225,14 +225,14 @@ fn default_demoted_by_massive_children() -> Result<()> {
             && initialised.demoted.as_deref() == Some("uv_children:massive"),
         "{initialised:?}"
     );
-    for value in ["on", "check", "on:child", "on:root,child,ir-hard"] {
+    for value in ["on", "on:child", "on:root,child,ir-hard"] {
         let error = init(parse(Some(value)), massive.clone(), false).unwrap_err();
         ensure!(
             error.contains("GAMMALOOP_UV_CHILDREN=massive"),
             "{value}: {error}"
         );
     }
-    for value in ["on:root", "check:root,ir-hard"] {
+    for value in ["on:root", "on:root,ir-hard"] {
         let initialised = init(parse(Some(value)), massive.clone(), false).map_err(|e| eyre!(e))?;
         ensure!(
             initialised.switch == parse(Some(value)) && initialised.demoted.is_none(),
@@ -256,7 +256,7 @@ fn default_ir_dirac_off_drops_ir_hard() -> Result<()> {
             && initialised.dropped == vec![(Kind::IrHard, "ir_dirac_off")],
         "{initialised:?}"
     );
-    for value in ["on", "check:ir-hard"] {
+    for value in ["on", "on:ir-hard"] {
         let error = init(parse(Some(value)), off.clone(), false).unwrap_err();
         ensure!(
             error.contains("GAMMALOOP_IR_DIRAC_CLOSURE=off"),
@@ -308,35 +308,16 @@ fn default_demoted_by_ir_quotient_and_pint6() -> Result<()> {
             && initialised.demoted.as_deref() == Some("pint6_dump"),
         "{initialised:?}"
     );
-    for value in ["on", "check:root"] {
+    for value in ["on", "on:root"] {
         let error = init(parse(Some(value)), Routes::PRODUCTION, true).unwrap_err();
         ensure!(error.contains("PINT6_CLOSURE_DUMP"), "{value}: {error}");
     }
-    // the other start-up refusals stay refusals for a default too: they are
-    // the switch's own variables (STRICT=0, a bad exception list)
+    // the other start-up refusal stays a refusal for a default too: it is
+    // the switch's own variable (STRICT=0)
     ensure!(
-        ledger::initialise(
-            Switch::DEFAULT_ON,
-            Some("0"),
-            None,
-            || Routes::PRODUCTION,
-            || false,
-            None
-        )
-        .is_err(),
+        ledger::initialise(Switch::DEFAULT_ON, Some("0"), None, || Routes::PRODUCTION, || false)
+            .is_err(),
         "STRICT=0"
-    );
-    ensure!(
-        ledger::initialise(
-            Switch::DEFAULT_ON,
-            None,
-            None,
-            || Routes::PRODUCTION,
-            || false,
-            Some("/nonexistent")
-        )
-        .is_err(),
-        "exceptions"
     );
     Ok(())
 }
@@ -344,7 +325,7 @@ fn default_demoted_by_ir_quotient_and_pint6() -> Result<()> {
 /// The per-diagram "nonzero counterterm with no record" rule keeps its
 /// trigger (root, child and ir-hard enabled): the U7b list
 /// `root,child,ir-hard` (the default kinds), lists with surrogate and the
-/// bare `on` / `check` keep it as a failure; the DEFAULT switch has it as a
+/// bare `on` keep it as a failure; the DEFAULT switch has it as a
 /// notice.
 #[test]
 fn the_diagram_rule_keeps_its_trigger() {
@@ -368,10 +349,9 @@ fn the_diagram_rule_keeps_its_trigger() {
             .any(|failure| failure.contains("the counterterm is nonzero"))
     };
     for switch in [
-        parse(Some("check:root,child,ir-hard")),
+        parse(Some("on:root,child,ir-hard")),
         parse(Some("on:root,child,ir-hard,surrogate")),
         parse(Some("on")),
-        parse(Some("check")),
     ] {
         let failures = failures(switch);
         assert!(rule(&failures), "{switch:?}: {failures:?}");
@@ -389,7 +369,7 @@ fn the_diagram_rule_keeps_its_trigger() {
 /// any kind taken, none all-declined or excepted) leaves the run's failures
 /// empty and gives one notice naming the diagram, the rule and "default kind,
 /// not binding"; the same evidence under a WRITTEN value (bare `on`, bare
-/// `check`, a list of the same kinds) fails as before, byte for byte; a zero
+/// a list of the same kinds) fails as before, byte for byte; a zero
 /// counterterm meets no rule.
 #[test]
 fn the_diagram_rule_is_a_notice_under_the_default() {
@@ -429,17 +409,12 @@ fn the_diagram_rule_is_a_notice_under_the_default() {
             .cloned()
             .collect::<Vec<_>>(),
         vec![
-            "g/000007: the counterterm is nonzero, and no record of any kind was taken; default kind, not binding: the contracted value is used"
+            "g/000007: the counterterm is nonzero, and no record of any kind was taken; default kind, not binding"
                 .to_owned()
         ],
         "{notices:#?}"
     );
-    for (value, verb) in [
-        ("on", "taken"),
-        ("check", "compared"),
-        ("on:root,child,ir-hard", "taken"),
-        ("check:root,child,ir-hard", "compared"),
-    ] {
+    for (value, verb) in [("on", "taken"), ("on:root,child,ir-hard", "taken")] {
         let switch = parse(Some(value));
         assert_eq!(
             switch.enabled_kinds(),
@@ -519,8 +494,7 @@ fn demote_default_leaves_a_written_value() -> Result<()> {
 // G-4: the run-level rule binds only the kinds named in a list (ruling D1)
 // ---------------------------------------------------------------------------
 
-/// A run of one diagram under `switch` that takes (on) / compares (check)
-/// one record of each kind in `kinds`: its tally's failures, notices and
+/// A run of one diagram under `switch` that takes one record of each kind in `kinds`: its tally's failures, notices and
 /// default kinds without a record.
 fn tally_of(switch: Switch, kinds: &[Kind]) -> Result<(Vec<String>, Vec<String>, Vec<&'static str>)> {
     with_switch(switch, || {
@@ -530,7 +504,7 @@ fn tally_of(switch: Switch, kinds: &[Kind]) -> Result<(Vec<String>, Vec<String>,
                 .ok_or_else(|| eyre!("no ledger"))?;
             for kind in kinds {
                 ledger::expect(*kind);
-                ledger::record_value(*kind, switch.mode);
+                ledger::record_value(*kind);
             }
             let evidence = opened.close(true)?;
             tally.add("u8-g4/000001", evidence.as_ref(), true);
@@ -545,20 +519,16 @@ const U7B: [Kind; 3] = [Kind::Root, Kind::Child, Kind::IrHard];
 /// failure.
 #[test]
 fn run_tally_default_kind_without_record_is_a_notice() -> Result<()> {
-    for switch in [Switch::DEFAULT_ON, parse(Some("on")), parse(Some("check"))] {
+    for switch in [Switch::DEFAULT_ON, parse(Some("on"))] {
         let (failures, notices, no_record) = tally_of(switch, &[Kind::Root, Kind::Child])?;
         ensure!(failures.is_empty(), "{switch:?}: {failures:#?}");
         ensure!(no_record == vec!["ir-hard"], "{switch:?}: {no_record:?}");
-        let verb = if switch.mode == Mode::Check {
-            "compared"
-        } else {
-            "taken"
-        };
         ensure!(
             notices
-                == vec![format!(
-                    "kind ir-hard: no record {verb} over the run (0 expected, 0 declined); default kind, not binding"
-                )],
+                == vec![
+                    "kind ir-hard: no record taken over the run (0 expected); default kind, not binding"
+                        .to_owned()
+                ],
             "{switch:?}: {notices:#?}"
         );
     }
@@ -580,17 +550,11 @@ fn run_tally_listed_kind_without_record_fails() -> Result<()> {
     ensure!(
         failures
             == vec![
-                "kind surrogate: no record taken over the run (0 expected, 0 declined); a run-level exception (*<TAB>surrogate<TAB>none_compared<TAB>reason in GAMMALOOP_UNCONTRACTED_EXCEPTIONS) is required"
-                    .to_owned()
+                "kind surrogate: no record taken over the run (0 expected)".to_owned()
             ],
         "{failures:#?}"
     );
     ensure!(notices.is_empty() && no_record.is_empty(), "{notices:#?}");
-    let (failures, ..) = tally_of(parse(Some("check:root,child,ir-hard,surrogate")), &U7B)?;
-    ensure!(
-        failures.len() == 1 && failures[0].starts_with("kind surrogate: no record compared"),
-        "{failures:#?}"
-    );
     Ok(())
 }
 
@@ -610,120 +574,7 @@ fn run_tally_mixed() -> Result<()> {
     Ok(())
 }
 
-/// A run-level exception covers a default kind too: no notice.
-#[test]
-fn run_tally_exception_covers_a_default_kind() -> Result<()> {
-    let exceptions = ledger::parse_exceptions("*\tir-hard\tnone_compared\tno IR correction in this set\n")
-        .map_err(|error| eyre!(error))?;
-    let (failures, notices, no_record) = ledger::with_exceptions(exceptions.clone(), || {
-        tally_of(Switch::DEFAULT_ON, &[Kind::Root, Kind::Child])
-    })?;
-    ensure!(
-        failures.is_empty() && notices.is_empty() && no_record.is_empty(),
-        "{failures:#?} {notices:#?}"
-    );
-    let (failures, ..) = ledger::with_exceptions(exceptions, || {
-        tally_of(parse(Some("on:root,child,ir-hard")), &[Kind::Root, Kind::Child])
-    })?;
-    ensure!(failures.is_empty(), "{failures:#?}");
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // G-6: the all-declined coverage rules bind only the kinds named in a list
 // (ruling 18:11Z, in the sense of D1)
 // ---------------------------------------------------------------------------
-
-/// One diagram under `switch` whose one root record declined by design
-/// (`code`, frame K1): the ledger's result (Err: the diagram failed) and its
-/// lines.
-fn one_declined_root(switch: Switch, code: &str) -> (Result<Option<serde_json::Value>>, Vec<String>) {
-    with_switch(switch, || {
-        with_hole_cut(HoleCut::Form, || {
-            let _ = ledger::take_lines();
-            let opened = ledger::DiagramLedger::open("u8-g6", "000001").expect("a ledger");
-            ledger::record_shaped(Kind::Root, "K1", Some(code), switch.mode);
-            let closed = opened.close(true);
-            (closed, ledger::take_lines())
-        })
-    })
-}
-
-/// A default / bare kind whose every record is a designed decline (the
-/// one-record uvind_head case of helper VH 2's L1, on a root record): the
-/// diagram passes, outcome `declined`, the notice; an explicit list fails it
-/// `uncovered` as before; an exception naming the code makes it `excepted`.
-#[test]
-fn all_declined_binds_listed_kinds_only() -> Result<()> {
-    for switch in [Switch::DEFAULT_ON, parse(Some("on")), parse(Some("check"))] {
-        let (closed, lines) = one_declined_root(switch, "uvind_head");
-        let evidence = closed.map_err(|error| eyre!("{switch:?}: {error}"))?.ok_or_else(|| eyre!("no evidence"))?;
-        ensure!(
-            evidence["outcome"] == "ok" && evidence["kinds"]["root"]["outcome"] == "declined",
-            "{switch:?}: {evidence}"
-        );
-        ensure!(
-            lines.iter().any(|line| line.starts_with("UNCONTRACTED_NOTICE ")
-                && line.contains("kind root: all 1 records declined by design (uvind_head:1); contracted value used")),
-            "{switch:?}: {lines:#?}"
-        );
-        // the run tally: covered (no diagram-rule failure)
-        let failures = with_switch(switch, || {
-            with_hole_cut(HoleCut::Form, || {
-                let mut tally = ledger::RunTally::new().expect("on");
-                tally.add("u8-g6/000001", Some(&evidence), true);
-                tally.failures()
-            })
-        });
-        ensure!(
-            !failures.iter().any(|failure| failure.contains("the counterterm is nonzero")),
-            "{switch:?}: {failures:#?}"
-        );
-    }
-    for value in ["on:root,child,ir-hard", "check:root"] {
-        let (closed, _) = one_declined_root(parse(Some(value)), "uvind_head");
-        let error = closed.expect_err(value).to_string();
-        ensure!(
-            error.contains("outcome=uncovered") && error.contains("all 1 records declined"),
-            "{value}: {error}"
-        );
-    }
-    let exceptions = ledger::parse_exceptions("u8-g6\troot\tuvind_head\ta constructed uvind record\n")
-        .map_err(|error| eyre!(error))?;
-    let (closed, _) = ledger::with_exceptions(exceptions, || {
-        one_declined_root(parse(Some("on:root,child,ir-hard")), "uvind_head")
-    });
-    let evidence = closed?.ok_or_else(|| eyre!("no evidence"))?;
-    ensure!(evidence["kinds"]["root"]["outcome"] == "excepted", "{evidence}");
-    Ok(())
-}
-
-/// The setting-wide class rule: a default kind's records of one class all
-/// declined with a setting's code are a notice, not a failure (diagram and
-/// run); a listed kind fails as before.
-#[test]
-fn setting_wide_classes_bind_listed_kinds_only() -> Result<()> {
-    let code = uncontracted::SETTING_CODES[0];
-    let (closed, lines) = one_declined_root(Switch::DEFAULT_ON, code);
-    let evidence = closed?.ok_or_else(|| eyre!("no evidence"))?;
-    ensure!(evidence["outcome"] == "ok", "{evidence}");
-    ensure!(lines.iter().any(|line| line.starts_with("UNCONTRACTED_NOTICE ")), "{lines:#?}");
-    let (failures, notices) = with_switch(Switch::DEFAULT_ON, || {
-        with_hole_cut(HoleCut::Form, || {
-            let mut tally = ledger::RunTally::new().expect("on");
-            tally.add("u8-g6/000001", Some(&evidence), true);
-            (tally.failures(), tally.notices())
-        })
-    });
-    ensure!(
-        !failures.iter().any(|failure| failure.contains("-shaped records over the run declined")),
-        "{failures:#?}"
-    );
-    ensure!(
-        notices.iter().any(|notice| notice.contains("K1-shaped records over the run declined with a setting's code")),
-        "{notices:#?}"
-    );
-    let (closed, _) = one_declined_root(parse(Some("on:root")), code);
-    ensure!(closed.is_err(), "a listed kind passed");
-    Ok(())
-}

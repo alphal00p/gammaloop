@@ -74,8 +74,8 @@ use super::super::{
     GraphRegion, expression::RStarIntegrand, top_mass::TopMassTerms, uncontracted_ledger,
 };
 use super::{
-    Attempt, Decline, EdgeInfo, Frame, Kind, Mode, Outcome, Site, check_failure, child_frame,
-    closed_cycles, compare, edge_table, error_failure, insertion_masses, is_budget_text,
+    Attempt, Decline, EdgeInfo, Frame, Kind, Mode, Outcome, Site, child_frame,
+    closed_cycles, edge_table, error_failure, insertion_masses, is_budget_text,
     is_unknown_master_text, mentions_mass, q_coefficients, report, slots_of, switch,
     tally_unknown_masters, unknown_masters_failure, valid_order,
 };
@@ -391,13 +391,9 @@ pub(crate) fn scoped<T>(
 /// terms other than keep, an `additional_normalization` other than 1. An
 /// error with the kind enabled, never a fallback.
 fn settings_refusal(graph: &str, closed: Option<bool>, uv: &UVgenerationSettings) -> Result<()> {
-    #[cfg(test)]
-    if !SETTINGS_CHECK.with(std::cell::Cell::get) {
-        return Ok(());
-    }
     let refuse = |why: String| {
         Err(eyre!(
-            "UNCONTRACTED kind=surrogate graph={graph} outcome=error:surrogate_settings: {why}: every record of the surrogate would decline by design; run the kind with the production settings or drop it from the list"
+            "UNCONTRACTED kind=surrogate graph={graph} outcome=error:surrogate_settings: {why}: every record of the surrogate would be refused; run the kind with the production settings or drop it from the list"
         ))
     };
     if closed == Some(false) {
@@ -1835,10 +1831,9 @@ fn attempt_direct(
 /// The direct integral of a surrogate at <= 4 loops (`graph`, `loops`):
 /// `today` is `integrate_propagator(surrogate)`. Off: `today`, nothing else
 /// (with `GAMMALOOP_UNCONTRACTED_TIMING=1` also its occurrence's timing
-/// line). On / check with `surrogate` enabled: one record (a site of the
-/// diagram's ledger; outside one an error); on: vakint's value, or today's
-/// for a designed decline; check: ours first, then today's, compared
-/// through `ε^-1`, today's returned. An error outcome fails the diagram.
+/// line). On with `surrogate` enabled: one record (a site of the diagram's
+/// ledger; outside one an error), vakint's value; a refusal is an error
+/// outcome and fails the diagram (no designed declines).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn direct(
     provenance: Option<&Arc<Provenance>>,
@@ -1879,62 +1874,12 @@ pub(crate) fn direct(
     uncontracted_ledger::k5_site(kind, &graph.name)?;
     let hook = uncontracted_ledger::hook(graph, kind, 0, true, term);
     uncontracted_ledger::expect(kind);
-    let started = Instant::now();
     let attempt = with_context(provenance.clone(), || {
         attempt_direct(provenance, graph, model, vakint, uv, loops, switch.mode)
     })?;
     #[cfg(test)]
     let attempt = uncontracted_ledger::inject(attempt);
-    let uncontracted_elapsed = started.elapsed();
-    if switch.mode == Mode::Check {
-        if attempt.is_error() {
-            report(&attempt, None);
-            finish_hook(hook, &attempt.outcome_name());
-            return Err(super::super::ir_dirac::diagnostic_failure(error_failure(
-                &attempt,
-                switch.mode,
-            )));
-        }
-        let today_started = Instant::now();
-        let today = match today() {
-            Ok(today) => today,
-            Err(error) => {
-                report(&attempt, None);
-                finish_hook(hook, "failed");
-                return Err(error);
-            }
-        };
-        let check = attempt.value().map(|ours| {
-            compare(
-                &today,
-                &ours,
-                GS.dim_epsilon,
-                attempt.order,
-                today_started.elapsed().as_secs_f64(),
-                uncontracted_elapsed.as_secs_f64(),
-            )
-        });
-        report(&attempt, check.as_ref());
-        finish_hook(
-            hook,
-            &if check.is_some() {
-                "check".to_owned()
-            } else {
-                attempt.outcome_name()
-            },
-        );
-        if let Some(check) = &check
-            && !check.equal
-        {
-            return Err(super::super::ir_dirac::diagnostic_failure(check_failure(
-                &attempt,
-                check,
-                GS.dim_epsilon,
-            )));
-        }
-        return Ok(today);
-    }
-    report(&attempt, None);
+    report(&attempt);
     if attempt.is_error() {
         finish_hook(hook, &attempt.outcome_name());
         return Err(super::super::ir_dirac::diagnostic_failure(error_failure(
@@ -1942,37 +1887,12 @@ pub(crate) fn direct(
             switch.mode,
         )));
     }
-    match attempt.value() {
-        Some(value) => {
-            finish_hook(hook, &attempt.outcome_name());
-            Ok(value)
-        }
-        None => {
-            let value = today();
-            finish_hook(hook, &attempt.outcome_name());
-            value
-        }
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    static SETTINGS_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-}
-
-/// Tests: run `f` WITHOUT the K5 site's settings check (to show what the
-/// ledger's generic rules alone catch).
-#[cfg(test)]
-pub(crate) fn without_settings_check<T>(f: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let previous = self.0;
-            SETTINGS_CHECK.with(|slot| slot.set(previous));
-        }
-    }
-    let _restore = Restore(SETTINGS_CHECK.with(|slot| slot.replace(false)));
-    f()
+    // every attempt that is not an error has a value (no designed declines)
+    let value = attempt
+        .value()
+        .ok_or_else(|| eyre::eyre!("K5 direct record of {}: no value", attempt.graph))?;
+    finish_hook(hook, &attempt.outcome_name());
+    Ok(value)
 }
 
 /// Tests: run `f` with `provenance` as this thread's surrogate context.

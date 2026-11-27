@@ -6,8 +6,7 @@
 //! (results/consolidation/wh-fixtures): the emitted record equals the
 //! fixture's `input.txt` up to canonical order (atoms by expanded
 //! difference), its value equals `value.txt` through `valid_through`, and
-//! check mode (both paths, pole parts compared) passes and returns today's
-//! value.
+//! the diagram's value in mode on equals mode off's.
 //!
 //! The fixture diagrams' colour branch is the fixture's: every vertex and
 //! propagator factor that a fixture record states replaces the
@@ -18,16 +17,16 @@
 //! and vertex FACTORS (it tests momenta, half-edges, `ct:` nodes,
 //! insertions, projector, prefactor, Taylor step, cycles and depth); the
 //! values against `value.txt` stay independent. The factor extraction is
-//! tested by the check-mode PRODUCT identity (the record's factors multiply
-//! back to the site's numerator) on diagrams WITHOUT injection:
-//! `k1_check_equals_off` (L2 0/8/12, L3 185) and `k1_check_equals_off_l4_*`
-//! (L4 40/42/49/100), colour-factored as they are.
+//! tested through the diagram value (mode on equals off) on diagrams WITHOUT
+//! injection: `k1_on_equals_off` (L2 0/8/12, L3 185) and
+//! `k1_on_equals_off_l4_*` (L4 40/42/49/100), colour-factored as they are.
+//! (The check mode's per-record PRODUCT identity went with the check mode,
+//! tag `pre-removal/designed-declines`.)
 //!
-//! Every run states its expectations by outcome (U7a review B2): the designed
-//! declines it expects, by code and count; every other attempt evaluated by
-//! vakint and, in check mode, compared equal; no error outcome (the runs are
-//! strict, `GAMMALOOP_UNCONTRACTED_STRICT` on); mode on agrees with off on
-//! the diagram's poles.
+//! Every run states its expectations by outcome (U7a review B2): every
+//! attempt evaluated by vakint (there are no designed declines; a refusal is
+//! an error and fails the run); mode on agrees with off on the diagram's
+//! poles.
 //!
 //! Data: `testdata/u7a/` (k1-root, k1-root-rc and its r_c = 0 control, the
 //! K2 fixtures and site values, the insertion-split records, the L3 016 Δ,
@@ -73,7 +72,7 @@ use super::{
     boundary::{BoundaryMode, ClosedRootNormalization, with_boundary_mode},
     recursive_tests::{colour_factored, load, settings},
     uncontracted::{
-        self, Captured, Conservation, DESIGNED_LOCAL, Decline, Kind, Mode, Switch, agree,
+        self, Captured, Conservation, Kind, Mode, Switch, agree,
         conserve, is_unknown_master_text, split_insertion, split_root_factor, with_capture,
         with_strict, with_switch,
     },
@@ -296,80 +295,32 @@ fn root_run_with(
     Ok((value?, captured, usize::from(plan.marked_edge)))
 }
 
-/// What a run's attempts must be (U7a review B2): exactly the designed
-/// `declines` (code, count; codes as in `outcome=declined:<code>`), every
-/// other attempt evaluated by vakint (or a zero insertion) and, `checked`,
-/// compared equal; at least one record evaluated. An error outcome never
-/// reaches here (a strict or check run fails on it).
-fn expect_outcomes(
-    what: &str,
-    captured: &[Captured],
-    declines: &[(&str, usize)],
-    checked: bool,
-) -> Result<()> {
-    let mut census = BTreeMap::<String, usize>::new();
+/// What a run's attempts must be: every attempt evaluated by vakint (or a
+/// zero insertion), at least one record evaluated. There are no designed
+/// declines (tag `pre-removal/designed-declines`): `declines` must be empty,
+/// a refusal is an error and fails the run before it reaches here.
+fn expect_outcomes(what: &str, captured: &[Captured], declines: &[(&str, usize)]) -> Result<()> {
+    ensure!(
+        declines.iter().all(|(_, n)| *n == 0),
+        "{what}: designed declines {declines:?} no longer exist (a refusal is an error)"
+    );
     for attempt in captured {
         eprintln!(
-            "U7A_ATTEMPT {what} graph={} kind={} id={} outcome={} identical={:?} equal={:?} conserved={}",
+            "U7A_ATTEMPT {what} graph={} kind={} id={} outcome={} conserved={}",
             attempt.graph,
             attempt.kind.as_str(),
             attempt.id,
             attempt.outcome,
-            attempt.identical,
-            attempt.equal,
             attempt.conserved
         );
-        match attempt.outcome.as_str() {
-            "uncontracted" | "zero" => {
-                if checked {
-                    ensure!(
-                        attempt.equal == Some(true),
-                        "{what}: {} id {} was not compared equal ({:?})",
-                        attempt.kind.as_str(),
-                        attempt.id,
-                        attempt.equal
-                    );
-                    // requirement 15: an identical=false record records its
-                    // first difference (none: a respelling), above the
-                    // record's order
-                    use uncontracted::FirstDifference;
-                    let first = attempt.first_difference;
-                    let recorded = match (attempt.identical, first) {
-                        (Some(_), Some(FirstDifference::None)) => true,
-                        (Some(false), Some(FirstDifference::At(k))) => k > attempt.order,
-                        _ => false,
-                    };
-                    ensure!(
-                        recorded,
-                        "{what}: {} id {} first difference {first:?} with identical={:?} order {}",
-                        attempt.kind.as_str(),
-                        attempt.id,
-                        attempt.identical,
-                        attempt.order
-                    );
-                }
-            }
-            outcome => {
-                let code = outcome.strip_prefix("declined:").ok_or_else(|| {
-                    eyre!(
-                        "{what}: {} id {} outcome {outcome}",
-                        attempt.kind.as_str(),
-                        attempt.id
-                    )
-                })?;
-                *census.entry(code.to_owned()).or_default() += 1;
-            }
-        }
+        ensure!(
+            matches!(attempt.outcome.as_str(), "uncontracted" | "zero"),
+            "{what}: {} id {} outcome {}",
+            attempt.kind.as_str(),
+            attempt.id,
+            attempt.outcome
+        );
     }
-    let expected = declines
-        .iter()
-        .filter(|(_, n)| *n > 0)
-        .map(|(code, n)| ((*code).to_owned(), *n))
-        .collect::<BTreeMap<_, _>>();
-    ensure!(
-        census == expected,
-        "{what}: the declines {census:?} are not the expected {expected:?}"
-    );
     ensure!(
         captured.iter().any(|a| a.outcome == "uncontracted"),
         "{what}: no record was evaluated by vakint"
@@ -377,10 +328,11 @@ fn expect_outcomes(
     Ok(())
 }
 
-/// One diagram under the switch with `kinds` enabled: check (the attempts
-/// as [`expect_outcomes`]) and, `full`, also off (nothing reported; check
-/// returns its value) and mode on (the same outcomes; the diagram's poles
-/// equal off's). The attempts of the check run.
+/// One diagram under the switch with `kinds` enabled: mode on (the attempts
+/// as [`expect_outcomes`], counted by the diagram's summaries) and, `full`,
+/// also off (nothing reported), the diagram's value on equal to off's. (The
+/// check mode that compared every record with today's in one run is
+/// removed, tag `pre-removal/designed-declines`.) The attempts of the on run.
 fn checked_run(
     what: &str,
     diagram: &feynkit_graph::FeynmanDiagram,
@@ -390,8 +342,8 @@ fn checked_run(
     full: bool,
 ) -> Result<Vec<Captured>> {
     uncontracted::take_summaries();
-    let (checked, captured, _) = root_run_with(diagram, Switch::new(Mode::Check, kinds), vakint)?;
-    expect_outcomes(&format!("{what} check"), &captured, declines, true)?;
+    let (value, captured, _) = root_run_with(diagram, Switch::new(Mode::On, kinds), vakint)?;
+    expect_outcomes(&format!("{what} on"), &captured, declines)?;
     // the diagram's UNCONTRACTED_SUMMARY counts every attempt of the run
     let summaries = uncontracted::take_summaries();
     let field = |line: &str, key: &str| -> Option<usize> {
@@ -406,25 +358,16 @@ fn checked_run(
             .map(|line| field(line, key).unwrap_or(0))
             .sum::<usize>()
     };
-    let compared = captured.iter().filter(|a| a.equal.is_some()).count();
     ensure!(
         !summaries.is_empty()
             && sum("attempted") == captured.len()
-            && sum("compared") == compared
-            && sum("equal") == compared
             && summaries.iter().all(|line| line.contains(" error=none ")),
-        "{what}: the summaries {summaries:#?} do not count the {} attempts ({compared} compared)",
+        "{what}: the summaries {summaries:#?} do not count the {} attempts",
         captured.len()
     );
     if full {
         let (off, nothing, _) = root_run_with(diagram, Switch::OFF, vakint)?;
         ensure!(nothing.is_empty(), "{what}: mode off reports nothing");
-        ensure!(
-            checked == off,
-            "{what}: check mode returns today's value\noff   {off}\ncheck {checked}"
-        );
-        let (value, attempts, _) = root_run_with(diagram, Switch::new(Mode::On, kinds), vakint)?;
-        expect_outcomes(&format!("{what} on"), &attempts, declines, false)?;
         ensure!(
             atoms_agree(&value, &off),
             "{what}: mode on differs from off\noff {off}\non  {value}"
@@ -687,30 +630,29 @@ fn compare_fixture_of(
         "{what}: outcome {}",
         attempt.outcome
     );
-    let value = attempt
-        .value
-        .as_ref()
-        .ok_or_else(|| eyre!("{what}: no value"))?;
+    // a K3 record of mode on is a LINEAR record (Σ C_j S_j, lane irlin): its
+    // captured value is not the integral; the record itself is evaluated by
+    // vakint's factorised entry here (the oracle), against the stored value
+    let oracle;
+    let value = if kind == Kind::IrHard {
+        oracle = super::uncontracted_oracle_tests::oracle_value(
+            &Vakint::new()?,
+            attempt.text.as_ref().unwrap(),
+            attempt.id,
+        )?;
+        &oracle
+    } else {
+        attempt
+            .value
+            .as_ref()
+            .ok_or_else(|| eyre!("{what}: no value"))?
+    };
     let expected = fixture_value(value_text);
     let order = valid_through(value_text);
-    if let Some(contracted) = &attempt.contracted {
-        ensure!(
-            equal_through(contracted, &expected, order)?,
-            "{what}: today's value differs from value.txt through eps^{order} (the fixture is not this branch)\ntoday  {contracted}\ntheirs {expected}"
-        );
-    }
     ensure!(
         equal_through(value, &expected, order)?,
         "{what}: the value differs from value.txt through eps^{order}\nours  {value}\ntheirs {expected}"
     );
-    if let Some(equal) = attempt.equal {
-        ensure!(equal, "{what}: check mode equal=false");
-        eprintln!(
-            "U7A_FIXTURE {what} id={} identical={} equal={equal}",
-            attempt.id,
-            attempt.identical.unwrap_or(false)
-        );
-    }
     Ok(())
 }
 
@@ -762,17 +704,15 @@ fn switch_parses_every_form() {
     assert!(!on.enabled(Kind::Surrogate) && !on.enabled(Kind::Quotient));
     assert_eq!(on.enabled_kinds(), uncontracted::DEFAULT_KINDS.to_vec());
     assert_eq!(Switch::parse(Some("1")), Ok(on));
-    let check = Switch::parse(Some("check")).unwrap();
-    assert_eq!(check.mode, Mode::Check);
     assert_eq!(
-        check.enabled_kinds(),
+        on.enabled_kinds(),
         vec![Kind::Root, Kind::Child, Kind::IrHard]
     );
     // a list enables the same kinds, but binds them (U8): not equal
-    let listed = Switch::parse(Some("check:a,b,c")).unwrap();
-    assert_eq!(listed.enabled_kinds(), check.enabled_kinds(), "letter aliases");
-    assert_ne!(listed, check);
-    assert_eq!(listed.explicit_kinds(), check.enabled_kinds());
+    let listed = Switch::parse(Some("on:a,b,c")).unwrap();
+    assert_eq!(listed.enabled_kinds(), on.enabled_kinds(), "letter aliases");
+    assert_ne!(listed, on);
+    assert_eq!(listed.explicit_kinds(), on.enabled_kinds());
     let root = Switch::parse(Some("on:root, root")).unwrap();
     assert_eq!(root.enabled_kinds(), vec![Kind::Root], "duplicates ignored");
     // U7c: `surrogate` is built (listed only); lane quotient: `quotient` is
@@ -796,11 +736,11 @@ fn switch_parses_every_form() {
         Some("#uncontracted=ir-hard,quotient"),
         "an IR hard part's and a quotient's values reach the Δ of their child"
     );
-    let mixed = Switch::parse(Some("check:c,root,f")).unwrap();
+    let mixed = Switch::parse(Some("on:c,root,f")).unwrap();
     assert_eq!(mixed.enabled_kinds(), vec![Kind::Root, Kind::IrHard]);
     assert_eq!(
         mixed.line(),
-        "UNCONTRACTED_SWITCH mode=check kinds=root,ir-hard inert=insertion"
+        "UNCONTRACTED_SWITCH mode=on kinds=root,ir-hard inert=insertion"
     );
     assert_eq!(
         on.line(),
@@ -812,8 +752,9 @@ fn switch_parses_every_form() {
         "on:bogus",
         "on:root,",
         "off:root",
-        "check:root,,child",
-        "checks",
+        "on:root,,child",
+        "check",
+        "check:root",
     ] {
         let error = Switch::parse(Some(bad)).expect_err(bad);
         assert!(error.contains(uncontracted::VARIABLE), "{error}");
@@ -842,16 +783,8 @@ fn cache_suffix_only_when_enabled() {
         key,
     );
     assert_eq!(all, format!("{off}#uncontracted=child,ir-hard"));
-    let check_all = with_switch(
-        Switch::new(Mode::Check, &[Kind::Root, Kind::Child, Kind::IrHard]),
-        key,
-    );
-    assert_eq!(check_all, off, "check mode leaves the key alone (K3 too)");
     let root = with_switch(Switch::new(Mode::On, &[Kind::Root]), key);
     assert_eq!(root, off, "on:root leaves the key alone");
-    // check mode: every value is today's, the key too
-    let check = with_switch(Switch::new(Mode::Check, &[Kind::Child, Kind::Root]), key);
-    assert_eq!(check, off, "check mode leaves the key alone");
     let inert = with_switch(Switch::new(Mode::On, &[Kind::Insertion]), key);
     assert_eq!(inert, off);
     assert_eq!(
@@ -861,8 +794,7 @@ fn cache_suffix_only_when_enabled() {
 }
 
 /// Off mode builds nothing for the closed children either: their closure
-/// data (a clone of the normalisation) exists only with the switch on or
-/// check.
+/// data (a clone of the normalisation) exists only with the switch on.
 #[test]
 fn closure_data_only_when_enabled() {
     let normalization = parse("1/4");
@@ -877,160 +809,10 @@ fn closure_data_only_when_enabled() {
         })
     };
     assert!(data(Switch::OFF).is_none(), "off clones nothing");
-    for mode in [Mode::On, Mode::Check] {
-        let data = data(Switch::new(mode, &ROOT_CHILD)).expect("on / check record it");
-        assert_eq!(data.kind, uncontracted::ChildClosure::DiracSelfEnergy);
-        assert_eq!(data.normalization, normalization);
-        assert_eq!(data.open.as_ref(), Some(&nu));
-    }
-}
-
-/// The designed refusals are a closed list (U7a review B1): the emitter's
-/// codes, and vakint's frozen-list rows by variant AND detail prefix; every
-/// other refusal (the entry's wrapped internal failures, the reader's
-/// syntax errors, our own bugs) is an error.
-#[test]
-fn designed_refusals_are_a_closed_list() {
-    use vakint::p_integral::factorized::FactorizedError as E;
-    let closure = |detail: &str| E::Closure {
-        detail: detail.into(),
-    };
-    for (error, code) in [
-        (
-            closure(
-                "the projector Q(1, mink(D, a)) is not homogeneous in the external momenta (every summand must carry the same number)",
-            ),
-            "vakint:projector_inhomogeneous",
-        ),
-        (
-            E::Ports {
-                detail: "a compact slash gamma(a, b, Q(x, mink(D))) in the projector".into(),
-            },
-            "vakint:compact_slash",
-        ),
-        (
-            closure(
-                "open slot bis(4,hedge(3,1)) is not a Lorentz slot (open bispinor ports are not supported; close the line with the projector)",
-            ),
-            "vakint:open_spinor",
-        ),
-        (
-            E::Insertion {
-                vertex: 3,
-                detail: "contains a mass symbol gammalooprs::rstar_mass_squared".into(),
-            },
-            "vakint:insertion_mass_symbol",
-        ),
-        (
-            E::Gamma5 {
-                location: "edge 3".into(),
-                tensor: "gamma5".into(),
-            },
-            "vakint:gamma5",
-        ),
-        // the frozen list's ADDENDUM: the backstop behind `one_loop_tree_cut`
-        (
-            closure("every line is massive: not a closure"),
-            "vakint:all_massive",
-        ),
-    ] {
-        let decline = Decline::vakint(&error);
-        assert!(decline.designed, "{error}");
-        assert_eq!(decline.code, code, "{error}");
-    }
-    for (error, code) in [
-        // the entry's internal failures (closure.rs 1212 / 1294 / 1317 / 1334)
-        // and every Closure detail without a designed row (requirements 13
-        // and 14)
-        (closure("lowering: no key plan"), "vakint:Closure"),
-        (
-            closure("truncating the insertion product: x"),
-            "vakint:Closure",
-        ),
-        (
-            E::Insertion {
-                vertex: 2,
-                detail: "half-edge 9 is not in the graph".into(),
-            },
-            "vakint:Insertion",
-        ),
-        (
-            E::Ports {
-                detail: "port x does not occur in the factors".into(),
-            },
-            "vakint:Ports",
-        ),
-        (
-            E::TextSyntax {
-                line: 3,
-                detail: "x".into(),
-            },
-            "vakint:TextSyntax",
-        ),
-        (
-            E::MomentumNotConserved {
-                vertex: 1,
-                residual: vec![1],
-            },
-            "vakint:MomentumNotConserved",
-        ),
-        (
-            E::Evaluation {
-                detail: "vacuum: 2 massive lines among 3 lines".into(),
-            },
-            "vakint:Evaluation",
-        ),
-    ] {
-        let decline = Decline::vakint(&error);
-        assert!(!decline.designed, "{error}");
-        assert_eq!(decline.code, code, "{error}");
-    }
-    for code in [
-        "routing",
-        "crown",
-        "missing_child",
-        "product_mismatch",
-        "text",
-        "taylor",
-        "closure_data_missing",
-        "normalisation_mismatch",
-        "finish_tensor",
-        "vakint:Empty",
-        // the record builder's states (helper VH round 2, R2-I3)
-        "sigma",
-        "root_crown_paired",
-        "root_normalisation_momentum",
-        // K3 (U7b): no new designed code; these two are bugs
-        "ir_hard_site_missing",
-        "ir_dirac_closure",
-    ] {
-        assert!(
-            !DESIGNED_LOCAL.contains(&code),
-            "{code} is a bug, not designed"
-        );
-    }
-    // U7b adds no designed refusal; the U7a delta adds `one_loop_tree_cut`
-    // R2-I3 removes `sigma`, `root_crown_paired`, `root_normalisation_momentum`;
-    // the second rebase (gated G-D, IRH (iii)) adds `factor_eps_pole`;
-    // U7c (K5) adds `surrogate_ir_hard`, `surrogate_split_chain` and
-    // `surrogate_hole_cut`; U8 condition (i) adds `uvind_head`; the K5
-    // analytic-line work adds `surrogate_analytic_line`; lane nocontract
-    // removes vakint's `taylor_degree` row (no degree cap) and replaces
-    // `projector_momentum` by `projector_inhomogeneous`
-    // lane sites removes `one_loop_tree_cut` (vakint's one-loop tadpole closure; lane quotient3 removed the F14 stop-gap)
-    // lane sites2 adds `vertex_mass_symbol` (B L4 55)
-    assert_eq!(DESIGNED_LOCAL.len(), 18, "{DESIGNED_LOCAL:?}");
-    assert!(DESIGNED_LOCAL.contains(&"vertex_mass_symbol"));
-    assert!(!DESIGNED_LOCAL.contains(&"one_loop_tree_cut"));
-    assert_eq!(uncontracted::DESIGNED_VAKINT.len(), 8);
-    for code in [
-        "open_root",
-        "insertion_mass_symbol",
-        "factor_eps_pole",
-        "uvind_head",
-    ] {
-        assert!(DESIGNED_LOCAL.contains(&code), "{code}");
-    }
+    let data = data(Switch::new(Mode::On, &ROOT_CHILD)).expect("on records it");
+    assert_eq!(data.kind, uncontracted::ChildClosure::DiracSelfEnergy);
+    assert_eq!(data.normalization, normalization);
+    assert_eq!(data.open.as_ref(), Some(&nu));
 }
 
 #[test]
@@ -1447,12 +1229,9 @@ fn k1_root_rc_fixture() -> Result<()> {
 }
 
 /// The factor test (U7a review I1, I3): production diagrams colour factored
-/// as they are, NO fixture factor injected, so the check mode's PRODUCT
-/// identity tests the factor extraction; every root and child record is
-/// compared equal except the stated declines (the single-propagator
-/// remainders, a one-loop massive tadpole after the Taylor step, that the
-/// emitter declines itself, `one_loop_tree_cut`); check returns today's
-/// value; mode on == off on the diagram's poles.
+/// as they are, NO fixture factor injected, so the diagram value tests the
+/// factor extraction: every root and child record is taken (no declines) and
+/// mode on == off on the diagram's poles.
 fn equals_off(what: &str, dot: &str, declines: &[(&str, usize)]) -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
@@ -1463,7 +1242,7 @@ fn equals_off(what: &str, dot: &str, declines: &[(&str, usize)]) -> Result<()> {
 }
 
 #[test]
-fn k1_check_equals_off() -> Result<()> {
+fn k1_on_equals_off() -> Result<()> {
     for (name, dot, declines) in [
         ("L2/0", include_str!("testdata/l2-d0.dot"), &[][..]),
         ("L2/8", include_str!("testdata/l2-d8.dot"), &[][..]),
@@ -1475,99 +1254,18 @@ fn k1_check_equals_off() -> Result<()> {
     Ok(())
 }
 
-/// REC-LEAN R1a: ON evaluates exactly the record CHECK reads back. One
-/// diagram, kinds root and child, run in check and in on with every record
-/// captured where [`uncontracted::read_back`] decides
-/// ([`uncontracted::assert_on_evaluates_what_check_reads`]: each built record
-/// is a fixed point of vakint's reader or is read back, a fixed point reads
-/// back EQUAL, on evaluates the record check reads back); then the record
-/// VALUES: every attempt of on has the outcome and the value of the same
-/// attempt in check (vakint's value of the same record). The reader changes
-/// of the check run, by name.
-fn on_evaluates_what_check_reads(what: &str, dot: &str) -> Result<BTreeMap<String, usize>> {
-    with_production_piece_limit(|| -> Result<BTreeMap<String, usize>> {
-        test_initialise()?;
-        let diagram = colour_factored(&load(dot)?)?;
-        let vakint = Vakint::new()?;
-        let (checked, check_reads) = uncontracted::with_read_backs(|| {
-            root_run_with(&diagram, Switch::new(Mode::Check, &ROOT_CHILD), &vakint)
-        });
-        let (_, check_attempts, _) = checked?;
-        let (on, on_reads) = uncontracted::with_read_backs(|| {
-            root_run_with(&diagram, Switch::new(Mode::On, &ROOT_CHILD), &vakint)
-        });
-        let (_, on_attempts, _) = on?;
-        ensure!(!on_reads.is_empty(), "{what}: no record written");
-        let changes =
-            uncontracted::assert_on_evaluates_what_check_reads(what, &on_reads, &check_reads)?;
-        let values = |attempts: &[Captured]| {
-            attempts
-                .iter()
-                .map(|a| {
-                    (
-                        a.kind,
-                        a.graph.clone(),
-                        a.id,
-                        a.outcome.clone(),
-                        a.value.clone(),
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        ensure!(
-            values(&on_attempts) == values(&check_attempts),
-            "{what}: on and check give other record outcomes or values"
-        );
-        eprintln!(
-            "REC_LEAN_READBACK {what} records={} attempts={} changes={changes:?}",
-            on_reads.len(),
-            on_attempts.len()
-        );
-        Ok(changes)
-    })
-}
-
 #[test]
-fn on_evaluates_what_check_reads_l2_l3() -> Result<()> {
-    for (name, dot) in [
-        ("L2/0", include_str!("testdata/l2-d0.dot")),
-        ("L2/8", include_str!("testdata/l2-d8.dot")),
-        ("L2/12", include_str!("testdata/l2-d12.dot")),
-        ("L3/185", include_str!("testdata/l3-d185.dot")),
-        ("L3/36", include_str!("testdata/u7a/l3-d036.dot")),
-    ] {
-        on_evaluates_what_check_reads(name, dot)?;
-    }
-    Ok(())
-}
-
-#[test]
-fn on_evaluates_what_check_reads_l4_40() -> Result<()> {
-    on_evaluates_what_check_reads("L4/40", include_str!("testdata/u7a/l4-d040.dot")).map(|_| ())
-}
-
-#[test]
-fn on_evaluates_what_check_reads_l4_49() -> Result<()> {
-    on_evaluates_what_check_reads("L4/49", include_str!("testdata/u7a/l4-d049.dot")).map(|_| ())
-}
-
-#[test]
-fn on_evaluates_what_check_reads_l4_100() -> Result<()> {
-    on_evaluates_what_check_reads("L4/100", include_str!("testdata/u7a/l4-d100.dot")).map(|_| ())
-}
-
-#[test]
-fn k1_check_equals_off_l4_40() -> Result<()> {
+fn k1_on_equals_off_l4_40() -> Result<()> {
     equals_off("L4/40", include_str!("testdata/u7a/l4-d040.dot"), &[])
 }
 
 #[test]
-fn k1_check_equals_off_l4_42() -> Result<()> {
+fn k1_on_equals_off_l4_42() -> Result<()> {
     equals_off("L4/42", include_str!("testdata/u7a/l4-d042.dot"), &[])
 }
 
 #[test]
-fn k1_check_equals_off_l4_49() -> Result<()> {
+fn k1_on_equals_off_l4_49() -> Result<()> {
     equals_off(
         "L4/49",
         include_str!("testdata/u7a/l4-d049.dot"),
@@ -1578,7 +1276,7 @@ fn k1_check_equals_off_l4_49() -> Result<()> {
 }
 
 #[test]
-fn k1_check_equals_off_l4_100() -> Result<()> {
+fn k1_on_equals_off_l4_100() -> Result<()> {
     // the first colour row: the one-loop tadpole remainder (id 8) has a zero
     // insertion (outcome zero)
     equals_off("L4/100", include_str!("testdata/u7a/l4-d100.dot"), &[])
@@ -1638,9 +1336,8 @@ fn conservation_on_l3_016() -> Result<()> {
         };
         let (off, nothing) = run(Switch::OFF)?;
         ensure!(nothing.is_empty());
-        let (checked, captured) = run(Switch::new(Mode::Check, &ROOT_CHILD))?;
-        ensure!(checked == off, "check mode returns today's value");
-        expect_outcomes("L3 016 check", &captured, &[], true)?;
+        let (on, captured) = run(Switch::new(Mode::On, &ROOT_CHILD))?;
+        expect_outcomes("L3 016 on", &captured, &[])?;
         let conserved = captured
             .iter()
             .filter(|a| a.kind == Kind::Root && a.conserved > 0)
@@ -1666,12 +1363,6 @@ fn conservation_on_l3_016() -> Result<()> {
                 .iter()
                 .all(|i| !i.coefficient.contains_symbol(mass) && !i.factor.contains_symbol(mass)),
             "L3 016: a mass symbol survives in the record's insertion\n{text}"
-        );
-        let (on, attempts) = run(Switch::new(Mode::On, &ROOT_CHILD))?;
-        expect_outcomes("L3 016 on", &attempts, &[], false)?;
-        ensure!(
-            attempts.iter().any(|a| a.conserved == 1),
-            "L3 016 on: no conserved record"
         );
         ensure!(atoms_agree(&on, &off), "L3 016: mode on differs from off");
         Ok(())
@@ -1872,24 +1563,15 @@ fn k2_shapes_values() -> Result<()> {
                 if site_channels != by_name {
                     // the map is needed: by name, the raw site value differs
                     ensure!(
-                        !equal_through(attempt.contracted.as_ref().unwrap_or(value), &raw, -1)?,
+                        !equal_through(value, &raw, -1)?,
                         "{what}: the site value now agrees by name; drop its channel map {site_channels:?}"
-                    );
-                }
-                if let Some(contracted) = &attempt.contracted {
-                    ensure!(
-                        equal_through(contracted, &expected, -1)?,
-                        "{what}: today's value differs from the site value (not this branch)\ntoday {contracted}\nsite  {expected}"
                     );
                 }
                 ensure!(
                     equal_through(value, &expected, -1)?,
                     "{what}: the value differs from the site value through eps^-1\nours {value}\nsite {expected}\n{text}"
                 );
-                eprintln!(
-                    "U7A_K2 {what} id={} identical={:?} equal={:?}",
-                    attempt.id, attempt.identical, attempt.equal
-                );
+                eprintln!("U7A_K2 {what} id={}", attempt.id);
             }
             ensure!(
                 found == 1,
@@ -2060,8 +1742,8 @@ fn k1_quick_l4_100_fixtures() -> Result<()> {
 }
 
 /// k1-l5 L5-60 (the cheap five-loop set): fifteen boundary remainders, the
-/// four-loop cut through the beta's p library. Check mode only (about ten
-/// minutes on one core).
+/// four-loop cut through the beta's p library. Mode on against the fixture
+/// values only (about ten minutes on one core).
 #[test]
 #[ignore = "needs GAMMALOOP_U7A_FIXTURES_DIR and the p library; about 10 minutes"]
 fn k1_l5_60_fixtures() -> Result<()> {
@@ -2131,11 +1813,9 @@ fn k1_l5_34342_fixtures() -> Result<()> {
 // ([`fixture_branch`]: the first colour row's gluon propagators carry `-𝑖`
 // where the beta's branch has `+𝑖`), so "emitted == input.txt" is circular
 // for the FACTORS (U7a review I1); the factor extraction is tested by
-// `k3_check_equals_off` on the same diagrams WITHOUT injection, through the
-// check mode's PRODUCT identity (the record's factors multiply back to the
-// site's numerator `graph.numerator(remaining, contracted)`, else the strict
-// run fails with `error:product_mismatch`); the values against value.txt
-// stay independent.
+// `k3_on_equals_off` on the same diagrams WITHOUT injection, through the
+// diagram value (mode on equals off); the values against value.txt stay
+// independent.
 
 const IR_HARD: [Kind; 1] = [Kind::IrHard];
 const ALL_KINDS: [Kind; 3] = [Kind::Root, Kind::Child, Kind::IrHard];
@@ -2202,16 +1882,10 @@ fn checked_child_run(
     kinds: &[Kind],
     declines: &[(&str, usize)],
 ) -> Result<Vec<Captured>> {
-    let (checked, captured) = child_run(diagram, support, Switch::new(Mode::Check, kinds), vakint)?;
-    expect_outcomes(&format!("{what} check"), &captured, declines, true)?;
+    let (on, captured) = child_run(diagram, support, Switch::new(Mode::On, kinds), vakint)?;
+    expect_outcomes(&format!("{what} on"), &captured, declines)?;
     let (off, nothing) = child_run(diagram, support, Switch::OFF, vakint)?;
     ensure!(nothing.is_empty(), "{what}: mode off reports nothing");
-    ensure!(
-        checked == off,
-        "{what}: check mode returns today's Δ\noff   {off}\ncheck {checked}"
-    );
-    let (on, attempts) = child_run(diagram, support, Switch::new(Mode::On, kinds), vakint)?;
-    expect_outcomes(&format!("{what} on"), &attempts, declines, false)?;
     ensure!(
         atoms_agree(&on, &off),
         "{what}: mode on differs from off\noff {off}\non  {on}"
@@ -2434,49 +2108,13 @@ fn k3_kind_by_scope() {
     });
 }
 
-/// Check mode compares through the record's order: two values with the same
-/// poles but a different ε^0 part are equal for K1 / K2 (order -1) and differ
-/// for K3 at depth = loops + 1 (order 0); the valid order of a record.
+/// The order through which a record is valid: the poles for K1 / K2
+/// (order -1), ε^0 for K3 at depth = loops + 1.
 #[test]
-fn k3_check_compares_through_its_order() {
-    test_initialise().unwrap();
+fn a_record_is_valid_through_its_order() {
     assert_eq!(uncontracted::valid_order(2, 2), -1, "K1 / K2: the poles");
     assert_eq!(uncontracted::valid_order(2, 1), 0, "k3-hs");
     assert_eq!(uncontracted::valid_order(3, 2), 0, "k3-dirac");
-    let e = Atom::var(epsilon());
-    let a = Atom::var(symbol!("u7b_test_a"));
-    let today = &a / &e + Atom::num(3) + Atom::num(5) * &e;
-    let finite = &a / &e + Atom::num(4) + Atom::num(5) * &e;
-    let higher = &a / &e + Atom::num(3) + Atom::num(7) * &e;
-    let poles = uncontracted::compare(&today, &finite, epsilon(), -1, 0.0, 0.0);
-    assert!(poles.equal && !poles.identical);
-    let order0 = uncontracted::compare(&today, &finite, epsilon(), 0, 0.0, 0.0);
-    assert!(!order0.equal, "a different eps^0 part");
-    let beyond = uncontracted::compare(&today, &higher, epsilon(), 0, 0.0, 0.0);
-    assert!(beyond.equal, "eps^1 is beyond the order");
-    // requirement 15: the order of the first difference, recorded for every
-    // identical=false comparison; at or below the order it fails the check
-    use uncontracted::FirstDifference;
-    assert_eq!(poles.first_difference, FirstDifference::At(0));
-    assert_eq!(order0.first_difference, FirstDifference::At(0));
-    assert_eq!(beyond.first_difference, FirstDifference::At(1));
-    let pole = &(Atom::num(2) * &a) / &e + Atom::num(3) + Atom::num(5) * &e;
-    let wrong = uncontracted::compare(&today, &pole, epsilon(), 0, 0.0, 0.0);
-    assert!(!wrong.equal);
-    assert_eq!(wrong.first_difference, FirstDifference::At(-1));
-    let same = uncontracted::compare(&today, &today, epsilon(), 0, 0.0, 0.0);
-    assert!(same.identical && same.equal);
-    assert_eq!(same.first_difference, FirstDifference::None);
-    let respelled = &(&a / &e) + Atom::num(5) * &e + Atom::num(3);
-    let spelled = uncontracted::compare(&today, &respelled.expand(), epsilon(), 0, 0.0, 0.0);
-    assert!(spelled.equal && spelled.full);
-    assert_eq!(spelled.first_difference, FirstDifference::None);
-    // a value that stops at the compared order (vakint's) against one with
-    // one more order (today's): equal, the difference above the order
-    let short = &a / &e + Atom::num(3);
-    let stops = uncontracted::compare(&today, &short, epsilon(), 0, 0.0, 0.0);
-    assert!(stops.equal && !stops.full);
-    assert_eq!(stops.first_difference, FirstDifference::At(1));
 }
 
 /// k3-hs: the open gluonic hard part h_s of L3 36 (correction 0, term 0,
@@ -2524,8 +2162,8 @@ fn k3_hs_fixture() -> Result<()> {
             "k3-hs: the terms without a record {skipped:?} (none expected)"
         );
         eprintln!(
-            "U7B_K3 k3-hs records={n} no_record={skipped:?} id={} identical={:?}",
-            attempt.id, attempt.identical
+            "U7B_K3 k3-hs records={n} no_record={skipped:?} id={}",
+            attempt.id
         );
         Ok(())
     })
@@ -2589,47 +2227,41 @@ fn k3_dirac_fixture() -> Result<()> {
         );
         let expected = fixture_value(term1);
         let order = valid_through(term1);
-        let ours = with_child.value.as_ref().ok_or_else(|| eyre!("no value"))?;
+        // the record of mode on is LINEAR (Σ C_j S_j): evaluated by vakint's
+        // factorised entry here (the oracle), against the site's stored value
+        let ours = super::uncontracted_oracle_tests::oracle_value(&Vakint::new()?, text, with_child.id)?;
+        let ours = &ours;
         ensure!(
             equal_through(ours, &expected, order)?,
             "k3-dirac term 1: the value differs from the site's through eps^{order}\nours {ours}\nsite {expected}"
         );
-        if let Some(contracted) = &with_child.contracted {
-            ensure!(
-                equal_through(contracted, &expected, order)?,
-                "k3-dirac term 1: today's value is not the site's (not this branch)"
-            );
-        }
-        ensure!(with_child.equal == Some(true));
         let n = k3_shapes("k3-dirac", &graph, &captured)?;
         // lane sites: term 2 (zero loops) is a record too; nothing is skipped
         ensure!(
             skipped.is_empty()
                 && captured
                     .iter()
-                    .any(|a| a.kind == Kind::IrHard && a.loops == 0 && a.equal == Some(true)),
-            "k3-dirac: the terms without a record {skipped:?}, or no zero-loop record compared equal (term 2 has zero loops)"
+                    .any(|a| a.kind == Kind::IrHard && a.loops == 0 && matches!(a.outcome.as_str(), "uncontracted" | "zero")),
+            "k3-dirac: the terms without a record {skipped:?}, or no zero-loop record taken (term 2 has zero loops)"
         );
         eprintln!(
-            "U7B_K3 k3-dirac records={n} no_record={skipped:?} term0 id={} identical={:?} term1 id={} identical={:?}",
-            attempt.id, attempt.identical, with_child.id, with_child.identical
+            "U7B_K3 k3-dirac records={n} no_record={skipped:?} term0 id={} term1 id={}",
+            attempt.id, with_child.id
         );
         Ok(())
     })
 }
 
 /// The K3 factor test (U7a review I1): L3 36 and L4 4966 colour factored as
-/// they are, NO fixture factor injected, check mode with root, child and
-/// ir-hard records: every K3 record passes the PRODUCT identity (its edge and
-/// vertex factors multiply back to the site's numerator; a mismatch is an
-/// error and fails the strict run) and is compared equal through its order;
-/// every record has the K3 shape; check returns today's value and on == off.
+/// they are, NO fixture factor injected, mode on with root, child and
+/// ir-hard records: every K3 record is taken and has the K3 shape; on ==
+/// off.
 /// The fixture's remainder (L3 36 in the diagram's run; L4 4966 in the R* of
 /// its child {2,3,5,7,8,9,10,11}, [`child_run`], after the whole diagram)
 /// is emitted with input.txt's structure; only its factors differ (the
 /// first colour row).
 #[test]
-fn k3_check_equals_off() -> Result<()> {
+fn k3_on_equals_off() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         let vakint = Vakint::new()?;

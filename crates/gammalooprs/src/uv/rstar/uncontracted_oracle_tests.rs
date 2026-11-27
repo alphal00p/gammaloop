@@ -535,10 +535,6 @@ fn on_root() -> Switch {
     Switch::new(Mode::On, &[Kind::Root])
 }
 
-fn check_root() -> Switch {
-    Switch::new(Mode::Check, &[Kind::Root])
-}
-
 /// The internal edge ids and `ct:` rules of a record.
 pub(super) fn key(value: &FactorizedNumerator) -> (Vec<usize>, Vec<String>) {
     let edges = value
@@ -587,7 +583,7 @@ fn assert_accounted(what: &str, captured: &[Captured], allowed: &[&str]) -> Resu
 /// One fixture record against the captured attempts: the round trip (the
 /// emitted text is a fixed point of vakint's writer and equals the fixture
 /// up to canonical order), the oracle value and the captured value through
-/// `valid_through`, the check.
+/// `valid_through`.
 fn compare_record(
     what: &str,
     vakint: &Vakint,
@@ -641,29 +637,17 @@ fn compare_record(
         equal_through(value, &expected, order)?,
         "{what}: the switch's value differs from value.txt through eps^{order}"
     );
-    if let Some(contracted) = &attempt.contracted {
-        ensure!(
-            equal_through(contracted, &expected, order)?,
-            "{what}: today's value differs from value.txt (the fixture is not this branch)"
-        );
-        ensure!(
-            attempt.equal == Some(true),
-            "{what}: check equal={:?}",
-            attempt.equal
-        );
-    }
     eprintln!(
-        "U7A_ORACLE {what} id={} insertions={} identical={:?} value_zero={}",
+        "U7A_ORACLE {what} id={} insertions={} value_zero={}",
         attempt.id,
         ours.insertions.len(),
-        attempt.identical,
         expected.is_zero()
     );
     Ok(ours)
 }
 
-/// One diagram's fixture records from the graph: off, check (every record
-/// compared), on (the diagram's poles equal off's). `allowed`: the decline
+/// One diagram's fixture records from the graph: off, on (every fixture
+/// record equal to its stored value; the diagram's poles equal off's). `allowed`: the decline
 /// codes the caller expects (each one a review finding).
 fn diagram_from_graph(
     what: &str,
@@ -678,8 +662,7 @@ fn diagram_from_graph(
     let started = std::time::Instant::now();
     let (off, nothing) = root_run_with(vakint, &diagram, Some(Switch::OFF))?;
     ensure!(nothing.is_empty(), "{what}: off reports nothing");
-    let (checked, captured) = root_run_with(vakint, &diagram, Some(check_root()))?;
-    ensure!(checked == off, "{what}: check returns today's value");
+    let (on, captured) = root_run_with(vakint, &diagram, Some(on_root()))?;
     let attempted = assert_accounted(what, &captured, allowed)?;
     let mut out = Vec::new();
     for (name, input, value) in records {
@@ -691,8 +674,6 @@ fn diagram_from_graph(
             value,
         )?);
     }
-    let (on, on_captured) = root_run_with(vakint, &diagram, Some(on_root()))?;
-    assert_accounted(what, &on_captured, allowed)?;
     ensure!(
         atoms_equal(&on, &off),
         "{what}: on differs from off\noff {off}\non  {on}"
@@ -835,7 +816,7 @@ fn k1_l5_60_from_the_graph() -> Result<()> {
 /// every root record is evaluated (none declines), check returns today's
 /// value exactly, on gives the same poles, and the cycles rule R2 holds.
 #[test]
-fn k1_check_and_on_equal_off_on_more_graphs() -> Result<()> {
+fn k1_on_equals_off_on_more_graphs() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         assume_defaults()?;
@@ -848,16 +829,10 @@ fn k1_check_and_on_equal_off_on_more_graphs() -> Result<()> {
             let diagram = colour_factored(&load(dot)?)?;
             let (off, nothing) = root_run(&diagram, Some(Switch::OFF))?;
             ensure!(nothing.is_empty(), "{name}: off reports nothing");
-            let (checked, captured) = root_run(&diagram, Some(check_root()))?;
-            ensure!(checked == off, "{name}: check returns today's value");
+            let (on, captured) = root_run(&diagram, Some(on_root()))?;
+            ensure!(atoms_equal(&on, &off), "{name}: on differs from off");
             let attempted = assert_accounted(name, &captured, &[])?;
             for attempt in captured.iter().filter(|a| a.kind == Kind::Root) {
-                ensure!(
-                    attempt.outcome == "zero" || attempt.equal == Some(true),
-                    "{name}: id {} check equal={:?}",
-                    attempt.id,
-                    attempt.equal
-                );
                 if let Some(text) = &attempt.text {
                     let value = record(text)?;
                     let FactorizedKind::Closure(spec) = &value.kind else {
@@ -876,13 +851,7 @@ fn k1_check_and_on_equal_off_on_more_graphs() -> Result<()> {
                     );
                 }
             }
-            let (on, on_captured) = root_run(&diagram, Some(on_root()))?;
-            assert_accounted(name, &on_captured, &[])?;
-            ensure!(
-                atoms_equal(&on, &off),
-                "{name}: on differs from off\noff {off}\non  {on}"
-            );
-            eprintln!("U7A_ORACLE {name}: {attempted} root records, check == off, on == off");
+            eprintln!("U7A_ORACLE {name}: {attempted} root records, on == off");
         }
         Ok(())
     })
@@ -1083,9 +1052,9 @@ fn deltas_of(case: &L440) -> BTreeMap<linnet::half_edge::subgraph::SuBitGraph, A
         .collect()
 }
 
-fn declined_code(attempt: &uncontracted::Attempt) -> Option<String> {
+fn refusal_code(attempt: &uncontracted::Attempt) -> Option<String> {
     match &attempt.outcome {
-        Outcome::Declined(decline) => Some(decline.code.clone()),
+        Outcome::Error(decline) => Some(decline.code.clone()),
         _ => None,
     }
 }
@@ -1148,7 +1117,7 @@ fn site_mass_symbol_in_an_insertion_declines() -> Result<()> {
                 continue;
             }
             ensure!(
-                declined_code(&attempt).as_deref() == Some("insertion_mass_symbol"),
+                refusal_code(&attempt).as_deref() == Some("insertion_mass_symbol"),
                 "mass {mass}: outcome {:?}",
                 attempt.outcome
             );
@@ -1242,7 +1211,7 @@ fn site_open_spinor_chain_declines() -> Result<()> {
         let chain = function!(idenso::dirac::AGS.gamma, open(9001), &inner, &mu)
             * function!(idenso::dirac::AGS.gamma, &inner, open(9002), &mu);
         let attempt = site_attempt(&case, &deltas_of(&case), Some(metric * chain), None)?;
-        let code = declined_code(&attempt);
+        let code = refusal_code(&attempt);
         eprintln!(
             "U7A_ORACLE open spinor chain: outcome {:?}",
             attempt.outcome
@@ -1335,7 +1304,7 @@ fn k1_quick_l4_49_one_loop_remainder_is_evaluated() -> Result<()> {
         let base = fixtures_dir()?.join("k1-quick/L4-49/1");
         let bare = record(&read(&base.join("input.txt"))?)?;
         let diagram = branch(&read(&base.join("raw/diagram-000049.dot"))?, &bare)?;
-        let (_, captured) = root_run(&diagram, Some(check_root()))?;
+        let (_, captured) = root_run(&diagram, Some(on_root()))?;
         assert_accounted("L4-49", &captured, &[])?;
         Ok(())
     })

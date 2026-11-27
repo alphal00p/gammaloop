@@ -437,9 +437,15 @@ impl Case {
     }
 }
 
-/// The record switch of the depth tests: every kind of the main profile on.
+/// The record switch of the depth tests: the child and IR-hard kinds on.
+/// The root of these tests is OPEN (`counterterm_with_children`, no closed
+/// root, no projector), which a root record refuses (`error:open_root`;
+/// it was a designed decline taking today's path until the designed
+/// declines were removed), so the root kind is not listed: the root
+/// remainder is integrated as before and the IR-hard certificates under test
+/// are unchanged.
 fn records_on() -> super::uncontracted::Switch {
-    super::uncontracted::Switch::parse(Some("on:root,child,ir-hard")).expect("switch")
+    super::uncontracted::Switch::parse(Some("on:child,ir-hard")).expect("switch")
 }
 
 fn mass() -> Atom {
