@@ -1037,7 +1037,6 @@ pub(super) const DESIGNED_LOCAL: &[&str] = &[
     "insertion_mass_symbol",
     "insertions_share_a_vertex",
     "no_closing_line",
-    "one_loop_tree_cut",
     "factor_eps_pole",
     // U7c (K5): a K3-shaped IR hard term inside an insertion surrogate's R*
     // (no verified fixture; Astra #10 keeps such terms out of `ir-hard`):

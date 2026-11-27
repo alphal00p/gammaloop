@@ -16,9 +16,8 @@
 //! * A panic caught inside the dressed scope (or the quotient scope) leaves
 //!   no scope behind: the same thread's next root and child are classified
 //!   and executed as root and child.
-//! * `one_loop_tree_cut` is the emitter's own decline of the single
-//!   propagator shape only (the closing line alone, a massive tadpole after
-//!   the Taylor step); every other one-loop record stays on the new path.
+//! * The single-propagator shape (the closing line alone, a massive tadpole
+//!   after the Taylor step) is a record (lane sites), equal to today's value.
 //! * A vakint refusal is designed only by a row of `DESIGNED_VAKINT`, a
 //!   subset of the frozen REFUSALS list (U7-PLAN requirements 13 and 14):
 //!   four `Closure` rows and the `all_massive` backstop; every other
@@ -46,7 +45,7 @@ use symbolica::{
 };
 use vakint::{
     Vakint,
-    p_integral::factorized::{Endpoint, FactorizedEdge, FactorizedError, FactorizedNumerator},
+    p_integral::factorized::{Endpoint, FactorizedEdge, FactorizedError, FactorizedKind, FactorizedNumerator},
 };
 
 use crate::{
@@ -703,66 +702,41 @@ fn a_caught_unwind_leaves_no_scope_behind() -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// one_loop_tree_cut: the single-propagator shape only
+// the single-propagator shape (formerly the designed `one_loop_tree_cut`)
 // ---------------------------------------------------------------------------
 
 const L2_25_DOT: &str = include_str!("testdata/u7a/l2-d25.dot");
 
-/// `keep the rebase test narrow` (Astra U7a; U7-PLAN 14(d)): the emitter
-/// declines with `one_loop_tree_cut` ONLY a remainder whose one internal
-/// propagator is the closing line (after the Taylor step a massive tadpole,
-/// which vakint's closure entry refuses as "every line is massive"; L2 25 has
-/// one, as L4 49 id 8 has). Every other one-loop record (today's route names
-/// every one-loop remainder `one_loop_tree_cut`: it integrates it whole;
-/// 137 roots and 410 children at L3) stays on the new path: evaluated,
-/// compared equal, with at least two internal propagators; L2 25 and L2 22
-/// carry such root and child neighbours.
+/// Lane sites: a one-loop remainder whose only propagator is the closing line
+/// (after the Taylor step a massive tadpole; L2 25 has one, as L4 49 id 8 has)
+/// is a record like every other one-loop remainder — vakint's one-loop
+/// tadpole closure (closure/tadpole.rs) — no longer the designed decline
+/// `one_loop_tree_cut`. In check mode every root record of L2 25 and L2 22
+/// is evaluated and compared EQUAL with today's integration, nothing is
+/// declined, and exactly the expected number of evaluated records is the
+/// single-propagator shape.
 #[test]
-fn one_loop_tree_cut_is_the_single_propagator_shape_only() -> Result<()> {
+fn the_single_propagator_shape_is_a_record_equal_to_todays_value() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
-        let mut neighbours = BTreeMap::<Kind, usize>::new();
         for (what, dot, shapes) in [("L2/25", L2_25_DOT, 1), ("L2/22", L2_22_DOT, 0)] {
             let diagram = colour_factored(&load(dot)?)?;
             let _ = ledger::take_lines();
             let (value, captured) = root_run(&diagram, check())?;
             let lines = ledger::take_lines();
             let _ = value?;
-            evaluated_except(what, &captured, &["declined:one_loop_tree_cut"])?;
-            // the merged ledger (lane A): the shape is a NAMED decline of the
-            // root kind's disposition (no error, the neighbours compared, the
-            // diagram passes check without an exception)
+            evaluated_except(what, &captured, &[])?;
             let (root, summary) = disposition_and_summary(&lines, Kind::Root)?;
-            eprintln!("U7AD_MERGE {what} check: {root}\n{summary}");
-            let named = if shapes == 0 {
-                "none".to_owned()
-            } else {
-                format!("one_loop_tree_cut:{shapes}")
-            };
+            eprintln!("SITES_TADPOLE {what} check: {root}\n{summary}");
             ensure!(
                 field(&root, "outcome") == Some("ok")
-                    && field(&root, "declined") == Some(named.as_str())
+                    && field(&root, "declined") == Some("none")
                     && field(&root, "error") == Some("none")
-                    && field(&root, "excepted") == Some("none")
                     && field(&root, "compared").is_some_and(|n| n != "0")
                     && field(&summary, "outcome") == Some("ok"),
                 "{what} check: {root}\n{summary}"
             );
-            let declined = captured
-                .iter()
-                .filter(|a| a.outcome.starts_with("declined:") || a.outcome.starts_with("error:"))
-                .collect::<Vec<_>>();
-            ensure!(
-                declined.len() == shapes
-                    && declined
-                        .iter()
-                        .all(|a| a.outcome == "declined:one_loop_tree_cut" && a.loops == 1),
-                "{what}: the declines {:?} are not {shapes} single-propagator shape(s)",
-                declined
-                    .iter()
-                    .map(|a| (a.kind.as_str(), a.id, a.loops, a.outcome.clone()))
-                    .collect::<Vec<_>>()
-            );
+            let mut tadpoles = 0;
             for attempt in captured
                 .iter()
                 .filter(|a| a.loops == 1 && a.outcome == "uncontracted")
@@ -772,20 +746,18 @@ fn one_loop_tree_cut_is_the_single_propagator_shape_only() -> Result<()> {
                     .as_ref()
                     .ok_or_else(|| eyre!("{what}: an evaluated record without text"))?;
                 let record = FactorizedNumerator::from_text(text).map_err(|e| eyre!("{e}"))?;
-                let internal = record.edges.iter().filter(|e| !e.is_external()).count();
-                ensure!(
-                    internal >= 2,
-                    "{what}: an evaluated one-loop record with {internal} propagator(s)\n{text}"
-                );
-                *neighbours.entry(attempt.kind).or_default() += 1;
+                let FactorizedKind::Closure(spec) = &record.kind else {
+                    return Err(eyre!("{what}: not a closure record\n{text}"));
+                };
+                if uncontracted::single_propagator(&record.edges, spec.edge) {
+                    tadpoles += 1;
+                }
             }
+            ensure!(
+                tadpoles == shapes,
+                "{what}: {tadpoles} evaluated single-propagator records, expected {shapes}"
+            );
         }
-        eprintln!("U7AD_B one-loop neighbours evaluated: {neighbours:?}");
-        ensure!(
-            neighbours.get(&Kind::Root).is_some_and(|n| *n > 0)
-                && neighbours.get(&Kind::Child).is_some_and(|n| *n > 0),
-            "one-loop root and child neighbours on the new path: {neighbours:?}"
-        );
         Ok(())
     })
 }

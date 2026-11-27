@@ -1017,12 +1017,13 @@ fn designed_refusals_are_a_closed_list() {
     // analytic-line work adds `surrogate_analytic_line`; lane nocontract
     // removes vakint's `taylor_degree` row (no degree cap) and replaces
     // `projector_momentum` by `projector_inhomogeneous`
-    assert_eq!(DESIGNED_LOCAL.len(), 18, "{DESIGNED_LOCAL:?}");
+    // lane sites removes `one_loop_tree_cut` (vakint's one-loop tadpole closure)
+    assert_eq!(DESIGNED_LOCAL.len(), 17, "{DESIGNED_LOCAL:?}");
+    assert!(!DESIGNED_LOCAL.contains(&"one_loop_tree_cut"));
     assert_eq!(uncontracted::DESIGNED_VAKINT.len(), 8);
     for code in [
         "open_root",
         "insertion_mass_symbol",
-        "one_loop_tree_cut",
         "factor_eps_pole",
         "uvind_head",
     ] {
@@ -1524,7 +1525,7 @@ fn k1_check_equals_off_l4_49() -> Result<()> {
         include_str!("testdata/u7a/l4-d049.dot"),
         // id 8: the one-loop root remainder whose only propagator is the
         // closing line (U7-PLAN 14(d), narrowed: Astra U7a)
-        &[("one_loop_tree_cut", 1)],
+        &[],
     )
 }
 
@@ -1761,7 +1762,7 @@ fn k2_shapes_values() -> Result<()> {
                 include_str!("testdata/u7a/l2-d25.dot"),
                 include_str!("testdata/u7a/k2-isotropic.site.txt"),
                 // its single-propagator root remainder: the emitter's decline
-                &[("one_loop_tree_cut", 1)][..],
+                &[][..],
                 by_name,
             ),
             (
@@ -1980,7 +1981,7 @@ fn k1_quick_l4_49_fixtures() -> Result<()> {
             "1/raw/diagram-000049.dot",
             &[numbered("", 7)],
             false,
-            &[("one_loop_tree_cut", 1)],
+            &[],
             true,
         )?;
         ensure!(n == 7);
@@ -2002,7 +2003,7 @@ fn k1_quick_l4_100_fixtures() -> Result<()> {
             "b0-rr1/raw/diagram-000100.dot",
             &[numbered("b0-rr", 7), numbered("b1-rr", 7)],
             false,
-            &[("one_loop_tree_cut", 1)],
+            &[],
             true,
         )?;
         ensure!(n == 14);

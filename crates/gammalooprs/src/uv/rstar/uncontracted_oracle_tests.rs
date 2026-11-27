@@ -756,11 +756,9 @@ fn k1_quick_l4_40_42_49_from_the_graph() -> Result<()> {
             // alone, which vakint refuses (`closure: every line is massive`, a
             // finding, tested below); the emitter declines that shape itself
             // (U7a delta), the designed `one_loop_tree_cut`
-            let allowed: &[&str] = if diagram == "L4-49" {
-                &["one_loop_tree_cut"]
-            } else {
-                &[]
-            };
+            // (lane sites: that shape is a record now, vakint's one-loop
+            // tadpole closure; nothing is declined)
+            let allowed: &[&str] = &[];
             let emitted =
                 diagram_from_graph(diagram, &dot, &bare, &records, allowed, &Vakint::new()?)?;
             ensure!(emitted.len() == 7, "{diagram}: seven records");
