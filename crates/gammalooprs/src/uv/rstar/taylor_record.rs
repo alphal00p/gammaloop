@@ -633,3 +633,89 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
     });
     Ok(true)
 }
+
+/// Test support (lane-taylor): the record fixtures are the emitter's records
+/// BEFORE R*'s Taylor step; the emitted record is their pre-expansion, and a
+/// stored per-record value maps to its top-grade class ([`massless_class`]).
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use super::*;
+
+    /// The fixture as R* hands it to vakint (top grade, fixed mass) and the
+    /// closing mass whose class is kept (`None`: no Taylor step, unchanged).
+    pub(crate) fn pre_expanded(record: &FactorizedNumerator) -> eyre::Result<(FactorizedNumerator, Option<Atom>)> {
+        if !applies(record) {
+            return Ok((record.clone(), None));
+        }
+        let FactorizedKind::Closure(spec) = &record.kind else { unreachable!() };
+        let mass = spec.auxiliary_mass_squared.clone();
+        let mut out = record.clone();
+        let survives = expand(&mut out, Mode::Top, symbolica::symbol!("gammalooprs::ε"))
+            .map_err(|d| eyre::eyre!("{}: R* expansion declined: {} {}", record.label, d.code, d.detail))?;
+        eyre::ensure!(survives, "{}: no term of the top grade survives", record.label);
+        Ok((out, Some(mass)))
+    }
+
+    /// The part of `value` without an integer power of `mass` (its logarithm
+    /// kept): the top grade at the fixed mass (DESIGN §0).
+    pub(crate) fn massless_class(value: &Atom, mass: &Atom) -> Atom {
+        let log = function!(Symbol::LOG, mass.clone());
+        let hidden = symbolica::symbol!("gammalooprs::taylor_test_log_mass");
+        let v = value.replace(log.to_pattern()).with(Atom::var(hidden).to_pattern()).expand();
+        let summands = match v.as_view() {
+            AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+            _ => vec![v.clone()],
+        };
+        let Some(m) = mass.get_symbol() else { panic!("mass {mass} is not a symbol") };
+        let mut out = Atom::Zero;
+        for t in summands {
+            if !t.contains_symbol(m) {
+                out += t;
+            }
+        }
+        out.replace(Atom::var(hidden)).with(log).expand()
+    }
+
+    /// The differences of two pre-expanded sections (atoms by an expanded
+    /// difference: canonical order does not matter).
+    pub(crate) fn expansion_differences(a: &Option<Expansion>, b: &Option<Expansion>) -> Vec<String> {
+        let same = |x: &Atom, y: &Atom| (x - y).expand().is_zero();
+        match (a, b) {
+            (None, None) => Vec::new(),
+            (Some(a), Some(b)) => {
+                let mut out = Vec::new();
+                if a.tags != b.tags {
+                    out.push(format!("expansion tags {:?} vs {:?}", a.tags, b.tags));
+                }
+                if a.locations != b.locations {
+                    out.push(format!("expansion locations {:?} vs {:?}", a.locations, b.locations));
+                }
+                if a.blocks.len() != b.blocks.len() || a.blocks.iter().zip(&b.blocks).any(|(x, y)| !same(x, y)) {
+                    out.push(format!("expansion blocks {:?} vs {:?}", a.blocks, b.blocks));
+                }
+                let patterns_equal = a.patterns.len() == b.patterns.len()
+                    && a.patterns.iter().zip(&b.patterns).all(|(p, q)| {
+                        p.raise == q.raise
+                            && p.terms.len() == q.terms.len()
+                            && p.terms.iter().zip(&q.terms).all(|((i, x), (j, y))| i == j && same(x, y))
+                    });
+                if !patterns_equal {
+                    out.push("expansion patterns".into());
+                }
+                if !same(&a.numerator, &b.numerator) {
+                    out.push("expansion numerator".into());
+                }
+                out
+            }
+            _ => vec![format!("expansion {} vs {}", a.is_some(), b.is_some())],
+        }
+    }
+
+    /// `value` mapped to its class when the fixture had a Taylor step.
+    pub(crate) fn class_of(value: &Atom, mass: &Option<Atom>) -> Atom {
+        match mass {
+            Some(mass) => massless_class(value, mass),
+            None => value.clone(),
+        }
+    }
+}

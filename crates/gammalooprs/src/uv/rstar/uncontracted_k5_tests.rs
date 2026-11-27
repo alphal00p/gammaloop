@@ -418,7 +418,9 @@ fn assert_root_fixture(case: &RootCase, value_text: &str, vakint: &Vakint) -> Re
         .clone()
         .ok_or_else(|| eyre!("no record built: {:?}", attempt.outcome))?;
     let ours = record(&text)?;
-    let differences = record_differences(&ours, &case.fixture);
+    // lane-taylor: the emitted record is the fixture after R*'s Taylor step
+    let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded(&case.fixture)?;
+    let differences = record_differences(&ours, &theirs);
     ensure!(
         differences.is_empty(),
         "record != fixture: {differences:#?}"
@@ -426,7 +428,7 @@ fn assert_root_fixture(case: &RootCase, value_text: &str, vakint: &Vakint) -> Re
     let value = attempt
         .value()
         .ok_or_else(|| eyre!("declined: {:?}", attempt.outcome))?;
-    let expected = fixture_value(value_text)?;
+    let expected = super::taylor_record::fixtures::class_of(&fixture_value(value_text)?, &class_mass);
     let order = valid_through(value_text)?;
     ensure!(
         equal_through(&value, &expected, order)?,
@@ -1809,12 +1811,14 @@ fn k5_coefficient_momentum_is_written_in_the_anchor_edge() -> Result<()> {
             factor.contains("::Q(10,") && !factor.contains("::Q(12,"),
             "the coefficient is not written in Q(10)"
         );
-        let differences = record_differences(&ours, &case.fixture);
+        // lane-taylor: the emitted record is the fixture after R*'s Taylor step
+        let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded(&case.fixture)?;
+        let differences = record_differences(&ours, &theirs);
         ensure!(differences.is_empty(), "{differences:#?}");
         let value = attempt.value().ok_or_else(|| eyre!("no value"))?;
         ensure!(equal_through(
             &value,
-            &fixture_value(K5_SURROGATE_VALUE)?,
+            &super::taylor_record::fixtures::class_of(&fixture_value(K5_SURROGATE_VALUE)?, &class_mass),
             valid_through(K5_SURROGATE_VALUE)?
         )?);
         Ok(())
