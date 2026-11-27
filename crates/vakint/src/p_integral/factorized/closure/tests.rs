@@ -5940,7 +5940,7 @@ fn the_marker_survivors_travel_with_the_prepared_record() {
     };
     let settings = record_settings();
     let (local, _, _) = super::closure_settings(&settings, &outer, spec).unwrap();
-    let prepared = super::prepare(&vakint, &local, &outer, spec, &outer.prefactor.total()).unwrap();
+    let prepared = super::prepare(&vakint, &local, &outer, spec, &outer.prefactor.total(), false).unwrap();
     assert_eq!(prepared.survivors, super::marker_survivors(&outer));
     let boundary = prepared.boundary.clone().unwrap();
     let options = crate::p_integral::stages::LowerOptions {

@@ -982,7 +982,7 @@ fn a_nested_marked_record_leaves_the_callers_value_unchanged() {
                 &settings,
                 &validated,
                 &prefactor,
-                &mut |t| {
+                &mut |t, _| {
                     if let Some(inner) = inner {
                         calls += 1;
                         let _ = nested(inner);
@@ -1006,7 +1006,7 @@ fn a_nested_marked_record_leaves_the_callers_value_unchanged() {
                     inputs: InputValidity::AllExact,
                     ..LowerOptions::default()
                 },
-                &mut |_, t| {
+                &mut |_, t, _| {
                     if let Some(inner) = inner {
                         let _ = nested(inner);
                     }
@@ -1044,6 +1044,8 @@ fn a_nested_marked_record_leaves_the_callers_value_unchanged() {
         )
         .unwrap();
         assert_eq_exact("linear (identity) = immediate", &direct.records[0].value.expand(), &plain_immediate);
+    });
+}
 
 /// Review 12 finding 6: the linear entry hands each external structure to the
 /// caller once per ANALYTIC WEIGHT (the total line-marker power of the blocks
