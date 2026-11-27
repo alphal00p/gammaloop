@@ -481,10 +481,10 @@ fn u3_row_and_top_level_entries_are_refused_under_a_request() -> Result<()> {
     let under = |f: &dyn Fn() -> Result<()>| {
         in_strict_scope(|| capture_roots(request("test/u3", 2), f).map(|(value, _)| value))
     };
-    let terms = root.plan.physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2, 0)?;
+    let terms = root.plan.physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2)?;
     let bare = super::integrate_propagator(&root.graph, &root.model, &vakint, &settings, 2)?;
     under(&|| {
-        let inside = root.plan.physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2, 0)?;
+        let inside = root.plan.physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2)?;
         ensure!(inside == terms, "physical_uv_terms_by_loops under a request differs");
         let inside = super::integrate_propagator(&root.graph, &root.model, &vakint, &settings, 2)?;
         ensure!(inside == bare, "integrate_propagator under a request differs");

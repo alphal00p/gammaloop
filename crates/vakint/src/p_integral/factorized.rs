@@ -5377,8 +5377,13 @@ impl FactorizedNumerator {
             // projector closes (the caller's Dirac closure, e.g. the quark
             // form factor Tr[slash(p) X]) is traced by the contraction: it is
             // neither an open line nor a closed loop (no loop sign, no n_f).
+            // An open GHOST line through the two legs of a record with a
+            // projector (the ghost two-point function's scalar projector 1,
+            // attached by R*; lane-rows) carries no index: likewise neither an
+            // open line nor a closed loop.
             let closed_by_projector = |edge: &FactorizedEdge| {
-                line == LineKind::Fermion
+                (line == LineKind::Ghost && self.projector.is_some())
+                    || line == LineKind::Fermion
                     && self.projector.is_some()
                     && edge.source_hedge.or(edge.target_hedge).is_some_and(|h| {
                         self.ports.iter().any(|port| {

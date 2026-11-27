@@ -222,30 +222,6 @@ fn square(edge: usize) -> Atom {
     function!(SPENSO_TAG.dot, &p, &p)
 }
 
-/// Contract an expression without open indices: gamma traces, metrics and
-/// momenta to dot products.
-fn contract(expression: &Atom) -> Result<Atom> {
-    use idenso::{color::ColorSimplifySettings, dirac::GammaSimplifySettings, tensor::AlgebraSettings};
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
-    let tensor = SymbolicTensor::infer_indexed(cooking.try_cook(expression.expand().as_view())?)?
-        .undo_trace()?
-        .undo_chain()?
-        .simplify_algebra(&AlgebraSettings {
-            gamma: Some(GammaSimplifySettings::default()),
-            color: Some(ColorSimplifySettings::default()),
-            ..Default::default()
-        })?;
-    // S3-8 of the skeleton-mode sweep: a closed projection must be complete.
-    crate::uv::rstar::expression::require_complete_reduction(
-        tensor.reduction_status(),
-        "skeleton_contract",
-    )?;
-    let tensor = tensor.to_dots()?;
-    Ok(cooking.uncook(tensor.expression().as_view()).expand())
-}
-
 /// The owner index of a half-edge in representation `rep` with dimension `dim`,
 /// spelled as FeynKit's propagator numerators spell it.
 fn half_edge_slot(diagram: &FeynmanDiagram, half_edge: DiagramHalfEdge, rep: impl RepName, dim: usize) -> Result<Atom> {
@@ -335,28 +311,18 @@ pub(super) fn hole_tensor(
 }
 
 impl PropagatorInsertionEvaluator {
-    /// The attached-necklace coefficients `e_j` (`j = 0..N`) of a standalone
-    /// two-point graph (generated or excised), at parent depth `depth`, as
-    /// open tensors in the graph's own boundary frame. Cached and stored like
-    /// every `renormalized-sigma` row.
-    pub fn two_point_coefficients(
-        &self,
-        graph: &FeynmanDiagram,
-        vakint: &Vakint,
-        depth: usize,
-    ) -> Result<Vec<Atom>> {
-        self.insertion_coefficients(graph, vakint, depth)
-    }
-
-    /// [`Self::two_point_coefficients`] projected on closed form factors.
+    /// The row (closed form factors of the attached-necklace coefficients) of a
+    /// standalone two-point graph at parent depth `depth`, every term a vakint
+    /// record ([`Self::record_row`]).
     pub fn two_point_row(
         &self,
         graph: &FeynmanDiagram,
         vakint: &Vakint,
         depth: usize,
     ) -> Result<TwoPointRow> {
-        let coefficients = self.insertion_coefficients(graph, vakint, depth)?;
-        project_two_point(graph, &coefficients, depth)
+        let field = external_field(graph)?;
+        self.record_row(graph, vakint, depth, graph.loop_count(), field)
+            .wrap_err_with(|| format!("two-point row of {}", graph.name()))
     }
 
     /// The projected counterterm of a native dressed skeleton whose holes
@@ -396,19 +362,16 @@ impl PropagatorInsertionEvaluator {
         vakint: &Vakint,
         depth: usize,
     ) -> Result<Option<(FeynmanDiagram, Vec<DiagramRelabeling>, Vec<(usize, usize)>)>> {
-        self.onegraph_skeleton_scaled(skeleton, holes, vakint, depth, 1)
+        self.onegraph_skeleton_tagged(skeleton, holes, vakint, depth)
     }
 
-    /// [`Self::onegraph_skeleton`] with every tagged line weight x^m
-    /// multiplied by `scale^m` (the power split of the two-point rows,
-    /// DESIGN §9; scale 1 is the skeleton itself).
-    pub(super) fn onegraph_skeleton_scaled(
+    /// [`Self::onegraph_skeleton`] (the graph, the relabelings, the chains).
+    pub(super) fn onegraph_skeleton_tagged(
         &self,
         skeleton: &FeynmanDiagram,
         holes: &[SkeletonHole<'_>],
         vakint: &Vakint,
         depth: usize,
-        scale: i64,
     ) -> Result<Option<(FeynmanDiagram, Vec<DiagramRelabeling>, Vec<(usize, usize)>)>> {
         ensure!(
             skeleton.cuts().is_empty(),
@@ -428,9 +391,9 @@ impl PropagatorInsertionEvaluator {
         }
         // The unit bubble (GammaLoop's normalisation, the one every row was
         // built with) at the same depth; its pole K(B).
-        // an immediate scalar constant also under a capture request (F20)
+        // an immediate scalar constant also under a capture request (F20); a vakint direct record since lane-rows
         let unit = crate::uv::rstar::sink::immediate_row("unit_scalar_bubble", || {
-            self.unit_scalar_bubble(skeleton, vakint, depth)
+            self.unit_scalar_bubble(vakint, depth)
         })?;
         let kb = unit.series(GS.dim_epsilon, 0, -1)?.to_atom().expand();
         let mut current = skeleton.clone();
@@ -462,7 +425,7 @@ impl PropagatorInsertionEvaluator {
                     Ok(Atom::add_many(
                         collected
                             .into_iter()
-                            .map(|(m, c)| if m == 0 { c } else { c * Atom::num(scale).pow(Atom::num(m as i64)) * x.pow(Atom::num(m as i64)) }),
+                            .map(|(m, c)| if m == 0 { c } else { c * x.pow(Atom::num(m as i64)) }),
                     ))
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -620,40 +583,23 @@ impl PropagatorInsertionEvaluator {
         if matches!(ends.as_slice(), [Some(a), Some(b)] if a == b) {
             return Ok(TwoPointRow::zero(field, order));
         }
-        let powers = holes.iter().map(|h| h.row.loops()).sum::<usize>();
-        let mut scaled = Vec::with_capacity(powers + 1);
-        for t in 0..=powers {
-            match self.onegraph_skeleton_scaled(skeleton, holes, vakint, depth, t as i64)? {
-                Some((graph, _, _)) => scaled.push(graph),
-                None => return Ok(TwoPointRow::zero(field, order)),
-            }
-        }
-        let term = scaled[1].clone();
-        // the records of the row's forest see each tagged vertex as the
+        let Some((term, _, chains)) =
+            self.onegraph_skeleton_tagged(skeleton, holes, vakint, depth)?
+        else {
+            return Ok(TwoPointRow::zero(field, order));
+        };
+        // the records of the row's terms see each tagged vertex as the
         // counterterm route does (skeleton scope, K5 provenance: a vertex
         // whose coefficients carry ε poles is an `ins:` insertion)
-        let chains = self
-            .onegraph_skeleton_scaled(skeleton, holes, vakint, depth, 1)?
-            .map(|(_, _, chains)| chains)
-            .unwrap_or_default();
         let provenance =
             crate::uv::rstar::uncontracted::k5::skeleton_provenance(skeleton, &term, &chains)?;
-        let coefficients = crate::uv::rstar::expression::in_dressed_scope(|| {
+        crate::uv::rstar::expression::in_dressed_scope(|| {
             crate::uv::rstar::expression::in_skeleton_scope(|| {
                 crate::uv::rstar::uncontracted::k5::in_skeleton_context(provenance, || {
-                    self.renormalized_insertion_core(&term, vakint, depth, Some((order, &scaled)))
+                    self.record_row(&term, vakint, depth, order, field)
                 })
             })
-        })?;
-        let row = project_two_point_order(&term, &coefficients, depth, order)?;
-        let mut truncated = TwoPointRow::zero(field, order);
-        for (k, values) in row.coefficients.iter().enumerate() {
-            truncated.coefficients[k] = values
-                .iter()
-                .map(|value| truncate(value, depth as i64 - order as i64 + k as i64 - 1))
-                .collect::<Result<Vec<_>>>()?;
-        }
-        Ok(truncated)
+        })
     }
 }
 
@@ -672,120 +618,53 @@ fn external_field(graph: &FeynmanDiagram) -> Result<HoleField> {
     Ok(fields[0])
 }
 
-/// Project open-tensor coefficients `e_j` of a two-point graph on their
-/// closed form factors (formulas of `integrate_propagator_closed`), each
-/// truncated at `eps^(depth - N + j - 1)` with `N` the graph's loop count.
-pub(super) fn project_two_point(
-    graph: &FeynmanDiagram,
-    coefficients: &[Atom],
-    depth: usize,
-) -> Result<TwoPointRow> {
-    project_two_point_order(graph, coefficients, depth, graph.loop_count())
-}
-
-/// [`project_two_point`] of a graph of order `order` (its loops plus the
-/// orders of its tagged vertices): `e_j` truncated at `eps^(depth - order + j - 1)`.
-pub(super) fn project_two_point_order(
-    graph: &FeynmanDiagram,
-    coefficients: &[Atom],
-    depth: usize,
-    order: usize,
-) -> Result<TwoPointRow> {
-    let _kind = idenso::strict::kind_guard("twopoint_row");
-    let _site = idenso::strict::site_guard("twopoint_projection");
-    let field = external_field(graph)?;
-    let gl = graph.to_gamma_loop_graph(None, true)?;
-    let boundary = gl.external_filter::<SuBitGraph>();
-    let (external, _) = RStarIntegrand::physical_external_routing(&gl, &boundary)?;
-    let external = usize::from(external);
-    let shape = super::super::propagator::insertion_shape(&gl)?
-        .map_err(|reason| eyre!("two-point graph {} has no closed form: {reason}", graph.name()))?;
-    let n = order as i64;
-    let p2_symbol = symbol!("gammalooprs::skeleton_projection_p2");
-    let p2 = Atom::var(p2_symbol);
-    let d = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
-    let scalar = |value: Atom| -> Result<Atom> {
-        // dot(p, p) -> p2, dim -> 4 - 2 eps; the momentum must be gone.
-        let value = value
-            .replace(function!(SPENSO_TAG.dot, function!(GS.emr_mom, external, W_.x___), function!(GS.emr_mom, external, W_.y___)))
-            .with(p2.clone())
-            .replace(Atom::var(GS.dim))
-            .with(d.clone())
-            .expand();
-        ensure!(
-            !value.contains_symbol(GS.emr_mom) && !value.contains_symbol(p2_symbol),
-            "two-point projection of {} retains its momentum: {value}",
-            graph.name()
-        );
-        Ok(value)
-    };
-    let p = momentum(external);
-    let mut rows = Vec::with_capacity(coefficients.len());
-    for (j, coefficient) in coefficients.iter().enumerate() {
-        let top = depth as i64 - n + j as i64 - 1;
-        if coefficient.is_zero() {
-            rows.push(vec![Atom::Zero; field.form_factors()]);
-            continue;
-        }
-        let row = match (field, &shape) {
-            (HoleField::Gluon, super::super::propagator::InsertionShape::Gluon { slots: [mu, nu] }) => {
-                let s1 = contract(&(coefficient * ETS.metric(mu, nu)))?;
-                let s2 = contract(
-                    &(coefficient * function!(GS.emr_mom, external, mu) * function!(GS.emr_mom, external, nu)),
-                )?;
-                let s1 = s1.replace(function!(SPENSO_TAG.dot, function!(GS.emr_mom, external, W_.x___), function!(GS.emr_mom, external, W_.y___))).with(p2.clone());
-                let s2 = s2.replace(function!(SPENSO_TAG.dot, function!(GS.emr_mom, external, W_.x___), function!(GS.emr_mom, external, W_.y___))).with(p2.clone());
-                let a = (&s1 - &s2 / &p2) / ((&d - 1) * &p2);
-                let b = (&d * &s2 / &p2 - &s1) / ((&d - 1) * &p2);
-                vec![scalar(a)?, scalar(b)?]
-            }
-            (HoleField::Ghost, super::super::propagator::InsertionShape::Scalar) => {
-                let s = coefficient.replace(function!(SPENSO_TAG.dot, function!(GS.emr_mom, external, W_.x___), function!(GS.emr_mom, external, W_.y___))).with(p2.clone());
-                vec![scalar(s / &p2)?]
-            }
-            (
-                HoleField::Quark,
-                super::super::propagator::InsertionShape::Quark {
-                    row,
-                    column,
-                    trace_of_one,
-                },
-            ) => {
-                // Convention of `hole_tensor`: the row index sits on the
-                // outgoing quark line. Check it on this graph's boundary.
-                let owner = |slot: &Atom| -> Option<usize> {
-                    let mut found = None;
-                    slot.visitor(&mut |view| {
-                        if let AtomView::Fun(f) = view
-                            && f.get_symbol() == feynkit_graph::symbols::hedge_index()
-                            && let Ok(h) = i64::try_from(f.get(0))
-                        {
-                            found = Some(h as usize);
-                        }
-                        found.is_none()
-                    });
-                    found
-                };
-                let outgoing = graph
-                    .edges()
-                    .filter_map(|(id, _, edge)| {
-                        let leg = edge.external.as_ref()?;
-                        let endpoint = match leg.state {
-                            feynkit_graph::ExternalState::Outgoing => DiagramEndpoint::Source,
-                            _ => return None,
-                        };
-                        graph.half_edge_id(DiagramHalfEdge { edge: id, endpoint }).map(|h| h.0)
-                    })
-                    .collect::<Vec<_>>();
-                ensure!(
-                    owner(row).is_some_and(|h| outgoing.contains(&h)),
-                    "quark two-point graph {}: the gamma row slot {row} is not on the outgoing leg ({outgoing:?})",
-                    graph.name()
-                );
-                let s = contract(&(function!(idenso::dirac::AGS.gamma, column, row, &p) * coefficient))?;
-                let s = s.replace(function!(SPENSO_TAG.dot, function!(GS.emr_mom, external, W_.x___), function!(GS.emr_mom, external, W_.y___))).with(p2.clone());
-                let trace = trace_of_one.replace(Atom::var(GS.dim)).with(d.clone());
-                vec![scalar(s / (trace * &p2))?]
+impl PropagatorInsertionEvaluator {
+    /// lane-rows: the row (closed form factors of the attached-necklace
+    /// coefficients `e_j`) of the two-point graph `graph` of order `order`
+    /// (its loops plus its tagged vertices' orders), every term a vakint
+    /// DIRECT record with the field's projector ATTACHED (the physics choice
+    /// of R*; nothing is projected or contracted on the GammaLoop side):
+    /// ghost `1`; quark `Tr[p̸ X]` (the row slot on the outgoing quark leg);
+    /// gluon BOTH form factors, `g_{μν}` and `p_μ p_ν / p²` (homogeneous of
+    /// degree 0). The renormalisation algebra of
+    /// `renormalized_insertion_core` (δ, d_j, the attached e_j) is linear in
+    /// the open tensor and acts per projected channel; the form factors follow
+    /// as scalars:
+    /// ghost `A = s/p²`; quark `A = s/(Tr[1] p²)`; gluon `a = (s1 − s2/p²)/((d−1)p²)`,
+    /// `b = (d s2/p² − s1)/((d−1)p²)`. `e_j` truncated at `ε^(depth − order + j − 1)`.
+    pub(super) fn record_row(
+        &self,
+        graph: &FeynmanDiagram,
+        vakint: &Vakint,
+        depth: usize,
+        order: usize,
+        field: HoleField,
+    ) -> Result<TwoPointRow> {
+        // R8: rows are computed in their own runs, never inside a capture request
+        super::super::sink::refuse_if_requested("two_point_row")?;
+        let gl = graph.to_gamma_loop_graph(None, true)?;
+        let boundary = gl.external_filter::<SuBitGraph>();
+        let (external_edge, _) = RStarIntegrand::physical_external_routing(&gl, &boundary)?;
+        let external = usize::from(external_edge);
+        let shape = super::super::propagator::insertion_shape(&gl)?
+            .map_err(|reason| eyre!("two-point graph {} has no closed form: {reason}", graph.name()))?;
+        // (projector, power of p²) per channel
+        use super::super::propagator::InsertionShape;
+        // R*'s own root closures (the projectors vakint takes on root records)
+        use super::super::expression::RootClosure;
+        let support = gl.no_dummy().subtract(&boundary);
+        let closure = |kind: RootClosure| {
+            RStarIntegrand::root_closure_of(&gl, &support, kind, external_edge)
+        };
+        let channels: Vec<(Atom, i64)> = match (field, &shape) {
+            (HoleField::Gluon, InsertionShape::Gluon { .. }) => vec![
+                (closure(RootClosure::Metric)?, 0),
+                (closure(RootClosure::Longitudinal)?, -1),
+            ],
+            (HoleField::Ghost, InsertionShape::Scalar) => vec![(closure(RootClosure::Scalar)?, 0)],
+            (HoleField::Quark, InsertionShape::Quark { row, .. }) => {
+                quark_row_slot_on_outgoing_leg(graph, row)?;
+                vec![(closure(RootClosure::DiracSlash)?, 0)]
             }
             (field, shape) => {
                 return Err(eyre!(
@@ -795,60 +674,220 @@ pub(super) fn project_two_point_order(
                 ));
             }
         };
-        rows.push(
-            row.into_iter()
-                .map(|value| truncate(&crate::uv::approx::integrated::Integrated::regulated_for_expansion(&value, "skeleton_projection")?.into_owned(), top))
-                .collect::<Result<Vec<_>>>()?,
+        let started = Instant::now();
+        let mut plan = RStarPlan::with_automatic_edge(&gl, graph.model(), &self.settings)?;
+        if let Some(cache) = &self.counterterm_cache {
+            plan = plan.with_counterterm_cache(cache.clone());
+        }
+        let continued = |value: &Atom| -> Result<Atom> {
+            Ok(crate::uv::approx::integrated::Integrated::regulated_for_expansion(
+                value,
+                "renormalized_sigma",
+            )?
+            .into_owned())
+        };
+        let bubble_integral = self
+            .unit_bubble(vakint, depth)?
+            .replace(function!(GS.emr_mom, 0, W_.x___))
+            .with(function!(GS.emr_mom, external, W_.x___));
+        let bubble_integral = continued(&bubble_integral)?;
+        let pole = |value: &Atom| -> Result<Atom> {
+            Ok(value.series(GS.dim_epsilon, 0, -1)?.to_atom().expand())
+        };
+        let kb = pole(&bubble_integral)?;
+        let truncate_at = |value: Atom, j: usize| -> Result<Atom> {
+            Ok(value
+                .series(GS.dim_epsilon, 0, depth as i64 - order as i64 + j as i64 - 1)?
+                .to_atom()
+                .expand()
+                .together())
+        };
+        let binomial = |n: usize, k: usize| -> i64 {
+            (0..k).fold(1i64, |acc, i| acc * (n - i) as i64 / (i + 1) as i64)
+        };
+        // Every term of every channel from vakint (scalars), continued in d.
+        let mut channel_terms = Vec::with_capacity(channels.len());
+        for (projector, p2_power) in &channels {
+            let groups = plan.physical_row_terms(
+                &gl,
+                graph.model(),
+                vakint,
+                &self.settings,
+                depth,
+                projector,
+                *p2_power,
+            )?;
+            channel_terms.push(
+                groups
+                    .into_iter()
+                    .map(|(n, value)| Ok((n, continued(&value)?)))
+                    .collect::<Result<std::collections::BTreeMap<_, _>>>()?,
+            );
+        }
+        // Each term on the form factors of the open tensor BEFORE the
+        // renormalisation algebra: K (and δ = −K[total]) acts on the form
+        // factors of X = a p² g + b p p (gluon), X = A p² (ghost), X = A p̸
+        // (quark), as on the open tensor; the projections carry d (g^μ_μ = d)
+        // and K[d·T] ≠ d·K[T], so the algebra may not act on the projections.
+        // gluon: s1 = g·X, s2/p² = (p p/p²)·X: a = (s1 − s2/p²)/((d−1)p²),
+        // b = (d s2/p² − s1)/((d−1)p²); ghost A = s/p²; quark A = s/(Tr[1] p²).
+        let d = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
+        let index_free = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
+        let p = function!(GS.emr_mom, external, &index_free);
+        let pp = function!(SPENSO_TAG.dot, &p, &p);
+        let keys = channel_terms
+            .iter()
+            .flat_map(|terms| terms.keys().copied())
+            .collect::<BTreeSet<usize>>();
+        let term = |c: usize, n: usize| channel_terms[c].get(&n).cloned().unwrap_or(Atom::Zero);
+        let mut basis = vec![std::collections::BTreeMap::new(); field.form_factors()];
+        for &n in &keys {
+            let values = match &shape {
+                InsertionShape::Gluon { .. } => {
+                    let (s1, s2_over_p2) = (term(0, n), term(1, n));
+                    vec![
+                        (&s1 - &s2_over_p2) / ((&d - 1) * &pp),
+                        (&d * &s2_over_p2 - &s1) / ((&d - 1) * &pp),
+                    ]
+                }
+                InsertionShape::Scalar => vec![term(0, n) / &pp],
+                InsertionShape::Quark { trace_of_one, .. } => {
+                    let trace = trace_of_one.replace(Atom::var(GS.dim)).with(d.clone());
+                    vec![term(0, n) / (trace * &pp)]
+                }
+            };
+            for (f, value) in values.into_iter().enumerate() {
+                basis[f].insert(n, continued(&value.expand())?);
+            }
+        }
+        let mut form_factors = Vec::with_capacity(basis.len());
+        for groups in &basis {
+            let total = Atom::add_many(groups.values());
+            let delta = -pole(&total)?;
+            let mut normalized = vec![Atom::Zero; order + 1];
+            for (&n, value) in groups {
+                ensure!(n <= order, "a row term scales as X^(-{n} eps) beyond the order {order}");
+                normalized[n] = &normalized[n] + value / bubble_integral.pow(n as i64);
+            }
+            normalized[0] = &normalized[0] + &delta;
+            let mut dj_all = Vec::with_capacity(order + 1);
+            for j in 0..=order {
+                let mut dj = Atom::Zero;
+                for k in j..=order {
+                    dj = dj + Atom::num(binomial(k, j)) * kb.pow((k - j) as i64) * &normalized[k];
+                }
+                let dj = truncate_at(dj, j)?;
+                ensure!(
+                    pole(&dj)?.together().is_zero(),
+                    "summed two-point coefficient d_{j} of {} has epsilon poles: {dj}",
+                    graph.name()
+                );
+                ensure!(
+                    !dj.contains_symbol(Symbol::LOG) && !dj.contains_symbol(GS.mu_r_sq),
+                    "summed two-point coefficient d_{j} of {} retains a scale: {dj}",
+                    graph.name()
+                );
+                dj_all.push(dj);
+            }
+            // the attached basis: Σ_j e_j [y^j + δ(e_j) y^(j-1)] = Σ_j d_j y^j
+            let mut e = vec![Atom::Zero; order + 1];
+            e[order] = dj_all[order].clone();
+            for j in (0..order).rev() {
+                let next = &e[j + 1];
+                let correction = (next * &kb - pole(&(next * &bubble_integral))?).expand();
+                e[j] = truncate_at(&dj_all[j] - correction, j)?;
+                ensure!(
+                    pole(&e[j])?.together().is_zero(),
+                    "attached necklace coefficient e_{j} of {} has epsilon poles",
+                    graph.name()
+                );
+            }
+            form_factors.push(e);
+        }
+        tracing::info!(
+            uv = true,
+            rstar = true,
+            timing = true,
+            order = order,
+            depth = depth,
+            channels = channels.len(),
+            seconds = started.elapsed().as_secs_f64(),
+            "Computed a two-point row from vakint records"
         );
+        let p2_symbol = symbol!("gammalooprs::skeleton_projection_p2");
+        let scalar = |value: &Atom| -> Result<Atom> {
+            // dot(p, p) -> p2, dim -> 4 - 2 eps; the momentum must be gone.
+            let value = value
+                .replace(function!(
+                    SPENSO_TAG.dot,
+                    function!(GS.emr_mom, external, W_.x___),
+                    function!(GS.emr_mom, external, W_.y___)
+                ))
+                .with(Atom::var(p2_symbol))
+                .replace(Atom::var(GS.dim))
+                .with(d.clone())
+                .expand();
+            ensure!(
+                !value.contains_symbol(GS.emr_mom) && !value.contains_symbol(p2_symbol),
+                "two-point row of {} retains its momentum: {value}",
+                graph.name()
+            );
+            Ok(value)
+        };
+        let mut row = TwoPointRow::zero(field, order);
+        for j in 0..=order {
+            let top = depth as i64 - order as i64 + j as i64 - 1;
+            row.coefficients[j] = form_factors
+                .iter()
+                .map(|e| {
+                    if e[j].is_zero() {
+                        return Ok(Atom::Zero);
+                    }
+                    truncate(
+                        &crate::uv::approx::integrated::Integrated::regulated_for_expansion(
+                            &scalar(&e[j])?,
+                            "skeleton_projection",
+                        )?
+                        .into_owned(),
+                        top,
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?;
+        }
+        Ok(row)
     }
-    Ok(TwoPointRow {
-        field,
-        coefficients: rows,
-    })
 }
 
-/// Every tagged line weight `(…)^(−mε)` (m a positive integer) of `atom`
-/// multiplied by `t^m` (lane-onegraph DESIGN §9: the power split of a
-/// two-point row before integration). Nothing else is touched.
-pub(crate) fn scale_line_weights(atom: &Atom, t: i64) -> Atom {
-    let eps = Atom::var(GS.dim_epsilon);
-    atom.replace_map(|view, _, out| {
-        let AtomView::Pow(power) = view else { return };
-        let (_, exponent) = power.get_base_exp();
-        if !exponent.contains_symbol(GS.dim_epsilon) {
-            return;
+/// Convention of `hole_tensor`: the quark row index sits on the outgoing
+/// quark line; checked on the graph's boundary before the p-slash projector
+/// is attached there.
+fn quark_row_slot_on_outgoing_leg(graph: &FeynmanDiagram, row: &Atom) -> Result<()> {
+    let mut found = None;
+    row.visitor(&mut |view| {
+        if let AtomView::Fun(f) = view
+            && f.get_symbol() == feynkit_graph::symbols::hedge_index()
+            && let Ok(h) = i64::try_from(f.get(0))
+        {
+            found = Some(h as usize);
         }
-        let m = (exponent.to_owned() / -&eps).expand();
-        let Ok(m) = i64::try_from(m.as_view()) else { return };
-        if m < 1 {
-            return;
-        }
-        **out = Atom::num(t).pow(Atom::num(m)) * view.to_owned();
-    })
+        found.is_none()
+    });
+    let outgoing = graph
+        .edges()
+        .filter_map(|(id, _, edge)| {
+            let leg = edge.external.as_ref()?;
+            let endpoint = match leg.state {
+                feynkit_graph::ExternalState::Outgoing => DiagramEndpoint::Source,
+                _ => return None,
+            };
+            graph.half_edge_id(DiagramHalfEdge { edge: id, endpoint }).map(|h| h.0)
+        })
+        .collect::<Vec<_>>();
+    ensure!(
+        found.is_some_and(|h| outgoing.contains(&h)),
+        "quark two-point graph {}: the gamma row slot {row} is not on the outgoing leg ({outgoing:?})",
+        graph.name()
+    );
+    Ok(())
 }
 
-/// The coefficients `P_0 .. P_M` of the polynomial `P(t) = Σ_m P_m t^m` from
-/// its values `values[i] = P(i)` at `t = 0 .. M` (exact Lagrange inversion).
-pub(crate) fn power_parts(values: &[Atom]) -> Vec<Atom> {
-    let n = values.len();
-    let mut parts = vec![Atom::Zero; n];
-    for (i, value) in values.iter().enumerate() {
-        // L_i(t) = Π_{j != i} (t − j) / (i − j), as coefficients in t
-        let mut basis = vec![Atom::num(1)];
-        for j in (0..n).filter(|j| *j != i) {
-            let scale = Atom::num(1) / Atom::num(i as i64 - j as i64);
-            let mut next = vec![Atom::Zero; basis.len() + 1];
-            for (k, c) in basis.iter().enumerate() {
-                next[k] = &next[k] - c * Atom::num(j as i64) * &scale;
-                next[k + 1] = &next[k + 1] + c * &scale;
-            }
-            basis = next;
-        }
-        for (m, c) in basis.iter().enumerate() {
-            if !c.is_zero() {
-                parts[m] = &parts[m] + c * value;
-            }
-        }
-    }
-    parts
-}

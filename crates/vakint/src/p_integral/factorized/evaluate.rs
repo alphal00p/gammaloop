@@ -276,6 +276,18 @@ fn contract_to_vakint_dots_with(
     if super::is_marked(value) {
         value.validate()?;
     }
+    // A DIRECT record's analytic line markers `gammalooprs::ep(Q(e, mink(D)), m)`
+    // (lane-rows: a tagged skeleton vertex's line weights in a two-point row's
+    // physical integral): scalar placeholders through the contraction, vakint's
+    // own `ep(q_e, 1)^m` (the line's routed momentum) after it, which
+    // `Vakint::evaluate` lifts to the analytic line power (epsilon_raising).
+    if matches!(value.kind, FactorizedKind::Direct)
+        && let Some(stripped) = direct_line_markers(value)?
+    {
+        let (momenta, _) = vakint_momenta(value)?;
+        let (scalar, seconds, reduced) = contract_to_vakint_dots_with(&stripped.value, reduce)?;
+        return Ok((stripped.restore(&momenta, scalar)?, seconds, reduced));
+    }
     let (momenta, _) = vakint_momenta(value)?;
     // Open slots (`open_slots`: the ports without a projector,
     // or what a projector leaves open); see below.
@@ -329,6 +341,118 @@ fn contract_to_vakint_dots_with(
     };
     log_open_tensor(value, &format!("fallback:{}", fallback.as_str()));
     contract_to_vakint_dots_with(value, false)
+}
+
+/// A DIRECT record with its analytic line markers replaced by scalar
+/// placeholders ([`direct_line_markers`]).
+struct StrippedMarkers {
+    value: FactorizedNumerator,
+    /// (placeholder, edge id)
+    markers: Vec<(symbolica::atom::Symbol, usize)>,
+}
+
+impl StrippedMarkers {
+    /// `scalar` (vakint notation) with every placeholder `x_e` replaced by
+    /// vakint's `ep(q_e, 1)` (so `x_e^m` is `ep(q_e, 1)^m`, the marker power
+    /// [`crate::p_integral::epsilon_raising`] reads).
+    fn restore(&self, momenta: &[(usize, Atom)], scalar: Atom) -> Result<Atom> {
+        let mut scalar = scalar;
+        for (placeholder, edge) in &self.markers {
+            let momentum = momenta
+                .iter()
+                .find(|(id, _)| id == edge)
+                .map(|(_, momentum)| momentum.clone())
+                .ok_or_else(|| {
+                    evaluation(format!("the line marker of edge {edge}: no routed momentum"))
+                })?;
+            scalar = scalar
+                .replace(Atom::var(*placeholder))
+                .with(S.ep.call((&momentum, 1)));
+        }
+        Ok(scalar)
+    }
+}
+
+/// `None` when `value` has no analytic line marker; otherwise a clone with
+/// every `gammalooprs::ep(Q(e, mink(D)), m)` replaced by `x_e^m` (a scalar
+/// placeholder per edge). Refused unless `e` is an internal massless line of
+/// the record and `m` a positive integer (the closure kind's marker rules).
+fn direct_line_markers(value: &FactorizedNumerator) -> Result<Option<StrippedMarkers>> {
+    let has = |atom: &Atom| {
+        let mut any = false;
+        atom.visitor(&mut |part| {
+            any |= matches!(part, AtomView::Fun(f) if f.get_symbol().get_name() == names::LINE_MARKER);
+            !any
+        });
+        any
+    };
+    let any = value.edges.iter().any(|e| has(&e.factor))
+        || value.vertices.iter().any(|v| has(&v.factor))
+        || value
+            .insertions
+            .iter()
+            .any(|i| has(&i.factor) || has(&i.coefficient));
+    if !any {
+        return Ok(None);
+    }
+    let mut markers = std::collections::BTreeMap::<usize, symbolica::atom::Symbol>::new();
+    let mut error: Option<String> = None;
+    let mut strip = |atom: &Atom| -> Atom {
+        atom.replace_map(|part, _, out| {
+            let AtomView::Fun(f) = part else { return };
+            if f.get_symbol().get_name() != names::LINE_MARKER || error.is_some() {
+                return;
+            }
+            let args = f.iter().collect::<Vec<_>>();
+            let parsed = match args.as_slice() {
+                [AtomView::Fun(q), m] if q.get_symbol().get_name() == names::MOMENTUM => q
+                    .iter()
+                    .next()
+                    .and_then(|e| i64::try_from(e).ok())
+                    .zip(i64::try_from(*m).ok().filter(|m| *m >= 1)),
+                _ => None,
+            };
+            let Some((e, m)) = parsed else {
+                error = Some(format!(
+                    "{}: not ep(Q(e, mink(D)), m) with m >= 1",
+                    part.to_owned()
+                ));
+                return;
+            };
+            let edge = usize::try_from(e).ok().and_then(|e| value.edge(e));
+            if !edge.is_some_and(|edge| !edge.is_external() && edge.mass_squared.is_zero()) {
+                error = Some(format!(
+                    "{}: {e} is not an internal massless line",
+                    part.to_owned()
+                ));
+                return;
+            }
+            let symbol = *markers
+                .entry(e as usize)
+                .or_insert_with(|| symbolica::symbol!(&format!("gammalooprs::direct_ep_placeholder_{e}")));
+            **out = Atom::var(symbol).pow(Atom::num(m));
+        })
+    };
+    let mut stripped = value.clone();
+    for edge in &mut stripped.edges {
+        edge.factor = strip(&edge.factor);
+    }
+    for vertex in &mut stripped.vertices {
+        vertex.factor = strip(&vertex.factor);
+    }
+    for insertion in &mut stripped.insertions {
+        insertion.factor = strip(&insertion.factor);
+        insertion.coefficient = strip(&insertion.coefficient);
+    }
+    if let Some(detail) = error {
+        return Err(FactorizedError::Graph {
+            detail: format!("{}: the line marker {detail}", value.label),
+        });
+    }
+    Ok(Some(StrippedMarkers {
+        value: stripped,
+        markers: markers.into_iter().map(|(e, s)| (s, e)).collect(),
+    }))
 }
 
 /// A value's contracted scalar in vakint's notation (module

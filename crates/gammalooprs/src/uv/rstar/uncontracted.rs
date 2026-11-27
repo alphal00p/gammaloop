@@ -107,7 +107,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     sync::{
-        LazyLock,
+        LazyLock, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Instant,
@@ -4029,8 +4029,22 @@ fn build(
         Kind::Quotient if site.plan.root_boundary.is_some() => child_frame(site, remainder)?,
         Kind::IrHard => ir_hard_frame(site, remainder)?,
         Kind::Surrogate => k5::frame(site, remainder)?,
+        // lane-rows: a term of a two-point row (the bare graph or a forest
+        // remainder at the physical external momentum, massless, no Taylor
+        // step) in the root's σ frame, closed by the field's projector that
+        // the row attaches (ghost 1, quark p-slash, gluon g or p p / p^2)
+        Kind::Insertion => {
+            let (Some(closure), Some(closed_root)) = (site.root_closure, site.closed_root) else {
+                return Err(Decline::new("open_root", "a two-point row term without its projector"));
+            };
+            Frame::Root {
+                closure,
+                closed_root,
+            }
+        }
         other => return Err(Decline::new("kind_not_built", other.as_str())),
     };
+    let physical = kind == Kind::Insertion;
     let externals = match &frame {
         Frame::Root { closed_root, .. } => vec![usize::from(closed_root.external)],
         Frame::Child { externals, .. } | Frame::IrHard { externals, .. } => externals.clone(),
@@ -4254,7 +4268,8 @@ fn build(
         let (a, b) = (image(s), image(t));
         let (hs, ht) = (usize::from(*source), usize::from(*sink));
         let info = &table[&id];
-        let mass_squared = if *edge == marked {
+        // a row term is massless: no closing line, no reference mass
+        let mass_squared = if *edge == marked && !physical {
             closing = true;
             reference.clone()
         } else {
@@ -4278,7 +4293,10 @@ fn build(
     }
     // a zero-loop remainder (an IR hard part's Δ(γ) alone) has no line to
     // close: vakint's zero-loop closure record (closure/tree.rs)
-    if !closing && !(region.loops == 0 && matches!(kind, Kind::IrHard | Kind::Quotient)) {
+    if !closing
+        && !physical
+        && !(region.loops == 0 && matches!(kind, Kind::IrHard | Kind::Quotient))
+    {
         return Err(Decline::new(
             "no_closing_line",
             format!(
@@ -4347,6 +4365,14 @@ fn build(
             return Ok(None);
         }
         let mut delta = delta.clone();
+        // a row term is the physical (massless) remainder: the child Δ at
+        // reference mass zero, as `physical_remainder` inserts it
+        if physical {
+            delta = delta.replace(Atom::var(site.reference_mass_squared)).with(Atom::Zero);
+            if delta.is_zero() {
+                return Ok(None);
+            }
+        }
         #[cfg(test)]
         insertion_hook(kind, *node, &mut delta, &mut edges);
         delta = crown_legs_at_node(&delta, *node, &ends, &paired_crowns);
@@ -4487,6 +4513,17 @@ fn build(
         insertions.iter_mut().for_each(|i| {
             i.factor = line_weight_markers(&i.factor);
             i.coefficient = line_weight_markers(&i.coefficient);
+        });
+    }
+    // lane-rows: a row term's markers carry the power tag T^m (the term
+    // scales as X^(−(k+m)ε); the row splits its value by the power of T,
+    // lane-onegraph DESIGN §9, the split now made on the record)
+    if physical {
+        edges.iter_mut().for_each(|e| e.factor = tag_line_markers(&e.factor));
+        vertices.iter_mut().for_each(|v| v.factor = tag_line_markers(&v.factor));
+        insertions.iter_mut().for_each(|i| {
+            i.factor = tag_line_markers(&i.factor);
+            i.coefficient = tag_line_markers(&i.coefficient);
         });
     }
     // a skeleton necklace term's coefficient vertices take the K5 chain form
@@ -4699,7 +4736,7 @@ fn build(
     let compensate_mass = !matches!(frame, Frame::IrHard { .. });
     let n_insertions = insertions.len();
     let n_externals = externals.len();
-    let record = FactorizedNumerator {
+    let mut record = FactorizedNumerator {
         label: label.replace(['\t', '\n', '\r'], " "),
         kind: FactorizedKind::Closure(ClosureSpec {
             edge: usize::from(marked),
@@ -4736,6 +4773,17 @@ fn build(
         insertions,
         record: None,
     };
+    // lane-rows: a row term is vakint's DIRECT kind (the whole remainder at
+    // the physical momentum: no closing line, no Taylor step), the
+    // projector attached; the weights are the caller's (v3 provenance)
+    if physical {
+        record.kind = FactorizedKind::Direct;
+        record.record = Some(vakint::p_integral::factorized::DirectRecord {
+            original_cycles: Some(original_cycles),
+            depth: None,
+            weights: Vec::new(),
+        });
+    }
     // lane sites: the single-propagator shape (only the closing line, the
     // former designed `one_loop_tree_cut`) is vakint's one-loop massive
     // tadpole closure (closure/tadpole.rs), a record like any other
@@ -4815,6 +4863,190 @@ pub(super) fn line_weight_markers(atom: &Atom) -> Atom {
         }
         **out = function!(marker, q, m);
     })
+}
+
+/// lane-rows: the one-loop massless scalar bubble `B` at the external
+/// momentum `Q(0)` (the normalisation of a two-point row and of the tagged
+/// vertex factor `y = B x − K(B)`), through `terms` Laurent terms, as ONE
+/// vakint DIRECT record (two scalar lines, unit factors; nothing is
+/// contracted on the GammaLoop side). Memoised per (terms, settings).
+pub(super) fn unit_bubble_record(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    terms: usize,
+) -> Result<Atom> {
+    static MEMO: std::sync::OnceLock<Mutex<BTreeMap<(usize, String), Atom>>> =
+        std::sync::OnceLock::new();
+    let key = (terms, format!("{:?}|{}|{}", settings.integral_normalization_factor, settings.epsilon_symbol, settings.mu_r_sq_symbol));
+    let memo = MEMO.get_or_init(|| Mutex::new(BTreeMap::new()));
+    if let Some(value) = memo.lock().unwrap().get(&key) {
+        return Ok(value.clone());
+    }
+    let edge = |id: usize, source: Endpoint, target: Endpoint, hedges: (Option<usize>, Option<usize>), momentum: Vec<i64>| FactorizedEdge {
+        id,
+        source,
+        target,
+        source_hedge: hedges.0,
+        target_hedge: hedges.1,
+        particle: "scalar".to_owned(),
+        line: LineKind::Scalar,
+        power: 1,
+        mass_squared: Atom::Zero,
+        momentum,
+        factor: Atom::num(1),
+    };
+    let record = FactorizedNumerator {
+        label: "lane-rows unit scalar bubble".to_owned(),
+        kind: FactorizedKind::Direct,
+        dimension: GS.dim,
+        loop_edges: vec![Some(2)],
+        external_edges: vec![Some(0)],
+        edges: vec![
+            edge(0, Endpoint::External, Endpoint::Vertex(1), (None, Some(0)), vec![0, 1]),
+            edge(1, Endpoint::Vertex(0), Endpoint::External, (Some(1), None), vec![0, 1]),
+            edge(2, Endpoint::Vertex(0), Endpoint::Vertex(1), (Some(2), Some(3)), vec![1, 0]),
+            edge(3, Endpoint::Vertex(0), Endpoint::Vertex(1), (Some(4), Some(5)), vec![-1, -1]),
+        ],
+        vertices: (0..2)
+            .map(|id| FactorizedVertex {
+                id,
+                rule: "bubble".to_owned(),
+                factor: Atom::num(1),
+            })
+            .collect(),
+        ports: Vec::new(),
+        projector: None,
+        prefactor: Prefactor::default(),
+        colour_branch: None,
+        insertions: Vec::new(),
+        record: Some(vakint::p_integral::factorized::DirectRecord {
+            original_cycles: Some((0, 0)),
+            depth: None,
+            weights: Vec::new(),
+        }),
+    };
+    let mut settings = settings.clone();
+    settings.number_of_terms_in_epsilon_expansion = i64::try_from(terms)?;
+    let value = idenso::strict::owned_by_vakint(|| {
+        vakint::p_integral::factorized::evaluate_factorized_ports(vakint, &settings, &record, &Atom::num(1))
+    })
+    .map_err(|error| eyre!("the unit scalar bubble record: {error}"))?
+    .value;
+    memo.lock().unwrap().insert(key, value.clone());
+    Ok(value)
+}
+
+/// lane-rows: the power tag `T` of a row term's analytic line weights.
+pub(super) fn row_power() -> Symbol {
+    symbolica::symbol!("gammalooprs::row_line_power")
+}
+
+/// Every marker `ep(Q(e, mink(D)), m)` of `atom` multiplied by `T^m`
+/// ([`row_power`]). Nothing else is touched.
+fn tag_line_markers(atom: &Atom) -> Atom {
+    let marker = symbolica::symbol!("gammalooprs::ep");
+    atom.replace_map(|view, _, out| {
+        let AtomView::Fun(f) = view else { return };
+        if f.get_symbol() != marker || f.get_nargs() != 2 {
+            return;
+        }
+        let Some(m) = f.iter().nth(1).and_then(|m| i64::try_from(m).ok()) else {
+            return;
+        };
+        **out = view.to_owned() * Atom::var(row_power()).pow(Atom::num(m));
+    })
+}
+
+/// lane-rows: one term of a two-point row — the bare graph or a forest
+/// remainder of `site.term`, at the physical external momentum (massless, no
+/// Taylor step), closed by the projector `site.root_closure` (normalisation
+/// `site.closed_root`) — as ONE vakint DIRECT record, evaluated by vakint
+/// through `terms` Laurent terms. Nothing is contracted on the GammaLoop side.
+/// The value is a scalar polynomial in [`row_power`] (the total power of the
+/// tagged line weights). A decline or a refusal is an error (no fallback).
+pub(super) fn row_record(
+    site: &Site<'_>,
+    remainder: &RStarIntegrand,
+    id: usize,
+    terms: usize,
+) -> Result<Atom> {
+    let started = Instant::now();
+    let built = match build(site, remainder, Kind::Insertion, id, Mode::On) {
+        Ok(Some(built)) => built,
+        Ok(None) => return Ok(Atom::Zero),
+        Err(decline) => {
+            return Err(eyre!(
+                "two-point row term of {} (remainder {}): record declined {}: {}",
+                site.graph.name,
+                super::plan::join_edge_ids(&super::plan::uv_child_edge_ids(
+                    site.graph,
+                    &site.term.remainder.remaining
+                )),
+                decline.code,
+                decline.detail
+            ));
+        }
+    };
+    let build_seconds = started.elapsed().as_secs_f64();
+    let mut settings = site.settings.clone();
+    settings.number_of_terms_in_epsilon_expansion = i64::try_from(terms)?;
+    let prefactor = built.record.prefactor.total();
+    let counted = vakint::timing::Snapshot::now();
+    let evaluated = idenso::strict::owned_by_vakint(|| {
+        vakint::p_integral::factorized::evaluate_factorized_ports(
+            site.vakint,
+            &settings,
+            built.record.record(),
+            &prefactor,
+        )
+    })
+    .map_err(|error| {
+        eyre!(
+            "two-point row term of {}: vakint refused the record: {error}\n{}",
+            site.graph.name,
+            built.text
+        )
+    })?;
+    let shape = record_value_shape(&evaluated.value);
+    super::strict::route(&format!("record_value:{shape}"));
+    if shape != "scalar" {
+        return Err(eyre!(
+            "two-point row term of {}: vakint's value is {shape}, not a scalar (the projector must close every port)",
+            site.graph.name
+        ));
+    }
+    let mut value = evaluated.value;
+    for (original, placeholder) in &built.flavour {
+        value = value.replace(Atom::var(*placeholder)).with(Atom::var(*original));
+    }
+    for (original, renamed) in &built.index_renames {
+        value = value.replace(renamed.clone()).with(original.clone());
+    }
+    let delta = counted.elapsed();
+    if vakint::timing::record_log_enabled() {
+        eprintln!(
+            "{}",
+            vakint::timing::record_line(
+                Kind::Insertion.as_str(),
+                &built.record.label,
+                site.term.remainder.loops,
+                Some(i64::try_from(terms)?),
+                None,
+                &delta,
+                evaluated.evaluate_seconds,
+                built.text.len(),
+            )
+        );
+    }
+    eprintln!(
+        "ROW_RECORD graph={} id={id} loops={} terms={terms} insertions={} build_s={build_seconds:.3} wall_s={:.3}{}",
+        site.graph.name,
+        site.term.remainder.loops,
+        built.insertions,
+        started.elapsed().as_secs_f64(),
+        delta.fields()
+    );
+    Ok(value)
 }
 
 /// The shape of a record value (census): `dummy` when it holds vakint's
