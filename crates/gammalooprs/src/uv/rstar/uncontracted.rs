@@ -3034,6 +3034,137 @@ pub(super) fn conserve(
     ))
 }
 
+/// The crown relation of a ZERO-LOOP IR hard record (lane sites2, FINDING
+/// site 3 option d): `Q(star) = Σ coefficient · Q(edge)`, γ's external
+/// momentum conservation at its one `ct:` node, stated in the record by
+/// [`conserve_zero_loop_crown`].
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct CrownRelation {
+    /// The leg whose independent component the record drops.
+    pub star: usize,
+    /// The other unpaired legs and their coefficients (`±1`).
+    pub image: Vec<(usize, i64)>,
+    /// The dropped momentum component (`loops + j`).
+    pub component: usize,
+}
+
+impl CrownRelation {
+    /// `delta` with `Q(star, ..)` replaced by the image, expanded: the Δ as
+    /// the record routes it (vakint's routing maps `Q(star)` to the same
+    /// combination). Applied before the record is written because the record
+    /// format refuses a mass symbol or a non-local form in an insertion
+    /// before any routing (vakint `mass_symbol_in`; GammaLoop's
+    /// `insertion_nonlocal`), and the Δ's `log(M_aux²)/ε`, `log(μ_r²)/ε`
+    /// terms are proportional to this conservation zero (FINDING-site3.md
+    /// §5): a momentum substitution, no contraction.
+    pub fn apply(&self, delta: &Atom) -> Atom {
+        if !mentions_momentum(delta, self.star) {
+            return delta.clone();
+        }
+        let mut image = Atom::Zero;
+        for (edge, c) in &self.image {
+            image += Atom::num(*c) * function!(GS.emr_mom, *edge, W_.x___);
+        }
+        delta
+            .replace(function!(GS.emr_mom, self.star, W_.x___))
+            .with(image)
+            .expand()
+    }
+}
+
+/// A ZERO-LOOP IR hard record (lane sites2): every edge is a crown leg at
+/// the one `ct:` node (`γ/γ`, Δ(γ) alone) and every leg is scaled by the same
+/// λ (`scaled_edges` = all crown legs), so γ's external momentum
+/// conservation `Σ_legs σ_e Q(e) = 0` (σ = +1 into the node) is
+/// grade-preserving there. The record states it: the unpaired leg of the
+/// largest independent component whose net flow at the node is nonzero gets
+/// the momentum `v_* - σ_* r` (r the node's residual; paired soft crowns
+/// enter and leave the node with the same vector and cancel), and that
+/// component, now zero everywhere, is removed from every edge. `None` (the
+/// record unchanged) when the record is not of that shape or already
+/// conserves at the node.
+pub(super) fn conserve_zero_loop_crown(
+    edges: &mut [FactorizedEdge],
+    loops: usize,
+) -> Option<CrownRelation> {
+    let mut node = None;
+    for edge in edges.iter() {
+        let at = match (&edge.source, &edge.target) {
+            (Endpoint::External, Endpoint::Vertex(v))
+            | (Endpoint::Vertex(v), Endpoint::External) => *v,
+            _ => return None,
+        };
+        if node.replace(at).is_some_and(|n| n != at) {
+            return None;
+        }
+    }
+    let width = edges.first()?.momentum.len();
+    let sigma = |edge: &FactorizedEdge| -> i64 {
+        if matches!(edge.target, Endpoint::Vertex(_)) {
+            1
+        } else {
+            -1
+        }
+    };
+    let mut residual = vec![0i64; width];
+    for edge in edges.iter() {
+        for (r, c) in residual.iter_mut().zip(&edge.momentum) {
+            *r += sigma(edge) * c;
+        }
+    }
+    if residual.iter().take(loops).any(|c| *c != 0) {
+        return None;
+    }
+    let component = (loops..width).rev().find(|j| residual[*j] != 0)?;
+    // every leg is one independent component ±p(j) (the IR hard frame)
+    let unit = |edge: &FactorizedEdge| -> Option<usize> {
+        let nonzero = edge
+            .momentum
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| **c != 0)
+            .collect::<Vec<_>>();
+        match nonzero.as_slice() {
+            [(j, c)] if c.abs() == 1 => Some(*j),
+            _ => None,
+        }
+    };
+    let units = edges.iter().map(unit).collect::<Option<Vec<_>>>()?;
+    let carriers = (0..edges.len())
+        .filter(|i| units[*i] == component)
+        .collect::<Vec<_>>();
+    let [star] = carriers.as_slice() else {
+        return None;
+    };
+    let star = *star;
+    let s_star = sigma(&edges[star]);
+    // Q(star) = -σ_* Σ_{e ≠ star} σ_e Q(e) over the unpaired legs (a paired
+    // crown's two pieces share their component and cancel)
+    let image = edges
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != star && units.iter().filter(|j| **j == units[*i]).count() == 1)
+        .map(|(_, edge)| (edge.id, -s_star * sigma(edge)))
+        .collect::<Vec<_>>();
+    let mut vector = edges[star].momentum.clone();
+    for (v, r) in vector.iter_mut().zip(&residual) {
+        *v -= s_star * r;
+    }
+    if vector[component] != 0 {
+        return None;
+    }
+    let star_id = edges[star].id;
+    edges[star].momentum = vector;
+    for edge in edges.iter_mut() {
+        edge.momentum.remove(component);
+    }
+    Some(CrownRelation {
+        star: star_id,
+        image,
+        component,
+    })
+}
+
 /// `Err` (the routing error) when the record momenta do not conserve at
 /// some vertex in their first `conserved` components (loop components
 /// first), as vakint's reader checks them ([`conserve`] checks one `ct:`
@@ -4161,6 +4292,28 @@ fn build(
         ));
     }
     edges.sort_by_key(|edge| edge.id);
+    // lane sites2 (FINDING-site3.md §5, option d): a ZERO-LOOP IR hard
+    // record has every crown leg at its one `ct:` node, all scaled by the same
+    // λ, so γ's external momentum conservation is grade-preserving there and
+    // the record states it (one leg routed through the others, its component
+    // dropped, externals conserved); the Δ is written in the same routing
+    // below (`CrownRelation::apply`), which removes its log(M_aux²/μ_r²)/ε
+    // terms (a conservation zero) before vakint's insertion rules read it
+    let scaled_edges = externals.clone();
+    let crown_relation = if region.loops == 0 && matches!(frame, Frame::IrHard { .. }) {
+        conserve_zero_loop_crown(&mut edges, loops)
+    } else {
+        None
+    };
+    let (externals, independent, conserved_components) = match &crown_relation {
+        Some(relation) => {
+            let mut externals = externals;
+            externals.remove(relation.component - loops);
+            let width = loops + externals.len();
+            (externals, false, width)
+        }
+        None => (externals, independent, conserved_components),
+    };
     // vertices
     let mut vertices = Vec::new();
     for (raw, node) in &node_index {
@@ -4201,6 +4354,16 @@ fn build(
         #[cfg(test)]
         insertion_hook(kind, *node, &mut delta, &mut edges);
         delta = crown_legs_at_node(&delta, *node, &ends, &paired_crowns);
+        if let Some(relation) = &crown_relation {
+            let rewritten = relation.apply(&delta);
+            if rewritten != delta {
+                if rewritten.is_zero() {
+                    return Ok(None);
+                }
+                delta = rewritten;
+                conserved += 1;
+            }
+        }
         if mentions_mass(&delta, &masses) {
             // a misrouted node is an error (`?`), never the mass refusal
             match conserve(&delta, *node, &edges, conserved_components)? {
@@ -4536,7 +4699,7 @@ fn build(
             independent_externals: independent,
             taylor: Some(TaylorSpec {
                 degree,
-                scaled_edges: externals.clone(),
+                scaled_edges,
                 compensate_mass,
                 orders: TaylorOrders::All,
             }),
