@@ -1041,6 +1041,12 @@ pub(super) const DESIGNED_LOCAL: &[&str] = &[
     "top_mass_mode",
     "one_loop_tree_cut",
     "insertion_mass_symbol",
+    // lane sites2 (B L4 55, B_self_energy_L4_0219): a VERTEX factor carrying
+    // R*'s auxiliary mass (a decorated quotient's decorated vertex: the outer
+    // hard part's moment at the fixed auxiliary mass); vakint admits it only
+    // as the Taylor line's mass. Declined before the record is written (was a
+    // hard error since the quotient kind, f30fdc1704); today's path takes it
+    "vertex_mass_symbol",
     "insertions_share_a_vertex",
     "no_closing_line",
     "factor_eps_pole",
@@ -4520,6 +4526,20 @@ fn build(
     } else {
         Vec::new()
     };
+    // lane sites2 (B L4 55): R*'s auxiliary mass in a VERTEX factor (the
+    // decorated vertex of a decorated quotient) is refused by vakint's
+    // closure rules (it may occur only as the Taylor line's mass): the
+    // designed `vertex_mass_symbol` before the record is written
+    if let Some(vertex) = vertices.iter().find(|v| mentions_mass(&v.factor, &BTreeSet::new())) {
+        return Err(Decline::new(
+            "vertex_mass_symbol",
+            format!(
+                "vertex {} (rule {}) carries R*'s auxiliary mass in its factor",
+                vertex.id,
+                vertex.rule.chars().take(80).collect::<String>()
+            ),
+        ));
+    }
     // ports, projector, prefactor
     let factor_atoms = edges
         .iter()

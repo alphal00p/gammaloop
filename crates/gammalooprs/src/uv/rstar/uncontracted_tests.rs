@@ -1018,7 +1018,9 @@ fn designed_refusals_are_a_closed_list() {
     // removes vakint's `taylor_degree` row (no degree cap) and replaces
     // `projector_momentum` by `projector_inhomogeneous`
     // lane sites: `one_loop_tree_cut` only for a FERMION closing line (F14)
-    assert_eq!(DESIGNED_LOCAL.len(), 18, "{DESIGNED_LOCAL:?}");
+    // lane sites2 adds `vertex_mass_symbol` (B L4 55)
+    assert_eq!(DESIGNED_LOCAL.len(), 19, "{DESIGNED_LOCAL:?}");
+    assert!(DESIGNED_LOCAL.contains(&"vertex_mass_symbol"));
     assert!(DESIGNED_LOCAL.contains(&"one_loop_tree_cut"));
     assert_eq!(uncontracted::DESIGNED_VAKINT.len(), 8);
     for code in [
