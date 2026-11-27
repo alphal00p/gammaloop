@@ -100,6 +100,14 @@ pub(crate) struct Provenance {
     /// renumbers the vertices (half-edges and edges keep theirs), so the
     /// holes' vertex ids cannot be walked there.
     pub decorated: Option<Vec<Chain>>,
+    /// Inside the R* of a decorated IR quotient (lane quotient3, F14): the
+    /// bubble edges left in the quotient by a chain whose coefficient vertex
+    /// went into the contracted hard part. They are the surrogate's scalar
+    /// bubble lines (numerator 1, the particle of the excised region only as
+    /// a label); the hole's Dirac (or Lorentz) structure is the coefficient
+    /// vertex's `e_j`, i.e. the hard side's. In the quotient's records they
+    /// are scalar lines, as every bubble line of a chain.
+    pub hard_bubbles: BTreeSet<usize>,
 }
 
 /// One hole of a surrogate.
@@ -160,6 +168,7 @@ pub(crate) fn provenance<'h>(
         original_cycles: cycles_of(&internal),
         holes: out,
         decorated: None,
+        hard_bubbles: Default::default(),
     })))
 }
 
@@ -213,6 +222,7 @@ pub(crate) fn skeleton_provenance(
             })
             .collect(),
         decorated: None,
+        hard_bubbles: Default::default(),
     }))
 }
 
@@ -282,8 +292,11 @@ pub(crate) fn decorated_context(
     };
     let mut holes = Vec::new();
     let mut kept = Vec::new();
+    let mut hard_bubbles = BTreeSet::new();
     for (hole, chain) in provenance.holes.iter().zip(chains) {
         if inside.contains(&chain.vertices[0]) {
+            // the hard side's chain: its surviving bubble lines stay scalar
+            hard_bubbles.extend(chain.bubbles.iter().copied().filter(|edge| !consumed.contains(edge)));
             continue;
         }
         let mut vertices = Vec::<usize>::new();
@@ -313,6 +326,7 @@ pub(crate) fn decorated_context(
         original_cycles: provenance.original_cycles,
         holes,
         decorated: Some(kept),
+        hard_bubbles,
     })))
 }
 
@@ -1021,6 +1035,7 @@ fn finish_with(
     let bubbles = chains
         .iter()
         .flat_map(|chain| chain.bubbles.iter().copied())
+        .chain(provenance.hard_bubbles.iter().copied())
         .collect::<BTreeSet<_>>();
     // bubble lines: scalar, factor 1 (INSERT FR-1)
     for edge in edges.iter_mut() {

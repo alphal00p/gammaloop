@@ -595,7 +595,10 @@ impl CountertermIdentity {
                     **out = slot
                         .rep()
                         .to_symbolic([function!(port_marker, *node as i64)]);
-                } else {
+                } else if !matches!(slot.aind, Aind::Symbol(symbol)
+                    if crate::uv::rstar::is_closure_index(symbol))
+                {
+                    // R*'s fixed closure index stays itself (lane quotient3)
                     unknown = true;
                 }
             }
