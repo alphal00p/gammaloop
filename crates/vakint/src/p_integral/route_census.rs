@@ -86,6 +86,8 @@ sites! {
         "RemainderBoundary: a pattern lowered by the direct reader (the denominator of the boundary sites)";
     StagedZeroCoefficientPattern => "route:vakint_staged_zero_coefficient_pattern",
         "lower_factorized_closure_staged_linear: a boundary pattern every coefficient of which (C_j times the term's) is exactly 0 after D -> 4 - 2eps, dropped before lowering (counted per pattern: the immediate linear entry lowers it as 0 * S_j, one route:vakint_boundary_pattern_direct more)";
+    StagedExactZeroPattern => "route:vakint_staged_exact_zero_pattern",
+        "the staged closure entry: a loop-free pattern whose input assembles to exactly 0 in a multiplicative record (every eps-carrying factor one scalar times an eps-free structure, factorized/closure/zero.rs) with a truncated certificate, dropped as an exact zero (F21)";
     BoundaryAnalyticWeight => "route:vakint_boundary_analytic_weight",
         "RemainderBoundary: a pattern with an analytic weight (an ep(..) marker or an eps-dependent momentum power) evaluated on the analytic raised-cut path";
     BoundaryLoopFree => "route:vakint_boundary_loop_free",
