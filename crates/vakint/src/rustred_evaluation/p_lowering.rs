@@ -166,7 +166,12 @@ impl Spectators {
     }
 }
 
-/// A rational, real or purely imaginary, number factor.
+/// A rational, real or purely imaginary, number factor, of any size: a
+/// rational beyond a machine word (`CoefficientView::Large`) is as exact as a
+/// small one (lane-rows2's refusal A: four-loop two-point row terms at depth 7
+/// carry such coefficients, at depth 4 they fit; the reader declined them as
+/// "large" although every coefficient domain takes them — `Rational` exactly,
+/// the machine-integer reader by its own decline, which widens to `Rational`).
 fn number(view: AtomView) -> Result<(Rational, bool), Declined> {
     let AtomView::Num(number) = view else {
         return Err(Declined("not a number"));
@@ -174,7 +179,9 @@ fn number(view: AtomView) -> Result<(Rational, bool), Declined> {
     match number.get_coeff_view() {
         CoefficientView::Natural(nr, dr, 0, _) => Ok((Rational::from((nr, dr)), false)),
         CoefficientView::Natural(0, _, ni, di) => Ok((Rational::from((ni, di)), true)),
-        _ => Err(Declined("a complex, large or inexact number")),
+        CoefficientView::Large(re, im) if im.is_zero() => Ok((re.to_rat(), false)),
+        CoefficientView::Large(re, im) if re.is_zero() => Ok((im.to_rat(), true)),
+        _ => Err(Declined("a complex or inexact number")),
     }
 }
 
@@ -189,11 +196,6 @@ fn gaussian(view: AtomView) -> Option<(Rational, Rational)> {
         },
         _ => None,
     }
-}
-
-fn fits_natural(value: &Rational) -> bool {
-    matches!(value.numerator_ref(), Integer::Single(_))
-        && matches!(value.denominator_ref(), Integer::Single(_))
 }
 
 /// vk5l-physrun: polynomials over a coefficient ring.
@@ -1686,11 +1688,9 @@ pub(crate) fn lower_frame(
             if value.is_zero() {
                 continue;
             }
-            if !fits_natural(&value) {
-                return Ok(Err(Declined(
-                    "a canonical coefficient beyond a machine rational",
-                )));
-            }
+            // a coefficient beyond a machine rational is exact too: its
+            // bucket takes the exact rational substitution (substitute_integer
+            // returns None for large numbers; lane-rows2 refusal A)
             let r = degree(loop_monomial, count) as i64;
             let scale_power = 2 * loops as i64 - total_power + r;
             distinct.insert(loop_monomial);
@@ -2350,5 +2350,32 @@ mod packed_tests {
         let product = packed_product(125 << J_SHIFT, (125 << J_SHIFT) + slot(2, 7), count).unwrap();
         assert_eq!(product >> J_SHIFT, 250);
         assert_eq!(degree(product, count), 7);
+    }
+}
+
+/// lane-rows2 refusal A: `number` reads rationals of any size exactly, real
+/// or purely imaginary, and still declines a complex or floating number.
+#[cfg(test)]
+mod number_tests {
+    use symbolica::atom::Atom;
+    use symbolica::domains::rational::Rational;
+
+    use super::number;
+
+    #[test]
+    fn number_reads_rationals_beyond_a_machine_word() {
+        let parse = |s: &str| crate::utils::vakint_macros::vk_parse!(s).unwrap();
+        let big = parse("123456789012345678901234567890/7");
+        let (value, imaginary) = number(big.as_view()).expect("a large real rational");
+        assert!(!imaginary);
+        assert_eq!(Atom::num(value), big);
+        let big_i = &big * Atom::i();
+        let (value, imaginary) = number(big_i.as_view()).expect("a large imaginary rational");
+        assert!(imaginary);
+        assert_eq!(Atom::num(value), big);
+        let (small, _) = number(parse("-3/4").as_view()).unwrap();
+        assert_eq!(small, Rational::from((-3, 4)));
+        let complex = &big + Atom::i();
+        assert!(number(complex.as_view()).is_err(), "a complex number");
     }
 }
