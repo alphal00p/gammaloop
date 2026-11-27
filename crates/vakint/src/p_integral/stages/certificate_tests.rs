@@ -630,3 +630,137 @@ fn input_certificates_bound_the_depth() {
     assert_eq!(inline.exact_through_bound(), Some(-1));
     assert_eq!(inline.header().input_validity(), "unstated");
 }
+
+/// astra-impl-9 finding 3 (R12-3), property form: the bound of a merged
+/// capture is a function of the MULTISET of its contributions only — the
+/// minimum of their own bounds — never of merge order, parenthesisation,
+/// file round trips, or rows that cancel or were pruned. The pool mixes
+/// exact contributions at two depths (whose rows cancel: `+x`, `−x`), a
+/// truncated non-zero input, zero prefixes known only through an order
+/// (direct entry, the reviewer's zero-prefix case: no row, only a witness),
+/// and an exact zero (adds nothing). The general stage API (callers with
+/// arbitrary truncated series per input); the ladder's factorised path:
+/// `factorised_bounds_are_a_function_of_the_multiset_on_random_merge_trees`. For seeded random multisets, every
+/// random merge tree (random permutation, random split, each node written
+/// and read back with probability 1/2) and the bucket stream give the same
+/// bound, fingerprint and bytes, the bound is the minimum of the
+/// contributions' bounds, and a bucket is admitted at the bound and refused
+/// one order beyond it.
+#[test]
+fn merged_bounds_are_a_function_of_the_multiset_on_random_merge_trees() {
+    let shallow = symbolic(2);
+    let deep = symbolic(4);
+    let x = parse("topo(P1L(p(1),2,2))");
+    let certified = |certificate: InputCertificate| LowerOptions {
+        inputs: InputValidity::PerInput(vec![certificate]),
+        remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+        ..LowerOptions::default()
+    };
+    let zero_direct = |certificate: InputCertificate| {
+        let input = crate::p_integral::DirectClosureInput {
+            topology: parse(BUBBLE),
+            numerator: Atom::Zero,
+            routing: vec![(parse("k(1)"), parse("k(1)")), (parse("p(1)"), parse("p(1)"))],
+        };
+        lower(&VAKINT, &deep, StageInput::Direct(&[(closure(), input)]), &certified(certificate))
+            .unwrap()
+            .0
+    };
+    let pool: Vec<(&str, LoweredCapture)> = vec![
+        ("x@2", lower_closures(&shallow, &[(closure(), x.clone())], &certified(InputCertificate::Exact)).unwrap()),
+        ("-x@4", lower_closures(&deep, &[(closure(), -x.clone())], &certified(InputCertificate::Exact)).unwrap()),
+        ("x@4", lower_closures(&deep, &[(closure(), x.clone())], &certified(InputCertificate::Exact)).unwrap()),
+        (
+            "x@4 through e^1",
+            lower_closures(&deep, &[(closure(), x.clone())], &certified(InputCertificate::ExactThrough(1))).unwrap(),
+        ),
+        ("zero prefix through e^0", zero_direct(InputCertificate::ExactThrough(0))),
+        ("zero prefix through e^2", zero_direct(InputCertificate::ExactThrough(2))),
+        ("exact zero", zero_direct(InputCertificate::Exact)),
+    ];
+    let own = pool.iter().map(|(_, c)| c.exact_through_bound()).collect::<Vec<_>>();
+    eprintln!("R12-3 pool bounds: {:?}", pool.iter().map(|(n, _)| *n).zip(&own).collect::<Vec<_>>());
+    assert_eq!(own[0], Some(-1), "x at two terms");
+    assert_eq!(own[2], Some(1), "x at four terms");
+    assert_eq!(own[4], Some(-2), "the zero prefix keeps its witness alone");
+    assert_eq!(own[6], None, "an exact zero has no bound");
+    // a small deterministic generator (xorshift64*)
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move |bound: usize| -> usize {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        (state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) as usize % bound
+    };
+    fn tree(
+        parts: &[LoweredCapture],
+        next: &mut dyn FnMut(usize) -> usize,
+        round_trips: &mut usize,
+    ) -> LoweredCapture {
+        let capture = if parts.len() == 1 {
+            parts[0].clone()
+        } else {
+            let split = 1 + next(parts.len() - 1);
+            let mut left = tree(&parts[..split], next, round_trips);
+            left.absorb(tree(&parts[split..], next, round_trips)).unwrap();
+            left
+        };
+        if next(2) == 0 {
+            *round_trips += 1;
+            LoweredCapture::read(&VAKINT, &mut bytes_of(&capture).as_slice()).expect("reads back")
+        } else {
+            capture
+        }
+    }
+    let bucket = |captures: Vec<LoweredCapture>, order: i64| {
+        reduce_and_finalize_bucket(
+            &VAKINT,
+            &deep,
+            captures.into_iter().map(Ok),
+            &ReduceOptions::default(),
+            &FinalizeOptions::new(order).requiring_stated_inputs(),
+        )
+        .map(|output| output.series.digest())
+        .map_err(|error| error.to_string())
+    };
+    let (mut multisets, mut trees, mut round_trips) = (0, 0, 0);
+    for _ in 0..12 {
+        let size = 2 + next(4);
+        let members = (0..size).map(|_| next(pool.len())).collect::<Vec<_>>();
+        let names = members.iter().map(|&m| pool[m].0).collect::<Vec<_>>();
+        let expected = members.iter().filter_map(|&m| own[m]).min();
+        let mut first: Option<(Option<i64>, String, Vec<u8>)> = None;
+        for _ in 0..3 {
+            let mut order = members.clone();
+            for i in (1..order.len()).rev() {
+                order.swap(i, next(i + 1));
+            }
+            let parts = order.iter().map(|&m| pool[m].1.clone()).collect::<Vec<_>>();
+            let merged = tree(&parts, &mut next, &mut round_trips);
+            let seen = (merged.exact_through_bound(), merged.fingerprint(), bytes_of(&merged));
+            assert_eq!(seen.0, expected, "{names:?} in the order {order:?}: the bound is not the minimum");
+            match &first {
+                None => first = Some(seen),
+                Some(first) => {
+                    assert_eq!(seen.1, first.1, "{names:?} in the order {order:?}: fingerprint");
+                    assert!(seen.2 == first.2, "{names:?} in the order {order:?}: written bytes");
+                }
+            }
+            trees += 1;
+        }
+        if let Some(bound) = expected {
+            let parts = members.iter().map(|&m| pool[m].1.clone()).collect::<Vec<_>>();
+            let mut whole = parts[0].clone();
+            for part in &parts[1..] {
+                whole.absorb(part.clone()).unwrap();
+            }
+            let at = bucket(vec![whole.clone()], bound);
+            assert!(at.is_ok(), "{names:?}: refused at its bound {bound}: {at:?}");
+            assert_eq!(bucket(parts.clone(), bound), at, "{names:?}: the bucket stream");
+            assert!(bucket(vec![whole], bound + 1).is_err(), "{names:?}: admitted beyond its bound {bound}");
+            assert!(bucket(parts, bound + 1).is_err(), "{names:?}: the stream admitted beyond {bound}");
+        }
+        multisets += 1;
+    }
+    eprintln!("R12-3 property: {multisets} multisets, {trees} merge trees, {round_trips} file round trips");
+}

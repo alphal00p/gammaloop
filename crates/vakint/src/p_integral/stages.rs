@@ -1603,6 +1603,17 @@ impl LoweredCapture {
         hasher.finalize().to_hex().to_string()
     }
 
+    /// Declare that this capture's contribution is exact only through `order`
+    /// (a factorised record's static bound `a − L`: its certificate and its
+    /// loop count, known when the record is built): carried as the remnant's
+    /// order, which is merged by the minimum, written in the files and part
+    /// of the fingerprint, so pruning, merge order and file round trips
+    /// cannot change it.
+    pub(crate) fn declare_exact_through(&mut self, order: i64) {
+        self.remnant.exact_through =
+            Some(self.remnant.exact_through.map_or(order, |present| present.min(order)));
+    }
+
     /// The absolute ε order through which [`evaluate`] of this capture is
     /// exact: the minimum over the groups (`epsilon_terms − cut − 2` with cut
     /// = `cut_loops` or each channel's loops; plain `epsilon_terms − L − 1`)
