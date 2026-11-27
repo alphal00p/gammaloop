@@ -261,6 +261,18 @@ pub fn uncontracted_demote_default(reason: &str) -> eyre::Result<bool> {
     uncontracted::demote_default(reason).map_err(|error| eyre::eyre!("{error}"))
 }
 
+/// Review 14 finding 2: a publishing run (the skeleton ladder, beta
+/// `compute`) refuses at start-up a switch that is not the full hand-over
+/// (`off`, a partial kind list, a default demoted to off): a kind left out is
+/// contracted on the GammaLoop side.
+pub fn uncontracted_require_full_handover() -> eyre::Result<()> {
+    uncontracted::validate()?;
+    match uncontracted::full_handover_refusal(uncontracted::switch()) {
+        None => Ok(()),
+        Some(reason) => Err(eyre::eyre!("{reason}")),
+    }
+}
+
 /// U8: how the switch's kinds were chosen: `default` (the variable unset),
 /// `bare` (`on` / `check` without a list) or `listed` (`:<kinds>`); `None`
 /// off.

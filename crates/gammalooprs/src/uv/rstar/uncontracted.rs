@@ -247,9 +247,9 @@ impl Kind {
         )
     }
 
-    /// Whether the switch unset (with [`UNSET_IS_ON`]) and `on` / `check`
-    /// without a kind list enable this kind: [`DEFAULT_KINDS`] (root, child
-    /// and ir-hard; surrogate requires an explicit list naming it).
+    /// Whether the switch unset (with [`UNSET_IS_ON`]) and `on` without a
+    /// kind list enable this kind: [`DEFAULT_KINDS`] (root, child, ir-hard
+    /// and quotient; surrogate requires an explicit list naming it).
     pub(crate) fn in_default(self) -> bool {
         DEFAULT_KINDS.contains(&self)
     }
@@ -260,14 +260,40 @@ impl Kind {
 }
 
 /// U8: the kinds the switch enables when it is unset (with [`UNSET_IS_ON`])
-/// or set to `on` / `check` without a kind list, in canonical order. ONE
-/// list: an unset switch and a bare `on` select the same kinds, so a default
-/// run and an explicit `on:root,child,ir-hard` run have one identity and
-/// resume each other. The K5 surrogate kind is NOT a default kind (it must be
-/// listed): its whole four-loop cost is vakint's lowering of the whole-graph
-/// direct record (helper VH 2's measurement, L4-nf3 1.54 x OFF for surrogate
-/// alone); it joins the default once that lowering is cheaper.
-pub(crate) const DEFAULT_KINDS: [Kind; 3] = [Kind::Root, Kind::Child, Kind::IrHard];
+/// or set to `on` without a kind list, in canonical order: THE FULL
+/// HAND-OVER of every kind a publishing run reaches (review 14 finding 2:
+/// without `quotient` a decorated quotient was contracted in GammaLoop before
+/// any record was attempted). ONE list: an unset switch and a bare `on`
+/// select the same kinds and have one identity. The K5 surrogate kind is NOT
+/// a default kind (it must be listed; only `compute --insertions extract`
+/// reaches it): its whole four-loop cost is vakint's lowering of the
+/// whole-graph direct record (helper VH 2's measurement).
+pub(crate) const DEFAULT_KINDS: [Kind; 4] = [Kind::Root, Kind::Child, Kind::IrHard, Kind::Quotient];
+
+/// Review 14 finding 2: why `switch` is not the full hand-over
+/// ([`DEFAULT_KINDS`] all enabled, mode on), or `None` when it is. A
+/// publishing run refuses such a switch at start-up: a kind left out is
+/// contracted on the GammaLoop side.
+pub(crate) fn full_handover_refusal(switch: Switch) -> Option<String> {
+    if switch.mode == Mode::Off {
+        return Some(format!(
+            "{VARIABLE} is off: every remainder would be contracted on the GammaLoop side"
+        ));
+    }
+    let missing = DEFAULT_KINDS
+        .into_iter()
+        .filter(|kind| !switch.enabled(*kind))
+        .map(Kind::as_str)
+        .collect::<Vec<_>>();
+    (!missing.is_empty()).then(|| {
+        format!(
+            "{VARIABLE} leaves out the kind(s) {} (enabled: {}): their remainders would be contracted on the GammaLoop side; a publishing run needs the full hand-over {}",
+            missing.join(","),
+            join_kinds(&switch.enabled_kinds()),
+            join_kinds(&DEFAULT_KINDS)
+        )
+    })
+}
 
 /// U8: what an UNSET `GAMMALOOP_UNCONTRACTED_NUMERATOR` means: `true` is
 /// mode on with [`DEFAULT_KINDS`] ([`Switch::DEFAULT_ON`], source
