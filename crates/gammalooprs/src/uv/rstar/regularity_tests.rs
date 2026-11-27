@@ -495,16 +495,10 @@ const DO: Disposition = Refused("declared_order");
 /// contract), the correction refused in its class, today's value.
 const PIF: Disposition = Refused("pole_in_fixed_factor");
 
-/// The three child-route settings of every cell.
-const MODES: [(&str, DepthTest); 3] = [
+/// The two child-route settings of every cell (the STRICT mode went with
+/// GAMMALOOP_IR_HARD_DEPTH_STRICT, lane sites3).
+const MODES: [(&str, DepthTest); 2] = [
     ("child", FIXED),
-    (
-        "strict",
-        DepthTest {
-            strict: Some(true),
-            ..FIXED
-        },
-    ),
     (
         "guard",
         DepthTest {

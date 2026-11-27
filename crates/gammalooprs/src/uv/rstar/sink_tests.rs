@@ -80,7 +80,6 @@ fn strict_env() -> EnvSnapshot {
             ("GAMMALOOP_UV_CHILDREN", "rstar"),
             ("GAMMALOOP_CHILD_BOUNDARY", "closed"),
             ("GAMMALOOP_UV_CHILD_TRUNCATE", "0"),
-            ("GAMMALOOP_IR_HARD_DEPTH_STRICT", "1"),
             ("VAKINT_P_FOLD", "coefficient"),
             ("VAKINT_P_DIRECT_STRICT", "1"),
         ]

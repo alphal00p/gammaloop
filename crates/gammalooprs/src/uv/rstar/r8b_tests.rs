@@ -98,7 +98,6 @@ fn spelled(base: &str, term: &str, factor: &str) -> String {
 /// root projector) on `route` (`child`, `closed`, `off`), STRICT `strict`.
 fn unweighted(case: &Case, route: &'static str, strict: bool) -> Result<(Atom, DepthCounts)> {
     let test = DepthTest {
-        strict: Some(strict),
         ..FIXED
     };
     let (value, counts) = depth::with_depth_test(test, || {
@@ -128,7 +127,6 @@ fn opaque(
     projector: &dyn Fn(&Atom) -> Result<Atom>,
 ) -> Result<(Atom, DepthCounts)> {
     let test = DepthTest {
-        strict: Some(strict),
         ..FIXED
     };
     let (value, counts) = depth::with_depth_test(test, || {
@@ -174,7 +172,6 @@ fn typed(case: &Case, route: &'static str, strict: bool) -> Result<(Atom, DepthC
     let callback =
         move |tensor: &Atom| -> Result<Atom> { Ok(&factor * tensor.replace_multiple(&routing)) };
     let test = DepthTest {
-        strict: Some(strict),
         ..FIXED
     };
     // The closed root linearises momenta factor by factor: the streamed and
@@ -305,7 +302,6 @@ fn typed_pair(
         Ok(&factor * tensor.replace_multiple(&routing))
     };
     let test = DepthTest {
-        strict: Some(strict),
         ..FIXED
     };
     let ((value, counts), _) = crate::uv::approx::streamed::with_algebraic_check(|| {
@@ -470,7 +466,6 @@ fn attack_trace() -> String {
 /// One run of `projected_counterterm_scalar` (the typed scalar root projection given as data).
 fn attack_scalar(case: &Case, route: &'static str, factor: &Atom) -> Result<(Atom, DepthCounts)> {
     let test = DepthTest {
-        strict: Some(false),
         ..FIXED
     };
     let (value, counts) = depth::with_depth_test(test, || {

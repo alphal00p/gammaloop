@@ -76,9 +76,9 @@
 //! unknown, and before the quotient factors are built when a row's or the
 //! dropped rows' bound is unknown), and for a measured row above its own
 //! bound (`bound_exceeded`, compared row by row: the proof of `B` failed;
-//! refused at once, an alarm of its own, fatal under
-//! `GAMMALOOP_IR_HARD_DEPTH_STRICT=1`, also under the opt-in closed-path
-//! guard `GAMMALOOP_IR_HARD_CHILD_GUARD=1`, and at any nesting depth: a
+//! refused at once, an alarm of its own, always fatal, also under the
+//! opt-in closed-path guard `GAMMALOOP_IR_HARD_CHILD_GUARD=1`, and at any
+//! nesting depth: a
 //! nested evaluation's alarm is a typed error, [`DepthAlarm`], that no guard,
 //! vanished-row valuation or counterterm cache turns into a decline). The
 //! correction is then
@@ -153,10 +153,8 @@
 //! * The measured valuation of the rows (z_j, and the complete outer
 //!   coefficient after the root projection) stays as a cross-check: a need
 //!   above `B` is the [`DepthAlarm`], fatal at any nesting depth, through the
-//!   guard and the cache, with or without STRICT. STRICT
-//!   (`GAMMALOOP_IR_HARD_DEPTH_STRICT=1`, off in production) adds the
-//!   vanished rows' valuations to the cross-check: they are valued ONLY under
-//!   STRICT (an alarm raised there is fatal too).
+//!   guard and the cache (the former `GAMMALOOP_IR_HARD_DEPTH_STRICT`
+//!   switch, inert since the linear IR form, is removed; lane sites3).
 //! * C1: a scalar `d` is `4 − 2ε` before every expansion in `ε`
 //!   ([`crate::uv::approx::integrated::Integrated::regulated_for_expansion`]),
 //!   on every route, so `h_j` is exact through `ε^(B−1)` whatever the
@@ -419,33 +417,7 @@ pub(super) fn bound_label(bound: Option<usize>) -> String {
     bound.map_or_else(|| "unknown".to_owned(), |bound| bound.to_string())
 }
 
-/// `GAMMALOOP_IR_HARD_DEPTH_STRICT=1` (default off): a measured row above
-/// the quotient bound (`bound_exceeded`, the proof of `B` failed) is an
-/// error instead of a refusal into today's path. Off, the refusal is safe
-/// (today's path measures every quotient factor before integrating) and
-/// loud: its own `IR_HARD_DEPTH_REFUSED reason=bound_exceeded` line and the
-/// `exceeded=` field of `IR_HARD_DEPTH_SUMMARY`.
-// lane irlin: inert since the linear IR form (it gated only the valuation
-// of vanished rows, removed; the alarm is always fatal); the switch's removal
-// goes with the profile's line.
-#[allow(dead_code)]
-pub(super) fn strict() -> bool {
-    #[cfg(test)]
-    if let Some(strict) = TEST.with(|slot| slot.get()).strict {
-        return strict;
-    }
-    static STRICT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        matches!(
-            std::env::var("GAMMALOOP_IR_HARD_DEPTH_STRICT")
-                .as_deref()
-                .map(str::trim),
-            Ok("1")
-        )
-    });
-    *STRICT
-}
-
-/// The fatal [`strict`] alarm, a typed error: every boundary that turns an
+/// The fatal depth alarm, a typed error: every boundary that turns an
 /// error into a decline, a missing measurement or a stored message (the
 /// closed-path guard, a vanished row's valuation, the counterterm cache) lets
 /// it through ([`is_alarm`]), so STRICT is fatal at any nesting depth, with
@@ -707,8 +679,6 @@ pub(super) enum Within {
 pub(super) struct DepthTest {
     pub planner: Planner,
     pub bound: BoundOverride,
-    /// [`strict`] read as this value.
-    pub strict: Option<bool>,
     /// `GAMMALOOP_IR_HARD_CHILD_GUARD` read as this value ([`child_guard`]).
     pub guard: Option<bool>,
 }

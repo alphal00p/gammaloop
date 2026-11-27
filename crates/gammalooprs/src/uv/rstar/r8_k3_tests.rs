@@ -107,7 +107,6 @@ fn typed_run(
 ) -> Result<K3Run> {
     let prefactor = case.graph.global_prefactor.num.clone();
     let test = DepthTest {
-        strict: Some(strict),
         ..FIXED
     };
     let evaluate = || {

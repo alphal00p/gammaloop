@@ -449,7 +449,6 @@ fn mass() -> Atom {
 const FIXED: DepthTest = DepthTest {
     planner: Planner::Fixed,
     bound: BoundOverride::Computed,
-    strict: None,
     guard: None,
 };
 const LEGACY: DepthTest = DepthTest {
@@ -495,10 +494,8 @@ fn ensure_declined(label: &str, counts: &DepthCounts, reason: &str) -> Result<()
     Ok(())
 }
 
-/// A measured need above the bound (pre-review note 3): k0j1 (true need 2)
-/// with the bound forced to 1. Refused at once (`bound_exceeded`, counted
-/// as exceeded, no retry) into today's value; an error under
-/// GAMMALOOP_IR_HARD_DEPTH_STRICT=1.
+/// A measured need above the bound (pre-review note 3): the typed depth
+/// alarm (the former STRICT switch is removed; the alarm is always fatal).
 #[test]
 fn a_measured_pole_above_the_bound_is_an_alarm() -> Result<()> {
     // Round 8b: k0j0 (every k = 0, B = L_q = 1, measured need 1) with the
@@ -506,22 +503,21 @@ fn a_measured_pole_above_the_bound_is_an_alarm() -> Result<()> {
     // STRICT off AND on (before: k0j1 forced to 1, refused `bound_exceeded`
     // without STRICT; k0j1 now declines before any measurement).
     let case = Case::new(L3_006, None)?;
-    for strict in [false, true] {
+    {
         let below = DepthTest {
             bound: BoundOverride::Fixed(0),
-            strict: Some(strict),
             ..FIXED
         };
         let error = match case.child(run(below)) {
             Ok(run) => {
                 return Err(eyre!(
-                    "strict={strict}: a measured need above B must fail: {:?}",
+                    "a measured need above B must fail: {:?}",
                     run.root
                 ));
             }
             Err(error) => error,
         };
-        ensure!(depth::is_alarm(&error), "strict={strict}: {error:#}");
+        ensure!(depth::is_alarm(&error), "{error:#}");
         let text = format!("{error:#}");
         ensure!(
             text.contains("IRH-DEPTH") && text.contains("bound=0"),
@@ -612,7 +608,7 @@ fn first_rows(case: &Case) -> Result<Vec<(Atom, Atom, usize)>> {
 // to today's terms, so a fallback that loses the alarm computes a plain value.
 
 /// The forced nested breach: the nested bound 1 inside `within` of the root.
-fn nested_breach(within: depth::Within, guard: bool, strict: bool) -> Run {
+fn nested_breach(within: depth::Within, guard: bool) -> Run {
     // Round 8b: on c0-m9 (L3_006 with the marked line 9: every k = 0, so the
     // nested corrections are taken at B = L_q = 1 and measure a need of 1)
     // the nested bound is forced to 0 (before: c2-m9, whose nested
@@ -622,7 +618,6 @@ fn nested_breach(within: depth::Within, guard: bool, strict: bool) -> Run {
         ..run(DepthTest {
             bound: BoundOverride::Nested { bound: 0, within },
             guard: Some(guard),
-            strict: Some(strict),
             ..FIXED
         })
     }
@@ -633,7 +628,7 @@ fn ensure_alarm(label: &str, result: Result<ChildRun>) -> Result<()> {
     let error = match result {
         Ok(run) => {
             return Err(eyre!(
-                "{label}: GAMMALOOP_IR_HARD_DEPTH_STRICT=1 must fail on a nested breach; it returned {} with {:?}",
+                "{label}: a nested breach must fail; it returned {} with {:?}",
                 run.value,
                 run.root
             ));
@@ -668,13 +663,11 @@ fn a_nested_alarm_is_fatal_under_both_guard_settings() -> Result<()> {
     // value).
     let case = Case::new(L3_006, Some(9))?;
     for guard in [false, true] {
-        for strict in [false, true] {
-            let label = format!("c0-m9 nested breach guard={guard} strict={strict}");
-            ensure_alarm(
-                &label,
-                case.child(nested_breach(depth::Within::ChildAttempt, guard, strict)),
-            )?;
-        }
+        let label = format!("c0-m9 nested breach guard={guard}");
+        ensure_alarm(
+            &label,
+            case.child(nested_breach(depth::Within::ChildAttempt, guard)),
+        )?;
     }
     Ok(())
 }
@@ -699,16 +692,14 @@ fn a_nested_alarm_while_valuing_a_vanished_row_is_fatal() -> Result<()> {
         })
     };
     for guard in [false, true] {
-        for strict in [false, true] {
-            let label = format!("c0-m9 vanished rows guard={guard} strict={strict}");
-            ensure_alarm(
-                &label,
-                case.child(Run {
-                    hook: Some(vanish()),
-                    ..nested_breach(depth::Within::ChildAttempt, guard, strict)
-                }),
-            )?;
-        }
+        let label = format!("c0-m9 vanished rows guard={guard}");
+        ensure_alarm(
+            &label,
+            case.child(Run {
+                hook: Some(vanish()),
+                ..nested_breach(depth::Within::ChildAttempt, guard)
+            }),
+        )?;
     }
     Ok(())
 }
@@ -730,14 +721,13 @@ fn a_cached_nested_alarm_stays_fatal() -> Result<()> {
         ));
         ensure_alarm(
             &format!("{label} (computed)"),
-            case.child(nested_breach(depth::Within::ChildAttempt, false, true)),
+            case.child(nested_breach(depth::Within::ChildAttempt, false)),
         )?;
         // Nothing forced: only the cache holds the alarm.
         let replay = case.child(Run {
             start: 0,
             ..run(DepthTest {
                 guard: Some(guard),
-                strict: Some(true),
                 ..FIXED
             })
         });
