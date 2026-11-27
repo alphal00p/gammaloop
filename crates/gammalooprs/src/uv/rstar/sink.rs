@@ -254,6 +254,11 @@ pub struct TermCapture {
     /// `Remnant::exact_through` of the term's capture (the K1 local series'
     /// depth; `None` for a term without a remnant).
     pub remnant_exact_through: Option<i64>,
+    /// Whether the term's capture holds a nonzero closed-form remnant (a
+    /// value evaluated at once, carried in the capture and finalised with
+    /// it); with `size.rows` it tells what the term contributes: rows, a
+    /// series, or nothing (a certified zero through `remnant_exact_through`).
+    pub remnant_nonzero: bool,
 }
 
 /// Why an IR hard term of a claimed root is evaluated immediately.
@@ -1250,6 +1255,7 @@ impl RootSlot {
         let fingerprint = capture.fingerprint();
         let size = capture.size();
         let remnant_exact_through = capture.remnant().exact_through;
+        let remnant_nonzero = !capture.remnant().value.is_zero();
         self.stats.captured[kind.index()] += 1;
         self.stats.lower.merge(&lower);
         if kind == TermKind::K1TreeCut {
@@ -1267,6 +1273,7 @@ impl RootSlot {
             lower,
             hook,
             remnant_exact_through,
+            remnant_nonzero,
         });
         Ok(())
     }
