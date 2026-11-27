@@ -612,11 +612,16 @@ mod tests {
         let x = (-&q2 / &mass_sq).pow(-&eps);
         let settings = settings();
         let vakint = Vakint::new()?;
+        // A tagged skeleton vertex (its rule carries the line weight x) is not
+        // a primitive pair: its correction takes the ordinary evaluation
+        // (lane-onegraph F13; the shortcut is for polynomial vertices).
+        graph.underlying[c].num = Autogen::explicit(&q2 * ((x - 1) / &eps).pow(5));
+        let plan = RStarPlan::new(&graph, &model, EdgeIndex::from(0), &settings)?;
+        assert!(plan.ir.iter().all(|ir| primitive_pair(&graph, ir).is_none()));
         for (rule, should_skip) in [
             (q2.clone(), true),
             (&q2 + &mass_sq, false),
             (&q2 / &eps, false),
-            (&q2 * ((x - 1) / &eps).pow(5), true),
         ] {
             let quadratic = rule == q2;
             graph.underlying[c].num = Autogen::explicit(rule);
