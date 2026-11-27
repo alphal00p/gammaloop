@@ -1693,7 +1693,7 @@ fn prepare(
             .map(|e| Atom::var(line_marker(*e)))
             .collect::<Vec<_>>();
         let mut split = Vec::new();
-        for (monomial, part) in scalar.coefficient_list::<i16>(&variables) {
+        for (monomial, part) in crate::utils::coefficient_list_linear(scalar.as_view(), &variables) {
             let units = moving
                 .iter()
                 .zip(&variables)
@@ -2489,10 +2489,7 @@ fn lower_prepared_boundary(
         let base_blocks = boundary.blocks.len();
         let mut blocks = boundary.blocks.clone();
         let monomials = |atom: &Atom| -> Vec<(Atom, Atom)> {
-            atom.expand()
-                .coefficient_list::<i16>(&variables)
-                .into_iter()
-                .collect()
+            crate::utils::coefficient_list_linear(atom.expand().as_view(), &variables)
         };
         for index in 0..base_blocks {
             let mut parts = Vec::new();

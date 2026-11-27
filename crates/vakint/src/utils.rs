@@ -920,3 +920,138 @@ mod simplify_real_tests {
         }
     }
 }
+
+/// Monomials in the variables (exponent vector, in the order of the
+/// variables) with the TERMS whose sum is each coefficient.
+type LinearMonomials = std::collections::BTreeMap<Vec<u32>, Vec<Atom>>;
+
+/// `input.coefficient_list::<i16>(vars)` (same keys, same order: ascending
+/// exponent vectors, same canonical coefficients, zero coefficients dropped)
+/// in time linear in the input for the shapes vakint produces: sums,
+/// products and positive integer powers, where only the factors that
+/// contain a variable are distributed and every coefficient is summed ONCE.
+/// symbolica's `coefficient_list` converts to a polynomial over the atom
+/// field and sums the coefficient of a repeated monomial by `a = a + b`
+/// (copying and renormalising the growing sum per term): quadratic in the
+/// terms per monomial, which dominated vakint's record preparation (four-loop
+/// dressed entries) and the evaluation of row records. Any other shape (a
+/// variable inside a function, a negative or symbolic power) falls back to
+/// `coefficient_list`.
+pub fn coefficient_list_linear<T: AtomCore>(input: AtomView, vars: &[T]) -> Vec<(Atom, Atom)> {
+    let views = vars.iter().map(|v| v.as_atom_view()).collect::<Vec<_>>();
+    let Some(monomials) = linear_monomials(input, &views) else {
+        return input.coefficient_list::<i16, T>(vars);
+    };
+    monomials
+        .into_iter()
+        .filter_map(|(exponents, terms)| {
+            let coefficient = Atom::add_many(terms);
+            if coefficient.is_zero() {
+                return None;
+            }
+            let mut key = Atom::num(1);
+            for (power, var) in exponents.iter().zip(&views) {
+                if *power == 0 {
+                    continue;
+                }
+                let mut pow = Atom::new();
+                pow.to_pow(*var, Atom::num(*power as i64).as_view());
+                key *= pow;
+            }
+            Some((key, coefficient))
+        })
+        .collect()
+}
+
+fn linear_monomials(view: AtomView, vars: &[AtomView]) -> Option<LinearMonomials> {
+    let zero = || vec![0u32; vars.len()];
+    if let Some(i) = vars.iter().position(|v| *v == view) {
+        let mut e = zero();
+        e[i] = 1;
+        return Some(LinearMonomials::from([(e, vec![Atom::num(1)])]));
+    }
+    if !vars.iter().any(|v| view.contains(*v)) {
+        return Some(LinearMonomials::from([(zero(), vec![view.to_owned()])]));
+    }
+    match view {
+        AtomView::Add(sum) => {
+            let mut out = LinearMonomials::new();
+            for term in sum.iter() {
+                for (e, terms) in linear_monomials(term, vars)? {
+                    out.entry(e).or_default().extend(terms);
+                }
+            }
+            Some(out)
+        }
+        AtomView::Mul(product) => {
+            let mut acc = LinearMonomials::from([(zero(), vec![Atom::num(1)])]);
+            for factor in product.iter() {
+                acc = multiply_monomials(&acc, &linear_monomials(factor, vars)?);
+            }
+            Some(acc)
+        }
+        AtomView::Pow(pow) => {
+            let (base, exp) = pow.get_base_exp();
+            let n = match exp {
+                AtomView::Num(n) => match n.get_coeff_view() {
+                    CoefficientView::Natural(n, 1, 0, 1) if (1..=64).contains(&n) => n as u32,
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            let base = linear_monomials(base, vars)?;
+            let mut acc = base.clone();
+            for _ in 1..n {
+                acc = multiply_monomials(&acc, &base);
+            }
+            Some(acc)
+        }
+        _ => None,
+    }
+}
+
+fn multiply_monomials(lhs: &LinearMonomials, rhs: &LinearMonomials) -> LinearMonomials {
+    let sums = |m: &LinearMonomials| {
+        m.iter()
+            .map(|(e, terms)| (e.clone(), Atom::add_many(terms.iter())))
+            .collect::<Vec<_>>()
+    };
+    let (lhs, rhs) = (sums(lhs), sums(rhs));
+    let mut out = LinearMonomials::new();
+    for (ea, a) in &lhs {
+        for (eb, b) in &rhs {
+            let e = ea.iter().zip(eb).map(|(x, y)| x + y).collect::<Vec<_>>();
+            out.entry(e).or_default().push(a * b);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod coefficient_list_linear_tests {
+    use super::*;
+
+    /// Equal to `coefficient_list` (keys, order, coefficients) on nested
+    /// sums, products and powers, with cancellations; falls back on a
+    /// variable inside a function or a negative power.
+    #[test]
+    fn coefficient_list_linear_equals_coefficient_list() {
+        crate::Vakint::initialize_vakint_symbols();
+        let x = vk_parse!("x").unwrap();
+        let y = vk_parse!("y").unwrap();
+        let vars = [x.clone(), y.clone()];
+        let mut terms = vec!["(a+b*x)*(c+y^2*(d+x))".to_owned(), "x*y - y*x".to_owned(), "(1+x)^3*e".to_owned()];
+        for j in 0..30 {
+            terms.push(format!("{j}*a^{}*x^{}*(b+{j}*y)", j % 3, j % 4));
+        }
+        let input = vk_parse!(&terms.join("+")).unwrap();
+        assert_eq!(coefficient_list_linear(input.as_view(), &vars), input.coefficient_list::<i16, _>(&vars));
+        let refs = vars.iter().collect::<Vec<_>>();
+        assert_eq!(coefficient_list_linear(input.as_view(), &refs), input.coefficient_list::<i16, _>(&refs));
+        for other in ["f(x)*a+x", "x^(-1)*a+y", "x^n+y"] {
+            let input = vk_parse!(other).unwrap();
+            assert!(linear_monomials(input.as_view(), &[x.as_view(), y.as_view()]).is_none(), "{other}");
+            assert_eq!(coefficient_list_linear(input.as_view(), &vars), input.coefficient_list::<i16, _>(&vars));
+        }
+    }
+}
