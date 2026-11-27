@@ -335,7 +335,10 @@ impl InputCertificate {
             InputCertificate::ExactThrough(order) => Ok(Some(*order)),
             InputCertificate::Product(factors) => {
                 let overflow = || StageError::Invalid("an input certificate overflows".to_owned());
-                let mut total = 0i64;
+                // a wider intermediate (astra-impl-12 finding 10: `total −
+                // valuation` wrapped, i64::MIN − 1 → i64::MAX in an optimised
+                // build), one checked conversion at the end
+                let mut total = 0i128;
                 for factor in factors {
                     if let Some(order) = factor.exact_through
                         && order < factor.valuation.saturating_sub(1)
@@ -346,14 +349,15 @@ impl InputCertificate {
                             factor.valuation
                         )));
                     }
-                    total = total.checked_add(factor.valuation).ok_or_else(overflow)?;
+                    total += i128::from(factor.valuation);
                 }
                 let mut bound: Option<i64> = None;
                 for factor in factors {
                     if let Some(order) = factor.exact_through {
-                        let value = order
-                            .checked_add(total - factor.valuation)
-                            .ok_or_else(overflow)?;
+                        let value = i64::try_from(
+                            i128::from(order) + total - i128::from(factor.valuation),
+                        )
+                        .map_err(|_| overflow())?;
                         bound = Some(bound.map_or(value, |b| b.min(value)));
                     }
                 }

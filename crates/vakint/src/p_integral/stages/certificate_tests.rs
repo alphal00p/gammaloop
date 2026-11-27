@@ -791,6 +791,31 @@ fn the_reserved_order_is_refused_before_a_capture_is_written() {
     assert_eq!(back.fingerprint(), lowest.fingerprint());
 }
 
+/// astra-impl-12 finding 10 (R15-10): the product certificate's arithmetic
+/// neither wraps nor panics: the reviewer's factors (valuations 1, i64::MIN,
+/// −1; the first truncated through 0) have the bound −2^63 − 1, which is not
+/// an i64: refused as an overflow; an ordinary product keeps its value; a
+/// bound of exactly i64::MIN is representable and returned.
+#[test]
+fn the_product_certificate_neither_wraps_nor_panics() {
+    let product = |valuations: [i64; 3]| {
+        InputCertificate::Product(vec![
+            FactorValidity::truncated(valuations[0], 0),
+            FactorValidity::exact(valuations[1]),
+            FactorValidity::exact(valuations[2]),
+        ])
+        .exact_through()
+    };
+    assert_eq!(product([1, 10, -1]).unwrap(), Some(9));
+    assert!(
+        matches!(product([1, i64::MIN, -1]), Err(StageError::Invalid(text)) if text.contains("overflow")),
+        "the unrepresentable bound wrapped"
+    );
+    assert_eq!(product([1, i64::MIN, 0]).unwrap(), Some(i64::MIN));
+    // an intermediate sum beyond i64 whose final bound is representable
+    assert_eq!(product([1, i64::MAX, i64::MIN]).unwrap(), Some(-1));
+}
+
 /// astra-impl-12 finding 2 (R15-2): RustRed's exact algebra grows native
 /// coefficients beyond 128 bits; the reduced codec and every import of a
 /// native coefficient are lossless. (a) The reviewer's four records scaled by
