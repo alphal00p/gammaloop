@@ -1756,10 +1756,20 @@ pub(super) fn capture_record(
 /// cache lookups are allowed), and its census events are the root's (as the
 /// immediate callback's on the plain leg).
 fn nested_from_capture<T>(f: impl FnOnce() -> T) -> T {
-    let armed = ARMED.with(|slot| slot.borrow_mut().take());
-    let result = suspended(|| super::strict::with_owner(super::strict::Owner::Root, f));
-    ARMED.with(|slot| *slot.borrow_mut() = armed);
-    result
+    // the armed term comes back also when `f` unwinds (lane-r12gl audit)
+    struct Rearm(Option<ArmedTerm>);
+    impl Drop for Rearm {
+        fn drop(&mut self) {
+            let armed = self.0.take();
+            let _ = ARMED.try_with(|slot| {
+                if let Ok(mut slot) = slot.try_borrow_mut() {
+                    *slot = armed;
+                }
+            });
+        }
+    }
+    let _rearm = Rearm(ARMED.with(|slot| slot.borrow_mut().take()));
+    suspended(|| super::strict::with_owner(super::strict::Owner::Root, f))
 }
 
 /// THE capture point of a claimed root's IR correction (lane-sink cp; the

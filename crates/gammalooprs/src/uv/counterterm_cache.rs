@@ -301,6 +301,30 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// The private cold cache of a verifying recomputation, installed until the
+/// scope ends — also when it unwinds (lane-r12gl thread-local audit: a
+/// panicking diagram caught by beta must not leave every later lookup of the
+/// worker in a throw-away cache).
+struct ColdScope(Option<Option<Arc<CountertermCache>>>);
+
+impl ColdScope {
+    fn enter(cold: Arc<CountertermCache>) -> Self {
+        Self(Some(COLD_CACHE.with(|slot| slot.replace(Some(cold)))))
+    }
+}
+
+impl Drop for ColdScope {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.take() {
+            let _ = COLD_CACHE.try_with(|slot| {
+                if let Ok(mut slot) = slot.try_borrow_mut() {
+                    *slot = previous;
+                }
+            });
+        }
+    }
+}
+
 /// Optional elapsed-time diagnostics. Initializer time includes recursive child
 /// calls; the phase sums therefore are not disjoint process wall time. Reuse
 /// measures a non-initializing `get_or_init`, including waiting and handoff, not
@@ -1261,10 +1285,8 @@ impl CountertermCache {
                 let fresh = match verify_mode {
                     DeltaVerify::Sample(_) => {
                         let cold = Arc::new(CountertermCache::default());
-                        let previous = COLD_CACHE.with(|slot| slot.replace(Some(cold)));
-                        let fresh = compute.take().expect("a hit keeps its computation")();
-                        COLD_CACHE.with(|slot| slot.replace(previous));
-                        fresh
+                        let _cold = ColdScope::enter(cold);
+                        compute.take().expect("a hit keeps its computation")()
                     }
                     _ => compute.take().expect("a hit keeps its computation")(),
                 };
@@ -1517,9 +1539,10 @@ impl CountertermCache {
         if audited && let Some(compute) = compute.take() {
             let started = Instant::now();
             let cold = Arc::new(CountertermCache::default());
-            let previous = COLD_CACHE.with(|slot| slot.replace(Some(cold)));
-            let fresh = compute();
-            COLD_CACHE.with(|slot| slot.replace(previous));
+            let fresh = {
+                let _cold = ColdScope::enter(cold);
+                compute()
+            };
             let (fresh, _) = fresh.map_err(|error| {
                 error.wrap_err("DELTA_STORE_VERIFY: the fresh computation failed")
             })?;
