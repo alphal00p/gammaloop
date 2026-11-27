@@ -3764,13 +3764,17 @@ impl<'a> Evaluation<'a> {
             return Ok(Ok((Atom::Zero, valuation, uses)));
         }
         let sum = Atom::add_many(assembled.iter());
+        let shape = super::uncontracted::record_value_shape(&sum);
+        super::strict::route(&format!("ir_outer_value:{shape}"));
         let finished = if root.is_some() {
-            // a closed scalar from vakint: the root's normalisation (and σ) is
-            // a multiplication; an open structure here is a bug, never
-            // contracted
+            // vakint's value with the closure contracted: a closed scalar, or
+            // open only in the closure's own free slot (the Dirac
+            // self-energy's `nu`); the root's normalisation (and σ) is a
+            // multiplication. A repeated index here would need a contraction:
+            // a bug, never contracted here.
             ensure!(
-                super::expression::closed_dot_scalar(sum.as_view()),
-                "graph {}: the soft-side coefficient of a root-closed IR correction is not a closed scalar ({} bytes)",
+                shape != "dummy",
+                "graph {}: the soft-side coefficient of a root-closed IR correction holds a repeated index ({} bytes)",
                 self.graph.name,
                 sum.as_view().get_byte_size()
             );
@@ -3778,6 +3782,13 @@ impl<'a> Evaluation<'a> {
                 return Ok(Err(PROJECTOR_SCOPE.into()));
             };
             regulated
+        } else if shape != "dummy" {
+            // an owner without a closure (an open UV child): the quotient's
+            // open tensor is reassembled only (no repeated index)
+            let Some(regulated) = self.child_root_projection(sum)? else {
+                return Ok(Err(PROJECTOR_SCOPE.into()));
+            };
+            RStarIntegrand::finish_tensor(regulated, id)?
         } else {
             let simplified = RStarIntegrand::simplify_summands(sum.as_view())
                 .wrap_err("while simplifying an IR outer polynomial")?;

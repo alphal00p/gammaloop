@@ -293,3 +293,12 @@ pub fn uncontracted_run_tally() -> eyre::Result<Option<RunTally>> {
     uncontracted::validate()?;
     Ok(RunTally::new())
 }
+
+/// Whether `index` is one of R*'s fixed closure indices (the Dirac
+/// self-energy closure's `nu`, the root `p̸` closure's `rho`): a closure
+/// attached to a decorated quotient's root by its owner may leave it free in
+/// the quotient's Δ (lane quotient3). It is the same symbol in every graph,
+/// so the Δ cache keeps it as it is (no graph relabeling acts on it).
+pub(crate) fn is_closure_index(index: symbolica::atom::Symbol) -> bool {
+    index == *expression::DIRAC_CLOSURE_INDEX || index == *expression::ROOT_CLOSURE_INDEX
+}
