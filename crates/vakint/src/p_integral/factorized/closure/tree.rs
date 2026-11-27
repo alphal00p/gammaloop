@@ -20,8 +20,8 @@
 //! the insertions' pole order raises the depth, the product is cut back at
 //! `ε^(depth - 1)`). A zero-loop record has nothing to lower or reduce: the
 //! staged entry captures it as a capture without rows whose remnant is the
-//! block itself (one `Local` leaf, [`lower_staged`]), exact through the
-//! record's input certificate; d) has nothing to send and e) adds it as it
+//! block's Laurent series through the record's depth (one `Local` leaf,
+//! [`lower_staged`]), exact there and through the record's input certificate; d) has nothing to send and e) adds it as it
 //! stands (the tensor table, if any, substituted after e).
 //!
 //! Shape rules (refused otherwise, [`validate_shape`]): no internal line (a
@@ -120,22 +120,25 @@ pub(super) fn prepare(
 
 /// What a zero-loop record's capture states (the remnant leaf's detail).
 pub const ZERO_LOOP_REMNANT: &str = "zero-loop record: the rational block Σ_j T_j·S_j·prefactor \
-     (linear entry: Σ_j C_j·S_j·prefactor), no integral and nothing to reduce; an exact Laurent \
-     polynomial in ε, exact through the record's input certificate";
+     (linear entry: Σ_j C_j·S_j·prefactor), no integral and nothing to reduce; its Laurent series \
+     in ε through the record's depth ε^(depth-1) (the immediate truncation), exact there and \
+     through the record's input certificate";
 
 /// The staged entry for a zero-loop record (module documentation): a
 /// capture WITHOUT rows whose remnant is `block` (`Σ_j T_j S_j · prefactor`,
 /// the tensors as table placeholders, or with the linear entry `Σ_j C_j S_j
 /// · prefactor`), one `Local` leaf (the loop-free kind: finalised as it
-/// stands, no master), exact through the record's input certificate (the
-/// block has no integral: its value is exact where its coefficient is; the
-/// immediate entry truncates the same polynomial at its depth).
+/// stands, no master), as its Laurent series through `ε^order` (`order` = the
+/// record's depth − 1, where the immediate entry truncates; the block may be
+/// rational in ε), exact there and through the record's input certificate
+/// (the block has no integral: its value is exact where its coefficient is).
 pub(super) fn lower_staged(
     vakint: &crate::Vakint,
     local: &crate::VakintSettings,
     block: Atom,
     options: &crate::p_integral::stages::LowerOptions,
     epsilon: Symbol,
+    order: i64,
 ) -> std::result::Result<
     (
         crate::p_integral::stages::LoweredCapture,
@@ -157,8 +160,27 @@ pub(super) fn lower_staged(
     ) {
         return Err(run.builder.take_refusal(error));
     }
-    // exact up to the input certificate (`add_remnant` takes its minimum)
+    // a Laurent series through ε^order (the block may be rational in ε: a
+    // prefactor 1/(D − 1), a C_j 1/(4 − 2ε)); exact there, and up to the
+    // input certificate (`add_remnant` takes its minimum)
+    let expanded = block.expand();
+    let series = match super::laurent_truncation(&expanded, epsilon, order) {
+        Some(polynomial) => polynomial,
+        None => block
+            .series(
+                epsilon,
+                Atom::Zero.as_view(),
+                symbolica::domains::rational::Rational::from(order),
+            )
+            .map_err(|error| {
+                crate::p_integral::stages::StageError::Invalid(format!(
+                    "the zero-loop block's ε series through order {order}: {error}"
+                ))
+            })?
+            .to_atom()
+            .expand(),
+    };
     run.builder
-        .add_remnant(block, i64::MAX, RemnantReason::Local, 0, 0);
+        .add_remnant(series, order, RemnantReason::Local, 0, 0);
     run.finish(None)
 }

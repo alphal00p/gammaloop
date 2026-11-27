@@ -2984,7 +2984,7 @@ fn lower_staged(
         let mut table = BTreeMap::new();
         let mut renames = Vec::new();
         // the linear form: the smallest ε power of the C_j (at most 0), or the
-        // C_j that is not a Laurent polynomial in ε (`Err`)
+        // C_j that is not a rational function of ε (`Err`)
         let mut coefficient_valuation: std::result::Result<i64, String> = Ok(0);
         for (placeholder, tensor) in &prepared.tensors {
             let caller = vacuum::to_caller_notation(&view, tensor).expand();
@@ -3062,6 +3062,7 @@ fn lower_staged(
                             block,
                             &lower,
                             epsilon_symbol,
+                            returned_terms - 1,
                         )?)
                     }
                 }
