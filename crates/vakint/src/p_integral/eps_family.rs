@@ -541,10 +541,14 @@ mod identity_tests {
 
     use super::{OwnedCache, sector_line_slots};
 
-    /// The two-library reuse case: an index built for library A, A dropped,
-    /// another library B allocated (the case where B could take A's freed
-    /// address): B gets B's index, never A's, and A's allocation stays
-    /// reserved while A's entry is cached (so its address cannot be reused).
+    /// The two-library reuse case (astra-impl-10 finding 9: legal address
+    /// reuse is allowed once the cache has let go of the old owner). An index
+    /// built for library A, A dropped, then a sequence of libraries with the
+    /// same keys and other ids: at EVERY replacement the new library gets its
+    /// own index (contents) and, while it lives, the same cached value
+    /// (identity); a new allocation differs from the address of the owner
+    /// whose WEAK reference the cache still holds (only that one: an address
+    /// the cache has released may be reused).
     #[test]
     fn a_dropped_library_never_serves_its_index_to_another() {
         static CACHE: OwnedCache<Vec<(u32, u32)>, Vec<(u32, u32)>> = OwnedCache::new();
@@ -552,14 +556,20 @@ mod identity_tests {
         // the same keys, other local ids (as the 1-4 and 1-5 packages)
         let a = Arc::new(vec![(1, 10), (2, 20)]);
         let first = CACHE.get(&a, build);
-        assert_eq!(*first, vec![(1, 10), (2, 20)]);
+        assert_eq!(*first, *a);
         assert!(Arc::ptr_eq(&first, &CACHE.get(&a, |_| unreachable!("rebuilt for the same library"))));
-        let address_a = Arc::as_ptr(&a) as usize;
+        let mut held = Arc::as_ptr(&a) as usize; // the owner whose weak reference is cached
         drop(a);
-        for _ in 0..64 {
-            let b = Arc::new(vec![(1, 11), (2, 21)]);
-            assert_ne!(Arc::as_ptr(&b) as usize, address_a, "the dropped library's allocation was reused");
-            assert_eq!(*CACHE.get(&b, build), vec![(1, 11), (2, 21)], "another library got a stale index");
+        for k in 0..64u32 {
+            let b = Arc::new(vec![(1, 11 + k), (2, 21 + k)]);
+            assert_ne!(Arc::as_ptr(&b) as usize, held, "the allocation of a still-referenced owner was reused");
+            let index = CACHE.get(&b, build);
+            assert_eq!(*index, *b, "another library got a stale index");
+            assert!(
+                Arc::ptr_eq(&index, &CACHE.get(&b, |_| unreachable!("rebuilt for the live library"))),
+                "the live library's index is not the cached one"
+            );
+            held = Arc::as_ptr(&b) as usize;
         }
     }
 

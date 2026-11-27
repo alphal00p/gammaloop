@@ -23,10 +23,12 @@ const BUBBLE: &str = "topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(2,1),k(1)-p(1)
 const KITE: &str = "topo(prop(1,edge(2,4),k(1),0,1)*prop(2,edge(3,4),k(2),0,1)*prop(3,edge(4,1),k(1)+k(2),0,1)*prop(4,edge(3,2),k(1)+p(1),0,1)*prop(5,edge(1,3),k(1)+k(2)+p(1),0,1))";
 /// The kite with a numerator line (power −1; lowered after normalisation).
 const KITE_NUMERATOR_LINE: &str = "topo(prop(1,edge(2,4),k(1),0,1)*prop(2,edge(3,4),k(2),0,1)*prop(3,edge(4,1),k(1)+k(2),0,-1)*prop(4,edge(3,2),k(1)+p(1),0,1)*prop(5,edge(1,3),k(1)+k(2)+p(1),0,1))";
-/// A coefficient beyond the direct reader's machine integers.
-const LARGE_COEFFICIENT: &str = "123456789012345678901234567890123/7";
+/// A coefficient the direct reader declines: beyond the 128 bits RustRed's
+/// coefficients take (one between a machine word and 128 bits is read since
+/// lane-rows2's refusal A).
+const LARGE_COEFFICIENT: &str = "1234567890123456789012345678901234567890123/7";
 const LARGE_NUMERATOR: &str =
-    "123456789012345678901234567890123/7*dot(k(1),p(1))*dot(k(2),k(2))+dot(k(1),k(2))";
+    "1234567890123456789012345678901234567890123/7*dot(k(1),p(1))*dot(k(2),k(2))+dot(k(1),k(2))";
 const NESTED: &str = "topo(prop(1,edge(0,3),k(1),0,1)*prop(2,edge(0,1),p(1)-k(1),0,1)*prop(3,edge(3,1),k(2),0,1)*prop(4,edge(3,1),k(1)-k(2),0,1))";
 
 pub(super) fn parse(text: &str) -> Atom {

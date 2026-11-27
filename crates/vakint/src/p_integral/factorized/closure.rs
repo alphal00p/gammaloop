@@ -3013,7 +3013,7 @@ pub fn lower_factorized_closure_staged(
     ),
     crate::p_integral::stages::StageError,
 > {
-    lower_staged(vakint, settings, records, prefactors, options, None, &[])
+    lower_staged(vakint, settings, records, prefactors, options, None, &[], None)
 }
 
 /// The content-addressed name `vakint::fc_tensor_<blake3>` of an ε-free
@@ -3042,6 +3042,10 @@ fn lower_staged(
     // the linear form: edge ids of the ROOT's external legs, whose
     // invariants a C_j may carry although they are no edge of the record
     root_externals: &[usize],
+    // the linear form (astra-impl-10 finding 1): an upper bound on the ε pole
+    // order of every C_j the caller's callback may return, stated BEFORE
+    // preparation prunes anything (`None`: unknown)
+    soft_pole: Option<u32>,
 ) -> std::result::Result<
     (
         crate::p_integral::stages::LoweredCapture,
@@ -3147,6 +3151,36 @@ fn lower_staged(
             let name = tensor_placeholder_name(&caller);
             renames.push((placeholder.clone(), Atom::var(settings_symbol(&name))));
             table.insert(name, caller);
+        }
+        // astra-impl-10 finding 1: preparation prunes a zero (truncated)
+        // before the callback sees its tensor, so the C_j seen above need
+        // not include the one that multiplies the pruned part's omitted tail.
+        // A record with a truncated certificate in the linear entry therefore
+        // takes the caller's soft pole bound (one number for the call, stated
+        // before pruning: R*'s forest bound), never only the observed C_j; a
+        // C_j beyond that bound is a false declaration; without a bound the
+        // record is refused. An exact record needs none.
+        if coefficient.is_some()
+            && matches!(&per_record(r)?, InputValidity::PerInput(c)
+                if c.iter().any(|c| !matches!(c.exact_through(), Ok(None))))
+        {
+            let Some(pole) = soft_pole else {
+                return Err(StageError::Precondition(format!(
+                    "record {r} ({}): a truncated certificate in the linear entry without a soft pole \
+                     bound: the soft multiplier of a part pruned before the callback is unknown",
+                    value.label
+                )));
+            };
+            let bound = -i64::from(pole);
+            if let Ok(observed) = coefficient_valuation
+                && observed < bound
+            {
+                return Err(StageError::Invalid(format!(
+                    "record {r} ({}): a C_j with an ε pole of order {} above the caller's soft pole bound {pole}",
+                    value.label, -observed
+                )));
+            }
+            coefficient_valuation = coefficient_valuation.map(|observed| observed.min(bound));
         }
         let replacements = renames
             .iter()

@@ -654,6 +654,7 @@ fn linear_closure_entry_equals_the_hand_assembled_sum() {
             std::slice::from_ref(&value),
             std::slice::from_ref(&prefactor),
             &exact(),
+            None,
             &mut |r, t, _| {
                 assert_eq!(r, 0);
                 Ok(coefficient(index(t)))
@@ -694,6 +695,7 @@ fn linear_staged_entry_refuses_a_tensor_coefficient() {
         std::slice::from_ref(&value),
         &[value.prefactor.total()],
         &exact(),
+        None,
         &mut |_, t, _| Ok(t.clone() + Atom::num(1)),
     )
     .map(|_| ())
@@ -883,6 +885,7 @@ fn zero_loop_records_in_the_linear_entry_equal_the_immediate_linear_value() {
                 std::slice::from_ref(&value),
                 std::slice::from_ref(&prefactor),
                 &exact(),
+                None,
                 &mut |_, t, _| Ok(c(t)),
             )
             .unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -1071,6 +1074,7 @@ fn linear_staged_entry_carries_kinematic_invariants_of_the_externals() {
             std::slice::from_ref(value),
             std::slice::from_ref(&prefactor),
             &exact(),
+            None,
             &mut |_, t, _| Ok(c(t)),
         )
         .unwrap_or_else(|error| panic!("{name}: {error}"));
@@ -1148,6 +1152,7 @@ fn linear_staged_entry_refuses_non_scalar_coefficients_by_reason() {
             std::slice::from_ref(&value),
             &[value.prefactor.total()],
             &exact(),
+            None,
             &mut |_, _, _| Ok(Atom::num(2) + &offence),
         )
         .map(|_| ())
@@ -1184,6 +1189,7 @@ fn linear_staged_certificate_counts_the_pole_of_the_coefficients() {
                 std::slice::from_ref(&value),
                 &[value.prefactor.total()],
                 &options,
+                Some(u32::from(pole)),
                 &mut |_, t, _| {
                     let j = match structures.iter().position(|s| s == t) {
                         Some(j) => j,
@@ -1282,6 +1288,7 @@ fn linear_entry_drops_exactly_zero_coefficients_only() {
                 std::slice::from_ref(&value),
                 std::slice::from_ref(&prefactor),
                 options,
+                Some(0),
                 &mut |_, t, _| Ok(c(0, t)),
             )
             .unwrap_or_else(|error| panic!("{name}: {error}"))
@@ -1409,6 +1416,8 @@ fn linear_staged_entry_takes_coefficients_rational_in_epsilon() {
         };
         let constant = |j: i64| Atom::num(j + 3);
         let run = |c: &dyn Fn(i64) -> Atom, inputs: InputValidity| {
+            // the soft pole bound the caller states: a simple pole for the rational C_j
+            let pole = u32::from(c(0).contains_symbol(settings_symbol(&settings.epsilon_symbol)));
             let mut structures = Vec::<Atom>::new();
             lower_factorized_closure_staged_linear(
                 &VAKINT,
@@ -1420,6 +1429,7 @@ fn linear_staged_entry_takes_coefficients_rational_in_epsilon() {
                     inputs,
                     ..LowerOptions::default()
                 },
+                Some(pole),
                 &mut |_, t, _| {
                     let j = structures.iter().position(|s| s == t).unwrap_or_else(|| {
                         structures.push(t.clone());
@@ -1534,6 +1544,7 @@ fn linear_staged_entry_admits_listed_root_external_invariants() {
                 std::slice::from_ref(&prefactor),
                 &exact(),
                 list,
+                None,
                 &mut |_, t, _| Ok(c(index(&mut structures, t))),
             )
         };
@@ -1579,6 +1590,7 @@ fn linear_staged_entry_admits_listed_root_external_invariants() {
             std::slice::from_ref(&value),
             std::slice::from_ref(&prefactor),
             &exact(),
+            None,
             &mut |_, t, _| Ok(c(index(&mut structures, t))),
         ));
         assert!(unlisted.contains("no listed external of the root"), "{name}: {unlisted}");
@@ -1837,6 +1849,7 @@ fn a_truncated_zero_of_a_loop_free_pattern_keeps_its_witness() {
             std::slice::from_ref(&value),
             &[prefactor],
             &options(certificate),
+            Some(0),
             &mut |_, _, _| Ok(Atom::num(1)),
         )
     };
@@ -1920,6 +1933,7 @@ fn factorised_bounds_are_a_function_of_the_multiset_on_random_merge_trees() {
             std::slice::from_ref(value),
             &[value.prefactor.total()],
             &options(certificate),
+            Some(0),
             &mut |_, _, _| Ok(Atom::num(1)),
         )
         .unwrap_or_else(|error| panic!("{}: {error}", value.label))
@@ -2013,4 +2027,238 @@ fn factorised_bounds_are_a_function_of_the_multiset_on_random_merge_trees() {
         }
     }
     eprintln!("R12-3 factorised property: 10 multisets, {trees} merge trees, {trips} file round trips");
+}
+
+/// astra-impl-10 finding 1 (R13-1), the reviewer's probe as tests: the
+/// one-loop IR hard record of q L3 06 at depth 7 in the staged LINEAR entry,
+/// with the exact soft coefficient C = 1/ε. (1) An INSERTION coefficient
+/// zero through ε^0: preparation prunes the record before the callback, so
+/// the declared bound must come from the caller's soft pole bound (1):
+/// a − 1 − L = −2, and the strict bucket at ε^−1 is refused (before: bound
+/// −1 and 0 admitted, while the completion ε has the pole
+/// −39 gs_i²/(7π²ε)); without a bound the record is refused. (2) The
+/// PREFACTOR-zero control: the same bound −2, refused at ε^−1. (3) The
+/// no-soft-pole control: a regular C (bound 0) leaves a − L = −1, and the
+/// admitted zero equals the completion through ε^−1. A C_j deeper than the
+/// stated bound is refused as a false declaration.
+#[test]
+fn a_truncated_zero_takes_the_callers_soft_pole_bound() {
+    use crate::p_integral::factorized::lower_factorized_closure_staged_linear;
+    let text = include_str!("fixtures/factorized/q-L3-ir-hard-q_L3_06-id5.record.txt");
+    let value = record(&text.replace("depth\t2\n", "depth\t7\n"));
+    assert_eq!(value.loops(), 1);
+    let settings = VakintSettings {
+        number_of_terms_in_epsilon_expansion: 7,
+        ..site_settings(RustRedMasterMode::Symbolic)
+    };
+    let epsilon = Atom::var(settings_symbol(&settings.epsilon_symbol));
+    let normal = value.prefactor.total();
+    let low = |insertion: Option<Atom>,
+               prefactor: Atom,
+               certificate: InputCertificate,
+               soft_pole: Option<u32>,
+               c: Atom| {
+        let mut value = value.clone();
+        if let Some(insertion) = insertion {
+            value.insertions[0].coefficient = insertion;
+        }
+        let options = LowerOptions {
+            inputs: InputValidity::PerInput(vec![certificate]),
+            remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+            ..LowerOptions::default()
+        };
+        lower_factorized_closure_staged_linear(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(&value),
+            &[prefactor],
+            &options,
+            soft_pole,
+            &mut |_, _, _| Ok(c.clone()),
+        )
+        .map(|(capture, _)| capture)
+    };
+    let bucket = |capture: LoweredCapture, order: i64| {
+        reduce_and_finalize_bucket(
+            &VAKINT,
+            &settings,
+            [Ok(capture)],
+            &ReduceOptions::default(),
+            &FinalizeOptions::new(order).requiring_stated_inputs(),
+        )
+        .map(|out| out.series.truncated(order).to_atom())
+    };
+    let pole = Atom::num(1) / &epsilon;
+    let through0 = InputCertificate::ExactThrough(0);
+    // (1) the insertion zero
+    let unbounded = low(Some(Atom::Zero), normal.clone(), through0.clone(), None, pole.clone());
+    assert!(
+        matches!(&unbounded, Err(StageError::Precondition(text)) if text.contains("soft pole bound")),
+        "a truncated record without a soft pole bound: {unbounded:?}"
+    );
+    let prefix = low(Some(Atom::Zero), normal.clone(), through0.clone(), Some(1), pole.clone()).unwrap();
+    assert_eq!(prefix.exact_through_bound(), Some(-2), "insertion zero: a - 1 - L");
+    assert!(
+        matches!(bucket(prefix.clone(), -1), Err(StageError::DepthBelowRequired { required: -1, exact_through: -2 })),
+        "the insertion zero was admitted at ε^-1"
+    );
+    let completion = low(Some(epsilon.clone()), normal.clone(), InputCertificate::Exact, Some(1), pole.clone()).unwrap();
+    let completed = bucket(completion, -1).unwrap();
+    assert!(!completed.is_zero(), "the completion has a simple pole: {completed}");
+    assert!(bucket(prefix, -2).is_ok(), "the insertion zero at its bound");
+    // a C_j deeper than the stated bound: a false declaration
+    let deeper = low(None, normal.clone(), through0.clone(), Some(0), pole.clone());
+    assert!(matches!(&deeper, Err(StageError::Invalid(text)) if text.contains("above the caller's soft pole bound")), "{deeper:?}");
+    // (2) the prefactor-zero control
+    let prefactor_zero = low(None, Atom::Zero, through0.clone(), Some(1), pole.clone()).unwrap();
+    assert_eq!(prefactor_zero.exact_through_bound(), Some(-2), "prefactor zero");
+    assert!(bucket(prefactor_zero, -1).is_err(), "the prefactor zero was admitted at ε^-1");
+    // (3) the no-soft-pole control: a regular C
+    let regular = Atom::num(3);
+    let prefix = low(Some(Atom::Zero), normal.clone(), through0, Some(0), regular.clone()).unwrap();
+    assert_eq!(prefix.exact_through_bound(), Some(-1), "no soft pole: a - L");
+    let completion = low(Some(epsilon), normal, InputCertificate::Exact, Some(0), regular).unwrap();
+    assert_eq_exact(
+        "no soft pole: the admitted zero equals the completion through ε^-1",
+        &bucket(completion, -1).unwrap(),
+        &bucket(prefix, -1).unwrap(),
+    );
+}
+
+/// R14-0 (astra-impl-11, rule D audit P/rule-d): the R13-1 zero prefix must
+/// be REFUSED through the FULL bucket round trip — capture, merge with its
+/// completion in both orders, binary file, spectator partition, strict
+/// finalisation at ε^−1 — also inside a root-sized sum with a depth-lowered
+/// pair of ordinary members in the same terminal context (the event rule D
+/// admits); and the reviewer's honest controls stay green: members with
+/// bounds 0 and +1 (one colour cancelling) merge to 0 in every order and in
+/// both colour parts after a round trip, and an additional −2 member lowers
+/// the whole and both parts to −2.
+#[test]
+fn the_bucket_round_trip_refuses_the_soft_pole_zero_and_keeps_honest_bounds() {
+    use crate::p_integral::factorized::lower_factorized_closure_staged_linear;
+    let parse = |s: &str| crate::utils::vakint_macros::vk_parse!(s).unwrap();
+    let round_trip = |capture: &LoweredCapture| {
+        let mut bytes = Vec::new();
+        capture.write(&mut bytes).unwrap();
+        LoweredCapture::read(&VAKINT, &mut bytes.as_slice()).unwrap()
+    };
+    // (1) the R13-1 case through the bucket
+    let text = include_str!("fixtures/factorized/q-L3-ir-hard-q_L3_06-id5.record.txt");
+    let value = record(&text.replace("depth\t2\n", "depth\t7\n"));
+    let settings = VakintSettings {
+        number_of_terms_in_epsilon_expansion: 7,
+        ..site_settings(RustRedMasterMode::Symbolic)
+    };
+    let epsilon = Atom::var(settings_symbol(&settings.epsilon_symbol));
+    let options = |certificate: InputCertificate| LowerOptions {
+        inputs: InputValidity::PerInput(vec![certificate]),
+        remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+        ..LowerOptions::default()
+    };
+    let low = |insertion: Atom, certificate: InputCertificate| {
+        let mut value = value.clone();
+        value.insertions[0].coefficient = insertion;
+        lower_factorized_closure_staged_linear(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(&value),
+            &[value.prefactor.total()],
+            &options(certificate),
+            Some(1),
+            &mut |_, _, _| Ok(Atom::num(1) / &epsilon),
+        )
+        .unwrap()
+        .0
+    };
+    let prefix = low(Atom::Zero, InputCertificate::ExactThrough(0));
+    let truth = low(epsilon.clone(), InputCertificate::Exact);
+    let strict = |capture: LoweredCapture| {
+        reduce_and_finalize_bucket(
+            &VAKINT,
+            &settings,
+            [Ok(capture)],
+            &ReduceOptions::default(),
+            &FinalizeOptions::new(-1).requiring_stated_inputs(),
+        )
+        .map(|out| out.series.truncated(-1).to_atom())
+    };
+    for swap in [false, true] {
+        let (mut joined, other) = if swap {
+            (truth.clone(), prefix.clone())
+        } else {
+            (prefix.clone(), truth.clone())
+        };
+        joined.absorb(other).unwrap();
+        let part = round_trip(&joined).partition_spectators(&[]).unwrap().remove(0).capture;
+        assert_eq!(part.exact_through_bound(), Some(-2), "order {swap}: the bound after file and partition");
+        assert!(
+            matches!(strict(part), Err(StageError::DepthBelowRequired { required: -1, exact_through: -2 })),
+            "order {swap}: the zero prefix was admitted through the bucket"
+        );
+    }
+    let ordinary = |numerator: &str, terms: i64| {
+        let mut local = settings.clone();
+        local.number_of_terms_in_epsilon_expansion = terms;
+        let closure = crate::p_integral::MassiveClosure {
+            momentum: parse("p(1)"),
+            mass_squared: parse("M2"),
+            power: 2,
+        };
+        let mut lower = options(InputCertificate::Exact);
+        lower.inputs = InputValidity::AllExact;
+        super::lower(&VAKINT, &local, StageInput::Closures(&[(closure, parse(numerator))]), &lower).unwrap().0
+    };
+    let mut pair = ordinary("topo(P1L(p(1),2,1))", 3);
+    pair.absorb(ordinary("topo(P2L(p(1),2,1,1,1,1))", 5)).unwrap();
+    let mut all = pair.clone();
+    all.absorb(prefix.clone()).unwrap();
+    let part = round_trip(&all).partition_spectators(&[]).unwrap().remove(0).capture;
+    assert!(strict(part).is_err(), "rule D: the zero prefix in a depth-lowered root sum was admitted");
+    // (2) the reviewer's honest controls (default settings, spectator z)
+    let low_plain = |numerator: &str, terms: i64| {
+        let settings = VakintSettings {
+            evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(RustRedEvaluationOptions {
+                master_mode: RustRedMasterMode::Symbolic,
+            })]),
+            n_cores: 1,
+            number_of_terms_in_epsilon_expansion: terms,
+            integral_normalization_factor: LoopNormalizationFactor::FMFTandMATAD,
+            ..Default::default()
+        };
+        let closure = crate::p_integral::MassiveClosure {
+            momentum: parse("p(1)"),
+            mass_squared: parse("1"),
+            power: 2,
+        };
+        super::lower(&VAKINT, &settings, StageInput::Closures(&[(closure, parse(numerator))]), &exact()).unwrap().0
+    };
+    let z = settings_symbol("z");
+    let a = low_plain("z*topo(P1L(p(1),2,1))", 3);
+    let b = low_plain("topo(P2L(p(1),2,1,1,1,1))", 5);
+    let minus = low_plain("-z*topo(P1L(p(1),2,1))", 3);
+    let shallow = low_plain("z*topo(P2L(p(1),2,1,1,1,1))", 2);
+    assert_eq!(
+        [a.exact_through_bound(), b.exact_through_bound(), minus.exact_through_bound(), shallow.exact_through_bound()],
+        [Some(0), Some(1), Some(0), Some(-2)]
+    );
+    for order in [[0, 1, 2], [2, 0, 1], [1, 2, 0]] {
+        let members = [a.clone(), b.clone(), minus.clone()];
+        let mut merged = members[order[0]].clone();
+        merged.absorb(members[order[1]].clone()).unwrap();
+        merged.absorb(members[order[2]].clone()).unwrap();
+        let merged = round_trip(&merged);
+        for (short, expected) in [(false, Some(0)), (true, Some(-2))] {
+            let mut capture = merged.clone();
+            if short {
+                capture.absorb(shallow.clone()).unwrap();
+            }
+            assert_eq!(capture.exact_through_bound(), expected, "{order:?} short={short}");
+            let parts = capture.partition_spectators(&[z]).unwrap();
+            assert_eq!(parts.len(), 2, "{order:?} short={short}: both colour parts");
+            for part in &parts {
+                assert_eq!(part.capture.exact_through_bound(), expected, "{order:?} short={short}: part {:?}", part.exponents);
+            }
+        }
+    }
 }

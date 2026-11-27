@@ -178,12 +178,21 @@ fn linear_record(
 /// line, any other non-scalar function (a tensor). The record's certificate
 /// is lowered by the smallest ε power of its `C_j` (they multiply every
 /// coefficient; [`with_coefficient_valuation`]).
+///
+/// `soft_pole` (astra-impl-10 finding 1): an upper bound on the ε pole order
+/// of every `C_j` the callback may return, known before the record is
+/// prepared (R*: the forest bound of the correction). A record with a
+/// truncated certificate is lowered by that bound (or by a deeper observed
+/// pole, which is refused as a false bound), since a part pruned as zero
+/// before the callback never shows its `C_j`; without a bound such a record
+/// is refused. Exact records ignore it.
 pub fn lower_factorized_closure_staged_linear(
     vakint: &Vakint,
     settings: &VakintSettings,
     records: &[FactorizedNumerator],
     prefactors: &[Atom],
     options: &crate::p_integral::stages::LowerOptions,
+    soft_pole: Option<u32>,
     coefficient: &mut StagedCoefficient<'_>,
 ) -> std::result::Result<
     (
@@ -192,7 +201,7 @@ pub fn lower_factorized_closure_staged_linear(
     ),
     crate::p_integral::stages::StageError,
 > {
-    lower_staged(vakint, settings, records, prefactors, options, Some(coefficient), &[])
+    lower_staged(vakint, settings, records, prefactors, options, Some(coefficient), &[], soft_pole)
 }
 
 /// [`lower_factorized_closure_staged_linear`] for an IR correction whose
@@ -213,6 +222,7 @@ pub fn lower_factorized_closure_staged_linear_with_root_externals(
     prefactors: &[Atom],
     options: &crate::p_integral::stages::LowerOptions,
     root_externals: &[usize],
+    soft_pole: Option<u32>,
     coefficient: &mut StagedCoefficient<'_>,
 ) -> std::result::Result<
     (
@@ -229,6 +239,7 @@ pub fn lower_factorized_closure_staged_linear_with_root_externals(
         options,
         Some(coefficient),
         root_externals,
+        soft_pole,
     )
 }
 

@@ -1815,6 +1815,9 @@ pub(super) fn capture_record_linear(
     loops: usize,
     depth: usize,
     root_externals: &[usize],
+    // the correction's soft pole bound (R*'s forest bound; `None`: no IR
+    // soft side known, vakint then refuses a truncated record)
+    soft_pole: Option<u32>,
     coefficient: &mut dyn FnMut(&Atom, u32) -> std::result::Result<Atom, String>,
 ) -> Result<bool> {
     use vakint::stages::InputValidity;
@@ -1880,6 +1883,7 @@ pub(super) fn capture_record_linear(
                     prefactors,
                     &lower,
                     root_externals,
+                    soft_pole,
                     &mut staged,
                 )
             })

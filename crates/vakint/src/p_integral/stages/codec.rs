@@ -33,6 +33,21 @@ const SERIES_SCHEMA: &str = "vakint.p-series.v2";
 /// `exact_through`), as the design spells it.
 const NONE_ORDER: i64 = i64::MIN;
 
+/// An optional order as the binary body writes it (astra-impl-10 finding 7):
+/// `i64::MIN` is the reserved spelling of `None`, so a PRESENT order of that
+/// value (a valid bound in memory, e.g. a record certified through
+/// `i64::MIN + 2` of two loops) would be read back as absent — it is refused
+/// before anything is written; the format is unchanged.
+fn encode_order(order: Option<i64>, field: &str) -> Result<i64, StageError> {
+    match order {
+        Some(NONE_ORDER) => Err(StageError::Invalid(format!(
+            "the {field} order {NONE_ORDER} is the binary format's reserved spelling of an absent order: \
+             the capture cannot be written"
+        ))),
+        order => Ok(order.unwrap_or(NONE_ORDER)),
+    }
+}
+
 fn damaged(location: impl Into<String>, detail: impl Into<String>) -> StageError {
     StageError::Damaged {
         location: location.into(),
@@ -1246,12 +1261,12 @@ fn lowered_body(capture: &LoweredCapture) -> Result<LoweredBody, StageError> {
             extra: u64::from(context.eps_power),
             shift: context.radial_shift,
             epsilon_terms: group.epsilon_terms,
-            truncate: group.truncate.unwrap_or(NONE_ORDER),
+            truncate: encode_order(group.truncate, "truncate")?,
             witnesses: group
                 .effective_witnesses()
                 .into_iter()
-                .map(|(loops, order)| (loops as u64, order.unwrap_or(NONE_ORDER)))
-                .collect(),
+                .map(|(loops, order)| Ok((loops as u64, encode_order(order, "witness")?)))
+                .collect::<Result<_, StageError>>()?,
         });
         for CanonicalChannel {
             channel,
@@ -1303,7 +1318,7 @@ fn lowered_body(capture: &LoweredCapture) -> Result<LoweredBody, StageError> {
     } else {
         atoms.id(&remnant.value) + 1
     };
-    body.remnant_exact_through = remnant.exact_through.unwrap_or(NONE_ORDER);
+    body.remnant_exact_through = encode_order(remnant.exact_through, "remnant exact_through")?;
     body.remnant_counts = remnant
         .counts
         .iter()
