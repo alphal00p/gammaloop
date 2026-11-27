@@ -166,13 +166,13 @@ impl Spectators {
     }
 }
 
-/// A rational, real or purely imaginary, number factor whose numerator and
-/// denominator fit 128 bits — the direct reader's stated input limit (RustRed's
-/// coefficients themselves cross the bridge at any size since R15-2,
-/// `rustred_evaluation::p_integral::coefficient`): a rational beyond a machine
-/// word (`CoefficientView::Large`) within that range is read exactly
-/// (lane-rows2's refusal A: four-loop two-point row terms at depth 7 carry such
-/// coefficients, at depth 4 they fit); beyond 128 bits it is declined.
+/// A rational, real or purely imaginary, number factor of any size, read
+/// exactly: a rational beyond a machine word (`CoefficientView::Large`) too
+/// (lane-rows2's refusal A: four-loop two-point row terms at depth 7 carry
+/// such coefficients, at depth 4 they fit). RustRed's coefficients cross the
+/// bridge at any size since R15-2 (`rustred_evaluation::p_integral::
+/// coefficient`), so the reader has no size limit of its own (it declined
+/// beyond 128 bits before).
 fn number(view: AtomView) -> Result<(Rational, bool), Declined> {
     let AtomView::Num(number) = view else {
         return Err(Declined("not a number"));
@@ -181,12 +181,7 @@ fn number(view: AtomView) -> Result<(Rational, bool), Declined> {
         CoefficientView::Natural(nr, dr, 0, _) => Ok((Rational::from((nr, dr)), false)),
         CoefficientView::Natural(0, _, ni, di) => Ok((Rational::from((ni, di)), true)),
         CoefficientView::Large(re, im) if im.is_zero() || re.is_zero() => {
-            let (value, imaginary) = if im.is_zero() { (re.to_rat(), false) } else { (im.to_rat(), true) };
-            if fits_128(&value) {
-                Ok((value, imaginary))
-            } else {
-                Err(Declined("a number beyond 128 bits"))
-            }
+            Ok(if im.is_zero() { (re.to_rat(), false) } else { (im.to_rat(), true) })
         }
         _ => Err(Declined("a complex or inexact number")),
     }
@@ -203,11 +198,6 @@ fn gaussian(view: AtomView) -> Option<(Rational, Rational)> {
         },
         _ => None,
     }
-}
-
-/// Numerator and denominator within 128 bits: the direct reader's input limit.
-fn fits_128(value: &Rational) -> bool {
-    i128::try_from(value.numerator_ref().clone()).is_ok() && i128::try_from(value.denominator_ref().clone()).is_ok()
 }
 
 /// vk5l-physrun: polynomials over a coefficient ring.
@@ -1702,11 +1692,8 @@ pub(crate) fn lower_frame(
             }
             // a coefficient beyond a machine rational is exact too: its
             // bucket takes the exact rational substitution (substitute_integer
-            // returns None for large numbers; lane-rows2 refusal A); beyond
-            // 128 bits the direct reader declines it (its input limit)
-            if !fits_128(&value) {
-                return Ok(Err(Declined("a canonical coefficient beyond 128 bits")));
-            }
+            // returns None for large numbers; lane-rows2 refusal A), and
+            // RustRed takes it at any size (R15-2)
             let r = degree(loop_monomial, count) as i64;
             let scale_power = 2 * loops as i64 - total_power + r;
             distinct.insert(loop_monomial);
@@ -2369,8 +2356,9 @@ mod packed_tests {
     }
 }
 
-/// lane-rows2 refusal A: `number` reads rationals of any size exactly, real
-/// or purely imaginary, and still declines a complex or floating number.
+/// lane-rows2 refusal A, R15-2: `number` reads rationals of any size exactly
+/// (beyond 128 bits too), real or purely imaginary, and still declines a
+/// complex or floating number.
 #[cfg(test)]
 mod number_tests {
     use symbolica::atom::Atom;
@@ -2393,7 +2381,10 @@ mod number_tests {
         assert_eq!(small, Rational::from((-3, 4)));
         let complex = &big + Atom::i();
         assert!(number(complex.as_view()).is_err(), "a complex number");
+        // beyond 128 bits too (R15-2: the bridge is lossless)
         let huge = parse("1234567890123456789012345678901234567890123/7");
-        assert!(number(huge.as_view()).is_err(), "beyond 128 bits");
+        let (value, imaginary) = number(huge.as_view()).expect("a rational beyond 128 bits");
+        assert!(!imaginary);
+        assert_eq!(Atom::num(value), huge);
     }
 }
