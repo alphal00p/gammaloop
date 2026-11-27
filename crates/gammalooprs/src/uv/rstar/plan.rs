@@ -588,6 +588,14 @@ impl ChildRoute {
 #[derive(Clone, Debug)]
 pub(crate) struct QuotientRootClosure {
     pub closure: Atom,
+    /// The owner's root NORMALISATION `c(d)` and its external routing `σ`
+    /// (the owner's typed root form). The owner's rule (finding 11b,
+    /// 2026-11-27): the projector acts inside K WITH its d-dependent
+    /// normalisation, `K R̄[c(d) P̂ · q]`; so the quotient's R* root carries
+    /// them on its own records and nothing d-dependent multiplies its K from
+    /// outside (it was `c(d) · K R̄[P̂ · q]`).
+    pub normalization: Atom,
+    pub routing: Vec<symbolica::id::Replacement>,
     pub degree: i32,
     /// The owner's root legs (edge ids; a decorated graph keeps them): the
     /// quotient's crown must be exactly these legs, else the closure does not
@@ -601,9 +609,11 @@ impl QuotientRootClosure {
     /// they are the same object on the same legs) and its degree.
     fn key_suffix(&self) -> String {
         format!(
-            "#quotient-root-closure={}@{}",
+            "#quotient-root-closure={}@{}#norm={}#routing={}",
             self.closure.to_canonical_string(),
-            self.degree
+            self.degree,
+            self.normalization.to_canonical_string(),
+            self.routing.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(";")
         )
     }
 }

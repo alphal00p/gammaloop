@@ -826,8 +826,10 @@ impl RStarPlan {
             graph.name,
             root.legs
         );
-        let normalization = Atom::num(1);
-        let typed = TypedRoot::scalar(&normalization);
+        // finding 11b (owner): `K R̄[c(d) P̂ · q]`, the owner's normalisation
+        // and routing inside this K (on every input of this root)
+        let normalization = root.normalization.clone();
+        let typed = TypedRoot::new(normalization.clone(), root.routing.clone(), true);
         let normalize = |tensor: &Atom| -> Result<Atom> { Ok(typed.apply(tensor)) };
         let mut evaluation = Evaluation::new(
             self,
@@ -842,7 +844,7 @@ impl RStarPlan {
         evaluation.root_closure = Some(root.closure.clone());
         evaluation.closure_degree = root.degree;
         evaluation.typed_root = Some(typed.clone());
-        evaluation.channel = ("quotient root closure", "1");
+        evaluation.channel = ("quotient root closure", "the owner's normalisation");
         evaluation.closure_data = super::uncontracted::closure_data(
             super::uncontracted::ChildClosure::QuotientRoot,
             &normalization,
@@ -3820,14 +3822,25 @@ impl<'a> Evaluation<'a> {
         // quotient's R* root (the last forest step) and vakint returns
         // `closure · Z̃_F(E)` as a closed scalar; nothing is multiplied or
         // contracted here
-        let root = self
-            .root_closure
-            .as_ref()
-            .map(|closure| super::plan::QuotientRootClosure {
+        // finding 11b (owner): the closure acts inside the quotient's K WITH
+        // the owner's normalisation and routing (its typed root form)
+        let root = match (self.root_closure.as_ref(), self.typed_root.as_ref()) {
+            (None, _) => None,
+            (Some(closure), Some(typed)) => Some(super::plan::QuotientRootClosure {
                 closure: closure.clone(),
+                normalization: typed.factor.clone(),
+                routing: typed.routing.clone(),
                 degree: self.closure_degree,
                 legs: self.root_edges.iter().map(|edge| usize::from(*edge)).collect(),
-            });
+            }),
+            (Some(_), None) => {
+                return Err(eyre!(
+                    "graph {}: a root-closed quotient needs the owner's typed root form (its normalisation acts inside \
+                     the quotient's K, finding 11b); the owner has a closure but no typed form",
+                    self.graph.name
+                ));
+            }
+        };
         super::strict::route(if root.is_some() {
             "ir_outer:root_closed"
         } else {
@@ -3900,9 +3913,16 @@ impl<'a> Evaluation<'a> {
             self.graph.name,
             sum.as_view().get_byte_size()
         );
-        // the owner's normalisation (and σ) is a multiplication
-        let Some(regulated) = self.child_root_projection(sum)? else {
-            return Ok(Err(PROJECTOR_SCOPE.into()));
+        // root-closed: the owner's normalisation and σ acted INSIDE the
+        // quotient's K (finding 11b); nothing multiplies it here. An open
+        // owner: its normalisation (and σ) is a multiplication.
+        let regulated = if root.is_some() {
+            Integrated::dimensionally_regularized(&sum)
+        } else {
+            let Some(regulated) = self.child_root_projection(sum)? else {
+                return Ok(Err(PROJECTOR_SCOPE.into()));
+            };
+            regulated
         };
         let finished = if root.is_some() {
             regulated
