@@ -2211,7 +2211,8 @@ fn k3_shapes(what: &str, graph: &Graph, captured: &[Captured]) -> Result<usize> 
     let mut n = 0;
     for attempt in captured.iter().filter(|a| a.kind == Kind::IrHard) {
         let at = format!("{what}: K3 id {}", attempt.id);
-        ensure!(attempt.loops >= 1, "{at}: a zero-loop term was attempted");
+        // lane sites: a zero-loop term (Δ(γ) alone) is a record too: vakint's
+        // zero-loop closure record, without an internal line (checked below)
         ensure!(
             attempt.depth > attempt.loops
                 && attempt.order == attempt.depth as i64 - attempt.loops as i64 - 1,
@@ -2251,7 +2252,8 @@ fn k3_shapes(what: &str, graph: &Graph, captured: &[Captured]) -> Result<usize> 
                 && taylor.scaled_edges == externals
                 && spec.depth == Some(attempt.depth)
                 && spec.original_cycles.is_some()
-                && record.loop_edges.len() == attempt.loops,
+                && record.loop_edges.len() == attempt.loops
+                && (attempt.loops > 0 || record.edges.iter().all(|e| e.is_external())),
             "{at}: not the K3 closure shape\n{text}"
         );
         let roots = match label_field(&record.label, "scope") {
