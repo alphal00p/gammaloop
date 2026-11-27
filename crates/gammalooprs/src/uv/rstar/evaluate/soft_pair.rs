@@ -219,8 +219,11 @@ fn structure_free(view: AtomView<'_>) -> bool {
 
 /// An index slot: a representation or index head that is not a tensor
 /// (`mink(D, i)`, `bis(D, i)`, `cof(3, a)`, `dind(cof(3, a))`), whose every
-/// argument is structure-free or again an index slot. It names an index and
-/// holds no tensor, so it cannot hold a trace.
+/// argument is again an index slot or a structure-free admitted scalar
+/// ([`polynomial`]: the representation's dimension is where a trace's value
+/// comes from, so `bis(1/ε, i)` is refused — [`regulator_free`] does not
+/// look inside a slot; the verifier of review 16 finding 5). It names an
+/// index and holds no tensor, so it cannot hold a trace.
 fn index_slot(view: AtomView<'_>) -> bool {
     use spenso::network::tags::SPENSO_TAG;
     let AtomView::Fun(function) = view else {
@@ -235,7 +238,7 @@ fn index_slot(view: AtomView<'_>) -> bool {
         && !symbol.has_tag(&tags.tensor)
         && function
             .iter()
-            .all(|argument| structure_free(argument) || index_slot(argument))
+            .all(|argument| index_slot(argument) || (structure_free(argument) && polynomial(argument)))
 }
 
 /// No regulator in `view`: neither ε nor the dimension `d` outside an index
@@ -267,12 +270,12 @@ fn momentum_head(symbol: symbolica::atom::Symbol) -> bool {
 }
 
 /// A bare momentum: a momentum head whose arguments are momentum-free and
-/// structure-free (its id) or index slots (`Q(e, mink(D, i))`, review 16
-/// finding 5: no tensor expression inside).
+/// either index slots or structure-free admitted scalars (its id;
+/// `Q(e, mink(D, i))`, review 16 finding 5: no tensor expression inside).
 fn momentum_leaf(view: AtomView<'_>) -> bool {
     matches!(view, AtomView::Fun(f) if momentum_head(f.get_symbol())
         && f.iter().all(|argument| momentum_free(argument)
-            && (structure_free(argument) || index_slot(argument))))
+            && (index_slot(argument) || (structure_free(argument) && polynomial(argument)))))
 }
 
 /// No momentum head anywhere in `view`.
@@ -1276,6 +1279,7 @@ mod tests {
                 format!("f({square})"),
                 format!("log({square})"),
                 format!("spenso::g(spenso::mink(4,{t}),spenso::mink(4,2))"),
+                format!("{}({t},spenso::mink(4,2))", GS.emr_mom.get_name()),
             ] {
                 assert!(
                     !polynomial(with(&text).as_view()),
@@ -1307,6 +1311,19 @@ mod tests {
         }
         for text in [gamma.as_str(), colour] {
             assert!(polynomial(symbolica::parse!(text).as_view()), "{text}: an index structure must pass");
+        }
+        // the verifier's route: a regulator in a representation's dimension
+        // (a trace over it is its dimension); a regular dimension passes
+        for dimension in [format!("1/{e}"), format!("log({e})"), format!("2^(-log({e})/log(2))")] {
+            let text = format!(
+                "spenso::gamma(spenso::bis({dimension},1),spenso::bis({dimension},2),spenso::mink(4,3))*{}(1,spenso::mink(4,3))",
+                GS.emr_mom.get_name()
+            );
+            assert!(!polynomial(symbolica::parse!(&text).as_view()), "{text}: a singular slot dimension, must be refused");
+        }
+        for dimension in [format!("4-2*{e}"), d.clone(), "4".to_owned()] {
+            let text = format!("spenso::g(spenso::mink({dimension},1),spenso::mink({dimension},2))*x");
+            assert!(polynomial(with(&text).as_view()), "{text}: a regular slot dimension passes");
         }
         Ok(())
     }
