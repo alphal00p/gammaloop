@@ -1896,7 +1896,7 @@ impl MassiveClosure {
             // expanding it, scalar_numerator_with(expand = false)).
             let by_topology = match single_topology_factor(input.as_view(), &topologies) {
                 Some(pair) => vec![pair],
-                None => input.coefficient_list::<i16>(&topologies),
+                None => crate::utils::coefficient_list_linear(input.as_view(), &topologies),
             };
             stage_mark("topology_split", &mut clock);
             observe(PlanEvent::Parts(owner, by_topology.len()))?;

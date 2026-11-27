@@ -922,22 +922,37 @@ mod simplify_real_tests {
 }
 
 /// Monomials in the variables (exponent vector, in the order of the
-/// variables) with the TERMS whose sum is each coefficient.
-type LinearMonomials = std::collections::BTreeMap<Vec<u32>, Vec<Atom>>;
+/// variables) with the TERMS whose sum is each coefficient. Exponents are
+/// signed: `coefficient_list::<i16>` reads `x^(-n)` of a variable `x` as the
+/// exponent `-n`, and its terms are ordered by the signed exponent vectors.
+type LinearMonomials = std::collections::BTreeMap<Vec<i32>, Vec<Atom>>;
 
 /// `input.coefficient_list::<i16>(vars)` (same keys, same order: ascending
 /// exponent vectors, same canonical coefficients, zero coefficients dropped)
 /// in time linear in the input for the shapes vakint produces: sums,
 /// products and positive integer powers, where only the factors that
-/// contain a variable are distributed and every coefficient is summed ONCE.
+/// contain a variable are distributed and every coefficient is summed ONCE;
+/// a negative integer power of a variable is the negative exponent, and a
+/// negative integer power of any other base or a function (other than a
+/// variable) that contains a variable is a coefficient as it stands — both as
+/// `coefficient_list` reads them (lane-vkcost C: `dot(head, head)^(-1)` and
+/// `^(-2)` sent every radial split of the massive closure to the quadratic
+/// route). With no variables the input is its own coefficient.
 /// symbolica's `coefficient_list` converts to a polynomial over the atom
 /// field and sums the coefficient of a repeated monomial by `a = a + b`
 /// (copying and renormalising the growing sum per term): quadratic in the
 /// terms per monomial, which dominated vakint's record preparation (four-loop
 /// dressed entries) and the evaluation of row records. Any other shape (a
-/// variable inside a function, a negative or symbolic power) falls back to
-/// `coefficient_list`.
+/// symbolic or fractional power, a positive power above 64, a negative one
+/// beyond `i16`) falls back to `coefficient_list`.
 pub fn coefficient_list_linear<T: AtomCore>(input: AtomView, vars: &[T]) -> Vec<(Atom, Atom)> {
+    if vars.is_empty() {
+        return if input.is_zero() {
+            Vec::new()
+        } else {
+            vec![(Atom::num(1), input.to_owned())]
+        };
+    }
     let views = vars.iter().map(|v| v.as_atom_view()).collect::<Vec<_>>();
     let Some(monomials) = linear_monomials(input, &views) else {
         return input.coefficient_list::<i16>(vars);
@@ -964,7 +979,7 @@ pub fn coefficient_list_linear<T: AtomCore>(input: AtomView, vars: &[T]) -> Vec<
 }
 
 fn linear_monomials(view: AtomView, vars: &[AtomView]) -> Option<LinearMonomials> {
-    let zero = || vec![0u32; vars.len()];
+    let zero = || vec![0i32; vars.len()];
     if let Some(i) = vars.iter().position(|v| *v == view) {
         let mut e = zero();
         e[i] = 1;
@@ -995,6 +1010,18 @@ fn linear_monomials(view: AtomView, vars: &[AtomView]) -> Option<LinearMonomials
             let n = match exp {
                 AtomView::Num(n) => match n.get_coeff_view() {
                     CoefficientView::Natural(n, 1, 0, 1) if (1..=64).contains(&n) => n as u32,
+                    CoefficientView::Natural(n, 1, 0, 1) if (i16::MIN as i64..0).contains(&n) => {
+                        // `coefficient_list`: x^(-n) of a variable is the
+                        // exponent -n; of any other base it is a coefficient
+                        return Some(match vars.iter().position(|v| *v == base) {
+                            Some(i) => {
+                                let mut e = zero();
+                                e[i] = n as i32;
+                                LinearMonomials::from([(e, vec![Atom::num(1)])])
+                            }
+                            None => LinearMonomials::from([(zero(), vec![view.to_owned()])]),
+                        });
+                    }
                     _ => return None,
                 },
                 _ => return None,
@@ -1006,6 +1033,9 @@ fn linear_monomials(view: AtomView, vars: &[AtomView]) -> Option<LinearMonomials
             }
             Some(acc)
         }
+        // `coefficient_list`: a function that is not a variable is a
+        // coefficient, whatever its arguments hold
+        AtomView::Fun(_) => Some(LinearMonomials::from([(zero(), vec![view.to_owned()])])),
         _ => None,
     }
 }
@@ -1048,10 +1078,52 @@ mod coefficient_list_linear_tests {
         assert_eq!(coefficient_list_linear(input.as_view(), &vars), input.coefficient_list::<i16>(&vars));
         let refs = vars.iter().collect::<Vec<_>>();
         assert_eq!(coefficient_list_linear(input.as_view(), &refs), input.coefficient_list::<i16>(&refs));
-        for other in ["f(x)*a+x", "x^(-1)*a+y", "x^n+y"] {
+        for other in ["x^n+y", "x^(1/2)*a+y", "x^(-1/2)+y", "x^(2+n)*a", "x^65+y"] {
             let input = vk_parse!(other).unwrap();
             assert!(linear_monomials(input.as_view(), &[x.as_view(), y.as_view()]).is_none(), "{other}");
             assert_eq!(coefficient_list_linear(input.as_view(), &vars), input.coefficient_list::<i16>(&vars));
+        }
+    }
+
+    /// Negative integer powers of a variable (the radial split's
+    /// `dot(head, head)^(-1)`), negative powers of other bases and functions
+    /// holding a variable: the same keys (signed exponent order), the same
+    /// coefficients as `coefficient_list`, without the fallback.
+    #[test]
+    fn negative_powers_and_functions_equal_coefficient_list() {
+        crate::Vakint::initialize_vakint_symbols();
+        let x = vk_parse!("x").unwrap();
+        let y = vk_parse!("y").unwrap();
+        let square = vk_parse!("dot(p(2),p(2))").unwrap();
+        let vars = [x.clone(), y.clone()];
+        for input in [
+            "x^(-1)*a+y",
+            "x^(-2)*y^3*(a+b)+x^(-1)*y^(-1)*c+x*y+d",
+            "(a+x)*x^(-3)+(b+y^2)*x^(-1)*y^(-2)",
+            "(1+x)^(-1)*a+x^(-1)*b+(x+y)^(-2)*c",
+            "f(x)*a+x+f(y,x)*x^(-1)",
+            "x^(-1)*x^(-1)*a - x^(-2)*a + y^(-5)*b",
+        ] {
+            let input = vk_parse!(input).unwrap();
+            assert!(linear_monomials(input.as_view(), &[x.as_view(), y.as_view()]).is_some(), "{input}");
+            assert_eq!(coefficient_list_linear(input.as_view(), &vars), input.coefficient_list::<i16>(&vars), "{input}");
+        }
+        // the radial split's shape: a sum over powers of the closing square
+        let mut terms = Vec::new();
+        for j in 0..40 {
+            terms.push(format!("({j}+ep*cA)*dot(p(2),p(2))^({})*(nf+{j}*ep^2)", j % 5 - 2));
+        }
+        let input = vk_parse!(&terms.join("+")).unwrap();
+        let square_vars = std::slice::from_ref(&square);
+        assert!(linear_monomials(input.as_view(), &[square.as_view()]).is_some());
+        assert_eq!(coefficient_list_linear(input.as_view(), square_vars), input.coefficient_list::<i16>(square_vars));
+        let expanded = input.expand();
+        assert_eq!(coefficient_list_linear(expanded.as_view(), square_vars), expanded.coefficient_list::<i16>(square_vars));
+        // no variables: the input is its own coefficient; zero has none
+        let none: [Atom; 0] = [];
+        for input in ["a*(b+c)+d", "3", "0", "x^(-1)+f(x)"] {
+            let input = vk_parse!(input).unwrap();
+            assert_eq!(coefficient_list_linear(input.as_view(), &none), input.coefficient_list::<i16>(&none), "{input}");
         }
     }
 }

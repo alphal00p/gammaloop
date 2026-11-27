@@ -2836,8 +2836,7 @@ fn loop_free_markers(numerator: &Atom, head: &Atom) -> Atom {
     }
     let merged = numerator.replace_multiple(&replacements).expand();
     Atom::add_many(
-        merged
-            .coefficient_list::<i16>(std::slice::from_ref(&y))
+        crate::utils::coefficient_list_linear(merged.as_view(), std::slice::from_ref(&y))
             .into_iter()
             .map(|(monomial, part)| {
                 let power = monomial_power(&monomial, &y) as i64;
