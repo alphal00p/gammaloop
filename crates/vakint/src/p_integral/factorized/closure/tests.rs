@@ -5921,3 +5921,41 @@ fn cr_marker_merge_probe() {
     assert_eq!(old, new);
 }
 
+
+/// astra-impl-9 finding 1: the survivor map of merged marked lines is a
+/// function of the record, carried on its prepared value to the lowering —
+/// and the lowering uses that map, not shared state: the reviewer's outer
+/// record (q L2 root, marker on edge 6) maps 6 to 5; lowering it with the
+/// inner record's survivor 3 (a legal line of the outer cut graph, the value
+/// the thread-local slot held after the nested call) gives a different
+/// capture, and a survivor that is no line of the cut graph is refused.
+#[test]
+fn the_marker_survivors_travel_with_the_prepared_record() {
+    let (outer, inner) = crate::p_integral::stages::marker_tests::nested_records();
+    assert_eq!(super::marker_survivors(&outer).get(&6), Some(&5));
+    assert_eq!(super::marker_survivors(&inner).get(&6), Some(&3));
+    let vakint = Vakint::new().unwrap();
+    let FactorizedKind::Closure(spec) = &outer.kind else {
+        panic!("not a closure record");
+    };
+    let settings = record_settings();
+    let (local, _, _) = super::closure_settings(&settings, &outer, spec).unwrap();
+    let prepared = super::prepare(&vakint, &local, &outer, spec, &outer.prefactor.total()).unwrap();
+    assert_eq!(prepared.survivors, super::marker_survivors(&outer));
+    let boundary = prepared.boundary.clone().unwrap();
+    let options = crate::p_integral::stages::LowerOptions {
+        inputs: crate::p_integral::stages::InputValidity::AllExact,
+        ..Default::default()
+    };
+    let lower = |survivors: &BTreeMap<usize, usize>| {
+        super::lower_prepared_boundary(&vakint, &local, boundary.clone(), survivors, &options)
+    };
+    let own = lower(&prepared.survivors).unwrap().capture.unwrap().fingerprint();
+    let foreign = lower(&BTreeMap::from([(6, 3)])).unwrap().capture.unwrap().fingerprint();
+    assert_ne!(own, foreign, "the lowering does not read the survivor map it is given");
+    let error = match lower(&BTreeMap::from([(6, 99)])) {
+        Ok(_) => panic!("survivor 99 accepted"),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("no propagator of the cut graph"), "{error}");
+}

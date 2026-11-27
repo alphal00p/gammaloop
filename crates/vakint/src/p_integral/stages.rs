@@ -4507,4 +4507,4 @@ mod factorized_tests;
 
 #[cfg(test)]
 #[path = "stages/marker_tests.rs"]
-mod marker_tests;
+pub(crate) mod marker_tests;

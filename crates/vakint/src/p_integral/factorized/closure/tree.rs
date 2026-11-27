@@ -31,7 +31,7 @@
 //! mass. Every other closure rule (factors, indices, cycles, projector,
 //! Taylor legs, masses by position) is the closure kind's own.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 use symbolica::atom::{Atom, AtomCore, Symbol};
@@ -115,6 +115,7 @@ pub(super) fn prepare(
         contract_seconds,
         split_seconds: started.elapsed().as_secs_f64(),
         tensor_seconds: 0.0,
+        survivors: BTreeMap::new(),
     })
 }
 
