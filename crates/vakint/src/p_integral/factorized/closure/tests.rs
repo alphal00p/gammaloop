@@ -5920,3 +5920,4 @@ fn cr_marker_merge_probe() {
     eprintln!("MARKER_PROBE record old_s={old_s:.3} new_s={new_s:.3} equal={}", old == new);
     assert_eq!(old, new);
 }
+
