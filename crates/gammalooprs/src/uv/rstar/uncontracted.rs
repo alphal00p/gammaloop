@@ -856,11 +856,16 @@ pub(super) enum ChildClosure {
     Isotropic,
     DiracVertex,
     DiracSelfEnergy,
+    /// The R* root of a decorated IR quotient closed by the projector of
+    /// the root that owns the IR correction (lane quotient3; normalisation 1:
+    /// the owner's normalisation is applied to the soft-side coefficient).
+    QuotientRoot,
 }
 
 impl ChildClosure {
     pub(super) fn as_str(self) -> &'static str {
         match self {
+            Self::QuotientRoot => "quotient_root",
             Self::Isotropic => "isotropic",
             Self::DiracVertex => "dirac_vertex",
             Self::DiracSelfEnergy => "dirac_self_energy",
@@ -1744,7 +1749,7 @@ fn closure_name(site: &Site<'_>, kind: Kind) -> &'static str {
         };
     }
     match (kind, site.closure_data, site.root_closure) {
-        (Kind::Child, Some(data), _) => data.kind.as_str(),
+        (Kind::Child | Kind::Quotient, Some(data), _) => data.kind.as_str(),
         (_, _, Some(closure)) if metric(closure) => "metric",
         (_, _, Some(_)) => "closed",
         _ => "none",

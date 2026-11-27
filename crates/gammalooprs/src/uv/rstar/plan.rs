@@ -533,6 +533,13 @@ impl std::fmt::Display for ChildKind {
 /// decorated IR quotient as `route:uv_child_quotient:<route>:<kind>`.
 #[derive(Clone, Debug)]
 pub(crate) enum ChildRoute {
+    /// The R* root of a decorated IR quotient closed by the projector of the
+    /// evaluation that owns the IR correction (lane quotient3): the
+    /// quotient's legs are that root's legs, so its closure (a physics choice
+    /// made by R*, attached, never contracted in GammaLoop) is the projector
+    /// of every record of the quotient's root, and vakint returns the
+    /// projected scalar ([`RStarPlan::quotient_root_closed_counterterm`]).
+    RootClosed(QuotientRootClosure),
     Isotropic([Atom; 3]),
     Dirac(DiracClosure, super::expression::DiracBoundary),
     /// The open tensor, reduced by vakint. The kinds that take it in the
@@ -567,7 +574,37 @@ impl ChildRoute {
                 super::expression::DiracKind::SelfEnergy => "dirac_self_energy",
             },
             Self::Open => "open",
+            Self::RootClosed(_) => "root_closed",
         }
+    }
+}
+
+/// The closure a decorated quotient's R* root is closed with
+/// ([`ChildRoute::RootClosed`]): the closure atom of the evaluation that owns
+/// the IR correction (momenta included: a closure carrying `p` acts after the
+/// quotient's own Taylor step inside vakint) and the powers of the root
+/// momentum it carries, which raise the Taylor order of the outer step of the
+/// quotient's own nested IR corrections (as for the root that owns it).
+#[derive(Clone, Debug)]
+pub(crate) struct QuotientRootClosure {
+    pub closure: Atom,
+    pub degree: i32,
+    /// The owner's root legs (edge ids; a decorated graph keeps them): the
+    /// quotient's crown must be exactly these legs, else the closure does not
+    /// act on its open slots (an error, never a reroute).
+    pub legs: std::collections::BTreeSet<usize>,
+}
+
+impl QuotientRootClosure {
+    /// The Δ-cache key suffix: the closure as written (the graph's hedge ids
+    /// and the legs' roles included, so two closures share a key only when
+    /// they are the same object on the same legs) and its degree.
+    fn key_suffix(&self) -> String {
+        format!(
+            "#quotient-root-closure={}@{}",
+            self.closure.to_canonical_string(),
+            self.degree
+        )
     }
 }
 
@@ -1789,6 +1826,7 @@ impl RStarPlan {
                     settings,
                     self.uv_children,
                     self.uv_child_closure,
+                    None,
                     false,
                 )?;
                 let at_zero = polynomial
@@ -2027,7 +2065,30 @@ impl RStarPlan {
         closure: UvChildClosure,
     ) -> Result<(Atom, ChildClass)> {
         Self::rstar_child_counterterm_census(
-            cache, graph, support, model, vakint, settings, route, closure, true,
+            cache, graph, support, model, vakint, settings, route, closure, None, true,
+        )
+    }
+
+    /// [`Self::rstar_child_counterterm_classified`] for the R* root of a
+    /// decorated IR quotient closed by `root` ([`ChildRoute::RootClosed`]):
+    /// its records carry the closure as their projector, so the Δ returned is
+    /// the closed scalar `closure · Δ` as vakint returns it (nothing is
+    /// contracted here). The quotient's UV children keep their own
+    /// classification under `closure`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn rstar_quotient_counterterm_root_closed(
+        cache: &Arc<CountertermCache>,
+        graph: &Graph,
+        support: &SuBitGraph,
+        model: &Model,
+        vakint: &Vakint,
+        settings: &UVgenerationSettings,
+        route: UvChildrenRoute,
+        closure: UvChildClosure,
+        root: &QuotientRootClosure,
+    ) -> Result<(Atom, ChildClass)> {
+        Self::rstar_child_counterterm_census(
+            cache, graph, support, model, vakint, settings, route, closure, Some(root), true,
         )
     }
 
@@ -2045,12 +2106,21 @@ impl RStarPlan {
         settings: &UVgenerationSettings,
         route: UvChildrenRoute,
         closure: UvChildClosure,
+        root: Option<&QuotientRootClosure>,
         census: bool,
     ) -> Result<(Atom, ChildClass)> {
         let quotient = QUOTIENT_CHILD.with(|slot| slot.replace(false));
         let degree = child_key_taylor_order(graph, support);
         let classified = Instant::now();
-        let mut class = Self::classify_child(graph, support, model, degree, closure)?;
+        // a root-closed quotient: its kind is classified (census) and its
+        // route is the closure (no child closure is tried, none can refuse)
+        let mut class = match root {
+            None => Self::classify_child(graph, support, model, degree, closure)?,
+            Some(root) => ChildClass {
+                route: ChildRoute::RootClosed(root.clone()),
+                ..Self::classify_child(graph, support, model, degree, UvChildClosure::Off)?
+            },
+        };
         class.seconds = classified.elapsed().as_secs_f64();
         if census {
             super::strict::route(&format!(
@@ -2087,8 +2157,11 @@ impl RStarPlan {
         let truncation = super::expression::uv_child_truncation_key(|| {
             *truncation_degree.insert(child_key_taylor_order(graph, support))
         });
-        let key =
+        let mut key =
             Self::rstar_child_key(serde_json::to_string(settings)?, route, closure, truncation);
+        if let Some(root) = root {
+            key.push_str(&root.key_suffix());
+        }
         // GAMMALOOP_IR_DIRAC_CLOSURE (when on): the child's IR hard parts are
         // closed, in the key as `#ir-dirac-closure={mode}`.
         let key = super::ir_dirac::child_key(key, super::ir_dirac::ir_dirac_mode()?);
@@ -2135,6 +2208,9 @@ impl RStarPlan {
                 ChildRoute::Dirac(mode, boundary) => Self::dirac_child_counterterm(
                     &plan, graph, support, model, vakint, settings, *mode, boundary, &class.kind,
                 ),
+                ChildRoute::RootClosed(root) => {
+                    plan.quotient_root_closed_counterterm(graph, model, vakint, settings, root)
+                }
                 ChildRoute::Open => {
                     if uv_children_log() {
                         eprintln!(

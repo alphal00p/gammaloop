@@ -798,6 +798,59 @@ impl RStarPlan {
             }))
     }
 
+    /// The local MS counterterm of a decorated IR quotient's R* root closed
+    /// by `root`, the projector of the evaluation that owns the IR correction
+    /// (lane quotient3): `K R̄[closure · Γ]`, a closed scalar in the
+    /// quotient's legs (the owner's legs). The closure is attached to every
+    /// record of this root as its projector (normalisation 1, momenta acting
+    /// after the quotient's own Taylor step) and vakint contracts it; the
+    /// owner's normalisation is applied to the soft-side coefficient. The
+    /// quotient's own nested IR corrections see the same closure as their
+    /// root's and close their quotients with it in turn; its UV children keep
+    /// their open slots or their own closures.
+    pub(super) fn quotient_root_closed_counterterm(
+        &self,
+        graph: &Graph,
+        model: &Model,
+        vakint: &Vakint,
+        uv_settings: &UVgenerationSettings,
+        root: &super::plan::QuotientRootClosure,
+    ) -> Result<Atom> {
+        let crown = root_edges_of(self, graph)
+            .into_iter()
+            .map(usize::from)
+            .collect::<std::collections::BTreeSet<_>>();
+        ensure!(
+            crown == root.legs,
+            "graph {}: the decorated quotient's crown {crown:?} is not the legs {:?} of the root whose closure would close it",
+            graph.name,
+            root.legs
+        );
+        let normalization = Atom::num(1);
+        let typed = TypedRoot::scalar(&normalization);
+        let normalize = |tensor: &Atom| -> Result<Atom> { Ok(typed.apply(tensor)) };
+        let mut evaluation = Evaluation::new(
+            self,
+            graph,
+            model,
+            vakint,
+            uv_settings,
+            Some(&normalize),
+            None,
+            ChildMass::Reference,
+        )?;
+        evaluation.root_closure = Some(root.closure.clone());
+        evaluation.closure_degree = root.degree;
+        evaluation.typed_root = Some(typed.clone());
+        evaluation.channel = ("quotient root closure", "1");
+        evaluation.closure_data = super::uncontracted::closure_data(
+            super::uncontracted::ChildClosure::QuotientRoot,
+            &normalization,
+            None,
+        );
+        evaluation.counterterm()
+    }
+
     /// The local MS counterterm of a graph with one open Dirac line whose
     /// counterterm has a unique Dirac structure
     /// ([`RStarIntegrand::dirac_boundary`]), as a closed trace instead of the
@@ -1591,7 +1644,9 @@ struct Evaluation<'a> {
     /// edges, or the full crown of a proper support root.
     root_edges: Vec<EdgeIndex>,
     uv: MassiveUvEvaluator<'a>,
-    quotient_counterterms: BTreeMap<(CountertermCall, Atom), Atom>,
+    /// The decorated quotient counterterms of this evaluation by call, insertion
+    /// and whether the quotient root is closed by this evaluation's closure.
+    quotient_counterterms: BTreeMap<(CountertermCall, Atom, bool), Atom>,
     integration_id: usize,
     root_projector: Option<&'a RootProjector<'a>>,
     /// The root metric closure of a closing evaluation (root scope only).
@@ -3605,9 +3660,10 @@ impl<'a> Evaluation<'a> {
 
     /// The analytic outer step for ONE insertion `E` of an IR hard part
     /// `∝ (M²)^{a-εL}` (the auxiliary mass): for every forest `z =
-    /// Z̃_F(E) · closure` (the quotient's R* and the closure), its outer
-    /// orders `[λ^b] z`, times `Σ_k (-1)^k binom(a-εL, k)`; then the summand
-    /// simplification, the root projection and regulation, the tensor finish.
+    /// closure · Z̃_F(E)` (the quotient's R* with this evaluation's closure
+    /// attached to its root's records: a closed scalar from vakint), its
+    /// outer orders `[λ^b] z`, times `Σ_k (-1)^k binom(a-εL, k)`; then the
+    /// root normalisation and regulation.
     /// `Err(reason)` declines the correction. Besides the coefficient: its
     /// lowest `ε` power (quotient factors and the finished coefficient; 0
     /// when none has a pole) and the forest uses.
@@ -3653,13 +3709,27 @@ impl<'a> Evaluation<'a> {
                 .map(Some)
                 .ok_or_else(|| "quotient_epsilon_power".to_owned())
         };
+        // lane quotient3: the root's closure is attached to the record of the
+        // quotient's R* root (the last forest step) and vakint returns
+        // `closure · Z̃_F(E)` as a closed scalar; nothing is multiplied or
+        // contracted here
+        let root = self
+            .root_closure
+            .as_ref()
+            .map(|closure| super::plan::QuotientRootClosure {
+                closure: closure.clone(),
+                degree: self.closure_degree,
+                legs: self.root_edges.iter().map(|edge| usize::from(*edge)).collect(),
+            });
+        super::strict::route(if root.is_some() {
+            "ir_outer:root_closed"
+        } else {
+            "ir_outer:open_owner"
+        });
         for forest in forests {
-            let mut z = self.ir_forest(forest, insertion)?;
+            let z = self.ir_forest(forest, insertion, root.as_ref())?;
             if z.is_zero() {
                 continue;
-            }
-            if let Some(closure) = &self.root_closure {
-                z *= closure;
             }
             let orders = match hard.ir_outer_orders(
                 &z,
@@ -3694,12 +3764,28 @@ impl<'a> Evaluation<'a> {
             return Ok(Ok((Atom::Zero, valuation, uses)));
         }
         let sum = Atom::add_many(assembled.iter());
-        let simplified = RStarIntegrand::simplify_summands(sum.as_view())
-            .wrap_err("while simplifying an IR outer polynomial")?;
-        let Some(regulated) = self.child_root_projection(simplified)? else {
-            return Ok(Err(PROJECTOR_SCOPE.into()));
+        let finished = if root.is_some() {
+            // a closed scalar from vakint: the root's normalisation (and σ) is
+            // a multiplication; an open structure here is a bug, never
+            // contracted
+            ensure!(
+                super::expression::closed_dot_scalar(sum.as_view()),
+                "graph {}: the soft-side coefficient of a root-closed IR correction is not a closed scalar ({} bytes)",
+                self.graph.name,
+                sum.as_view().get_byte_size()
+            );
+            let Some(regulated) = self.child_root_projection(sum)? else {
+                return Ok(Err(PROJECTOR_SCOPE.into()));
+            };
+            regulated
+        } else {
+            let simplified = RStarIntegrand::simplify_summands(sum.as_view())
+                .wrap_err("while simplifying an IR outer polynomial")?;
+            let Some(regulated) = self.child_root_projection(simplified)? else {
+                return Ok(Err(PROJECTOR_SCOPE.into()));
+            };
+            RStarIntegrand::finish_tensor(regulated, id)?
         };
-        let finished = RStarIntegrand::finish_tensor(regulated, id)?;
         // IRH-DEPTH (MATRIX-R45 review): the need is also read on the
         // complete coefficient, after the root projection, the regulation and
         // the tensor finish (a pole they multiply in counts too).
@@ -4225,8 +4311,16 @@ impl<'a> Evaluation<'a> {
         )
     }
 
-    fn quotient(&mut self, call: &CountertermCall, insertion: &Atom) -> Result<Atom> {
-        let key = (call.clone(), insertion.clone());
+    /// The decorated quotient counterterm of `call` with the insertion
+    /// `insertion`; `root`: its R* root closed by this evaluation's closure (the
+    /// last step of a forest, lane quotient3), a closed scalar then.
+    fn quotient(
+        &mut self,
+        call: &CountertermCall,
+        insertion: &Atom,
+        root: Option<&super::plan::QuotientRootClosure>,
+    ) -> Result<Atom> {
+        let key = (call.clone(), insertion.clone(), root.is_some());
         if let Some(value) = self.quotient_counterterms.get(&key) {
             return Ok(value.clone());
         }
@@ -4237,6 +4331,17 @@ impl<'a> Evaluation<'a> {
         // `off`).
         let mode = top_mass::ir_quotient()?;
         let massive = |this: &Self| -> Result<Atom> {
+            // A root-closed quotient is R*'s (its records carry the closure);
+            // the massive route returns the open tensor, which would have to be
+            // contracted with the closure here (never in GammaLoop).
+            if root.is_some() {
+                return Err(eyre!(
+                    "graph {}: the root-closed decorated quotient {} ({} loops) is computed by R* only (GAMMALOOP_IR_QUOTIENT={mode:?} asks for the massive route, whose open tensor GammaLoop would have to contract with the root closure)",
+                    this.graph.name,
+                    call.argument.remaining.string_label(),
+                    call.argument.loops
+                ));
+            }
             // GAMMALOOP_MASSIVE_ROUTES: a quotient by the massive R operation
             // (IR_QUOTIENT=massive|off|check|auto at <= 4 loops, or a decline).
             this.plan.massive_routes.guard(
@@ -4270,7 +4375,7 @@ impl<'a> Evaluation<'a> {
                 let reference = massive(self)?;
                 let massive_seconds = started.elapsed().as_secs_f64();
                 let rstar_started = Instant::now();
-                let outcome = match super::strict::with_owner(super::strict::Owner::Quotient, || self.quotient_rstar(call, insertion))? {
+                let outcome = match super::strict::with_owner(super::strict::Owner::Quotient, || self.quotient_rstar(call, insertion, root))? {
                     Ok((value, _)) => {
                         let difference = (&reference - &value).expand();
                         let without_muv =
@@ -4304,7 +4409,7 @@ impl<'a> Evaluation<'a> {
                 );
                 (reference, "massive", None)
             }
-            _ if use_rstar => match super::strict::with_owner(super::strict::Owner::Quotient, || self.quotient_rstar(call, insertion))? {
+            _ if use_rstar => match super::strict::with_owner(super::strict::Owner::Quotient, || self.quotient_rstar(call, insertion, root))? {
                 Ok((value, class)) => (value, "rstar", class),
                 Err(reason) => {
                     eprintln!(
@@ -4367,6 +4472,7 @@ impl<'a> Evaluation<'a> {
         &self,
         call: &CountertermCall,
         insertion: &Atom,
+        root: Option<&super::plan::QuotientRootClosure>,
     ) -> Result<std::result::Result<(Atom, Option<super::plan::ChildClass>), String>> {
         if call.argument.loops == 0 || insertion.is_zero() {
             return Ok(Ok((Atom::Zero, None)));
@@ -4411,8 +4517,8 @@ impl<'a> Evaluation<'a> {
             // B.4: the route of the quotient's R* root is counted as
             // `uv_child_quotient:<route>:<kind>`.
             super::plan::mark_quotient_child();
-            super::uncontracted::k5::in_decorated(surrogate, || {
-                RStarPlan::rstar_child_counterterm_classified(
+            super::uncontracted::k5::in_decorated(surrogate, || match root {
+                None => RStarPlan::rstar_child_counterterm_classified(
                     &cache,
                     &graph,
                     support,
@@ -4421,7 +4527,18 @@ impl<'a> Evaluation<'a> {
                     self.uv_settings,
                     route,
                     self.plan.uv_child_closure,
-                )
+                ),
+                Some(root) => RStarPlan::rstar_quotient_counterterm_root_closed(
+                    &cache,
+                    &graph,
+                    support,
+                    self.model,
+                    self.vakint,
+                    self.uv_settings,
+                    route,
+                    self.plan.uv_child_closure,
+                    root,
+                ),
             })
         })
         .wrap_err_with(|| {
@@ -4433,13 +4550,23 @@ impl<'a> Evaluation<'a> {
         Ok(Ok((delta.0, Some(delta.1))))
     }
 
-    fn ir_forest(&mut self, forest: &IrForestTerm, insertion: &Atom) -> Result<Atom> {
+    /// `Z̃_F(E)`: the forest's quotient steps, each step's ε coefficients the
+    /// next step's insertions; `root`: the LAST step's quotient root is closed
+    /// by it (its legs are the root's), the earlier steps keep their open
+    /// tensor polynomials (the next decorated vertex's factor: no contraction).
+    fn ir_forest(
+        &mut self,
+        forest: &IrForestTerm,
+        insertion: &Atom,
+        root: Option<&super::plan::QuotientRootClosure>,
+    ) -> Result<Atom> {
         let mut rows = vec![(Atom::num(forest.sign as i64), insertion.clone())];
         for (index, call) in forest.steps.iter().enumerate() {
             let mut next = Vec::new();
+            let last = index + 1 == forest.steps.len();
             for (coefficient, polynomial) in rows {
-                let counterterm = self.quotient(call, &polynomial)?;
-                if index + 1 == forest.steps.len() {
+                let counterterm = self.quotient(call, &polynomial, root.filter(|_| last))?;
+                if last {
                     next.push((coefficient, counterterm));
                     continue;
                 }
