@@ -860,7 +860,11 @@ impl FactorizedNumerator {
                 .strip_prefix("insertion ")
                 .and_then(|rest| rest.split(' ').next())
                 .and_then(|v| v.parse::<usize>().ok());
-            let detail = if contains_atom(atom.as_view(), spec.mass_squared.as_view()) {
+            // an insertion may carry the reference mass (substituted with
+            // the rest of the network: lane sites, `mass_symbol_in`)
+            let detail = if insertion.is_none()
+                && contains_atom(atom.as_view(), spec.mass_squared.as_view())
+            {
                 Some(format!(
                     "the reference mass {} in {field}: it may occur only as the closure mass and as the closing edge's mass",
                     spec.mass_squared

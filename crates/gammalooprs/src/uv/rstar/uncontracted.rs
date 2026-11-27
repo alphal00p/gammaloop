@@ -3103,17 +3103,15 @@ fn insertion_masses(edges: &[FactorizedEdge]) -> BTreeSet<String> {
     masses
 }
 
-/// Whether `atom` contains a mass symbol of [`insertion_masses`] (or one of
-/// R*'s reference / auxiliary mass symbols by name).
+/// Whether `atom` contains a mass symbol of `masses` (or R*'s auxiliary
+/// mass symbol by name; the reference mass is admitted: lane sites).
 fn mentions_mass(atom: &Atom, masses: &BTreeSet<String>) -> bool {
     let mut found = false;
     atom.as_view().visitor(&mut |part| {
         if let AtomView::Var(v) = part {
             let symbol = v.get_symbol();
             let name = symbol.get_name();
-            if masses.contains(name)
-                || name.ends_with("::rstar_reference_mass_squared")
-                || name.ends_with("::rstar_mass_squared")
+            if masses.contains(name) || name.ends_with("::rstar_mass_squared")
             {
                 found = true;
             }
@@ -4160,7 +4158,11 @@ fn build(
         });
     }
     // insertions
-    let masses = insertion_masses(&edges);
+    // lane sites: the reference mass in a Δ is substituted by vakint with the
+    // rest of the record (its `mass_symbol_in` admits the closure's reference
+    // mass): only another mass symbol is the designed `insertion_mass_symbol`
+    let mut masses = insertion_masses(&edges);
+    masses.remove(site.reference_mass_squared.get_name());
     let mut insertions = Vec::new();
     let mut conserved = 0;
     for (node, index) in &nodes {
