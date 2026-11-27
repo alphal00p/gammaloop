@@ -64,7 +64,23 @@ fn primitive_pair<'a>(graph: &Graph, correction: &'a IrCorrection) -> Option<&'a
         .underlying
         .iter_nodes()
         .find(|(n, _, _)| *n == middle)?;
-    (half_edges.count() == 2 && vertex.dod.value > 0).then_some(call)
+    // A tagged skeleton vertex (its rule carries the line weight
+    // (−q²/μ²)^(−mε)) is not the polynomial vertex this shortcut tests: its
+    // quotient's record would leave the attachment slots open at the
+    // decorated vertex. Such a correction takes the ordinary evaluation
+    // (lane-onegraph F13; the value is unchanged, only the early zero test is
+    // not applied).
+    let tagged = {
+        let value = &vertex.num.value;
+        let mut found = false;
+        value.visitor(&mut |part| {
+            found |= matches!(part, AtomView::Pow(p) if p.get_exp().contains_symbol(crate::utils::GS.dim_epsilon)
+                && !matches!(p.get_exp(), AtomView::Num(_)));
+            !found
+        });
+        found
+    };
+    (half_edges.count() == 2 && vertex.dod.value > 0 && !tagged).then_some(call)
 }
 
 /// The plan-level soft-line rule (notes/11 §6a): the correction's forest is
@@ -596,11 +612,16 @@ mod tests {
         let x = (-&q2 / &mass_sq).pow(-&eps);
         let settings = settings();
         let vakint = Vakint::new()?;
+        // A tagged skeleton vertex (its rule carries the line weight x) is not
+        // a primitive pair: its correction takes the ordinary evaluation
+        // (lane-onegraph F13; the shortcut is for polynomial vertices).
+        graph.underlying[c].num = Autogen::explicit(&q2 * ((x - 1) / &eps).pow(5));
+        let plan = RStarPlan::new(&graph, &model, EdgeIndex::from(0), &settings)?;
+        assert!(plan.ir.iter().all(|ir| primitive_pair(&graph, ir).is_none()));
         for (rule, should_skip) in [
             (q2.clone(), true),
             (&q2 + &mass_sq, false),
             (&q2 / &eps, false),
-            (&q2 * ((x - 1) / &eps).pow(5), true),
         ] {
             let quadratic = rule == q2;
             graph.underlying[c].num = Autogen::explicit(rule);

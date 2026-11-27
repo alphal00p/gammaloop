@@ -12,10 +12,13 @@
 //!
 //! The form factors are momentum free and slot free, so rows of different
 //! graphs add without any isomorphism transport. A hole tensor is rebuilt from
-//! them in the hole's own frame. Evaluation uses the necklace basis: each hole
-//! of order `N` becomes, for `j = 0..N`, a chain of `j` scalar bubbles with
-//! the coefficient `e_j` on its first vertex (the per-graph identity
-//! `Delta(G) = sum_j Delta(H_j[e_j])`, linear in `e_j`).
+//! them in the hole's own frame. Evaluation (lane-onegraph): ONE graph per
+//! skeleton — each hole one two-valent vertex whose rule is its complete row
+//! `T_F(q) Σ_j d_j y^j`, `y = B (−q²/μ²)^(−ε) − K(B)`, written per power as
+//! `Σ_m c_m(ε) x^m` with `x = (−q²/μ²)^(−ε)` (vakint's line marker
+//! `ep(q, m)` in the records), through one R* evaluation for counterterms and
+//! one renormalized two-point evaluation (split by `m` before integration)
+//! for the rows of the next level.
 use super::*;
 use feynkit_graph::{DiagramEndpoint, DiagramHalfEdge};
 use spenso::{
@@ -126,40 +129,6 @@ impl TwoPointRow {
             field: self.field,
             coefficients,
         })
-    }
-}
-
-/// How a skeleton hole is evaluated (lane-onegraph DESIGN §1, §5).
-///
-/// * `Necklace`: one integer-power graph per tuple of bubble powers `(j_h)`,
-///   each through a complete R* (the validation route).
-/// * `OneGraph`: the skeleton itself, each hole ONE two-valent vertex whose
-///   rule is its complete renormalized row `T_F(q) Σ_j d_j y^j` with
-///   `y = B (−q²/μ²)^(−ε) − K(B)`; one R* evaluation per entry. Nothing inside
-///   the vertex is a subgraph of the forest. The analytic powers become
-///   integrals only at the terminal vakint boundary (ep markers).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SkeletonVertex {
-    Necklace,
-    OneGraph,
-}
-
-impl SkeletonVertex {
-    pub fn parse(value: &str) -> Result<Self> {
-        match value {
-            "necklace" => Ok(Self::Necklace),
-            "onegraph" => Ok(Self::OneGraph),
-            other => Err(eyre!(
-                "unknown skeleton vertex route {other:?} (expected necklace or onegraph)"
-            )),
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Necklace => "necklace",
-            Self::OneGraph => "onegraph",
-        }
     }
 }
 
@@ -391,13 +360,14 @@ impl PropagatorInsertionEvaluator {
     }
 
     /// The projected counterterm of a native dressed skeleton whose holes
-    /// carry the given two-point rows: the sum, over every tuple of necklace
-    /// degrees `(j_h)` with nonzero coefficients, of the projected counterterm
-    /// of the integer-power graph with a chain of `j_h` scalar bubbles at hole
-    /// `h` and `e_{j_h}` on its first vertex. `depth` is the skeleton's order
-    /// (skeleton loops plus hole orders): each `e_j` of an order-`N` hole is
-    /// truncated at `eps^(depth - N + j - 1)`. The caller supplies the root
-    /// projection and applies the skeleton's weight, colour and nf.
+    /// carry the given two-point rows: ONE graph, the skeleton with every
+    /// hole a tagged vertex carrying its complete row, through ONE R*
+    /// evaluation (lane-onegraph DESIGN §1). Nothing inside a vertex is a
+    /// subgraph of the forest. `depth` is the skeleton's order (skeleton loops
+    /// plus hole orders): each `e_j` of an order-`N` hole is truncated at
+    /// `eps^(depth - N + j - 1)`. The caller supplies the root projection and
+    /// applies the skeleton's weight, colour and nf. A failure is an error
+    /// naming the skeleton.
     pub fn skeleton_counterterm(
         &self,
         skeleton: &FeynmanDiagram,
@@ -407,106 +377,12 @@ impl PropagatorInsertionEvaluator {
         closing: bool,
         project: impl FnMut(&Graph, &Model, &RStarPlan) -> Result<Atom>,
     ) -> Result<Atom> {
-        self.skeleton_counterterm_with(
-            SkeletonVertex::Necklace,
-            skeleton,
-            holes,
-            vakint,
-            depth,
-            closing,
-            project,
-        )
-    }
-
-    /// [`Self::skeleton_counterterm`] on an explicit route. `OneGraph` with
-    /// holes evaluates ONE graph (DESIGN §5); without holes both routes are
-    /// the same single graph. A failure of the one-graph route is an error
-    /// naming the skeleton, never a reroute.
-    #[allow(clippy::too_many_arguments)]
-    pub fn skeleton_counterterm_with(
-        &self,
-        route: SkeletonVertex,
-        skeleton: &FeynmanDiagram,
-        holes: &[SkeletonHole<'_>],
-        vakint: &Vakint,
-        depth: usize,
-        closing: bool,
-        mut project: impl FnMut(&Graph, &Model, &RStarPlan) -> Result<Atom>,
-    ) -> Result<Atom> {
-        if route == SkeletonVertex::OneGraph && !holes.is_empty() {
-            return self
-                .onegraph_counterterm(skeleton, holes, vakint, depth, closing, project)
-                .wrap_err_with(|| {
-                    format!("one-graph skeleton route of {}", skeleton.name())
-                });
-        }
         ensure!(
             skeleton.cuts().is_empty(),
             "skeleton evaluation requires an uncut amplitude"
         );
-        let order = skeleton.loop_count() + holes.iter().map(|h| h.row.loops()).sum::<usize>();
-        ensure!(
-            order <= depth,
-            "skeleton order {order} exceeds the requested depth {depth}"
-        );
-        let rows = holes
-            .iter()
-            .map(|hole| hole.row.truncated(depth))
-            .collect::<Result<Vec<_>>>()?;
-        let mut sum = Atom::Zero;
-        for (necklace, (term, maps, chains)) in necklace_terms(skeleton, holes, &rows)?
-            .into_iter()
-            .enumerate()
-        {
-            // Terminal sink (H11): the roots of this necklace term.
-            crate::uv::rstar::sink::begin_necklace(
-                necklace,
-                &chains
-                    .iter()
-                    .zip(&rows)
-                    .map(|(&(vertex, j), row)| (vertex, row.loops(), j))
-                    .collect::<Vec<_>>(),
-            );
-            let graph = term.to_gamma_loop_graph(None, true)?;
-            let provenance =
-                crate::uv::rstar::uncontracted::k5::skeleton_provenance(skeleton, &term, &chains)?;
-            let mut plan = RStarPlan::with_automatic_edge(&graph, term.model(), &self.settings)?;
-            if let Some(cache) = &self.counterterm_cache {
-                plan = plan.with_counterterm_cache(cache.clone());
-            }
-            // Always the dressed scope, as the renormalized route (the plain
-            // scope experiment, SKELETON_SCOPE=plain, is withdrawn by the
-            // owners' decision: legacy uncontracted lanes are not supported).
-            let mut tagged = crate::uv::rstar::uncontracted::k5::scoped(
-                None,
-                &graph.name,
-                closing && plan.closes_root(&graph)?,
-                &self.settings,
-                || {
-                    crate::uv::rstar::expression::in_dressed_scope(|| {
-                        crate::uv::rstar::expression::in_skeleton_scope(|| {
-                            crate::uv::rstar::uncontracted::k5::in_skeleton_context(provenance, || {
-                                project(&graph, term.model(), &plan)
-                            })
-                        })
-                    })
-                },
-            )?;
-            // Terminal sink (H11, R13): the restore is the identity on the
-            // captured part (canonical labels only).
-            crate::uv::rstar::sink::end_necklace(|atom: &Atom| -> Result<Atom> {
-                let mut atom = atom.clone();
-                for map in maps.iter().rev() {
-                    atom = map.restore_atom(&atom)?;
-                }
-                Ok(atom)
-            })?;
-            for map in maps.iter().rev() {
-                tagged = map.restore_atom(&tagged)?;
-            }
-            sum += tagged;
-        }
-        Ok(sum)
+        self.onegraph_counterterm(skeleton, holes, vakint, depth, closing, project)
+            .wrap_err_with(|| format!("one-graph skeleton route of {}", skeleton.name()))
     }
 
     /// The one-graph skeleton: every hole replaced by one fresh two-valent
@@ -642,7 +518,7 @@ impl PropagatorInsertionEvaluator {
         if let Some(cache) = &self.counterterm_cache {
             plan = plan.with_counterterm_cache(cache.clone());
         }
-        if crate::uv::rstar::plan::uv_children_log() || insertion_identity_log() {
+        if !holes.is_empty() && (crate::uv::rstar::plan::uv_children_log() || insertion_identity_log()) {
             eprintln!(
                 "SKELETON_ONEGRAPH graph={} holes={} orders={:?} depth={depth}",
                 skeleton.name(),
@@ -650,6 +526,17 @@ impl PropagatorInsertionEvaluator {
                 holes.iter().map(|h| h.row.loops()).collect::<Vec<_>>()
             );
         }
+        // Terminal sink (H11): the one term of this skeleton; each tagged
+        // vertex with j = 0 (its coefficients mix every e_j: the lowest
+        // validity, e_0's, applies)
+        crate::uv::rstar::sink::begin_necklace(
+            0,
+            &chains
+                .iter()
+                .zip(holes)
+                .map(|(&(vertex, _), hole)| (vertex, hole.row.loops(), 0))
+                .collect::<Vec<_>>(),
+        );
         let mut tagged = crate::uv::rstar::uncontracted::k5::scoped(
             None,
             &graph.name,
@@ -668,6 +555,15 @@ impl PropagatorInsertionEvaluator {
                 })
             },
         )?;
+        // Terminal sink (H11, R13): the restore is the identity on the
+        // captured part (canonical labels only).
+        crate::uv::rstar::sink::end_necklace(|atom: &Atom| -> Result<Atom> {
+            let mut atom = atom.clone();
+            for map in maps.iter().rev() {
+                atom = map.restore_atom(&atom)?;
+            }
+            Ok(atom)
+        })?;
         for map in maps.iter().rev() {
             tagged = map.restore_atom(&tagged)?;
         }
@@ -677,26 +573,13 @@ impl PropagatorInsertionEvaluator {
     /// The renormalized two-point function of a dressed two-point skeleton
     /// `T` (two external legs of one quantum field) whose holes carry the
     /// given rows, as the closed form factors of its attached-necklace
-    /// coefficients: `sum_(j_h) R(T_(j_h)[prod_h e_{h, j_h}])`, each term
-    /// computed by the per-graph renormalized-insertion routine and
-    /// projected. The result has order `N = loops(T) + sum_h N_h` and is
-    /// truncated at `eps^(depth - N + k - 1)` for `e_k`.
+    /// coefficients: the one-graph skeleton through ONE renormalized
+    /// two-point evaluation, split by line-weight power before integration
+    /// (lane-onegraph DESIGN §9). The result has order
+    /// `N = loops(T) + sum_h N_h` and is truncated at `eps^(depth - N + k - 1)`
+    /// for `e_k`. A failure is an error naming the skeleton.
     pub fn skeleton_two_point_row(
         &self,
-        skeleton: &FeynmanDiagram,
-        holes: &[SkeletonHole<'_>],
-        vakint: &Vakint,
-        depth: usize,
-    ) -> Result<TwoPointRow> {
-        self.skeleton_two_point_row_with(SkeletonVertex::Necklace, skeleton, holes, vakint, depth)
-    }
-
-    /// [`Self::skeleton_two_point_row`] on an explicit route. `OneGraph`: the
-    /// one-graph skeleton through ONE renormalized two-point evaluation, split
-    /// by line-weight power before integration (DESIGN §9).
-    pub fn skeleton_two_point_row_with(
-        &self,
-        route: SkeletonVertex,
         skeleton: &FeynmanDiagram,
         holes: &[SkeletonHole<'_>],
         vakint: &Vakint,
@@ -708,37 +591,8 @@ impl PropagatorInsertionEvaluator {
             "two-point skeleton order {order} exceeds the requested depth {depth}"
         );
         let field = external_field(skeleton)?;
-        if route == SkeletonVertex::OneGraph && !holes.is_empty() {
-            return self
-                .onegraph_two_point_row(skeleton, holes, vakint, depth, order, field)
-                .wrap_err_with(|| format!("one-graph two-point row of {}", skeleton.name()));
-        }
-        let rows = holes
-            .iter()
-            .map(|hole| hole.row.truncated(depth))
-            .collect::<Result<Vec<_>>>()?;
-        let mut total = TwoPointRow::zero(field, order);
-        for (term, _, chains) in necklace_terms(skeleton, holes, &rows)? {
-            let provenance =
-                crate::uv::rstar::uncontracted::k5::skeleton_provenance(skeleton, &term, &chains)?;
-            let coefficients = crate::uv::rstar::expression::in_skeleton_scope(|| {
-                crate::uv::rstar::uncontracted::k5::in_skeleton_context(provenance, || {
-                    self.insertion_coefficients(&term, vakint, depth)
-                })
-            })?;
-            let row = project_two_point(&term, &coefficients, depth)?;
-            total.add_scaled(&row, &Atom::one())?;
-        }
-        let mut truncated = total.clone();
-        truncated.coefficients = Vec::new();
-        for (k, row) in total.coefficients.iter().enumerate() {
-            truncated.coefficients.push(
-                row.iter()
-                    .map(|value| truncate(value, depth as i64 - order as i64 + k as i64 - 1))
-                    .collect::<Result<Vec<_>>>()?,
-            );
-        }
-        Ok(truncated)
+        self.onegraph_two_point_row(skeleton, holes, vakint, depth, order, field)
+            .wrap_err_with(|| format!("one-graph two-point row of {}", skeleton.name()))
     }
 }
 
@@ -798,87 +652,6 @@ impl PropagatorInsertionEvaluator {
         }
         Ok(truncated)
     }
-}
-
-/// Every necklace replacement graph of a skeleton with the given (already
-/// truncated) hole rows, with the relabelings back to the skeleton frame.
-/// Tuples containing a zero coefficient are skipped (they annihilate the graph).
-fn necklace_terms(
-    skeleton: &FeynmanDiagram,
-    holes: &[SkeletonHole<'_>],
-    rows: &[TwoPointRow],
-) -> Result<Vec<(FeynmanDiagram, Vec<DiagramRelabeling>, Vec<(usize, usize)>)>> {
-    let choices = rows
-        .iter()
-        .map(|row| {
-            (0..row.coefficients.len())
-                .filter(|j| row.coefficients[*j].iter().any(|value| !value.is_zero()))
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    if choices.iter().any(|choice| choice.is_empty()) {
-        return Ok(Vec::new());
-    }
-    let mut tuples = vec![Vec::<usize>::new()];
-    for choice in &choices {
-        tuples = tuples
-            .into_iter()
-            .flat_map(|tuple| {
-                choice.iter().map(move |j| {
-                    let mut next = tuple.clone();
-                    next.push(*j);
-                    next
-                })
-            })
-            .collect();
-    }
-    let mut terms = Vec::with_capacity(tuples.len());
-    for tuple in tuples {
-        let mut current = skeleton.clone();
-        let mut ids = holes.iter().map(|hole| hole.vertex).collect::<Vec<_>>();
-        let mut maps = Vec::new();
-        // (coefficient vertex chain[0], chain length) per hole, in the term
-        let mut chains = Vec::<(usize, usize)>::new();
-        for (i, (&j, row)) in tuple.iter().zip(rows).enumerate() {
-            let vertex = ids[i];
-            let tensor = hole_tensor(&current, vertex, row.field, &row.coefficients[j])?;
-            let tensor = open_slashes(&freshen_insertion_indices(
-                &tensor,
-                &[
-                    NumeratorInterface::export(current.numerator()).0,
-                    NumeratorInterface::export(current.projector()).0,
-                    NumeratorInterface::export(current.numerator_prefactor()).0,
-                ],
-            )?)?;
-            let [near, _] = current.hole_boundary(vertex)?;
-            let carrier = current
-                .edges()
-                .find(|(id, _, _)| *id == near.edge)
-                .ok_or_else(|| eyre!("missing hole edge"))?
-                .2
-                .particle;
-            let replacement = current.hole_necklace(vertex, carrier, j)?;
-            let next = replacement.with_coefficient(&SymbolicTensor::infer(tensor)?)?;
-            for id in ids.iter_mut().skip(i + 1) {
-                *id = replacement
-                    .relabeling
-                    .vertex(*id)
-                    .ok_or_else(|| eyre!("lost a skeleton hole"))?;
-            }
-            for chain in &mut chains {
-                chain.0 = replacement
-                    .relabeling
-                    .vertex(VertexId(chain.0))
-                    .ok_or_else(|| eyre!("lost a necklace coefficient vertex"))?
-                    .0;
-            }
-            chains.push((replacement.coefficient_vertex.0, j));
-            maps.push(replacement.relabeling);
-            current = next;
-        }
-        terms.push((current, maps, chains));
-    }
-    Ok(terms)
 }
 
 /// The quantum field of a two-point graph's external legs.
