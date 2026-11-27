@@ -1130,7 +1130,7 @@ fn a_zero_loop_crown_states_the_conservation_at_its_node() {
         edge(7, node, Endpoint::External, &[0, 0, 0, 1]),
         edge(1007, Endpoint::External, node, &[0, 0, 0, 1]),
     ];
-    let relation = uncontracted::conserve_zero_loop_crown(&mut edges, 0)
+    let relation = uncontracted::conserve_crown(&mut edges, 0)
         .expect("the zero-loop crown does not conserve in the record");
     assert_eq!((relation.star, relation.component), (5, 2));
     assert_eq!(relation.image, vec![(1, 1), (4, -1)]);
@@ -1150,14 +1150,14 @@ fn a_zero_loop_crown_states_the_conservation_at_its_node() {
     let delta = (q(1) - q(4) - q(5)) * log + q(4) * Atom::num(3);
     assert_eq!(relation.apply(&delta), (q(4) * Atom::num(3)).expand());
     // already conserved, a loop edge, or two nodes: unchanged
-    assert!(uncontracted::conserve_zero_loop_crown(&mut edges, 0).is_none());
+    assert!(uncontracted::conserve_crown(&mut edges, 0).is_none());
     let mut looped = vec![edge(2, node, Endpoint::Vertex(1), &[1, 0])];
-    assert!(uncontracted::conserve_zero_loop_crown(&mut looped, 1).is_none());
+    assert!(uncontracted::conserve_crown(&mut looped, 1).is_none());
     let mut split = vec![
         edge(1, node, Endpoint::External, &[1, 0]),
         edge(4, Endpoint::External, Endpoint::Vertex(1), &[0, 1]),
     ];
-    assert!(uncontracted::conserve_zero_loop_crown(&mut split, 0).is_none());
+    assert!(uncontracted::conserve_crown(&mut split, 0).is_none());
 }
 
 fn edge(id: usize, source: Endpoint, target: Endpoint, momentum: &[i64]) -> FactorizedEdge {
