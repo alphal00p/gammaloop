@@ -4130,7 +4130,7 @@ fn refusal_open_spinor_slot() {
 /// closure); refused by validate (R-15: not later at the evaluation). The
 /// twin: the same loop with a massless line beside the closing one.
 #[test]
-fn refusal_every_line_is_massive() {
+fn the_closing_line_alone_is_the_massive_tadpole_closure() {
     let bad = record(
         "one loop, the closing line alone",
         1,
@@ -4164,7 +4164,18 @@ fn refusal_every_line_is_massive() {
         taylor(0, vec![20, 21], false),
         false,
     );
-    assert_closure_refusal(&bad, &good, "every line is massive: not a closure");
+    // lane sites (closure/tadpole.rs): the closing line alone is the closure
+    // with an empty cut graph, no longer a refusal: it validates and evaluates
+    // (the one-loop massive tadpole, nonzero); its exactness against the
+    // former route is the ladder's (root and quotient tadpoles at L2/L3)
+    bad.validate().unwrap();
+    good.validate().unwrap();
+    let vakint = Vakint::new().unwrap();
+    let value = evaluate_factorized_closure(&vakint, &settings(), std::slice::from_ref(&bad), &[Atom::num(1)])
+        .unwrap()
+        .value
+        .expand();
+    assert!(!value.is_zero(), "the massive tadpole is not zero");
 }
 
 /// A compact slash `gamma(a, b, Q(x, mink(D)))` in the projector of a record

@@ -2530,10 +2530,13 @@ fn k3_dirac_fixture() -> Result<()> {
         }
         ensure!(with_child.equal == Some(true));
         let n = k3_shapes("k3-dirac", &graph, &captured)?;
+        // lane sites: term 2 (zero loops) is a record too; nothing is skipped
         ensure!(
-            skipped.iter().any(|(_, why)| *why == NoRecord::ZeroLoops)
-                && !skipped.iter().any(|(_, why)| *why == NoRecord::OrderZero),
-            "k3-dirac: the terms without a record {skipped:?} (term 2 has zero loops)"
+            skipped.is_empty()
+                && captured
+                    .iter()
+                    .any(|a| a.kind == Kind::IrHard && a.loops == 0 && a.equal == Some(true)),
+            "k3-dirac: the terms without a record {skipped:?}, or no zero-loop record compared equal (term 2 has zero loops)"
         );
         eprintln!(
             "U7B_K3 k3-dirac records={n} no_record={skipped:?} term0 id={} identical={:?} term1 id={} identical={:?}",
