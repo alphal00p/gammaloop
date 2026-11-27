@@ -1283,6 +1283,18 @@ fn r16_1_a_reciprocal_whose_constant_terms_cancel_is_valued_exactly() -> Result<
     for c in 0..2 {
         ensure!((&ks[0][c] - &ks[1][c]).expand().is_zero(), "completion {c}: K differs between the spellings");
     }
+    // outside the class: refused, never valued
+    let x = Atom::var(symbol!("gammalooprs::r16_x"));
+    for (bad, why) in [
+        (eps.pow(Atom::num(1) / Atom::num(2)), "not an integer power"),
+        (x.pow(&eps), "not an integer power"),
+        (function!(symbol!("gammalooprs::r16_f"), &eps), "inside a function"),
+    ] {
+        let error = sink::record_certificate(&record, &bad, epsilon, 2, &holes, "test")
+            .err()
+            .ok_or_else(|| eyre!("the prefactor {bad} was valued"))?;
+        ensure!(format!("{error:#}").contains(why), "{bad}: {error:#}");
+    }
     Ok(())
 }
 

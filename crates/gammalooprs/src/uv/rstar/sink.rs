@@ -1619,7 +1619,9 @@ pub(super) fn record_certificate(
                 );
             };
             let a = depth - loops as i64 + j as i64 - 1;
-            let v = valuation.unwrap_or(a + 1);
+            // known only through ε^a: its valuation is at most a + 1 (a higher
+            // one would rest on stored terms beyond the truncation)
+            let v = valuation.map_or(a + 1, |v| v.min(a + 1));
             factors.push(FactorValidity::truncated(v, a));
             shown.push(format!("hole@{}(N={loops},j={j}):truncated({v},{a})", insertion.vertex));
         } else {
