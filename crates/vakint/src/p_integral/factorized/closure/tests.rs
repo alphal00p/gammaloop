@@ -5797,3 +5797,126 @@ fn the_massive_tadpole_closure_is_captured_staged() {
         assert_eq!(series.to_atom().expand(), immediate, "{name}");
     }
 }
+
+/// B L4 entry 2501's root record (one-graph route, main 96653b2252 +
+/// og/main-4 67eec889ed): a one-loop skeleton with three order-1 tagged
+/// vertices, every line marked, the cut graph loop-free (lane-stages/cr).
+fn three_tagged_lines_record() -> FactorizedNumerator {
+    FactorizedNumerator::from_text(include_str!(
+        "../../stages/fixtures/factorized/B-L4-root-B_skeleton_L4_1-id1.record.txt"
+    ))
+    .unwrap()
+}
+
+/// The settings of the R* records (the caller's ε and μ²).
+fn record_settings() -> VakintSettings {
+    VakintSettings {
+        epsilon_symbol: "gammalooprs::ε".into(),
+        mu_r_sq_symbol: "gammalooprs::μᵣ²".into(),
+        ..settings()
+    }
+}
+
+/// The loop-free marked inputs (closing momentum, input) of a record's
+/// prepared boundary, before the marker merge.
+fn loop_free_marked_inputs(value: &FactorizedNumerator) -> Vec<(Atom, Atom)> {
+    let vakint = Vakint::new().unwrap();
+    let FactorizedKind::Closure(spec) = &value.kind else {
+        panic!("not a closure record");
+    };
+    let (local, _, _) = super::closure_settings(&record_settings(), value, spec).unwrap();
+    let prepared = super::prepare(&vakint, &local, value, spec, &value.prefactor.total()).unwrap();
+    prepared
+        .boundary
+        .unwrap()
+        .ordinary()
+        .into_iter()
+        .map(|(closure, input)| (closure.momentum.clone(), input))
+        .collect()
+}
+
+fn marker_occurrences(input: &Atom) -> usize {
+    let mut n = 0;
+    input.visitor(&mut |part| {
+        if let AtomView::Var(v) = part
+            && super::is_marker(v.get_symbol())
+        {
+            n += 1;
+        }
+        true
+    });
+    n
+}
+
+/// lane-stages/cr: the marker merge of a loop-free marked record
+/// ([`super::loop_free_markers`]) costs the size of the input, not
+/// occurrences × size. B L4 2501's root record (three tagged lines, 11
+/// patterns, 3,528–10,656 marker occurrences per pattern): the merge of all
+/// 11 inputs within a bound (it took 45 s in release before the fix: one
+/// replacement per occurrence); the former list and the new one give the
+/// same atom on the smallest input.
+#[test]
+fn the_marker_merge_costs_the_input_size_not_occurrences_times_size() {
+    let value = three_tagged_lines_record();
+    let inputs = loop_free_marked_inputs(&value);
+    assert_eq!(inputs.len(), 11);
+    let started = std::time::Instant::now();
+    let merged = inputs
+        .iter()
+        .map(|(head, input)| super::loop_free_markers(input, head))
+        .collect::<Vec<_>>();
+    let seconds = started.elapsed().as_secs_f64();
+    eprintln!("MARKER_MERGE 11 inputs {seconds:.3} s");
+    assert!(seconds < 30.0, "the marker merge of the 11 inputs took {seconds:.1} s");
+    let smallest = (0..inputs.len())
+        .min_by_key(|&i| marker_occurrences(&inputs[i].1))
+        .unwrap();
+    super::PER_OCCURRENCE_MARKERS.with(|flag| flag.set(true));
+    let former = super::loop_free_markers(&inputs[smallest].1, &inputs[smallest].0);
+    super::PER_OCCURRENCE_MARKERS.with(|flag| flag.set(false));
+    assert_eq!(former, merged[smallest], "the former and the new merge differ");
+}
+
+/// One-off probe (lane-stages/cr; `VAKINT_CR_MARKER_PROBE=1`, release): per
+/// input the occurrences, the size and the former / new merge time, and the
+/// record's immediate value with the former and the new merge (equal).
+#[test]
+fn cr_marker_merge_probe() {
+    if std::env::var_os("VAKINT_CR_MARKER_PROBE").is_none() {
+        return;
+    }
+    let value = three_tagged_lines_record();
+    for (head, input) in loop_free_marked_inputs(&value) {
+        let t = std::time::Instant::now();
+        let new = super::loop_free_markers(&input, &head);
+        let new_s = t.elapsed().as_secs_f64();
+        super::PER_OCCURRENCE_MARKERS.with(|flag| flag.set(true));
+        let t = std::time::Instant::now();
+        let old = super::loop_free_markers(&input, &head);
+        let old_s = t.elapsed().as_secs_f64();
+        super::PER_OCCURRENCE_MARKERS.with(|flag| flag.set(false));
+        eprintln!(
+            "MARKER_PROBE occurrences={} bytes={} old_s={old_s:.3} new_s={new_s:.3} equal={}",
+            marker_occurrences(&input),
+            input.as_view().get_byte_size(),
+            old == new
+        );
+        assert_eq!(old, new);
+    }
+    let vakint = Vakint::new().unwrap();
+    let settings = record_settings();
+    let evaluate = || {
+        let t = std::time::Instant::now();
+        let v = evaluate_factorized_closure(&vakint, &settings, std::slice::from_ref(&value), &[value.prefactor.total()])
+            .unwrap()
+            .value
+            .expand();
+        (v, t.elapsed().as_secs_f64())
+    };
+    let (new, new_s) = evaluate();
+    super::PER_OCCURRENCE_MARKERS.with(|flag| flag.set(true));
+    let (old, old_s) = evaluate();
+    super::PER_OCCURRENCE_MARKERS.with(|flag| flag.set(false));
+    eprintln!("MARKER_PROBE record old_s={old_s:.3} new_s={new_s:.3} equal={}", old == new);
+    assert_eq!(old, new);
+}

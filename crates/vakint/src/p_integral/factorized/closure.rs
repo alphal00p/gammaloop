@@ -2388,6 +2388,10 @@ fn lower_prepared_boundary(
     lower: &crate::p_integral::stages::LowerOptions,
 ) -> std::result::Result<PreparedLowering, crate::p_integral::stages::StageError> {
     use crate::p_integral::stages::{self, InputValidity, LiftedInput, StageError};
+    // the whole of stage c) of a prepared boundary is lowering time (the marker
+    // split and merge included; nested reduce/finalise scopes switch back and
+    // forth): no part of it may run outside vakint's stage timers
+    let _timing = crate::timing::lower();
     let per_unit = |units: usize| {
         let mut options = lower.clone();
         if let InputValidity::PerInput(certificate) = &lower.inputs {
@@ -2617,18 +2621,40 @@ fn head_marker() -> Symbol {
 /// markers of one monomial multiply into one power.
 fn loop_free_markers(numerator: &Atom, head: &Atom) -> Atom {
     let y = Atom::var(head_marker());
-    let mut replacements = Vec::new();
+    // one replacement per DISTINCT marker symbol: a list with one entry per
+    // occurrence (thousands in a record with several tagged lines) made
+    // `replace_multiple` cost occurrences × size (B L4 2501: 45 s of 57 s)
+    let mut markers = BTreeSet::new();
     numerator.visitor(&mut |part| {
         if let AtomView::Var(v) = part
             && is_marker(v.get_symbol())
         {
-            replacements.push(symbolica::id::Replacement::new(
-                part.to_owned().to_pattern(),
-                y.to_pattern(),
-            ));
+            markers.insert(v.get_symbol());
         }
         true
     });
+    let mut replacements = markers
+        .iter()
+        .map(|marker| {
+            symbolica::id::Replacement::new(Atom::var(*marker).to_pattern(), y.to_pattern())
+        })
+        .collect::<Vec<_>>();
+    #[cfg(test)]
+    if PER_OCCURRENCE_MARKERS.with(std::cell::Cell::get) {
+        // the former list (tests: the comparison and the scaling)
+        replacements.clear();
+        numerator.visitor(&mut |part| {
+            if let AtomView::Var(v) = part
+                && is_marker(v.get_symbol())
+            {
+                replacements.push(symbolica::id::Replacement::new(
+                    part.to_owned().to_pattern(),
+                    y.to_pattern(),
+                ));
+            }
+            true
+        });
+    }
     let merged = numerator.replace_multiple(&replacements).expand();
     Atom::add_many(
         merged
@@ -2643,6 +2669,13 @@ fn loop_free_markers(numerator: &Atom, head: &Atom) -> Atom {
                 }
             }),
     )
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: [`loop_free_markers`] with one replacement per marker
+    /// occurrence (the list before lane-stages/cr's fix).
+    pub(crate) static PER_OCCURRENCE_MARKERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Stage c) of a marked boundary whose cut graphs are LOOP-FREE (a one-loop
