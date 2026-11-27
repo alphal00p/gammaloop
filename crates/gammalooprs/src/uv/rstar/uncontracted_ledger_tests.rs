@@ -952,29 +952,33 @@ fn occurrences_pair_off_and_on_uniquely() -> Result<()> {
     })
 }
 
-/// A K3 term that builds no record by design (a zero-loop term of an IR hard
-/// part: Δ(γ) inserted, no vakint call today) is listed as `no_record=` and
-/// is not expected: it neither counts as a record nor as a decline.
+/// Lane sites: a zero-loop term of an IR hard part (Δ(γ) alone) is a record
+/// like every other K3 term (vakint's zero-loop closure record): in check
+/// mode it is expected, attempted and compared EQUAL with today's value;
+/// nothing is listed as `no_record=`.
 #[test]
-fn k3_terms_without_a_record_are_not_expected() -> Result<()> {
+fn k3_zero_loop_terms_are_records_equal_to_todays_value() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         let checked = run(L3_36, Switch::new(Mode::Check, &ALL_KINDS), None, None)?;
         let _ = checked.value?;
         let line = disposition(&checked.lines, Kind::IrHard)?;
-        let records = checked
+        let k3 = checked
             .captured
             .iter()
             .filter(|attempt| attempt.kind == Kind::IrHard)
-            .count();
+            .collect::<Vec<_>>();
+        let records = k3.len();
+        let zero_loops = k3.iter().filter(|attempt| attempt.loops == 0).count();
         ensure!(
-            field(line, "no_record").is_some_and(|n| n.starts_with("zero_loops:"))
+            field(line, "no_record") == Some("none")
                 && count(line, "expected") == records
                 && count(line, "compared") == records
-                && records > 0
+                && count(line, "equal") == records
+                && zero_loops > 0
                 && field(line, "declined") == Some("none")
                 && field(line, "outcome") == Some("ok"),
-            "{records} K3 records: {line}"
+            "{records} K3 records ({zero_loops} with zero loops): {line}"
         );
         Ok(())
     })

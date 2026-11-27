@@ -834,7 +834,7 @@ impl FactorizedNumerator {
             // massive lines after merging, a closing line without loop momentum or
             // without a unit coefficient): a Closure refusal, not "failed inside"
             let backend =
-                vacuum_backend(&vacuum_lines(&sector), loops).map_err(|error| match error {
+                tadpole::closure_backend(&vacuum_lines(&sector), loops).map_err(|error| match error {
                     FactorizedError::Evaluation { detail } => refuse(format!(
                         "the closure's vacuum lines are not one closing line among massless ones: {}",
                         detail.trim_start_matches("vacuum: ")
@@ -1760,7 +1760,7 @@ fn prepare(
     let mut memo = HashMap::<Atom, Vec<(Atom, Atom)>>::new();
     let mut tensor_index = BTreeMap::<Atom, usize>::new();
     let mut tensors = Vec::<(Atom, Atom)>::new();
-    let base_cut = match vacuum_backend(&base_lines, loops)? {
+    let base_cut = match tadpole::closure_backend(&base_lines, loops)? {
         VacuumBackend::Closure(cut) => Some(cut),
         VacuumBackend::Scaleless => None,
         VacuumBackend::Family => {
@@ -1798,7 +1798,7 @@ fn prepare(
     let mut blocks_used = BTreeSet::new();
     for (raise, terms) in &patterns {
         let lines = lines_of(raise)?;
-        let cut = match vacuum_backend(&lines, loops)? {
+        let cut = match tadpole::closure_backend(&lines, loops)? {
             VacuumBackend::Closure(cut) => cut,
             VacuumBackend::Scaleless => continue,
             VacuumBackend::Family => {
@@ -3180,6 +3180,7 @@ fn series_compare_enabled() -> bool {
 }
 
 mod linear;
+mod tadpole;
 mod tree;
 pub use linear::{evaluate_validated_closure_linear, lower_factorized_closure_staged_linear};
 

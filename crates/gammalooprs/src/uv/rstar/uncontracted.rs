@@ -1037,7 +1037,6 @@ pub(super) const DESIGNED_LOCAL: &[&str] = &[
     "insertion_mass_symbol",
     "insertions_share_a_vertex",
     "no_closing_line",
-    "one_loop_tree_cut",
     "factor_eps_pole",
     // U7c (K5): a K3-shaped IR hard term inside an insertion surrogate's R*
     // (no verified fixture; Astra #10 keeps such terms out of `ir-hard`):
@@ -4492,24 +4491,9 @@ fn build(
         insertions,
         record: None,
     };
-    // the single-propagator shape is declined BEFORE the record is written:
-    // vakint's writer validates a marked value, and validation refuses this
-    // shape ("every line is massive: not a closure"); such a remainder is
-    // never serialised or validated, and stays the designed
-    // `one_loop_tree_cut` (vakint:all_massive stays a backstop at count 0)
-    if single_propagator(&record.edges, usize::from(marked)) {
-        return Err(Decline::new(
-            "one_loop_tree_cut",
-            format!(
-                "the remainder {}: its only propagator is the closing line {} (after the Taylor step a massive tadpole; today's route integrates it whole)",
-                super::plan::join_edge_ids(&super::plan::uv_child_edge_ids(
-                    graph,
-                    &region.remaining
-                )),
-                usize::from(marked)
-            ),
-        ));
-    }
+    // lane sites: the single-propagator shape (only the closing line, the
+    // former designed `one_loop_tree_cut`) is vakint's one-loop massive
+    // tadpole closure (closure/tadpole.rs), a record like any other
     // a pole in ε (or a field not provably regular at ε = 0) outside the
     // insertions is outside the gated grammar: declined before the record is
     // written, so vakint's NotScalar ("a pole in ε outside an insertion")
