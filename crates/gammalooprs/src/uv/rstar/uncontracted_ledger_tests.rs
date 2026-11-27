@@ -648,9 +648,10 @@ fn one_line_per_diagram_and_kind() -> Result<()> {
                 && field(summaries[0], "outcome") == Some("ok"),
             "{summaries:#?}"
         );
-        // a kind without records in the diagram (no decorated quotient at two
-        // loops): its lines still exist
-        let none = run(L2_22, Switch::new(Mode::Check, &[Kind::Quotient]), None, None)?;
+        // a kind without records in the diagram (no insertion surrogate in an
+        // insertion-free graph; L2_22 has a decorated quotient record): its
+        // lines still exist
+        let none = run(L2_22, Switch::new(Mode::Check, &[Kind::Surrogate]), None, None)?;
         let _ = none.value?;
         let only = lines_of(&none.lines, "UNCONTRACTED_DISPOSITION ");
         ensure!(

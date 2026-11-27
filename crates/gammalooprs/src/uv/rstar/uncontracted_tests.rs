@@ -73,7 +73,7 @@ use super::{
     boundary::{BoundaryMode, ClosedRootNormalization, with_boundary_mode},
     recursive_tests::{colour_factored, load, settings},
     uncontracted::{
-        self, Captured, Conservation, DESIGNED_LOCAL, Decline, Kind, Mode, NoRecord, Switch, agree,
+        self, Captured, Conservation, DESIGNED_LOCAL, Decline, Kind, Mode, Switch, agree,
         conserve, is_unknown_master_text, split_insertion, split_root_factor, with_capture,
         with_strict, with_switch,
     },
@@ -2488,7 +2488,7 @@ fn k3_check_compares_through_its_order() {
 /// through vakint's writer, the value == value.txt through ε^0 (valid_through;
 /// the record's own order 0), check equal, every other K3 record of the
 /// diagram compared equal, on == off. Term 1 (Δ(γ) inserted, zero loops)
-/// gives no record.
+/// is a zero-loop record (lane sites, site 1).
 #[test]
 fn k3_hs_fixture() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
@@ -2516,10 +2516,12 @@ fn k3_hs_fixture() -> Result<()> {
             attempt.order
         );
         let n = k3_shapes("k3-hs", &graph, &captured)?;
+        // every term has a record: term 1 (Δ(γ), zero loops) is vakint's
+        // zero-loop record since lane sites' site 1 (010db7ae3b), ω = 0 terms
+        // since efd1ee25db (F10, lane sites2)
         ensure!(
-            skipped.iter().any(|(_, why)| *why == NoRecord::ZeroLoops)
-                && !skipped.iter().any(|(_, why)| *why == NoRecord::OrderZero),
-            "k3-hs: the terms without a record {skipped:?} (term 1, Δ(γ), has zero loops)"
+            skipped.is_empty(),
+            "k3-hs: the terms without a record {skipped:?} (none expected)"
         );
         eprintln!(
             "U7B_K3 k3-hs records={n} no_record={skipped:?} id={} identical={:?}",
