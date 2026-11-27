@@ -1112,6 +1112,52 @@ fn split_matches_the_converter() {
     assert_eq!(factor, delta);
 }
 
+/// Lane sites2 (FINDING site 3 option d): a zero-loop IR hard record (Q_L3_015's
+/// shape: ext1 leaves the ct: node, e4 and e5 enter it, p(1..3) independent, plus
+/// a paired soft crown 7 / 1007 entering and leaving with p(4)) states γ's
+/// external conservation: e5's p(3) is dropped and e5 is routed as p(1) - p(2);
+/// the Δ's conservation zero Q1 - Q4 - Q5 vanishes under the relation.
+#[test]
+fn a_zero_loop_crown_states_the_conservation_at_its_node() {
+    test_initialise().unwrap();
+    let node = Endpoint::Vertex(0);
+    let mut edges = vec![
+        edge(1, node, Endpoint::External, &[1, 0, 0, 0]),
+        edge(4, Endpoint::External, node, &[0, 1, 0, 0]),
+        edge(5, Endpoint::External, node, &[0, 0, 1, 0]),
+        edge(7, node, Endpoint::External, &[0, 0, 0, 1]),
+        edge(1007, Endpoint::External, node, &[0, 0, 0, 1]),
+    ];
+    let relation = uncontracted::conserve_zero_loop_crown(&mut edges, 0)
+        .expect("the zero-loop crown does not conserve in the record");
+    assert_eq!((relation.star, relation.component), (5, 2));
+    assert_eq!(relation.image, vec![(1, 1), (4, -1)]);
+    let momenta = edges.iter().map(|e| (e.id, e.momentum.clone())).collect::<Vec<_>>();
+    assert_eq!(
+        momenta,
+        vec![
+            (1, vec![1, 0, 0]),
+            (4, vec![0, 1, 0]),
+            (5, vec![1, -1, 0]),
+            (7, vec![0, 0, 1]),
+            (1007, vec![0, 0, 1]),
+        ]
+    );
+    let q = |e: usize| function!(GS.emr_mom, e, minkowski());
+    let log = function!(symbolica::atom::Symbol::LOG, Atom::var(symbol!("rstar_mass_squared"; Scalar)));
+    let delta = (q(1) - q(4) - q(5)) * log + q(4) * Atom::num(3);
+    assert_eq!(relation.apply(&delta), (q(4) * Atom::num(3)).expand());
+    // already conserved, a loop edge, or two nodes: unchanged
+    assert!(uncontracted::conserve_zero_loop_crown(&mut edges, 0).is_none());
+    let mut looped = vec![edge(2, node, Endpoint::Vertex(1), &[1, 0])];
+    assert!(uncontracted::conserve_zero_loop_crown(&mut looped, 1).is_none());
+    let mut split = vec![
+        edge(1, node, Endpoint::External, &[1, 0]),
+        edge(4, Endpoint::External, Endpoint::Vertex(1), &[0, 1]),
+    ];
+    assert!(uncontracted::conserve_zero_loop_crown(&mut split, 0).is_none());
+}
+
 fn edge(id: usize, source: Endpoint, target: Endpoint, momentum: &[i64]) -> FactorizedEdge {
     FactorizedEdge {
         id,
@@ -2245,12 +2291,32 @@ fn k3_shapes(what: &str, graph: &Graph, captured: &[Captured]) -> Result<usize> 
             .iter()
             .map(|edge| edge.ok_or_else(|| eyre!("{at}: an external without edge")))
             .collect::<Result<Vec<_>>>()?;
+        // lane sites2: a ZERO-LOOP record states γ's external momentum
+        // conservation at its ct: node (externals conserved): one crown leg is
+        // routed through the others, so it is scaled but names no p(j), and the
+        // record's momenta conserve at the node in every component
+        let zero_loop_conserved = attempt.loops == 0 && !spec.independent_externals;
+        if zero_loop_conserved {
+            let mut residual = vec![0i64; externals.len()];
+            for edge in &record.edges {
+                let sign = if matches!(edge.target, Endpoint::Vertex(_)) { 1 } else { -1 };
+                for (r, c) in residual.iter_mut().zip(&edge.momentum) {
+                    *r += sign * c;
+                }
+            }
+            ensure!(
+                residual.iter().all(|c| *c == 0)
+                    && taylor.scaled_edges.len() == externals.len() + 1
+                    && externals.iter().all(|e| taylor.scaled_edges.contains(e)),
+                "{at}: a zero-loop record with conserved externals that does not conserve at its node (residual {residual:?}) or does not scale every crown leg\n{text}"
+            );
+        }
         ensure!(
-            spec.independent_externals
+            (spec.independent_externals || zero_loop_conserved)
                 && taylor.degree >= 1
                 && !taylor.compensate_mass
                 && taylor.orders == TaylorOrders::All
-                && taylor.scaled_edges == externals
+                && (zero_loop_conserved || taylor.scaled_edges == externals)
                 && spec.depth == Some(attempt.depth)
                 && spec.original_cycles.is_some()
                 && record.loop_edges.len() == attempt.loops
