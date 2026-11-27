@@ -491,13 +491,13 @@ fn u3_row_and_top_level_entries_are_refused_under_a_request() -> Result<()> {
     // lane-rows: the record row of a two-point graph is a row entry too
     let evaluator = super::PropagatorInsertionEvaluator::new(settings.clone());
     let diagram = one_loop_diagram()?;
-    let row = evaluator.two_point_row(&diagram, &vakint, 2)?;
+    let row = evaluator.two_point_row(&diagram, &vakint, 2, super::GluonRowProjection::Both)?;
     under(&|| {
         let inside = root.plan.physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2)?;
         ensure!(inside == terms, "physical_uv_terms_by_loops under a request differs");
         let inside = super::integrate_propagator(&root.graph, &root.model, &vakint, &settings, 2)?;
         ensure!(inside == bare, "integrate_propagator under a request differs");
-        let inside = evaluator.two_point_row(&diagram, &vakint, 2)?;
+        let inside = evaluator.two_point_row(&diagram, &vakint, 2, super::GluonRowProjection::Both)?;
         ensure!(inside == row, "two_point_row under a request differs");
         ensure!(sink::refuse_if_requested("row").is_err(), "the request is back after the row entries");
         Ok(())

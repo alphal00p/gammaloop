@@ -50,11 +50,25 @@ impl HoleField {
         }
     }
 
-    /// Number of closed form factors per necklace degree.
+    /// Number of closed form factors per necklace degree of a TWO-FORM-FACTOR
+    /// row (the tensor width of a tagged vertex): gluon `[a, b]`, ghost and
+    /// quark `[A]`. A metric-only gluon row ([`GluonRowProjection::Metric`])
+    /// stores one form factor ([`Self::row_width`]).
     pub fn form_factors(self) -> usize {
         match self {
             Self::Gluon => 2,
             Self::Ghost | Self::Quark => 1,
+        }
+    }
+
+    /// The stored width of a row of this field computed under `projection`:
+    /// a gluon row from the metric trace alone has ONE form factor `a` (the
+    /// level's sum is transverse, `b = −a`); under the validation switch
+    /// [`GluonRowProjection::Both`] two, `[a, b]`. Ghost and quark: one.
+    pub fn row_width(self, projection: GluonRowProjection) -> usize {
+        match (self, projection) {
+            (Self::Gluon, GluonRowProjection::Both) => 2,
+            _ => 1,
         }
     }
 
@@ -67,8 +81,39 @@ impl HoleField {
     }
 }
 
+/// How a GLUON two-point row is projected (owners: "I'd take metric only, with
+/// the longitudinal pass kept as a switch for validation runs"; "I though the
+/// gluon was transversal, do we need both?"). Ghost and quark rows ignore it.
+///
+/// - `Metric` (the default): every row term is closed by the metric trace
+///   alone; per term `a = s1 / ((d − 1) q²)` with `d = 4 − 2ε`, the
+///   normalisation INSIDE K (δ = −K[total] acts on `a`). Per graph this is
+///   `ã = a + (a + b)/(d − 1)`; only the SUM over a level is transverse, so the
+///   summed row's `a` equals the two-form-factor row's `a` while a member's
+///   value does not. The row stores ONE form factor per order, and a tagged
+///   vertex reads it as `a (q² g^{μν} − q^μ q^ν)`.
+/// - `Both` (validation): metric and longitudinal closures, `[a, b]` per order;
+///   the consumer checks `a + b = 0` on the summed row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GluonRowProjection {
+    #[default]
+    Metric,
+    Both,
+}
+
+impl GluonRowProjection {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Metric => "metric",
+            Self::Both => "both",
+        }
+    }
+}
+
 /// Closed form factors of an attached-necklace coefficient vector:
-/// `coefficients[j]` holds `[a_j, b_j]` (gluon) or `[A_j]` (ghost, quark).
+/// `coefficients[j]` holds `[a_j, b_j]` (gluon, two form factors), `[a_j]`
+/// (gluon from the metric trace alone, [`GluonRowProjection::Metric`]: the
+/// tensor is `a (q² g − q q)`) or `[A_j]` (ghost, quark).
 /// Entries are Laurent-free polynomials in epsilon (any eps-free scalar
 /// symbols, e.g. colour invariants and nf, may multiply them).
 ///
@@ -120,11 +165,50 @@ impl TwoPointRow {
     /// The zero row of order `loops` at depth `depth` (exactly zero, labelled
     /// with the depth it is consumed at).
     pub fn zero(field: HoleField, loops: usize, depth: usize) -> Self {
+        Self::zero_projected(field, GluonRowProjection::Both, loops, depth)
+    }
+
+    /// The zero row of a row computed under `projection` (its width is
+    /// [`HoleField::row_width`]: a metric gluon row has one form factor).
+    pub fn zero_projected(field: HoleField, projection: GluonRowProjection, loops: usize, depth: usize) -> Self {
         Self {
             field,
             depth,
-            coefficients: vec![vec![Atom::Zero; field.form_factors()]; loops + 1],
+            coefficients: vec![vec![Atom::Zero; field.row_width(projection)]; loops + 1],
             origin: None,
+        }
+    }
+
+    /// The zero row of the same field, width, order and depth as `self`.
+    pub fn zero_like(&self) -> Self {
+        Self {
+            field: self.field,
+            depth: self.depth,
+            coefficients: vec![vec![Atom::Zero; self.width()]; self.coefficients.len()],
+            origin: None,
+        }
+    }
+
+    /// Form factors per order: 2 for a two-form-factor gluon row, 1 otherwise.
+    pub fn width(&self) -> usize {
+        self.coefficients.first().map_or(self.field.form_factors(), Vec::len)
+    }
+
+    /// Whether this is a gluon row from the metric trace alone (one form
+    /// factor `a`, transverse by construction of the level's sum, not checked).
+    pub fn is_metric(&self) -> bool {
+        self.field == HoleField::Gluon && self.width() == 1
+    }
+
+    /// The form factor `k` of the tensor a tagged vertex builds (width
+    /// [`HoleField::form_factors`]) at order `j`: a metric gluon row gives
+    /// `[a, −a]`, i.e. `a (q² g − q q)`, the same tensor as a two-form-factor
+    /// row whose sum is transverse.
+    pub fn tensor_form_factor(&self, j: usize, k: usize) -> Atom {
+        if self.is_metric() && k == 1 {
+            (-&self.coefficients[j][0]).expand()
+        } else {
+            self.coefficients[j][k].clone()
         }
     }
 
@@ -141,13 +225,21 @@ impl TwoPointRow {
             "a {n}-loop {} two-point row cannot have depth {depth} below its order",
             field.label()
         );
+        // a gluon row has two form factors [a, b] or, from the metric trace
+        // alone, one [a]; every order the same width
+        let width = coefficients[0].len();
+        ensure!(
+            width == field.form_factors() || width == field.row_width(GluonRowProjection::Metric),
+            "{n}-loop {} row: {width} form factors, expected {}",
+            field.label(),
+            if field == HoleField::Gluon { "2 (a, b) or 1 (metric: a)" } else { "1" }
+        );
         for (j, row) in coefficients.iter().enumerate() {
             ensure!(
-                row.len() == field.form_factors(),
-                "{n}-loop {} row: e_{j} has {} form factors, expected {}",
+                row.len() == width,
+                "{n}-loop {} row: e_{j} has {} form factors, e_0 has {width}",
                 field.label(),
                 row.len(),
-                field.form_factors()
             );
             let top = depth as i64 - n + j as i64 - 1;
             for value in row {
@@ -268,6 +360,14 @@ impl TwoPointRow {
     /// term, and a silent lowering would hide it).
     pub fn add_scaled(&mut self, other: &Self, weight: &Atom) -> Result<()> {
         ensure!(self.field == other.field, "adding two-point rows of different fields");
+        ensure!(
+            self.width() == other.width(),
+            "adding the two-point row {} with {} form factors to a sum with {}: refused (a metric-only gluon row \
+             and a two-form-factor row do not mix)",
+            other.identity(),
+            other.width(),
+            self.width()
+        );
         // review 14 finding 6: the depth label survives a sum only with ε-free
         // weights (an ε-dependent weight moves known and unknown orders across
         // the declared range); an ε-dependent weight is a hard error
@@ -528,14 +628,17 @@ impl PropagatorInsertionEvaluator {
     /// skeleton provenance as the counterterm of the same graph (the
     /// ORIGINAL graph's closed cycles as `original_cycles`; without it a
     /// record inside a decorated quotient counted the decorated graph's
-    /// cycles: Q_L4_2146, lane-rows2 refusal B).
+    /// cycles: Q_L4_2146, lane-rows2 refusal B). `projection` decides how a
+    /// gluon row is closed ([`GluonRowProjection`]); ghost and quark rows
+    /// ignore it.
     pub fn two_point_row(
         &self,
         graph: &FeynmanDiagram,
         vakint: &Vakint,
         depth: usize,
+        projection: GluonRowProjection,
     ) -> Result<TwoPointRow> {
-        self.skeleton_two_point_row(graph, &[], vakint, depth)
+        self.skeleton_two_point_row(graph, &[], vakint, depth, projection)
             .wrap_err_with(|| format!("two-point row of {}", graph.name()))
     }
 
@@ -630,12 +733,12 @@ impl PropagatorInsertionEvaluator {
             // vakint's marker ep(Q(e, mink(D)), m)
             let placeholder = symbol!("gammalooprs::onegraph_line_weight");
             let y = &unit * Atom::var(placeholder) - &kb;
+            // a metric gluon row (one form factor a) is read as a (q² g − q q):
+            // form factors [a, −a] (lane-qrow), as a transverse two-form row
             let forms = (0..row.field.form_factors())
                 .map(|k| {
-                    let e = row
-                        .coefficients
-                        .iter()
-                        .map(|values| values[k].clone())
+                    let e = (0..row.coefficients.len())
+                        .map(|j| row.tensor_form_factor(j, k))
                         .collect::<Vec<_>>();
                     let collected = collect_powers(&row_polynomial(&e, &y, &kb)?.expand(), placeholder)?;
                     // The coefficient c_m of x^m is kept only through the grade the
@@ -800,13 +903,16 @@ impl PropagatorInsertionEvaluator {
     /// two-point evaluation, split by line-weight power before integration
     /// (lane-onegraph DESIGN §9). The result has order
     /// `N = loops(T) + sum_h N_h` and is truncated at `eps^(depth - N + k - 1)`
-    /// for `e_k`. A failure is an error naming the skeleton.
+    /// for `e_k`. A gluon row is closed as `projection` says
+    /// ([`GluonRowProjection`]: one form factor from the metric trace, or two).
+    /// A failure is an error naming the skeleton.
     pub fn skeleton_two_point_row(
         &self,
         skeleton: &FeynmanDiagram,
         holes: &[SkeletonHole<'_>],
         vakint: &Vakint,
         depth: usize,
+        projection: GluonRowProjection,
     ) -> Result<TwoPointRow> {
         let order = skeleton.loop_count() + holes.iter().map(|h| h.row.loops()).sum::<usize>();
         ensure!(
@@ -814,7 +920,7 @@ impl PropagatorInsertionEvaluator {
             "two-point skeleton order {order} exceeds the requested depth {depth}"
         );
         let field = external_field(skeleton)?;
-        self.onegraph_two_point_row(skeleton, holes, vakint, depth, order, field)
+        self.onegraph_two_point_row(skeleton, holes, vakint, depth, order, field, projection)
             .wrap_err_with(|| format!("one-graph two-point row of {}", skeleton.name()))
     }
 }
@@ -828,6 +934,7 @@ impl PropagatorInsertionEvaluator {
         depth: usize,
         order: usize,
         field: HoleField,
+        projection: GluonRowProjection,
     ) -> Result<TwoPointRow> {
         // Both external legs at one vertex (the four-gluon seagull): no
         // external momentum enters any loop, every integral is scaleless and
@@ -838,12 +945,12 @@ impl PropagatorInsertionEvaluator {
             .map(|(_, ends, _)| ends.source.or(ends.target))
             .collect::<Vec<_>>();
         if matches!(ends.as_slice(), [Some(a), Some(b)] if a == b) {
-            return Ok(TwoPointRow::zero(field, order, depth));
+            return Ok(TwoPointRow::zero_projected(field, projection, order, depth));
         }
         let Some((term, _, chains)) =
             self.onegraph_skeleton_tagged(skeleton, holes, vakint, depth, false)?
         else {
-            return Ok(TwoPointRow::zero(field, order, depth));
+            return Ok(TwoPointRow::zero_projected(field, projection, order, depth));
         };
         // the records of the row's terms see each tagged vertex as the
         // counterterm route does (skeleton scope, K5 provenance: a vertex
@@ -853,7 +960,7 @@ impl PropagatorInsertionEvaluator {
         crate::uv::rstar::expression::in_dressed_scope(|| {
             crate::uv::rstar::expression::in_skeleton_scope(|| {
                 crate::uv::rstar::uncontracted::k5::in_skeleton_context(provenance, || {
-                    self.record_row(&term, vakint, depth, order, field)
+                    self.record_row(&term, vakint, depth, order, field, projection)
                 })
             })
         })
@@ -882,13 +989,18 @@ impl PropagatorInsertionEvaluator {
     /// DIRECT record with the field's projector ATTACHED (the physics choice
     /// of R*; nothing is projected or contracted on the GammaLoop side):
     /// ghost `1`; quark `Tr[p̸ X]` (the row slot on the outgoing quark leg);
-    /// gluon BOTH form factors, `g_{μν}` and `p_μ p_ν / p²` (homogeneous of
+    /// gluon under [`GluonRowProjection::Metric`] (the default) the metric
+    /// `g_{μν}` alone, ONE form factor; under [`GluonRowProjection::Both`]
+    /// (validation) both, `g_{μν}` and `p_μ p_ν / p²` (homogeneous of
     /// degree 0). The renormalisation algebra of
     /// `renormalized_insertion_core` (δ, d_j, the attached e_j) is linear in
     /// the open tensor and acts per projected channel; the form factors follow
     /// as scalars:
-    /// ghost `A = s/p²`; quark `A = s/(Tr[1] p²)`; gluon `a = (s1 − s2/p²)/((d−1)p²)`,
-    /// `b = (d s2/p² − s1)/((d−1)p²)`. `e_j` truncated at `ε^(depth − order + j − 1)`.
+    /// ghost `A = s/p²`; quark `A = s/(Tr[1] p²)`; gluon (metric) `a = s1/((d−1)p²)`
+    /// (per graph `a + (a+b)/(d−1)`: only the level's sum is transverse); gluon
+    /// (both) `a = (s1 − s2/p²)/((d−1)p²)`, `b = (d s2/p² − s1)/((d−1)p²)`. The
+    /// d-dependent normalisation is applied per term, INSIDE K (owners' rule).
+    /// `e_j` truncated at `ε^(depth − order + j − 1)`.
     pub(super) fn record_row(
         &self,
         graph: &FeynmanDiagram,
@@ -896,12 +1008,13 @@ impl PropagatorInsertionEvaluator {
         depth: usize,
         order: usize,
         field: HoleField,
+        projection: GluonRowProjection,
     ) -> Result<TwoPointRow> {
         // R8 (F20): a row entry under a capture request runs immediately with the
         // request suspended, is never captured, and is refused only if a capture
         // is pushed inside it
         super::super::sink::immediate_row("two_point_row", || {
-            self.record_row_body(graph, vakint, depth, order, field)
+            self.record_row_body(graph, vakint, depth, order, field, projection)
         })
     }
 
@@ -912,6 +1025,7 @@ impl PropagatorInsertionEvaluator {
         depth: usize,
         order: usize,
         field: HoleField,
+        projection: GluonRowProjection,
     ) -> Result<TwoPointRow> {
         let gl = graph.to_gamma_loop_graph(None, true)?;
         let boundary = gl.external_filter::<SuBitGraph>();
@@ -928,10 +1042,15 @@ impl PropagatorInsertionEvaluator {
             RStarIntegrand::root_closure_of(&gl, &support, kind, external_edge)
         };
         let channels: Vec<(Atom, i64)> = match (field, &shape) {
-            (HoleField::Gluon, InsertionShape::Gluon { .. }) => vec![
-                (closure(RootClosure::Metric)?, 0),
-                (closure(RootClosure::Longitudinal)?, -1),
-            ],
+            // lane-qrow: the metric trace alone by default (the level's sum is
+            // transverse); the longitudinal closure only under the validation switch
+            (HoleField::Gluon, InsertionShape::Gluon { .. }) => match projection {
+                GluonRowProjection::Metric => vec![(closure(RootClosure::Metric)?, 0)],
+                GluonRowProjection::Both => vec![
+                    (closure(RootClosure::Metric)?, 0),
+                    (closure(RootClosure::Longitudinal)?, -1),
+                ],
+            },
             (HoleField::Ghost, InsertionShape::Scalar) => vec![(closure(RootClosure::Scalar)?, 0)],
             (HoleField::Quark, InsertionShape::Quark { row, .. }) => {
                 quark_row_slot_on_outgoing_leg(graph, row)?;
@@ -1001,7 +1120,8 @@ impl PropagatorInsertionEvaluator {
         // (quark), as on the open tensor; the projections carry d (g^μ_μ = d)
         // and K[d·T] ≠ d·K[T], so the algebra may not act on the projections.
         // gluon: s1 = g·X, s2/p² = (p p/p²)·X: a = (s1 − s2/p²)/((d−1)p²),
-        // b = (d s2/p² − s1)/((d−1)p²); ghost A = s/p²; quark A = s/(Tr[1] p²).
+        // b = (d s2/p² − s1)/((d−1)p²); metric only: a = s1/((d−1)p²) (the
+        // normalisation inside K, before δ); ghost A = s/p²; quark A = s/(Tr[1] p²).
         let d = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
         let index_free = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
         let p = function!(GS.emr_mom, external, &index_free);
@@ -1011,16 +1131,19 @@ impl PropagatorInsertionEvaluator {
             .flat_map(|terms| terms.keys().copied())
             .collect::<BTreeSet<usize>>();
         let term = |c: usize, n: usize| channel_terms[c].get(&n).cloned().unwrap_or(Atom::Zero);
-        let mut basis = vec![std::collections::BTreeMap::new(); field.form_factors()];
+        let mut basis = vec![std::collections::BTreeMap::new(); field.row_width(projection)];
         for &n in &keys {
             let values = match &shape {
-                InsertionShape::Gluon { .. } => {
-                    let (s1, s2_over_p2) = (term(0, n), term(1, n));
-                    vec![
-                        (&s1 - &s2_over_p2) / ((&d - 1) * &pp),
-                        (&d * &s2_over_p2 - &s1) / ((&d - 1) * &pp),
-                    ]
-                }
+                InsertionShape::Gluon { .. } => match projection {
+                    GluonRowProjection::Metric => vec![term(0, n) / ((&d - 1) * &pp)],
+                    GluonRowProjection::Both => {
+                        let (s1, s2_over_p2) = (term(0, n), term(1, n));
+                        vec![
+                            (&s1 - &s2_over_p2) / ((&d - 1) * &pp),
+                            (&d * &s2_over_p2 - &s1) / ((&d - 1) * &pp),
+                        ]
+                    }
+                },
                 InsertionShape::Scalar => vec![term(0, n) / &pp],
                 InsertionShape::Quark { trace_of_one, .. } => {
                     let trace = trace_of_one.replace(Atom::var(GS.dim)).with(d.clone());
@@ -1082,6 +1205,7 @@ impl PropagatorInsertionEvaluator {
             order = order,
             depth = depth,
             channels = channels.len(),
+            projection = projection.as_str(),
             seconds = started.elapsed().as_secs_f64(),
             "Computed a two-point row from vakint records"
         );
@@ -1105,7 +1229,7 @@ impl PropagatorInsertionEvaluator {
             );
             Ok(value)
         };
-        let mut row = TwoPointRow::zero(field, order, depth);
+        let mut row = TwoPointRow::zero_projected(field, projection, order, depth);
         for j in 0..=order {
             let top = depth as i64 - order as i64 + j as i64 - 1;
             row.coefficients[j] = form_factors
@@ -1273,7 +1397,40 @@ mod row_depth_tests {
         assert!(TwoPointRow::new(HoleField::Ghost, 5, vec![vec![Atom::Zero], vec![e1_beyond]]).is_ok());
         let pole = Atom::num(1) + eps().pow(Atom::num(-1));
         assert!(TwoPointRow::new(HoleField::Ghost, 7, vec![vec![Atom::Zero], vec![pole]]).is_err());
-        assert!(TwoPointRow::new(HoleField::Gluon, 7, vec![vec![Atom::Zero], vec![Atom::Zero]]).is_err());
+        // a gluon row has two form factors or (metric only) one, the same at every order
+        assert!(TwoPointRow::new(HoleField::Gluon, 7, vec![vec![Atom::Zero], vec![Atom::Zero]]).is_ok());
+        assert!(TwoPointRow::new(HoleField::Gluon, 7, vec![vec![Atom::Zero; 2], vec![Atom::Zero; 2]]).is_ok());
+        assert!(TwoPointRow::new(HoleField::Gluon, 7, vec![vec![Atom::Zero; 3], vec![Atom::Zero; 3]]).is_err());
+        assert!(TwoPointRow::new(HoleField::Gluon, 7, vec![vec![Atom::Zero; 2], vec![Atom::Zero]]).is_err());
+        assert!(TwoPointRow::new(HoleField::Ghost, 7, vec![vec![Atom::Zero; 2], vec![Atom::Zero; 2]]).is_err());
         assert!(TwoPointRow::new(HoleField::Ghost, 2, vec![vec![Atom::Zero]; 4]).is_err());
+    }
+
+    /// lane-qrow: a metric-only gluon row (one form factor a per order) has the
+    /// width of its projection, is read by a tagged vertex as [a, −a] =
+    /// a (q² g − q q), and does not mix with a two-form-factor row in a sum.
+    #[test]
+    fn a_metric_gluon_row_has_one_form_factor_and_reads_as_the_transverse_tensor() {
+        let a1 = Atom::num(3) + Atom::num(2) * eps();
+        let metric = TwoPointRow::new(HoleField::Gluon, 7, vec![vec![Atom::Zero], vec![a1.clone()]]).unwrap();
+        assert!(metric.is_metric());
+        assert_eq!(metric.width(), 1);
+        assert_eq!(metric.tensor_form_factor(1, 0), a1);
+        assert_eq!(metric.tensor_form_factor(1, 1), (-&a1).expand());
+        let both = TwoPointRow::new(HoleField::Gluon, 7, vec![vec![Atom::Zero; 2], vec![a1.clone(), (-&a1).expand()]]).unwrap();
+        assert!(!both.is_metric());
+        for k in 0..2 {
+            assert_eq!(metric.tensor_form_factor(1, k), both.tensor_form_factor(1, k), "form factor {k}");
+        }
+        assert_eq!(TwoPointRow::zero_projected(HoleField::Gluon, GluonRowProjection::Metric, 1, 7).width(), 1);
+        assert_eq!(TwoPointRow::zero_projected(HoleField::Gluon, GluonRowProjection::Both, 1, 7).width(), 2);
+        assert_eq!(TwoPointRow::zero_projected(HoleField::Ghost, GluonRowProjection::Both, 1, 7).width(), 1);
+        assert_eq!(metric.zero_like().width(), 1);
+        let mut sum = metric.zero_like();
+        sum.add_scaled(&metric, &Atom::num(2)).unwrap();
+        assert_eq!(sum.coefficients()[1][0], (Atom::num(2) * &a1).expand());
+        let error = both.zero_like().add_scaled(&metric, &Atom::num(1)).unwrap_err().to_string();
+        assert!(error.contains("do not mix"), "{error}");
+        assert_eq!(metric.truncated(5).unwrap().width(), 1);
     }
 }
