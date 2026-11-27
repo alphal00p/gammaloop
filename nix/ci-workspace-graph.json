@@ -112,6 +112,7 @@
     "feynkit-uv": [
       "feynkit-graph",
       "feynkit-model",
+      "linnest",
       "linnet"
     ],
     "gammaloop-api": [
@@ -387,6 +388,9 @@
     "feynkit-uv": {
       "feynkit-graph": [],
       "feynkit-model": [],
+      "linnest": [
+        "svg"
+      ],
       "linnet": [
         "serde"
       ]
@@ -1528,6 +1532,7 @@
       "feynkit-graph",
       "feynkit-kinematics",
       "feynkit-model",
+      "linnest",
       "linnet"
     ],
     "gammaloop-api": [
@@ -1839,6 +1844,9 @@
       "feynkit-graph": [],
       "feynkit-kinematics": [],
       "feynkit-model": [],
+      "linnest": [
+        "svg"
+      ],
       "linnet": [
         "serde"
       ]
