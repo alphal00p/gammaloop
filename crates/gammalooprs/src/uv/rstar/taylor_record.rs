@@ -252,14 +252,15 @@ fn pieces(factor: &Atom, w: u32) -> Vec<Atom> {
     let zero = Atom::Zero;
     let mut out = Vec::new();
     let mut derivative = factor.clone();
-    let mut factorial = 1i64;
+    // R16-13: g! as an exact (arbitrary-precision) number, not an i64
+    let mut factorial = Atom::num(1);
     for g in 0..=w {
         if g > 0 {
             derivative = derivative.derivative(l);
-            factorial *= i64::from(g);
+            factorial = factorial * Atom::num(i64::from(g));
         }
         let at_zero = derivative.replace(Atom::var(l)).with(zero.clone());
-        out.push(if factorial == 1 { at_zero } else { at_zero / Atom::num(factorial) });
+        out.push(if g < 2 { at_zero } else { at_zero / &factorial });
         if derivative.is_zero() {
             break;
         }
@@ -267,8 +268,9 @@ fn pieces(factor: &Atom, w: u32) -> Vec<Atom> {
     out
 }
 
-fn factorial(n: i64) -> i64 {
-    (1..=n).product::<i64>().max(1)
+/// `n!` exact (R16-13: arbitrary precision; the i64 product overflowed at 21).
+fn factorial(n: i64) -> Atom {
+    (1..=n).fold(Atom::num(1), |f, k| f * Atom::num(k))
 }
 
 /// One term of the denominators' series: raises, λ-degree, coefficient.
@@ -474,7 +476,7 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
                 let m = ap + bp;
                 // (A + Bλ + Cλ²)^(−ν) = Σ (−1)^m (ν)_m / (a! b!) B^a C^b λ^(a+2b) / A^(ν+m)
                 let mut coefficient = Atom::num(if m % 2 == 0 { 1 } else { -1 })
-                    / Atom::num(factorial(ap) * factorial(bp));
+                    / (factorial(ap) * factorial(bp));
                 for i in 0..m {
                     coefficient *= &exponent + Atom::num(i);
                 }
@@ -716,6 +718,29 @@ pub(crate) mod fixtures {
         match mass {
             Some(mass) => massless_class(value, mass),
             None => value.clone(),
+        }
+    }
+}
+
+/// R16-13 (review 16 finding 13): the Taylor coefficients are exact beyond
+/// the i64 range of the factorials (degree 21 and above).
+#[cfg(test)]
+mod exact_coefficient_tests {
+    use super::*;
+
+    #[test]
+    fn factorials_and_pieces_are_exact_beyond_degree_twenty() {
+        assert_eq!(factorial(0), Atom::num(1));
+        assert_eq!(factorial(21), symbolica::parse!("51090942171709440000"));
+        assert_eq!(factorial(25), symbolica::parse!("15511210043330985984000000"));
+        // the unit Taylor coefficient of λ^21 x and of λ^25 x is x exactly
+        let x = Atom::var(symbolica::symbol!("gammalooprs::taylor_exact_test_x"));
+        for n in [21u32, 25] {
+            let factor = Atom::var(lambda()).pow(Atom::num(i64::from(n))) * &x;
+            let graded = pieces(&factor, n);
+            assert_eq!(graded.len(), n as usize + 1);
+            assert_eq!(graded[n as usize], x, "degree {n}");
+            assert!(graded[..n as usize].iter().all(|p| p.is_zero()));
         }
     }
 }
