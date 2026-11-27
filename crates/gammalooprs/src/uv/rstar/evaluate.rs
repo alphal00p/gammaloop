@@ -3769,35 +3769,25 @@ impl<'a> Evaluation<'a> {
         let sum = Atom::add_many(assembled.iter()).expand();
         let shape = super::uncontracted::record_value_shape(&sum);
         super::strict::route(&format!("ir_outer_value:{shape}"));
+        // vakint's values: with the owner's closure attached, a closed scalar
+        // or open only in the closure's own free slot (the Dirac
+        // self-energy's `nu`); without a closure (an open UV child) the open
+        // quotient tensor. A repeated index would need a contraction here:
+        // never done in GammaLoop, an error.
+        ensure!(
+            shape != "dummy",
+            "graph {}: the soft-side coefficient of an IR correction holds a repeated index ({} bytes); GammaLoop does not contract it",
+            self.graph.name,
+            sum.as_view().get_byte_size()
+        );
+        // the owner's normalisation (and σ) is a multiplication
+        let Some(regulated) = self.child_root_projection(sum)? else {
+            return Ok(Err(PROJECTOR_SCOPE.into()));
+        };
         let finished = if root.is_some() {
-            // vakint's value with the closure contracted: a closed scalar, or
-            // open only in the closure's own free slot (the Dirac
-            // self-energy's `nu`); the root's normalisation (and σ) is a
-            // multiplication. A repeated index here would need a contraction:
-            // a bug, never contracted here.
-            ensure!(
-                shape != "dummy",
-                "graph {}: the soft-side coefficient of a root-closed IR correction holds a repeated index ({} bytes)",
-                self.graph.name,
-                sum.as_view().get_byte_size()
-            );
-            let Some(regulated) = self.child_root_projection(sum)? else {
-                return Ok(Err(PROJECTOR_SCOPE.into()));
-            };
             regulated
-        } else if shape != "dummy" {
-            // an owner without a closure (an open UV child): the quotient's
-            // open tensor is reassembled only (no repeated index)
-            let Some(regulated) = self.child_root_projection(sum)? else {
-                return Ok(Err(PROJECTOR_SCOPE.into()));
-            };
-            RStarIntegrand::finish_tensor(regulated, id)?
         } else {
-            let simplified = RStarIntegrand::simplify_summands(sum.as_view())
-                .wrap_err("while simplifying an IR outer polynomial")?;
-            let Some(regulated) = self.child_root_projection(simplified)? else {
-                return Ok(Err(PROJECTOR_SCOPE.into()));
-            };
+            // notation only (no repeated index): counted as reassembly
             RStarIntegrand::finish_tensor(regulated, id)?
         };
         // IRH-DEPTH (MATRIX-R45 review): the need is also read on the
