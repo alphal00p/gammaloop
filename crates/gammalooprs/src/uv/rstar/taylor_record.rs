@@ -84,7 +84,8 @@ fn substituted(record: &FactorizedNumerator, factor: &Atom, reference: &Atom, ma
     let mut error = None;
     let routed = factor.replace_map(|part, _, out| {
         let AtomView::Fun(f) = part else { return };
-        let name = f.get_symbol().get_name();
+        let symbol = f.get_symbol();
+        let name = symbol.get_name();
         if name == MARKER {
             // a marker keeps its line; only a moving one would need the series
             let moving = f
