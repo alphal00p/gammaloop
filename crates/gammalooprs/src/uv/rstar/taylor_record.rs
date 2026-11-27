@@ -209,7 +209,33 @@ fn substituted(record: &FactorizedNumerator, factor: &Atom, reference: &Atom, ma
     if let Some(error) = error {
         return Err(error);
     }
-    Ok(routed.replace(reference.clone()).with(mass_image.clone()))
+    Ok(bilinear_dots(&routed).replace(reference.clone()).with(mass_image.clone()))
+}
+
+/// A compact scalar product `dot(a, b)` whose arguments carry λ (after the
+/// substitution) written out bilinearly in λ: `Σ_ij λ^(i+j) dot(a_i, b_j)`,
+/// so that the graded pieces ([`pieces`]) never differentiate through the
+/// function head (symbolica would leave an unevaluated `der(..)`). Linear
+/// in each argument, nothing contracted.
+fn bilinear_dots(atom: &Atom) -> Atom {
+    let l = lambda();
+    let head = spenso::network::tags::SPENSO_TAG.dot;
+    atom.replace_map(|part, _, out| {
+        let AtomView::Fun(f) = part else { return };
+        if f.get_symbol() != head || f.get_nargs() != 2 || !part.contains_symbol(l) {
+            return;
+        }
+        let mut args = f.iter();
+        let (Some(a), Some(b)) = (args.next(), args.next()) else { return };
+        let grades = |x: AtomView<'_>| x.to_owned().expand().coefficient_list::<i16>(&[Atom::var(l)]);
+        let mut sum = Atom::Zero;
+        for (ma, ca) in grades(a) {
+            for (mb, cb) in grades(b) {
+                sum += &ma * &mb * dot(&ca, &cb);
+            }
+        }
+        **out = sum;
+    })
 }
 
 /// The graded pieces `F^(g)`, g = 0..=w, of a factor polynomial in λ
