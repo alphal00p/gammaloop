@@ -467,8 +467,10 @@ fn r13_the_necklace_restore_moves_the_root_external() -> Result<()> {
 
 // ---------------------------------------------------------------- U3
 
-/// U3 (I1, I3): under a request, the row entries and every top-level entry
-/// other than the claimed root are refused, naming the entry.
+/// U3 (I1, I3; R8 since F20): under a request a row entry runs immediately
+/// with the request suspended (the same value as without a request; the
+/// request is back after it), and every top-level entry other than the
+/// claimed root is refused, naming the entry.
 #[test]
 fn u3_row_and_top_level_entries_are_refused_under_a_request() -> Result<()> {
     test_initialise()?;
@@ -479,20 +481,16 @@ fn u3_row_and_top_level_entries_are_refused_under_a_request() -> Result<()> {
     let under = |f: &dyn Fn() -> Result<()>| {
         in_strict_scope(|| capture_roots(request("test/u3", 2), f).map(|(value, _)| value))
     };
-    expect_refusal(
-        under(&|| {
-            root.plan
-                .physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2, 0)
-                .map(|_| ())
-        }),
-        &["physical_uv_terms_by_loops", "R8"],
-    )?;
-    expect_refusal(
-        under(&|| {
-            super::integrate_propagator(&root.graph, &root.model, &vakint, &settings, 2).map(|_| ())
-        }),
-        &["integrate_propagator", "R8"],
-    )?;
+    let terms = root.plan.physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2, 0)?;
+    let bare = super::integrate_propagator(&root.graph, &root.model, &vakint, &settings, 2)?;
+    under(&|| {
+        let inside = root.plan.physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2, 0)?;
+        ensure!(inside == terms, "physical_uv_terms_by_loops under a request differs");
+        let inside = super::integrate_propagator(&root.graph, &root.model, &vakint, &settings, 2)?;
+        ensure!(inside == bare, "integrate_propagator under a request differs");
+        ensure!(sink::refuse_if_requested("row").is_err(), "the request is back after the row entries");
+        Ok(())
+    })?;
     let closed = &root.closed;
     let callback = |tensor: &Atom| -> Result<Atom> {
         Ok(tensor.replace_multiple(&closed.external_routing) * &closed.factor)
