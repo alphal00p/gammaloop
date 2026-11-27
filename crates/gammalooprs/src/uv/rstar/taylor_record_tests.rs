@@ -225,10 +225,11 @@ fn a_hole_that_reads_zero_is_refused_not_dropped() {
 /// of the B L4 skeleton root, its three holes written out: (1) a CONTACT — no
 /// line carries the external momentum, no factor depends on it — is an exact
 /// zero (the control of the nine contact zeros); (2) a record whose only
-/// momentum dependence is a factor of pure grade 1 is empty at grade 2 but
-/// not by the structure the refusal reads: REFUSED while its holes are written
-/// out; (3) the same record with every hole on the opaque form (static
-/// scalars) is an exact zero.
+/// momentum dependence is a factor of pure grade 1 is empty at grade 2 for a
+/// reason that reads no hole coefficient (every hole of uniform grade support,
+/// R16-2 (c)): an exact zero; (3) a hole whose summands have DIFFERENT grade
+/// supports (grades {0} and {1}) in a record empty at grade 2: REFUSED while it
+/// is written out, (4) an exact zero on the opaque form (static scalars).
 #[test]
 fn an_empty_top_grade_is_an_exact_zero_only_by_structure_or_on_the_opaque_form() {
     let (name, text) = FIXTURES.iter().find(|(n, _)| *n == "B-L4-root-B_skeleton_L4_1-id1").unwrap();
@@ -246,22 +247,28 @@ fn an_empty_top_grade_is_an_exact_zero_only_by_structure_or_on_the_opaque_form()
     }
     let mut record = contact.clone();
     assert_eq!(expand(&mut record, Mode::Top, epsilon()).map_err(|d| d.detail), Ok(false), "the contact");
-    // a factor of pure grade 1 (one leg momentum Q(0)) at an ordinary vertex:
-    // the only grade it reaches is 1, never the kept grade 2
     let leg = |h: i64| {
         symbolica::parse!(&format!(
             "gammalooprs::{{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}}::Q(0,spenso::{{spenso::representation,spenso::self_dual}}::mink(gammalooprs::{{}}::dim,gammalooprs::{{spenso::index}}::hedge({h},1)))"
         ))
     };
+    // (2) a factor of pure grade 1 (one leg momentum Q(0)) at an ordinary
+    // vertex: the only grade reached is 1, never the kept grade 2
     let ordinary = contact.vertices.iter().position(|v| !v.rule.starts_with("ins:")).unwrap();
     let mut graded = contact.clone();
     graded.vertices[ordinary].factor = leg(90);
     let mut record = graded.clone();
+    assert_eq!(expand(&mut record, Mode::Top, epsilon()).map_err(|d| d.detail), Ok(false), "uniform holes");
+    // (3) one hole with summands of grades {0} and {1}
+    let mut mixed = contact.clone();
+    mixed.insertions[0].coefficient = &mixed.insertions[0].coefficient * (Atom::num(1) + leg(92));
+    let mut record = mixed.clone();
     match expand(&mut record, Mode::Top, epsilon()) {
         Err(decline) => assert_eq!(decline.code, "rstar_taylor_bounded_zero", "{}", decline.detail),
         Ok(survives) => panic!("decided (survives = {survives}), expected the bounded-zero refusal"),
     }
-    let mut opaque = graded.clone();
+    // (4) the same on the opaque form
+    let mut opaque = mixed.clone();
     for (i, insertion) in opaque.insertions.iter_mut().enumerate() {
         insertion.coefficient = &insertion.coefficient * Atom::var(symbolica::symbol!(format!("gammalooprs::rsigma_r16test{i}")));
     }

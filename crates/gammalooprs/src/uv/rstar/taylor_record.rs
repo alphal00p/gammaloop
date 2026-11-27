@@ -141,6 +141,33 @@ fn fully_opaque(factor: &Atom) -> bool {
     }
 }
 
+/// Whether every summand of `f` (expanded) has the same set of nonzero graded
+/// pieces up to `w` (R16-2 (c)).
+fn uniform_grade_support(f: &Atom, w: u32) -> bool {
+    let support = |t: &Atom| {
+        pieces(t, w)
+            .iter()
+            .enumerate()
+            .filter(|(_, piece)| !piece.is_zero())
+            .map(|(g, _)| g)
+            .collect::<Vec<_>>()
+    };
+    let expanded = f.expand();
+    let AtomView::Add(sum) = expanded.as_view() else {
+        return true;
+    };
+    let mut first = None;
+    for term in sum.iter() {
+        let s = support(&term.to_owned());
+        match &first {
+            None => first = Some(s),
+            Some(f0) if *f0 != s => return false,
+            Some(_) => {}
+        }
+    }
+    true
+}
+
 /// The refusal of a zero that may come from a truncated coefficient (R16-2).
 fn bounded_zero(detail: String) -> Decline {
     Decline::new("rstar_taylor_bounded_zero", detail)
@@ -457,6 +484,11 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
     // ω > 0 is empty by the record's STRUCTURE (a contact), whatever any
     // coefficient is
     let mut lambda_support = false;
+    // R16-2 (c): every summand of each hole has the same grade support (one
+    // q-degree per field: gluon q²g − qq, ghost q², quark slash q), so a
+    // vanishing component removes only unit keys and the emptiness of the kept
+    // grades does not depend on the hole's coefficients
+    let mut holes_uniform = true;
     // a marker on the closing line is its radial weight (vakint): it may not
     // move (vakint refuses it as well)
     let closing_tag = units_tag(spec.edge);
@@ -474,6 +506,9 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
             ));
         }
         lambda_support |= f.contains_symbol(lambda());
+        if is_hole(location) && !uniform_grade_support(&f, w) {
+            holes_uniform = false;
+        }
         if f.is_zero() && is_hole(location) {
             // R16-2: a hole that reads zero is a BOUNDED zero (its truncated
             // series), never an exact one: refused, not dropped
@@ -681,11 +716,13 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
         .collect::<Vec<_>>();
     if patterns.is_empty() {
         // R16-2: an exact zero only INDEPENDENTLY of every truncated
-        // coefficient — a written-out hole is admitted only when the kept
-        // grade is empty by structure (a contact: degree > 0, no moving line,
-        // no location depending on the external momenta); on the opaque form
+        // coefficient — with every hole non-zero (exit above) and of uniform
+        // grade support (c), the emptiness reads no coefficient of a hole;
+        // otherwise a written-out hole is admitted only when the kept grade is
+        // empty by structure (a contact: degree > 0, no moving line, no
+        // location depending on the external momenta); on the opaque form
         // (static scalars) the decision reads no truncated value
-        if written_out_hole && !(w > 0 && moving.is_empty() && !lambda_support) {
+        if written_out_hole && !holes_uniform && !(w > 0 && moving.is_empty() && !lambda_support) {
             return Err(bounded_zero(
                 "no term of the kept grades survives in a record whose hole is written out as its truncated series, and the kept grades are not empty by the record's structure: the zero may come from a truncated coefficient, a bounded zero (R16-2: refused, never dropped)"
                     .into(),
