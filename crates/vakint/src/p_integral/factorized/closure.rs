@@ -195,9 +195,14 @@ pub(crate) fn line_marker(edge: usize) -> Symbol {
 
 /// The scalar symbol `x_c` of a marker on the CLOSING line (the closing
 /// momentum is the head after the cut: `x_c^m` is the radial weight
-/// `ep(head, m)` of every pattern, [`marked_lines`]).
+/// `ep(head, m)` of every pattern, [`marked_lines`]). The name is a literal:
+/// the symbol is created on the first call (where the uncached parse created
+/// it before, so the creation order is unchanged) and read from a static after
+/// that — [`is_marker`] runs at every variable of a contracted scalar, and the
+/// parse per call was a measured overhead (lane-vkcost A: 8 of 27 samples of
+/// the ir-hard record of Q L4 1657).
 pub(crate) fn closing_marker() -> Symbol {
-    crate::p_integral::stages::settings_symbol("vakint::fc_ep_closing")
+    vk_symbol!("vakint::fc_ep_closing")
 }
 
 /// Whether `symbol` is a marker symbol ([`line_marker`] or [`closing_marker`]).
