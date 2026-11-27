@@ -2225,12 +2225,12 @@ fn label_field<'l>(label: &'l str, key: &str) -> Option<&'l str> {
 }
 
 /// Every K3 attempt of a run has the K3 shape (WH-RECORD-FORMAT v1.4 K3 row;
-/// WH-OQ-ANSWERS (c); addendum OQ-24, OQ-25): at least one loop (a zero-loop
-/// term gives no record), depth = loops + the quotient's extra loops and
-/// the value complete through `ε^(depth - loops - 1)`; its text a fixed point
-/// of vakint's writer (round trip); kind closure `externals=independent`;
-/// every external leg scaled, `compensate_mass=0`, `orders=all`, degree
-/// `ω >= 1` (no order-0 correction); one `soft` line per external, `role=root`
+/// WH-OQ-ANSWERS (c); addendum OQ-24, OQ-25): depth = loops + the quotient's
+/// extra loops and the value complete through `ε^(depth - loops - 1)`; its
+/// text a fixed point of vakint's writer (round trip); kind closure
+/// `externals=independent` (a zero-loop term: `conserved`, lane sites2);
+/// every external leg scaled, `compensate_mass=0`, `orders=all`, degree the
+/// label's `ω` (ω = 0 corrections have records); one `soft` line per external, `role=root`
 /// exactly for the scope's root legs (the label's scope: a child scope's
 /// crown, else the graph's external edges); prefactor 1 with
 /// `original_cycles`; no projector and only Lorentz ports (gluonic `h_s`), or
@@ -2313,7 +2313,9 @@ fn k3_shapes(what: &str, graph: &Graph, captured: &[Captured]) -> Result<usize> 
         }
         ensure!(
             (spec.independent_externals || zero_loop_conserved)
-                && taylor.degree >= 1
+                // ω = 0 corrections have records too (efd1ee25db): the
+                // degree is the label's ω (F10, lane sites2)
+                && label_field(&record.label, "omega") == Some(taylor.degree.to_string().as_str())
                 && !taylor.compensate_mass
                 && taylor.orders == TaylorOrders::All
                 && (zero_loop_conserved || taylor.scaled_edges == externals)
