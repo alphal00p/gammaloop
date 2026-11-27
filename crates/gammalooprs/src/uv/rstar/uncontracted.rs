@@ -4162,6 +4162,10 @@ fn build(
     if super::taylor_record::applies(&record)
         && !super::taylor_record::expand(&mut record, super::taylor_record::Mode::Top, site.epsilon)?
     {
+        // the explicit disposition of an exact zero of R*'s Taylor step (no
+        // term of the top grade survives: no record, no capture): a census
+        // key per kind, on the plain and the sink leg alike
+        super::strict::route(&format!("rstar_taylor_zero:{}", kind.as_str()));
         return Ok(None);
     }
     // U8 condition (i): a record carrying gammalooprs::uvind (a function head
