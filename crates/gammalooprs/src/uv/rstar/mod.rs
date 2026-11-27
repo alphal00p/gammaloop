@@ -65,6 +65,8 @@ pub mod strict;
 mod taylor;
 mod taylor_record;
 #[cfg(test)]
+mod ir_closure_tests;
+#[cfg(test)]
 mod taylor_record_tests;
 #[cfg(test)]
 mod tests;

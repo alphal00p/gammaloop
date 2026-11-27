@@ -4159,14 +4159,28 @@ fn build(
     // lane-taylor: R* applies the Taylor step and the mass rearrangement to
     // the record itself (taylor_record.rs): only the top grade at the fixed
     // closing mass (DESIGN §0); vakint receives the pre-expanded record
+    #[cfg(test)]
+    let top_twin = (super::taylor_record::applies(&record) && taylor_mode(kind) == super::taylor_record::Mode::Compensated)
+        .then(|| {
+            let mut twin = record.clone();
+            super::taylor_record::expand(&mut twin, super::taylor_record::Mode::Top, site.epsilon).map(|s| (s, twin))
+        });
     if super::taylor_record::applies(&record)
-        && !super::taylor_record::expand(&mut record, super::taylor_record::Mode::Top, site.epsilon)?
+        && !super::taylor_record::expand(&mut record, taylor_mode(kind), site.epsilon)?
     {
         // the explicit disposition of an exact zero of R*'s Taylor step (no
         // term of the top grade survives: no record, no capture): a census
         // key per kind, on the plain and the sink leg alike
         super::strict::route(&format!("rstar_taylor_zero:{}", kind.as_str()));
         return Ok(None);
+    }
+    #[cfg(test)]
+    if let Some(twin) = top_twin {
+        let differs = match twin {
+            Ok((true, twin)) => twin.to_text().ok() != record.to_text().ok(),
+            _ => true,
+        };
+        super::taylor_record::ir_closure::old_record(differs);
     }
     // U8 condition (i): a record carrying gammalooprs::uvind (a function head
     // vakint's reader refuses) is the designed decline `uvind_head` before it
@@ -4195,6 +4209,20 @@ fn build(
         flavour,
         index_renames,
     }))
+}
+
+/// The mode of R*'s Taylor step for a record of `kind`: the top grade at the
+/// fixed mass. Tests only: the IR closure probe's old route keeps every grade
+/// of a K3 record (`taylor_record::ir_closure`).
+fn taylor_mode(kind: Kind) -> super::taylor_record::Mode {
+    #[cfg(test)]
+    if kind == Kind::IrHard
+        && super::taylor_record::ir_closure::route() == Some(super::taylor_record::ir_closure::Route::Old)
+    {
+        return super::taylor_record::Mode::Compensated;
+    }
+    let _ = kind;
+    super::taylor_record::Mode::Top
 }
 
 /// Lane nocontract (lane-onegraph DESIGN §8, marker form of lane-stages/ep):

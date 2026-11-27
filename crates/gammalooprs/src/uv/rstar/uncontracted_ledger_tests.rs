@@ -57,7 +57,7 @@ const ALL_KINDS: [Kind; 3] = [Kind::Root, Kind::Child, Kind::IrHard];
 // ---------------------------------------------------------------------------
 
 /// The beta's closed metric-root normalisation (as `uncontracted_tests`).
-fn normalization(graph: &Graph) -> ClosedRootNormalization {
+pub(super) fn normalization(graph: &Graph) -> ClosedRootNormalization {
     let external = graph
         .iter_edges()
         .filter_map(|(pair, edge, _)| match pair {

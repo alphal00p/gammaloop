@@ -3384,6 +3384,8 @@ impl<'a> Evaluation<'a> {
         )
         .log(self.graph, id, term.remainder.loops, "uncontracted");
         finish_hook(hook, &attempt.outcome_name());
+        #[cfg(test)]
+        super::taylor_record::ir_closure::hard(call.correction_index, call.term_index, call.attempt, &value);
         Ok((value, remainder.routed_bytes(), linear))
     }
 
@@ -3634,11 +3636,15 @@ impl<'a> Evaluation<'a> {
             .hard
             .take()
             .ok_or_else(|| eyre!("the IR hard remainder is gone"))?;
+        #[cfg(test)]
+        super::taylor_record::ir_closure::set_correction(soft.correction_index);
         let outcome = self.ir_outer_coefficient(&hard, forests, twice / 2, insertion, loops, weight);
         soft.hard = Some(hard);
         soft.seconds += started.elapsed().as_secs_f64();
         match outcome? {
             Ok((coefficient, valuation, uses)) => {
+                #[cfg(test)]
+                super::taylor_record::ir_closure::structure(twice / 2, weight, coefficient.is_zero());
                 soft.needed = soft
                     .needed
                     .max(usize::try_from(-valuation.min(0)).unwrap_or(0));
@@ -3743,7 +3749,7 @@ impl<'a> Evaluation<'a> {
         } else {
             "ir_outer:open_owner"
         });
-        for forest in forests {
+        for (_forest_index, forest) in forests.iter().enumerate() {
             let z = self.ir_forest(forest, insertion, root.as_ref())?;
             if z.is_zero() {
                 continue;
@@ -3760,6 +3766,28 @@ impl<'a> Evaluation<'a> {
             for (order, value) in orders.iter().enumerate() {
                 if value.is_zero() {
                     continue;
+                }
+                // tests: the IR closure probe (taylor_record::ir_closure)
+                #[cfg(test)]
+                {
+                    use super::taylor_record::ir_closure;
+                    if ir_closure::route().is_some() {
+                        ir_closure::soft(ir_closure::SoftOrder {
+                            correction: ir_closure::correction(),
+                            insertion: insertion.clone(),
+                            power,
+                            loops,
+                            weight,
+                            forest: _forest_index,
+                            order,
+                            degree,
+                            pole: measure(value).ok().flatten(),
+                            value: value.clone(),
+                        });
+                    }
+                    if ir_closure::route() == Some(ir_closure::Route::New) && order != degree {
+                        continue;
+                    }
                 }
                 // review 12 finding 6: the block's mass exponent is
                 // a - (H + m) ε, m its analytic weight
