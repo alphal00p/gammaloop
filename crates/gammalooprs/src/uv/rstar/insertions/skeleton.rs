@@ -720,7 +720,7 @@ impl PropagatorInsertionEvaluator {
             .into_owned())
         };
         let bubble_integral = self
-            .integrate_cached(&scalar_bubble(graph)?, vakint, depth)?
+            .unit_bubble(vakint, depth)?
             .replace(function!(GS.emr_mom, 0, W_.x___))
             .with(function!(GS.emr_mom, external, W_.x___));
         let bubble_integral = continued(&bubble_integral)?;

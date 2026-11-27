@@ -107,7 +107,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     sync::{
-        LazyLock,
+        LazyLock, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Instant,
@@ -4863,6 +4863,77 @@ pub(super) fn line_weight_markers(atom: &Atom) -> Atom {
         }
         **out = function!(marker, q, m);
     })
+}
+
+/// lane-rows: the one-loop massless scalar bubble `B` at the external
+/// momentum `Q(0)` (the normalisation of a two-point row and of the tagged
+/// vertex factor `y = B x − K(B)`), through `terms` Laurent terms, as ONE
+/// vakint DIRECT record (two scalar lines, unit factors; nothing is
+/// contracted on the GammaLoop side). Memoised per (terms, settings).
+pub(super) fn unit_bubble_record(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    terms: usize,
+) -> Result<Atom> {
+    static MEMO: std::sync::OnceLock<Mutex<BTreeMap<(usize, String), Atom>>> =
+        std::sync::OnceLock::new();
+    let key = (terms, format!("{:?}|{}|{}", settings.integral_normalization_factor, settings.epsilon_symbol, settings.mu_r_sq_symbol));
+    let memo = MEMO.get_or_init(|| Mutex::new(BTreeMap::new()));
+    if let Some(value) = memo.lock().unwrap().get(&key) {
+        return Ok(value.clone());
+    }
+    let edge = |id: usize, source: Endpoint, target: Endpoint, hedges: (Option<usize>, Option<usize>), momentum: Vec<i64>| FactorizedEdge {
+        id,
+        source,
+        target,
+        source_hedge: hedges.0,
+        target_hedge: hedges.1,
+        particle: "scalar".to_owned(),
+        line: LineKind::Scalar,
+        power: 1,
+        mass_squared: Atom::Zero,
+        momentum,
+        factor: Atom::num(1),
+    };
+    let record = FactorizedNumerator {
+        label: "lane-rows unit scalar bubble".to_owned(),
+        kind: FactorizedKind::Direct,
+        dimension: GS.dim,
+        loop_edges: vec![Some(2)],
+        external_edges: vec![Some(0)],
+        edges: vec![
+            edge(0, Endpoint::External, Endpoint::Vertex(1), (None, Some(0)), vec![0, 1]),
+            edge(1, Endpoint::Vertex(0), Endpoint::External, (Some(1), None), vec![0, 1]),
+            edge(2, Endpoint::Vertex(0), Endpoint::Vertex(1), (Some(2), Some(3)), vec![1, 0]),
+            edge(3, Endpoint::Vertex(0), Endpoint::Vertex(1), (Some(4), Some(5)), vec![-1, -1]),
+        ],
+        vertices: (0..2)
+            .map(|id| FactorizedVertex {
+                id,
+                rule: "bubble".to_owned(),
+                factor: Atom::num(1),
+            })
+            .collect(),
+        ports: Vec::new(),
+        projector: None,
+        prefactor: Prefactor::default(),
+        colour_branch: None,
+        insertions: Vec::new(),
+        record: Some(vakint::p_integral::factorized::DirectRecord {
+            original_cycles: Some((0, 0)),
+            depth: None,
+            weights: Vec::new(),
+        }),
+    };
+    let mut settings = settings.clone();
+    settings.number_of_terms_in_epsilon_expansion = i64::try_from(terms)?;
+    let value = idenso::strict::owned_by_vakint(|| {
+        vakint::p_integral::factorized::evaluate_factorized_ports(vakint, &settings, &record, &Atom::num(1))
+    })
+    .map_err(|error| eyre!("the unit scalar bubble record: {error}"))?
+    .value;
+    memo.lock().unwrap().insert(key, value.clone());
+    Ok(value)
 }
 
 /// lane-rows: the power tag `T` of a row term's analytic line weights.

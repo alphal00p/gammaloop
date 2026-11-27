@@ -437,6 +437,17 @@ impl PropagatorInsertionEvaluator {
         Ok(terms)
     }
 
+    /// lane-rows: the one-loop massless scalar bubble at `Q(0)` through
+    /// `terms` Laurent terms, as a vakint record
+    /// ([`super::super::uncontracted::unit_bubble_record`]).
+    pub(super) fn unit_bubble(&self, vakint: &Vakint, terms: usize) -> Result<Atom> {
+        super::super::uncontracted::unit_bubble_record(
+            vakint,
+            &self.settings.vakint.true_settings(),
+            terms,
+        )
+    }
+
     pub(super) fn unit_scalar_bubble(
         &self,
         insertion: &FeynmanDiagram,
@@ -449,7 +460,7 @@ impl PropagatorInsertionEvaluator {
         };
         let q0 = function!(GS.emr_mom, 0, Minkowski {}.new_rep(GS.dim).to_symbolic([]));
         let unit = self
-            .integrate_cached(&scalar_bubble(insertion)?, vakint, depth)?
+            .unit_bubble(vakint, depth)?
             .replace(function!(SPENSO_TAG.dot, &q0, &q0))
             .with(Atom::num(-1))
             .replace(Atom::var(GS.mu_r_sq))
