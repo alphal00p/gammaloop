@@ -11,10 +11,10 @@
 //! channel markers compared BY NAME (no relabelling). The emitted text must
 //! equal the fixture `input.txt` field by field.
 //!
-//! Every graph run is a check run with `GAMMALOOP_UNCONTRACTED_STRICT` on, and
-//! its `UNCONTRACTED_SUMMARY` lines are checked against the captured attempts:
-//! attempted = captured, compared = attempted - declined, equal = compared,
-//! no error, every decline code one the test lists. A test that reads data
+//! Every graph run is a mode-on run with `GAMMALOOP_UNCONTRACTED_STRICT` on,
+//! and its `UNCONTRACTED_SUMMARY` lines are checked against the captured
+//! attempts: attempted = captured = uncontracted + zero, no error (there are
+//! no designed declines); the diagram's value equals mode off's. A test that reads data
 //! from outside the tree is `#[ignore]` and fails when the data is missing.
 //!
 //! Data: the beta's k2-child, k2-child-ins and k1-root records as already
@@ -73,10 +73,6 @@ const K2_CHILD_VALUE: &str = include_str!("testdata/u7a/k2-child.value.txt");
 const K2_CHILD_INS: &str = include_str!("testdata/u7a/k2-child-ins.input.txt");
 const K2_CHILD_INS_VALUE: &str = include_str!("testdata/u7a/k2-child-ins.value.txt");
 const K2_CHILD_INS_BRANCH: &str = include_str!("testdata/u7a/k2-child-ins.branch.txt");
-
-fn root_and_child() -> Switch {
-    Switch::new(Mode::Check, &[Kind::Root, Kind::Child])
-}
 
 fn on_root_and_child() -> Switch {
     Switch::new(Mode::On, &[Kind::Root, Kind::Child])
@@ -165,9 +161,6 @@ struct Summary {
     attempted: usize,
     uncontracted: usize,
     zero: usize,
-    compared: usize,
-    equal: usize,
-    declined: BTreeMap<String, usize>,
     error: String,
     outcome: String,
 }
@@ -179,23 +172,10 @@ fn summary(line: &str) -> Result<Summary> {
             .ok_or_else(|| eyre!("no {name}= in {line}"))
     };
     let count = |name: &str| -> Result<usize> { Ok(field(name)?.parse()?) };
-    let mut declined = BTreeMap::new();
-    let list = field("declined")?;
-    if list != "none" {
-        for entry in list.split(',') {
-            let (code, n) = entry
-                .rsplit_once(':')
-                .ok_or_else(|| eyre!("bad declined entry {entry}"))?;
-            declined.insert(code.to_owned(), n.parse()?);
-        }
-    }
     Ok(Summary {
         attempted: count("attempted")?,
         uncontracted: count("uncontracted")?,
         zero: count("zero")?,
-        compared: count("compared")?,
-        equal: count("equal")?,
-        declined,
         error: field("error")?.to_owned(),
         outcome: field("outcome")?.to_owned(),
     })
@@ -240,15 +220,17 @@ fn strict_run(
     Ok((value?, captured, summaries))
 }
 
-/// The accounting of one check run: the summary lines agree with the
-/// captured attempts; nothing is an error; every decline has a listed code;
-/// every compared record is equal. Returns (root, child) attempt counts.
+/// The accounting of one run: the summary lines agree with the captured
+/// attempts; nothing is an error; every attempt evaluated or zero
+/// (`allowed` must be empty: there are no designed declines). Returns
+/// (root, child) attempt counts.
 fn assert_accounting(
     what: &str,
     captured: &[Captured],
     summaries: &[String],
     allowed: &[&str],
 ) -> Result<(usize, usize)> {
+    ensure!(allowed.is_empty(), "{what}: designed declines {allowed:?} no longer exist");
     ensure!(
         !summaries.is_empty(),
         "{what}: no UNCONTRACTED_SUMMARY line"
@@ -258,27 +240,11 @@ fn assert_accounting(
         let s = summary(line)?;
         ensure!(s.error == "none", "{what}: errors in {line}");
         ensure!(s.outcome == "ok", "{what}: outcome in {line}");
-        let declined = s.declined.values().sum::<usize>();
         ensure!(
-            s.attempted == s.uncontracted + s.zero + declined,
-            "{what}: attempted != uncontracted + zero + declined in {line}"
+            s.attempted == s.uncontracted + s.zero,
+            "{what}: attempted != uncontracted + zero in {line}"
         );
-        ensure!(
-            s.compared == s.attempted - declined,
-            "{what}: compared != attempted - declined in {line}"
-        );
-        ensure!(
-            s.equal == s.compared,
-            "{what}: not every compared record is equal: {line}"
-        );
-        for code in s.declined.keys() {
-            ensure!(
-                allowed.contains(&code.as_str()),
-                "{what}: decline {code} is not one this test expects: {line}"
-            );
-        }
         total.attempted += s.attempted;
-        total.compared += s.compared;
     }
     ensure!(
         total.attempted == captured.len(),
@@ -286,32 +252,15 @@ fn assert_accounting(
         total.attempted,
         captured.len()
     );
-    let mut compared = 0;
     for attempt in captured {
         let outcome = attempt.outcome.as_str();
-        let declined = outcome
-            .strip_prefix("declined:")
-            .is_some_and(|code| allowed.contains(&code));
         ensure!(
-            outcome == "uncontracted" || outcome == "zero" || declined,
+            outcome == "uncontracted" || outcome == "zero",
             "{what}: {} id {} outcome {outcome}",
             attempt.kind.as_str(),
             attempt.id
         );
-        if attempt.equal.is_some() {
-            ensure!(
-                attempt.equal == Some(true),
-                "{what}: id {} not equal",
-                attempt.id
-            );
-            compared += 1;
-        }
     }
-    ensure!(
-        compared == total.compared,
-        "{what}: {compared} captured comparisons, the summaries say {}",
-        total.compared
-    );
     let roots = captured.iter().filter(|a| a.kind == Kind::Root).count();
     let children = captured.iter().filter(|a| a.kind == Kind::Child).count();
     Ok((roots, children))
@@ -380,31 +329,17 @@ fn compare_fixture(
         equal_through(value, &expected, order)?,
         "{what}: the switch's value differs from value.txt through eps^{order}"
     );
-    let contracted = attempt
-        .contracted
-        .as_ref()
-        .ok_or_else(|| eyre!("{what}: not compared (no check)"))?;
-    ensure!(
-        equal_through(contracted, &expected, order)?,
-        "{what}: today's value differs from value.txt (not this branch)"
-    );
-    ensure!(
-        attempt.equal == Some(true),
-        "{what}: check equal={:?}",
-        attempt.equal
-    );
     eprintln!(
-        "U7A_ORACLE_K2 {what} id={} insertions={} identical={:?} value_zero={}",
+        "U7A_ORACLE_K2 {what} id={} insertions={} value_zero={}",
         attempt.id,
         ours.insertions.len(),
-        attempt.identical,
         expected.is_zero()
     );
     Ok(ours)
 }
 
-/// A diagram in check (strict, accounted) and on (strict) mode: on == off.
-fn check_and_on(
+/// A diagram in mode on (strict, accounted): on == off.
+fn on_equals_off(
     what: &str,
     vakint: &Vakint,
     diagram: &feynkit_graph::FeynmanDiagram,
@@ -412,27 +347,9 @@ fn check_and_on(
 ) -> Result<Vec<Captured>> {
     let (off, nothing, _) = strict_run(vakint, diagram, Switch::OFF)?;
     ensure!(nothing.is_empty(), "{what}: off reports nothing");
-    let (checked, captured, summaries) = strict_run(vakint, diagram, root_and_child())?;
-    ensure!(checked == off, "{what}: check returns today's value");
+    let (on, captured, summaries) = strict_run(vakint, diagram, on_root_and_child())?;
     let (roots, children) = assert_accounting(what, &captured, &summaries, allowed)?;
     ensure!(children > 0, "{what}: no child record attempted");
-    let (on, on_captured, on_summaries) = strict_run(vakint, diagram, on_root_and_child())?;
-    ensure!(
-        on_captured.iter().all(|a| a.outcome == "uncontracted"
-            || a.outcome == "zero"
-            || a.outcome
-                .strip_prefix("declined:")
-                .is_some_and(|c| allowed.contains(&c))),
-        "{what}: on mode outcomes {:?}",
-        on_captured
-            .iter()
-            .map(|a| a.outcome.clone())
-            .collect::<Vec<_>>()
-    );
-    ensure!(
-        on_summaries.iter().all(|l| l.contains(" error=none ")),
-        "{what}: on mode errors {on_summaries:?}"
-    );
     ensure!(
         atoms_equal(&on, &off),
         "{what}: on differs from off\noff {off}\non  {on}"
@@ -461,7 +378,7 @@ fn k2_child_from_the_graph() -> Result<()> {
         let (vertices, edges) = factors_of(&[&root, &child]);
         let diagram = branch_from(L2_22_DOT, &vertices, &edges)?;
         let vakint = Vakint::new()?;
-        let captured = check_and_on("L2 22", &vakint, &diagram, &[])?;
+        let captured = on_equals_off("L2 22", &vakint, &diagram, &[])?;
         let ours = compare_fixture(
             "k2-child",
             Kind::Child,
@@ -502,7 +419,7 @@ fn k2_child_ins_from_the_graph() -> Result<()> {
         let (vertices, edges) = factors_of_site(K2_CHILD_INS_BRANCH)?;
         let diagram = branch_from(L3_36_DOT, &vertices, &edges)?;
         let vakint = Vakint::new()?;
-        let captured = check_and_on("L3 36", &vakint, &diagram, &[])?;
+        let captured = on_equals_off("L3 36", &vakint, &diagram, &[])?;
         let ours = compare_fixture(
             "k2-child-ins",
             Kind::Child,
@@ -551,7 +468,7 @@ fn k2_children_of_l4_40_42_49() -> Result<()> {
             } else {
                 &[]
             };
-            let captured = check_and_on(diagram, &vakint, &branch, allowed)?;
+            let captured = on_equals_off(diagram, &vakint, &branch, allowed)?;
             for i in 1..=7 {
                 compare_fixture(
                     &format!("{diagram} {i}"),
@@ -603,11 +520,10 @@ fn k2_children_of_l4_40_42_49() -> Result<()> {
                     let nonzero = attempt.value.as_ref().is_some_and(|v| !v.is_zero());
                     two_nonzero += usize::from(nonzero);
                     eprintln!(
-                        "U7A_ORACLE_K2 {diagram} child id={} insertions={} pole_order={order} outcome={} equal={:?} value_zero={}",
+                        "U7A_ORACLE_K2 {diagram} child id={} insertions={} pole_order={order} outcome={} value_zero={}",
                         attempt.id,
                         value.insertions.len(),
                         attempt.outcome,
-                        attempt.equal,
                         !nonzero
                     );
                 }
@@ -763,9 +679,9 @@ fn child_attempt(
     })
 }
 
-fn declined(attempt: &uncontracted::Attempt) -> Option<String> {
+fn refusal_code(attempt: &uncontracted::Attempt) -> Option<String> {
     match &attempt.outcome {
-        Outcome::Declined(decline) => Some(decline.code.clone()),
+        Outcome::Error(decline) => Some(decline.code.clone()),
         _ => None,
     }
 }
@@ -818,7 +734,7 @@ fn site_child_mass_symbol_in_its_insertion_declines() -> Result<()> {
             let delta = &case.delta * (Atom::num(1) + &mass);
             let attempt = child_attempt(&case, &delta, None, None)?;
             ensure!(
-                declined(&attempt).as_deref() == Some("insertion_mass_symbol"),
+                refusal_code(&attempt).as_deref() == Some("insertion_mass_symbol"),
                 "mass {mass}: outcome {:?}",
                 attempt.outcome
             );
@@ -832,9 +748,9 @@ fn site_child_mass_symbol_in_its_insertion_declines() -> Result<()> {
 }
 
 /// A child closed by a spinor chain that is not a closed pair (two open
-/// bispinor slots): declined `vakint:open_spinor` (designed), no value.
+/// bispinor slots): vakint's open-spinor refusal, an error, no value.
 #[test]
-fn site_child_open_spinor_chain_declines() -> Result<()> {
+fn site_child_open_spinor_chain_is_an_error() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         assume_defaults()?;
@@ -854,7 +770,8 @@ fn site_child_open_spinor_chain_declines() -> Result<()> {
         let attempt = child_attempt(&case, &case.delta, Some((chain, data)), None)?;
         eprintln!("U7A_ORACLE_K2 open spinor chain: {:?}", attempt.outcome);
         ensure!(
-            declined(&attempt).as_deref() == Some("vakint:open_spinor"),
+            matches!(&attempt.outcome, Outcome::Error(decline)
+                if decline.code == "vakint:Closure" && decline.detail.contains("is not a Lorentz slot")),
             "open spinor chain: outcome {:?}",
             attempt.outcome
         );

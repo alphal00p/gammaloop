@@ -1,12 +1,12 @@
 //! U7a delta, lane A (accounting): the per-diagram ledger of
 //! `GAMMALOOP_UNCONTRACTED_NUMERATOR` ([`super::uncontracted_ledger`]):
 //!
-//! * R2-I1 (helper VH round 2): strict is the only behaviour of on and
-//!   check; `GAMMALOOP_UNCONTRACTED_STRICT=0` is refused;
+//! * R2-I1 (helper VH round 2): strict is the only behaviour of on;
+//!   `GAMMALOOP_UNCONTRACTED_STRICT=0` is refused;
 //! * U7a.1 (Astra's U7a verdict finding 1): the switch's checkpoint
-//!   identity, the resume evidence, check mode's coverage rule (an
-//!   all-declined diagram-kind fails unless named), Δ-cache hits as their own
-//!   disposition, check mode with the PINT6 dump refused;
+//!   identity, the resume evidence, Δ-cache hits as their own disposition,
+//!   the PINT6 dump refused (the check mode, its exceptions and the designed
+//!   declines are removed, tag `pre-removal/designed-declines`);
 //! * U7a.4 (finding 4, R2-M2, R2-M3): one disposition line per diagram and
 //!   kind (also when nothing is expected), the summary per diagram, the
 //!   child records' evaluation path;
@@ -44,7 +44,7 @@ use super::{
     boundary::{BoundaryMode, ClosedRootNormalization, with_boundary_mode},
     recursive_tests::{colour_factored, load, settings},
     uncontracted::{self, Captured, Kind, Mode, Switch, with_capture, with_switch},
-    uncontracted_ledger::{self as ledger, DiagramLedger, Exception, Exceptions, Resumed},
+    uncontracted_ledger::{self as ledger, DiagramLedger, Resumed},
 };
 
 pub(super) const L2_22: &str = include_str!("testdata/u7a/l2-d22.dot");
@@ -237,16 +237,8 @@ fn init(
     strict: Option<&str>,
     timing: Option<&str>,
     pint6: impl FnOnce() -> bool,
-    exceptions: Option<&str>,
 ) -> std::result::Result<ledger::Initialised, String> {
-    ledger::initialise(
-        switch,
-        strict,
-        timing,
-        || ledger::Routes::PRODUCTION,
-        pint6,
-        exceptions,
-    )
+    ledger::initialise(switch, strict, timing, || ledger::Routes::PRODUCTION, pint6)
 }
 
 /// Tests that set the switch's environment: only in a process of their own.
@@ -276,12 +268,12 @@ fn strict_is_the_only_behaviour() {
     // values-and-off finding 2)
     for switch in [
         Switch::new(Mode::On, &ROOT_CHILD),
-        Switch::new(Mode::Check, &ROOT_CHILD),
+        Switch::new(Mode::On, &ROOT_CHILD),
     ] {
-        assert!(init(switch, Some("0"), None, || false, None).is_err());
-        assert!(init(switch, Some("1"), None, || false, None).is_ok());
+        assert!(init(switch, Some("0"), None, || false).is_err());
+        assert!(init(switch, Some("1"), None, || false).is_ok());
     }
-    assert!(init(Switch::OFF, Some("0"), None, || false, None).is_ok());
+    assert!(init(Switch::OFF, Some("0"), None, || false).is_ok());
 }
 
 /// `GAMMALOOP_UNCONTRACTED_STRICT=0` refuses the switch where it
@@ -307,8 +299,7 @@ fn strict_zero_in_the_environment_is_refused() -> Result<()> {
 }
 
 /// An error outcome in mode on fails the diagram (at the base it fell back
-/// to today's path unless STRICT=1), and so in check mode; a designed
-/// decline still falls back to today's path.
+/// to today's path unless STRICT=1); there are no designed declines.
 #[test]
 fn on_mode_error_fails_the_diagram() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
@@ -317,8 +308,8 @@ fn on_mode_error_fails_the_diagram() -> Result<()> {
         let off = run(L2_22, Switch::OFF, None, None)?.value?;
         let clean = run(L2_22, on, None, None)?;
         ensure!(agree(&clean.value?, &off), "on differs from off");
-        for mode in [Mode::On, Mode::Check] {
-            let failed = ledger::with_fault(Kind::Root, "routing", false, || {
+        for mode in [Mode::On] {
+            let failed = ledger::with_fault(Kind::Root, "routing", || {
                 run(L2_22, Switch::new(mode, &ROOT_CHILD), None, None)
             })?;
             let error = match failed.value {
@@ -350,32 +341,6 @@ fn on_mode_error_fails_the_diagram() -> Result<()> {
                 mode.as_str()
             );
         }
-        // every root record declined: mode on applies the all-declined rule
-        // (pre-review of the U7a delta, finding 7), so the decline is named
-        let named = Exceptions {
-            entries: vec![Exception {
-                graph: graph_name(L2_22)?,
-                kind: Kind::Root,
-                code: "zero_loops".into(),
-                reason: "the test's designed decline".into(),
-            }],
-            digest: Some("test".into()),
-        };
-        let declined = ledger::with_exceptions(named, || {
-            ledger::with_fault(Kind::Root, "zero_loops", true, || {
-                run(L2_22, on, None, None)
-            })
-        })?;
-        ensure!(
-            agree(&declined.value?, &off),
-            "a designed decline must take today's path"
-        );
-        let root = disposition(&declined.lines, Kind::Root)?;
-        ensure!(
-            field(root, "outcome") == Some("excepted")
-                && field(root, "declined").is_some_and(|d| d.starts_with("zero_loops:")),
-            "{root}"
-        );
         Ok(())
     })
 }
@@ -385,56 +350,24 @@ fn on_mode_error_fails_the_diagram() -> Result<()> {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn check_with_the_pint6_dump_and_inert_lists_are_refused() {
-    let check = Switch::new(Mode::Check, &ROOT_CHILD);
-    let error = init(check, None, None, || true, None).unwrap_err();
-    assert!(error.contains("PINT6_CLOSURE_DUMP"), "{error}");
-    // mode on too (pre-review of the U7a delta, finding 7: every record
-    // would decline, a setting-wide fallback)
-    let error = init(
-        Switch::new(Mode::On, &ROOT_CHILD),
-        None,
-        None,
-        || true,
-        None,
-    )
-    .unwrap_err();
+fn the_pint6_dump_and_inert_lists_are_refused() {
+    // every record would keep today's path (pre-review of the U7a delta,
+    // finding 7: a setting-wide fallback)
+    let error = init(Switch::new(Mode::On, &ROOT_CHILD), None, None, || true).unwrap_err();
     assert!(error.contains("PINT6_CLOSURE_DUMP"), "{error}");
     // a list without a kind this build emits would build no record
-    assert!(
-        init(
-            Switch::new(Mode::Check, &[Kind::Insertion]),
-            None,
-            None,
-            || false,
-            None
-        )
-        .is_err()
-    );
-    // an exception list is read in on and check (a missing file refused)
-    assert!(
-        init(
-            Switch::new(Mode::On, &ROOT_CHILD),
-            None,
-            None,
-            || false,
-            Some("/nonexistent")
-        )
-        .is_err()
-    );
-    assert!(init(check, None, None, || false, Some("/nonexistent")).is_err());
-    assert!(init(Switch::OFF, None, None, || true, Some("/nonexistent")).is_ok());
+    assert!(init(Switch::new(Mode::On, &[Kind::Insertion]), None, None, || false).is_err());
+    assert!(init(Switch::OFF, None, None, || true).is_ok());
 }
 
-/// Check mode with `PINT6_CLOSURE_DUMP` from the environment: refused where
-/// the switch initialises (at the base every record declined `pint6_dump`
-/// and the check passed with zero comparisons).
+/// Mode on with `PINT6_CLOSURE_DUMP` from the environment: refused where
+/// the switch initialises (at the base every record declined `pint6_dump`).
 #[test]
-fn check_with_the_pint6_dump_in_the_environment_is_refused() -> Result<()> {
+fn the_pint6_dump_in_the_environment_is_refused() -> Result<()> {
     own_process()?;
     let dump = std::env::temp_dir().join(format!("u7a-ledger-pint6-{}", std::process::id()));
     unsafe {
-        std::env::set_var(uncontracted::VARIABLE, "check:root,child");
+        std::env::set_var(uncontracted::VARIABLE, "on:root,child");
         std::env::set_var("PINT6_CLOSURE_DUMP", &dump);
     }
     let refused = super::validate_uncontracted();
@@ -442,7 +375,7 @@ fn check_with_the_pint6_dump_in_the_environment_is_refused() -> Result<()> {
     let _ = std::fs::remove_dir_all(&dump);
     let error = refused
         .err()
-        .ok_or_else(|| eyre!("check mode initialised with the PINT6 dump"))?;
+        .ok_or_else(|| eyre!("mode on initialised with the PINT6 dump"))?;
     ensure!(format!("{error}").contains("pint6_dump"), "{error}");
     ensure!(
         read.is_err(),
@@ -457,81 +390,25 @@ fn check_with_the_pint6_dump_in_the_environment_is_refused() -> Result<()> {
 
 #[test]
 fn identity_names_mode_kinds_and_strictness() {
-    let none = Exceptions::default();
-    assert_eq!(ledger::identity_of(Switch::OFF, &none), None);
+    assert_eq!(ledger::identity_of(Switch::OFF), None);
     assert_eq!(
-        ledger::identity_of(Switch::new(Mode::Check, &ROOT_CHILD), &none).as_deref(),
-        Some("check:root,child:strict")
+        ledger::identity_of(Switch::new(Mode::On, &ROOT_CHILD)).as_deref(),
+        Some("on:root,child:strict")
     );
     assert_eq!(
-        ledger::identity_of(Switch::new(Mode::On, &[Kind::Root]), &none).as_deref(),
+        ledger::identity_of(Switch::new(Mode::On, &[Kind::Root])).as_deref(),
         Some("on:root:strict")
     );
     // inert kinds do not change what is built; quotient is emitted (lane
     // quotient) and named
     assert_eq!(
-        ledger::identity_of(Switch::new(Mode::On, &[Kind::Root, Kind::Insertion]), &none),
-        ledger::identity_of(Switch::new(Mode::On, &[Kind::Root]), &none)
+        ledger::identity_of(Switch::new(Mode::On, &[Kind::Root, Kind::Insertion])),
+        ledger::identity_of(Switch::new(Mode::On, &[Kind::Root]))
     );
     assert_eq!(
-        ledger::identity_of(Switch::new(Mode::On, &[Kind::Root, Kind::Quotient]), &none).as_deref(),
+        ledger::identity_of(Switch::new(Mode::On, &[Kind::Root, Kind::Quotient])).as_deref(),
         Some("on:root,quotient:strict")
     );
-    // a named exception of a designed local decline (the single-propagator
-    // shape `one_loop_tree_cut` is a record since lane sites' site 2, so it
-    // is no designed code any more: `insertion_mass_symbol` stands in)
-    let named = ledger::parse_exceptions(
-        "# graph\tkind\tcode\treason\nB_self_energy_L4_0049\troot\tinsertion_mass_symbol\ta reference mass in an insertion\n",
-    )
-    .unwrap();
-    assert_eq!(
-        named.entries,
-        vec![Exception {
-            graph: "B_self_energy_L4_0049".into(),
-            kind: Kind::Root,
-            code: "insertion_mass_symbol".into(),
-            reason: "a reference mass in an insertion".into(),
-        }]
-    );
-    for designed in [
-        "vakint:projector_inhomogeneous",
-        "vakint:all_massive",
-        "pint6_dump",
-        "insertion_mass_symbol",
-    ] {
-        let text = format!("g\tchild\t{designed}\twhy\n");
-        assert!(ledger::parse_exceptions(&text).is_ok(), "{designed}");
-    }
-    // an error is never excepted: a code that is not a designed refusal
-    // (lane B's `routing`, `crown`, `sigma`, a vakint variant) is refused,
-    // never silently inert
-    for error in [
-        "vakint:Closure",
-        "routing",
-        "crown",
-        "sigma",
-        "unknown_masters",
-    ] {
-        let text = format!("g\troot\t{error}\twhy\n");
-        let refused = ledger::parse_exceptions(&text).unwrap_err();
-        assert!(refused.contains("not a designed refusal"), "{refused}");
-    }
-    let check = ledger::identity_of(Switch::new(Mode::Check, &ROOT_CHILD), &named).unwrap();
-    assert!(
-        check.starts_with("check:root,child:strict:exceptions=") && check.len() > 40,
-        "{check}"
-    );
-    // on reads the list too (its all-declined rule, pre-review finding 7)
-    let on = ledger::identity_of(Switch::new(Mode::On, &ROOT_CHILD), &named).unwrap();
-    assert!(on.starts_with("on:root,child:strict:exceptions="), "{on}");
-    for bad in [
-        "g\troot\tcode\n",
-        "g\tnot-a-kind\tcode\twhy\n",
-        "g\troot\t\twhy\n",
-        "g\troot\tcode\t \n",
-    ] {
-        assert!(ledger::parse_exceptions(bad).is_err(), "{bad:?}");
-    }
 }
 
 /// A reused record is reported checked only with matching dispositions;
@@ -541,22 +418,21 @@ fn identity_names_mode_kinds_and_strictness() {
 fn resumed_records_need_matching_evidence() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
-        let check = Switch::new(Mode::Check, &ROOT_CHILD);
-        let on = Switch::new(Mode::On, &ROOT_CHILD);
+        let check = Switch::new(Mode::On, &ROOT_CHILD);
         let fresh = run(L2_22, check, None, Some("000022"))?;
         let _ = fresh.value?;
         let evidence = fresh
             .evidence
-            .ok_or_else(|| eyre!("a closed check ledger returns its dispositions"))?;
+            .ok_or_else(|| eyre!("a closed ledger returns its dispositions"))?;
         ensure!(
             evidence["schema"] == ledger::EVIDENCE_SCHEMA
-                && evidence["identity"] == "check:root,child:strict"
+                && evidence["identity"] == "on:root,child:strict"
                 && evidence["outcome"] == "ok",
             "{evidence:#}"
         );
-        let on_evidence = run(L2_22, on, None, Some("000022"))?
+        let root_evidence = run(L2_22, Switch::new(Mode::On, &[Kind::Root]), None, Some("000022"))?
             .evidence
-            .ok_or_else(|| eyre!("no on-mode dispositions"))?;
+            .ok_or_else(|| eyre!("no on:root dispositions"))?;
         let mut failed = evidence.clone();
         failed["outcome"] = serde_json::json!("error");
         let graph = graph_name(L2_22)?;
@@ -574,14 +450,14 @@ fn resumed_records_need_matching_evidence() -> Result<()> {
                 let original = disposition(&fresh.lines, kind)?;
                 ensure!(
                     count(saved, "expected") == count(original, "expected")
-                        && count(saved, "compared") == count(original, "compared")
+                        && count(saved, "uncontracted") == count(original, "uncontracted")
                         && field(saved, "outcome") == Some("ok"),
                     "{saved}\n{original}"
                 );
             }
             for (saved, reason) in [
                 (None, "no_evidence"),
-                (Some(&on_evidence), "identity:on:root,child:strict"),
+                (Some(&root_evidence), "identity:on:root:strict"),
                 (Some(&failed), "outcome:error"),
             ] {
                 ensure!(
@@ -620,16 +496,15 @@ fn resumed_records_need_matching_evidence() -> Result<()> {
 fn one_line_per_diagram_and_kind() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
-        let check = Switch::new(Mode::Check, &ALL_KINDS);
+        let check = Switch::new(Mode::On, &ALL_KINDS);
         let single = run(L2_22, check, None, None)?;
         let _ = single.value?;
         for kind in ALL_KINDS {
             let line = disposition(&single.lines, kind)?;
-            let accounted = count(line, "compared") + count(line, "cache_hit");
+            let accounted =
+                count(line, "uncontracted") + count(line, "zero") + count(line, "cache_hit");
             ensure!(
-                field(line, "outcome") == Some("ok")
-                    && field(line, "declined") == Some("none")
-                    && accounted == count(line, "expected"),
+                field(line, "outcome") == Some("ok") && accounted == count(line, "expected"),
                 "{line}"
             );
             ensure!(
@@ -652,7 +527,7 @@ fn one_line_per_diagram_and_kind() -> Result<()> {
         // a kind without records in the diagram (no insertion surrogate in an
         // insertion-free graph; L2_22 has a decorated quotient record): its
         // lines still exist
-        let none = run(L2_22, Switch::new(Mode::Check, &[Kind::Surrogate]), None, None)?;
+        let none = run(L2_22, Switch::new(Mode::On, &[Kind::Surrogate]), None, None)?;
         let _ = none.value?;
         let only = lines_of(&none.lines, "UNCONTRACTED_DISPOSITION ");
         ensure!(
@@ -681,119 +556,15 @@ fn one_line_per_diagram_and_kind() -> Result<()> {
     })
 }
 
-/// A diagram-kind whose every record declines fails check mode (at the base
-/// it passed with zero comparisons, Astra's pint6 receipt), unless the
-/// run's exception list names each of its codes for that graph and kind.
-#[test]
-fn all_declined_kind_fails_check_unless_named() -> Result<()> {
-    with_production_piece_limit(|| -> Result<()> {
-        test_initialise()?;
-        let check = Switch::new(Mode::Check, &ROOT_CHILD);
-        let graph = graph_name(L2_22)?;
-        let declined = || {
-            ledger::with_fault(Kind::Root, "zero_loops", true, || {
-                run(L2_22, check, None, None)
-            })
-        };
-        let failed = declined()?;
-        let error = failed
-            .value
-            .err()
-            .ok_or_else(|| eyre!("an all-declined root passed check mode"))?;
-        ensure!(format!("{error:#}").contains("none compared"), "{error:#}");
-        let root = disposition(&failed.lines, Kind::Root)?;
-        ensure!(
-            field(root, "outcome") == Some("uncovered") && count(root, "compared") == 0,
-            "{root}"
-        );
-        let named = |graph: &str, code: &str| Exceptions {
-            entries: vec![Exception {
-                graph: graph.to_owned(),
-                kind: Kind::Root,
-                code: code.to_owned(),
-                reason: "the test's designed decline".to_owned(),
-            }],
-            digest: Some("test".to_owned()),
-        };
-        // another code or another graph does not name it
-        for exceptions in [
-            named(&graph, "pint6_dump"),
-            named("another_graph", "zero_loops"),
-        ] {
-            let other = ledger::with_exceptions(exceptions, declined)?;
-            ensure!(
-                other.value.is_err(),
-                "an exception for another code or graph"
-            );
-        }
-        let excepted = ledger::with_exceptions(named(&graph, "zero_loops"), declined)?;
-        let _ = excepted.value?;
-        let root = disposition(&excepted.lines, Kind::Root)?;
-        ensure!(
-            field(root, "outcome") == Some("excepted")
-                && field(root, "excepted").is_some_and(|e| e.starts_with("zero_loops:")),
-            "{root}"
-        );
-        // the child kind is compared as usual
-        let child = disposition(&excepted.lines, Kind::Child)?;
-        ensure!(
-            field(child, "outcome") == Some("ok") && count(child, "compared") > 0,
-            "{child}"
-        );
-        Ok(())
-    })
-}
-
-/// Astra's all-declined CHECK receipt at the full hook: with the PINT6 dump
-/// every record declines `pint6_dump`; check mode now fails the diagram (at
-/// the base it returned today's value with `compared=0 ... outcome=ok`;
-/// the environment's check switch refuses the combination outright, above).
-#[test]
-fn pint6_dump_check_with_every_record_declined_fails() -> Result<()> {
-    own_process()?;
-    let dump = std::env::temp_dir().join(format!("u7a-ledger-declined-{}", std::process::id()));
-    unsafe {
-        std::env::set_var("PINT6_CLOSURE_DUMP", &dump);
-    }
-    let outcome = with_production_piece_limit(|| -> Result<Run> {
-        test_initialise()?;
-        run(L2_22, Switch::new(Mode::Check, &ROOT_CHILD), None, None)
-    });
-    let _ = std::fs::remove_dir_all(&dump);
-    let declined = outcome?;
-    ensure!(
-        declined
-            .captured
-            .iter()
-            .all(|attempt| attempt.outcome == "declined:pint6_dump")
-            && !declined.captured.is_empty(),
-        "every record declines pint6_dump"
-    );
-    ensure!(
-        declined.value.is_err(),
-        "a check with zero comparisons passed"
-    );
-    for kind in ROOT_CHILD {
-        let line = disposition(&declined.lines, kind)?;
-        ensure!(
-            field(line, "outcome") == Some("uncovered")
-                && count(line, "compared") == 0
-                && field(line, "declined").is_some_and(|d| d.starts_with("pint6_dump:")),
-            "{line}"
-        );
-    }
-    Ok(())
-}
-
 /// A Δ-cache hit is its own disposition: the hit counts the fill's records
 /// with the fill's dispositions (expected does not depend on the cache
 /// order; at the base a hit skipped them silently); a hit whose fill left no
-/// note (an off fill) is unchecked and fails check mode.
+/// note (an off fill) is unchecked and fails the diagram.
 #[test]
 fn delta_cache_hits_count_the_fill() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
-        let check = Switch::new(Mode::Check, &ROOT_CHILD);
+        let check = Switch::new(Mode::On, &ROOT_CHILD);
         let cache = Arc::new(CountertermCache::default());
         let fill = run(L2_22, check, Some(cache.clone()), None)?;
         let _ = fill.value?;
@@ -801,13 +572,13 @@ fn delta_cache_hits_count_the_fill() -> Result<()> {
         let _ = hit.value?;
         let filled = disposition(&fill.lines, Kind::Child)?;
         let served = disposition(&hit.lines, Kind::Child)?;
-        ensure!(count(filled, "compared") > 0, "{filled}");
+        ensure!(count(filled, "uncontracted") > 0, "{filled}");
         ensure!(
             count(served, "expected") == count(filled, "expected")
                 && count(served, "attempted") == 0
                 && count(served, "cache_hit") == count(filled, "expected")
                 && field(served, "cache_hit_fill")
-                    == Some(format!("compared:{}", count(filled, "expected")).as_str())
+                    == Some(format!("taken:{}", count(filled, "expected")).as_str())
                 && field(served, "outcome") == Some("ok"),
             "{filled}\n{served}"
         );
@@ -828,7 +599,7 @@ fn delta_cache_hits_count_the_fill() -> Result<()> {
         let unchecked = run(L2_22, check, Some(mixed), None)?;
         ensure!(
             unchecked.value.is_err(),
-            "a check served by an off fill passed"
+            "a run served by an off fill passed"
         );
         let served = disposition(&unchecked.lines, Kind::Child)?;
         ensure!(
@@ -850,7 +621,7 @@ fn delta_cache_hits_count_the_fill() -> Result<()> {
 fn child_records_name_their_parent_forest() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
-        let checked = run(L3_36, Switch::new(Mode::Check, &ROOT_CHILD), None, None)?;
+        let checked = run(L3_36, Switch::new(Mode::On, &ROOT_CHILD), None, None)?;
         let _ = checked.value?;
         let mut kinds = BTreeSet::new();
         for attempt in &checked.captured {
@@ -958,14 +729,13 @@ fn occurrences_pair_off_and_on_uniquely() -> Result<()> {
 }
 
 /// Lane sites: a zero-loop term of an IR hard part (Δ(γ) alone) is a record
-/// like every other K3 term (vakint's zero-loop closure record): in check
-/// mode it is expected, attempted and compared EQUAL with today's value;
-/// nothing is listed as `no_record=`.
+/// like every other K3 term (vakint's zero-loop closure record): it is
+/// expected, attempted and taken; nothing is listed as `no_record=`.
 #[test]
 fn k3_zero_loop_terms_are_records_equal_to_todays_value() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
-        let checked = run(L3_36, Switch::new(Mode::Check, &ALL_KINDS), None, None)?;
+        let checked = run(L3_36, Switch::new(Mode::On, &ALL_KINDS), None, None)?;
         let _ = checked.value?;
         let line = disposition(&checked.lines, Kind::IrHard)?;
         let k3 = checked
@@ -978,10 +748,8 @@ fn k3_zero_loop_terms_are_records_equal_to_todays_value() -> Result<()> {
         ensure!(
             field(line, "no_record") == Some("none")
                 && count(line, "expected") == records
-                && count(line, "compared") == records
-                && count(line, "equal") == records
+                && count(line, "uncontracted") + count(line, "zero") == records
                 && zero_loops > 0
-                && field(line, "declined") == Some("none")
                 && field(line, "outcome") == Some("ok"),
             "{records} K3 records ({zero_loops} with zero loops): {line}"
         );
@@ -1005,21 +773,21 @@ fn a_kind_whose_route_is_off_is_refused() {
         ir_hard_child,
         ..ledger::Routes::PRODUCTION
     };
-    for mode in [Mode::Check, Mode::On] {
+    for mode in [Mode::On] {
         let child = Switch::new(mode, &[Kind::Child]);
-        let error = ledger::initialise(child, None, None, || routes(false, true), || false, None)
+        let error = ledger::initialise(child, None, None, || routes(false, true), || false)
             .unwrap_err();
         assert!(error.contains("GAMMALOOP_UV_CHILDREN=massive"), "{error}");
         let ir_hard = Switch::new(mode, &[Kind::IrHard]);
-        let error = ledger::initialise(ir_hard, None, None, || routes(true, false), || false, None)
+        let error = ledger::initialise(ir_hard, None, None, || routes(true, false), || false)
             .unwrap_err();
         assert!(error.contains("GAMMALOOP_IR_HARD"), "{error}");
         // the kinds whose routes are on, and root (always produced)
         assert!(
-            ledger::initialise(child, None, None, || routes(true, false), || false, None).is_ok()
+            ledger::initialise(child, None, None, || routes(true, false), || false).is_ok()
         );
         assert!(
-            ledger::initialise(ir_hard, None, None, || routes(false, true), || false, None).is_ok()
+            ledger::initialise(ir_hard, None, None, || routes(false, true), || false).is_ok()
         );
         assert!(
             ledger::initialise(
@@ -1027,8 +795,7 @@ fn a_kind_whose_route_is_off_is_refused() {
                 None,
                 None,
                 || routes(false, false),
-                || false,
-                None
+                || false
             )
             .is_ok()
         );
@@ -1040,8 +807,7 @@ fn a_kind_whose_route_is_off_is_refused() {
             None,
             None,
             || panic!("off reads the routes"),
-            || false,
-            None
+            || false
         )
         .is_ok()
     );
@@ -1060,7 +826,7 @@ fn a_quotient_route_other_than_rstar_is_refused() {
         ir_quotient,
         ..ledger::Routes::PRODUCTION
     };
-    for mode in [Mode::Check, Mode::On] {
+    for mode in [Mode::On] {
         for kinds in [
             &[Kind::Root][..],
             &[Kind::Child],
@@ -1075,7 +841,7 @@ fn a_quotient_route_other_than_rstar_is_refused() {
                 (IrQuotient::Auto, "auto"),
             ] {
                 let error =
-                    ledger::initialise(switch, None, None, || routes(Ok(route)), || false, None)
+                    ledger::initialise(switch, None, None, || routes(Ok(route)), || false)
                         .unwrap_err();
                 assert!(
                     error.contains(&format!("GAMMALOOP_IR_QUOTIENT={name} is refused"))
@@ -1089,8 +855,7 @@ fn a_quotient_route_other_than_rstar_is_refused() {
                     None,
                     None,
                     || routes(Ok(IrQuotient::Rstar)),
-                    || false,
-                    None
+                    || false
                 )
                 .is_ok()
             );
@@ -1100,7 +865,6 @@ fn a_quotient_route_other_than_rstar_is_refused() {
                 None,
                 || routes(Err("GAMMALOOP_IR_QUOTIENT must be one of ...".into())),
                 || false,
-                None,
             )
             .unwrap_err();
             assert!(error.contains("GAMMALOOP_IR_QUOTIENT must be"), "{error}");
@@ -1117,7 +881,7 @@ fn a_quotient_route_other_than_rstar_is_refused() {
 fn the_normalisation_must_be_msbar() {
     let mut uv = settings();
     assert!(uncontracted::settings_refusal(&uv.vakint).is_ok());
-    for mode in [Mode::Check, Mode::On, Mode::Off] {
+    for mode in [Mode::On, Mode::Off] {
         let switch = if mode == Mode::Off {
             Switch::OFF
         } else {
@@ -1136,10 +900,10 @@ fn the_normalisation_must_be_msbar() {
         uv.vakint.normalization = name.into();
         let refusal = uncontracted::settings_refusal(&uv.vakint).unwrap_err();
         assert!(
-            refusal.code == "vakint_normalization" && !refusal.designed,
+            refusal.code == "vakint_normalization",
             "{name}: {refusal:?}"
         );
-        for mode in [Mode::Check, Mode::On] {
+        for mode in [Mode::On] {
             let error = with_switch(Switch::new(mode, &ROOT_CHILD), || {
                 super::validate_uncontracted_settings(&uv)
             })
@@ -1177,7 +941,7 @@ fn the_evaluation_methods_must_be_rustred_or_forcer() {
             "{accepted:?}"
         );
         assert!(
-            with_switch(Switch::new(Mode::Check, &ROOT_CHILD), || {
+            with_switch(Switch::new(Mode::On, &ROOT_CHILD), || {
                 super::validate_uncontracted_settings(&uv)
             })
             .is_ok()
@@ -1193,10 +957,10 @@ fn the_evaluation_methods_must_be_rustred_or_forcer() {
         uv.vakint.evaluation_methods = methods(refused);
         let refusal = uncontracted::settings_refusal(&uv.vakint).unwrap_err();
         assert!(
-            refusal.code == "vakint_evaluation_methods" && !refusal.designed,
+            refusal.code == "vakint_evaluation_methods",
             "{refused:?}: {refusal:?}"
         );
-        for mode in [Mode::Check, Mode::On] {
+        for mode in [Mode::On] {
             let error = with_switch(Switch::new(mode, &ROOT_CHILD), || {
                 super::validate_uncontracted_settings(&uv)
             })
@@ -1213,19 +977,15 @@ fn the_evaluation_methods_must_be_rustred_or_forcer() {
 
 /// values-and-off 2: the timing switch is validated at the initialisation in
 /// every mode (at 6c492c9ddc a bad value started and then panicked in every
-/// diagram); STRICT is read only with the switch on or check.
+/// diagram); STRICT is read only with the switch on.
 #[test]
 fn the_timing_switch_is_validated_at_start_up() {
-    for switch in [
-        Switch::OFF,
-        Switch::new(Mode::On, &ROOT_CHILD),
-        Switch::new(Mode::Check, &ROOT_CHILD),
-    ] {
-        let error = init(switch, None, Some("yes"), || false, None).unwrap_err();
+    for switch in [Switch::OFF, Switch::new(Mode::On, &ROOT_CHILD)] {
+        let error = init(switch, None, Some("yes"), || false).unwrap_err();
         assert!(error.contains(ledger::TIMING_VARIABLE), "{error}");
         for accepted in [None, Some(""), Some("0"), Some("1"), Some(" on ")] {
             assert!(
-                init(switch, None, accepted, || false, None).is_ok(),
+                init(switch, None, accepted, || false).is_ok(),
                 "{accepted:?}"
             );
         }
@@ -1236,127 +996,34 @@ fn the_timing_switch_is_validated_at_start_up() {
 
 /// The dispositions of a section's K3 records by the correction's end
 /// (refusal-integrity 2 and 4, values-and-off 1; pre-review findings 3 and
-/// 4): in mode on a value the route then discarded is the error
-/// `ir_hard_route:<head>` and fails the diagram, never `taken`; check mode
-/// keeps its comparisons there; an exhausted guard budget declines the
-/// correction's records (`ir_hard_guard:budget`, designed); a panic or an
-/// error the guard caught makes every record of the correction the error
-/// `ir_hard_guard:<panic|error>` and fails the diagram.
+/// 4): a value the route then discarded is the error `ir_hard_route:<head>`
+/// and fails the diagram, never `taken`.
 #[test]
 fn a_declined_correction_reclassifies_its_records() -> Result<()> {
     use super::uncontracted_ledger::{Section, SectionEnd};
     test_initialise()?;
     let ir_hard = [Kind::Root, Kind::Child, Kind::IrHard];
-    // (mode, end, completed records, interrupted, expected line fields, close ok)
-    let cases: [(Mode, SectionEnd, usize, usize, &[(&str, &str)], bool); 8] = [
-        (
-            Mode::On,
-            SectionEnd::Kept,
-            2,
-            0,
-            &[("declined", "none"), ("outcome", "ok")],
-            true,
-        ),
+    // (end, completed records, expected line fields, close ok)
+    let cases: [(SectionEnd, usize, &[(&str, &str)], bool); 2] = [
+        (SectionEnd::Kept, 2, &[("error", "none"), ("outcome", "ok")], true),
         // pre-review finding 4: a route decline after taken values is an
-        // error in mode on
+        // error
         (
-            Mode::On,
             SectionEnd::RouteDeclined("moments:not_a_polynomial".into()),
             2,
-            0,
-            &[
-                ("declined", "none"),
-                ("error", "ir_hard_route:moments:2"),
-                ("outcome", "error"),
-            ],
-            false,
-        ),
-        (
-            Mode::Check,
-            SectionEnd::RouteDeclined("depth:3".into()),
-            2,
-            0,
-            &[("declined", "none"), ("compared", "2"), ("outcome", "ok")],
-            true,
-        ),
-        (
-            Mode::On,
-            SectionEnd::GuardBudget,
-            1,
-            1,
-            // every record declined: mode on's all-declined rule (pre-review
-            // finding 7) fails it unless named
-            &[
-                ("declined", "ir_hard_guard:budget:2"),
-                ("outcome", "uncovered"),
-            ],
-            false,
-        ),
-        (
-            Mode::Check,
-            SectionEnd::GuardBudget,
-            1,
-            1,
-            &[
-                ("declined", "ir_hard_guard:budget:1"),
-                ("compared", "1"),
-                ("outcome", "ok"),
-            ],
-            true,
-        ),
-        // check mode: the record's today's path failed on the budget inside
-        // the guard (counted unchecked by the hook): declined with the budget
-        (
-            Mode::Check,
-            SectionEnd::GuardBudget,
-            0,
-            0,
-            &[
-                ("declined", "ir_hard_guard:budget:1"),
-                ("unchecked", "0"),
-                ("outcome", "uncovered"),
-            ],
-            false,
-        ),
-        // every record of a section the guard failed is the error, inside
-        // a record or after them (pre-review finding 3)
-        (
-            Mode::On,
-            SectionEnd::GuardFailure("panic:index_out_of_bounds".into()),
-            1,
-            1,
-            &[("error", "ir_hard_guard:panic:2"), ("outcome", "error")],
-            false,
-        ),
-        (
-            Mode::Check,
-            SectionEnd::GuardFailure("error:taylor".into()),
-            2,
-            0,
-            &[
-                ("error", "ir_hard_guard:error:2"),
-                ("compared", "0"),
-                ("outcome", "error"),
-            ],
+            &[("error", "ir_hard_route:moments:2"), ("outcome", "error")],
             false,
         ),
     ];
-    for (mode, end, completed, interrupted, fields, close_ok) in cases {
-        with_switch(Switch::new(mode, &ir_hard), || -> Result<()> {
+    for (end, completed, fields, close_ok) in cases {
+        with_switch(Switch::new(Mode::On, &ir_hard), || -> Result<()> {
             let _ = ledger::take_lines();
             let diagram = DiagramLedger::open("review_section", "000009")
                 .ok_or_else(|| eyre!("no ledger"))?;
             let section = Section::open().ok_or_else(|| eyre!("no section"))?;
-            for _ in 0..completed + interrupted {
-                ledger::expect(Kind::IrHard);
-            }
             for _ in 0..completed {
-                ledger::record_value(Kind::IrHard, mode);
-            }
-            if completed + interrupted == 0 {
-                // the hook's report of an attempt whose today's path failed
                 ledger::expect(Kind::IrHard);
-                ledger::record_unchecked(Kind::IrHard);
+                ledger::record_value(Kind::IrHard);
             }
             let _ = section.close(end.clone());
             let closed = diagram.close(true);
@@ -1365,36 +1032,13 @@ fn a_declined_correction_reclassifies_its_records() -> Result<()> {
             for (key, value) in fields {
                 ensure!(
                     field(line, key) == Some(*value),
-                    "{} {end:?}: {key}={value} expected: {line}",
-                    mode.as_str()
+                    "{end:?}: {key}={value} expected: {line}"
                 );
             }
-            ensure!(
-                count(line, "expected") == (completed + interrupted).max(1),
-                "{} {end:?}: {line}",
-                mode.as_str()
-            );
-            ensure!(
-                closed.is_ok() == close_ok,
-                "{} {end:?}: close {closed:?}",
-                mode.as_str()
-            );
+            ensure!(count(line, "expected") == completed, "{end:?}: {line}");
+            ensure!(closed.is_ok() == close_ok, "{end:?}: close {closed:?}");
             Ok(())
         })?;
-    }
-    // the guard's budget is the one designed section code (an exception
-    // may name it); the route's declines and the guard's failures are errors
-    // (pre-review findings 3 and 4)
-    assert!(uncontracted::is_designed_code("ir_hard_guard:budget"));
-    for code in [
-        "ir_hard_guard:panic",
-        "ir_hard_route:",
-        "ir_hard_route:a:b",
-        "ir_hard_route:moments",
-        "ir_hard_route:depth",
-        "ir_hard_route:panic",
-    ] {
-        assert!(!uncontracted::is_designed_code(code), "{code}");
     }
     // vakint's text of an exhausted scoped budget (the guard's budget)
     assert!(uncontracted::is_budget_text(
@@ -1412,7 +1056,7 @@ fn a_declined_correction_reclassifies_its_records() -> Result<()> {
 #[test]
 fn inert_remainders_are_listed() -> Result<()> {
     test_initialise()?;
-    with_switch(Switch::new(Mode::Check, &ROOT_CHILD), || -> Result<()> {
+    with_switch(Switch::new(Mode::On, &ROOT_CHILD), || -> Result<()> {
         let _ = ledger::take_lines();
         let diagram =
             DiagramLedger::open("review_inert", "000004").ok_or_else(|| eyre!("no ledger"))?;
@@ -1436,7 +1080,7 @@ fn inert_remainders_are_listed() -> Result<()> {
 /// (on and check); an enabled kind's key is unchanged, and off has no suffix.
 #[test]
 fn inert_scope_child_keys_are_their_own() {
-    let check = Switch::new(Mode::Check, &ROOT_CHILD);
+    let check = Switch::new(Mode::On, &ROOT_CHILD);
     let on = Switch::new(Mode::On, &ROOT_CHILD);
     assert_eq!(with_switch(check, uncontracted::cache_key_suffix), None);
     assert_eq!(
@@ -1467,77 +1111,31 @@ fn inert_scope_child_keys_are_their_own() {
 // `uncontracted_prereview_tests`)
 // ---------------------------------------------------------------------------
 
-/// Finding 5: a comparison counted `compared` that did not agree is an
-/// error outcome and fails the diagram, whether or not the hook raised it.
+/// Finding 6: the run tally. An enabled kind with nothing taken over the
+/// run fails it; a nonzero diagram with nothing taken in any kind fails it;
+/// a record without the run's evidence fails it; the totals are printed per
+/// kind.
 #[test]
-fn a_compared_record_that_did_not_agree_is_an_error() -> Result<()> {
+fn the_run_fails_a_kind_with_nothing_taken() -> Result<()> {
     test_initialise()?;
-    with_switch(Switch::new(Mode::Check, &ROOT_CHILD), || -> Result<()> {
-        for (equal, outcome) in [(true, "ok"), (false, "error")] {
-            let _ = ledger::take_lines();
-            let diagram = DiagramLedger::open("prereview_equal", "000005")
-                .ok_or_else(|| eyre!("no ledger"))?;
-            ledger::expect(Kind::Root);
-            ledger::record_compared(Kind::Root, equal);
-            ledger::expect(Kind::Child);
-            ledger::record_compared(Kind::Child, true);
-            let closed = diagram.close(true);
-            let lines = ledger::take_lines();
-            let root = disposition(&lines, Kind::Root)?;
-            ensure!(
-                field(root, "outcome") == Some(outcome) && closed.is_ok() == equal,
-                "equal={equal}: {root} ({closed:?})"
-            );
-            if !equal {
-                let error = format!("{:#}", closed.unwrap_err());
-                ensure!(error.contains("did not agree"), "{error}");
-            }
-        }
-        Ok(())
-    })
-}
-
-/// Finding 6: the run-level exception row is `*<TAB><kind><TAB>none_compared`
-/// only (the graph `*` takes that code, the code takes graph `*`).
-#[test]
-fn run_level_exception_rows() {
-    let row =
-        ledger::parse_exceptions("*\tir-hard\tnone_compared\tno IR correction of order >= 1\n")
-            .unwrap();
-    assert_eq!(row.entries[0].graph, "*");
-    for bad in [
-        "*\troot\tone_loop_tree_cut\twhy\n",
-        "g\troot\tnone_compared\twhy\n",
-    ] {
-        assert!(ledger::parse_exceptions(bad).is_err(), "{bad:?}");
-    }
-}
-
-/// Finding 6: the run tally. An enabled kind with nothing compared over the
-/// run fails it unless the run-level row names it; a nonzero diagram with
-/// nothing compared in any kind fails it; a record without the run's
-/// evidence fails it; the totals are printed per kind.
-#[test]
-fn the_run_fails_a_kind_with_nothing_compared() -> Result<()> {
-    test_initialise()?;
-    let check = Switch::new(Mode::Check, &ALL_KINDS);
+    let check = Switch::new(Mode::On, &ALL_KINDS);
     let evidence = |identity: Option<String>, ir_hard: serde_json::Value| {
         serde_json::json!({
             "schema": ledger::EVIDENCE_SCHEMA, "identity": identity, "graph": "g",
             "diagram": "000001", "outcome": "ok", "inert": {},
             "kinds": {
-                "root": {"expected": 2, "attempted": 2, "uncontracted": 2, "zero": 0, "equal": 2,
-                         "classes": {"compared": 2}, "outcome": "ok"},
-                "child": {"expected": 3, "attempted": 1, "uncontracted": 1, "zero": 0, "equal": 1,
-                          "hit_equal": 2, "classes": {"compared": 1, "hit:compared": 2}, "outcome": "ok"},
+                "root": {"expected": 2, "attempted": 2, "uncontracted": 2, "zero": 0,
+                         "classes": {"taken": 2}, "outcome": "ok"},
+                "child": {"expected": 3, "attempted": 1, "uncontracted": 1, "zero": 0,
+                          "classes": {"taken": 1, "hit:taken": 2}, "outcome": "ok"},
                 "ir-hard": ir_hard,
             },
         })
     };
     let none = serde_json::json!({"expected": 0, "attempted": 0, "uncontracted": 0, "zero": 0,
-                                  "equal": 0, "classes": {}, "outcome": "ok"});
+                                  "classes": {}, "outcome": "ok"});
     let compared = serde_json::json!({"expected": 1, "attempted": 1, "uncontracted": 1, "zero": 0,
-                                      "equal": 1, "classes": {"compared": 1}, "outcome": "ok"});
+                                      "classes": {"taken": 1}, "outcome": "ok"});
     with_switch(check, || -> Result<()> {
         let identity = ledger::current_identity();
         // nothing ir-hard over the run: a failure naming the kind
@@ -1549,34 +1147,24 @@ fn the_run_fails_a_kind_with_nothing_compared() -> Result<()> {
         );
         let failures = tally.failures();
         ensure!(
-            failures.len() == 1 && failures[0].contains("kind ir-hard: no record compared"),
+            failures.len() == 1 && failures[0].contains("kind ir-hard: no record taken"),
             "{failures:#?}"
         );
         ensure!(
             tally
                 .fields()
-                .contains("child:expected=3,compared=1,hit_compared=2,"),
+                .contains("child:expected=3,taken=1,hit_taken=2,"),
             "{}",
             tally.fields()
         );
-        // one compared ir-hard record anywhere in the run passes it
+        // one taken ir-hard record anywhere in the run passes it
         tally.add(
             "g/000002",
             Some(&evidence(identity.clone(), compared.clone())),
             true,
         );
         ensure!(tally.failures().is_empty(), "{:#?}", tally.failures());
-        // a run-level row accepts the kind
-        let row = ledger::parse_exceptions("*\tir-hard\tnone_compared\tthe test\n")
-            .map_err(|error| eyre!(error))?;
-        ledger::with_exceptions(row, || -> Result<()> {
-            let identity = ledger::current_identity();
-            let mut tally = ledger::RunTally::new().ok_or_else(|| eyre!("no tally"))?;
-            tally.add("g/000001", Some(&evidence(identity, none.clone())), true);
-            ensure!(tally.failures().is_empty(), "{:#?}", tally.failures());
-            Ok(())
-        })?;
-        // a nonzero diagram with nothing compared in any kind; a record
+        // a nonzero diagram with nothing taken in any kind; a record
         // without evidence; evidence of another identity
         let empty = serde_json::json!({
             "schema": ledger::EVIDENCE_SCHEMA, "identity": identity, "graph": "z",
@@ -1608,7 +1196,7 @@ fn the_run_fails_a_kind_with_nothing_compared() -> Result<()> {
         let failures = tally.failures();
         // with a partial kind list the diagram rule does not apply (the
         // kind-level rule does)
-        let partial = with_switch(Switch::new(Mode::Check, &[Kind::IrHard]), || {
+        let partial = with_switch(Switch::new(Mode::On, &[Kind::IrHard]), || {
             let identity = ledger::current_identity();
             let mut tally = ledger::RunTally::new().expect("a tally");
             let empty = serde_json::json!({
@@ -1620,7 +1208,7 @@ fn the_run_fails_a_kind_with_nothing_compared() -> Result<()> {
             tally.failures()
         });
         ensure!(
-            partial.len() == 1 && partial[0].contains("kind ir-hard: no record compared"),
+            partial.len() == 1 && partial[0].contains("kind ir-hard: no record taken"),
             "{partial:#?}"
         );
         ensure!(
@@ -1634,179 +1222,14 @@ fn the_run_fails_a_kind_with_nothing_compared() -> Result<()> {
     })
 }
 
-/// Item B (helper VH 2's `k5_beta_ledger_misses_settings_wide_root_declines`,
-/// without the K5 code): one kind with records of two classes (frame shapes,
-/// as a K5 surrogate's K1 roots and K2 children). Every K1 record declines
-/// by a setting's code (`open_root`) while the K2 records compare: the
-/// kind-wide all-declined rule passes it (compared > 0), the class rule
-/// must fail the diagram, in check and in on. Controls: a class that
-/// declines by a graph code (`one_loop_tree_cut`) or that has one record
-/// compared passes; an exception naming the code accepts it (`excepted`).
-#[test]
-fn a_setting_wide_decline_of_one_record_class_fails() -> Result<()> {
-    test_initialise()?;
-    let named = |code: &str| Exceptions {
-        entries: vec![Exception {
-            graph: "setting_wide".to_owned(),
-            kind: Kind::Root,
-            code: code.to_owned(),
-            reason: "the test's setting".to_owned(),
-        }],
-        digest: Some("test".to_owned()),
-    };
-    for mode in [Mode::Check, Mode::On] {
-        with_switch(Switch::new(mode, &ROOT_CHILD), || -> Result<()> {
-            // (K1 declines, K1 evaluated, exceptions) -> the diagram passes
-            let cases: [(&[&str], usize, Option<Exceptions>, Option<&str>); 5] = [
-                (&["open_root"; 3], 0, None, None),
-                (
-                    &["open_root", "open_root", "one_loop_tree_cut"],
-                    0,
-                    None,
-                    None,
-                ),
-                (&["one_loop_tree_cut"; 3], 0, None, Some("ok")),
-                (&["open_root"; 2], 1, None, Some("ok")),
-                (
-                    &["open_root"; 3],
-                    0,
-                    Some(named("open_root")),
-                    Some("excepted"),
-                ),
-            ];
-            for (declines, evaluated, exceptions, passes) in cases {
-                let what = format!("{} {declines:?} + {evaluated} evaluated", mode.as_str());
-                let run = || -> Result<(Result<Option<serde_json::Value>>, Vec<String>)> {
-                    let _ = ledger::take_lines();
-                    let diagram = DiagramLedger::open("setting_wide", "000007")
-                        .ok_or_else(|| eyre!("no ledger"))?;
-                    for code in declines {
-                        ledger::record_shaped(Kind::Root, "K1", Some(code), mode);
-                    }
-                    for _ in 0..evaluated {
-                        ledger::record_shaped(Kind::Root, "K1", None, mode);
-                    }
-                    for _ in 0..2 {
-                        ledger::record_shaped(Kind::Root, "K2", None, mode);
-                    }
-                    ledger::record_shaped(Kind::Child, "K2", None, mode);
-                    let closed = diagram.close(true);
-                    Ok((closed, ledger::take_lines()))
-                };
-                let (closed, lines) = match exceptions {
-                    Some(exceptions) => ledger::with_exceptions(exceptions, run)?,
-                    None => run()?,
-                };
-                let root = disposition(&lines, Kind::Root)?;
-                match passes {
-                    Some(outcome) => ensure!(
-                        closed.is_ok() && field(root, "outcome") == Some(outcome),
-                        "{what}: {root} ({closed:?})"
-                    ),
-                    None => {
-                        let error = format!(
-                            "{:#}",
-                            closed
-                                .err()
-                                .ok_or_else(|| eyre!("{what}: the diagram passed: {root}"))?
-                        );
-                        ensure!(
-                            error.contains("K1-shaped records declined")
-                                && error.contains("setting-caused")
-                                && field(root, "outcome") == Some("uncovered"),
-                            "{what}: {error} / {root}"
-                        );
-                    }
-                }
-            }
-            Ok(())
-        })?;
-    }
-    Ok(())
-}
-
-/// Item B, the run tally and the resume: saved evidence whose K1 class all
-/// declined by a setting's code (K2 compared) fails the run tally and is
-/// not reused (recomputed); one K1 record compared, or the kind excepted,
-/// passes.
-#[test]
-fn the_run_and_the_resume_fail_a_setting_wide_class() -> Result<()> {
-    test_initialise()?;
-    with_switch(Switch::new(Mode::Check, &ROOT_CHILD), || -> Result<()> {
-        let identity = ledger::current_identity();
-        let evidence = |k1: serde_json::Value, outcome: &str| {
-            let k1_records = k1.as_object().map_or(0, |classes| {
-                classes.values().filter_map(|n| n.as_u64()).sum::<u64>()
-            });
-            let mut classes = serde_json::Map::new();
-            for (class, n) in k1.as_object().into_iter().flatten() {
-                classes.insert(class.clone(), n.clone());
-            }
-            let k1_compared = k1["compared"].as_u64().unwrap_or(0);
-            classes.insert("compared".to_owned(), serde_json::json!(2 + k1_compared));
-            serde_json::json!({
-                "schema": ledger::EVIDENCE_SCHEMA, "identity": identity, "graph": "g",
-                "diagram": "000001", "outcome": "ok", "inert": {},
-                "kinds": {
-                    "root": {"expected": 2 + k1_records, "attempted": 2 + k1_records,
-                             "uncontracted": 2 + k1_compared, "zero": 0, "equal": 2 + k1_compared,
-                             "classes": classes, "shapes": {"K1": k1, "K2": {"compared": 2}},
-                             "outcome": outcome},
-                    "child": {"expected": 1, "attempted": 1, "uncontracted": 1, "zero": 0,
-                              "equal": 1, "classes": {"compared": 1},
-                              "shapes": {"K2": {"compared": 1}}, "outcome": "ok"},
-                },
-            })
-        };
-        let setting = evidence(serde_json::json!({"declined:open_root": 3}), "ok");
-        let mut tally = ledger::RunTally::new().ok_or_else(|| eyre!("no tally"))?;
-        tally.add("g/000001", Some(&setting), true);
-        let failures = tally.failures();
-        ensure!(
-            failures.len() == 1
-                && failures[0].contains("kind root: all 3 K1-shaped records over the run declined")
-                && failures[0].contains("open_root:3"),
-            "{failures:#?}"
-        );
-        match ledger::resumed("g", "000001", Some(&setting)) {
-            Resumed::Unchecked(reason) if reason == "verdict:root:uncovered" => {}
-            other => return Err(eyre!("the setting-wide evidence was reused: {other:?}")),
-        }
-        // one K1 record compared, anywhere in the run, passes; so does an
-        // excepted kind
-        let mixed = evidence(
-            serde_json::json!({"declined:open_root": 2, "compared": 1}),
-            "ok",
-        );
-        ensure!(
-            ledger::resumed("g", "000001", Some(&mixed)) == Resumed::Checked,
-            "the mixed evidence"
-        );
-        let mut tally = ledger::RunTally::new().ok_or_else(|| eyre!("no tally"))?;
-        tally.add("g/000001", Some(&mixed), true);
-        ensure!(tally.failures().is_empty(), "{:#?}", tally.failures());
-        let mut tally = ledger::RunTally::new().ok_or_else(|| eyre!("no tally"))?;
-        tally.add(
-            "g/000001",
-            Some(&evidence(
-                serde_json::json!({"declined:open_root": 3}),
-                "excepted",
-            )),
-            true,
-        );
-        ensure!(tally.failures().is_empty(), "{:#?}", tally.failures());
-        Ok(())
-    })
-}
-
 /// Review of the follow-ups (ledger lens, finding 1): evidence written
 /// before the record classes existed (`u7a-disposition.v2`, no `shapes`:
 /// e.g. helper VH 2's K5 binaries, 16 K1 roots `declined:open_root` and 35
 /// K2 children compared in one kind) deserialised with an empty shape map,
 /// so the class rule saw nothing and the resume and the run tally accepted
 /// it (an import across pipeline fingerprints reaches both). The schema is
-/// bumped: such evidence is recomputed (`reason=schema:`) and fails the
-/// tally.
+/// bumped (v4: no check mode, no designed declines): such evidence is
+/// recomputed (`reason=schema:`) and fails the tally.
 #[test]
 fn evidence_without_record_classes_is_not_reused() -> Result<()> {
     test_initialise()?;
@@ -1814,17 +1237,17 @@ fn evidence_without_record_classes_is_not_reused() -> Result<()> {
         ledger::EVIDENCE_SCHEMA != "u7a-disposition.v2",
         "the schema that wrote no record classes is still current"
     );
-    with_switch(Switch::new(Mode::Check, &ROOT_CHILD), || -> Result<()> {
+    with_switch(Switch::new(Mode::On, &ROOT_CHILD), || -> Result<()> {
         let identity = ledger::current_identity();
         let old = serde_json::json!({
             "schema": "u7a-disposition.v2", "identity": identity, "graph": "g",
             "diagram": "000001", "outcome": "ok", "inert": {},
             "kinds": {
                 "root": {"expected": 51, "attempted": 51, "uncontracted": 35, "zero": 0,
-                         "equal": 35, "classes": {"compared": 35, "declined:open_root": 16},
+                         "classes": {"taken": 35, "declined:open_root": 16},
                          "outcome": "ok"},
                 "child": {"expected": 1, "attempted": 1, "uncontracted": 1, "zero": 0,
-                          "equal": 1, "classes": {"compared": 1}, "outcome": "ok"},
+                          "classes": {"taken": 1}, "outcome": "ok"},
             },
         });
         match ledger::resumed("g", "000001", Some(&old)) {
@@ -1844,76 +1267,6 @@ fn evidence_without_record_classes_is_not_reused() -> Result<()> {
                 .any(|failure| failure.contains("g/000001: a record without the run's evidence")),
             "{failures:#?}"
         );
-        // the same counts under the current schema, with their classes, fail
-        // by the class rule (not reused, and the tally fails the class)
-        let mut current = old.clone();
-        current["schema"] = serde_json::json!(ledger::EVIDENCE_SCHEMA);
-        current["kinds"]["root"]["shapes"] =
-            serde_json::json!({"K1": {"declined:open_root": 16}, "K2": {"compared": 35}});
-        current["kinds"]["child"]["shapes"] = serde_json::json!({"K2": {"compared": 1}});
-        ensure!(
-            matches!(
-                ledger::resumed("g", "000001", Some(&current)),
-                Resumed::Unchecked(_)
-            ),
-            "the current evidence with a setting-wide class was reused"
-        );
-        Ok(())
-    })
-}
-
-/// Review of the follow-ups (ledger lens, finding 2): a [`Section`]'s
-/// reclassification moves the records in the record classes too. Mode on,
-/// one kind with two classes: K1 taken outside the section (the kind-wide
-/// rule sees a taken record), and inside an IR correction whose guard
-/// budget ran out one K2 record declined by a setting's code (`open_root`)
-/// and one K2 record taken. The budget makes the taken K2 record
-/// `declined:ir_hard_guard:budget`; with the class map left at `taken`
-/// the K2 class looked evidenced and the diagram passed. Now every K2
-/// record declined, one by a setting's code: the class rule fails it. The
-/// saved evidence carries the moved classes. Control: the same with the
-/// K2 decline a graph code passes.
-#[test]
-fn a_section_reclassifies_the_record_classes_too() -> Result<()> {
-    use super::uncontracted_ledger::{Section, SectionEnd};
-    test_initialise()?;
-    with_switch(Switch::new(Mode::On, &ROOT_CHILD), || -> Result<()> {
-        for (code, fails) in [("open_root", true), ("one_loop_tree_cut", false)] {
-            let _ = ledger::take_lines();
-            let diagram = DiagramLedger::open("section_shapes", "000005")
-                .ok_or_else(|| eyre!("no ledger"))?;
-            ledger::record_shaped(Kind::Root, "K1", None, Mode::On);
-            ledger::record_shaped(Kind::Child, "K2", None, Mode::On);
-            let section = Section::open().ok_or_else(|| eyre!("no section"))?;
-            ledger::record_shaped(Kind::Root, "K2", Some(code), Mode::On);
-            ledger::record_shaped(Kind::Root, "K2", None, Mode::On);
-            section.close(SectionEnd::GuardBudget)?;
-            let closed = diagram.close(true);
-            let lines = ledger::take_lines();
-            let root = disposition(&lines, Kind::Root)?;
-            if fails {
-                let error = format!(
-                    "{:#}",
-                    closed
-                        .err()
-                        .ok_or_else(|| eyre!("{code}: the diagram passed: {root}"))?
-                );
-                ensure!(
-                    error.contains("K2-shaped records declined")
-                        && field(root, "outcome") == Some("uncovered"),
-                    "{code}: {error} / {root}"
-                );
-            } else {
-                let evidence = closed?.ok_or_else(|| eyre!("no evidence"))?;
-                let k2 = &evidence["kinds"]["root"]["shapes"]["K2"];
-                ensure!(
-                    field(root, "outcome") == Some("ok")
-                        && k2["declined:ir_hard_guard:budget"] == 1
-                        && k2["taken"].is_null(),
-                    "{code}: {root} / {k2}"
-                );
-            }
-        }
         Ok(())
     })
 }
@@ -1933,7 +1286,7 @@ fn the_ir_dirac_closure_off_is_refused_with_ir_hard() {
         ir_dirac,
         ..ledger::Routes::PRODUCTION
     };
-    for mode in [Mode::Check, Mode::On] {
+    for mode in [Mode::On] {
         for kinds in [&[Kind::IrHard][..], &ALL_KINDS] {
             let switch = Switch::new(mode, kinds);
             let error = ledger::initialise(
@@ -1942,7 +1295,6 @@ fn the_ir_dirac_closure_off_is_refused_with_ir_hard() {
                 None,
                 || routes(Ok(IrDiracMode::Off)),
                 || false,
-                None,
             )
             .unwrap_err();
             assert!(
@@ -1952,7 +1304,7 @@ fn the_ir_dirac_closure_off_is_refused_with_ir_hard() {
             );
             for accepted in [IrDiracMode::On, IrDiracMode::Check] {
                 assert!(
-                    ledger::initialise(switch, None, None, || routes(Ok(accepted)), || false, None)
+                    ledger::initialise(switch, None, None, || routes(Ok(accepted)), || false)
                         .is_ok(),
                     "{accepted:?}"
                 );
@@ -1963,7 +1315,6 @@ fn the_ir_dirac_closure_off_is_refused_with_ir_hard() {
                 None,
                 || routes(Err("GAMMALOOP_IR_DIRAC_CLOSURE must be unset, ...".into())),
                 || false,
-                None,
             )
             .unwrap_err();
             assert!(
@@ -1977,8 +1328,7 @@ fn the_ir_dirac_closure_off_is_refused_with_ir_hard() {
                 None,
                 None,
                 || routes(Ok(IrDiracMode::Off)),
-                || false,
-                None
+                || false
             )
             .is_ok()
         );

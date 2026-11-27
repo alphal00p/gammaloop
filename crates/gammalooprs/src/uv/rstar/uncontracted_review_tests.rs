@@ -54,10 +54,6 @@ const L2_22_DOT: &str = include_str!("testdata/u7a/l2-d22.dot");
 const L3_16_DOT: &str = include_str!("testdata/u7a/l3-d016.dot");
 const L3_36_DOT: &str = include_str!("testdata/u7a/l3-d036.dot");
 
-fn check() -> Switch {
-    Switch::new(Mode::Check, &ROOT_CHILD)
-}
-
 fn on() -> Switch {
     Switch::new(Mode::On, &ROOT_CHILD)
 }
@@ -179,7 +175,7 @@ fn mass_decline_never_masks_a_routing_error_elsewhere() -> Result<()> {
                     )
                 };
                 let (value, captured) =
-                    with_insertion_hook(hook.clone(), || root_run(&diagram, check()))?;
+                    with_insertion_hook(hook.clone(), || root_run(&diagram, on()))?;
                 ensure!(
                     done.borrow().is_some(),
                     "{name}: the mutation found no edge"
@@ -191,7 +187,7 @@ fn mass_decline_never_masks_a_routing_error_elsewhere() -> Result<()> {
                     .collect::<Vec<_>>();
                 ensure!(
                     value.is_err(),
-                    "{name} genuine_mass={genuine}: a misrouted record passed the check ({outcomes:?})"
+                    "{name} genuine_mass={genuine}: a misrouted record passed ({outcomes:?})"
                 );
                 ensure!(
                     outcomes.iter().any(|o| o.starts_with("error:"))
@@ -244,7 +240,7 @@ fn inert_scope_fill_never_serves_an_ordinary_child() -> Result<()> {
                 plan.uv_child_closure,
             )
         };
-        for switch in [check(), on()] {
+        for switch in [on()] {
             with_switch(switch, || {
                 with_boundary_mode(BoundaryMode::On, false, || -> Result<()> {
                     let mut seen = Vec::new();
@@ -302,7 +298,7 @@ fn inert_scope_fill_never_serves_an_ordinary_child() -> Result<()> {
 #[test]
 fn close_fails_on_an_error_or_an_undisposed_record() -> Result<()> {
     test_initialise()?;
-    for switch in [check(), on()] {
+    for switch in [on()] {
         with_switch(switch, || -> Result<()> {
             let _ = ledger::take_lines();
             let diagram =
@@ -332,7 +328,7 @@ fn close_fails_on_an_error_or_an_undisposed_record() -> Result<()> {
 }
 
 /// zero-comparison 5: resumed evidence is verified again. A saved child
-/// kind edited to `compared=0` (no class: its records undisposed) under the
+/// kind edited to `uncontracted=0` (no class: its records undisposed) under the
 /// same identity, and another diagram's evidence resumed as this one, are
 /// reported unchecked (at 6c492c9ddc both were accepted as checked).
 #[test]
@@ -341,15 +337,15 @@ fn resumed_evidence_is_verified_again() -> Result<()> {
         test_initialise()?;
         let diagram = colour_factored(&load(L2_22_DOT)?)?;
         let graph = diagram.to_gamma_loop_graph(None, true)?.name;
-        let evidence = with_switch(check(), || -> Result<serde_json::Value> {
+        let evidence = with_switch(on(), || -> Result<serde_json::Value> {
             let open = DiagramLedger::open(&graph, "000022").ok_or_else(|| eyre!("no ledger"))?;
-            let (value, _) = root_run(&diagram, check())?;
+            let (value, _) = root_run(&diagram, on())?;
             let _ = value?;
             open.close(true)?
-                .ok_or_else(|| eyre!("no evidence from a check ledger"))
+                .ok_or_else(|| eyre!("no evidence from the ledger"))
         })?;
         let _ = ledger::take_lines();
-        with_switch(check(), || -> Result<()> {
+        with_switch(on(), || -> Result<()> {
             ensure!(
                 ledger::resumed(&graph, "000022", Some(&evidence)) == Resumed::Checked,
                 "the untouched evidence is not checked"
@@ -360,7 +356,7 @@ fn resumed_evidence_is_verified_again() -> Result<()> {
                 child["expected"].as_u64().unwrap_or(0) > 0,
                 "L2 22 child expects records: {child}"
             );
-            child["compared"] = serde_json::json!(0);
+            child["uncontracted"] = serde_json::json!(0);
             child["classes"] = serde_json::json!({});
             let edited_resumed = ledger::resumed(&graph, "000022", Some(&edited));
             ensure!(
@@ -386,7 +382,7 @@ fn resumed_evidence_is_verified_again() -> Result<()> {
 #[test]
 fn a_ledger_opened_inside_a_scope_fails() -> Result<()> {
     test_initialise()?;
-    for switch in [check(), on()] {
+    for switch in [on()] {
         with_switch(switch, || -> Result<()> {
             let closed = super::expression::in_dressed_scope(|| -> Result<bool> {
                 let open = DiagramLedger::open("review_zc3", "000003")

@@ -24,12 +24,9 @@
 //! Every EXPECTED record (a remainder of an enabled kind at the hook) is
 //! exactly one disposition:
 //!
-//! * `compared` (check: our value compared with today's), `taken` (on:
-//!   vakint's value, or a zero Δ, replaced today's);
-//! * `declined:<code>` (a designed refusal; today's path took it);
-//! * `error:<code>` (not designed: the diagram fails);
-//! * `unchecked` (reached the hook but never compared: check mode whose
-//!   today's path failed after our attempt, or a count the ledger misses);
+//! * `taken` (vakint's value, or a zero Δ, replaced today's);
+//! * `error:<code>` (a refusal: the diagram fails; there are no designed
+//!   refusals, tag `pre-removal/designed-declines`);
 //! * `hit:<the fill's disposition>`: a Δ-cache hit serves a child Δ that
 //!   another evaluation filled; the hit counts the fill's records with the
 //!   fill's dispositions (so `expected` does not depend on the cache order),
@@ -44,27 +41,14 @@
 //! enabled kind (also when nothing was expected, so a missing line is a
 //! missing diagram) and one `UNCONTRACTED_SUMMARY` line per diagram.
 //!
-//! # Check mode coverage (U7a.1)
+//! # Coverage
 //!
-//! Check mode is strict (the only behaviour: R2-I1): per diagram and kind,
-//! compared + declined + the hits whose fill compared or declined must be
-//! `expected`; and a diagram-kind with records but none
-//! compared (here or in a hit's fill) fails, unless every code of its
-//! declines is named for that graph and kind by the run's exception list,
-//! `GAMMALOOP_UNCONTRACTED_EXCEPTIONS=<file>` (lines
-//! `graph<TAB>kind<TAB>code<TAB>reason`, `#` comments; the reason is
-//! required). Every comparison counted as done must have agreed
-//! (`equal == compared`, hits included). Mode on reports the same
-//! dispositions; an error outcome fails the diagram there too, and the
-//! all-declined rule applies to its taken records (a setting-wide decline
-//! never makes mode on fall back entirely with outcome ok). The same rule
-//! holds per record class (the record's frame shape, K1 / K2 / K3: one kind
-//! can have several, e.g. a K5 surrogate's roots and children) when a
-//! class's declines carry a setting's code (`uncontracted::SETTING_CODES`):
-//! a setting-caused decline of every record of one class fails, in check
-//! and in on, although another class of the kind compared. Over a run
-//! ([`RunTally`]), an enabled kind with no compared (check) / taken (on)
-//! record fails, unless a run-level exception row names it.
+//! An error outcome fails the diagram. A diagram-kind with expected records
+//! must have taken them all (a hit whose fill left no note is `unchecked`
+//! and fails the verdict). Over a run ([`RunTally`]), an enabled kind with no
+//! taken record fails when the kind was named in a `:<kinds>` list. (The
+//! check mode and its exception list `GAMMALOOP_UNCONTRACTED_EXCEPTIONS` are
+//! removed: tag `pre-removal/designed-declines`.)
 //!
 //! # Resume evidence
 //!
@@ -117,15 +101,12 @@ use crate::{
 
 use super::{
     plan::GraphRegion,
-    uncontracted::{self, Attempt, Check, Kind, Mode, Outcome, Switch},
+    uncontracted::{self, Attempt, Kind, Mode, Outcome, Switch},
 };
 
 // ---------------------------------------------------------------------------
-// The switches of the ledger: strict (a no-op), the exceptions, the timing
+// The switches of the ledger: strict (a no-op), the timing
 // ---------------------------------------------------------------------------
-
-/// The exception list of a check run.
-pub(crate) const EXCEPTIONS_VARIABLE: &str = "GAMMALOOP_UNCONTRACTED_EXCEPTIONS";
 
 /// The per-occurrence timing lines.
 pub(crate) const TIMING_VARIABLE: &str = "GAMMALOOP_UNCONTRACTED_TIMING";
@@ -148,90 +129,6 @@ pub(crate) fn parse_strict(value: Option<&str>) -> std::result::Result<(), Strin
             uncontracted::STRICT_VARIABLE
         )),
     }
-}
-
-/// One named exception: the graph's `kind` may have no compared record
-/// when every one of its records is declined by `code`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Exception {
-    pub graph: String,
-    pub kind: Kind,
-    pub code: String,
-    pub reason: String,
-}
-
-/// The exception list of a check run and the digest of its text.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Exceptions {
-    pub entries: Vec<Exception>,
-    /// FNV-1a 64 of the file's bytes (the run's identity), `None` without
-    /// a list.
-    pub digest: Option<String>,
-}
-
-impl Exceptions {
-    /// Whether `code` is named for `graph`'s `kind`.
-    fn names(&self, graph: &str, kind: Kind, code: &str) -> bool {
-        self.entries
-            .iter()
-            .any(|entry| entry.graph == graph && entry.kind == kind && entry.code == code)
-    }
-}
-
-/// The code of a run-level exception row (`*<TAB><kind><TAB>none_compared
-/// <TAB><reason>`): the run may end with no compared (check) or taken (on)
-/// record of `kind` ([`RunTally`]; pre-review of the U7a delta, finding 6).
-pub(crate) const NONE_COMPARED: &str = "none_compared";
-
-/// The exceptions of a file's text (`graph<TAB>kind<TAB>code<TAB>reason`;
-/// blank lines and `#` comments skipped; every field required). The code
-/// must be a designed refusal's ([`uncontracted::is_designed_code`]): an
-/// exception excuses only declined records, so a code that is an error
-/// (e.g. `vakint:Closure`, an undesigned vakint refusal; the
-/// IR hard child route's `ir_hard_route:<head>` and the guard's
-/// `ir_hard_guard:<panic|error>`) would name nothing and is refused
-/// instead. The one run-level row is graph `*` with the code
-/// [`NONE_COMPARED`] (and that code only with graph `*`).
-pub(crate) fn parse_exceptions(text: &str) -> std::result::Result<Exceptions, String> {
-    let mut entries = Vec::new();
-    for (n, line) in text.lines().enumerate() {
-        let line = line.trim_end_matches('\r');
-        if line.trim().is_empty() || line.trim_start().starts_with('#') {
-            continue;
-        }
-        let fields = line.split('\t').map(str::trim).collect::<Vec<_>>();
-        let bad = |why: &str| format!("{EXCEPTIONS_VARIABLE} line {}: {why}: `{line}`", n + 1);
-        let [graph, kind, code, reason] = fields[..] else {
-            return Err(bad("expected graph<TAB>kind<TAB>code<TAB>reason"));
-        };
-        let kind = Kind::ALL
-            .into_iter()
-            .find(|candidate| candidate.as_str() == kind)
-            .ok_or_else(|| bad("unknown kind"))?;
-        if graph.is_empty() || code.is_empty() || reason.is_empty() {
-            return Err(bad("empty graph, code or reason"));
-        }
-        if (graph == "*") != (code == NONE_COMPARED) {
-            return Err(bad(&format!(
-                "graph `*` is the run-level row and takes exactly the code {NONE_COMPARED}"
-            )));
-        }
-        if code != NONE_COMPARED && !uncontracted::is_designed_code(code) {
-            return Err(bad(
-                "the code is not a designed refusal (only declined records can be excepted; an error always fails its diagram)",
-            ));
-        }
-        entries.push(Exception {
-            graph: graph.to_owned(),
-            kind,
-            code: code.to_owned(),
-            reason: reason.to_owned(),
-        });
-    }
-    Ok(Exceptions {
-        entries,
-        digest: Some(format!("{:016x}", fnv64([text.as_bytes()]))),
-    })
 }
 
 /// `GAMMALOOP_UNCONTRACTED_TIMING`: unset, empty, `0`, `off` (no lines) or
@@ -315,7 +212,6 @@ pub(crate) fn initialise(
     timing: Option<&str>,
     routes: impl FnOnce() -> Routes,
     pint6: impl FnOnce() -> bool,
-    exceptions: Option<&str>,
 ) -> std::result::Result<Initialised, String> {
     parse_timing(timing)?;
     if switch.mode == Mode::Off {
@@ -463,27 +359,13 @@ pub(crate) fn initialise(
         // mode on too since the pre-review of the U7a delta (finding 7): a
         // setting-wide decline would make it fall back entirely
         return Err(format!(
-            "{}={} with PINT6_CLOSURE_DUMP set is refused: the PINT6 dump keeps today's records, so every record would decline (pint6_dump) and the run would {} nothing; unset one of them",
+            "{}={} with PINT6_CLOSURE_DUMP set is refused: the PINT6 dump keeps today's records, so no record would be taken; unset one of them",
             uncontracted::VARIABLE,
             switch.mode.as_str(),
-            if switch.mode == Mode::Check {
-                "compare"
-            } else {
-                "take"
-            }
         ));
     }
-    let exceptions = match exceptions.map(str::trim).filter(|path| !path.is_empty()) {
-        Some(path) => {
-            let text = std::fs::read_to_string(path)
-                .map_err(|error| format!("{EXCEPTIONS_VARIABLE}={path}: {error}"))?;
-            parse_exceptions(&text)?
-        }
-        None => Exceptions::default(),
-    };
     Ok(Initialised {
         switch,
-        exceptions,
         dropped,
         demoted: None,
     })
@@ -495,8 +377,6 @@ pub(crate) struct Initialised {
     /// The switch in force: the one given, or (U8, a default switch only)
     /// with dropped kinds or off.
     pub switch: Switch,
-    /// The exception list (empty unless on or check reads one).
-    pub exceptions: Exceptions,
     /// U8: the default kinds dropped by a setting, with the reason
     /// (`route_off`, `ir_dirac_off`).
     pub dropped: Vec<(Kind, &'static str)>,
@@ -509,7 +389,6 @@ impl Initialised {
     fn off(demoted: Option<String>) -> Self {
         Self {
             switch: Switch::OFF,
-            exceptions: Exceptions::default(),
             dropped: Vec::new(),
             demoted,
         }
@@ -548,14 +427,6 @@ pub(crate) fn timing_enabled() -> bool {
 
 thread_local! {
     static TEST_TIMING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
-    static TEST_EXCEPTIONS: RefCell<Option<Exceptions>> = const { RefCell::new(None) };
-}
-
-/// The exception list in force (the environment's, or a test's).
-fn exceptions() -> Exceptions {
-    TEST_EXCEPTIONS
-        .with(|slot| slot.borrow().clone())
-        .unwrap_or_else(uncontracted::exceptions)
 }
 
 /// Tests: run `f` with the timing lines `on` on this thread.
@@ -572,28 +443,14 @@ pub(crate) fn with_timing<T>(on: bool, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// Tests: run `f` with the exception list `exceptions` on this thread.
-#[cfg(test)]
-pub(crate) fn with_exceptions<T>(exceptions: Exceptions, f: impl FnOnce() -> T) -> T {
-    struct Restore(Option<Exceptions>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let previous = self.0.take();
-            TEST_EXCEPTIONS.with(|slot| *slot.borrow_mut() = previous);
-        }
-    }
-    let _restore = Restore(TEST_EXCEPTIONS.with(|slot| slot.replace(Some(exceptions))));
-    f()
-}
-
 /// The identity of the switch for a checkpoint (`None` off): the mode, the
-/// enabled kinds, strictness (always, R2-I1) and the exception list's
-/// digest (on and check); e.g. `check:root,child,ir-hard:strict`. The
+/// enabled kinds and strictness (always, R2-I1); e.g.
+/// `on:root,child,ir-hard:strict`. The
 /// beta appends it to its computation fingerprint (U7a.1 (i)); the code
 /// (gammaloop, vakint) is bound there by the beta's source provenance,
 /// which hashes the sources of every path dependency (pre-review of the
 /// U7a delta, finding 1).
-pub(crate) fn identity_of(switch: Switch, exceptions: &Exceptions) -> Option<String> {
+pub(crate) fn identity_of(switch: Switch) -> Option<String> {
     if switch.mode == Mode::Off {
         return None;
     }
@@ -615,15 +472,12 @@ pub(crate) fn identity_of(switch: Switch, exceptions: &Exceptions) -> Option<Str
     if let Some(witness) = witness() {
         identity.push_str(&format!(":witness={witness}"));
     }
-    if let Some(digest) = &exceptions.digest {
-        identity.push_str(&format!(":exceptions={digest}"));
-    }
     Some(identity)
 }
 
 /// The identity of the switch in force ([`identity_of`]).
 pub(crate) fn current_identity() -> Option<String> {
-    identity_of(uncontracted::switch(), &exceptions())
+    identity_of(uncontracted::switch())
 }
 
 /// FNV-1a 64 of the concatenated parts (a field separator between them).
@@ -654,19 +508,10 @@ pub(crate) struct Counts {
     pub expected: usize,
     /// Records built and handed to vakint, or refused before (this frame).
     pub attempted: usize,
-    /// Attempts vakint evaluated (outcome uncontracted) and zero Δs, in
-    /// either mode (check mode compares them).
+    /// Attempts vakint evaluated (outcome uncontracted) and zero Δs.
     pub uncontracted: usize,
     pub zero: usize,
-    /// Comparisons that agreed (check mode: must be `compared`, the
-    /// verdict's rule; pre-review of the U7a delta, finding 5).
-    pub equal: usize,
-    /// The agreeing comparisons the Δ-cache hits stand for (the fills'
-    /// `equal`): must be the `hit:compared` records.
-    #[serde(default)]
-    pub hit_equal: usize,
-    /// Disposition -> records (`compared`, `taken`, `declined:<code>`,
-    /// `error:<code>`, `unchecked`, `hit:<...>`).
+    /// Disposition -> records (`taken`, `error:<code>`, `hit:<...>`).
     pub classes: BTreeMap<String, usize>,
     /// K3 terms of the kind that build no record by design, by code
     /// (`zero_loops`: Δ(γ) inserted, no vakint call today; `order_zero`: K8):
@@ -682,12 +527,9 @@ pub(crate) struct Counts {
     pub inert: usize,
     /// The same dispositions by record class, the record's frame shape
     /// ([`uncontracted::Attempt::shape`]: `K1`, `K2`, `K3`; a hit: its
-    /// fill's, `hit:`-prefixed): shape -> disposition -> records, for the
-    /// setting-wide rule of [`verdict`] ([`uncontracted::SETTING_CODES`]).
-    /// Only a reported attempt has a shape: a [`Section`]'s reclassification
-    /// moves the shaped records as it moves the kind's (its interrupted
-    /// records have no shape; [`reclassify`]), and [`record_error`] adds
-    /// none.
+    /// fill's, `hit:`-prefixed): shape -> disposition -> records. Only a
+    /// reported attempt has a shape: a [`Section`]'s reclassification moves
+    /// the shaped records as it moves the kind's ([`reclassify`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shapes: BTreeMap<String, BTreeMap<String, usize>>,
     /// K5 (U7c): insertion-surrogate evaluations of the diagram under the
@@ -720,8 +562,6 @@ impl Counts {
         self.attempted += other.attempted;
         self.uncontracted += other.uncontracted;
         self.zero += other.zero;
-        self.equal += other.equal;
-        self.hit_equal += other.hit_equal;
         for (class, n) in &other.classes {
             self.add(class.clone(), *n);
         }
@@ -756,10 +596,6 @@ impl Counts {
     /// `unchecked` records and any record no disposition accounts for.
     fn unchecked(&self) -> usize {
         self.class("unchecked") + self.expected.saturating_sub(self.accounted())
-    }
-
-    fn compared(&self) -> usize {
-        self.class("compared")
     }
 }
 
@@ -926,95 +762,34 @@ pub(super) fn inert(kind: Kind) {
     }
 }
 
-/// The disposition of one reported attempt ([`uncontracted::report`]).
-pub(super) fn record(attempt: &Attempt, check: Option<&Check>, mode: Mode) {
+/// The disposition of one reported attempt ([`uncontracted::report`]):
+/// `taken` (a value or a zero) or `error:<code>`.
+pub(super) fn record(attempt: &Attempt, _mode: Mode) {
     with_counts(attempt.kind, |counts| {
         counts.attempted += 1;
         let class = match &attempt.outcome {
             Outcome::Value(_) => {
                 counts.uncontracted += 1;
-                None
+                "taken".to_owned()
             }
             Outcome::Zero => {
                 counts.zero += 1;
-                None
+                "taken".to_owned()
             }
-            Outcome::Declined(decline) => Some(format!("declined:{}", decline.code)),
-            Outcome::Error(decline) => Some(format!("error:{}", decline.code)),
+            Outcome::Error(decline) => format!("error:{}", decline.code),
         };
-        let class = class.unwrap_or_else(|| match (mode, check) {
-            (Mode::Check, Some(_)) => "compared".to_owned(),
-            // check mode without a comparison: today's path failed after
-            // our attempt
-            (Mode::Check, None) => "unchecked".to_owned(),
-            _ => "taken".to_owned(),
-        });
-        counts.equal += usize::from(check.is_some_and(|check| check.equal));
         counts.add_shape(attempt.shape, class.clone(), 1);
         counts.add(class, 1);
     });
 }
 
-/// Tests: one attempt of `kind` that vakint evaluated, compared (check) or
-/// taken (on).
+/// Tests: one attempt of `kind` that vakint evaluated and the route took.
 #[cfg(test)]
-pub(crate) fn record_value(kind: Kind, mode: Mode) {
+pub(crate) fn record_value(kind: Kind) {
     with_counts(kind, |counts| {
         counts.attempted += 1;
         counts.uncontracted += 1;
-        if mode == Mode::Check {
-            counts.equal += 1;
-            counts.add("compared", 1);
-        } else {
-            counts.add("taken", 1);
-        }
-    });
-}
-
-/// Tests: one expected record of `kind` and frame shape `shape` (as
-/// [`record`] counts an attempt): `None` evaluated (compared in check,
-/// taken in on, agreeing), `Some(code)` declined by the designed `code`.
-#[cfg(test)]
-pub(crate) fn record_shaped(kind: Kind, shape: &str, declined: Option<&str>, mode: Mode) {
-    with_counts(kind, |counts| {
-        counts.expected += 1;
-        counts.attempted += 1;
-        let class = match declined {
-            Some(code) => format!("declined:{code}"),
-            None => {
-                counts.uncontracted += 1;
-                if mode == Mode::Check {
-                    counts.equal += 1;
-                }
-                verb(mode).to_owned()
-            }
-        };
-        counts.add_shape(shape, class.clone(), 1);
-        counts.add(class, 1);
-    });
-}
-
-/// Tests: one check-mode comparison of `kind` that agreed (`equal`) or not,
-/// as [`record`] counts it (a disagreeing one is otherwise a diagnostic
-/// failure of the hook: the verdict must not rely on that).
-#[cfg(test)]
-pub(crate) fn record_compared(kind: Kind, equal: bool) {
-    with_counts(kind, |counts| {
-        counts.attempted += 1;
-        counts.uncontracted += 1;
-        counts.equal += usize::from(equal);
-        counts.add("compared", 1);
-    });
-}
-
-/// Tests: one check-mode attempt of `kind` whose today's path failed
-/// (`unchecked`, as the hook reports it).
-#[cfg(test)]
-pub(crate) fn record_unchecked(kind: Kind) {
-    with_counts(kind, |counts| {
-        counts.attempted += 1;
-        counts.uncontracted += 1;
-        counts.add("unchecked", 1);
+        counts.add("taken", 1);
     });
 }
 
@@ -1024,13 +799,6 @@ pub(super) fn record_unknown_masters(kind: Kind) {
         counts.attempted += 1;
         counts.add("error:unknown_masters", 1);
     });
-}
-
-/// An error of the enabled `kind` that is not one record's outcome (check
-/// mode: the IR hard child route on our K3 values declines where today's
-/// pass, [`super::evaluate`]): `error:<code>`, the diagram fails.
-pub(super) fn record_error(kind: Kind, code: &str) {
-    with_counts(kind, |counts| counts.add(format!("error:{code}"), 1));
 }
 
 /// A K3 term of the enabled `kind` that builds no record by design (not
@@ -1139,7 +907,6 @@ fn hit(note: Option<&FillNote>, graph: &Graph, support: &SuBitGraph) {
             for (kind, fill) in &note.counts {
                 let counts = stands.entry(*kind).or_default();
                 counts.expected += fill.expected;
-                counts.hit_equal += fill.equal + fill.hit_equal;
                 for (class, n) in &fill.classes {
                     let class = if class.starts_with("hit:") {
                         class.clone()
@@ -1253,19 +1020,11 @@ pub(super) enum SectionEnd {
     /// their dispositions.
     Kept,
     /// The route declined the correction by its own reason (`moments:`,
-    /// `dirac_*`, `mass_power`, `depth:`, ...) after its K3 records ran;
-    /// today's closed path computes the correction. Mode on with taken
-    /// records: an error (the decline follows the new values; pre-review of
-    /// the U7a delta, finding 4); check mode (the route had today's values):
-    /// the comparisons stand.
+    /// `dirac_*`, `mass_power`, `depth:`, ...) after its K3 records ran:
+    /// each taken record becomes an error (the decline follows the new
+    /// values; pre-review of the U7a delta, finding 4), and the correction
+    /// fails (there is no other IR route).
     RouteDeclined(String),
-    /// `GAMMALOOP_IR_HARD_CHILD_GUARD=1`: the scoped budget was exhausted.
-    GuardBudget,
-    /// `GAMMALOOP_IR_HARD_CHILD_GUARD=1`: the guard caught a panic or an
-    /// ordinary error (`panic:..`, `error:..`): always an error with the
-    /// switch on or check, inside a record or not (pre-review of the U7a
-    /// delta, finding 3).
-    GuardFailure(String),
 }
 
 /// The code head of a decline reason: up to its first `:` (`depth:3` ->
@@ -1283,28 +1042,11 @@ fn reason_head(reason: &str) -> String {
 /// One IR correction on the child route, a frame of the diagram ledger
 /// (review of the U7a delta: refusal-integrity findings 2 and 4,
 /// values-and-off finding 1; pre-review findings 3 and 4). Its K3 records
-/// join the frame below when it closes; when the correction declines, they
-/// are reclassified first, so the lines never say `taken` for a value
-/// today's closed path replaced, and an interrupted record is never
-/// silently dropped:
-///
-/// * a route decline ([`SectionEnd::RouteDeclined`]): in mode on each
-///   `taken` record becomes the ERROR `error:ir_hard_route:<reason head>`
-///   and the close returns the failure (the route declined after it took
-///   the new values: a failure of the new path never falls back silently);
-///   check mode keeps `compared` (the route had today's values: the
-///   decline is today's; the route on our values is checked separately);
-/// * an exhausted guard budget ([`SectionEnd::GuardBudget`], a designed
-///   decline of the whole correction): `taken` (on) and the interrupted
-///   records become `declined:ir_hard_guard:budget`;
-/// * a panic or an error the guard caught ([`SectionEnd::GuardFailure`]):
-///   every record of the section (taken, compared, interrupted) becomes
-///   `error:ir_hard_guard:<panic|error>` and the close returns the failure,
-///   whether the failure happened inside a record or after them.
-///
-/// An interrupted record is one that reached the hook with no disposition,
-/// or one counted `unchecked` (check mode: its today's path failed inside
-/// the guarded correction).
+/// join the frame below when it closes; when the route declines the
+/// correction ([`SectionEnd::RouteDeclined`]) after its records ran, each
+/// `taken` record becomes the ERROR `error:ir_hard_route:<reason head>` and
+/// the close returns the failure: the lines never say `taken` for a value
+/// that did not enter the result.
 ///
 /// Dropped without a close (an error return or an unwind), the counts join
 /// the frame below unchanged.
@@ -1314,7 +1056,7 @@ pub(super) struct Section {
 }
 
 impl Section {
-    /// A section with the switch on or check (`None` off).
+    /// A section with the switch on (`None` off).
     pub(super) fn open() -> Option<Self> {
         (uncontracted::switch().mode != Mode::Off).then(|| Self {
             id: push(Scope::Section),
@@ -1323,101 +1065,43 @@ impl Section {
     }
 
     /// Close the section by `end`; `Err` (the correction's failure, already
-    /// in the counts as an error) when the end is not a designed one.
+    /// in the counts as an error) when records were taken before a decline.
     pub(super) fn close(mut self, end: SectionEnd) -> Result<()> {
         self.done = true;
         let mut counts = pop(self.id).map(|frame| frame.counts).unwrap_or_default();
-        let mode = uncontracted::switch().mode;
         let mut errors = Vec::new();
         for (kind, counts) in counts.iter_mut() {
-            if let Some(error) = reclassify(counts, mode, &end) {
+            if let Some(error) = reclassify(counts, &end) {
                 errors.push(format!("kind={}: {error}", kind.as_str()));
             }
         }
         for (kind, counts) in &counts {
             with_counts(*kind, |below| below.merge(counts));
         }
-        match (&end, errors.is_empty()) {
-            (SectionEnd::GuardFailure(reason), _) => Err(eyre!(
-                "UNCONTRACTED: GAMMALOOP_IR_HARD_CHILD_GUARD caught {reason} in an IR correction with {}={}: a failure, never a decline ({})",
-                uncontracted::VARIABLE,
-                mode.as_str(),
-                if errors.is_empty() {
-                    "no record of the correction".to_owned()
-                } else {
-                    errors.join("; ")
-                }
-            )),
-            (_, false) => Err(eyre!(
-                "UNCONTRACTED: the IR hard child route declined after it took the uncontracted K3 values ({}): mode on would fall back to the closed path on a failure of the new path; {}",
-                match &end {
-                    SectionEnd::RouteDeclined(reason) => reason.as_str(),
-                    _ => "?",
-                },
-                errors.join("; ")
-            )),
-            (_, true) => Ok(()),
+        if errors.is_empty() {
+            return Ok(());
         }
+        Err(eyre!(
+            "UNCONTRACTED: the IR hard child route declined after it took the uncontracted K3 values ({}); {}",
+            match &end {
+                SectionEnd::RouteDeclined(reason) => reason.as_str(),
+                SectionEnd::Kept => "?",
+            },
+            errors.join("; ")
+        ))
     }
 }
 
 /// The reclassification of one kind's counts of a [`Section`] by its end;
-/// the error it makes, if any. The interrupted records of a guard's end are
-/// those without a disposition and those `unchecked` (check mode: today's
-/// path of the record failed inside the guarded correction, e.g. on the
-/// exhausted budget).
-///
-/// Every move is made in the record classes ([`Counts::shapes`]) too, so
-/// the class rule never reads a `taken` / `compared` the section undid
-/// (review of the follow-ups, ledger lens, finding 2). A shaped `unchecked`
-/// record takes the section's class in its record class; an interrupted
-/// record has no shape (no reported attempt) and joins the kind's classes
-/// only: it is no evidence, so it cannot make a record class pass.
-fn reclassify(counts: &mut Counts, mode: Mode, end: &SectionEnd) -> Option<String> {
-    let guard = match end {
-        SectionEnd::GuardBudget => Some("declined:ir_hard_guard:budget".to_owned()),
-        SectionEnd::GuardFailure(reason) => {
-            Some(format!("error:ir_hard_guard:{}", reason_head(reason)))
-        }
-        SectionEnd::Kept | SectionEnd::RouteDeclined(_) => None,
-    };
-    if let Some(class) = &guard {
-        // an `unchecked` record is one without a disposition from here on
-        counts.classes.remove("unchecked");
-        move_shaped(counts, "unchecked", class);
-    }
-    let interrupted = counts.expected.saturating_sub(counts.accounted());
+/// the error it makes, if any. Every move is made in the record classes
+/// ([`Counts::shapes`]) too.
+fn reclassify(counts: &mut Counts, end: &SectionEnd) -> Option<String> {
     match end {
         SectionEnd::Kept => None,
         SectionEnd::RouteDeclined(reason) => {
-            if mode != Mode::On {
-                return None;
-            }
             let class = format!("error:ir_hard_route:{}", reason_head(reason));
             let taken = move_records(counts, "taken", &class);
             (taken > 0).then(|| format!("{taken} taken records became {class}"))
-        }
-        SectionEnd::GuardBudget => {
-            let class = "declined:ir_hard_guard:budget";
-            if mode == Mode::On {
-                move_records(counts, "taken", class);
-            }
-            counts.add(class, interrupted);
-            None
-        }
-        SectionEnd::GuardFailure(reason) => {
-            let class = format!("error:ir_hard_guard:{}", reason_head(reason));
-            let mut records = interrupted;
-            for done in ["taken", "compared"] {
-                records += move_records(counts, done, &class);
-            }
-            if counts.compared() == 0 {
-                // the comparisons went with their records
-                counts.equal = 0;
-            }
-            // the taken and compared records are moved; the interrupted join
-            counts.add(class.clone(), interrupted);
-            (records > 0).then(|| format!("{records} records became {class}"))
         }
     }
 }
@@ -1569,12 +1253,7 @@ impl Drop for DiagramLedger {
 /// The verdict on one diagram-kind.
 struct Verdict {
     outcome: &'static str,
-    excepted: BTreeMap<String, usize>,
     failure: Option<String>,
-    /// U8 (ruling 18:11Z): a kind enabled without being listed whose records
-    /// all declined by design: outcome `declined`, the contracted value
-    /// used, this notice, no failure.
-    notice: Option<String>,
 }
 
 fn list(map: &BTreeMap<String, usize>) -> String {
@@ -1588,41 +1267,23 @@ fn list(map: &BTreeMap<String, usize>) -> String {
     }
 }
 
-/// The records of `counts` that are evidence of the new path in `mode`:
-/// compared (check) or taken (on), here and in the Δ-cache hits' fills.
-fn evidence_of(counts: &Counts, mode: Mode) -> usize {
-    let class = if mode == Mode::Check {
-        "compared"
-    } else {
-        "taken"
-    };
-    counts.class(class) + counts.class(&format!("hit:{class}"))
+/// The records of `counts` the route took, here and in the Δ-cache hits'
+/// fills.
+fn evidence_of(counts: &Counts) -> usize {
+    counts.class("taken") + counts.class("hit:taken")
 }
 
-/// `binding`: the kind was named in a `:<kinds>` list (U8, ruling 18:11Z,
-/// in the sense of D1): only then do the two all-declined coverage rules
-/// below FAIL the diagram; for a kind enabled by the default or a bare `on`
-/// / `check`, a diagram whose every record of the kind is a DESIGNED decline
-/// gets the outcome `declined` (the contracted value is used) and a notice.
-/// An error outcome fails the diagram in every case.
-fn verdict(
-    counts: &Counts,
-    mode: Mode,
-    ok: bool,
-    graph: &str,
-    kind: Kind,
-    exceptions: &Exceptions,
-    binding: bool,
-) -> Verdict {
+/// The verdict on one diagram-kind: `error` (an error outcome, here or in a
+/// hit's fill, or the diagram failed), `uncovered` (insertion-surrogate
+/// evaluations whose records reached no hook), `unchecked` (records without
+/// a disposition, or hits whose fill left no note), else `ok`.
+fn verdict(counts: &Counts, ok: bool) -> Verdict {
     let mut verdict = Verdict {
         outcome: "ok",
-        excepted: BTreeMap::new(),
         failure: None,
-        notice: None,
     };
     let errors = counts.with_prefix("error:");
     let hits = counts.with_prefix("hit:");
-    let unchecked = counts.unchecked();
     if !ok || !errors.is_empty() || hits.keys().any(|class| class.starts_with("error:")) {
         // the diagram fails with its own error
         verdict.outcome = "error";
@@ -1630,7 +1291,7 @@ fn verdict(
     }
     if counts.sites > 0 && counts.expected == 0 {
         // U7c: an evaluated insertion surrogate whose records never reached
-        // a hook (a missed hook or a misclassified record) compares nothing
+        // a hook (a missed hook or a misclassified record) takes nothing
         verdict.outcome = "uncovered";
         verdict.failure = Some(format!(
             "{} insertion-surrogate evaluations reached no record of the kind (a missed hook or a misclassified record)",
@@ -1638,158 +1299,10 @@ fn verdict(
         ));
         return verdict;
     }
-    if mode == Mode::Check {
-        // every comparison counted as done agreed (a disagreeing one is a
-        // diagnostic failure of the hook today; the verdict does not rely on
-        // it: pre-review of the U7a delta, finding 5)
-        let hit_compared = hits.get("compared").copied().unwrap_or(0);
-        if counts.equal != counts.compared() || counts.hit_equal != hit_compared {
-            verdict.outcome = "error";
-            verdict.failure = Some(format!(
-                "comparisons that did not agree: compared {} equal {}, cache hits compared {hit_compared} equal {}",
-                counts.compared(),
-                counts.equal,
-                counts.hit_equal
-            ));
-            return verdict;
-        }
-    } else if unchecked > 0 || hits.contains_key("unchecked") {
+    if counts.unchecked() > 0 || hits.contains_key("unchecked") {
         verdict.outcome = "unchecked";
-        return verdict;
-    }
-    let declined = counts.with_prefix("declined:");
-    if mode == Mode::Check {
-        let covered_hits = hits
-            .iter()
-            .filter(|(class, _)| *class == "compared" || class.starts_with("declined:"))
-            .map(|(_, n)| *n)
-            .sum::<usize>();
-        let covered = counts.compared() + declined.values().sum::<usize>() + covered_hits;
-        if covered != counts.expected || unchecked > 0 {
-            verdict.outcome = "uncovered";
-            verdict.failure = Some(format!(
-                "expected {} records, accounted compared {} + declined {} + cache hits {} = {covered} (unchecked {unchecked}, cache hits by the fill's disposition {})",
-                counts.expected,
-                counts.compared(),
-                declined.values().sum::<usize>(),
-                covered_hits,
-                list(&hits)
-            ));
-            return verdict;
-        }
-    }
-    if counts.expected > 0 && evidence_of(counts, mode) == 0 {
-        // every record declined: accepted only when every code is named
-        // (check, and since the pre-review of the U7a delta, finding 7, on:
-        // a setting-wide decline never makes mode on fall back entirely
-        // with outcome ok)
-        let mut codes = BTreeMap::<String, usize>::new();
-        for (code, n) in &declined {
-            *codes.entry(code.clone()).or_default() += n;
-        }
-        for (class, n) in &hits {
-            if let Some(code) = class.strip_prefix("declined:") {
-                *codes.entry(code.to_owned()).or_default() += n;
-            }
-        }
-        if !codes.is_empty() && codes.keys().all(|code| exceptions.names(graph, kind, code)) {
-            verdict.outcome = "excepted";
-            verdict.excepted = codes;
-        } else if !binding && !codes.is_empty() {
-            verdict.outcome = "declined";
-            verdict.notice = Some(format!(
-                "kind {}: all {} records declined by design ({}); contracted value used",
-                kind.as_str(),
-                counts.expected,
-                list(&codes)
-            ));
-        } else {
-            verdict.outcome = "uncovered";
-            verdict.failure = Some(format!(
-                "all {} records declined, none {} (by code: {}); a named exception ({EXCEPTIONS_VARIABLE}: graph, kind, code, reason) is required",
-                counts.expected,
-                if mode == Mode::Check {
-                    "compared"
-                } else {
-                    "taken"
-                },
-                list(&codes)
-            ));
-        }
-    }
-    for (shape, records, codes) in setting_wide_classes(counts, mode) {
-        if !matches!(verdict.outcome, "ok" | "excepted") {
-            break;
-        }
-        if !binding && !codes.keys().all(|code| exceptions.names(graph, kind, code)) {
-            // U8: not listed: a notice, the contracted value of the class
-            verdict.notice = Some(format!(
-                "kind {}: all {records} {shape}-shaped records declined by design with a setting's code ({}); contracted value used",
-                kind.as_str(),
-                list(&codes)
-            ));
-            continue;
-        }
-        // a setting-caused decline of every record of one record class
-        // fails, although records of another class of the kind compared
-        // (helper VH 2's k5_beta_ledger_misses_settings_wide_root_declines);
-        // accepted only when every code of the class is named, as above
-        if codes.keys().all(|code| exceptions.names(graph, kind, code)) {
-            verdict.outcome = "excepted";
-            for (code, n) in codes {
-                *verdict.excepted.entry(code).or_default() += n;
-            }
-        } else {
-            verdict.outcome = "uncovered";
-            verdict.failure = Some(format!(
-                "all {records} {shape}-shaped records declined, none {}, with a setting's code (by code: {}): a setting-caused decline of a whole record class (records of another class may have been {}); a named exception ({EXCEPTIONS_VARIABLE}: graph, kind, code, reason) is required",
-                verb(mode),
-                list(&codes),
-                verb(mode)
-            ));
-        }
     }
     verdict
-}
-
-fn verb(mode: Mode) -> &'static str {
-    if mode == Mode::Check {
-        "compared"
-    } else {
-        "taken"
-    }
-}
-
-/// The record classes ([`Counts::shapes`]) of `counts` whose records all
-/// declined (no record compared in check / taken in on, here or in a hit's
-/// fill) with at least one [`uncontracted::SETTING_CODES`] code: each
-/// shape, its records and its declines by code (hits' included).
-fn setting_wide_classes(
-    counts: &Counts,
-    mode: Mode,
-) -> Vec<(String, usize, BTreeMap<String, usize>)> {
-    let evidence = verb(mode);
-    counts
-        .shapes
-        .iter()
-        .filter_map(|(shape, classes)| {
-            let class = |name: &str| classes.get(name).copied().unwrap_or(0);
-            if class(evidence) + class(&format!("hit:{evidence}")) > 0 {
-                return None;
-            }
-            let mut codes = BTreeMap::<String, usize>::new();
-            for (class, n) in classes {
-                let own = class.strip_prefix("hit:").unwrap_or(class);
-                if let Some(code) = own.strip_prefix("declined:") {
-                    *codes.entry(code.to_owned()).or_default() += n;
-                }
-            }
-            codes
-                .keys()
-                .any(|code| uncontracted::is_setting_code(code))
-                .then(|| (shape.clone(), classes.values().sum(), codes))
-        })
-        .collect()
 }
 
 /// The `UNCONTRACTED_DISPOSITION` line of one diagram-kind.
@@ -1803,22 +1316,18 @@ fn disposition_line(
 ) -> String {
     let hits = counts.with_prefix("hit:");
     format!(
-        "UNCONTRACTED_DISPOSITION graph={graph} diagram={diagram} mode={} kind={} expected={} attempted={} uncontracted={} zero={} compared={} equal={} declined={} no_record={} cache_hit={} cache_hit_fill={} unchecked={} error={} excepted={} outcome={}",
+        "UNCONTRACTED_DISPOSITION graph={graph} diagram={diagram} mode={} kind={} expected={} attempted={} uncontracted={} zero={} no_record={} cache_hit={} cache_hit_fill={} unchecked={} error={} outcome={}",
         mode.as_str(),
         kind.as_str(),
         counts.expected,
         counts.attempted,
         counts.uncontracted,
         counts.zero,
-        counts.compared(),
-        counts.equal,
-        list(&counts.with_prefix("declined:")),
         list(&counts.no_record),
         hits.values().sum::<usize>(),
         list(&hits),
         counts.unchecked(),
         list(&counts.with_prefix("error:")),
-        list(&verdict.excepted),
         verdict.outcome
     )
 }
@@ -1833,7 +1342,7 @@ fn summary_line(
     outcome: &str,
 ) -> String {
     format!(
-        "UNCONTRACTED_SUMMARY graph={graph} diagram={diagram} mode={} kinds={} attempted={} uncontracted={} zero={} compared={} equal={} declined={} error={} expected={} no_record={} cache_hit={} unchecked={} outcome={outcome}",
+        "UNCONTRACTED_SUMMARY graph={graph} diagram={diagram} mode={} kinds={} attempted={} uncontracted={} zero={} error={} expected={} no_record={} cache_hit={} unchecked={} outcome={outcome}",
         mode.as_str(),
         kinds
             .iter()
@@ -1843,9 +1352,6 @@ fn summary_line(
         total.attempted,
         total.uncontracted,
         total.zero,
-        total.compared(),
-        total.equal,
-        list(&total.with_prefix("declined:")),
         list(&total.with_prefix("error:")),
         total.expected,
         list(&total.no_record),
@@ -1854,7 +1360,7 @@ fn summary_line(
     )
 }
 
-/// The diagram outcome of its kinds' outcomes (the worst; `excepted` is ok).
+/// The diagram outcome of its kinds' outcomes (the worst).
 fn worst<'o>(outcomes: impl IntoIterator<Item = &'o str>) -> &'static str {
     let rank = |outcome: &str| match outcome {
         "error" => 3,
@@ -1916,7 +1422,6 @@ fn finish(frame: Frame, ok: bool) -> Result<Option<Value>> {
     else {
         return Ok(None);
     };
-    let exceptions = exceptions();
     let kinds = switch.enabled_kinds();
     let mut total = Counts::default();
     let mut outcomes = Vec::new();
@@ -1924,15 +1429,7 @@ fn finish(frame: Frame, ok: bool) -> Result<Option<Value>> {
     let mut per_kind = serde_json::Map::new();
     for kind in &kinds {
         let counts = frame.counts.get(kind).cloned().unwrap_or_default();
-        let verdict = verdict(
-            &counts,
-            switch.mode,
-            ok,
-            &graph,
-            *kind,
-            &exceptions,
-            switch.explicit(*kind),
-        );
+        let verdict = verdict(&counts, ok);
         print(disposition_line(
             &graph,
             &diagram,
@@ -1941,12 +1438,6 @@ fn finish(frame: Frame, ok: bool) -> Result<Option<Value>> {
             &counts,
             &verdict,
         ));
-        if let Some(notice) = &verdict.notice {
-            print(format!(
-                "UNCONTRACTED_NOTICE graph={graph} diagram={diagram} mode={} {notice}",
-                switch.mode.as_str()
-            ));
-        }
         if let Some(failure) = &verdict.failure {
             failures.push(format!("kind={}: {failure}", kind.as_str()));
         } else if verdict.outcome == "error" {
@@ -1968,20 +1459,6 @@ fn finish(frame: Frame, ok: bool) -> Result<Option<Value>> {
         }
         let mut value = serde_json::to_value(&counts)?;
         value["outcome"] = json!(verdict.outcome);
-        value["excepted"] = json!(verdict.excepted);
-        if !verdict.excepted.is_empty() {
-            // the reasons the run's list gives for the codes it accepted
-            value["excepted_reasons"] = json!(
-                exceptions
-                    .entries
-                    .iter()
-                    .filter(|entry| entry.graph == graph
-                        && entry.kind == *kind
-                        && verdict.excepted.contains_key(&entry.code))
-                    .map(|entry| format!("{}: {}", entry.code, entry.reason))
-                    .collect::<Vec<_>>()
-            );
-        }
         per_kind.insert(kind.as_str().to_owned(), value);
         outcomes.push(verdict.outcome);
         total.merge(&counts);
@@ -2029,14 +1506,16 @@ fn finish(frame: Frame, ok: bool) -> Result<Option<Value>> {
 }
 
 /// The schema of the dispositions in a beta integral record.
-/// v2 (pre-review of the U7a delta): `hit_equal` per kind, the verdict's
+/// v4 (lane sites4): no check mode, no designed declines, no exceptions
+/// (`equal`, `hit_equal`, `compared`, `declined:*` and `excepted` are gone);
+/// v3 evidence never matches. v2 (pre-review of the U7a delta): `hit_equal` per kind, the verdict's
 /// agreement rule; v1 evidence never matches. v3 (item B, the record
 /// classes): `shapes` per kind, read by the class rule; v2 evidence has no
 /// classes, would deserialise with an empty map and pass the class rule
 /// unseen (review of the follow-ups, ledger lens, finding 1: an import
 /// across pipeline fingerprints reaches [`resumed`] and [`RunTally::add`]),
 /// so it never matches either.
-pub(crate) const EVIDENCE_SCHEMA: &str = "u7a-disposition.v3";
+pub(crate) const EVIDENCE_SCHEMA: &str = "u7a-disposition.v4";
 
 /// What a resumed (reused) diagram record says about the switch in force.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2058,7 +1537,7 @@ pub enum Resumed {
 /// `uncontracted` field) are matching evidence when they have this
 /// schema, this switch identity, this graph and diagram key, outcome ok and
 /// a line per enabled kind whose saved counts pass the verdict again (the
-/// coverage rule and the exception list in force, recomputed from the
+/// coverage rule in force, recomputed from the
 /// counts, not read from the saved outcome: review of the U7a delta,
 /// zero-comparison lens, finding 5); then the saved lines are printed
 /// again with `source=checkpoint`.
@@ -2109,23 +1588,13 @@ pub fn resumed(graph: &str, diagram: &str, evidence: Option<&Value>) -> Resumed 
             Some("kinds".to_owned())
         }
         Some(evidence) => {
-            let exceptions = exceptions();
             kinds.iter().find_map(|kind| {
                 let saved = &evidence["kinds"][kind.as_str()];
                 let Ok(counts) = serde_json::from_value::<Counts>(saved.clone()) else {
                     return Some(format!("counts:{}", kind.as_str()));
                 };
-                let verdict = verdict(
-                    &counts,
-                    switch.mode,
-                    true,
-                    graph,
-                    *kind,
-                    &exceptions,
-                    switch.explicit(*kind),
-                );
-                (!matches!(verdict.outcome, "ok" | "excepted" | "declined")
-                    || saved["outcome"] != verdict.outcome)
+                let verdict = verdict(&counts, true);
+                (verdict.outcome != "ok" || saved["outcome"] != verdict.outcome)
                     .then(|| format!("verdict:{}:{}", kind.as_str(), verdict.outcome))
             })
         }
@@ -2138,16 +1607,8 @@ pub fn resumed(graph: &str, diagram: &str, evidence: Option<&Value>) -> Resumed 
                 let saved = &evidence["kinds"][kind.as_str()];
                 let counts = serde_json::from_value::<Counts>(saved.clone()).unwrap_or_default();
                 let verdict = Verdict {
-                    outcome: if saved["outcome"] == "excepted" {
-                        "excepted"
-                    } else if saved["outcome"] == "declined" {
-                        "declined"
-                    } else {
-                        "ok"
-                    },
-                    excepted: serde_json::from_value(saved["excepted"].clone()).unwrap_or_default(),
+                    outcome: "ok",
                     failure: None,
-                    notice: None,
                 };
                 print(format!(
                     "{} {source}",
@@ -2189,55 +1650,35 @@ const DIAGRAM_RULE_KINDS: [Kind; 3] = [Kind::Root, Kind::Child, Kind::IrHard];
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct KindTotals {
     expected: usize,
-    compared: usize,
-    hit_compared: usize,
     taken: usize,
     hit_taken: usize,
-    declined: usize,
     errors: usize,
 }
 
 /// The dispositions of a run's diagram records, computed and reused (the
 /// beta adds every record it aggregates), for the `UNCONTRACTED_RUN` line
 /// (pre-review of the U7a delta, finding 6): per enabled kind the expected,
-/// compared / taken, hit and declined totals; and the run-level rules:
+/// taken, hit and error totals; and the run-level rules:
 ///
 /// * an enabled kind NAMED IN A `:<kinds>` LIST (U8, ruling D1) with no
-///   compared (check) or taken (on) record, direct or through a Δ-cache
-///   hit, over the whole run fails the run, unless the exception list has
-///   the run-level row `*<TAB><kind><TAB>none_compared` (a run whose
-///   diagrams legitimately have no record of the kind, e.g. a subset
-///   without IR corrections of order ω >= 1); a kind enabled by the
-///   default or a bare `on` / `check` with no such record is a notice
-///   ([`RunTally::notices`], [`RunTally::default_no_record`]) and leaves
-///   the run's outcome alone;
+///   taken record, direct or through a Δ-cache hit, over the whole run
+///   fails the run; a kind enabled by the default or a bare `on` with no
+///   such record is a notice ([`RunTally::notices`],
+///   [`RunTally::default_no_record`]) and leaves the run's outcome alone;
 /// * with every kind this build emits enabled (`root,child,ir-hard`), a
-///   diagram whose counterterm is nonzero with no compared / taken record in
-///   any kind and no excepted kind fails the run (with a partial kind list a
-///   diagram legitimately has no record of the listed kinds: the kind-level
-///   rule covers it); under a DEFAULT switch (the variable unset) it is a
-///   notice instead ([`RunTally::notices`]): no record was taken, so the
-///   diagram's value is the contracted route's, as with the switch off, and
-///   an unset switch never fails what off computes (beta's ruling of
-///   2026-11-23); every WRITTEN value (a bare `on` / `check`, a list) keeps
-///   the failure;
-/// * a record class (frame shape) of an enabled kind whose records over the
-///   run (outside excepted diagram-kinds) all declined, with nothing
-///   compared / taken and at least one setting's code
-///   ([`uncontracted::SETTING_CODES`]), fails the run (the run-level twin
-///   of the diagram verdict's setting-wide rule; no run-level row accepts
-///   it);
+///   diagram whose counterterm is nonzero with no taken record in any kind
+///   fails the run (with a partial kind list a diagram legitimately has no
+///   record of the listed kinds: the kind-level rule covers it); under a
+///   DEFAULT switch (the variable unset) it is a notice instead
+///   ([`RunTally::notices`]); every WRITTEN value (a bare `on`, a list)
+///   keeps the failure;
 /// * a record without evidence (or evidence of another identity) fails it.
 pub struct RunTally {
-    mode: Mode,
     kinds: Vec<Kind>,
     /// U8: the enabled kinds named in a `:<kinds>` list (the kind-level
     /// rule binds them only).
     explicit: Vec<Kind>,
     totals: BTreeMap<Kind, KindTotals>,
-    /// Per enabled kind and record class: records, compared / taken (hits
-    /// included) and the setting codes' declines.
-    shapes: BTreeMap<(Kind, String), (usize, usize, BTreeMap<String, usize>)>,
     diagrams: usize,
     failures: Vec<String>,
     /// The switch is the DEFAULT (unset): the diagram rule gives a notice.
@@ -2251,11 +1692,9 @@ impl RunTally {
     pub fn new() -> Option<Self> {
         let switch = uncontracted::switch();
         (switch.mode != Mode::Off).then(|| Self {
-            mode: switch.mode,
             kinds: switch.enabled_kinds(),
             explicit: switch.explicit_kinds(),
             totals: BTreeMap::new(),
-            shapes: BTreeMap::new(),
             diagrams: 0,
             failures: Vec::new(),
             default: switch.is_default(),
@@ -2281,73 +1720,34 @@ impl RunTally {
             return;
         };
         let mut evidence_any = 0;
-        let mut excepted = false;
         for kind in &self.kinds {
             let saved = &evidence["kinds"][kind.as_str()];
-            // U8: a kind that is not listed whose records all declined by
-            // design (`declined`) counts as covered, like an excepted one
-            excepted |= saved["outcome"] == "excepted" || saved["outcome"] == "declined";
             let counts = serde_json::from_value::<Counts>(saved.clone()).unwrap_or_default();
             let totals = self.totals.entry(*kind).or_default();
             totals.expected += counts.expected;
-            totals.compared += counts.class("compared");
-            totals.hit_compared += counts.class("hit:compared");
             totals.taken += counts.class("taken");
             totals.hit_taken += counts.class("hit:taken");
-            totals.declined += counts.with_prefix("declined:").values().sum::<usize>()
-                + counts.with_prefix("hit:declined:").values().sum::<usize>();
             totals.errors += counts.with_prefix("error:").values().sum::<usize>()
                 + counts.with_prefix("hit:error:").values().sum::<usize>();
-            evidence_any += evidence_of(&counts, self.mode);
-            if saved["outcome"] != "excepted" {
-                let verb = verb(self.mode);
-                for (shape, classes) in &counts.shapes {
-                    let entry = self.shapes.entry((*kind, shape.clone())).or_default();
-                    for (class, n) in classes {
-                        entry.0 += n;
-                        let own = class.strip_prefix("hit:").unwrap_or(class);
-                        if own == verb {
-                            entry.1 += n;
-                        } else if let Some(code) = own.strip_prefix("declined:")
-                            && uncontracted::is_setting_code(code)
-                        {
-                            *entry.2.entry(code.to_owned()).or_default() += n;
-                        }
-                    }
-                }
-            }
+            evidence_any += evidence_of(&counts);
         }
         // the diagram rule holds for every list with root, child and
         // ir-hard (the U7b kinds), whatever else is listed: a kind built only
         // for insertion surrogates (U7c: `surrogate`) must not switch it off
-        // for these lists (U7c delta pre-review N1). U8 adds `surrogate` to
-        // the default kinds but not to this rule's trigger, so no list that
-        // had the rule loses it
+        // for these lists (U7c delta pre-review N1)
         let every_kind = DIAGRAM_RULE_KINDS
             .into_iter()
             .all(|kind| self.kinds.contains(&kind));
-        if every_kind && nonzero && evidence_any == 0 && !excepted {
+        if every_kind && nonzero && evidence_any == 0 {
             if self.default {
-                // no record of any kind was taken: the value is the
-                // contracted route's, as with the switch off
                 self.diagram_notices.push(format!(
-                    "{label}: the counterterm is nonzero, and no record of any kind was {}; default kind, not binding: the contracted value is used",
-                    self.verb()
+                    "{label}: the counterterm is nonzero, and no record of any kind was taken; default kind, not binding"
                 ));
             } else {
                 self.failures.push(format!(
-                    "{label}: the counterterm is nonzero, and no record of any kind was {}",
-                    self.verb()
+                    "{label}: the counterterm is nonzero, and no record of any kind was taken"
                 ));
             }
-        }
-    }
-
-    fn verb(&self) -> &'static str {
-        if self.mode == Mode::Check {
-            "compared"
-        } else {
-            "taken"
         }
     }
 
@@ -2361,14 +1761,11 @@ impl RunTally {
                 .map(|kind| {
                     let totals = self.totals.get(kind).cloned().unwrap_or_default();
                     format!(
-                        "{}:expected={},compared={},hit_compared={},taken={},hit_taken={},declined={},error={}",
+                        "{}:expected={},taken={},hit_taken={},error={}",
                         kind.as_str(),
                         totals.expected,
-                        totals.compared,
-                        totals.hit_compared,
                         totals.taken,
                         totals.hit_taken,
-                        totals.declined,
                         totals.errors
                     )
                 })
@@ -2377,28 +1774,21 @@ impl RunTally {
         )
     }
 
-    /// The enabled kinds with no compared (check) or taken (on) record over
-    /// the run and no run-level exception, with their totals.
+    /// The enabled kinds with no taken record over the run, with their
+    /// totals.
     fn without_record(&self) -> Vec<(Kind, KindTotals)> {
-        let exceptions = exceptions();
         self.kinds
             .iter()
             .filter_map(|kind| {
                 let totals = self.totals.get(kind).cloned().unwrap_or_default();
-                let evidence = if self.mode == Mode::Check {
-                    totals.compared + totals.hit_compared
-                } else {
-                    totals.taken + totals.hit_taken
-                };
-                (evidence == 0 && !exceptions.names("*", *kind, NONE_COMPARED))
-                    .then_some((*kind, totals))
+                (totals.taken + totals.hit_taken == 0).then_some((*kind, totals))
             })
             .collect()
     }
 
     /// U8: the enabled kinds that are NOT named in a `:<kinds>` list (the
-    /// default, a bare `on` / `check`) and took (on) or compared (check) no
-    /// record over the run: a notice, not a failure (ruling D1).
+    /// default, a bare `on`) and took no record over the run: a notice, not
+    /// a failure (ruling D1).
     pub fn default_no_record(&self) -> Vec<&'static str> {
         self.without_record()
             .into_iter()
@@ -2407,10 +1797,9 @@ impl RunTally {
             .collect()
     }
 
-    /// U8: one notice per [`Self::default_no_record`] kind, one per record
-    /// class of a kind that is not listed whose records over the run all
-    /// declined with a setting's code (ruling 18:11Z), and, under a DEFAULT
-    /// switch, one per diagram that meets the diagram rule ([`Self::add`]).
+    /// U8: one notice per [`Self::default_no_record`] kind and, under a
+    /// DEFAULT switch, one per diagram that meets the diagram rule
+    /// ([`Self::add`]).
     pub fn notices(&self) -> Vec<String> {
         let mut notices = self
             .without_record()
@@ -2418,23 +1807,12 @@ impl RunTally {
             .filter(|(kind, _)| !self.explicit.contains(kind))
             .map(|(kind, totals)| {
                 format!(
-                    "kind {}: no record {} over the run ({} expected, {} declined); default kind, not binding",
+                    "kind {}: no record taken over the run ({} expected); default kind, not binding",
                     kind.as_str(),
-                    self.verb(),
-                    totals.expected,
-                    totals.declined
+                    totals.expected
                 )
             })
             .collect::<Vec<_>>();
-        for ((kind, shape), (records, evidence, setting)) in &self.shapes {
-            if *evidence == 0 && !setting.is_empty() && !self.explicit.contains(kind) {
-                notices.push(format!(
-                    "kind {}: all {records} {shape}-shaped records over the run declined with a setting's code ({}); default kind, not binding",
-                    kind.as_str(),
-                    list(setting)
-                ));
-            }
-        }
         notices.extend(self.diagram_notices.iter().cloned());
         notices
     }
@@ -2446,24 +1824,9 @@ impl RunTally {
             // U8: only a kind named in a list binds (else a notice)
             if self.explicit.contains(&kind) {
                 failures.push(format!(
-                    "kind {}: no record {} over the run ({} expected, {} declined); a run-level exception (*<TAB>{}<TAB>{NONE_COMPARED}<TAB>reason in {EXCEPTIONS_VARIABLE}) is required",
+                    "kind {}: no record taken over the run ({} expected)",
                     kind.as_str(),
-                    self.verb(),
-                    totals.expected,
-                    totals.declined,
-                    kind.as_str()
-                ));
-            }
-        }
-        for ((kind, shape), (records, evidence, setting)) in &self.shapes {
-            // U8 (ruling 18:11Z): a kind that is not listed gives a notice
-            // ([`Self::notices`]) instead
-            if *evidence == 0 && !setting.is_empty() && self.explicit.contains(kind) {
-                failures.push(format!(
-                    "kind {}: all {records} {shape}-shaped records over the run declined, none {}, with a setting's code ({}): a setting-caused decline of a whole record class",
-                    kind.as_str(),
-                    self.verb(),
-                    list(setting)
+                    totals.expected
                 ));
             }
         }
@@ -2650,23 +2013,22 @@ pub(super) fn occurrence_fields(text: Option<&str>) -> String {
 
 #[cfg(test)]
 thread_local! {
-    static FAULT: RefCell<Option<(Kind, String, bool)>> = const { RefCell::new(None) };
+    static FAULT: RefCell<Option<(Kind, String)>> = const { RefCell::new(None) };
 }
 
 /// Tests: run `f` with every attempt of `kind` refused by `code` at the
-/// hook (`designed`: a designed decline, else an error outcome), as if the
-/// emitter or vakint's entry had refused it.
+/// hook (an error outcome), as if the emitter or vakint's entry had refused
+/// it.
 #[cfg(test)]
-pub(crate) fn with_fault<T>(kind: Kind, code: &str, designed: bool, f: impl FnOnce() -> T) -> T {
-    struct Restore(Option<(Kind, String, bool)>);
+pub(crate) fn with_fault<T>(kind: Kind, code: &str, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<(Kind, String)>);
     impl Drop for Restore {
         fn drop(&mut self) {
             let previous = self.0.take();
             FAULT.with(|slot| *slot.borrow_mut() = previous);
         }
     }
-    let _restore =
-        Restore(FAULT.with(|slot| slot.replace(Some((kind, code.to_owned(), designed)))));
+    let _restore = Restore(FAULT.with(|slot| slot.replace(Some((kind, code.to_owned())))));
     f()
 }
 
@@ -2674,20 +2036,14 @@ pub(crate) fn with_fault<T>(kind: Kind, code: &str, designed: bool, f: impl FnOn
 #[cfg(test)]
 pub(super) fn inject(mut attempt: Attempt) -> Attempt {
     FAULT.with(|slot| {
-        if let Some((kind, code, designed)) = slot.borrow().as_ref()
+        if let Some((kind, code)) = slot.borrow().as_ref()
             && *kind == attempt.kind
         {
-            let decline = uncontracted::Decline {
+            attempt.text = None;
+            attempt.outcome = Outcome::Error(uncontracted::Decline {
                 code: code.clone(),
                 detail: "injected by the test".to_owned(),
-                designed: *designed,
-            };
-            attempt.text = None;
-            attempt.outcome = if *designed {
-                Outcome::Declined(decline)
-            } else {
-                Outcome::Error(decline)
-            };
+            });
         }
     });
     attempt

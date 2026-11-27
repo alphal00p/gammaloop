@@ -1,4 +1,4 @@
-//! `GAMMALOOP_UNCONTRACTED_NUMERATOR=off|on|check[:<kinds>]` (U7a; the design
+//! `GAMMALOOP_UNCONTRACTED_NUMERATOR=off|on[:<kinds>]` (U7a; the design
 //! is results/consolidation/U7a-DESIGN.md of the beta project): an R*
 //! remainder is handed to vakint's factorised entry FACTORISED and
 //! UNCONTRACTED, and vakint contracts it (idenso) knowing the target topology.
@@ -38,22 +38,22 @@
 //!   today's body unchanged. Only the switch is read (a thread-local and a
 //!   `LazyLock`), at the hook, the quotient scope, the Δ-cache key, the
 //!   closed children's [`closure_data`] and the root's summary.
-//! * On: the record's value replaces today's for that remainder. A DESIGNED
-//!   refusal (the closed lists [`DESIGNED_LOCAL`] and [`DESIGNED_VAKINT`])
-//!   falls back to today's path for that record only, with one
-//!   `UNCONTRACTED ... outcome=declined:<code>` line. Any other refusal is
-//!   `outcome=error:<code>` (a bug of the emitter or of vakint's entry) and
-//!   fails the diagram: strict is the only behaviour of on and check (helper
-//!   VH round 2 R2-I1; `GAMMALOOP_UNCONTRACTED_STRICT=1` is accepted as a
-//!   no-op, `0` is refused when the switch initialises). Unknown master
+//! * On: the record's value replaces today's for that remainder. EVERY
+//!   refusal (of our builder or of vakint's entry) is
+//!   `outcome=error:<code>` and fails the diagram, naming the record: there
+//!   is no designed refusal and no fallback to today's path (the owners'
+//!   rule, 2026-11-26; the designed tables were removed, tag
+//!   `pre-removal/designed-declines`). Strict is the only behaviour of on
+//!   and check (helper VH round 2 R2-I1; `GAMMALOOP_UNCONTRACTED_STRICT=1`
+//!   is accepted as a no-op, `0` is refused when the switch initialises).
+//!   Unknown master
 //!   coefficients are a hard error (the format: an ALARM fails the diagram).
 //! * Check: our attempt first (it changes no state), then today's path; the
 //!   parts through the record's order (the poles for K1 / K2, `ε^(extra-1)`
 //!   for K3) are compared algebraically (`UNCONTRACTED_CHECK`, which also
 //!   records the record's depth, that order and the order of the first
 //!   difference: U7-PLAN requirement 15); a difference at or below that
-//!   order fails the diagram, and so does an error outcome (a designed
-//!   refusal is the only way a record goes uncompared); today's value is
+//!   order fails the diagram, and so does an error outcome; today's value is
 //!   returned. Check-mode times are NOT a timing comparison (our attempt runs
 //!   first and warms vakint's caches): use paired off / on runs.
 //!
@@ -140,7 +140,7 @@ use crate::{
     model::{Model, ParticleIdGammaLoopExt, VertexRuleIdGammaLoopExt},
     numerator::symbolica_ext::NumeratorAtomExt,
     utils::{GS, W_},
-    uv::{UVgenerationSettings, UltravioletGraph},
+    uv::UVgenerationSettings,
 };
 
 use super::{
@@ -162,12 +162,12 @@ pub(crate) const VARIABLE: &str = "GAMMALOOP_UNCONTRACTED_NUMERATOR";
 /// What the switch does with an enabled record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
-    /// No record is built (byte-identical to today).
+    /// No record is built: the contracting route of the direct program
+    /// (beta `compute` with `--grouping skeletons`, a checkpoint import);
+    /// refused by the skeleton ladder's allowlist.
     Off,
-    /// vakint's value is used; a refusal falls back to today's path.
+    /// vakint's value is used; a refusal is a hard error naming the record.
     On,
-    /// Both are computed and compared; today's value is used.
-    Check,
 }
 
 impl Mode {
@@ -175,7 +175,6 @@ impl Mode {
         match self {
             Self::Off => "off",
             Self::On => "on",
-            Self::Check => "check",
         }
     }
 }
@@ -438,7 +437,7 @@ impl Switch {
     pub(crate) fn parse(value: Option<&str>) -> std::result::Result<Self, String> {
         let bad = |value: &str| {
             format!(
-                "{VARIABLE} must be off, on or check[:<kinds>] (kinds: root|a, child|b, ir-hard|c, quotient|d, surrogate|e, insertion|f, comma separated), not `{value}`"
+                "{VARIABLE} must be off or on[:<kinds>] (kinds: root|a, child|b, ir-hard|c, quotient|d, surrogate|e, insertion|f, comma separated), not `{value}`"
             )
         };
         let Some(value) = value.map(str::trim) else {
@@ -455,7 +454,6 @@ impl Switch {
         let mode = match head {
             "" | "0" | "off" if kinds.is_none() => return Ok(Self::OFF),
             "on" | "1" => Mode::On,
-            "check" => Mode::Check,
             _ => return Err(bad(value)),
         };
         let (listed, explicit, source) = match kinds {
@@ -542,15 +540,14 @@ pub(crate) fn join_kinds(kinds: &[Kind]) -> String {
         .join(",")
 }
 
-/// The switch of the environment and the check's exception list.
+/// The switch of the environment.
 struct Environment {
     switch: Switch,
-    exceptions: super::uncontracted_ledger::Exceptions,
 }
 
 /// The switch of the environment, read and checked once
 /// ([`super::uncontracted_ledger::initialise`]: strict, the PINT6 dump, the
-/// kinds, the exception list): an error refuses the run at [`validate`] (the
+/// kinds): an error refuses the run at [`validate`] (the
 /// beta's start-up) and panics at the first use otherwise, as
 /// `GAMMALOOP_INSERTION_CLOSURE` does.
 static ENVIRONMENT: LazyLock<std::result::Result<Environment, String>> = LazyLock::new(|| {
@@ -571,7 +568,6 @@ static ENVIRONMENT: LazyLock<std::result::Result<Environment, String>> = LazyLoc
         .map(String::as_str);
     let super::uncontracted_ledger::Initialised {
         switch,
-        exceptions,
         dropped,
         demoted,
     } = super::uncontracted_ledger::initialise(
@@ -588,7 +584,6 @@ static ENVIRONMENT: LazyLock<std::result::Result<Environment, String>> = LazyLoc
             ir_dirac: super::ir_dirac::ir_dirac_mode().map_err(|error| error.to_string()),
         },
         || super::pint6_dump::settings().is_some(),
-        read(super::uncontracted_ledger::EXCEPTIONS_VARIABLE)?.as_deref(),
     )?;
     // U7c (K5): the hole-cut mode, read and resolved here, the only reader of
     // the variable, and ONLY with the kind `surrogate` enabled: a K5 variable
@@ -597,12 +592,8 @@ static ENVIRONMENT: LazyLock<std::result::Result<Environment, String>> = LazyLoc
     let hole_cut = k5::start_up_hole_cut(switch, || read(k5::HOLE_CUT_VARIABLE))?;
     if switch.mode != Mode::Off {
         eprintln!(
-            "{} strict=1 exceptions={}{}{}{}",
+            "{} strict=1{}{}{}",
             switch.line(),
-            match &exceptions.digest {
-                Some(digest) => format!("{}:{digest}", exceptions.entries.len()),
-                None => "none".to_owned(),
-            },
             // a witness build only (feature `uncontracted-witness`)
             super::uncontracted_ledger::witness()
                 .map_or_else(String::new, |witness| format!(" witness={witness}")),
@@ -639,7 +630,7 @@ static ENVIRONMENT: LazyLock<std::result::Result<Environment, String>> = LazyLoc
     if let Some(reason) = early.or(demoted.as_deref()) {
         eprintln!("{}", demoted_line(reason));
     }
-    Ok(Environment { switch, exceptions })
+    Ok(Environment { switch })
 });
 
 /// U8: the reason a default switch was turned off ([`demote_default`]; the
@@ -715,15 +706,6 @@ pub(crate) fn validate() -> Result<()> {
 pub(super) fn environment_hole_cut() -> k5::HoleCut {
     match &*ENVIRONMENT {
         Ok(_) => k5::resolved_hole_cut().unwrap_or(k5::HoleCut::Form),
-        Err(error) => panic!("{error}"),
-    }
-}
-
-/// The exception list of the environment (empty unless check mode reads
-/// one).
-pub(super) fn exceptions() -> super::uncontracted_ledger::Exceptions {
-    match &*ENVIRONMENT {
-        Ok(environment) => environment.exceptions.clone(),
         Err(error) => panic!("{error}"),
     }
 }
@@ -963,318 +945,47 @@ pub(super) fn valid_order(depth: usize, loops: usize) -> i64 {
     depth as i64 - loops as i64 - 1
 }
 
-/// A record that is not built or not evaluated: today's path takes it when
-/// the refusal is DESIGNED ([`DESIGNED_LOCAL`], [`DESIGNED_VAKINT`]); any
-/// other is an error (U7a review B1).
+/// A record that is not built or not evaluated: a hard error naming the
+/// record (the owners' rule: one route per term, a decline is never a
+/// reroute; the designed-refusal tables that sent a record to today's path
+/// were removed, tag `pre-removal/designed-declines`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Decline {
     pub code: String,
     pub detail: String,
-    /// A designed refusal (the closed lists), not a bug.
-    pub designed: bool,
-}
-
-/// The emitter's designed refusals (U7a review B1), a CLOSED list: a record
-/// the format or this build does not state. Every other local code
-/// (`routing`, `crown` (a K2 / K3 crown that is not the remainder's soft
-/// edges, or a graph whose edge ids reach [`PAIRED_LEG_OFFSET`]; helper VH
-/// round 2, R2-M4 / R2-M5), `missing_child`, `product_mismatch`, `text`,
-/// `taylor`, `closure_data_missing`, `normalisation_mismatch`,
-/// `finish_tensor`, `vakint:Empty`, and K3's `ir_hard_site_missing`,
-/// `ir_dirac_closure`, ...) is a bug of the emitter or of the site:
-/// `outcome=error:<code>`. So are the record builder's states `sigma` (σ
-/// does not fold a root leg onto ±p(1)), `root_crown_paired` (a K1 crown
-/// edge with both ends in the root) and `root_normalisation_momentum` (a
-/// closed-root factor that is not a scalar times a power of p²): they never
-/// occur on a correct site (helper VH round 2, R2-I3). So are the C7
-/// settings exceptions ([`settings_refusal`]: `vakint_normalization`,
-/// `vakint_evaluation_methods`; settings a record must never be built
-/// under) and a Δ with a non-local or non-literal form at a `ct:` node
-/// (`insertion_nonlocal`, [`nonlocal_form`]).
-///
-/// `one_loop_tree_cut` (U7-PLAN 14(d), narrowed as Astra U7a asks: "keep the
-/// rebase test narrow"): ONLY a remainder whose one internal propagator is
-/// the closing line ([`single_propagator`]; after the Taylor step a massive
-/// tadpole, which vakint's closure entry refuses as "every line is
-/// massive"; B_self_energy_L4_0049 id 8), of any kind. Every other one-loop
-/// remainder is a record, although today's route names each of them
-/// `one_loop_tree_cut` (it integrates them whole).
-///
-/// `factor_eps_pole` (second rebase onto the gated G-D, IRH (iii)): a field
-/// outside the insertions that is not provably regular at ε = 0
-/// ([`factor_eps_pole`], [`record_eps_pole`]), of any kind. The gated
-/// grammar lets only insertion coefficients carry poles; such a record is
-/// correct but not stateable, so it is declined before it is written (vakint's
-/// `NotScalar` "a pole in ε outside an insertion" is NOT a designed row: our
-/// record reaching it stays an error). Graph-dependent, not a setting code.
-/// No production record has such a field (census of 15,129 dumped records:
-/// no ε, negative powers only of d, d-1, d+2 in `prefactor_scalars`); the
-/// synthetic `hidden` input of the IRH gates (ε^-1 in a quotient vertex) is
-/// its witness.
-///
-/// `uvind_head` (U8 condition (i), one name for every kind): a record field
-/// that carries the UV numerator-index function `gammalooprs::uvind`
-/// ([`record_uvind_head`]). vakint's reader refuses that function head (`a
-/// function head that is not allowed in <field>`, NOT a designed row, so a
-/// record of ours reaching it would be the error `vakint:<variant>` and, with
-/// the switch on, a failed diagram); such a record is declined before it is
-/// written and today's route takes the remainder. Graph-dependent, not a
-/// setting code. No production record has one (0 of 26,929 dumped records).
-///
-/// K3 (U7b) adds NO code: a K3 record can hit only rows already here,
-/// `insertion_mass_symbol` (a UV child's Δ with a mass symbol at a `ct:`
-/// node where independent crown legs meet, as K2),
-/// `insertions_share_a_vertex`, `pint6_dump` and `one_loop_tree_cut` (a
-/// one-loop term whose only line is the closing one); its zero-loop terms
-/// and its order-0 corrections are not attempted at all ([`NoRecord`]); the
-/// root-only codes (`open_root`, `root_normalisation_opaque`) and
-/// `top_mass_mode` cannot occur (its crown is independent, its mass is fixed
-/// whatever the top-mass mode).
-pub(super) const DESIGNED_LOCAL: &[&str] = &[
-    "pint6_dump",
-    "zero_loops",
-    "kind_not_built",
-    "child_not_built",
-    "open_root",
-    "root_normalisation_opaque",
-    "additional_normalization",
-    "top_mass_mode",
-    "insertion_mass_symbol",
-    // lane sites2 (B L4 55, B_self_energy_L4_0219): a VERTEX factor carrying
-    // R*'s auxiliary mass (a decorated quotient's decorated vertex: the outer
-    // hard part's moment at the fixed auxiliary mass); vakint admits it only
-    // as the Taylor line's mass. Declined before the record is written (was a
-    // hard error since the quotient kind, f30fdc1704); today's path takes it
-    "vertex_mass_symbol",
-    "insertions_share_a_vertex",
-    "no_closing_line",
-    "factor_eps_pole",
-    // U7c (K5): a K3-shaped IR hard term inside an insertion surrogate's R*
-    // (no verified fixture; Astra #10 keeps such terms out of `ir-hard`):
-    // declined before its record is built, today's path takes it
-    "surrogate_ir_hard",
-    // The scalar closure carries epsilon line powers that the polynomial record cannot encode.
-    "surrogate_analytic_line",
-    // U7c (K5): a record that holds only part of a hole's chain (a hole of
-    // two or more loops above four loops; no verified fixture): declined
-    // before its record is built, today's path takes it
-    "surrogate_split_chain",
-    // U7c (K5): a record that holds a hole's anchor but not its far end, only
-    // with GAMMALOOP_UNCONTRACTED_K5_HOLE_CUT=decline (or `auto` on a reader
-    // without the single-hedge ins: form); the default `form` emits it
-    "surrogate_hole_cut", // U8 condition (i), a route-wide name: a record carrying the function head
-    // gammalooprs::uvind, which vakint's reader refuses ("a function head that
-    // is not allowed"): declined before it is written, today's path takes it
-    // ([`record_uvind_head`]; the surrogate kind here, root / child / ir-hard
-    // in beta's U8 commit)
-    "uvind_head",
-];
-
-/// The designed codes caused by a SETTING of the run or of the calling
-/// evaluation, not by the record's graph (a sub-list of [`DESIGNED_LOCAL`]):
-/// the PINT6 dump, a kind or child this build does not emit, an open root
-/// (no root closure or projector: the caller's entry, e.g. a K5 surrogate
-/// root under `GAMMALOOP_SURROGATE_CLOSED_ROOT=0`), a root projector
-/// without its normalisation as data, `additional_normalization` other than
-/// "1" and a top-mass mode other than keep. Such a code declines every
-/// record of its record class ([`Attempt::shape`]) in the evaluation, so
-/// the ledger fails a diagram-kind whose records of one shape ALL declined
-/// with nothing compared (check) / taken (on) and at least one of these
-/// codes, even when records of another shape of the same kind compared
-/// (helper VH 2's `k5_beta_ledger_misses_settings_wide_root_declines`:
-/// 16 K5 surrogate roots `open_root`, 35 surrogate children compared, the
-/// kind-wide all-declined rule passed it). The other designed codes depend
-/// on the record's graph (`one_loop_tree_cut`, `insertion_mass_symbol`, ...)
-/// and stay under the kind-wide rule only.
-pub(super) const SETTING_CODES: &[&str] = &[
-    "pint6_dump",
-    "kind_not_built",
-    "child_not_built",
-    "open_root",
-    "root_normalisation_opaque",
-    "additional_normalization",
-    "top_mass_mode",
-];
-
-/// Whether `code` (of `declined:<code>`) is a [`SETTING_CODES`] code.
-pub(super) fn is_setting_code(code: &str) -> bool {
-    SETTING_CODES.contains(&code)
-}
-
-/// vakint's designed refusals, matched by the error variant AND the prefix of
-/// its detail AND a phrase the detail must contain (`(variant, detail prefix,
-/// phrase, code)`, phrase `""`: none; the code is `vakint:<code>`). THE ONE
-/// TABLE of the matching: a change of vakint's refusals is an edit of this
-/// table, nothing else.
-///
-/// Rule (U7-PLAN requirements 13 and 14): the source is vakint's refusal
-/// table, `crates/vakint/tests/fixtures/factorized_refusals.tsv` (one row
-/// `refusal<TAB><variant><TAB><detail template>` per refusal the factorised
-/// code constructs, placeholders `<>`; vakint's own test keeps it equal to
-/// the source both ways). vakint refuses by the format every variant except
-/// `Evaluation` and `Oracle` (failed inside: hard errors). Our designed list
-/// is a SUBSET of it: a record we emit is declined (today's path takes it)
-/// only for a row whose variant is the error's, whose prefix starts the
-/// detail and matches the start of a row's template, and whose phrase the
-/// detail contains (checked by
-/// `designed_vakint_rows_are_a_subset_of_the_frozen_refusals`). Every other refusal of OUR records is an error,
-/// `outcome=error:vakint:<Variant>` (our bug: the reader's `Text*`, the index
-/// and momentum rules, `Graph`, `ColourInFactor`, every other `Closure`,
-/// `Insertion` and `Ports` row, the entry's wrapped internal failures);
-/// `Evaluation` and `Oracle` are always errors.
-///
-/// Rows and their source rows:
-/// * `Taylor degree `: Closure, "Taylor: degree > 2".
-/// * `the projector contains Q(`: Closure, "a projector with a momentum
-///   under a Taylor step" (frozen prefix `the projector contains `; the
-///   narrower `Q(` keeps "the momentum of internal edge" an error).
-/// * `a compact slash gamma(a, b, Q(x, mink(D))) in the projector`: Ports,
-///   R4 (14(a): Ports, not Closure).
-/// * `open slot ` with the phrase `is not a Lorentz slot`: Closure, the
-///   closure entry's open bispinor slot (`open slot <> is not a Lorentz
-///   slot ...`). The phrase is needed (helper VH round 2, R2-I4): the prefix alone also
-///   starts the vacuum entry's "open slot ..: only Lorentz slots .. stay
-///   open", which is `Evaluation`.
-/// * `contains a mass symbol `: Insertion, OQ-28.
-/// * `the factor has `: Insertion, more than 4 open slots or degree > 2.
-/// * Gamma5, LeviCivita: by name (struct variants without a free-text
-///   detail, so the table has no row for them; refused by the format).
-/// * `every line is massive: not a closure`: Closure, a validation refusal
-///   (a closure record whose vacuum sector after series merging is the
-///   closing line alone, a massive tadpole). A backstop (U7-PLAN 14(d)): the emitter
-///   declines that shape first ([`single_propagator`], `one_loop_tree_cut`),
-///   so vakint should never see it; a `vakint:all_massive` decline means the
-///   emitter's shape test missed one.
-///
-/// K3 (U7b) adds NO row. Of these, a K3 record can legitimately hit
-/// `taylor_degree` (`ω > 2`; r6 has `ω <= 2`), `open_spinor` (a hard part
-/// whose open quark line the IR Dirac closure does not close: a declined
-/// shape other than r6's `no_spinor`; `GAMMALOOP_IR_DIRAC_CLOSURE=off`, a
-/// setting, is refused at the switch's initialisation with `ir-hard`
-/// enabled), `insertion_mass_symbol`, `insertion_slots`, `gamma5`,
-/// `levi_civita` and the `all_massive` backstop; `projector_momentum` and
-/// `compact_slash` cannot occur (the IR Dirac closure
-/// `gamma(c, r, mink(D, nu))` is momentum free, and a local check makes a
-/// momentum in it an error, `ir_dirac_closure`).
-pub(super) const DESIGNED_VAKINT: &[(&str, &str, &str, &str)] = &[
-    // (vakint fe7147123e: no Taylor degree cap; a projector with external
-    // momenta acts after the step and is refused only when inhomogeneous)
-    (
-        "Closure",
-        "the projector ",
-        "is not homogeneous",
-        "projector_inhomogeneous",
-    ),
-    (
-        "Ports",
-        "a compact slash gamma(a, b, Q(x, mink(D))) in the projector",
-        "",
-        "compact_slash",
-    ),
-    (
-        "Closure",
-        "open slot ",
-        "is not a Lorentz slot",
-        "open_spinor",
-    ),
-    (
-        "Insertion",
-        "contains a mass symbol ",
-        "",
-        "insertion_mass_symbol",
-    ),
-    ("Insertion", "the factor has ", "", "insertion_slots"),
-    ("Gamma5", "", "", "gamma5"),
-    ("LeviCivita", "", "", "levi_civita"),
-    (
-        "Closure",
-        "every line is massive: not a closure",
-        "",
-        "all_massive",
-    ),
-];
-
-/// Whether `code` is the code of a designed refusal as an outcome names it
-/// (`declined:<code>`): a [`DESIGNED_LOCAL`] code or `vakint:<code>` of a
-/// [`DESIGNED_VAKINT`] row. Only these can be named by an exception of a
-/// check run ([`super::uncontracted_ledger::parse_exceptions`]): an error is
-/// never excepted.
-pub(super) fn is_designed_code(code: &str) -> bool {
-    DESIGNED_LOCAL.contains(&code)
-        || is_designed_section_code(code)
-        || code
-            .strip_prefix("vakint:")
-            .is_some_and(|code| DESIGNED_VAKINT.iter().any(|row| row.3 == code))
-}
-
-/// The designed code a K3 record gets when its IR correction declines as a
-/// whole after the record ran ([`super::uncontracted_ledger::Section`]):
-/// only `ir_hard_guard:budget` (the exhausted budget of
-/// `GAMMALOOP_IR_HARD_CHILD_GUARD=1`, a resource decline; today's closed
-/// path computes the correction). Never an attempt's outcome.
-///
-/// Pre-review of the U7a delta (findings 3 and 4): the route's own declines
-/// are NOT designed codes of a record. In mode on a route decline after its
-/// K3 records were taken is caused by (or at least follows) the new values
-/// and is the error `ir_hard_route:<reason head>`; a panic or an error the
-/// guard caught is the error `ir_hard_guard:<panic|error>`, inside a record
-/// or not. Neither can be named by an exception.
-pub(super) fn is_designed_section_code(code: &str) -> bool {
-    code == "ir_hard_guard:budget"
 }
 
 impl Decline {
     fn new(code: impl Into<String>, detail: impl Into<String>) -> Self {
-        let code = code.into();
         Self {
-            designed: DESIGNED_LOCAL.contains(&code.as_str()),
-            code,
+            code: code.into(),
             detail: detail.into(),
         }
     }
 
-    /// A refusal of vakint's frozen reader or entry: designed when its
-    /// variant, detail prefix and phrase are a row of [`DESIGNED_VAKINT`],
-    /// else an error by variant.
+    /// A refusal of vakint's frozen reader or entry: `vakint:<Variant>`.
     pub(super) fn vakint(error: &FactorizedError) -> Self {
-        let (name, detail) = variant_detail(error);
-        let row = DESIGNED_VAKINT.iter().find(|(variant, prefix, phrase, _)| {
-            *variant == name
-                && detail
-                    .is_some_and(|detail| detail.starts_with(prefix) && detail.contains(phrase))
-        });
-        match row {
-            Some((_, _, _, code)) => Self {
-                code: format!("vakint:{code}"),
-                detail: error.to_string(),
-                designed: true,
-            },
-            None => Self {
-                code: format!("vakint:{name}"),
-                detail: error.to_string(),
-                designed: false,
-            },
+        let name = variant_name(error);
+        Self {
+            code: format!("vakint:{name}"),
+            detail: error.to_string(),
         }
     }
 }
 
-/// The variant name of a vakint factorised error (`Closure`, `Ports`, ...)
-/// and its `detail` field ("" for the variants matched by name only).
-fn variant_detail(error: &FactorizedError) -> (String, Option<&str>) {
+/// The variant name of a vakint factorised error (`Closure`, `Ports`, ...).
+fn variant_name(error: &FactorizedError) -> String {
     match error {
-        FactorizedError::Closure { detail } => ("Closure".into(), Some(detail)),
-        FactorizedError::Ports { detail } => ("Ports".into(), Some(detail)),
-        FactorizedError::Insertion { detail, .. } => ("Insertion".into(), Some(detail)),
-        FactorizedError::Gamma5 { .. } => ("Gamma5".into(), Some("")),
-        FactorizedError::LeviCivita { .. } => ("LeviCivita".into(), Some("")),
-        other => (
-            format!("{other:?}")
-                .split([' ', '{', '('])
-                .next()
-                .unwrap_or("Unknown")
-                .to_owned(),
-            None,
-        ),
+        FactorizedError::Closure { .. } => "Closure".into(),
+        FactorizedError::Ports { .. } => "Ports".into(),
+        FactorizedError::Insertion { .. } => "Insertion".into(),
+        FactorizedError::Gamma5 { .. } => "Gamma5".into(),
+        FactorizedError::LeviCivita { .. } => "LeviCivita".into(),
+        other => format!("{other:?}")
+            .split([' ', '{', '('])
+            .next()
+            .unwrap_or("Unknown")
+            .to_owned(),
     }
 }
 
@@ -1318,20 +1029,14 @@ pub(super) enum Outcome {
     Value(Atom),
     /// A child counterterm Δ is literally zero: the value is 0, no call.
     Zero,
-    /// A designed refusal: today's path takes the record.
-    Declined(Decline),
-    /// Any other refusal (a bug on either side): fails the diagram in check
-    /// mode and in mode on (strict is the only behaviour, R2-I1).
+    /// A refusal (of our builder or of vakint): fails the diagram in every
+    /// mode (strict is the only behaviour, R2-I1; no designed refusals).
     Error(Decline),
 }
 
 impl Outcome {
     fn refused(decline: Decline) -> Self {
-        if decline.designed {
-            Self::Declined(decline)
-        } else {
-            Self::Error(decline)
-        }
+        Self::Error(decline)
     }
 }
 
@@ -1349,7 +1054,7 @@ pub(super) struct Attempt {
     pub order: i64,
     pub closure: &'static str,
     /// The record's frame shape, its record class for the ledger's
-    /// setting-wide rule ([`SETTING_CODES`]): `K1` (a root remainder: the
+    /// setting-wide rule: `K1` (a root remainder: the
     /// plan has no root boundary), `K2` (a remainder of a proper UV child),
     /// `K3` (an IR hard term); the kind does not determine it (a K5
     /// surrogate has K1- and K2-shaped records).
@@ -1376,11 +1081,11 @@ impl Attempt {
         match &self.outcome {
             Outcome::Value(value) => Some(value.clone()),
             Outcome::Zero => Some(Atom::Zero),
-            Outcome::Declined(_) | Outcome::Error(_) => None,
+            Outcome::Error(_) => None,
         }
     }
 
-    /// Whether the attempt is an error (not a designed refusal).
+    /// Whether the attempt is an error (a refusal).
     pub(super) fn is_error(&self) -> bool {
         matches!(self.outcome, Outcome::Error(_))
     }
@@ -1389,7 +1094,6 @@ impl Attempt {
         match &self.outcome {
             Outcome::Value(_) => "uncontracted".into(),
             Outcome::Zero => "zero".into(),
-            Outcome::Declined(decline) => format!("declined:{}", decline.code),
             Outcome::Error(decline) => format!("error:{}", decline.code),
         }
     }
@@ -1814,109 +1518,12 @@ fn escape(text: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Check mode
+// Tests: value agreement
 // ---------------------------------------------------------------------------
-
-/// The comparison of today's value with ours (check mode).
-#[derive(Clone, Debug)]
-pub(super) struct Check {
-    /// Structurally equal.
-    pub identical: bool,
-    /// The parts through ε^order agree (expanded difference, `together`,
-    /// the tensor canonical form): the criterion, since only those reach a
-    /// consumer (the poles for K1 / K2).
-    pub equal: bool,
-    /// The whole values agree (informational: ε^0 pieces are incomplete).
-    pub full: bool,
-    /// The lowest Laurent order at which the values differ (U7-PLAN
-    /// requirement 15, the built-in depth check): recorded for every
-    /// `identical=false` comparison; at or below the compared order it fails
-    /// the check.
-    pub first_difference: FirstDifference,
-    pub contracted: Atom,
-    pub contracted_seconds: f64,
-    pub uncontracted_seconds: f64,
-    /// Why the comparison itself failed, if it did.
-    pub error: Option<String>,
-}
-
-/// The lowest Laurent order at which today's value and ours differ.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FirstDifference {
-    /// The values agree in full (or are identical).
-    None,
-    /// The lowest order `ε^k` whose parts through it differ.
-    At(i64),
-    /// They differ only above `ε^k`, the last order scanned.
-    Above(i64),
-}
-
-impl FirstDifference {
-    /// The `first_difference=` value of the check line: `none`, `eps^k` or
-    /// `above:eps^k`.
-    pub(crate) fn as_text(self) -> String {
-        match self {
-            Self::None => "none".to_owned(),
-            Self::At(order) => format!("eps^{order}"),
-            Self::Above(order) => format!("above:eps^{order}"),
-        }
-    }
-}
-
-/// The orders scanned above the compared one for the first difference of two
-/// values that agree through it (a record's value carries at most a few more).
-const FIRST_DIFFERENCE_SCAN: i64 = 8;
-
-/// The Laurent part through ε^order (the pole part, as `Evaluation::poles`,
-/// for `order = -1`).
-pub(super) fn through(value: &Atom, epsilon: Symbol, order: i64) -> Result<Atom> {
-    Ok(value.series(epsilon, 0, order)?.to_atom().expand())
-}
-
-/// The lowest order at which `today` and `ours` (not equal in full) differ:
-/// above `order` when they agree through it (`equal`), else from the lowest
-/// order of their expanded difference (below which every part agrees term by
-/// term), each order by [`through`] and [`agree`].
-fn first_difference(
-    today: &Atom,
-    ours: &Atom,
-    epsilon: Symbol,
-    order: i64,
-    equal: bool,
-) -> Result<FirstDifference> {
-    let start = if equal {
-        order + 1
-    } else {
-        let difference = (today - ours).expand();
-        let series = difference.series(
-            epsilon,
-            0,
-            symbolica::poly::series::SeriesDepth::relative(1),
-        )?;
-        if series.is_zero() {
-            order + 1
-        } else {
-            let exponent = series.get_trailing_exponent();
-            exponent
-                .is_integer()
-                .then(|| exponent.numerator().to_i64())
-                .flatten()
-                .map_or(order - FIRST_DIFFERENCE_SCAN, |trailing| {
-                    trailing.min(order + 1)
-                })
-        }
-    };
-    let end = order + FIRST_DIFFERENCE_SCAN;
-    for k in start..=end {
-        if !agree(&through(today, epsilon, k)?, &through(ours, epsilon, k)?)? {
-            return Ok(FirstDifference::At(k));
-        }
-    }
-    Ok(FirstDifference::Above(end))
-}
 
 /// Whether two values agree after expansion, `together` and the tensor
 /// canonical form ([`super::insertions::insertion_coefficients_agree`]).
+#[cfg(test)]
 pub(super) fn agree(a: &Atom, b: &Atom) -> Result<bool> {
     if a == b {
         return Ok(true);
@@ -1924,60 +1531,8 @@ pub(super) fn agree(a: &Atom, b: &Atom) -> Result<bool> {
     Ok(super::insertions::insertion_coefficients_agree(a, b)?.1)
 }
 
-/// Compare today's value `today` with ours `ours` (both after
-/// `finish_tensor` under the same id) through ε^order: the poles (`-1`) for
-/// K1 / K2, whose consumers take only those; K3 through `ε^(extra - 1)`,
-/// the orders its product with the quotient counterterms reaches
-/// ([`Attempt::order`]).
-pub(super) fn compare(
-    today: &Atom,
-    ours: &Atom,
-    epsilon: Symbol,
-    order: i64,
-    contracted_seconds: f64,
-    uncontracted_seconds: f64,
-) -> Check {
-    let identical = today == ours;
-    let mut error = None;
-    let equal = identical
-        || match through(today, epsilon, order)
-            .and_then(|a| through(ours, epsilon, order).map(|b| (a, b)))
-        {
-            Ok((a, b)) => agree(&a, &b).unwrap_or_else(|e| {
-                error = Some(format!("{e:#}"));
-                false
-            }),
-            Err(e) => {
-                error = Some(format!("{e:#}"));
-                false
-            }
-        };
-    let full = identical || agree(today, ours).unwrap_or(false);
-    // requirement 15: the order of the first difference of every
-    // identical=false comparison; at or below `order` the check fails
-    let first = if full {
-        FirstDifference::None
-    } else {
-        first_difference(today, ours, epsilon, order, equal).unwrap_or_else(|e| {
-            error.get_or_insert_with(|| format!("first difference: {e:#}"));
-            FirstDifference::Above(order)
-        })
-    };
-    let equal = equal && !matches!(first, FirstDifference::At(k) if k <= order);
-    Check {
-        identical,
-        equal,
-        full,
-        first_difference: first,
-        contracted: today.clone(),
-        contracted_seconds,
-        uncontracted_seconds,
-        error,
-    }
-}
-
-/// A failure that fails the diagram by design (a CHECK mismatch, a refusal
-/// that is not designed): a typed error, so that, like the IRH-DEPTH alarm
+/// A failure that fails the diagram by design (a refused record): a typed
+/// error, so that, like the IRH-DEPTH alarm
 /// ([`super::depth::is_alarm`]), no closed-path guard
 /// (`GAMMALOOP_IR_HARD_CHILD_GUARD=1`), vanished-row valuation or
 /// counterterm cache turns it into a decline (review IRH-DEPTH, control: a
@@ -1998,42 +1553,15 @@ pub(super) fn failure(message: String) -> eyre::Report {
     eyre::Report::new(Failure(message))
 }
 
-/// The error of a failed check (`equal=false`): it fails the diagram.
-pub(super) fn check_failure(attempt: &Attempt, check: &Check, epsilon: Symbol) -> eyre::Report {
-    let ours = attempt.value().unwrap_or_default();
-    let show = |value: &Atom| {
-        through(value, epsilon, attempt.order)
-            .map(|p| p.to_canonical_string())
-            .unwrap_or_else(|e| format!("error:{e:#}"))
-    };
-    failure(format!(
-        "UNCONTRACTED_CHECK: kind={} graph={} id={}: the uncontracted value differs from the contracted one through eps^{} (depth {}, first difference {}){}\ncontracted: {}\nuncontracted: {}",
-        attempt.kind.as_str(),
-        attempt.graph,
-        attempt.id,
-        attempt.order,
-        attempt.depth,
-        check.first_difference.as_text(),
-        check
-            .error
-            .as_ref()
-            .map(|e| format!(" (comparison error: {e})"))
-            .unwrap_or_default(),
-        show(&check.contracted),
-        show(&ours)
-    ))
-}
-
-/// The error of an attempt whose refusal is not designed
-/// ([`Outcome::Error`]): it fails the diagram, in check mode and in mode on
-/// (R2-I1).
+/// The error of a refused attempt ([`Outcome::Error`]): it fails the
+/// diagram, in check mode and in mode on (R2-I1).
 pub(super) fn error_failure(attempt: &Attempt, mode: Mode) -> eyre::Report {
     let (code, detail) = match &attempt.outcome {
         Outcome::Error(decline) => (decline.code.as_str(), decline.detail.as_str()),
         _ => ("none", ""),
     };
     failure(format!(
-        "UNCONTRACTED kind={} graph={} id={} mode={}: outcome=error:{code}: the record is refused for a reason that is not a designed refusal (a bug of the emitter or of vakint's entry): {detail}",
+        "UNCONTRACTED kind={} graph={} id={} mode={}: outcome=error:{code}: the record is refused (there is no other route for it): {detail}",
         attempt.kind.as_str(),
         attempt.graph,
         attempt.id,
@@ -2075,9 +1603,8 @@ pub(crate) fn take_summaries() -> Vec<String> {
     super::uncontracted_ledger::take_summaries()
 }
 
-/// The log lines, the dump and the test capture of one attempt (and its
-/// check in check mode).
-pub(super) fn report(attempt: &Attempt, check: Option<&Check>) {
+/// The log lines, the dump and the test capture of one attempt.
+pub(super) fn report(attempt: &Attempt) {
     // the occurrence key (U7a delta, the timing note) and the record digest
     let key = super::uncontracted_ledger::occurrence_fields(attempt.text.as_deref());
     let head = format!(
@@ -2092,7 +1619,7 @@ pub(super) fn report(attempt: &Attempt, check: Option<&Check>) {
     match &attempt.outcome {
         Outcome::Value(_) => eprintln!("{head}{}{key}", attempt.fields),
         Outcome::Zero => eprintln!("{head}{key}"),
-        Outcome::Declined(decline) | Outcome::Error(decline) => {
+        Outcome::Error(decline) => {
             eprintln!(
                 "{head} build_s={:.3} evaluate_s={:.3} detail=\"{}\"{key}",
                 attempt.build_seconds,
@@ -2101,26 +1628,10 @@ pub(super) fn report(attempt: &Attempt, check: Option<&Check>) {
             )
         }
     }
-    super::uncontracted_ledger::record(attempt, check, switch().mode);
-    if let Some(check) = check {
-        eprintln!(
-            "UNCONTRACTED_CHECK kind={} graph={} id={} identical={} equal={} full={} contracted_s={:.3} uncontracted_s={:.3} depth={} valid_through=eps^{} first_difference={}{key}",
-            attempt.kind.as_str(),
-            attempt.graph,
-            attempt.id,
-            check.identical,
-            check.equal,
-            check.full,
-            check.contracted_seconds,
-            check.uncontracted_seconds,
-            attempt.depth,
-            attempt.order,
-            check.first_difference.as_text()
-        );
-    }
-    dump(attempt, check);
+    super::uncontracted_ledger::record(attempt, switch().mode);
+    dump(attempt);
     #[cfg(test)]
-    capture(attempt, check);
+    capture(attempt);
 }
 
 // ---------------------------------------------------------------------------
@@ -2139,7 +1650,7 @@ fn dump_directory() -> Option<&'static str> {
 static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 
 /// The `u7a-value.v0` text of an attempt.
-pub(super) fn value_text(attempt: &Attempt, check: Option<&Check>) -> String {
+pub(super) fn value_text(attempt: &Attempt) -> String {
     let mut lines = vec![
         "schema\tu7a-value.v0".to_owned(),
         format!("kind\t{}", attempt.kind.as_str()),
@@ -2149,27 +1660,13 @@ pub(super) fn value_text(attempt: &Attempt, check: Option<&Check>) -> String {
         format!("outcome\t{}", attempt.outcome_name()),
         format!("valid_through\teps^{}", attempt.order),
     ];
-    if let Some(check) = check {
-        lines.push(format!("value\t{}", check.contracted.to_canonical_string()));
-        lines.push(format!(
-            "contracted\t{}",
-            check.contracted.to_canonical_string()
-        ));
-    } else if let Some(value) = attempt.value() {
+    if let Some(value) = attempt.value() {
         lines.push(format!("value\t{}", value.to_canonical_string()));
     }
     if let Some(value) = attempt.value() {
         lines.push(format!("uncontracted\t{}", value.to_canonical_string()));
     }
-    if let Some(check) = check {
-        lines.push(format!("identical\t{}", check.identical));
-        lines.push(format!("equal\t{}", check.equal));
-        lines.push(format!(
-            "first_difference\t{}",
-            check.first_difference.as_text()
-        ));
-    }
-    if let Outcome::Declined(decline) | Outcome::Error(decline) = &attempt.outcome {
+    if let Outcome::Error(decline) = &attempt.outcome {
         lines.push(format!("detail\t{}", escape(&decline.detail)));
     }
     lines.push("end".to_owned());
@@ -2198,7 +1695,7 @@ const DUMP_MAX_BYTES: usize = 1 << 30;
 
 static DUMPED_BYTES: AtomicUsize = AtomicUsize::new(0);
 
-fn dump(attempt: &Attempt, check: Option<&Check>) {
+fn dump(attempt: &Attempt) {
     let Some(directory) = dump_directory() else {
         return;
     };
@@ -2237,7 +1734,7 @@ fn dump(attempt: &Attempt, check: Option<&Check>) {
     if let Some(text) = &attempt.text {
         let _ = std::fs::write(format!("{stem}.record.txt"), text);
     }
-    let _ = std::fs::write(format!("{stem}.value.txt"), value_text(attempt, check));
+    let _ = std::fs::write(format!("{stem}.value.txt"), value_text(attempt));
 }
 
 /// Tests: one reported attempt.
@@ -2250,10 +1747,6 @@ pub(crate) struct Captured {
     pub outcome: String,
     pub text: Option<String>,
     pub value: Option<Atom>,
-    pub contracted: Option<Atom>,
-    pub identical: Option<bool>,
-    pub equal: Option<bool>,
-    pub first_difference: Option<FirstDifference>,
     pub conserved: usize,
     /// The remainder loops, the depth and the order through which the value
     /// is complete.
@@ -2270,7 +1763,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-fn capture(attempt: &Attempt, check: Option<&Check>) {
+fn capture(attempt: &Attempt) {
     CAPTURE.with(|slot| {
         if let Some(list) = slot.borrow_mut().as_mut() {
             list.push(Captured {
@@ -2280,16 +1773,12 @@ fn capture(attempt: &Attempt, check: Option<&Check>) {
                 outcome: attempt.outcome_name(),
                 text: attempt.text.clone(),
                 value: attempt.value(),
-                contracted: check.map(|check| check.contracted.clone()),
-                identical: check.map(|check| check.identical),
-                equal: check.map(|check| check.equal),
-                first_difference: check.map(|check| check.first_difference),
                 conserved: attempt.conserved,
                 loops: attempt.loops,
                 depth: attempt.depth,
                 order: attempt.order,
                 detail: match &attempt.outcome {
-                    Outcome::Declined(decline) | Outcome::Error(decline) => {
+                    Outcome::Error(decline) => {
                         Some(decline.detail.clone())
                     }
                     _ => None,
@@ -2308,146 +1797,6 @@ pub(crate) fn with_capture<T>(f: impl FnOnce() -> T) -> (T, Vec<Captured>) {
         .with(|slot| slot.replace(previous))
         .unwrap_or_default();
     (out, captured)
-}
-
-/// Tests: one record written by a writer of ours ([`read_back`]): the record
-/// built, its text, the reader change and the record vakint evaluates.
-#[cfg(test)]
-#[derive(Clone, Debug)]
-pub(crate) struct ReadBack {
-    pub kind: Kind,
-    pub graph: String,
-    pub id: usize,
-    pub mode: Mode,
-    pub change: Option<vakint::p_integral::factorized::ReaderChange>,
-    pub built: FactorizedNumerator,
-    pub text: String,
-    pub evaluated: FactorizedNumerator,
-}
-
-#[cfg(test)]
-thread_local! {
-    static READ_BACKS: RefCell<Option<Vec<ReadBack>>> = const { RefCell::new(None) };
-}
-
-#[cfg(test)]
-fn capture_read_back(read: ReadBack) {
-    READ_BACKS.with(|slot| {
-        if let Some(list) = slot.borrow_mut().as_mut() {
-            list.push(read);
-        }
-    });
-}
-
-/// Tests: run `f` and return every record [`read_back`] saw on this thread
-/// inside it.
-#[cfg(test)]
-pub(crate) fn with_read_backs<T>(f: impl FnOnce() -> T) -> (T, Vec<ReadBack>) {
-    let previous = READ_BACKS.with(|slot| slot.replace(Some(Vec::new())));
-    let out = f();
-    let reads = READ_BACKS
-        .with(|slot| slot.replace(previous))
-        .unwrap_or_default();
-    (out, reads)
-}
-
-/// Tests: the records of an ON run and a CHECK run of the same input. Every
-/// record built is written as before, and a fixed point of the reader reads
-/// back EQUAL: `from_text(to_text(built)) == built` (`PartialEq`), its text
-/// the writer's fixed point; the ON run evaluates exactly the record the
-/// CHECK run reads back, record by record (the same key and order: kind,
-/// graph, id), from the same built record and text; the ON run's fixed points
-/// skip the reader (the record evaluated is the one built), every other
-/// record is read back in both runs. Returns the reader changes of the check
-/// run by name (`none` for a fixed point).
-#[cfg(test)]
-pub(crate) fn assert_on_evaluates_what_check_reads(
-    what: &str,
-    on: &[ReadBack],
-    check: &[ReadBack],
-) -> Result<BTreeMap<String, usize>> {
-    use eyre::ensure;
-    for read in on.iter().chain(check) {
-        let key = format!(
-            "{what}: {} {} id {} ({})",
-            read.kind.as_str(),
-            read.graph,
-            read.id,
-            read.mode.as_str()
-        );
-        ensure!(
-            read.built.to_text().map_err(|e| eyre!("{key}: {e}"))? == read.text,
-            "{key}: the text is not the built record's"
-        );
-        let back = FactorizedNumerator::from_text(&read.text).map_err(|e| eyre!("{key}: {e}"))?;
-        if read.change.is_none() {
-            ensure!(
-                back == read.built,
-                "{key}: a fixed point reads back to another record\n{:#?}\n{back:#?}",
-                read.built
-            );
-            ensure!(
-                back.to_text().map_err(|e| eyre!("{key}: {e}"))? == read.text,
-                "{key}: the text of a fixed point is not the writer's fixed point"
-            );
-        }
-        let expected = if read.mode == Mode::On && read.change.is_none() {
-            &read.built
-        } else {
-            &back
-        };
-        ensure!(
-            read.evaluated == *expected,
-            "{key}: the record evaluated is not {}",
-            if read.mode == Mode::On && read.change.is_none() {
-                "the record built"
-            } else {
-                "the record read back"
-            }
-        );
-    }
-    ensure!(
-        on.len() == check.len(),
-        "{what}: {} records on, {} in check",
-        on.len(),
-        check.len()
-    );
-    let mut changes = BTreeMap::<String, usize>::new();
-    for (on, check) in on.iter().zip(check) {
-        ensure!(
-            (on.kind, &on.graph, on.id) == (check.kind, &check.graph, check.id),
-            "{what}: the runs build other records: on {} {} id {}, check {} {} id {}",
-            on.kind.as_str(),
-            on.graph,
-            on.id,
-            check.kind.as_str(),
-            check.graph,
-            check.id
-        );
-        ensure!(
-            on.built == check.built && on.text == check.text && on.change == check.change,
-            "{what}: {} {} id {}: the record built differs between on and check",
-            on.kind.as_str(),
-            on.graph,
-            on.id
-        );
-        ensure!(
-            on.evaluated == check.evaluated,
-            "{what}: {} {} id {}: on evaluates another record than the one check reads back",
-            on.kind.as_str(),
-            on.graph,
-            on.id
-        );
-        *changes
-            .entry(
-                check
-                    .change
-                    .map_or("none", |change| change.as_str())
-                    .to_owned(),
-            )
-            .or_default() += 1;
-    }
-    Ok(changes)
 }
 
 /// Why the K3 hook builds no record for a remainder term of an IR hard part
@@ -3799,12 +3148,9 @@ fn momentum_ids(atom: &Atom) -> BTreeSet<usize> {
 /// FIXED POINT of the reader ([`FactorizedNumerator::reader_change`] is
 /// none: no compact slash to open, nothing out of the writer's order, no field
 /// the text drops), which the reader would return unchanged (the tested
-/// property: `reader_fixed_points_read_back_equal` in vakint, and check mode
-/// below on every record it builds); any other record is read back,
-/// `from_text(text)`, exactly as before. Check: always read back, and a fixed
-/// point that does not read back EQUAL (`PartialEq`) is the error
-/// `round_trip` (both records printed), never a fallback. The text is written
-/// in both modes (the `record=` digest, `record_bytes=`, the dump).
+/// property: `reader_fixed_points_read_back_equal` in vakint); any other
+/// record is read back, `from_text(text)`. The text is written either way
+/// (the `record=` digest, `record_bytes=`, the dump).
 pub(super) fn read_back(
     built: ValidatedRecord,
     text: &str,
@@ -3814,21 +3160,6 @@ pub(super) fn read_back(
     id: usize,
 ) -> std::result::Result<ValidatedRecord, Decline> {
     let change = built.reader_change();
-    #[cfg(test)]
-    let built_copy = built.record().clone();
-    #[cfg(test)]
-    let capture = |evaluated: &ValidatedRecord| {
-        capture_read_back(ReadBack {
-            kind,
-            graph: graph.to_owned(),
-            id,
-            mode,
-            change,
-            built: built_copy.clone(),
-            text: text.to_owned(),
-            evaluated: evaluated.record().clone(),
-        })
-    };
     if readback_log_enabled() {
         eprintln!(
             "UNCONTRACTED_READBACK kind={} graph={graph} id={id} mode={} change={} path={}",
@@ -3843,27 +3174,9 @@ pub(super) fn read_back(
         );
     }
     if mode == Mode::On && change.is_none() {
-        #[cfg(test)]
-        capture(&built);
         return Ok(built);
     }
-    let read = ValidatedRecord::read(text).map_err(|error| Decline::vakint(&error))?;
-    #[cfg(test)]
-    capture(&read);
-    if mode == Mode::Check && change.is_none() && read != built {
-        eprintln!(
-            "UNCONTRACTED_ROUND_TRIP kind={} graph={graph} id={id}: a fixed point of the reader reads back to another record\n--- built\n{built:#?}\n--- read back\n{read:#?}\n--- text\n{text}--- end",
-            kind.as_str()
-        );
-        return Err(Decline::new(
-            "round_trip",
-            format!(
-                "the record {:?} is a fixed point of vakint's reader but reads back to another record",
-                built.label
-            ),
-        ));
-    }
-    Ok(read)
+    ValidatedRecord::read(text).map_err(|error| Decline::vakint(&error))
 }
 
 /// vakint's writer with the token ([`ValidatedRecord::write`]: validate, then
@@ -4493,25 +3806,6 @@ fn build(
     }
     vertices.sort_by_key(|vertex| vertex.id);
     insertions.sort_by_key(|insertion| insertion.vertex);
-    // PRODUCT (check mode): the record's factors are the site's numerator
-    if mode == Mode::Check {
-        let product = edges
-            .iter()
-            .map(|edge| &edge.factor)
-            .chain(vertices.iter().map(|vertex| &vertex.factor))
-            .fold(Atom::num(1), |product, factor| product * factor);
-        let source = graph
-            .numerator(&region.remaining, &contracted)
-            .to_d_dim(GS.dim)
-            .get_single_atom()
-            .map_err(|error| Decline::new("product_mismatch", format!("{error}")))?;
-        if product != source && !(&product - &source).expand().is_zero() {
-            return Err(Decline::new(
-                "product_mismatch",
-                "the record's factors are not the site's numerator",
-            ));
-        }
-    }
     // K5 (U7c): coefficient vertices -> `ins:`, bubble lines, cycles
     // a tagged vertex's line weight x^m = (-q^2/mu^2)^(-m eps) becomes vakint's
     // marker ep(Q(e, mink(D)), m) (lane-stages/ep; a pattern rewrite only).
