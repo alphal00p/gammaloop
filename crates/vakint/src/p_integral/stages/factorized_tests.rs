@@ -1294,7 +1294,9 @@ fn linear_entry_drops_exactly_zero_coefficients_only() {
             .copied()
             .unwrap_or(0);
         assert!(empty.is_empty(), "{name}: an all-zero record captures nothing");
-        assert_eq!(empty.exact_through_bound(), None, "{name}");
+        // the record's declared bound a - L (owners' static rule): its
+        // certificate, not which coefficients happen to vanish
+        assert_eq!(empty.exact_through_bound(), Some(1 - value.loops() as i64), "{name}");
         assert_eq!(empty.header().input_validity(), INPUTS_CERTIFIED, "{name}");
         assert_eq!(stats.factorized.len(), 1, "{name}: the record is accounted");
         assert_eq!(stats.factorized[0].patterns, 0, "{name}");
@@ -1784,4 +1786,231 @@ fn a_zero_prefix_record_keeps_its_witness_on_the_factorised_entry() {
     assert_eq!(zero.exact_through_bound(), None, "an exact zero has a bound");
     zero.absorb(ordinary.clone()).unwrap();
     assert_eq!(zero.fingerprint(), ordinary.fingerprint(), "an exact zero changed the capture");
+}
+
+/// Class P2 of the four-loop capture pre-flight (lane-buckets
+/// preflight-g24: 40 dressed entries, 39 one-loop ir-hard records of the
+/// linear entry and the root record of B 3777; lane-sink2 af856e99 still
+/// saw B 3329, B 3777, qqQ 7105, 7121 after the F21 fix): a ONE-loop record
+/// whose loop-free pattern is zero under a truncated certificate without
+/// being structurally zero went to the ordinary Atom entry, which refused
+/// it ("a zero input with a truncated validity certificate … the integral
+/// its omitted tail multiplies is unknown here"). Now the record declares
+/// its static bound `a − L` (a = 0 from the certificate, L = 1 loop) and
+/// the zero pattern is dropped, in both the closure and the linear staged
+/// entry; the merge with the ordinary record and a file round trip keep the
+/// bound and a bucket one order beyond is refused. Here
+/// the non-structural zero is the qqQ L3 417 root record with a zero
+/// prefactor under the sink's certificate (ct exact(−1), hole
+/// truncated(−1, 1): a = 0); the same zero stated exact adds nothing.
+#[test]
+fn a_truncated_zero_of_a_loop_free_pattern_keeps_its_witness() {
+    use crate::p_integral::factorized::lower_factorized_closure_staged_linear;
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let value = record(include_str!("fixtures/factorized/qqQ-L3-417-root-id2.record.txt"));
+    assert_eq!(value.loops(), 1, "a one-loop record");
+    let sink_certificate = || {
+        InputCertificate::Product(vec![FactorValidity::exact(-1), FactorValidity::truncated(-1, 1)])
+    };
+    let a = sink_certificate().exact_through().unwrap().unwrap();
+    assert_eq!(a, 0);
+    let options = |certificate: InputCertificate| LowerOptions {
+        remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+        inputs: InputValidity::PerInput(vec![certificate]),
+        ..LowerOptions::default()
+    };
+    let closure_entry = |prefactor: Atom, certificate: InputCertificate| {
+        lower(
+            &VAKINT,
+            &settings,
+            StageInput::FactorizedClosure {
+                records: std::slice::from_ref(&value),
+                prefactors: &[prefactor],
+            },
+            &options(certificate),
+        )
+    };
+    let linear_entry = |prefactor: Atom, certificate: InputCertificate| {
+        lower_factorized_closure_staged_linear(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(&value),
+            &[prefactor],
+            &options(certificate),
+            &mut |_, _| Ok(Atom::num(1)),
+        )
+    };
+    let bucket = |capture: LoweredCapture, order: i64| {
+        reduce_and_finalize_bucket(
+            &VAKINT,
+            &settings,
+            [Ok(capture)],
+            &ReduceOptions::default(),
+            &FinalizeOptions::new(order).requiring_stated_inputs(),
+        )
+        .map(|out| out.series)
+    };
+    let normal = value.prefactor.total();
+    for (entry, low) in [
+        ("closure", &closure_entry as &dyn Fn(Atom, InputCertificate) -> Result<(LoweredCapture, LowerStats), StageError>),
+        ("linear", &linear_entry),
+    ] {
+        let (ordinary, _) = low(normal.clone(), InputCertificate::Exact)
+            .unwrap_or_else(|error| panic!("{entry}: ordinary record: {error}"));
+        let (mut zero, _) = low(Atom::Zero, sink_certificate())
+            .unwrap_or_else(|error| panic!("{entry}: the truncated zero was refused: {error}"));
+        assert_eq!(zero.exact_through_bound(), Some(a - 1), "{entry}: the declared bound a - L");
+        // the fixture's own pattern is an exact zero (F21): the ordinary
+        // capture adds no bound, so the merge must keep exactly the witness
+        assert_eq!(ordinary.exact_through_bound(), None, "{entry}: the ordinary record of the fixture");
+        zero.absorb(ordinary.clone()).unwrap();
+        assert_eq!(zero.exact_through_bound(), Some(a - 1), "{entry}: merged with the ordinary record");
+        let file = LoweredCapture::read(&VAKINT, &mut {
+            let mut bytes = Vec::new();
+            zero.write(&mut bytes).unwrap();
+            bytes
+        }
+        .as_slice())
+        .unwrap();
+        assert_eq!(file.exact_through_bound(), Some(a - 1), "{entry}: after a file round trip");
+        assert!(bucket(zero.clone(), a - 1).is_ok(), "{entry}: merged capture at its bound");
+        assert!(bucket(zero, a).is_err(), "{entry}: merged capture admitted beyond its bound");
+        // the same zero stated exact: an exact zero adds nothing
+        let (mut exact_zero, _) = low(Atom::Zero, InputCertificate::Exact).unwrap();
+        assert_eq!(exact_zero.exact_through_bound(), None, "{entry}: an exact zero has a bound");
+        exact_zero.absorb(ordinary.clone()).unwrap();
+        assert_eq!(exact_zero.fingerprint(), ordinary.fingerprint(), "{entry}: an exact zero changed the capture");
+    }
+}
+
+/// R12-3 on the factorised entry (the ladder's path), property form: the
+/// bound of a merged capture is the minimum of its records' bounds — each
+/// record's bound is static (declared from its certificate and loop count) —
+/// whatever the merge order, parenthesisation and file round trips, and
+/// whichever patterns vanished (zero prefixes, zero loop-free patterns).
+#[test]
+fn factorised_bounds_are_a_function_of_the_multiset_on_random_merge_trees() {
+    use crate::p_integral::factorized::lower_factorized_closure_staged_linear;
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let q = record(include_str!("fixtures/factorized/q-L2-root2-q_L2_2-id1.record.txt"));
+    let qqq = record(include_str!("fixtures/factorized/qqQ-L3-417-root-id2.record.txt"));
+    let ir = fixture("Q-L2-ir-hard-Q_L2_17-id3");
+    let options = |certificate: InputCertificate| LowerOptions {
+        remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+        inputs: InputValidity::PerInput(vec![certificate]),
+        ..LowerOptions::default()
+    };
+    let closure = |value: &FactorizedNumerator, prefactor: Atom, certificate: InputCertificate| {
+        lower(
+            &VAKINT,
+            &settings,
+            StageInput::FactorizedClosure {
+                records: std::slice::from_ref(value),
+                prefactors: &[prefactor],
+            },
+            &options(certificate),
+        )
+        .unwrap_or_else(|error| panic!("{}: {error}", value.label))
+        .0
+    };
+    let linear = |value: &FactorizedNumerator, certificate: InputCertificate| {
+        lower_factorized_closure_staged_linear(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(value),
+            &[value.prefactor.total()],
+            &options(certificate),
+            &mut |_, _| Ok(Atom::num(1)),
+        )
+        .unwrap_or_else(|error| panic!("{}: {error}", value.label))
+        .0
+    };
+    let sink = || InputCertificate::Product(vec![FactorValidity::exact(-1), FactorValidity::truncated(-1, 1)]);
+    let pool: Vec<(&str, LoweredCapture)> = vec![
+        ("q exact", closure(&q, q.prefactor.total(), InputCertificate::Exact)),
+        ("q zero prefix through e^0", closure(&q, Atom::Zero, InputCertificate::ExactThrough(0))),
+        ("q through e^1", closure(&q, q.prefactor.total(), InputCertificate::ExactThrough(1))),
+        ("-q exact", closure(&q, -q.prefactor.total(), InputCertificate::Exact)),
+        ("qqQ zero, sink certificate", closure(&qqq, Atom::Zero, sink())),
+        ("qqQ exact", closure(&qqq, qqq.prefactor.total(), InputCertificate::Exact)),
+        ("qqQ zero exact", closure(&qqq, Atom::Zero, InputCertificate::Exact)),
+        ("ir-hard linear through e^2", linear(&ir, InputCertificate::ExactThrough(2))),
+    ];
+    let own = pool.iter().map(|(_, c)| c.exact_through_bound()).collect::<Vec<_>>();
+    eprintln!("R12-3 factorised pool bounds: {:?}", pool.iter().map(|(n, _)| *n).zip(&own).collect::<Vec<_>>());
+    assert_eq!(own[1], Some(-2), "the zero prefix of a two-loop record: 0 - 2");
+    assert_eq!(own[4], Some(-1), "the P2 shape: 0 - 1");
+    assert_eq!(own[6], None, "an exact zero");
+    let bytes_of = |capture: &LoweredCapture| {
+        let mut bytes = Vec::new();
+        capture.write(&mut bytes).unwrap();
+        bytes
+    };
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = move |bound: usize| -> usize {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        (state.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 33) as usize % bound
+    };
+    fn tree(parts: &[LoweredCapture], next: &mut dyn FnMut(usize) -> usize, trips: &mut usize) -> LoweredCapture {
+        let capture = if parts.len() == 1 {
+            parts[0].clone()
+        } else {
+            let split = 1 + next(parts.len() - 1);
+            let mut left = tree(&parts[..split], next, trips);
+            left.absorb(tree(&parts[split..], next, trips)).unwrap();
+            left
+        };
+        if next(2) == 0 {
+            *trips += 1;
+            let mut bytes = Vec::new();
+            capture.write(&mut bytes).unwrap();
+            LoweredCapture::read(&VAKINT, &mut bytes.as_slice()).expect("reads back")
+        } else {
+            capture
+        }
+    }
+    let bucket = |captures: Vec<LoweredCapture>, order: i64| {
+        reduce_and_finalize_bucket(
+            &VAKINT,
+            &settings,
+            captures.into_iter().map(Ok),
+            &ReduceOptions::default(),
+            &FinalizeOptions::new(order).requiring_stated_inputs(),
+        )
+        .map(|output| output.series.digest())
+        .map_err(|error| error.to_string())
+    };
+    let (mut trees, mut trips) = (0, 0);
+    for _ in 0..10 {
+        let members = (0..2 + next(4)).map(|_| next(pool.len())).collect::<Vec<_>>();
+        let names = members.iter().map(|&m| pool[m].0).collect::<Vec<_>>();
+        let expected = members.iter().filter_map(|&m| own[m]).min();
+        let mut first: Option<(String, Vec<u8>)> = None;
+        for _ in 0..3 {
+            let mut order = members.clone();
+            for i in (1..order.len()).rev() {
+                order.swap(i, next(i + 1));
+            }
+            let parts = order.iter().map(|&m| pool[m].1.clone()).collect::<Vec<_>>();
+            let merged = tree(&parts, &mut next, &mut trips);
+            assert_eq!(merged.exact_through_bound(), expected, "{names:?} in the order {order:?}");
+            let seen = (merged.fingerprint(), bytes_of(&merged));
+            match &first {
+                None => first = Some(seen),
+                Some(first) => {
+                    assert_eq!(seen.0, first.0, "{names:?} in the order {order:?}: fingerprint");
+                    assert!(seen.1 == first.1, "{names:?} in the order {order:?}: written bytes");
+                }
+            }
+            trees += 1;
+        }
+        if let Some(bound) = expected {
+            let parts = members.iter().map(|&m| pool[m].1.clone()).collect::<Vec<_>>();
+            assert!(bucket(parts.clone(), bound).is_ok(), "{names:?}: refused at its bound {bound}");
+            assert!(bucket(parts, bound + 1).is_err(), "{names:?}: admitted beyond its bound {bound}");
+        }
+    }
+    eprintln!("R12-3 factorised property: 10 multisets, {trees} merge trees, {trips} file round trips");
 }

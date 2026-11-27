@@ -1299,15 +1299,6 @@ struct Prepared {
     /// The record's [`marker_survivors`], for the lowering of its marked
     /// patterns (empty without a boundary).
     survivors: BTreeMap<usize, usize>,
-    /// The patterns whose every coefficient vanished, each with one zero
-    /// term (astra-impl-9 finding 3): an exact zero for an exact record, a
-    /// zero known only through the certificate's order for a truncated one;
-    /// the staged entry decides ([`lower_staged`]). Not used by the immediate
-    /// entries.
-    zero_boundary: Option<RemainderBoundary>,
-    /// The contracted network vanished before any pattern was formed (no
-    /// topology is known for a witness).
-    vanished: bool,
 }
 
 /// The edge id whose `Q(id, ..)` stands for the loop momentum `k(i+1)` in the
@@ -1791,8 +1782,6 @@ fn prepare(
             split_seconds: started.elapsed().as_secs_f64(),
             tensor_seconds: 0.0,
             survivors: BTreeMap::new(),
-            zero_boundary: None,
-            vanished: true,
         });
     }
     // step 3: the denominator terms (or the sector as it is)
@@ -1892,11 +1881,6 @@ fn prepare(
         Ok(reduced)
     };
     let mut boundary_patterns = Vec::new();
-    // patterns whose every block coefficient vanished (not by the Taylor
-    // truncation): kept for the staged entry, which needs their topology for
-    // a precision witness when the record's certificate is truncated
-    // (astra-impl-9 finding 3)
-    let mut zero_patterns = Vec::new();
     let mut routing = None::<Vec<(Atom, Atom)>>;
     let mut blocks_used = BTreeSet::new();
     for (raise, terms) in &patterns {
@@ -1937,7 +1921,6 @@ fn prepare(
             }
         }
         let mut pattern_terms = Vec::new();
-        let mut kept_by_taylor = false;
         for (block, (structure, degree, _, units, weight)) in split.iter().enumerate() {
             let mut den_sum = Atom::Zero;
             for term in terms {
@@ -1959,7 +1942,6 @@ fn prepare(
             if den_sum.is_zero() {
                 continue;
             }
-            kept_by_taylor = true;
             let small = (structure * den_sum).expand();
             let mut coefficient = Atom::Zero;
             for (monomial, _, number) in graded_split(&small, lambda, 0) {
@@ -1986,13 +1968,6 @@ fn prepare(
             }
         }
         if pattern_terms.is_empty() {
-            if kept_by_taylor {
-                zero_patterns.push(BoundaryPattern {
-                    topology: to_head(&cut.topology),
-                    closure_power: cut.line.power,
-                    terms: vec![(0, Atom::Zero)],
-                });
-            }
             continue;
         }
         boundary_patterns.push(BoundaryPattern {
@@ -2006,20 +1981,6 @@ fn prepare(
         .into_iter()
         .map(|(_, _, block, _, _)| block.replace(d.clone()).with(in_epsilon.clone()))
         .collect::<Vec<_>>();
-    let zero_boundary = match (&routing, zero_patterns.is_empty()) {
-        (Some(routing), false) => Some(
-            RemainderBoundary::new(
-                value.label.clone(),
-                head.clone(),
-                closing_mass.clone(),
-                routing.clone(),
-                blocks.clone(),
-                zero_patterns,
-            )
-            .map_err(|e| internal("zero patterns", e))?,
-        ),
-        _ => None,
-    };
     if boundary_patterns.is_empty() {
         return Ok(Prepared {
             boundary: None,
@@ -2031,9 +1992,7 @@ fn prepare(
             contract_seconds,
             split_seconds,
             tensor_seconds,
-            survivors: marker_survivors(value),
-            zero_boundary,
-            vanished: false,
+            survivors: BTreeMap::new(),
         });
     }
     let boundary = injected(
@@ -2060,8 +2019,6 @@ fn prepare(
         split_seconds,
         tensor_seconds,
         survivors: marker_survivors(value),
-        zero_boundary,
-        vanished: false,
     })
 }
 
@@ -3107,7 +3064,7 @@ fn lower_staged(
             prefactors.len()
         )));
     }
-    // the certificates' cardinality BEFORE any record is pruned
+    // the certificates' cardinality before any record is pruned
     // (astra-impl-9 finding 3: a zero record without its certificate passed)
     if let InputValidity::PerInput(certificates) = &options.inputs
         && certificates.len() != records.len()
@@ -3229,64 +3186,24 @@ fn lower_staged(
             };
             Ok(lower)
         };
-        // astra-impl-9 finding 3: an EXACT zero and a zero known only through
-        // a truncated certificate are distinct. Under a truncated certificate
-        // a zero is exact only STRUCTURALLY: the record is multiplicative
-        // (zero.rs: every truncated series is a scalar of its factor), no
-        // factor and not the prefactor is itself zero, so a vanishing
-        // pattern is `prefactor × Π s_i × 0`. Otherwise every vanished
-        // pattern keeps a precision witness (a pattern with one zero term,
-        // lowered by the boundary path: `a − P` for its cut), a zero-loop
-        // zero keeps the certificate's order as a remnant, and a network
-        // that vanished before any pattern was formed is refused (no
-        // topology to bound its tail with). A zero C_j of the linear form is
-        // exact (the C_j are exact factors).
-        let truncated = matches!(
-            &per_record(r)?,
-            InputValidity::PerInput(c)
-                if c.iter().any(|c| !matches!(c.exact_through(), Ok(None)))
-        );
-        let structural = !truncated || {
-            let mut factors = value
-                .vertices
-                .iter()
-                .map(|v| v.factor.clone())
-                .chain(value.edges.iter().map(|e| e.factor.clone()))
-                .chain(value.insertions.iter().map(|i| &i.coefficient * &i.factor));
-            zero::multiplicative(value, epsilon_symbol).is_ok()
-                && !prefactor.expand().is_zero()
-                && factors.all(|f| !f.expand().is_zero())
+        // THE RECORD'S DECLARED BOUND (owners, 2026-11-27: "we know for each
+        // insertion the epsilon-depth that is computed"; astra-impl-9 finding
+        // 3): the only truncated inputs are the inserted rows, whose depth the
+        // certificate states, so the record's coefficient is exact through
+        // `ε^a` (the certificate, the C_j valuation included) and the integral
+        // it multiplies has at most an `ε^−L` pole (L = the record's loops):
+        // the record is exact through `a − L`, a static number declared on its
+        // capture whatever survives the contraction, pruning or a merge; a zero
+        // is a certified zero through that bound. `None` for an exact record.
+        let declared = match &record_options(1)?.inputs {
+            InputValidity::PerInput(certificates) => certificates[0]
+                .exact_through()?
+                .map(|a| a.saturating_sub(value.loops() as i64)),
+            _ => None,
         };
-        let zero_boundary = if structural { None } else { prepared.zero_boundary };
-        if !structural && prepared.vanished {
-            return Err(StageError::Precondition(format!(
-                "record {r} ({}): the contracted network vanished under a truncated input certificate and \
-                 the zero is not structural (zero.rs): the integral its omitted tail multiplies is unknown",
-                value.label
-            )));
-        }
         let lowered = match prepared.boundary {
-            // a zero known through the certificate only: its witnesses
-            None if zero_boundary.is_some() => {
-                let lower = record_options(1)?;
-                let boundary = zero_boundary.expect("checked");
-                let lowered = lower_prepared_boundary(vakint, &local, boundary, &prepared.survivors, &lower)?;
-                lowered.capture.zip(lowered.stats)
-            }
             // a zero-loop record (tree.rs): nothing to reduce; its rational
             // block Σ_j T_j S_j (linear: Σ_j C_j S_j) is the capture's remnant
-            None if value.loops() == 0 && prepared.tree.is_none() && !structural => {
-                // zero through the certificate only: the remnant keeps its order
-                let lower = record_options(1)?;
-                Some(tree::lower_staged(
-                    vakint,
-                    &local,
-                    Atom::Zero,
-                    &lower,
-                    epsilon_symbol,
-                    returned_terms - 1,
-                )?)
-            }
             None if value.loops() == 0 => match &prepared.tree {
                 Some(tree) => {
                     let block = tree.replace_multiple(&replacements).expand();
@@ -3332,19 +3249,22 @@ fn lower_staged(
                         );
                     }
                 }
-                // F21: a loop-free pattern whose input is exactly zero, in a
-                // multiplicative record with a truncated certificate, is an
-                // exact zero (zero.rs) and is dropped; a non-multiplicative
-                // record keeps the staged lowering's refusal
-                let loop_free = boundary.patterns.iter().all(|p| {
-                    !matches!(p.topology.as_view(), AtomView::Fun(f) if f.get_symbol() == S.topo)
-                        && !p.topology.contains_symbol(S.k)
-                });
-                if truncated && loop_free && structural {
+                // F21 / class P2 of the four-loop pre-flight: a loop-free
+                // pattern whose input is zero, in a record with a truncated
+                // certificate, adds nothing; its omitted tail is covered by the
+                // record's declared bound, so it is dropped (the ordinary entry
+                // would refuse a truncated Atom zero, whose integral it cannot
+                // know)
+                if declared.is_some() {
+                    let ordinary = boundary.ordinary();
                     let zeros = boundary
-                        .ordinary()
+                        .patterns
                         .iter()
-                        .map(|(_, input)| input.expand().is_zero())
+                        .zip(&ordinary)
+                        .map(|(pattern, (_, input))| {
+                            crate::p_integral::MassiveClosure::is_loop_free_cut(&pattern.topology)
+                                && input.expand().is_zero()
+                        })
                         .collect::<Vec<_>>();
                     let mut index = 0;
                     boundary.patterns.retain(|_| {
@@ -3356,10 +3276,6 @@ fn lower_staged(
                             crate::p_integral::route_census::Site::StagedExactZeroPattern,
                         );
                     }
-                }
-                // the witnesses of the patterns that vanished (finding 3)
-                if let Some(zero) = zero_boundary {
-                    boundary.patterns.extend(zero.patterns);
                 }
                 stats.patterns = boundary.patterns.len();
                 if boundary.patterns.is_empty() {
@@ -3373,11 +3289,23 @@ fn lower_staged(
                 }
             }
         };
+        // a certified record with nothing left still declares its bound
+        let lowered = match (lowered, declared) {
+            (None, Some(_)) => {
+                let mut empty = record_options(1)?;
+                empty.inputs = InputValidity::PerInput(Vec::new());
+                Some(crate::p_integral::MassiveClosure::lower_batch_staged(vakint, &local, &[], &empty)?)
+            }
+            (lowered, _) => lowered,
+        };
         stats.lower_seconds = lowering.elapsed().as_secs_f64();
         let resources = record_probe.finish();
         stats.wall_seconds = resources.wall_seconds;
         stats.peak_rss_bytes = resources.peak_rss_after_bytes;
         if let Some((mut capture, record_stats)) = lowered {
+            if let Some(order) = declared {
+                capture.declare_exact_through(order);
+            }
             crate::rustred_evaluation::p_integral::key_dump_captured(
                 || {
                     format!(
