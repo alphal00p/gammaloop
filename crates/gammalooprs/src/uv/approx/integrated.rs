@@ -783,44 +783,6 @@ fn map_factors_switched(
     mapped
 }
 
-thread_local! {
-    /// Kept edge-momentum combinations of the integrand being converted
-    /// (`with_momentum_combinations`), substituted with the momentum routing.
-    static MOMENTUM_COMBINATIONS: std::cell::RefCell<Vec<Replacement>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Run `f` (a [`to_vakint_integrand`] call) with `rules`
-/// (`Q(id, x___) -> Σ c Q(e, x___)`) applied before the momentum routing of
-/// every term, factor by factor.
-pub(crate) fn with_momentum_combinations<T>(rules: &[Replacement], f: impl FnOnce() -> T) -> T {
-    // Restored on unwinding too (lane-r12gl thread-local audit): beta catches a
-    // panicking diagram and the worker goes on, and stale rules would rewrite
-    // the next integrand's momenta.
-    struct Restore(Option<Vec<Replacement>>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            if let Some(previous) = self.0.take() {
-                let _ = MOMENTUM_COMBINATIONS.try_with(|c| {
-                    if let Ok(mut c) = c.try_borrow_mut() {
-                        *c = previous;
-                    }
-                });
-            }
-        }
-    }
-    let _restore = Restore(Some(
-        MOMENTUM_COMBINATIONS.with(|c| std::mem::replace(&mut *c.borrow_mut(), rules.to_vec())),
-    ));
-    f()
-}
-
-/// The rules [`with_momentum_combinations`] installed on this thread (tests).
-#[cfg(test)]
-pub(crate) fn momentum_combinations_installed() -> usize {
-    MOMENTUM_COMBINATIONS.with(|c| c.borrow().len())
-}
-
 /// The Vakint terms of an integrand, collected per topology.
 #[derive(Default)]
 struct TopologyGroups {
@@ -1480,7 +1442,6 @@ impl TermRewrites {
     }
 }
 
-#[debug_instrument]
 pub(crate) fn to_vakint_integrand<
     'a,
     E: UVE,
@@ -1495,6 +1456,40 @@ pub(crate) fn to_vakint_integrand<
     dependent_subgraph: &SS,
     settings: &VakintSettings,
     substitute_masses_to_m_uv: bool,
+) -> Result<VakintExpression> {
+    to_vakint_integrand_kept(
+        integrand,
+        graph,
+        reduced,
+        dependent_subgraph,
+        settings,
+        substitute_masses_to_m_uv,
+        &[],
+    )
+}
+
+/// [`to_vakint_integrand`] with the KEPT edge-momentum combinations of this
+/// integrand (`Q(id, x___) -> Σ c Q(e, x___)`, applied before the momentum
+/// routing of every term, factor by factor). They belong to the integrand
+/// and travel as an argument (lane-r12gl thread-local audit; they were a
+/// thread-local slot installed around the call).
+#[debug_instrument]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn to_vakint_integrand_kept<
+    'a,
+    E: UVE,
+    V,
+    H,
+    S: SubGraphLike + SubSetLike<Base = SuBitGraph>,
+    SS: SubGraphLike,
+>(
+    integrand: impl IntoIntegrand<'a>,
+    graph: &HedgeGraph<E, V, H>,
+    reduced: &S,
+    dependent_subgraph: &SS,
+    settings: &VakintSettings,
+    substitute_masses_to_m_uv: bool,
+    combinations: &[Replacement],
 ) -> Result<VakintExpression> {
     let _stage = StageSpan::new("gamma.adaptor.to_vakint");
     let started = Instant::now();
@@ -1781,7 +1776,6 @@ pub(crate) fn to_vakint_integrand<
         let momentum_solution =
             VakintMomentumSolution::solve(&system, &momentum_variables, &add_additional_args)
                 .wrap_err("could not solve momentum system for Vakint integrand")?;
-        let combinations = MOMENTUM_COMBINATIONS.with(|c| c.borrow().clone());
         t.numerator = if combinations.is_empty() {
             map_factors_switched(
                 "momentum_routing",
@@ -1800,7 +1794,7 @@ pub(crate) fn to_vakint_integrand<
                 &|factor| {
                     crate::uv::rstar::linearize_momenta(
                         factor
-                            .replace_multiple(&combinations)
+                            .replace_multiple(combinations)
                             .replace_multiple(&momentum_solution.replacements),
                     )
                 },
@@ -3329,34 +3323,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod momentum_combination_scope_tests {
-    use super::*;
-
-    /// lane-r12gl thread-local audit: the rules of an inner conversion are
-    /// gone when it returns (the outer rules are back, also nested), and a
-    /// panicking conversion caught on this thread leaves no rules behind for
-    /// the next diagram.
-    #[test]
-    fn momentum_combinations_are_restored_on_return_and_on_unwind() {
-        let rule = |n: i64| {
-            Replacement::new(
-                symbolica::parse!("x").to_pattern(),
-                symbolica::atom::Atom::num(n).to_pattern(),
-            )
-        };
-        assert_eq!(momentum_combinations_installed(), 0);
-        with_momentum_combinations(&[rule(1)], || {
-            assert_eq!(momentum_combinations_installed(), 1);
-            with_momentum_combinations(&[rule(2), rule(3)], || {
-                assert_eq!(momentum_combinations_installed(), 2);
-            });
-            assert_eq!(momentum_combinations_installed(), 1, "the outer rules are back");
-        });
-        let caught = std::panic::catch_unwind(|| {
-            with_momentum_combinations(&[rule(4)], || panic!("a budget panic inside a conversion"))
-        });
-        assert!(caught.is_err());
-        assert_eq!(momentum_combinations_installed(), 0, "no rules left after an unwinding conversion");
-    }
-}
