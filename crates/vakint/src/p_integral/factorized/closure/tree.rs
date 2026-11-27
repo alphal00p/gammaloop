@@ -18,8 +18,11 @@
 //! The value `Σ_j T_j S_j` (or, through the linear entry, `Σ_j C_j S_j`)
 //! is then truncated like any closure value ([`super::evaluate_prepared`]:
 //! the insertions' pole order raises the depth, the product is cut back at
-//! `ε^(depth - 1)`). A zero-loop record has nothing to lower: the staged
-//! entry refuses it (it is evaluated immediately).
+//! `ε^(depth - 1)`). A zero-loop record has nothing to lower or reduce: the
+//! staged entry captures it as a capture without rows whose remnant is the
+//! block itself (one `Local` leaf, [`lower_staged`]), exact through the
+//! record's input certificate; d) has nothing to send and e) adds it as it
+//! stands (the tensor table, if any, substituted after e).
 //!
 //! Shape rules (refused otherwise, [`validate_shape`]): no internal line (a
 //! tree propagator would need its own expansion in the soft momenta; no
@@ -113,4 +116,49 @@ pub(super) fn prepare(
         split_seconds: started.elapsed().as_secs_f64(),
         tensor_seconds: 0.0,
     })
+}
+
+/// What a zero-loop record's capture states (the remnant leaf's detail).
+pub const ZERO_LOOP_REMNANT: &str = "zero-loop record: the rational block Σ_j T_j·S_j·prefactor \
+     (linear entry: Σ_j C_j·S_j·prefactor), no integral and nothing to reduce; an exact Laurent \
+     polynomial in ε, exact through the record's input certificate";
+
+/// The staged entry for a zero-loop record (module documentation): a
+/// capture WITHOUT rows whose remnant is `block` (`Σ_j T_j S_j · prefactor`,
+/// the tensors as table placeholders, or with the linear entry `Σ_j C_j S_j
+/// · prefactor`), one `Local` leaf (the loop-free kind: finalised as it
+/// stands, no master), exact through the record's input certificate (the
+/// block has no integral: its value is exact where its coefficient is; the
+/// immediate entry truncates the same polynomial at its depth).
+pub(super) fn lower_staged(
+    vakint: &crate::Vakint,
+    local: &crate::VakintSettings,
+    block: Atom,
+    options: &crate::p_integral::stages::LowerOptions,
+    epsilon: Symbol,
+) -> std::result::Result<
+    (
+        crate::p_integral::stages::LoweredCapture,
+        crate::p_integral::stages::LowerStats,
+    ),
+    crate::p_integral::stages::StageError,
+> {
+    use crate::p_integral::stages::{
+        InputPath, Outcome, RemnantReason, StagedRun, check_unstated_inputs,
+    };
+    check_unstated_inputs(options, epsilon, [(0usize, &block, false)])?;
+    let mut run = StagedRun::start(vakint, local, options, 1)?;
+    run.builder.expect(0, 1);
+    if let Err(error) = run.builder.record(
+        InputPath::unit(0),
+        Outcome::Remnant(RemnantReason::Local),
+        None,
+        ZERO_LOOP_REMNANT.to_owned(),
+    ) {
+        return Err(run.builder.take_refusal(error));
+    }
+    // exact up to the input certificate (`add_remnant` takes its minimum)
+    run.builder
+        .add_remnant(block, i64::MAX, RemnantReason::Local, 0, 0);
+    run.finish(None)
 }

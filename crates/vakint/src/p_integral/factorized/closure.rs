@@ -2891,6 +2891,16 @@ pub fn lower_factorized_closure_staged(
     lower_staged(vakint, settings, records, prefactors, options, None)
 }
 
+/// The content-addressed name `vakint::fc_tensor_<blake3>` of an ε-free
+/// atom in the caller's notation (an external tensor, or a kinematic
+/// invariant of a linear coefficient) that a capture carries as a symbol,
+/// its value in the header's table ([`super::super::stages::finalize`]
+/// substitutes it after e).
+pub(super) fn tensor_placeholder_name(caller: &Atom) -> String {
+    let digest = blake3::hash(caller.to_canonical_string().as_bytes()).to_hex();
+    format!("vakint::fc_tensor_{}", &digest[..16])
+}
+
 /// The body of [`lower_factorized_closure_staged`]; with `coefficient`
 /// (the linear form, `linear.rs`) every external tensor `T_j` of record `r`
 /// is replaced, in the pattern coefficients before the lowering, by the
@@ -2964,11 +2974,6 @@ fn lower_staged(
         super::check_data_atoms_catalogue(value, vakint).map_err(refused)?;
         let (local, pole_order, returned_terms) =
             closure_settings(settings, value, spec).map_err(refused)?;
-        if value.loops() == 0 {
-            return Err(refused(refuse(
-                "a zero-loop record has no integral to lower: it is evaluated by the immediate entry",
-            )));
-        }
         let prepared = prepare(vakint, &local, value, spec, prefactor).map_err(refused)?;
         // The external tensors: content-addressed placeholders.
         let view = caller_view(value).map_err(refused)?;
@@ -2986,8 +2991,7 @@ fn lower_staged(
                 renames.push((placeholder.clone(), caller));
                 continue;
             }
-            let digest = blake3::hash(caller.to_canonical_string().as_bytes()).to_hex();
-            let name = format!("vakint::fc_tensor_{}", &digest[..16]);
+            let name = tensor_placeholder_name(&caller);
             renames.push((placeholder.clone(), Atom::var(settings_symbol(&name))));
             table.insert(name, caller);
         }
@@ -3021,6 +3025,26 @@ fn lower_staged(
             Ok(lower)
         };
         let lowered = match prepared.boundary {
+            // a zero-loop record (tree.rs): nothing to reduce; its rational
+            // block Σ_j T_j S_j (linear: Σ_j C_j S_j) is the capture's remnant
+            None if value.loops() == 0 => match &prepared.tree {
+                Some(tree) => {
+                    let block = tree.replace_multiple(&replacements).expand();
+                    if block.is_zero() {
+                        None
+                    } else {
+                        let lower = record_options(1)?;
+                        Some(tree::lower_staged(
+                            vakint,
+                            &local,
+                            block,
+                            &lower,
+                            epsilon_symbol,
+                        )?)
+                    }
+                }
+                None => None,
+            },
             // exactly zero (no pattern survives): nothing to capture
             None => None,
             Some(mut boundary) => {
@@ -3197,6 +3221,7 @@ mod linear;
 mod tadpole;
 mod tree;
 pub use linear::{evaluate_validated_closure_linear, lower_factorized_closure_staged_linear};
+pub use tree::ZERO_LOOP_REMNANT;
 
 #[cfg(test)]
 mod tests;
