@@ -1792,6 +1792,7 @@ pub(super) fn capture_record_linear(
     id: usize,
     loops: usize,
     depth: usize,
+    root_externals: &[usize],
     coefficient: &mut dyn FnMut(&Atom) -> std::result::Result<Atom, String>,
 ) -> Result<bool> {
     use vakint::stages::InputValidity;
@@ -1831,18 +1832,21 @@ pub(super) fn capture_record_linear(
         },
     ));
     // C_j goes to vakint as computed: invariants of the record's external
-    // legs travel as `fc_tensor_*` placeholders (lane-stages/cr); anything
+    // legs and of the claimed root's external legs (`root_externals`, the
+    // root graph's edge ids) travel as `fc_tensor_*` placeholders
+    // (lane-stages/cr); anything
     // else vakint refuses with a named reason, which is a hard error here.
     let mut staged = |_record: usize, structure: &Atom| nested_from_capture(|| coefficient(structure));
     let lowered = super::strict::with_owner(super::strict::Owner::Pending, || {
         vakint::p_integral::route_census::in_strict_scope(|| {
             idenso::strict::owned_by_vakint(|| {
-                vakint::p_integral::factorized::lower_factorized_closure_staged_linear(
+                vakint::p_integral::factorized::lower_factorized_closure_staged_linear_with_root_externals(
                     vakint,
                     settings,
                     records,
                     prefactors,
                     &lower,
+                    root_externals,
                     &mut staged,
                 )
             })

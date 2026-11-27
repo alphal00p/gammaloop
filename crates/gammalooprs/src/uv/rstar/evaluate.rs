@@ -3230,6 +3230,9 @@ impl<'a> Evaluation<'a> {
                         forest: u32::try_from(call.attempt)?,
                     };
                     let mut slot = self.terminal.take().expect("claimed root");
+                    // the claimed root's external legs: C_j may carry their
+                    // invariants (vakint lists them as constants of the record)
+                    let root_externals: Vec<usize> = self.root_edges.iter().map(|edge| usize::from(*edge)).collect();
                     let this = &mut *self;
                     let captured = uncontracted::attempt_capture(&pending, |record, settings, prefactor, flavour, index_renames, depth| {
                         let mut coefficient = |structure: &Atom| -> std::result::Result<Atom, String> {
@@ -3259,6 +3262,7 @@ impl<'a> Evaluation<'a> {
                             id,
                             loops,
                             depth,
+                            &root_externals,
                             &mut coefficient,
                         )
                     });
