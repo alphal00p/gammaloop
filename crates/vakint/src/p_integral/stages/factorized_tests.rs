@@ -1483,3 +1483,105 @@ fn linear_staged_entry_takes_coefficients_rational_in_epsilon() {
         );
     }
 }
+
+/// The ROOT's external invariant (capture lane, Q and B L2/L3: C_j carries
+/// `dot(Q(0),Q(0))`, the root graph's external leg 0, which is no edge of the
+/// hard part's record): with the root's externals LISTED by the caller
+/// (`lower_factorized_closure_staged_linear_with_root_externals`) it is
+/// admitted and staged = immediate linear exactly; without the list it is
+/// refused ("no listed external of the root"); a listed edge that is a line
+/// of the record, and an edge neither in the record nor listed, stay refused
+/// with their reasons.
+#[test]
+fn linear_staged_entry_admits_listed_root_external_invariants() {
+    use crate::p_integral::factorized::{
+        ValidatedRecord, evaluate_validated_closure_linear, lower_factorized_closure_staged_linear,
+        lower_factorized_closure_staged_linear_with_root_externals,
+    };
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let epsilon = Atom::var(settings_symbol(&settings.epsilon_symbol));
+    for value in [fixture("Q-L2-ir-hard-Q_L2_17-id3"), record(ZERO_LOOP_FIXTURES[1].1)] {
+        let name = value.label.clone();
+        assert!(value.edge(0).is_none(), "{name}: edge 0 must be foreign to the record");
+        let prefactor = value.prefactor.total();
+        let a = external_edges(&value)[0];
+        let root = caller_dot(&value, 0, 0);
+        let mixed = caller_dot(&value, 0, a);
+        let c = |j: i64| {
+            Atom::num(j + 2) + Atom::num(j + 1) * &root / &epsilon + Atom::num(3) * &mixed / &root
+        };
+        let index = |structures: &mut Vec<Atom>, t: &Atom| {
+            structures.iter().position(|s| s == t).unwrap_or_else(|| {
+                structures.push(t.clone());
+                structures.len() - 1
+            }) as i64
+        };
+        let staged = |list: &[usize], c: &dyn Fn(i64) -> Atom| {
+            let mut structures = Vec::new();
+            lower_factorized_closure_staged_linear_with_root_externals(
+                &VAKINT,
+                &settings,
+                std::slice::from_ref(&value),
+                std::slice::from_ref(&prefactor),
+                &exact(),
+                list,
+                &mut |_, t| Ok(c(index(&mut structures, t))),
+            )
+        };
+        let capture = staged(&[0, 99], &c).unwrap_or_else(|error| panic!("{name}: {error}")).0;
+        let mut values = capture.header().tensors().values().cloned().collect::<Vec<_>>();
+        values.sort();
+        let mut wanted = vec![root.clone(), mixed.clone()];
+        wanted.sort();
+        assert_eq!(values, wanted, "{name}: table");
+        let mut structures = Vec::new();
+        let expected = evaluate_validated_closure_linear(
+            &VAKINT,
+            &settings,
+            &ValidatedRecord::new(value.clone()).unwrap(),
+            &prefactor,
+            &mut |t| Ok(c(index(&mut structures, t))),
+        )
+        .unwrap()
+        .value
+        .expand();
+        let (reduced, _) = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).unwrap();
+        let bound = capture.exact_through_bound().unwrap().min(64);
+        let (series, _) = finalize(&VAKINT, &settings, &reduced, &FinalizeOptions::new(bound)).unwrap();
+        let FactorizedKind::Closure(spec) = &value.kind else {
+            panic!("not a closure record");
+        };
+        let order = immediate_truncation(&settings, &value).unwrap_or_else(|| {
+            closure_settings(&settings, &value, spec).unwrap().2 - value.loops() as i64 - 1
+        }) - 1;
+        assert_eq_exact(
+            &name,
+            &truncate(&settings, &expected, order),
+            &series.truncated(order).to_atom(),
+        );
+        // refusals
+        let refusal = |result: Result<(LoweredCapture, LowerStats), StageError>| {
+            result.map(|_| ()).unwrap_err().to_string()
+        };
+        let mut structures = Vec::new();
+        let unlisted = refusal(lower_factorized_closure_staged_linear(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(&value),
+            std::slice::from_ref(&prefactor),
+            &exact(),
+            &mut |_, t| Ok(c(index(&mut structures, t))),
+        ));
+        assert!(unlisted.contains("no listed external of the root"), "{name}: {unlisted}");
+        let other = caller_dot(&value, 7, 7);
+        let neither = refusal(staged(&[0], &|j| Atom::num(j + 1) + &other));
+        assert!(neither.contains("no listed external of the root"), "{name}: {neither}");
+        if let Some(line) = value.edges.iter().find(|e| !e.is_external()) {
+            let listed_line = refusal(staged(&[0, line.id], &c));
+            assert!(
+                listed_line.contains("is listed as an external of the root but is a line of the record"),
+                "{name}: {listed_line}"
+            );
+        }
+    }
+}

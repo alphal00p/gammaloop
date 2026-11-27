@@ -181,7 +181,44 @@ pub fn lower_factorized_closure_staged_linear(
     ),
     crate::p_integral::stages::StageError,
 > {
-    lower_staged(vakint, settings, records, prefactors, options, Some(coefficient))
+    lower_staged(vakint, settings, records, prefactors, options, Some(coefficient), &[])
+}
+
+/// [`lower_factorized_closure_staged_linear`] for an IR correction whose
+/// soft-side coefficients carry invariants of the ROOT graph's external
+/// momenta: `root_externals` lists the edge ids of the root's external legs
+/// (the caller says which momenta are external; nothing is inferred). A C_j
+/// may then carry `dot(Q(a, mink(D)), Q(b, mink(D)))` for `a`, `b` external
+/// legs of the record OR listed root externals, also when the edge is not in
+/// the record (the root's external leg is no edge of the hard part's record:
+/// its momentum is still a constant of this record). Refused, reason named:
+/// a listed edge that is a LINE of the record (a loop or internal-line
+/// momentum), a momentum of an edge that is neither in the record nor
+/// listed, and the refusals of the plain linear entry.
+pub fn lower_factorized_closure_staged_linear_with_root_externals(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    records: &[FactorizedNumerator],
+    prefactors: &[Atom],
+    options: &crate::p_integral::stages::LowerOptions,
+    root_externals: &[usize],
+    coefficient: &mut StagedCoefficient<'_>,
+) -> std::result::Result<
+    (
+        crate::p_integral::stages::LoweredCapture,
+        crate::p_integral::stages::LowerStats,
+    ),
+    crate::p_integral::stages::StageError,
+> {
+    lower_staged(
+        vakint,
+        settings,
+        records,
+        prefactors,
+        options,
+        Some(coefficient),
+        root_externals,
+    )
 }
 
 /// One coefficient of the staged linear entry, checked scalar and in
@@ -206,11 +243,12 @@ pub(super) fn staged_coefficient(
     local: &VakintSettings,
     caller: &Atom,
     table: &mut std::collections::BTreeMap<String, Atom>,
+    root_externals: &[usize],
 ) -> Result<Atom> {
     let c = coefficient(record, caller).map_err(|detail| FactorizedError::Evaluation {
         detail: format!("{}: the coefficient of a structure: {detail}", value.label),
     })?;
-    let invariants = invariants(value, c.as_view()).map_err(|offence| FactorizedError::Closure {
+    let invariants = invariants(value, root_externals, c.as_view()).map_err(|offence| FactorizedError::Closure {
         detail: format!(
             "{}: the coefficient of the structure {caller} is not a scalar ({offence})",
             value.label
@@ -235,6 +273,7 @@ pub(super) fn staged_coefficient(
 /// scalar.
 fn invariants(
     value: &FactorizedNumerator,
+    root_externals: &[usize],
     view: AtomView<'_>,
 ) -> std::result::Result<Vec<Atom>, String> {
     use super::super::names;
@@ -246,6 +285,7 @@ fn invariants(
         .iter()
         .filter(|e| e.is_external())
         .map(|e| e.id)
+        .chain(root_externals.iter().copied())
         .collect::<std::collections::BTreeSet<_>>();
     let internal = value
         .edges
@@ -253,6 +293,13 @@ fn invariants(
         .filter(|e| !e.is_external())
         .map(|e| e.id)
         .collect::<std::collections::BTreeSet<_>>();
+    // a listed external of the root that is a line of this record: the list
+    // is wrong for this record (its momentum would be a loop or line momentum)
+    if let Some(edge) = root_externals.iter().find(|e| internal.contains(e)) {
+        return Err(format!(
+            "the edge {edge} is listed as an external of the root but is a line of the record"
+        ));
+    }
     // `Q(a, mink(D))` of an external leg `a` (the index-free slot of the
     // caller's scalar products, `D` the record's dimension)
     let external_momentum = |argument: AtomView<'_>| -> bool {
@@ -342,7 +389,10 @@ fn classify(
                     Some(e) if externals.contains(&e) => {}
                     _ => {
                         line.get_or_insert_with(|| {
-                            format!("{} names no edge of the record", inner.to_owned())
+                            format!(
+                                "{} names no edge of the record and no listed external of the root",
+                                inner.to_owned()
+                            )
                         });
                     }
                 }
