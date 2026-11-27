@@ -54,9 +54,9 @@ pub(super) fn validate_shape(value: &FactorizedNumerator, spec: &ClosureSpec) ->
             spec.edge
         )));
     }
-    if spec.taylor.is_none() {
+    if spec.taylor.is_none() && spec.expansion.is_none() {
         return Err(refuse(
-            "a zero-loop closure record needs a Taylor step (taylor none is a pre-expanded loop sector)",
+            "a zero-loop closure record needs a Taylor step or an expansion (taylor none without one is a pre-expanded loop sector)",
         ));
     }
     if spec.auxiliary_mass_squared.is_zero() {
@@ -116,6 +116,51 @@ pub(super) fn prepare(
         contract_seconds,
         split_seconds: started.elapsed().as_secs_f64(),
         tensor_seconds: 0.0,
+        idenso_calls: 1,
+        survivors: BTreeMap::new(),
+    })
+}
+
+/// [`prepare`] for a PRE-EXPANDED zero-loop record (closure/expanded.rs):
+/// `scalar` is Σ_b c_b · (contracted block b), every grade as R* wrote it.
+pub(super) fn prepare_expanded(
+    scalar: &Atom,
+    lambda: Symbol,
+    prefactor: &Atom,
+    p2: &Atom,
+    d: &Atom,
+    in_epsilon: &Atom,
+    contract_seconds: f64,
+) -> Result<Prepared> {
+    let started = Instant::now();
+    let mut index = HashMap::<Atom, usize>::new();
+    let mut tensors = Vec::<(Atom, Atom)>::new();
+    let mut tree = Atom::Zero;
+    let mut blocks = 0;
+    for (structure, _, block) in graded_split(scalar, lambda, 0) {
+        let block = block.replace(d.clone()).with(in_epsilon.clone()).expand();
+        if block.is_zero() {
+            continue;
+        }
+        let slot = *index.entry(structure.clone()).or_insert_with(|| {
+            tensors.push((placeholder(tensors.len()), &structure * p2));
+            tensors.len() - 1
+        });
+        tree += &tensors[slot].0 * block * prefactor;
+        blocks += 1;
+    }
+    let tree = tree.expand();
+    Ok(Prepared {
+        boundary: None,
+        tree: (!tree.is_zero()).then_some(tree),
+        weights: vec![0; tensors.len()],
+        tensors,
+        blocks,
+        reduced_monomials: 0,
+        contract_seconds,
+        split_seconds: started.elapsed().as_secs_f64(),
+        tensor_seconds: 0.0,
+        idenso_calls: 1,
         survivors: BTreeMap::new(),
     })
 }

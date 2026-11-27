@@ -507,6 +507,7 @@ fn direct_differences(ours: &FactorizedNumerator, theirs: &FactorizedNumerator) 
             compensate_mass: false,
             orders: TaylorOrders::All,
         }),
+        expansion: None,
         softs: Vec::new(),
         original_cycles: None,
         depth: None,

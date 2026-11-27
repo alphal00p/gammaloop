@@ -796,6 +796,9 @@ impl FactorizedNumerator {
                         edge.id
                     )));
                 }
+                if let Some(expansion) = &spec.expansion {
+                    self.validate_expansion(expansion)?;
+                }
             }
             Some(taylor) => {
                 if taylor.orders != super::TaylorOrders::All {
@@ -901,7 +904,13 @@ impl FactorizedNumerator {
                 .and_then(|v| v.parse::<usize>().ok());
             // an insertion may carry the reference mass (substituted with
             // the rest of the network: lane sites, `mass_symbol_in`)
-            let detail = if insertion.is_none()
+            // a pre-expanded record (lane-taylor): an insertion's pieces carry
+            // its mass as the insertion does; the denominators' coefficients
+            // may carry the closing mass
+            let carries_mass = insertion.is_some()
+                || field.starts_with("expansion pattern ")
+                || field == "expansion numerator";
+            let detail = if !carries_mass
                 && contains_atom(atom.as_view(), spec.mass_squared.as_view())
             {
                 Some(format!(
@@ -955,6 +964,10 @@ pub struct ClosureRecordValue {
     pub key_plans: usize,
     pub lowered_entries: usize,
     pub distinct_monomials: usize,
+    /// The coefficients' tensor reduction inside `split_seconds`.
+    pub tensor_seconds: f64,
+    /// idenso contractions made for the record.
+    pub idenso_calls: usize,
 }
 
 /// The value of [`evaluate_factorized_closure`].
@@ -968,6 +981,68 @@ pub struct ClosureValue {
 }
 
 /// The vakint vector `Σ c_i v(i)` of `coefficients` over `head`.
+impl FactorizedNumerator {
+    /// The structural rules of an [`super::Expansion`]: the locations exist,
+    /// sorted and once each; the tags are distinct symbols that occur nowhere
+    /// but in the numerator and the blocks; every block is a distinct
+    /// monomial of the tags; every pattern names existing blocks and raises
+    /// internal lines by at least one. The atoms are checked with the
+    /// record's other atoms (`record_atoms`).
+    fn validate_expansion(&self, expansion: &super::Expansion) -> Result<()> {
+        use super::FactorLocation;
+        if expansion.patterns.is_empty() {
+            return Err(refuse("an expansion without a pattern"));
+        }
+        for location in &expansion.locations {
+            let exists = match location {
+                FactorLocation::Edge(e) => self.edge(*e).is_some(),
+                FactorLocation::Vertex(v) => self.vertex(*v).is_some(),
+                FactorLocation::Insertion(v) => self.insertion(*v).is_some(),
+            };
+            if !exists {
+                return Err(refuse(format!("expansion: no factor at {}", location.as_text())));
+            }
+        }
+        if expansion.locations.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(refuse("expansion: locations not sorted or repeated"));
+        }
+        let tags = expansion.tags.iter().copied().collect::<BTreeSet<_>>();
+        if tags.len() != expansion.tags.len() {
+            return Err(refuse("expansion: a tag twice"));
+        }
+        for (field, atom) in self.record_atoms() {
+            if field != "expansion numerator" && tags.iter().any(|t| atom.contains_symbol(*t)) {
+                return Err(refuse(format!("expansion: a tag in {field} (tags occur only in the numerator)")));
+            }
+        }
+        let variables = expansion.tags.iter().map(|t| Atom::var(*t)).collect::<Vec<_>>();
+        let mut seen = BTreeSet::new();
+        for (b, block) in expansion.blocks.iter().enumerate() {
+            let parts = block.coefficient_list::<i16>(&variables);
+            let monomial = matches!(parts.as_slice(), [(m, c)] if *c == Atom::num(1) && m == block);
+            if !monomial {
+                return Err(refuse(format!("expansion block {b}: {block} is not a monomial of the tags")));
+            }
+            if !seen.insert(block.to_canonical_string()) {
+                return Err(refuse(format!("expansion block {b}: {block} twice")));
+            }
+        }
+        for (n, pattern) in expansion.patterns.iter().enumerate() {
+            for (e, r) in &pattern.raise {
+                if *r < 1 || !self.edge(*e).is_some_and(|edge| !edge.is_external()) {
+                    return Err(refuse(format!("expansion pattern {n}: raise {e}:{r} is not an internal line raised by >= 1")));
+                }
+            }
+            for (b, _) in &pattern.terms {
+                if *b >= expansion.blocks.len() {
+                    return Err(refuse(format!("expansion pattern {n}: no block {b}")));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn vector(head: Symbol, coefficients: &[i64]) -> Atom {
     let mut out = Atom::Zero;
     for (i, c) in coefficients.iter().enumerate() {
@@ -1296,6 +1371,8 @@ struct Prepared {
     /// the q-monomials (stage b); the rest is the graded split and the
     /// denominator expansion.
     tensor_seconds: f64,
+    /// idenso contractions made for the record (lane-taylor measurement).
+    idenso_calls: usize,
     /// The record's [`marker_survivors`], for the lowering of its marked
     /// patterns (empty without a boundary).
     survivors: BTreeMap<usize, usize>,
@@ -1575,6 +1652,10 @@ fn prepare(
             .pow(Atom::num(projector.p2_power)),
         _ => Atom::num(1),
     };
+    // a pre-expanded record (R* did the Taylor step): closure/expanded.rs
+    if let Some(expansion) = &spec.expansion {
+        return expanded::prepare(vakint, settings, value, spec, expansion, &prefactor, &p2, &d, &in_epsilon, weights);
+    }
     // step 1: the network, R substituted, w = 0 truncated; idenso
     let started = Instant::now();
     let degree_zero = spec.taylor.as_ref().is_some_and(|t| t.degree == 0);
@@ -1781,6 +1862,7 @@ fn prepare(
             contract_seconds,
             split_seconds: started.elapsed().as_secs_f64(),
             tensor_seconds: 0.0,
+            idenso_calls: 1,
             survivors: BTreeMap::new(),
         });
     }
@@ -1992,6 +2074,7 @@ fn prepare(
             contract_seconds,
             split_seconds,
             tensor_seconds,
+            idenso_calls: 1,
             survivors: BTreeMap::new(),
         });
     }
@@ -2018,6 +2101,7 @@ fn prepare(
         contract_seconds,
         split_seconds,
         tensor_seconds,
+        idenso_calls: 1,
         survivors: marker_survivors(value),
     })
 }
@@ -2423,6 +2507,8 @@ fn evaluate_prepared(
         reduced_monomials: prepared.reduced_monomials,
         contract_seconds: prepared.contract_seconds,
         split_seconds: prepared.split_seconds,
+        tensor_seconds: prepared.tensor_seconds,
+        idenso_calls: prepared.idenso_calls,
         evaluate_seconds,
         lower_seconds,
         reduce_seconds,
@@ -3474,6 +3560,7 @@ fn series_compare_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("VAKINT_SERIES_COMPARE").is_ok_and(|v| v == "1"))
 }
 
+mod expanded;
 mod linear;
 mod tadpole;
 mod tree;

@@ -956,7 +956,7 @@ pub(super) struct Decline {
 }
 
 impl Decline {
-    fn new(code: impl Into<String>, detail: impl Into<String>) -> Self {
+    pub(super) fn new(code: impl Into<String>, detail: impl Into<String>) -> Self {
         Self {
             code: code.into(),
             detail: detail.into(),
@@ -1487,7 +1487,7 @@ fn timing_fields(
             |bytes| format!("{:.2}", bytes as f64 / (1u64 << 30) as f64),
         );
     format!(
-        " depth={} degree={} externals={} insertions={} conserved={} today={} patterns={} blocks={} key_plans={} lowered_entries={} build_s={build_seconds:.3} finish_s={finish_seconds:.3}{}{} wall_s={wall_seconds:.3} rss_gib={rss} record_bytes={}",
+        " depth={} degree={} externals={} insertions={} conserved={} today={} patterns={} blocks={} key_plans={} lowered_entries={} build_s={build_seconds:.3} finish_s={finish_seconds:.3}{}{} wall_s={wall_seconds:.3} rss_gib={rss} record_bytes={} idenso_calls={} prepare_contract_s={:.3} split_s={:.3} tensor_s={:.3}",
         depth,
         built.degree,
         built.externals,
@@ -1500,7 +1500,11 @@ fn timing_fields(
         record.lowered_entries,
         delta.fields(),
         delta.stage_fields(),
-        built.text.len()
+        built.text.len(),
+        record.idenso_calls,
+        record.contract_seconds,
+        record.split_seconds,
+        record.tensor_seconds
     )
 }
 
@@ -4070,6 +4074,7 @@ fn build(
                 compensate_mass,
                 orders: TaylorOrders::All,
             }),
+            expansion: None,
             softs,
             original_cycles: Some(original_cycles),
             depth: Some(site.depth()),
@@ -4114,6 +4119,14 @@ fn build(
     // in a quotient vertex; no production record has one)
     if let Some(detail) = record_eps_pole(&record) {
         return Err(Decline::new("factor_eps_pole", detail));
+    }
+    // lane-taylor: R* applies the Taylor step and the mass rearrangement to
+    // the record itself (taylor_record.rs): only the top grade at the fixed
+    // closing mass (DESIGN §0); vakint receives the pre-expanded record
+    if super::taylor_record::applies(&record)
+        && !super::taylor_record::expand(&mut record, super::taylor_record::Mode::Top, site.epsilon)?
+    {
+        return Ok(None);
     }
     // U8 condition (i): a record carrying gammalooprs::uvind (a function head
     // vakint's reader refuses) is the designed decline `uvind_head` before it
