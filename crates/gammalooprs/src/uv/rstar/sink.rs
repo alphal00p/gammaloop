@@ -535,6 +535,21 @@ pub fn refuse_deferred_fill(mark: u64, graph: &str, support: &str) -> Result<()>
     Ok(())
 }
 
+/// R-quotient (lane-sink, F15): a record of kind `quotient` — a remainder of
+/// the R* of a decorated IR quotient, i.e. part of an IR correction's
+/// soft-side coefficient C_j — is evaluated immediately by design and never
+/// captured. The quotient's R* runs as a UV child's counterterm-cache fill
+/// (`RStarPlan::rstar_child_counterterm_classified`, an evaluation without a
+/// root slot, inside `Scope::Quotient`); both capture entries refuse inside
+/// that scope, and the fill is refused if anything was captured in it
+/// ([`refuse_deferred_fill`]).
+pub(super) fn refuse_in_quotient_scope(what: &str) -> Result<()> {
+    if super::uncontracted::in_scope(super::uncontracted::Scope::Quotient) {
+        refuse!("{what}: a capture inside the R* of a decorated IR quotient (kind quotient: the soft side, immediate by design) (R-quotient)");
+    }
+    Ok(())
+}
+
 /// Tests: push a deferred part's mark on this thread, as a capture does.
 #[cfg(test)]
 pub(crate) fn note_capture_pushed_for_tests() {
@@ -564,7 +579,13 @@ const ENVIRONMENT: &[(&str, &[Option<&str>])] = &[
     ("GAMMALOOP_IR_QUOTIENT", &[None, Some("rstar")]),
     ("GAMMALOOP_REMAINDER_BOUNDARY", &[Some("1"), Some("on")]),
     ("GAMMALOOP_REMAINDER_BOUNDARY_STRICT", &[Some("1")]),
-    ("GAMMALOOP_UNCONTRACTED_NUMERATOR", &[Some("on"), Some("on:root,child,ir-hard")]),
+    // `quotient` (lane quotient): the remainders of a decorated IR quotient's
+    // R* are records; they belong to the soft-side coefficient C_j, which is
+    // immediate by design: never captured ([`refuse_in_quotient_scope`]).
+    (
+        "GAMMALOOP_UNCONTRACTED_NUMERATOR",
+        &[Some("on"), Some("on:root,child,ir-hard"), Some("on:root,child,ir-hard,quotient")],
+    ),
     ("GAMMALOOP_UV_STREAM", &[Some("off")]),
     ("GAMMALOOP_EDGE_CONTRACTION", &[Some("off")]),
     ("GAMMALOOP_RSTAR_TERMS", &[None, Some("all")]),
@@ -1558,6 +1579,7 @@ pub(super) fn capture_record(
     });
     let kind = if loops <= 1 { TermKind::K1TreeCut } else { TermKind::K2Boundary };
     let what = format!("graph {graph} term {term} (record {}, {loops} loop(s))", record.label);
+    refuse_in_quotient_scope(&what)?;
     if !index_renames.is_empty() {
         refuse!("{what}: the record renames {} open index(es); a capture cannot rename them back (R10)", index_renames.len());
     }
@@ -1751,6 +1773,7 @@ pub(super) fn capture_record_linear(
     use vakint::stages::InputValidity;
     let kind = TermKind::K3IrOuter;
     let what = format!("graph {} term {term} (IR record {}, {loops} loop(s), depth {depth})", slot.graph, record.label);
+    refuse_in_quotient_scope(&what)?;
     let epsilon = vakint_parse!(&settings.epsilon_symbol)
         .map_err(|error| refusal(format!("{what}: the epsilon symbol: {error}")))?
         .get_symbol()

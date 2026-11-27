@@ -809,7 +809,7 @@ pub(super) fn scoped<T>(scope: Scope, f: impl FnOnce() -> T) -> T {
     out
 }
 
-fn in_scope(scope: Scope) -> bool {
+pub(super) fn in_scope(scope: Scope) -> bool {
     SCOPE.with(|slot| *slot.borrow() == Some(scope))
 }
 
