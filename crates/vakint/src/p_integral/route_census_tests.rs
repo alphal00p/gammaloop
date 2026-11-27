@@ -98,9 +98,10 @@ fn input(numerator: &str) -> DirectClosureInput {
     }
 }
 
-/// A number the direct reader declines ("a complex, large or inexact
-/// number"); the ordinary path takes it exactly.
-const LARGE: &str = "10^40";
+/// A number the direct reader declines ("a complex or inexact number": a
+/// complex number beyond a machine word; a large REAL rational is read
+/// exactly since lane-rows2's refusal A); the ordinary path takes it exactly.
+const LARGE: &str = "10^40*(1+2*𝑖)";
 
 /// massive.rs `evaluate_direct_batch` (V1) and `evaluate_direct_sum` (V23):
 /// the declined closure takes the ordinary path, `10^40` times the value of
@@ -135,7 +136,7 @@ fn a_declined_direct_closure_is_counted_and_refused_when_strict() {
     assert_refused(
         in_strict_scope(|| MassiveClosure::evaluate_direct_batch(&VAKINT, &s, &inputs)),
         Site::DirectClosureDeclined,
-        "large",
+        "complex",
     );
     assert_eq!(count(&take(), Site::DirectClosureDeclined), 1);
 
@@ -148,7 +149,7 @@ fn a_declined_direct_closure_is_counted_and_refused_when_strict() {
     assert_refused(
         in_strict_scope(|| MassiveClosure::evaluate_direct_sum(&VAKINT, &s, &inputs)),
         Site::DirectSumDeclined,
-        "closure 1 of a direct sum: a complex, large or inexact number",
+        "closure 1 of a direct sum: a complex or inexact number",
     );
     take();
     // The same for several modes at once.
@@ -159,7 +160,7 @@ fn a_declined_direct_closure_is_counted_and_refused_when_strict() {
     assert_refused(
         in_strict_scope(|| MassiveClosure::evaluate_direct_sum_modes(&VAKINT, &[&s, &s], &inputs)),
         Site::DirectSumDeclined,
-        "large",
+        "complex",
     );
     take();
 }
@@ -257,7 +258,7 @@ fn a_declined_boundary_pattern_is_counted_and_refused_when_strict() {
     assert_refused(
         in_strict_scope(|| large.evaluate(&VAKINT, &s, BoundaryOptions::default())),
         Site::BoundaryPatternDeclined,
-        "large",
+        "complex",
     );
     // The per-call option alone: the old error, now counted.
     take();
@@ -486,7 +487,7 @@ fn a_declined_plain_request_is_counted_and_refused_when_strict() {
     assert_refused(
         in_strict_scope(|| reduce(&format!("{LARGE}*dot(k(1),p(1))"))),
         Site::RequestDeclined,
-        "large",
+        "complex",
     );
     take();
     // A widening, allowed under strict.
@@ -730,7 +731,7 @@ fn the_strict_environment_variable_makes_every_thread_strict() {
     assert_refused(
         MassiveClosure::evaluate_direct_batch(&VAKINT, &s, &[(c.clone(), input(LARGE))]),
         Site::DirectClosureDeclined,
-        "large",
+        "complex",
     );
     assert_refused(
         RemainderBoundary::from_direct(&c, &input(LARGE)).evaluate(
@@ -739,7 +740,7 @@ fn the_strict_environment_variable_makes_every_thread_strict() {
             BoundaryOptions::default(),
         ),
         Site::BoundaryPatternDeclined,
-        "large",
+        "complex",
     );
     // A first route stays fine.
     MassiveClosure::evaluate_direct_batch(&VAKINT, &s, &[(c, input("1"))]).unwrap();
@@ -879,7 +880,7 @@ fn the_staged_direct_twin_counts_and_refuses_as_the_direct_batch() {
     .unwrap_err()
     .to_string();
     assert!(
-        refused.contains(Site::DirectClosureDeclined.key()) && refused.contains("large"),
+        refused.contains(Site::DirectClosureDeclined.key()) && refused.contains("complex"),
         "{refused}"
     );
     take();

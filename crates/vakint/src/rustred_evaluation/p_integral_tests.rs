@@ -6869,6 +6869,9 @@ fn vsr_a_direct_equals_the_ordinary_split() {
             "large number merge",
             (&i * &big * &x + &y) * &dot + &i * (&big * &x + &z) * &dot,
         ),
+        // lane-rows2 refusal A: a large number as a top-level factor of a term
+        ("large top-level factor", &big * &x * &dot + &y * &dot),
+        ("large top-level factor alone", &big * &dot * &dot + &i * &big * &x * &dot),
     ];
     let mut failures = Vec::new();
     for (name, numerator) in &cases {
@@ -6879,7 +6882,7 @@ fn vsr_a_direct_equals_the_ordinary_split() {
                 continue;
             }
         };
-        if *name != "large number merge" {
+        if !name.starts_with("large") {
             // A number beyond a machine rational stays in its monomial.
             vsr_a_assert_canonical(&folded);
         }
