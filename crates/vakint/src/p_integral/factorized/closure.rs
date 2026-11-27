@@ -2892,7 +2892,7 @@ pub fn lower_factorized_closure_staged(
     ),
     crate::p_integral::stages::StageError,
 > {
-    lower_staged(vakint, settings, records, prefactors, options, None)
+    lower_staged(vakint, settings, records, prefactors, options, None, &[])
 }
 
 /// The content-addressed name `vakint::fc_tensor_<blake3>` of an ε-free
@@ -2918,6 +2918,9 @@ fn lower_staged(
     prefactors: &[Atom],
     options: &crate::p_integral::stages::LowerOptions,
     mut coefficient: Option<&mut linear::StagedCoefficient<'_>>,
+    // the linear form: edge ids of the ROOT's external legs, whose
+    // invariants a C_j may carry although they are no edge of the record
+    root_externals: &[usize],
 ) -> std::result::Result<
     (
         crate::p_integral::stages::LoweredCapture,
@@ -2997,6 +3000,7 @@ fn lower_staged(
                     &local,
                     &caller,
                     &mut table,
+                    root_externals,
                 )
                 .map_err(refused)?;
                 coefficient_valuation = linear::lowest_valuation(coefficient_valuation, &scalar, epsilon_symbol);
@@ -3243,7 +3247,10 @@ fn series_compare_enabled() -> bool {
 mod linear;
 mod tadpole;
 mod tree;
-pub use linear::{evaluate_validated_closure_linear, lower_factorized_closure_staged_linear};
+pub use linear::{
+    evaluate_validated_closure_linear, lower_factorized_closure_staged_linear,
+    lower_factorized_closure_staged_linear_with_root_externals,
+};
 pub use tree::ZERO_LOOP_REMNANT;
 
 #[cfg(test)]
