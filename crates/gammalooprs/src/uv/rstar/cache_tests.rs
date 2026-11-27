@@ -818,3 +818,36 @@ fn parallel_delta_discovery_matches_serial_closure_and_exact_results() -> Result
     assert!(parallel_cache.prewarm_levels([root])?.is_empty());
     Ok(())
 }
+
+/// R-store (lane-sink cp, store round): a fill that pushed a deferred part
+/// (a capture) is refused — neither cached nor offered to the Δ store — and
+/// the next lookup computes again; a fill without one is kept as before.
+#[test]
+fn a_fill_with_a_captured_part_is_refused_and_not_kept() -> Result<()> {
+    test_initialise()?;
+    let graph = nested_bubbles()?;
+    let model = load_generic_model("scalars");
+    let plan = RStarPlan::new(&graph, &model, EdgeIndex::from(4), &settings())?;
+    let support = plan.support.clone();
+    let cache = CountertermCache::default();
+    let refused = cache.counterterm_with(&graph, &support, &model, "r-store".into(), || {
+        crate::uv::rstar::sink::note_capture_pushed_for_tests();
+        Ok(Atom::num(7))
+    });
+    let error = refused.expect_err("a fill with a captured part must be refused");
+    let text = format!("{error:#}");
+    assert!(text.contains("R-store") && text.contains("deferred part"), "{text}");
+    assert!(crate::uv::rstar::sink::is_sink_refusal(&error), "not a sink refusal: {text}");
+    let mut computed = false;
+    let value = cache.counterterm_with(&graph, &support, &model, "r-store".into(), || {
+        computed = true;
+        Ok(Atom::num(7))
+    })?;
+    assert!(computed, "the refused fill was kept");
+    assert_eq!(value, Atom::num(7));
+    let hit = cache.counterterm_with(&graph, &support, &model, "r-store".into(), || {
+        Err(eyre::eyre!("a complete fill must be kept"))
+    })?;
+    assert_eq!(hit, Atom::num(7));
+    Ok(())
+}

@@ -964,15 +964,12 @@ impl CountertermCache {
         // The filler's own value when the open-line transport cannot store it.
         let mut unsupported_value: Option<Atom> = None;
         // GAMMALOOP_DELTA_STORE (graph key, not in a private cold cache): the
-        // store; `from_store`: the filler took the value from it. Never while
-        // a terminal-sink capture request is installed anywhere in the
-        // process (lane-main, merge of beta/fast-profile with the sink; review
-        // 7 finding 4): a value computed in capture mode is neither written to
-        // nor served from the global store.
-        let store = if (graph_key || kind.insertion())
-            && !in_cold
-            && !crate::uv::rstar::sink::capture_mode_active()
-        {
+        // store; `from_store`: the filler took the value from it. Also in
+        // capture mode (lane-sink cp, store round): a fill is immediate and
+        // complete there, the same object as in a plain run; a fill that
+        // pushed a deferred part is refused below before anything keeps it
+        // (`sink::refuse_deferred_fill`, R-store).
+        let store = if (graph_key || kind.insertion()) && !in_cold {
             delta_store::installed()
         } else {
             None
@@ -1062,7 +1059,17 @@ impl CountertermCache {
                 // Kept per owner (terminal sink r7): a hit replays each event
                 // under the owner of the fill (child, insertion, ...).
                 let outer_census = crate::uv::rstar::strict::take_owned();
+                let deferred_mark = crate::uv::rstar::sink::captures_pushed();
                 let result = compute.take().expect("one computation per lookup")();
+                // R-store: a value with a deferred part is neither cached nor stored
+                let result = result.and_then(|filled| {
+                    crate::uv::rstar::sink::refuse_deferred_fill(
+                        deferred_mark,
+                        &graph.name,
+                        &support.string_label(),
+                    )
+                    .map(|()| filled)
+                });
                 let fill_census = crate::uv::rstar::strict::take_owned();
                 crate::uv::rstar::strict::replay_owned(&outer_census);
                 crate::uv::rstar::strict::replay_owned(&fill_census);

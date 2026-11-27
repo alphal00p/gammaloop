@@ -439,6 +439,9 @@ pub(super) enum ArmKind {
 }
 
 thread_local! {
+    /// Deferred parts pushed on this thread (every capture, [`RootSlot::push_term`]):
+    /// a counterterm-cache fill during which this moved holds a deferred part.
+    static CAPTURES_PUSHED: Cell<u64> = const { Cell::new(0) };
     static REQUEST: RefCell<Option<RequestState>> = const { RefCell::new(None) };
     static ARMED: RefCell<Option<ArmedTerm>> = const { RefCell::new(None) };
     static CLAIMING: Cell<bool> = const { Cell::new(false) };
@@ -503,10 +506,39 @@ pub fn request_installed() -> bool {
 }
 
 /// Whether capture mode is active: a request installed on this thread or on
-/// any thread of this process. The global counterterm store
-/// (`GAMMALOOP_DELTA_STORE`) is neither read nor written then.
+/// any thread of this process.
 pub fn capture_mode_active() -> bool {
     requested() || REQUESTS_ACTIVE.load(Ordering::SeqCst) > 0
+}
+
+/// The deferred parts pushed on this thread so far (a mark for
+/// [`refuse_deferred_fill`]).
+pub fn captures_pushed() -> u64 {
+    CAPTURES_PUSHED.with(Cell::get)
+}
+
+/// THE store criterion in capture mode (lane-sink cp, store round): a
+/// counterterm-cache fill may be kept — in the process cache and in the
+/// global Δ store (`GAMMALOOP_DELTA_STORE`) — and a stored value may be
+/// served, because a fill under a request is immediate and complete (UV
+/// children, insertions: no root is claimed inside them, and no capture is
+/// pushed, I1/R7). A fill during which a capture was pushed on its thread
+/// (`captures_pushed()` moved from `mark`) is or contains a deferred part: it
+/// is refused here, so it is neither cached nor stored (R-store).
+pub fn refuse_deferred_fill(mark: u64, graph: &str, support: &str) -> Result<()> {
+    let pushed = captures_pushed().saturating_sub(mark);
+    if pushed > 0 {
+        refuse!(
+            "graph {graph} support {support}: a counterterm-cache fill pushed {pushed} deferred part(s); a value with a captured part is never cached nor offered to the Δ store (R-store)"
+        );
+    }
+    Ok(())
+}
+
+/// Tests: push a deferred part's mark on this thread, as a capture does.
+#[cfg(test)]
+pub(crate) fn note_capture_pushed_for_tests() {
+    CAPTURES_PUSHED.with(|count| count.set(count.get() + 1));
 }
 
 // ---------------------------------------------------------------- start-up
@@ -1155,6 +1187,7 @@ impl RootSlot {
         lower: LowerSummary,
         hook: &'static str,
     ) -> Result<()> {
+        CAPTURES_PUSHED.with(|count| count.set(count.get() + 1));
         let fingerprint = capture.fingerprint();
         let size = capture.size();
         let remnant_exact_through = capture.remnant().exact_through;
