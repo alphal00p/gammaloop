@@ -1264,13 +1264,13 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
         let counted = vakint::timing::Snapshot::now();
         let evaluate_started = Instant::now();
         // the capture sees the explicit coefficients (static scalars written out)
-        let written_out = with_static_scalars_written_out(&pending.built.record)?;
+        let (written_out, flavour) = with_static_scalars_written_out(&pending.built.record, &pending.built.flavour)?;
         super::sink::capture_record(
             site.vakint,
             &pending.settings,
             &written_out,
             &pending.prefactor,
-            &pending.built.flavour,
+            &flavour,
             &pending.built.index_renames,
             id,
             site.term.remainder.loops,
@@ -1320,12 +1320,12 @@ pub(super) fn attempt_capture(
     let counted = vakint::timing::Snapshot::now();
     let evaluate_started = Instant::now();
     // the capture sees the explicit coefficients (static scalars written out)
-    let written_out = with_static_scalars_written_out(&pending.built.record)?;
+    let (written_out, flavour) = with_static_scalars_written_out(&pending.built.record, &pending.built.flavour)?;
     let captured = capture(
         &written_out,
         &pending.settings,
         &pending.prefactor,
-        &pending.built.flavour,
+        &flavour,
         &pending.built.index_renames,
         pending.depth,
     )?;
@@ -4572,15 +4572,45 @@ pub(super) fn restore_record_static_scalars(
 /// form a capture takes (capture spectators must stay ε-free; the table of the
 /// scalars in the capture is the bucket lane's "fill in at the end" option, not
 /// yet defined: until then the capture sees the explicit coefficients, exactly as
-/// before the owner's form).
+/// before the owner's form). The series carry the hole rows' flavour symbols
+/// (`nf`), which the record's opaque scalars hid from [`rename_flavour`]: the
+/// written-out atoms take the record's flavour placeholders, extended by a new
+/// placeholder for a flavour symbol only a series carries; the extended list
+/// is returned for the capture's rename back (vakint's reader reserves `nf`).
 pub(super) fn with_static_scalars_written_out(
     record: &vakint::p_integral::factorized::FactorizedNumerator,
-) -> Result<vakint::p_integral::factorized::FactorizedNumerator> {
+    flavour: &[(Symbol, Symbol)],
+) -> Result<(vakint::p_integral::factorized::FactorizedNumerator, Vec<(Symbol, Symbol)>)> {
     let mut out = record.clone();
+    let mut pairs = flavour.to_vec();
     let mut put = |atom: &mut Atom| -> Result<()> {
-        if !super::insertions::static_scalars_in(atom).is_empty() {
-            *atom = super::insertions::restore_static_scalars(atom, None)?;
+        if super::insertions::static_scalars_in(atom).is_empty() {
+            return Ok(());
         }
+        let mut restored = super::insertions::restore_static_scalars(atom, None)?;
+        let mut found = Vec::<Symbol>::new();
+        restored.as_view().visitor(&mut |part| {
+            if let AtomView::Var(v) = part {
+                let symbol = v.get_symbol();
+                let name = symbol.get_name();
+                if (name == "nf" || name.ends_with("::nf")) && !found.contains(&symbol) {
+                    found.push(symbol);
+                }
+            }
+            true
+        });
+        for symbol in found {
+            let placeholder = match pairs.iter().find(|(original, _)| *original == symbol) {
+                Some((_, placeholder)) => *placeholder,
+                None => {
+                    let placeholder = flavour_placeholder(pairs.len());
+                    pairs.push((symbol, placeholder));
+                    placeholder
+                }
+            };
+            restored = restored.replace(Atom::var(symbol)).with(Atom::var(placeholder));
+        }
+        *atom = restored;
         Ok(())
     };
     for edge in &mut out.edges {
@@ -4593,7 +4623,7 @@ pub(super) fn with_static_scalars_written_out(
         put(&mut insertion.coefficient)?;
         put(&mut insertion.factor)?;
     }
-    Ok(out)
+    Ok((out, pairs))
 }
 
 /// The opaque record name of a flavour symbol (see [`rename_flavour`]).
