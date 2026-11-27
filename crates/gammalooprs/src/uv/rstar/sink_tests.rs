@@ -1143,6 +1143,14 @@ fn cp_ir_hard_records_are_captured_in_linear_form_and_reconstruct_exactly() -> R
                     "IR records counted {} vs captured terms",
                     captured.stats.ir_records_captured
                 );
+                // the per-term receipt (review 16 note): a term with rows states its
+                // whole bound, never above the remnant's
+                for t in &captured.terms {
+                    ensure!(t.size.rows == 0 || t.exact_through_bound.is_some(), "a term with rows and no bound: {t:?}");
+                    if let (Some(all), Some(remnant)) = (t.exact_through_bound, t.remnant_exact_through) {
+                        ensure!(all <= remnant, "term bound {all} above its remnant's {remnant}: {t:?}");
+                    }
+                }
                 ensure!((&plain - &rebuilt).expand().is_zero(), "{}: plain {plain} != rebuilt {rebuilt}", root.graph.name);
                 Ok(())
             })?;
@@ -1150,6 +1158,152 @@ fn cp_ir_hard_records_are_captured_in_linear_form_and_reconstruct_exactly() -> R
         ensure!(ir_captured >= 1, "no IR hard record was captured in the two-loop background roots");
         Ok(())
     })
+}
+
+/// Negative control of the test above (sensitivity of the capture check to
+/// the IR records): with every IR record's capture dropped after lowering
+/// (test-only hook `TEST_DROP_IR_CAPTURES`, no production switch) the
+/// reconstruction must DIFFER from the plain value on a root whose IR records
+/// contribute, so a sink that silently lost them would be caught.
+#[test]
+fn cp_dropping_the_ir_records_breaks_the_reconstruction() -> Result<()> {
+    with_production_piece_limit(|| -> Result<()> {
+        test_initialise()?;
+        let vakint = Vakint::new()?;
+        let mut differing = vec![];
+        for dot in [include_str!("testdata/l2-d0.dot"), include_str!("testdata/l2-d8.dot")] {
+            let root = background(dot)?;
+            super::uncontracted::with_switch(records_on(), || -> Result<()> {
+                sink::TEST_DROP_IR_CAPTURES.with(|drop| drop.set(true));
+                let result = both(&root, &vakint, 2);
+                sink::TEST_DROP_IR_CAPTURES.with(|drop| drop.set(false));
+                let (plain, rebuilt, harvest) = result?;
+                ensure!(
+                    harvest.roots[0].terms.iter().all(|t| t.hook != "ir"),
+                    "an IR record was captured although the hook drops them"
+                );
+                if !(&plain - &rebuilt).expand().is_zero() {
+                    differing.push(root.graph.name.clone());
+                }
+                Ok(())
+            })?;
+        }
+        ensure!(!differing.is_empty(), "dropping every IR record's capture left both reconstructions equal to plain");
+        Ok(())
+    })
+}
+
+/// Review 16 finding 1 (R16-1): an exact factor whose constant terms cancel
+/// inside a reciprocal is valued after normalisation. The reviewer's fixture:
+/// vakint's q-L3-root-q_L3_03-id4 record with its second child (vertex 3)
+/// relabelled as a surrogate one-loop hole (N = 1, j = 0, declared exact
+/// through ε^0 at depth 2) and its ε^-1 moved from the coefficient to the
+/// tensor factor (product unchanged); the exact child at vertex 0 is written
+/// once as `c·ε/((1+u)(1−1/(1+u)))` and once as `c·ε/u`, `u = (4−D)/2`, both
+/// equal to `c`. Both spellings must give `ct@0:exact(-1)`, a lowered bound
+/// of −2 and a REFUSAL by the strict bucket (FinalizeOptions(−1), stated
+/// inputs); the two completions of the hole (its factor, and its factor times
+/// 1 + ε², which agree through the declared order 0) give K values that differ
+/// in the simple pole — so the refusal is required — and each completion's K
+/// is the same in both spellings.
+#[test]
+fn r16_1_a_reciprocal_whose_constant_terms_cancel_is_valued_exactly() -> Result<()> {
+    use vakint::stages::{FinalizeOptions, InputCertificate, InputValidity, StageInput};
+    test_initialise()?;
+    let vakint = Vakint::new()?;
+    // the record route's notation (factorised closures carry dot products)
+    let settings = VakintSettings { use_dot_product_notation: true, ..vakint_settings(2) };
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../vakint/src/p_integral/stages/fixtures/factorized/q-L3-root-q_L3_03-id4.record.txt"
+    );
+    let text = std::fs::read_to_string(path)?;
+    for line in ["depth\t1\n", "vertex\t3\trule=ct:edges-7-8\t1\n"] {
+        ensure!(text.contains(line), "fixture changed: no line {line:?}");
+    }
+    let text = text
+        .replace("depth\t1\n", "depth\t2\n")
+        .replace("vertex\t3\trule=ct:edges-7-8\t1\n", "vertex\t3\trule=ins:scalar_insertion_0\t1\n");
+    let mut record = vakint::p_integral::factorized::FactorizedNumerator::from_text(&text)?;
+    let epsilon = symbol!("gammalooprs::ε");
+    let eps = Atom::var(epsilon);
+    let (ct, hole) = (
+        record.insertions.iter().position(|i| i.vertex == 0).ok_or_else(|| eyre!("no insertion at vertex 0"))?,
+        record.insertions.iter().position(|i| i.vertex == 3).ok_or_else(|| eyre!("no insertion at vertex 3"))?,
+    );
+    record.insertions[hole].coefficient = (&record.insertions[hole].coefficient * &eps).expand();
+    record.insertions[hole].factor = eps.pow(Atom::num(-1)) * &record.insertions[hole].factor;
+    ensure!(!record.insertions[hole].coefficient.contains_symbol(epsilon), "the hole coefficient kept its ε");
+    let prefactor = record.prefactor.total();
+    let holes = [(3usize, 1usize, 0usize)];
+    let u = (Atom::num(4) - Atom::var(record.dimension)) / Atom::num(2);
+    let hidden = (Atom::num(1) - Atom::num(1) / (Atom::num(1) + &u)) * (Atom::num(1) + &u);
+    let old_ct = record.insertions[ct].coefficient.clone();
+    let old_hole = record.insertions[hole].factor.clone();
+    let lower = |record: &vakint::p_integral::factorized::FactorizedNumerator, certificate: InputCertificate| {
+        let mut options = LowerOptions::default();
+        options.inputs = InputValidity::PerInput(vec![certificate]);
+        options.remnant = RemnantPolicy::capture_only().allowing(RemnantReason::Local);
+        vakint::stages::lower(
+            &vakint,
+            &settings,
+            StageInput::FactorizedClosure { records: std::slice::from_ref(record), prefactors: std::slice::from_ref(&prefactor) },
+            &options,
+        )
+        .map(|(capture, _)| capture)
+    };
+    let strict = |capture| {
+        vakint::stages::reduce_and_finalize_bucket(
+            &vakint,
+            &settings,
+            [Ok(capture)],
+            &Default::default(),
+            &FinalizeOptions::new(-1).requiring_stated_inputs(),
+        )
+        .map(|output| output.series.truncated(-1).to_atom())
+    };
+    let mut ks = vec![];
+    for (name, spelling) in [("hidden", hidden), ("simple", u.clone())] {
+        let mut spelled = record.clone();
+        spelled.insertions[ct].coefficient = &old_ct * &eps / &spelling;
+        spelled.validate()?;
+        let (certificate, shown) = sink::record_certificate(&spelled, &prefactor, epsilon, 2, &holes, "test")?;
+        ensure!(shown == "ct@0:exact(-1) hole@3(N=1,j=0):truncated(-1,0)", "{name} spelling: {shown}");
+        let capture = lower(&spelled, certificate)?;
+        ensure!(capture.exact_through_bound() == Some(-2), "{name}: lowered bound {:?}", capture.exact_through_bound());
+        match strict(capture) {
+            Ok(k) => return Err(eyre!("{name}: the strict bucket admitted the pole: {k}")),
+            Err(error) => ensure!(
+                error.to_string().contains("exact only through order -2"),
+                "{name}: refused for another reason: {error}"
+            ),
+        }
+        // the two completions of the hole: agree through its declared order 0
+        let mut k = vec![];
+        for completion in [old_hole.clone(), &old_hole * (Atom::num(1) + eps.pow(Atom::num(2)))] {
+            let mut completed = spelled.clone();
+            completed.insertions[hole].factor = completion;
+            k.push(strict(lower(&completed, InputCertificate::Exact)?)?);
+        }
+        ensure!(!(&k[0] - &k[1]).expand().is_zero(), "{name}: both completions give the same K");
+        ks.push(k);
+    }
+    for c in 0..2 {
+        ensure!((&ks[0][c] - &ks[1][c]).expand().is_zero(), "completion {c}: K differs between the spellings");
+    }
+    // outside the class: refused, never valued
+    let x = Atom::var(symbol!("gammalooprs::r16_x"));
+    for (bad, why) in [
+        (eps.pow(Atom::num(1) / Atom::num(2)), "not an integer power"),
+        (x.pow(&eps), "not an integer power"),
+        (function!(symbol!("gammalooprs::r16_f"), &eps), "inside a function"),
+    ] {
+        let error = sink::record_certificate(&record, &bad, epsilon, 2, &holes, "test")
+            .err()
+            .ok_or_else(|| eyre!("the prefactor {bad} was valued"))?;
+        ensure!(format!("{error:#}").contains(why), "{bad}: {error:#}");
+    }
+    Ok(())
 }
 
 /// R-quotient (F15): inside the R* of a decorated IR quotient (kind

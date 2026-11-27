@@ -252,8 +252,16 @@ pub struct TermCapture {
     /// integrations).
     pub hook: &'static str,
     /// `Remnant::exact_through` of the term's capture (the K1 local series'
-    /// depth; `None` for a term without a remnant).
+    /// depth or the record's declared static bound; `None` for a term without
+    /// either). The remnant's bound only: the term's admissible order is
+    /// [`Self::exact_through_bound`].
     pub remnant_exact_through: Option<i64>,
+    /// `LoweredCapture::exact_through_bound` of the term's capture: the
+    /// minimum of its row groups' witness bounds and the remnant's bound, i.e.
+    /// the order through which the whole term is certified (review 16 note on
+    /// the per-term receipt: the remnant bound alone leaves rows out); `None`
+    /// for an empty capture.
+    pub exact_through_bound: Option<i64>,
     /// Whether the term's capture holds a nonzero closed-form remnant (a
     /// value evaluated at once, carried in the capture and finalised with
     /// it); with `size.rows` it tells what the term contributes: rows, a
@@ -1235,6 +1243,15 @@ pub(super) fn absorb_into(
     }
 }
 
+// Test-only negative control (no production switch): drop every IR record's
+// capture after it was lowered, as a defective sink would; the record still
+// reports itself captured, so it contributes nothing anywhere. A capture
+// check on a root with IR records must then fail.
+#[cfg(test)]
+thread_local! {
+    pub(super) static TEST_DROP_IR_CAPTURES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl RootSlot {
     /// The claimed root's graph name.
     pub(super) fn graph_name(&self) -> &str {
@@ -1251,10 +1268,15 @@ impl RootSlot {
         lower: LowerSummary,
         hook: &'static str,
     ) -> Result<()> {
+        #[cfg(test)]
+        if hook == "ir" && TEST_DROP_IR_CAPTURES.with(std::cell::Cell::get) {
+            return Ok(());
+        }
         CAPTURES_PUSHED.with(|count| count.set(count.get() + 1));
         let fingerprint = capture.fingerprint();
         let size = capture.size();
         let remnant_exact_through = capture.remnant().exact_through;
+        let exact_through_bound = capture.exact_through_bound();
         let remnant_nonzero = !capture.remnant().value.is_zero();
         self.stats.captured[kind.index()] += 1;
         self.stats.lower.merge(&lower);
@@ -1273,6 +1295,7 @@ impl RootSlot {
             lower,
             hook,
             remnant_exact_through,
+            exact_through_bound,
             remnant_nonzero,
         });
         Ok(())
@@ -1466,73 +1489,57 @@ pub(super) fn suspended<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// The ε valuation of `atom` (the least power of `epsilon` over its expanded
-/// summands; `None` for zero). Refused when ε occurs other than as an integer
-/// power of a summand factor (inside a function, a non-integer power).
+/// The ε valuation of an exact factor `atom` (`None` for zero; review 16
+/// finding 1). The factor is put in normal form as ONE rational function over
+/// the Gaussian rationals (symbolica's factorised rational polynomial: a
+/// numerator polynomial and denominator factors with multiplicities, ε and
+/// every other symbol, function or opaque power a polynomial variable) and
+/// valued as the least power of ε over the numerator's monomials minus, for
+/// each denominator factor, its multiplicity times the least power of ε over
+/// its monomials. Every monomial of the normal form has a nonzero coefficient,
+/// so this is the exact valuation, also when the constant terms of a sum cancel
+/// inside a denominator (`1/((1+u)(1−1/(1+u))) = 1/u` with `u = (4−D)/2 = ε`:
+/// −1, where a minimum over unnormalised summands said 0). Refused, never
+/// estimated: a factor without such a normal form, and ε inside any variable
+/// other than ε itself (a function argument, a non-integer or symbolic power).
 fn eps_valuation(atom: &Atom, epsilon: Symbol, what: &str) -> Result<Option<i64>> {
-    let expanded = atom.expand();
-    if expanded.is_zero() {
+    use symbolica::{
+        domains::{algebraic::AlgebraicExtension, rational::Q},
+        poly::PolyVariable,
+    };
+    let field = AlgebraicExtension::complex(Q);
+    let normal = atom
+        .try_to_factorized_rational_polynomial::<_, _, u32>(&field, &field, None::<std::sync::Arc<Vec<PolyVariable>>>)
+        .map_err(|error| refusal(format!("{what}: no rational normal form in ε of {atom}: {error}")))?;
+    if normal.is_zero() {
         return Ok(None);
     }
-    let summands = match expanded.as_view() {
-        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
-        _ => vec![expanded.clone()],
-    };
-    let power_of = |factor: AtomView<'_>| -> Result<i64> {
-        match factor {
-            AtomView::Var(v) if v.get_symbol() == epsilon => Ok(1),
-            AtomView::Pow(p) => {
-                let (base, exp) = p.get_base_exp();
-                if let AtomView::Var(v) = base
-                    && v.get_symbol() == epsilon
-                {
-                    return i64::try_from(exp)
-                        .map_err(|_| refusal(format!("{what}: a non-integer power of ε in {atom}")));
-                }
-                if base.to_owned().contains_symbol(epsilon) {
-                    // an integer power of a polynomial in ε (a rational factor
-                    // of the continued dimension, `1/(3 − 2ε)`): n times the
-                    // base's valuation
-                    let n = i64::try_from(exp)
-                        .map_err(|_| refusal(format!("{what}: a non-integer power of a sum in ε in {atom}")))?;
-                    if exp.to_owned().contains_symbol(epsilon) {
-                        refuse!("{what}: ε in an exponent in {atom}");
-                    }
-                    let Some(v) = eps_valuation(&base.to_owned(), epsilon, what)? else {
-                        refuse!("{what}: a power of zero in {atom}");
-                    };
-                    return v
-                        .checked_mul(n)
-                        .ok_or_else(|| refusal(format!("{what}: an ε valuation out of range in {atom}")));
-                }
-                if factor.to_owned().contains_symbol(epsilon) {
-                    refuse!("{what}: ε inside a power that is not ε^n in {atom}");
-                }
-                Ok(0)
+    let mut index = None;
+    for (i, variable) in normal.get_variables().iter().enumerate() {
+        match variable {
+            PolyVariable::Symbol(symbol) if *symbol == epsilon => index = Some(i),
+            PolyVariable::Function(..) if variable.to_atom().contains_symbol(epsilon) => {
+                refuse!("{what}: ε inside a function ({variable}) in {atom}")
             }
-            other => {
-                if other.to_owned().contains_symbol(epsilon) {
-                    refuse!("{what}: ε inside a function or factor that is not ε^n in {atom}");
-                }
-                Ok(0)
+            other if other.to_atom().contains_symbol(epsilon) => {
+                refuse!("{what}: ε inside a power that is not an integer power ({other}) in {atom}")
             }
+            _ => {}
         }
-    };
-    let mut least: Option<i64> = None;
-    for summand in &summands {
-        let n = match summand.as_view() {
-            AtomView::Mul(m) => {
-                let mut n = 0;
-                for factor in m.iter() {
-                    n += power_of(factor)?;
-                }
-                n
-            }
-            other => power_of(other)?,
-        };
-        least = Some(least.map_or(n, |l: i64| l.min(n)));
     }
-    Ok(least)
+    let Some(i) = index else {
+        return Ok(Some(0));
+    };
+    let least = |exponents: std::slice::Chunks<'_, u32>| exponents.map(|e| i64::from(e[i])).min().unwrap_or(0);
+    let mut valuation = least(normal.numerator.exponents_iter());
+    for (factor, multiplicity) in &normal.denominators {
+        valuation = i64::try_from(*multiplicity)
+            .ok()
+            .and_then(|m| least(factor.exponents_iter()).checked_mul(m))
+            .and_then(|d| valuation.checked_sub(d))
+            .ok_or_else(|| refusal(format!("{what}: an ε valuation out of range in {atom}")))?;
+    }
+    Ok(Some(valuation))
 }
 
 /// `atom` with the record's scalar dimension continued, `D → 4 − 2ε` (review
@@ -1622,7 +1629,9 @@ pub(super) fn record_certificate(
                 );
             };
             let a = depth - loops as i64 + j as i64 - 1;
-            let v = valuation.unwrap_or(a + 1);
+            // known only through ε^a: its valuation is at most a + 1 (a higher
+            // one would rest on stored terms beyond the truncation)
+            let v = valuation.map_or(a + 1, |v| v.min(a + 1));
             factors.push(FactorValidity::truncated(v, a));
             shown.push(format!("hole@{}(N={loops},j={j}):truncated({v},{a})", insertion.vertex));
         } else {
