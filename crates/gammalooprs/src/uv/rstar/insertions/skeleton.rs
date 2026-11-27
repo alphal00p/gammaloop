@@ -576,7 +576,8 @@ impl PropagatorInsertionEvaluator {
         vakint: &Vakint,
         depth: usize,
     ) -> Result<Option<(FeynmanDiagram, Vec<DiagramRelabeling>, Vec<(usize, usize)>)>> {
-        self.onegraph_skeleton_tagged(skeleton, holes, vakint, depth)
+        // the skeleton's counterterm: a pole-only output (see the truncation below)
+        self.onegraph_skeleton_tagged(skeleton, holes, vakint, depth, true)
     }
 
     /// [`Self::onegraph_skeleton`] (the graph, the relabelings, the chains).
@@ -586,6 +587,7 @@ impl PropagatorInsertionEvaluator {
         holes: &[SkeletonHole<'_>],
         vakint: &Vakint,
         depth: usize,
+        pole_only: bool,
     ) -> Result<Option<(FeynmanDiagram, Vec<DiagramRelabeling>, Vec<(usize, usize)>)>> {
         ensure!(
             skeleton.cuts().is_empty(),
@@ -636,17 +638,43 @@ impl PropagatorInsertionEvaluator {
                         .map(|values| values[k].clone())
                         .collect::<Vec<_>>();
                     let collected = collect_powers(&row_polynomial(&e, &y, &kb)?.expand(), placeholder)?;
-                    // lane-rows2 (depth 7): each coefficient c_m of x^m truncated at
-                    // ε^(depth + L − N) (L = the parent's order, N = the hole's). An
-                    // error at grade G in a c_m reaches an output e_k of the parent at
-                    // grade >= G − (L − N) (at most one pole per remaining loop) − (L − k)
-                    // (the d_j -> e_j recursion multiplies by K(B) once per step); the
-                    // output needs grade depth − L + k − 1, so any G >= depth + L − N is
-                    // harmless (one more grade kept as margin). Counterterms need poles
-                    // only. Without it the unit-bubble powers carried c_m to ε^16 at
-                    // depth 7 and vakint's direct reader declined the record (Q L3 107:
-                    // "a canonical coefficient beyond a machine rational").
-                    let top = depth as i64 + order as i64 - row.loops() as i64;
+                    // The coefficient c_m of x^m is kept only through the grade the
+                    // output can need (lane-rows2; owner: "truncating in epsilon to the
+                    // order that is needed for the computation, especially when there
+                    // are multiple insertions"). N = the hole's order, L = the parent's
+                    // order (`order`), depth = the entry's truncation (L + extra).
+                    //  - Grading. e_j of the hole is exact through ε^(depth−N+j−1) and
+                    //    y = B x − K(B) starts at ε^(−1) (the K(B) unit-bubble
+                    //    subtraction is INSIDE y, so it is counted here), hence every c_m
+                    //    is exact through ε^(depth−N−1) and never below ε^(−N): this is
+                    //    the hole's certificate in the capture (sink.rs
+                    //    record_certificate: truncated(v, depth−N+j−1), j = 0 here).
+                    //  - Counterterm (pole_only): the output is the pole part of the
+                    //    entry at depth = L (more orders with a truncation extra t:
+                    //    through ε^(t−1)). Every R* term multiplies the hole factor by
+                    //    integrals and UV/IR counterterms over a partition of the other
+                    //    L − N loops, at most one pole per loop (nested R* poles and the
+                    //    IR soft multipliers included: they live on those loops), so an
+                    //    error at grade G in c_m reaches grade >= G − (L − N); it is
+                    //    harmless for G >= depth − N. With several holes the joint budget
+                    //    Σ_h G_h <= depth − Σ_h N_h − 1 projected on one hole (the others
+                    //    at their lowest grade −N_h') gives the same per-hole bound
+                    //    depth − N_h; the pair cut itself is vakint's truncation of the
+                    //    insertion product. Kept: through ε^(depth−N), ONE grade of
+                    //    margin above what the certificate states exact (depth−N−1); the
+                    //    static rule min_i(d_i − (L − ℓ_i)) sees the same d_i as before.
+                    //  - Row (not pole_only): an error at grade G reaches an output e_k
+                    //    at grade >= G − (L − N) − (L − k) (the d_j -> e_j recursion
+                    //    multiplies by K(B) once per step); the output needs grade
+                    //    depth − L + k − 1, so G >= depth + L − N is harmless; kept
+                    //    through ε^(depth + L − N) (one grade of margin). Without a cut
+                    //    the unit-bubble powers carried c_m to ε^16 at depth 7 and
+                    //    vakint's direct reader declined the record (Q L3 107).
+                    let top = if pole_only {
+                        depth as i64 - row.loops() as i64
+                    } else {
+                        depth as i64 + order as i64 - row.loops() as i64
+                    };
                     let collected = collected
                         .into_iter()
                         .map(|(m, c)| Ok((m, truncate(&c, top)?)))
@@ -813,7 +841,7 @@ impl PropagatorInsertionEvaluator {
             return Ok(TwoPointRow::zero(field, order, depth));
         }
         let Some((term, _, chains)) =
-            self.onegraph_skeleton_tagged(skeleton, holes, vakint, depth)?
+            self.onegraph_skeleton_tagged(skeleton, holes, vakint, depth, false)?
         else {
             return Ok(TwoPointRow::zero(field, order, depth));
         };
