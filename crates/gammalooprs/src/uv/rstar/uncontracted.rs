@@ -1401,9 +1401,19 @@ pub(super) fn attempt_evaluate(
     };
     let finish_started = Instant::now();
     // lane nocontract census: the shape of vakint's value before the
-    // reassembly (scalar, open ports, or with backend dummy indices that the
-    // reassembly would contract)
-    super::strict::route(&format!("record_value:{}", record_value_shape(&record.value)));
+    // reassembly (scalar or open ports)
+    let shape = record_value_shape(&record.value);
+    super::strict::route(&format!("record_value:{shape}"));
+    // review 14 finding 2 (the owners' hard rule): a value vakint returns
+    // with a repeated or dummy index would be CONTRACTED by GammaLoop's
+    // finish; it is refused, naming the record (none occurs at L1-L4)
+    if shape == "dummy" {
+        attempt.outcome = Outcome::refused(Decline::new(
+            "value_dummy",
+            "vakint's value holds a repeated or dummy index, which GammaLoop would contract; vakint must return it contracted",
+        ));
+        return Ok(attempt);
+    }
     let mut value_back = record.value.clone();
     for (original, placeholder) in &built.flavour {
         value_back = value_back.replace(Atom::var(*placeholder)).with(Atom::var(*original));
