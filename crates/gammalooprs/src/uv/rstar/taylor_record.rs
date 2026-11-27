@@ -112,13 +112,15 @@ fn q(head: Symbol, id: usize, slot: AtomView<'_>) -> Atom {
     function!(head, Atom::num(id as i64), slot.to_owned())
 }
 
+/// The compact momentum `Q(id, mink(D))` (as `line_weight_markers` writes it).
 fn compact(id: usize, dimension: Symbol) -> Atom {
-    let mink = function!(symbolica::symbol!("spenso::mink"), Atom::var(dimension));
-    function!(symbolica::symbol!(MOMENTUM), Atom::num(id as i64), mink)
+    use spenso::structure::representation::{Minkowski, RepName};
+    let mink = Minkowski {}.new_rep(dimension).to_symbolic([]);
+    function!(crate::utils::GS.emr_mom, Atom::num(id as i64), mink)
 }
 
 fn dot(a: &Atom, b: &Atom) -> Atom {
-    function!(symbolica::symbol!("spenso::dot"), a.clone(), b.clone())
+    function!(spenso::network::tags::SPENSO_TAG.dot, a.clone(), b.clone())
 }
 
 /// The external image of a vector with external coefficients `xi`: Σ_j ξ_j Q(x_j, slot).
@@ -289,9 +291,6 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
         .filter(|e| !e.is_external() && e.momentum[loops..].iter().any(|c| *c != 0))
         .map(|e| e.id)
         .collect::<Vec<_>>();
-    if moving.contains(&spec.edge) {
-        return Err(decline("the closing line carries an external momentum"));
-    }
     // every location's choices; a location is IMPLICIT when its grade-0 piece
     // is one part without moving markers (the record's own factor stands for
     // it), else every term names its piece
@@ -308,9 +307,17 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
             &insertion.coefficient * &insertion.factor,
         ));
     }
+    // a marker on the closing line is its radial weight (vakint): it may not
+    // move (vakint refuses it as well)
+    let closing_tag = units_tag(spec.edge);
     let mut table: Vec<(FactorLocation, bool, Vec<Choice>)> = Vec::new();
     for (location, factor) in &locations {
         let f = substituted(record, factor, &reference, &mass_image)?;
+        if f.contains_symbol(closing_tag) {
+            return Err(decline(
+                "a marker on the closing line whose routed momentum carries an external momentum",
+            ));
+        }
         let mut choices = Vec::new();
         for (g, piece) in pieces(&f, w).into_iter().enumerate() {
             if piece.is_zero() {

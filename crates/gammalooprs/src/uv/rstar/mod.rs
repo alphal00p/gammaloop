@@ -65,6 +65,8 @@ pub mod strict;
 mod taylor;
 mod taylor_record;
 #[cfg(test)]
+mod taylor_record_tests;
+#[cfg(test)]
 mod tests;
 mod top_mass;
 mod uncontracted;
