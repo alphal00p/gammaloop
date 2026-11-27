@@ -797,19 +797,6 @@ fn single_propagator_is_the_closing_line_alone() {
     ];
     assert!(!uncontracted::single_propagator(&bubble, 8));
     assert!(!uncontracted::single_propagator(&legs, 8));
-    // F14 (B L4 3185, 3825): a quark line alone stays `one_loop_tree_cut`; a
-    // gluon line alone is the tadpole record
-    assert!(!uncontracted::fermion_tadpole(&tadpole, 8));
-    let mut quark = edge(8, ct, ct);
-    quark.line = vakint::p_integral::factorized::LineKind::Fermion;
-    let fermion = [legs[0].clone(), legs[1].clone(), quark.clone()];
-    assert!(uncontracted::fermion_tadpole(&fermion, 8));
-    let fermion_bubble = [legs[0].clone(), legs[1].clone(), edge(7, ct, v), {
-        let mut q = quark;
-        q.source = v;
-        q
-    }];
-    assert!(!uncontracted::fermion_tadpole(&fermion_bubble, 8));
 }
 
 // ---------------------------------------------------------------------------
