@@ -790,3 +790,65 @@ fn the_reserved_order_is_refused_before_a_capture_is_written() {
     assert_eq!(back.exact_through_bound(), Some(i64::MIN + 1));
     assert_eq!(back.fingerprint(), lowest.fingerprint());
 }
+
+/// astra-impl-12 finding 2 (R15-2): RustRed's exact algebra grows native
+/// coefficients beyond 128 bits; the reduced codec and every import of a
+/// native coefficient are lossless. (a) The reviewer's four records scaled by
+/// i128::MAX (the bubble's terminal acquires −2·i128::MAX): reduced, written,
+/// read back, written again with the same bytes, finalised equal to
+/// i128::MAX × the unit result. (b) A numerator dot(k,p)/(2^127 − 1): family
+/// substitution doubles its denominator beyond 128 bits; reduced and
+/// finalised it equals the unscaled numerator's capture scaled by
+/// 1/(2^127 − 1).
+#[test]
+fn native_coefficients_beyond_128_bits_round_trip() {
+    let retain = settings(4, LoopNormalizationFactor::FMFTandMATAD, RustRedMasterMode::Retain);
+    let max = Rational::from(i128::MAX);
+    for text in [
+        "topo(P1L(p(1),1,1))",
+        "topo(P1L(p(1),2,1))",
+        "topo(P1L(p(1),3,1))",
+        "topo(P2L(p(1),2,1,1,1,1))",
+    ] {
+        let unit = lower_closures(&retain, &[(closure(), parse(text))], &with_inputs(InputValidity::AllExact)).unwrap();
+        let mut scaled = unit.clone();
+        scaled.scale(&max).unwrap();
+        let (reduced, _) = reduce(&VAKINT, &retain, &scaled, &ReduceOptions::default()).unwrap();
+        let bytes = reduced_bytes(&reduced);
+        let back = ReducedCapture::read(&VAKINT, &mut bytes.as_slice())
+            .unwrap_or_else(|error| panic!("{text}: the reduced file of i128::MAX × the record: {error}"));
+        assert!(reduced_bytes(&back) == bytes, "{text}: the reduced file is not reproduced");
+        let finalised = |reduced: &ReducedCapture| {
+            finalize(&VAKINT, &retain, reduced, &FinalizeOptions::new(0)).unwrap().0.to_atom()
+        };
+        let (unit_reduced, _) = reduce(&VAKINT, &retain, &unit, &ReduceOptions::default()).unwrap();
+        assert_eq_exact(
+            text,
+            &(Atom::num(max.clone()) * finalised(&unit_reduced)).expand(),
+            &finalised(&back).expand(),
+        );
+    }
+    // (b) growth under family substitution
+    let deep = symbolic(4);
+    let input = |numerator: &str| crate::p_integral::DirectClosureInput {
+        topology: parse(BUBBLE),
+        numerator: parse(numerator),
+        routing: vec![(parse("k(1)"), parse("k(1)")), (parse("p(1)"), parse("p(1)"))],
+    };
+    let direct = |numerator: &str| {
+        lower(&VAKINT, &deep, StageInput::Direct(&[(closure(), input(numerator))]), &with_inputs(InputValidity::AllExact))
+            .unwrap()
+            .0
+    };
+    let small = Rational::from(i128::MAX).inv();
+    let big = direct("dot(k(1),p(1))/170141183460469231731687303715884105727");
+    let mut reference = direct("dot(k(1),p(1))");
+    reference.scale(&small).unwrap();
+    let value = |capture: &LoweredCapture| {
+        let (reduced, _) = reduce(&VAKINT, &deep, capture, &ReduceOptions::default())
+            .unwrap_or_else(|error| panic!("the 1/(2^127-1) numerator: {error}"));
+        let back = ReducedCapture::read(&VAKINT, &mut reduced_bytes(&reduced).as_slice()).unwrap();
+        finalize(&VAKINT, &deep, &back, &FinalizeOptions::new(0)).unwrap().0.to_atom()
+    };
+    assert_eq_exact("1/(2^127-1) numerator", &value(&reference).expand(), &value(&big).expand());
+}
