@@ -1218,7 +1218,9 @@ fn the_closure_kind_refuses_what_it_does_not_support() {
         false,
     );
     v.label = "zero loops".into();
-    refused(&v, "at least one loop");
+    // lane sites: a zero-loop record is evaluated (closure/tree.rs), but
+    // without an internal line only
+    refused(&v, "has no internal line");
     // the closing edge massless / wrong mass / wrong power
     let mut v = l2_root(2, true);
     spec(&mut v).edge = 1;
@@ -3980,8 +3982,83 @@ fn refusal_zero_loops() {
     assert_closure_refusal(
         &zero_loop_record(),
         &l2_root(2, true),
-        "a closure record has at least one loop",
+        "a zero-loop closure record has no internal line",
     );
+}
+
+/// Lane sites (closure/tree.rs): a zero-loop record — one vertex with the
+/// two legs, factor `3 + p·p` — has no integral: the Taylor step keeps the
+/// grades up to the degree (degree 0: `3`; degree 2: `3 + p²`), and the
+/// linear entry hands over exactly the structures `1` and `p²`, returning
+/// `Σ_j C_j S_j`.
+#[test]
+fn a_zero_loop_record_is_truncated_and_split_without_an_integral() {
+    use crate::p_integral::factorized::{ValidatedRecord, evaluate_validated_closure_linear};
+    let at = |degree: u32| {
+        let mut v = record(
+            "zero loops tree",
+            0,
+            vec![Some(20)],
+            vec![
+                line(3, 2, 1, &[1], R),
+                leg(20, 1, true, &[1]),
+                leg(21, 1, false, &[1]),
+            ],
+            vec![vertex(
+                1,
+                &format!(
+                    "3 + {}*{}*{METRIC}({},{})",
+                    q(20, &hedge(120)),
+                    q(21, &hedge(121)),
+                    hedge(120),
+                    hedge(121)
+                ),
+            )],
+            Vec::new(),
+            None,
+            3,
+            taylor(degree, vec![20, 21], false),
+            false,
+        );
+        v.edges.retain(|e| e.id != 3);
+        v
+    };
+    let vakint = Vakint::new().unwrap();
+    let value = |v: &FactorizedNumerator| {
+        evaluate_factorized_closure(&vakint, &settings(), std::slice::from_ref(v), &[Atom::num(1)])
+            .unwrap_or_else(|e| panic!("{e}"))
+            .value
+            .expand()
+    };
+    let zero = value(&at(0));
+    assert_eq!(zero, Atom::num(3), "degree 0 keeps grade 0 only");
+    let one = value(&at(1));
+    assert_eq!(one, Atom::num(3), "degree 1: no grade-1 term");
+    let two = value(&at(2));
+    let p2 = (&two - Atom::num(3)).expand();
+    assert!(!p2.is_zero() && !matches!(p2.as_view(), symbolica::atom::AtomView::Num(_)), "degree 2 keeps p²: {two}");
+    let validated = ValidatedRecord::new(at(2)).unwrap();
+    let mut structures = Vec::new();
+    let linear = evaluate_validated_closure_linear(
+        &vakint,
+        &settings(),
+        &validated,
+        &Atom::num(1),
+        &mut |t| {
+            structures.push(t.clone());
+            Ok(if matches!(t.as_view(), symbolica::atom::AtomView::Num(_)) {
+                Atom::num(5)
+            } else {
+                Atom::num(7)
+            })
+        },
+    )
+    .unwrap()
+    .value
+    .expand();
+    assert_eq!(structures.len(), 2, "structures {structures:?}");
+    assert!(structures.contains(&p2), "{structures:?} vs {p2}");
+    assert_eq!(linear, Atom::num(3 * 5 + 7));
 }
 
 #[test]

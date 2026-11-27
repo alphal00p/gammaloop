@@ -3094,10 +3094,8 @@ impl<'a> Evaluation<'a> {
     /// today's path for this term when it is declined; an error outcome fails
     /// the diagram (R2-I1). Check: our attempt (no state changes), then
     /// today's path; the values must agree through `ε^(extra - 1)`; today's
-    /// value is returned. No record (today's path; listed as `no_record=` in
-    /// the diagram's lines, not expected): a zero-loop term (Δ(γ)
-    /// inserted, no vakint call today, OQ-25) and a correction of order
-    /// `ω = 0` (K8, out of scope).
+    /// value is returned. Every term is a record: a zero-loop term (Δ(γ)
+    /// alone) is vakint's zero-loop closure record (no integral).
     fn integrate_ir_hard_uncontracted(
         &mut self,
         call: IrHardTerm<'_>,
@@ -3106,7 +3104,7 @@ impl<'a> Evaluation<'a> {
         soft: &[EdgeIndex],
         switch: super::uncontracted::Switch,
     ) -> Result<(Atom, usize, bool)> {
-        use super::uncontracted::{self as uncontracted, Mode, NoRecord};
+        use super::uncontracted::{self as uncontracted, Mode};
         let unlinear = |value: Result<(Atom, usize)>| value.map(|(value, bytes)| (value, bytes, false));
         let kind = uncontracted::classify_ir_hard();
         let enabled = switch.enabled(kind);
@@ -3117,19 +3115,9 @@ impl<'a> Evaluation<'a> {
             finish_hook(hook, if value.is_ok() { "today" } else { "failed" });
             return unlinear(value);
         }
-        // lane nocontract: every Taylor order, ω = 0 included, is a record
-        let no_record = (term.remainder.loops == 0).then_some(NoRecord::ZeroLoops);
-        if let Some(why) = no_record {
-            let code = match why {
-                NoRecord::ZeroLoops => "zero_loops",
-                NoRecord::OrderZero => "order_zero",
-            };
-            super::uncontracted_ledger::record_no_record(kind, code);
-            uncontracted::no_record(&self.graph.name, why);
-            let value = self.integrate_ir_hard_today(&call, remainder, soft);
-            finish_hook(hook, &format!("no_record:{code}"));
-            return unlinear(value);
-        }
+        // lane nocontract: every Taylor order, ω = 0 included, is a record;
+        // lane sites: a zero-loop term (Δ(γ) alone) too — vakint contracts,
+        // truncates and splits it without an integral (closure/tree.rs)
         super::uncontracted_ledger::expect(kind);
         let id = self.integration_id + 1;
         let started = Instant::now();
