@@ -3763,7 +3763,10 @@ impl<'a> Evaluation<'a> {
         if assembled.is_empty() {
             return Ok(Ok((Atom::Zero, valuation, uses)));
         }
-        let sum = Atom::add_many(assembled.iter());
+        // expanded into summands (scalar algebra, no index work): the shape
+        // test reads one summand at a time (a product of a sum with a
+        // number would count an index of two summands as repeated)
+        let sum = Atom::add_many(assembled.iter()).expand();
         let shape = super::uncontracted::record_value_shape(&sum);
         super::strict::route(&format!("ir_outer_value:{shape}"));
         let finished = if root.is_some() {
