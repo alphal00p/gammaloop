@@ -54,7 +54,7 @@ pub use linnest::svg::{
 pub use numerator_interface::{NumeratorInterface, NumeratorSourceLabels, SourceNotationCache};
 pub use power_counting::DOD;
 #[cfg(feature = "svg")]
-pub use scene::{HighlightLayer, SceneOptions};
+pub use scene::{HighlightLayer, MINIATURE_STAMP_WEIGHT, SceneOptions};
 
 // Symbolica does not permit adding tags after a bare symbol with the same name
 // has been registered. Claim graph index, wavefunction and Lorentz heads during global state
