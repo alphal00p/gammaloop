@@ -37,8 +37,9 @@ pub fn integrate_propagator(
     uv_settings: &UVgenerationSettings,
     number_of_terms: i64,
 ) -> Result<Atom> {
-    super::sink::refuse_if_requested("integrate_propagator")?;
-    integrate_propagator_with(graph, model, vakint, uv_settings, number_of_terms, None)
+    super::sink::immediate_row("integrate_propagator", || {
+        integrate_propagator_with(graph, model, vakint, uv_settings, number_of_terms, None)
+    })
 }
 
 /// The highest loop count direct propagator integration accepts with the
@@ -295,7 +296,18 @@ pub(crate) fn integrate_propagator_closed(
     uv_settings: &UVgenerationSettings,
     number_of_terms: i64,
 ) -> Result<std::result::Result<(Atom, InsertionShape), String>> {
-    super::sink::refuse_if_requested("integrate_propagator_closed")?;
+    super::sink::immediate_row("integrate_propagator_closed", || {
+        integrate_propagator_closed_body(graph, model, vakint, uv_settings, number_of_terms)
+    })
+}
+
+fn integrate_propagator_closed_body(
+    graph: &Graph,
+    model: &Model,
+    vakint: &Vakint,
+    uv_settings: &UVgenerationSettings,
+    number_of_terms: i64,
+) -> Result<std::result::Result<(Atom, InsertionShape), String>> {
     use spenso::{
         network::{library::symbolic::ETS, tags::SPENSO_TAG},
         structure::representation::{Minkowski, RepName},

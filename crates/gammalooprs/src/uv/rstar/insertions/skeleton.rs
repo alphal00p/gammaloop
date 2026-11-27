@@ -428,8 +428,8 @@ impl PropagatorInsertionEvaluator {
         }
         // The unit bubble (GammaLoop's normalisation, the one every row was
         // built with) at the same depth; its pole K(B).
-        // an immediate scalar constant also under a capture request (F18)
-        let unit = crate::uv::rstar::sink::immediate_normalisation("unit_scalar_bubble", || {
+        // an immediate scalar constant also under a capture request (F20)
+        let unit = crate::uv::rstar::sink::immediate_row("unit_scalar_bubble", || {
             self.unit_scalar_bubble(skeleton, vakint, depth)
         })?;
         let kb = unit.series(GS.dim_epsilon, 0, -1)?.to_atom().expand();

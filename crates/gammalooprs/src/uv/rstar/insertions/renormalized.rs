@@ -22,7 +22,17 @@ impl PropagatorInsertionEvaluator {
         vakint: &Vakint,
         depth: usize,
     ) -> Result<Vec<Atom>> {
-        super::super::sink::refuse_if_requested("insertion_coefficients")?;
+        super::super::sink::immediate_row("insertion_coefficients", || {
+            self.insertion_coefficients_body(insertion, vakint, depth)
+        })
+    }
+
+    fn insertion_coefficients_body(
+        &self,
+        insertion: &FeynmanDiagram,
+        vakint: &Vakint,
+        depth: usize,
+    ) -> Result<Vec<Atom>> {
         let stored_depth = if crate::uv::delta_store::installed().is_some() {
             depth.max(6)
         } else {
@@ -44,7 +54,14 @@ impl PropagatorInsertionEvaluator {
     pub(super) fn insertion_coefficients_at(
         &self, insertion: &FeynmanDiagram, vakint: &Vakint, depth: usize,
     ) -> Result<Vec<Atom>> {
-        super::super::sink::refuse_if_requested("insertion_coefficients_at")?;
+        super::super::sink::immediate_row("insertion_coefficients_at", || {
+            self.insertion_coefficients_at_body(insertion, vakint, depth)
+        })
+    }
+
+    fn insertion_coefficients_at_body(
+        &self, insertion: &FeynmanDiagram, vakint: &Vakint, depth: usize,
+    ) -> Result<Vec<Atom>> {
         let _kind = idenso::strict::kind_guard("insertion");
         let n = insertion.loop_count();
         let compute = || -> Result<Vec<Atom>> {

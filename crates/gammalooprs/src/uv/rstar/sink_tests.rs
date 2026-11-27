@@ -1158,22 +1158,22 @@ fn r_quotient_no_capture_inside_a_decorated_quotient() -> Result<()> {
     })
 }
 
-/// F18: under a capture request an immediate normalisation runs with the
+/// F20 (R8): under a capture request a row entry runs with the
 /// request lifted (a row entry passes R8 inside it, the request is back
 /// after it), and is refused when it pushes a deferred part.
 #[test]
-fn f18_immediate_normalisation_lifts_the_request_and_refuses_captures() -> Result<()> {
+fn f20_row_entry_under_a_request_runs_suspended_and_refuses_captures() -> Result<()> {
     sink::mark_validated_for_tests();
     let ((), _harvest) = in_strict_scope(|| capture_roots(request("test/f18", 1), || {
         ensure!(sink::refuse_if_requested("row").is_err(), "a row entry under the request is refused (R8)");
-        sink::immediate_normalisation("unit", || sink::refuse_if_requested("row"))?;
+        sink::immediate_row("unit", || sink::refuse_if_requested("row"))?;
         ensure!(sink::refuse_if_requested("row").is_err(), "the request is restored after the normalisation");
         expect_refusal(
-            sink::immediate_normalisation("unit", || {
+            sink::immediate_row("unit", || {
                 sink::note_capture_pushed_for_tests();
                 Ok(())
             }),
-            &["R-store", "deferred part"],
+            &["R8", "deferred part"],
         )?;
         ensure!(sink::refuse_if_requested("row").is_err(), "the request is restored after a refusal");
         Ok(())
