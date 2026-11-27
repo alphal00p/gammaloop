@@ -636,8 +636,10 @@ fn one_line_per_diagram_and_kind() -> Result<()> {
                 "{line}"
             );
         }
+        // L2_22's two ω = 0 IR corrections have records (efd1ee25db; F10,
+        // lane sites2: was 0)
         let ir_hard = disposition(&single.lines, Kind::IrHard)?;
-        ensure!(count(ir_hard, "expected") == 0, "{ir_hard}");
+        ensure!(count(ir_hard, "expected") == 2, "{ir_hard}");
         let summaries = lines_of(&single.lines, "UNCONTRACTED_SUMMARY ");
         ensure!(
             summaries.len() == 1
@@ -646,8 +648,10 @@ fn one_line_per_diagram_and_kind() -> Result<()> {
                 && field(summaries[0], "outcome") == Some("ok"),
             "{summaries:#?}"
         );
-        // a kind without records in the diagram: its lines still exist
-        let none = run(L2_22, Switch::new(Mode::Check, &[Kind::IrHard]), None, None)?;
+        // a kind without records in the diagram (no insertion surrogate in an
+        // insertion-free graph; L2_22 has a decorated quotient record): its
+        // lines still exist
+        let none = run(L2_22, Switch::new(Mode::Check, &[Kind::Surrogate]), None, None)?;
         let _ = none.value?;
         let only = lines_of(&none.lines, "UNCONTRACTED_DISPOSITION ");
         ensure!(

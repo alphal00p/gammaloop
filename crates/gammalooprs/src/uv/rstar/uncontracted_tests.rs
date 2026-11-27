@@ -73,7 +73,7 @@ use super::{
     boundary::{BoundaryMode, ClosedRootNormalization, with_boundary_mode},
     recursive_tests::{colour_factored, load, settings},
     uncontracted::{
-        self, Captured, Conservation, DESIGNED_LOCAL, Decline, Kind, Mode, NoRecord, Switch, agree,
+        self, Captured, Conservation, DESIGNED_LOCAL, Decline, Kind, Mode, Switch, agree,
         conserve, is_unknown_master_text, split_insertion, split_root_factor, with_capture,
         with_strict, with_switch,
     },
@@ -1018,7 +1018,9 @@ fn designed_refusals_are_a_closed_list() {
     // removes vakint's `taylor_degree` row (no degree cap) and replaces
     // `projector_momentum` by `projector_inhomogeneous`
     // lane sites: `one_loop_tree_cut` only for a FERMION closing line (F14)
-    assert_eq!(DESIGNED_LOCAL.len(), 18, "{DESIGNED_LOCAL:?}");
+    // lane sites2 adds `vertex_mass_symbol` (B L4 55)
+    assert_eq!(DESIGNED_LOCAL.len(), 19, "{DESIGNED_LOCAL:?}");
+    assert!(DESIGNED_LOCAL.contains(&"vertex_mass_symbol"));
     assert!(DESIGNED_LOCAL.contains(&"one_loop_tree_cut"));
     assert_eq!(uncontracted::DESIGNED_VAKINT.len(), 8);
     for code in [
@@ -2225,12 +2227,12 @@ fn label_field<'l>(label: &'l str, key: &str) -> Option<&'l str> {
 }
 
 /// Every K3 attempt of a run has the K3 shape (WH-RECORD-FORMAT v1.4 K3 row;
-/// WH-OQ-ANSWERS (c); addendum OQ-24, OQ-25): at least one loop (a zero-loop
-/// term gives no record), depth = loops + the quotient's extra loops and
-/// the value complete through `ε^(depth - loops - 1)`; its text a fixed point
-/// of vakint's writer (round trip); kind closure `externals=independent`;
-/// every external leg scaled, `compensate_mass=0`, `orders=all`, degree
-/// `ω >= 1` (no order-0 correction); one `soft` line per external, `role=root`
+/// WH-OQ-ANSWERS (c); addendum OQ-24, OQ-25): depth = loops + the quotient's
+/// extra loops and the value complete through `ε^(depth - loops - 1)`; its
+/// text a fixed point of vakint's writer (round trip); kind closure
+/// `externals=independent` (a zero-loop term: `conserved`, lane sites2);
+/// every external leg scaled, `compensate_mass=0`, `orders=all`, degree the
+/// label's `ω` (ω = 0 corrections have records); one `soft` line per external, `role=root`
 /// exactly for the scope's root legs (the label's scope: a child scope's
 /// crown, else the graph's external edges); prefactor 1 with
 /// `original_cycles`; no projector and only Lorentz ports (gluonic `h_s`), or
@@ -2313,7 +2315,9 @@ fn k3_shapes(what: &str, graph: &Graph, captured: &[Captured]) -> Result<usize> 
         }
         ensure!(
             (spec.independent_externals || zero_loop_conserved)
-                && taylor.degree >= 1
+                // ω = 0 corrections have records too (efd1ee25db): the
+                // degree is the label's ω (F10, lane sites2)
+                && label_field(&record.label, "omega") == Some(taylor.degree.to_string().as_str())
                 && !taylor.compensate_mass
                 && taylor.orders == TaylorOrders::All
                 && (zero_loop_conserved || taylor.scaled_edges == externals)
@@ -2484,7 +2488,7 @@ fn k3_check_compares_through_its_order() {
 /// through vakint's writer, the value == value.txt through ε^0 (valid_through;
 /// the record's own order 0), check equal, every other K3 record of the
 /// diagram compared equal, on == off. Term 1 (Δ(γ) inserted, zero loops)
-/// gives no record.
+/// is a zero-loop record (lane sites, site 1).
 #[test]
 fn k3_hs_fixture() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
@@ -2512,10 +2516,12 @@ fn k3_hs_fixture() -> Result<()> {
             attempt.order
         );
         let n = k3_shapes("k3-hs", &graph, &captured)?;
+        // every term has a record: term 1 (Δ(γ), zero loops) is vakint's
+        // zero-loop record since lane sites' site 1 (010db7ae3b), ω = 0 terms
+        // since efd1ee25db (F10, lane sites2)
         ensure!(
-            skipped.iter().any(|(_, why)| *why == NoRecord::ZeroLoops)
-                && !skipped.iter().any(|(_, why)| *why == NoRecord::OrderZero),
-            "k3-hs: the terms without a record {skipped:?} (term 1, Δ(γ), has zero loops)"
+            skipped.is_empty(),
+            "k3-hs: the terms without a record {skipped:?} (none expected)"
         );
         eprintln!(
             "U7B_K3 k3-hs records={n} no_record={skipped:?} id={} identical={:?}",
