@@ -4426,3 +4426,44 @@ fn series_refuse_mixed_modes_and_foreign_variables() {
         other => panic!("{other:?}"),
     }
 }
+
+/// lane-sink2 (c L4 145): a context merged at two depths keeps each loop
+/// count's own settled witness; a spectator part of the merged capture must
+/// keep it too. Before, a part's channel got an empty witness, settled at the
+/// merged (smaller) depth, so the deeper loop count's bound fell by the
+/// depth difference in every part (stage e then refused the bucket).
+#[test]
+fn partition_after_a_depth_lowered_merge_keeps_each_loop_count_bound() {
+    let sigma = symbols(&["C_A", "n_f"]);
+    let deep_settings = rustred(5, LoopNormalizationFactor::FMFTandMATAD);
+    let shallow_settings = rustred(4, LoopNormalizationFactor::FMFTandMATAD);
+    let deep_input = vec![(closure(2, "1"), parse(KITE) * parse("dot(k(1),k(2))*C_A"))];
+    let shallow_input = vec![(closure(2, "1"), parse(BUBBLE) * parse("dot(k(1),p(1))*n_f"))];
+    let deep = lowered(&deep_settings, StageInput::Closures(&deep_input), "deep");
+    let shallow = lowered(&shallow_settings, StageInput::Closures(&shallow_input), "shallow");
+    let mut merged = deep.clone();
+    let report = merged.absorb(shallow.clone()).unwrap();
+    assert_eq!(report.depth_lowered, 1);
+    let bound = merged.exact_through_bound().unwrap();
+    assert_eq!(
+        bound,
+        deep.exact_through_bound().unwrap().min(shallow.exact_through_bound().unwrap())
+    );
+    let parts = merged.clone().partition_spectators(&sigma).unwrap();
+    assert_eq!(parts.len(), 2);
+    for part in &parts {
+        assert_eq!(
+            part.capture.exact_through_bound(),
+            Some(bound),
+            "part {:?}",
+            part.exponents
+        );
+    }
+    // and the parts recombine to the merged value
+    let whole = evaluate(&VAKINT, &shallow_settings, &merged).unwrap();
+    let mut recombined = Atom::Zero;
+    for part in &parts {
+        recombined += &part.monomial * evaluate(&VAKINT, &shallow_settings, &part.capture).unwrap();
+    }
+    assert_eq_exact("parts after a depth-lowered merge", &whole, &recombined);
+}

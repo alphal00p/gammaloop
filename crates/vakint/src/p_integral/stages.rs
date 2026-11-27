@@ -2146,8 +2146,20 @@ impl LoweredCapture {
             })
             .collect::<Vec<_>>();
         for (context, group) in self.groups {
+            // A channel's rows carry the whole group's witness of their loop
+            // count: after a merge at different depths (`depth_lowered`) the
+            // group's `epsilon_terms` is the smaller depth while a loop count
+            // lowered deeper keeps its own settled order; an empty witness
+            // would be settled at the smaller depth and lower that loop
+            // count's bound in every part (lane-sink2: c L4 145, the bare
+            // four-loop record finalised one order short).
+            let whole = group.effective_witnesses();
             for (channel, inputs) in group.folded {
                 let (exponents, rest) = split_monomial(&channel.coefficient, symbols)?;
+                let witnesses = Witnesses::from([(
+                    channel.loops,
+                    whole.get(&channel.loops).copied().flatten(),
+                )]);
                 let channel = Channel {
                     coefficient: rest,
                     ..channel
@@ -2159,7 +2171,7 @@ impl LoweredCapture {
                         epsilon_terms: group.epsilon_terms,
                         truncate: group.truncate,
                         folded: BTreeMap::from([(channel, inputs)]),
-                        witnesses: Witnesses::new(),
+                        witnesses,
                     },
                 );
             }

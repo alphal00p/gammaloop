@@ -1189,3 +1189,83 @@ fn f20_row_entry_under_a_request_runs_suspended_and_refuses_captures() -> Result
     }))?;
     Ok(())
 }
+
+// ---------------------------------------------------------------- rule D (R12) at four loops (lane-sink2)
+
+/// A capture of one massive-closure bubble (one loop, closing line on p,
+/// power 2, numerator `dot(k(1),p(1))^2`) lowered by vakint's staged direct
+/// entry at `depth`: one terminal context whose ε depth is `depth`, exact
+/// through ε^(depth − 3) (leading pole ε^-2 of the closed bubble).
+fn bubble_capture(vakint: &Vakint, depth: i64) -> Result<vakint::stages::LoweredCapture> {
+    let closure = MassiveClosure {
+        momentum: parse("p(1)"),
+        mass_squared: parse("M2"),
+        power: 2,
+    };
+    let input = vakint::p_integral::DirectClosureInput {
+        topology: parse("topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(1,2),p(1)-k(1),0,1))"),
+        numerator: parse("dot(k(1),p(1))^2"),
+        routing: vec![(parse("k(1)"), parse("k(1)")), (parse("p(1)"), parse("p(1)"))],
+    };
+    let pair = [(closure, input)];
+    let mut options = LowerOptions::default();
+    options.remnant = RemnantPolicy::capture_only();
+    let (capture, _) = in_strict_scope(|| {
+        vakint::stages::lower(vakint, &vakint_settings(depth), vakint::stages::StageInput::Direct(&pair), &options)
+    })?;
+    ensure!(capture.size().contexts == 1, "one context, got {:?}", capture.size());
+    Ok(capture)
+}
+
+/// Rule D (R12) on the root's ONE accumulated capture (the four-loop
+/// finding, INBOX line 96: c 145, Q 29, … "context(s) merged at different
+/// depths"): the same terminal context arriving from two terms at different
+/// ε depths is ADMITTED while the merged capture stays exact through ε^-1 —
+/// the merged bound is the smaller of the two, the lowering is counted in
+/// the root's merge report, and the merge does not depend on the order.
+#[test]
+fn rule_d_admits_a_depth_lowered_merge_exact_through_the_pole_part() -> Result<()> {
+    test_initialise()?;
+    let vakint = Vakint::new()?;
+    let shallow = bubble_capture(&vakint, 2)?;
+    let deep = bubble_capture(&vakint, 4)?;
+    ensure!(shallow.exact_through_bound() == Some(-1), "shallow bound {:?}", shallow.exact_through_bound());
+    ensure!(deep.exact_through_bound() == Some(1), "deep bound {:?}", deep.exact_through_bound());
+    let mut fingerprints = Vec::new();
+    for (first, second) in [(&deep, &shallow), (&shallow, &deep)] {
+        let mut root = None;
+        let mut merge = vakint::stages::MergeReport::default();
+        sink::absorb_into(&mut root, first.clone(), &mut merge, "test")?;
+        let report = sink::absorb_into(&mut root, second.clone(), &mut merge, "test")?;
+        ensure!(report.depth_lowered == 1, "one context lowered: {report:?}");
+        ensure!(merge.depth_lowered == 1, "the root's merge report counts it: {merge:?}");
+        let merged = root.expect("merged capture");
+        ensure!(merged.exact_through_bound() == Some(-1), "merged bound {:?}", merged.exact_through_bound());
+        fingerprints.push(merged.fingerprint());
+    }
+    ensure!(fingerprints[0] == fingerprints[1], "the merge depends on the order");
+    Ok(())
+}
+
+/// Rule D (R12), the case it must still refuse: a part whose certificate
+/// does not reach ε^-1 (here lowered one order too shallow, exact only
+/// through ε^-2) merged into a deeper capture of the same context leaves the
+/// root's capture short of the pole part — refused, naming the bound. (The
+/// record capture refuses such a part already at its own capture; this is
+/// the merge's own statement.)
+#[test]
+fn rule_d_refuses_a_merge_left_short_of_the_pole_part() -> Result<()> {
+    test_initialise()?;
+    let vakint = Vakint::new()?;
+    let short = bubble_capture(&vakint, 1)?;
+    let deep = bubble_capture(&vakint, 4)?;
+    ensure!(short.exact_through_bound() == Some(-2), "short bound {:?}", short.exact_through_bound());
+    let mut root = None;
+    let mut merge = vakint::stages::MergeReport::default();
+    sink::absorb_into(&mut root, deep, &mut merge, "test")?;
+    expect_refusal(
+        sink::absorb_into(&mut root, short, &mut merge, "test"),
+        &["exact only through ε^-2", "R12, rule D"],
+    )?;
+    Ok(())
+}
