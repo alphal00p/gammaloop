@@ -1256,7 +1256,12 @@ mod tests {
         let scalars = [e.clone(), format!("(4-{d})/2")];
         for metric in &traces {
             let t = format!("(4-({metric})^2)/2");
-            let self_trace = metric.replace(",2)", ",1)");
+            // (a self-traced single metric is folded by spenso when it is
+            // built, to the slots' dimension: a number or d, judged as such;
+            // a product of two metrics is not folded)
+            let square = format!("({metric})*({metric})");
+            let self_trace = symbolica::parse!(&metric.replace(",2)", ",1)"));
+            assert!(structure_free(self_trace.as_view()), "{self_trace}: folded when built");
             for text in [t.clone(), format!("{metric}*x"), format!("({t})^3*x")] {
                 assert!(polynomial(with(&text).as_view()), "{text}: a polynomial in tensors must pass");
             }
@@ -1268,8 +1273,8 @@ mod tests {
                 format!("exp({t})*x"),
                 format!("f({t})*x"),
                 format!("f({metric})"),
-                format!("f({self_trace})"),
-                format!("log({self_trace})"),
+                format!("f({square})"),
+                format!("log({square})"),
                 format!("spenso::g(spenso::mink(4,{t}),spenso::mink(4,2))"),
             ] {
                 assert!(
