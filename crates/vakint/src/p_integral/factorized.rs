@@ -72,7 +72,7 @@ pub(crate) use closure::closure_settings;
 #[cfg(test)]
 pub(crate) use closure::{FORCE_ZERO_DERIVATIVE, raised_cut_reference, record_cut_graphs};
 pub use closure::{
-    ClosureRecordValue, ClosureValue, evaluate_factorized_closure, lower_factorized_closure_staged,
+    AnalyticWeight, ClosureRecordValue, ClosureValue, evaluate_factorized_closure, lower_factorized_closure_staged,
     evaluate_validated_closure, evaluate_validated_closure_linear,
     lower_factorized_closure_staged_linear, lower_factorized_closure_staged_linear_with_root_externals,
     ZERO_LOOP_REMNANT,

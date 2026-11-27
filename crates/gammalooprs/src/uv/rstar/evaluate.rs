@@ -2805,6 +2805,34 @@ impl<'a> Evaluation<'a> {
                     linear_sum += value;
                     linear_terms += 1;
                 } else {
+                    // review 12 finding 6: the value path groups a term's value
+                    // by its loop count alone, so a marked line outside the
+                    // contracted children (analytic weight m > 0, mass exponent
+                    // a - (H+m)ε) would be compensated with H: refused
+                    let contracted = term
+                        .remainder
+                        .insertions
+                        .iter()
+                        .flat_map(|slot| {
+                            self.graph
+                                .iter_edges_of(&slot.support)
+                                .filter(|(pair, _, _)| pair.is_paired())
+                                .map(|(_, edge, _)| edge)
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<std::collections::BTreeSet<_>>();
+                    let marked = super::routing::analytic_line_edges(self.graph, &correction.hard)
+                        .into_iter()
+                        .filter(|edge| !contracted.contains(edge))
+                        .collect::<Vec<_>>();
+                    if !marked.is_empty() && !value.is_zero() {
+                        super::strict::route("ir_mass_weight:value_path_marked");
+                        return Err(eyre!(
+                            "graph {} IR corr={correction_index} term={term_index}: a hard term with marked lines {:?} reached the value path, which keys the mass compensation by the loop count alone (its analytic weight would be lost)",
+                            self.graph.name,
+                            marked.iter().map(|edge| usize::from(*edge)).collect::<Vec<_>>()
+                        ));
+                    }
                     *groups.entry(term.remainder.loops).or_insert(Atom::Zero) += value;
                 }
                 terms += 1;
@@ -2986,7 +3014,9 @@ impl<'a> Evaluation<'a> {
                     .ir_soft
                     .take()
                     .ok_or_else(|| eyre!("the IR soft side of corr={correction_index} is gone"))?;
-                let coefficient = self.ir_soft_coefficient(&mut soft, insertion, *loops);
+                // the value path's groups carry no line marker (checked where
+                // a term lands in them): analytic weight 0
+                let coefficient = self.ir_soft_coefficient(&mut soft, insertion, *loops, 0);
                 self.ir_soft = Some(soft);
                 match coefficient? {
                     Ok(coefficient) => value += h * coefficient,
@@ -3291,10 +3321,10 @@ impl<'a> Evaluation<'a> {
                     let root_externals: Vec<usize> = self.root_edges.iter().map(|edge| usize::from(*edge)).collect();
                     let this = &mut *self;
                     let captured = uncontracted::attempt_capture(&pending, |record, settings, prefactor, flavour, index_renames, depth| {
-                        let mut coefficient = |structure: &Atom| -> std::result::Result<Atom, String> {
+                        let mut coefficient = |structure: &Atom, weight: u32| -> std::result::Result<Atom, String> {
                             let structure = rename(structure);
                             let outcome = idenso::strict::owned_by_caller(|| {
-                                this.ir_structure_coefficient(&structure, loops)
+                                this.ir_structure_coefficient(&structure, loops, weight)
                             });
                             let (text, failure) = match outcome {
                                 Ok(Ok(coefficient)) => return Ok(coefficient),
@@ -3350,11 +3380,11 @@ impl<'a> Evaluation<'a> {
                             settings,
                             record,
                             prefactor,
-                            &mut |structure: &Atom| {
+                            &mut |structure: &Atom, weight: u32| {
                                 let structure = rename(structure);
                                 // the soft side is GammaLoop's work (census), not vakint's
                                 let outcome = idenso::strict::owned_by_caller(|| {
-                                    this.ir_structure_coefficient(&structure, loops)
+                                    this.ir_structure_coefficient(&structure, loops, weight)
                                 });
                                 let (text, failure) = match outcome {
                                     Ok(Ok(coefficient)) => return Ok(coefficient),
@@ -3639,11 +3669,14 @@ impl<'a> Evaluation<'a> {
     /// back): reassembled as the record value would be (`finish_tensor`; with
     /// the IR Dirac closure the open Dirac structure and its normalisation),
     /// then the soft side ([`Self::ir_soft_coefficient`]). `Ok(Err(reason))`
-    /// declines the correction.
+    /// declines the correction. `weight` is vakint's analytic weight of the
+    /// blocks `S_j` (their total line-marker power `m`): with `loops` = `H`
+    /// they scale as `(M²)^(a-(H+m)ε)` (review 12 finding 6).
     fn ir_structure_coefficient(
         &mut self,
         structure: &Atom,
         loops: usize,
+        weight: u32,
     ) -> Result<std::result::Result<Atom, String>> {
         let mut soft = self
             .ir_soft
@@ -3663,7 +3696,7 @@ impl<'a> Evaluation<'a> {
         })();
         let coefficient = match outcome {
             Ok(Ok((normalization, insertion))) => self
-                .ir_soft_coefficient(&mut soft, &insertion, loops)
+                .ir_soft_coefficient(&mut soft, &insertion, loops, weight)
                 .map(|c| c.map(|c| normalization * c)),
             Ok(Err(reason)) => Ok(Err(reason)),
             Err(error) => Err(error),
@@ -3673,19 +3706,24 @@ impl<'a> Evaluation<'a> {
     }
 
     /// The soft side of one insertion structure `E` of an IR hard part with
-    /// `loops` remainder loops: `Σ_F` the outer integration of `Z̃_F(G/γ; E)`
+    /// `loops` remainder loops and analytic weight `weight` (the blocks' total
+    /// line-marker power `m`): `Σ_F` the outer integration of `Z̃_F(G/γ; E)`
     /// times the root closure ([`Self::ir_outer_coefficient`]), cached per
-    /// `(E, loops)`. Its mass power is its dimension, `a = (ω - grade(E))/2`
-    /// (the hard part has degree ω): nothing of the hard part's value is read.
-    /// The largest pole order of the coefficients is the measured need.
+    /// `(E, loops + weight)`. The blocks scale as `(M²)^(a-(H+m)ε)`: their
+    /// mass power is the dimension, `a = (ω - grade(E))/2` (the hard part has
+    /// degree ω), and the ε part of the exponent counts the loops AND the
+    /// marker power (review 12 finding 6): nothing of the hard part's value
+    /// is read. The largest pole order of the coefficients is the measured need.
     fn ir_soft_coefficient(
         &mut self,
         soft: &mut IrSoft,
         insertion: &Atom,
         loops: usize,
+        weight: u32,
     ) -> Result<std::result::Result<Atom, String>> {
         soft.structures += 1;
-        let key = (insertion.clone(), loops);
+        let analytic = loops + usize::try_from(weight)?;
+        let key = (insertion.clone(), analytic);
         if let Some(coefficient) = soft.cache.get(&key) {
             return Ok(Ok(coefficient.clone()));
         }
@@ -3710,7 +3748,7 @@ impl<'a> Evaluation<'a> {
             .hard
             .take()
             .ok_or_else(|| eyre!("the IR hard remainder is gone"))?;
-        let outcome = self.ir_outer_coefficient(&hard, forests, twice / 2, insertion, loops);
+        let outcome = self.ir_outer_coefficient(&hard, forests, twice / 2, insertion, loops, weight);
         soft.hard = Some(hard);
         soft.seconds += started.elapsed().as_secs_f64();
         match outcome? {
@@ -3743,6 +3781,7 @@ impl<'a> Evaluation<'a> {
         power: i64,
         insertion: &Atom,
         loops: usize,
+        weight: u32,
     ) -> Result<std::result::Result<(Atom, i64, usize), String>> {
         let _kind = idenso::strict::kind_guard("ir-outer");
         let _site = idenso::strict::site_guard("outer");
@@ -3812,8 +3851,21 @@ impl<'a> Evaluation<'a> {
                 if value.is_zero() {
                     continue;
                 }
+                // review 12 finding 6: the block's mass exponent is
+                // a - (H + m) ε, m its analytic weight
+                let analytic = loops + weight as usize;
                 let factor =
-                    top_mass::compensation_factor(mode, power, loops, order, degree, GS.dim_epsilon);
+                    top_mass::compensation_factor(mode, power, analytic, order, degree, GS.dim_epsilon);
+                if weight > 0 {
+                    // census: a marked hard block whose compensation reads its
+                    // weight (and whether the weight changes the factor)
+                    super::strict::route(&format!("ir_mass_weight:a{power}:h{loops}:m{weight}:b{order}:d{degree}"));
+                    let unweighted =
+                        top_mass::compensation_factor(mode, power, loops, order, degree, GS.dim_epsilon);
+                    if !(&factor - &unweighted).expand().is_zero() {
+                        super::strict::route("ir_mass_weight:changed");
+                    }
+                }
                 if factor.is_zero() {
                     continue;
                 }

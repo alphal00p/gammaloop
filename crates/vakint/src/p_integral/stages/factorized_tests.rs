@@ -617,7 +617,7 @@ fn linear_closure_entry_equals_the_hand_assembled_sum() {
         let value = fixture(name);
         let validated = ValidatedRecord::new(value.clone()).unwrap();
         let prefactor = value.prefactor.total();
-        let linear = |c: &mut dyn FnMut(&Atom) -> Result<Atom, String>| {
+        let linear = |c: &mut dyn FnMut(&Atom, u32) -> Result<Atom, String>| {
             evaluate_validated_closure_linear(&VAKINT, &settings, &validated, &prefactor, c)
                 .unwrap_or_else(|error| panic!("{name}: {error}"))
                 .value
@@ -625,7 +625,7 @@ fn linear_closure_entry_equals_the_hand_assembled_sum() {
         };
         // (1) identity
         let mut structures = Vec::new();
-        let identity = linear(&mut |t| {
+        let identity = linear(&mut |t, _| {
             structures.push(t.clone());
             Ok(t.clone())
         });
@@ -642,10 +642,10 @@ fn linear_closure_entry_equals_the_hand_assembled_sum() {
         // (2) blocks and the hand-assembled sum
         let mut hand = Atom::Zero;
         for j in 0..structures.len() {
-            let block = linear(&mut |t| Ok(Atom::num(i64::from(index(t) == j))));
+            let block = linear(&mut |t, _| Ok(Atom::num(i64::from(index(t) == j))));
             hand += coefficient(j) * block;
         }
-        let got = linear(&mut |t| Ok(coefficient(index(t))));
+        let got = linear(&mut |t, _| Ok(coefficient(index(t))));
         assert_eq_exact(name, &hand.expand(), &got);
         // (3) staged
         let (capture, _) = lower_factorized_closure_staged_linear(
@@ -654,7 +654,7 @@ fn linear_closure_entry_equals_the_hand_assembled_sum() {
             std::slice::from_ref(&value),
             std::slice::from_ref(&prefactor),
             &exact(),
-            &mut |r, t| {
+            &mut |r, t, _| {
                 assert_eq!(r, 0);
                 Ok(coefficient(index(t)))
             },
@@ -694,7 +694,7 @@ fn linear_staged_entry_refuses_a_tensor_coefficient() {
         std::slice::from_ref(&value),
         &[value.prefactor.total()],
         &exact(),
-        &mut |_, t| Ok(t.clone() + Atom::num(1)),
+        &mut |_, t, _| Ok(t.clone() + Atom::num(1)),
     )
     .map(|_| ())
     .unwrap_err();
@@ -872,7 +872,7 @@ fn zero_loop_records_in_the_linear_entry_equal_the_immediate_linear_value() {
                 &settings,
                 &validated,
                 &prefactor,
-                &mut |t| Ok(c(t)),
+                &mut |t, _| Ok(c(t)),
             )
             .unwrap_or_else(|error| panic!("{name}: {error}"))
             .value
@@ -883,7 +883,7 @@ fn zero_loop_records_in_the_linear_entry_equal_the_immediate_linear_value() {
                 std::slice::from_ref(&value),
                 std::slice::from_ref(&prefactor),
                 &exact(),
-                &mut |_, t| Ok(c(t)),
+                &mut |_, t, _| Ok(c(t)),
             )
             .unwrap_or_else(|error| panic!("{name}: {error}"));
             assert_remnant_only(name, &capture, &stats);
@@ -1059,7 +1059,7 @@ fn linear_staged_entry_carries_kinematic_invariants_of_the_externals() {
             &settings,
             &validated,
             &prefactor,
-            &mut |t| Ok(c(t)),
+            &mut |t, _| Ok(c(t)),
         )
         .unwrap_or_else(|error| panic!("{name}: {error}"))
         .value
@@ -1071,7 +1071,7 @@ fn linear_staged_entry_carries_kinematic_invariants_of_the_externals() {
             std::slice::from_ref(value),
             std::slice::from_ref(&prefactor),
             &exact(),
-            &mut |_, t| Ok(c(t)),
+            &mut |_, t, _| Ok(c(t)),
         )
         .unwrap_or_else(|error| panic!("{name}: {error}"));
         let table = capture.header().tensors();
@@ -1148,7 +1148,7 @@ fn linear_staged_entry_refuses_non_scalar_coefficients_by_reason() {
             std::slice::from_ref(&value),
             &[value.prefactor.total()],
             &exact(),
-            &mut |_, _| Ok(Atom::num(2) + &offence),
+            &mut |_, _, _| Ok(Atom::num(2) + &offence),
         )
         .map(|_| ())
         .unwrap_err()
@@ -1184,7 +1184,7 @@ fn linear_staged_certificate_counts_the_pole_of_the_coefficients() {
                 std::slice::from_ref(&value),
                 &[value.prefactor.total()],
                 &options,
-                &mut |_, t| {
+                &mut |_, t, _| {
                     let j = match structures.iter().position(|s| s == t) {
                         Some(j) => j,
                         None => {
@@ -1282,7 +1282,7 @@ fn linear_entry_drops_exactly_zero_coefficients_only() {
                 std::slice::from_ref(&value),
                 std::slice::from_ref(&prefactor),
                 options,
-                &mut |_, t| Ok(c(0, t)),
+                &mut |_, t, _| Ok(c(0, t)),
             )
             .unwrap_or_else(|error| panic!("{name}: {error}"))
         };
@@ -1351,7 +1351,7 @@ fn linear_entry_drops_exactly_zero_coefficients_only() {
                 &settings,
                 &validated,
                 &prefactor,
-                &mut |t| Ok(coefficient(index(t))),
+                &mut |t, _| Ok(coefficient(index(t))),
             )
             .unwrap()
             .value
@@ -1418,7 +1418,7 @@ fn linear_staged_entry_takes_coefficients_rational_in_epsilon() {
                     inputs,
                     ..LowerOptions::default()
                 },
-                &mut |_, t| {
+                &mut |_, t, _| {
                     let j = structures.iter().position(|s| s == t).unwrap_or_else(|| {
                         structures.push(t.clone());
                         structures.len() - 1
@@ -1450,7 +1450,7 @@ fn linear_staged_entry_takes_coefficients_rational_in_epsilon() {
             &settings,
             &validated,
             &prefactor,
-            &mut |t| {
+            &mut |t, _| {
                 let j = structures.iter().position(|s| s == t).unwrap_or_else(|| {
                     structures.push(t.clone());
                     structures.len() - 1
@@ -1532,7 +1532,7 @@ fn linear_staged_entry_admits_listed_root_external_invariants() {
                 std::slice::from_ref(&prefactor),
                 &exact(),
                 list,
-                &mut |_, t| Ok(c(index(&mut structures, t))),
+                &mut |_, t, _| Ok(c(index(&mut structures, t))),
             )
         };
         let capture = staged(&[0, 99], &c).unwrap_or_else(|error| panic!("{name}: {error}")).0;
@@ -1547,7 +1547,7 @@ fn linear_staged_entry_admits_listed_root_external_invariants() {
             &settings,
             &ValidatedRecord::new(value.clone()).unwrap(),
             &prefactor,
-            &mut |t| Ok(c(index(&mut structures, t))),
+            &mut |t, _| Ok(c(index(&mut structures, t))),
         )
         .unwrap()
         .value
@@ -1577,7 +1577,7 @@ fn linear_staged_entry_admits_listed_root_external_invariants() {
             std::slice::from_ref(&value),
             std::slice::from_ref(&prefactor),
             &exact(),
-            &mut |_, t| Ok(c(index(&mut structures, t))),
+            &mut |_, t, _| Ok(c(index(&mut structures, t))),
         ));
         assert!(unlisted.contains("no listed external of the root"), "{name}: {unlisted}");
         let other = caller_dot(&value, 7, 7);

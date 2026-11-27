@@ -612,6 +612,39 @@ mod ir_outer_tests {
         );
     }
 
+    /// Review 12 finding 6, the reviewer's exact witness (probes
+    /// `ir/weighted-mass.py`): the marked one-loop tadpole
+    /// `I_m = ∫dᴰk (k²)^(-mε)/(k²+M²) ∝ (M²)^(1-(1+m)ε) Γ(-1+(1+m)ε)` (a = 1,
+    /// H = 1, analytic weight m, Taylor degree 2, outer order 0). The keep
+    /// mode's λ⁰ + λ² terms are `(1 - M²∂_{M²}) I_m = (1 - x) I_m`, x the
+    /// mass exponent, so the compensation factor must be read with H + m:
+    /// it is `(1+m)ε`, and with Γ's simple pole `-1/((1+m)ε)` the product is
+    /// `-1` for every m. Read with H alone it is `ε` and the product
+    /// `-1/(1+m)` (the reviewer's −1/2, −1/3 for m = 1, 2).
+    #[test]
+    fn the_compensation_of_a_marked_block_reads_loops_plus_weight() {
+        let eps = symbol!("top_mass_test_eps_w");
+        let e = Atom::var(eps);
+        for m in 0..3_i64 {
+            let exponent = Atom::num(1) - Atom::num(1 + m) * &e;
+            let weighted = compensation_factor(TopMassTerms::Keep, 1, 1 + m as usize, 0, 2, eps);
+            assert_eq!(
+                (&weighted - (Atom::num(1) - &exponent)).expand(),
+                Atom::Zero,
+                "m={m}: the factor is 1 - x for x = 1-(1+m)ε"
+            );
+            // simple pole of factor x Γ(-1+(1+m)ε) ~ factor x (-1/((1+m)ε))
+            let pole = |factor: &Atom| (factor * Atom::num(-1) / (Atom::num(1 + m) * &e)).expand();
+            assert_eq!(pole(&weighted), Atom::num(-1), "m={m}: weighted residue");
+            let unweighted = compensation_factor(TopMassTerms::Keep, 1, 1, 0, 2, eps);
+            assert_eq!(
+                pole(&unweighted),
+                Atom::num(-1) / Atom::num(1 + m),
+                "m={m}: the loop count alone gives the reviewer's -1/(1+m)"
+            );
+        }
+    }
+
     #[test]
     fn mass_power_reads_the_unique_power_beside_logarithms() {
         let m = symbol!("top_mass_test_m2");

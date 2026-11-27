@@ -1794,7 +1794,7 @@ pub(super) fn capture_record_linear(
     loops: usize,
     depth: usize,
     root_externals: &[usize],
-    coefficient: &mut dyn FnMut(&Atom) -> std::result::Result<Atom, String>,
+    coefficient: &mut dyn FnMut(&Atom, u32) -> std::result::Result<Atom, String>,
 ) -> Result<bool> {
     use vakint::stages::InputValidity;
     let kind = TermKind::K3IrOuter;
@@ -1837,7 +1837,8 @@ pub(super) fn capture_record_linear(
     // root graph's edge ids) travel as `fc_tensor_*` placeholders
     // (lane-stages/cr); anything
     // else vakint refuses with a named reason, which is a hard error here.
-    let mut staged = |_record: usize, structure: &Atom| nested_from_capture(|| coefficient(structure));
+    let mut staged =
+        |_record: usize, structure: &Atom, weight: u32| nested_from_capture(|| coefficient(structure, weight));
     let lowered = super::strict::with_owner(super::strict::Owner::Pending, || {
         vakint::p_integral::route_census::in_strict_scope(|| {
             idenso::strict::owned_by_vakint(|| {

@@ -346,6 +346,41 @@ fn marked_lines(value: &FactorizedNumerator, factor: &Atom, closing: usize, tayl
     }
 }
 
+/// The marker symbols of a record's contracted scalar for the linear form's
+/// analytic weight ([`prepare`] with `weights`): every line marker `x_e` and
+/// the closing marker `x_c` present. Each must stand for a power of a LOOP
+/// momentum (the closing line, or a line whose routed momentum has a loop
+/// component): a marker on a line of external momenta only would scale with
+/// the externals, not with the closing mass — refused, never weighed 0.
+fn weight_markers(value: &FactorizedNumerator, scalar: &Atom, loops: usize) -> Result<Vec<Atom>> {
+    let mut found = BTreeSet::<Symbol>::new();
+    scalar.visitor(&mut |part| {
+        if let AtomView::Var(v) = part
+            && is_marker(v.get_symbol())
+        {
+            found.insert(v.get_symbol());
+        }
+        true
+    });
+    let mut out = Vec::with_capacity(found.len());
+    for symbol in found {
+        if let Some(e) = marker_edge(symbol) {
+            let carries_loop = value
+                .edge(e)
+                .is_some_and(|edge| edge.momentum[..loops].iter().any(|c| *c != 0));
+            if !carries_loop {
+                return Err(refuse(format!(
+                    "{}: the line marker of edge {e} sits on a line without loop momentum: its analytic weight \
+                     is not a power of the closing mass (linear form)",
+                    value.label
+                )));
+            }
+        }
+        out.push(Atom::var(symbol));
+    }
+    Ok(out)
+}
+
 fn placeholder(n: usize) -> Atom {
     Atom::var(symbolica::symbol!(format!("vakint::closure_tensor_{n}")))
 }
@@ -1246,6 +1281,13 @@ struct Prepared {
     /// the value without an integral.
     tree: Option<Atom>,
     tensors: Vec<(Atom, Atom)>,
+    /// Per entry of `tensors`: the ANALYTIC WEIGHT `m` of the scalar blocks
+    /// that placeholder multiplies, the total power of the line markers in
+    /// them (review 12 finding 6: a block with `L` loops and weight `m`
+    /// scales as `(M²)^(a-(L+m)ε)` in the closing mass). Only the linear
+    /// form ([`prepare`] with `weights`) splits the placeholders by weight;
+    /// elsewhere every weight is 0 and a placeholder is one tensor.
+    weights: Vec<u32>,
     blocks: usize,
     reduced_monomials: usize,
     contract_seconds: f64,
@@ -1523,6 +1565,7 @@ fn prepare(
     value: &FactorizedNumerator,
     spec: &ClosureSpec,
     prefactor: &Atom,
+    weights: bool,
 ) -> Result<Prepared> {
     let _step = crate::timing::contract();
     let lambda = lambda_symbol();
@@ -1652,6 +1695,17 @@ fn prepare(
 
     // a zero-loop record: no denominators, no integral (tree.rs)
     if loops == 0 {
+        // the linear form: a marker of a zero-loop record sits on a line of
+        // external momenta only; its weight is no power of the closing mass
+        if weights && mentions(scalar.as_view(), &|name| {
+            name.starts_with("vakint::fc_ep_line_") || name == "vakint::fc_ep_closing"
+        }) {
+            return Err(refuse(format!(
+                "{}: a line marker in a zero-loop record of the linear form (its analytic weight is not a power of \
+                 the closing mass)",
+                value.label
+            )));
+        }
         return tree::prepare(
             spec,
             &scalar,
@@ -1682,26 +1736,45 @@ fn prepare(
             .collect::<BTreeSet<_>>(),
         None => BTreeSet::new(),
     };
-    let split = if moving.is_empty() {
+    // the linear form (review 12 finding 6): every block homogeneous in ALL
+    // line markers, its analytic weight the total marker power (each marked
+    // line carries a loop momentum: the cut's loops, or the closing line)
+    let weighted = if weights {
+        weight_markers(value, &scalar, loops)?
+    } else {
+        Vec::new()
+    };
+    let split = if moving.is_empty() && weighted.is_empty() {
         graded_split(&scalar, lambda, projector_grade)
             .into_iter()
-            .map(|(s, d, b)| (s, d, b, BTreeMap::new()))
+            .map(|(s, d, b)| (s, d, b, BTreeMap::new(), 0_u32))
             .collect::<Vec<_>>()
     } else {
-        let variables = moving
+        let moving_variables = moving
             .iter()
             .map(|e| Atom::var(line_marker(*e)))
             .collect::<Vec<_>>();
+        let mut variables = moving_variables.clone();
+        for x in &weighted {
+            if !variables.contains(x) {
+                variables.push(x.clone());
+            }
+        }
         let mut split = Vec::new();
         for (monomial, part) in scalar.coefficient_list::<i16>(&variables) {
             let units = moving
                 .iter()
-                .zip(&variables)
+                .zip(&moving_variables)
                 .map(|(e, x)| (*e, monomial_power(&monomial, x) as i64))
                 .filter(|(_, m)| *m != 0)
                 .collect::<BTreeMap<_, _>>();
+            let weight = weighted
+                .iter()
+                .map(|x| monomial_power(&monomial, x))
+                .sum::<usize>();
+            let weight = u32::try_from(weight).map_err(|_| internal("analytic weight", "overflows u32"))?;
             for (s, d, b) in graded_split(&part, lambda, projector_grade) {
-                split.push((s, d, &b * &monomial, units.clone()));
+                split.push((s, d, &b * &monomial, units.clone(), weight));
             }
         }
         split
@@ -1711,6 +1784,7 @@ fn prepare(
             boundary: None,
             tree: None,
             tensors: Vec::new(),
+            weights: Vec::new(),
             blocks: 0,
             reduced_monomials: 0,
             contract_seconds,
@@ -1781,8 +1855,9 @@ fn prepare(
     let base_lines = lines_of(&BTreeMap::new())?;
     let base_topology = S.topo.call(vacuum_topology(&base_lines));
     let mut memo = HashMap::<Atom, Vec<(Atom, Atom)>>::new();
-    let mut tensor_index = BTreeMap::<Atom, usize>::new();
+    let mut tensor_index = BTreeMap::<(Atom, u32), usize>::new();
     let mut tensors = Vec::<(Atom, Atom)>::new();
+    let mut tensor_weights = Vec::<u32>::new();
     let base_cut = match tadpole::closure_backend(&base_lines, loops)? {
         VacuumBackend::Closure(cut) => Some(cut),
         VacuumBackend::Scaleless => None,
@@ -1863,7 +1938,7 @@ fn prepare(
         }
         let mut pattern_terms = Vec::new();
         let mut kept_by_taylor = false;
-        for (block, (structure, degree, _, units)) in split.iter().enumerate() {
+        for (block, (structure, degree, _, units, weight)) in split.iter().enumerate() {
             let mut den_sum = Atom::Zero;
             for term in terms {
                 let total = degree.saturating_add(term.degree);
@@ -1889,12 +1964,15 @@ fn prepare(
             let mut coefficient = Atom::Zero;
             for (monomial, _, number) in graded_split(&small, lambda, 0) {
                 for (tensor, reduced) in reduce(&monomial)? {
-                    let slot = match tensor_index.get(&tensor) {
+                    // one placeholder per (tensor, analytic weight)
+                    let key = (tensor, *weight);
+                    let slot = match tensor_index.get(&key) {
                         Some(i) => *i,
                         None => {
                             let i = tensors.len();
-                            tensor_index.insert(tensor.clone(), i);
-                            tensors.push((placeholder(i), &tensor * &p2));
+                            tensors.push((placeholder(i), &key.0 * &p2));
+                            tensor_weights.push(*weight);
+                            tensor_index.insert(key, i);
                             i
                         }
                     };
@@ -1926,7 +2004,7 @@ fn prepare(
     let split_seconds = started.elapsed().as_secs_f64();
     let blocks = split
         .into_iter()
-        .map(|(_, _, block, _)| block.replace(d.clone()).with(in_epsilon.clone()))
+        .map(|(_, _, block, _, _)| block.replace(d.clone()).with(in_epsilon.clone()))
         .collect::<Vec<_>>();
     let zero_boundary = match (&routing, zero_patterns.is_empty()) {
         (Some(routing), false) => Some(
@@ -1947,6 +2025,7 @@ fn prepare(
             boundary: None,
             tree: None,
             tensors,
+            weights: tensor_weights,
             blocks: 0,
             reduced_monomials: memo.len(),
             contract_seconds,
@@ -1974,6 +2053,7 @@ fn prepare(
         boundary: Some(boundary),
         tree: None,
         tensors,
+        weights: tensor_weights,
         blocks: blocks_used.len(),
         reduced_monomials: memo.len(),
         contract_seconds,
@@ -2104,7 +2184,7 @@ pub(super) fn evaluate_validated(
         )
     });
     let epsilon_symbol = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
-    let prepared = prepare(vakint, &local, value, spec, prefactor)?;
+    let prepared = prepare(vakint, &local, value, spec, prefactor, false)?;
     evaluate_prepared(
         vakint,
         settings,
@@ -2819,7 +2899,7 @@ pub(crate) fn raised_cut_reference(
         return Err(refuse("not a closure record"));
     };
     let (local, pole_order, returned_terms) = closure_settings(settings, value, spec)?;
-    let prepared = prepare(vakint, &local, value, spec, &value.prefactor.total())?;
+    let prepared = prepare(vakint, &local, value, spec, &value.prefactor.total(), false)?;
     let mut total = Atom::Zero;
     if let Some(boundary) = &prepared.boundary {
         for pattern in &boundary.patterns {
@@ -2923,7 +3003,7 @@ pub(crate) fn record_cut_graphs(
         return Err(refuse("not a closure record"));
     };
     let (local, _, _) = closure_settings(settings, value, spec)?;
-    let prepared = prepare(vakint, &local, value, spec, &value.prefactor.total())?;
+    let prepared = prepare(vakint, &local, value, spec, &value.prefactor.total(), false)?;
     Ok(prepared
         .boundary
         .map(|b| b.patterns.into_iter().map(|p| p.topology).collect())
@@ -3079,7 +3159,7 @@ fn lower_staged(
         super::check_data_atoms_catalogue(value, vakint).map_err(refused)?;
         let (local, pole_order, returned_terms) =
             closure_settings(settings, value, spec).map_err(refused)?;
-        let prepared = prepare(vakint, &local, value, spec, prefactor).map_err(refused)?;
+        let prepared = prepare(vakint, &local, value, spec, prefactor, coefficient.is_some()).map_err(refused)?;
         // The external tensors: content-addressed placeholders.
         let view = caller_view(value).map_err(refused)?;
         let mut table = BTreeMap::new();
@@ -3087,7 +3167,7 @@ fn lower_staged(
         // the linear form: the smallest ε power of the C_j (at most 0), or the
         // C_j that is not a rational function of ε (`Err`)
         let mut coefficient_valuation: std::result::Result<i64, String> = Ok(0);
-        for (placeholder, tensor) in &prepared.tensors {
+        for ((placeholder, tensor), weight) in prepared.tensors.iter().zip(&prepared.weights) {
             let caller = vacuum::to_caller_notation(&view, tensor).expand();
             if let Some(coefficient) = coefficient.as_mut() {
                 // the kinematic invariants of C_j enter the table
@@ -3097,6 +3177,7 @@ fn lower_staged(
                     value,
                     &local,
                     &caller,
+                    *weight,
                     &mut table,
                     root_externals,
                 )
@@ -3439,7 +3520,7 @@ mod tadpole;
 mod tree;
 mod zero;
 pub use linear::{
-    evaluate_validated_closure_linear, lower_factorized_closure_staged_linear,
+    AnalyticWeight, evaluate_validated_closure_linear, lower_factorized_closure_staged_linear,
     lower_factorized_closure_staged_linear_with_root_externals,
 };
 pub use tree::ZERO_LOOP_REMNANT;
@@ -3624,7 +3705,7 @@ mod ep_normalisation {
         value.vertices[0].factor = &value.vertices[0].factor * &marker;
         let FactorizedKind::Closure(spec) = &value.kind else { unreachable!() };
         let (local, _, _) = closure_settings(&settings, &value, spec).unwrap();
-        let prepared = prepare(&vakint, &local, &value, spec, &value.prefactor.total()).unwrap();
+        let prepared = prepare(&vakint, &local, &value, spec, &value.prefactor.total(), false).unwrap();
         let boundary = prepared.boundary.unwrap();
         eprintln!("PATTERNS {} blocks {}", boundary.patterns.len(), boundary.blocks.len());
         for (index, pattern) in boundary.patterns.iter().enumerate() {

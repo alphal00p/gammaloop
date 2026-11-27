@@ -1044,5 +1044,123 @@ fn a_nested_marked_record_leaves_the_callers_value_unchanged() {
         )
         .unwrap();
         assert_eq_exact("linear (identity) = immediate", &direct.records[0].value.expand(), &plain_immediate);
+
+/// Review 12 finding 6: the linear entry hands each external structure to the
+/// caller once per ANALYTIC WEIGHT (the total line-marker power of the blocks
+/// it multiplies), so a coefficient that reads the block's mass dimension
+/// (an IR correction's mass compensation, `(M²)^(a-(L+m)ε)`) can depend on
+/// it. A tagged vertex `T · (3 + ep1 − 2 ep2)` on a q L2 root: the record
+/// hands weights {0, 1, 2}; with `C(T, w) = (w + 2) T` its immediate value
+/// equals `3 lin(P; 2T) + lin(E1; 3T) − 2 lin(E2; 4T)` (P unmarked, E_m with
+/// `ep_m` alone, each handing only its own weight), and with `C = T` the
+/// ordinary value. Two lines marked once each (q L3 child): weight 2. The
+/// staged linear entry hands the same weights and its finalised series
+/// equals the immediate one through the capture's bound.
+#[test]
+fn linear_entry_hands_each_structure_with_its_analytic_weight() {
+    use crate::p_integral::factorized::{
+        evaluate_validated_closure_linear, lower_factorized_closure_staged_linear, ValidatedRecord,
+    };
+    within(600, "analytic weights", || {
+        let settings = settings(RustRedMasterMode::Symbolic);
+        let linear = |value: &FactorizedNumerator, scale: &dyn Fn(u32) -> i64| {
+            let validated = ValidatedRecord::new(value.clone()).unwrap();
+            let mut weights = std::collections::BTreeSet::new();
+            let got = evaluate_validated_closure_linear(
+                &VAKINT,
+                &settings,
+                &validated,
+                &value.prefactor.total(),
+                &mut |t, w| {
+                    weights.insert(w);
+                    Ok(Atom::num(scale(w)) * t)
+                },
+            )
+            .unwrap_or_else(|error| panic!("{}: {error}", value.label))
+            .value
+            .expand();
+            (got, weights)
+        };
+        let value = record(ROOT_2);
+        let edge = markable(&value)[0];
+        let (ep1, ep2) = (marker(&value, edge, 1), marker(&value, edge, 2));
+        let tagged = marked(value.clone(), &(Atom::num(3) + &ep1 - Atom::num(2) * &ep2));
+        let weighted = |w: u32| i64::from(w) + 2;
+        let (all, weights) = linear(&tagged, &weighted);
+        assert_eq!(weights.into_iter().collect::<Vec<_>>(), vec![0, 1, 2], "the tagged record's weights");
+        let mut parts = Atom::Zero;
+        for (factor, part, m) in [(3, value.clone(), 0_u32), (1, marked(value.clone(), &ep1), 1), (-2, marked(value.clone(), &ep2), 2)] {
+            let (got, weights) = linear(&part, &|_| weighted(m));
+            assert_eq!(weights.into_iter().collect::<Vec<_>>(), vec![m], "weight of the part ep{m}");
+            parts += Atom::num(factor) * got;
+        }
+        assert_eq_exact("weighted linear value = Σ parts", &parts.expand(), &all);
+        // C = T: the ordinary value
+        let (identity, _) = linear(&tagged, &|_| 1);
+        let ordinary = evaluate_factorized_closure(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(&tagged),
+            &[tagged.prefactor.total()],
+        )
+        .unwrap();
+        assert_eq_exact("identity coefficient = ordinary value", &ordinary.records[0].value.expand(), &identity);
+        // two lines marked once each: one weight, 2
+        let child = record(CHILD_3);
+        let edges = markable(&child);
+        if edges.len() >= 2 {
+            let two = marked(child.clone(), &(marker(&child, edges[0], 1) * marker(&child, edges[1], 1)));
+            let (_, weights) = linear(&two, &|_| 1);
+            assert_eq!(weights.into_iter().collect::<Vec<_>>(), vec![2], "two lines marked once: weight 2");
+        }
+        // staged: the same weights, the same value through the bound (scalar
+        // coefficients: the structure's index times the weight factor)
+        let mut seen = Vec::<Atom>::new();
+        let mut staged_weights = std::collections::BTreeSet::new();
+        let index = |seen: &mut Vec<Atom>, t: &Atom| match seen.iter().position(|s| s == t) {
+            Some(i) => i,
+            None => {
+                seen.push(t.clone());
+                seen.len() - 1
+            }
+        };
+        let (capture, _) = lower_factorized_closure_staged_linear(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(&tagged),
+            &[tagged.prefactor.total()],
+            &LowerOptions {
+                inputs: InputValidity::AllExact,
+                ..LowerOptions::default()
+            },
+            &mut |_, t, w| {
+                staged_weights.insert(w);
+                Ok(Atom::num((index(&mut seen, t) as i64 + 1) * weighted(w)))
+            },
+        )
+        .unwrap_or_else(|error| panic!("staged: {error}"));
+        assert_eq!(staged_weights.into_iter().collect::<Vec<_>>(), vec![0, 1, 2], "staged weights");
+        let validated = ValidatedRecord::new(tagged.clone()).unwrap();
+        let immediate = evaluate_validated_closure_linear(
+            &VAKINT,
+            &settings,
+            &validated,
+            &tagged.prefactor.total(),
+            &mut |t, w| Ok(Atom::num((index(&mut seen, t) as i64 + 1) * weighted(w))),
+        )
+        .unwrap()
+        .value
+        .expand();
+        let bound = capture.exact_through_bound().unwrap();
+        let (reduced, _) = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).unwrap();
+        let (series, _) = finalize(&VAKINT, &settings, &reduced, &FinalizeOptions::new(bound)).unwrap();
+        let FactorizedKind::Closure(spec) = &tagged.kind else { unreachable!() };
+        let (_, pole_order, returned) = closure_settings(&settings, &tagged, spec).unwrap();
+        let staged = if pole_order > 0 {
+            series.truncated(returned - tagged.loops() as i64 - 1).to_atom()
+        } else {
+            series.to_atom()
+        };
+        assert_eq_exact("staged linear = immediate linear (weighted)", &immediate, &staged);
     });
 }

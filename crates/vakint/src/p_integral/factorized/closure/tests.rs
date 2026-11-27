@@ -4044,7 +4044,7 @@ fn a_zero_loop_record_is_truncated_and_split_without_an_integral() {
         &settings(),
         &validated,
         &Atom::num(1),
-        &mut |t| {
+        &mut |t, _| {
             structures.push(t.clone());
             Ok(if matches!(t.as_view(), symbolica::atom::AtomView::Num(_)) {
                 Atom::num(5)
@@ -5825,7 +5825,7 @@ fn loop_free_marked_inputs(value: &FactorizedNumerator) -> Vec<(Atom, Atom)> {
         panic!("not a closure record");
     };
     let (local, _, _) = super::closure_settings(&record_settings(), value, spec).unwrap();
-    let prepared = super::prepare(&vakint, &local, value, spec, &value.prefactor.total()).unwrap();
+    let prepared = super::prepare(&vakint, &local, value, spec, &value.prefactor.total(), false).unwrap();
     prepared
         .boundary
         .unwrap()

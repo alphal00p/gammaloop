@@ -30,16 +30,27 @@ use super::{
 use crate::{Vakint, VakintSettings};
 
 /// The coefficient of the staged linear entry: `(record index, T_j in the
-/// caller's notation) -> C_j`, a scalar; an `Err` refuses the lowering.
-pub type StagedCoefficient<'a> = dyn FnMut(usize, &Atom) -> std::result::Result<Atom, String> + 'a;
+/// caller's notation, analytic weight m_j) -> C_j`, a scalar; an `Err`
+/// refuses the lowering. The weight is [`AnalyticWeight`]'s.
+pub type StagedCoefficient<'a> = dyn FnMut(usize, &Atom, u32) -> std::result::Result<Atom, String> + 'a;
+
+/// THE ANALYTIC WEIGHT of a structure (review 12 finding 6): the total
+/// line-marker power `m` of the scalar blocks `S_j` its coefficient
+/// multiplies. A structure is handed to the caller once per distinct
+/// `(T_j, m)`: a block with `L` loop integrations and weight `m` scales as
+/// `(M²)^(a-(L+m)ε)` in the closing (auxiliary) mass, so a coefficient that
+/// depends on the block's mass dimension (an IR correction's mass
+/// compensation) must read `L + m`, not `L`. Unmarked records: always 0.
+pub type AnalyticWeight = u32;
 
 /// The immediate linear entry for ONE validated closure record times
 /// `prefactor` (the checks of [`super::evaluate_validated_closure`]):
 /// `coefficient(T_j)` is called once per external structure `T_j` of the
 /// record (caller's notation, after stages a and b, before any lowering) and
-/// the value returned is `Σ_j C_j S_j` (caller's notation; `vakint_value`
-/// the same sum with the blocks in vakint's notation). The structures
-/// `T_j` are distinct; a pure number is a structure too (`T_j = 1`). An
+/// its [`AnalyticWeight`] `m_j`, and the value returned is `Σ_j C_j S_j`
+/// (caller's notation; `vakint_value` the same sum with the blocks in
+/// vakint's notation). The pairs `(T_j, m_j)` are distinct (one tensor may
+/// come with several weights); a pure number is a structure too (`T_j = 1`). An
 /// `Err` of the coefficient is returned as `FactorizedError::Evaluation`
 /// naming the record (a caller that needs its own error type keeps it on
 /// its side). The result backstop runs on the ordinary value `Σ_j T_j S_j`.
@@ -48,7 +59,7 @@ pub fn evaluate_validated_closure_linear(
     settings: &VakintSettings,
     record: &ValidatedRecord,
     prefactor: &Atom,
-    coefficient: &mut dyn FnMut(&Atom) -> std::result::Result<Atom, String>,
+    coefficient: &mut dyn FnMut(&Atom, AnalyticWeight) -> std::result::Result<Atom, String>,
 ) -> Result<ClosureRecordValue> {
     // unknown master coefficients: strict refusal once, on the value
     if let Some(_boundary) = crate::public_result_boundary() {
@@ -88,7 +99,7 @@ fn linear_record(
     value: &FactorizedNumerator,
     spec: &ClosureSpec,
     prefactor: &Atom,
-    coefficient: &mut dyn FnMut(&Atom) -> std::result::Result<Atom, String>,
+    coefficient: &mut dyn FnMut(&Atom, AnalyticWeight) -> std::result::Result<Atom, String>,
 ) -> Result<ClosureRecordValue> {
     let (local, pole_order, returned_terms) = closure_settings(settings, value, spec)?;
     let _key_dump = crate::rustred_evaluation::p_integral::key_dump_context(|| {
@@ -98,14 +109,14 @@ fn linear_record(
         )
     });
     let epsilon_symbol = crate::p_integral::stages::settings_symbol(&settings.epsilon_symbol);
-    let prepared = prepare(vakint, &local, value, spec, prefactor)?;
+    let prepared = prepare(vakint, &local, value, spec, prefactor, true)?;
     // the coefficients FIRST (the caller's soft side), before any lowering
     let view = caller_view(value)?;
     let mut structures = Vec::with_capacity(prepared.tensors.len());
     let mut coefficients = Vec::with_capacity(prepared.tensors.len());
-    for (placeholder, tensor) in &prepared.tensors {
+    for ((placeholder, tensor), weight) in prepared.tensors.iter().zip(&prepared.weights) {
         let caller = vacuum::to_caller_notation(&view, tensor).expand();
-        let c = coefficient(&caller).map_err(|detail| FactorizedError::Evaluation {
+        let c = coefficient(&caller, *weight).map_err(|detail| FactorizedError::Evaluation {
             detail: format!("{}: the coefficient of a structure: {detail}", value.label),
         })?;
         coefficients.push((placeholder.clone(), c));
@@ -242,10 +253,11 @@ pub(super) fn staged_coefficient(
     value: &FactorizedNumerator,
     local: &VakintSettings,
     caller: &Atom,
+    weight: AnalyticWeight,
     table: &mut std::collections::BTreeMap<String, Atom>,
     root_externals: &[usize],
 ) -> Result<Atom> {
-    let c = coefficient(record, caller).map_err(|detail| FactorizedError::Evaluation {
+    let c = coefficient(record, caller, weight).map_err(|detail| FactorizedError::Evaluation {
         detail: format!("{}: the coefficient of a structure: {detail}", value.label),
     })?;
     let invariants = invariants(value, root_externals, c.as_view()).map_err(|offence| FactorizedError::Closure {
