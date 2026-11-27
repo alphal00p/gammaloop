@@ -2808,7 +2808,7 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Highlight regressions add compile-time fixtures to their test producers.
 # Production asset cleanup and fixture ownership follow the existing
 # source tiers.
-digest = "e2bd403679089c7a3bde036523492d582c6b427f"
+digest = "3c9f0d27a22fa40969b6ee66ce4cc5b6e0808bc6"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -2887,7 +2887,10 @@ end_anchor = "\nin\n{\n  inherit"
 # No-impact attestation 2026-11-26:
 # The installed native notebook check also runs graph highlighting
 # regressions. Wheel production and runtime licensing are unchanged.
-digest = "93015e575351b49028da9e5bc9f764eb03be4c9f"
+# No-impact attestation 2026-11-27: the installed native notebook check also runs
+# the UV spinney, wood, forest and counterterm regressions. Wheel production and
+# runtime licensing are unchanged.
+digest = "812aff28a8a08991f25cd837aec74f7b558f80b0"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
