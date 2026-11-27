@@ -442,6 +442,143 @@ fn eps_powers(value: &Atom) -> Result<Vec<i64>> {
         .collect())
 }
 
+/// The prefix of the static insertion scalars ([`static_scalar`]).
+pub const STATIC_SCALAR_PREFIX: &str = "gammalooprs::rsigma_";
+
+/// One static insertion scalar: `ε^(−pole) × series` is the coefficient c_m of
+/// a hole's vertex (series a polynomial in ε with powers >= 0), exact through
+/// ε^exact_through (the hole's certified order).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StaticScalar {
+    pub series: Atom,
+    pub pole: u32,
+    pub exact_through: i64,
+}
+
+/// Content-addressed: the name is a digest of (series, pole), so a name always
+/// means the same scalar (no reentrancy hazard: an entry is never overwritten
+/// with another value; cache and store keys that contain the name stay distinct).
+static STATIC_SCALARS: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<Symbol, StaticScalar>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// The lowest power of ε of a Laurent polynomial in ε (`None` for zero).
+pub fn laurent_valuation(value: &Atom) -> Result<Option<i64>> {
+    let expanded = value.expand();
+    if expanded.is_zero() {
+        return Ok(None);
+    }
+    let terms = match expanded.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+        _ => vec![expanded.clone()],
+    };
+    let eps = GS.dim_epsilon;
+    let mut least: Option<i64> = None;
+    for term in terms {
+        let factors = match term.as_view() {
+            AtomView::Mul(m) => m.iter().map(|f| f.to_owned()).collect::<Vec<_>>(),
+            _ => vec![term.clone()],
+        };
+        let mut power = 0i64;
+        for factor in factors {
+            match factor.as_view() {
+                AtomView::Var(v) if v.get_symbol() == eps => power += 1,
+                AtomView::Pow(p) if matches!(p.get_base(), AtomView::Var(v) if v.get_symbol() == eps) => {
+                    power += i64::try_from(p.get_exp())
+                        .map_err(|_| eyre!("a non-integer power of ε in a static insertion scalar: {term}"))?;
+                }
+                _ => ensure!(
+                    !factor.contains_symbol(eps),
+                    "ε inside a non-polynomial factor of a static insertion scalar: {factor}"
+                ),
+            }
+        }
+        least = Some(least.map_or(power, |l| l.min(power)));
+    }
+    Ok(least)
+}
+
+/// The static scalar of a vertex coefficient `c`: `ε^(−p) C` with `C` an opaque
+/// ε-free symbol standing for `ε^p c` (p = the pole order of c, written out so
+/// that vakint's insertion pole order and depth raise, and the depth bound of
+/// the record's factors, read it as before), registered with its exact-through
+/// order. Zero for c = 0.
+pub fn static_scalar(c: &Atom, exact_through: i64) -> Result<Atom> {
+    use sha2::{Digest, Sha256};
+    let Some(valuation) = laurent_valuation(c)? else {
+        return Ok(Atom::Zero);
+    };
+    let pole = u32::try_from((-valuation).max(0)).map_err(|_| eyre!("a static insertion scalar's pole order overflows"))?;
+    let eps = Atom::var(GS.dim_epsilon);
+    let series = (c * eps.pow(Atom::num(i64::from(pole)))).expand();
+    let digest = Sha256::digest(format!("{}|{pole}", series.to_canonical_string()).as_bytes());
+    let name = format!("{STATIC_SCALAR_PREFIX}{}", digest.iter().take(10).map(|b| format!("{b:02x}")).collect::<String>());
+    let symbol = symbol!(&name);
+    let entry = StaticScalar { series, pole, exact_through };
+    {
+        let mut table = STATIC_SCALARS.write().map_err(|_| eyre!("the static insertion scalar table is poisoned"))?;
+        match table.get(&symbol) {
+            // the same scalar requested with another certified order keeps the smaller one
+            Some(known) if known.series == entry.series && known.pole == entry.pole => {
+                if entry.exact_through < known.exact_through {
+                    table.insert(symbol, entry);
+                }
+            }
+            Some(known) => {
+                return Err(eyre!("static insertion scalar {name}: two different series ({} and {})", known.series, entry.series));
+            }
+            None => {
+                table.insert(symbol, entry);
+            }
+        }
+    }
+    Ok(eps.pow(Atom::num(-i64::from(pole))) * Atom::var(symbol))
+}
+
+/// The static scalars a value or record factor mentions.
+pub fn static_scalars_in(value: &Atom) -> Vec<Symbol> {
+    let mut found = std::collections::BTreeSet::new();
+    value.visitor(&mut |part| {
+        if let AtomView::Var(v) = part
+            && v.get_symbol().get_name().starts_with(STATIC_SCALAR_PREFIX)
+        {
+            found.insert(v.get_symbol());
+        }
+        true
+    });
+    found.into_iter().collect()
+}
+
+/// The data of a static scalar (its series, pole order and exact-through order).
+pub fn static_scalar_data(symbol: Symbol) -> Result<StaticScalar> {
+    STATIC_SCALARS
+        .read()
+        .map_err(|_| eyre!("the static insertion scalar table is poisoned"))?
+        .get(&symbol)
+        .cloned()
+        .ok_or_else(|| eyre!("unknown static insertion scalar {}", symbol.get_name()))
+}
+
+/// Every static scalar of `value` replaced by its series (`C -> ε^p c`), expanded,
+/// and, when `truncate_at` is given, truncated at that ε order (the joint cut of
+/// several insertions: the record's own truncation order, see vakint's
+/// `insertion_truncation_target`). A value without static scalars is returned as is.
+pub fn restore_static_scalars(value: &Atom, truncate_at: Option<i64>) -> Result<Atom> {
+    let symbols = static_scalars_in(value);
+    if symbols.is_empty() {
+        return Ok(value.clone());
+    }
+    let mut out = value.clone();
+    for symbol in symbols {
+        let data = static_scalar_data(symbol)?;
+        out = out.replace(Atom::var(symbol)).with(data.series);
+    }
+    let out = out.expand();
+    match truncate_at {
+        Some(top) if !out.is_zero() => Ok(out.series(GS.dim_epsilon, 0, top)?.to_atom().expand()),
+        _ => Ok(out),
+    }
+}
+
 /// The renormalized row polynomial of one form factor, from the attached
 /// necklace coefficients `e_j` (Horner in `y`): `Σ_j d_j y^j` with
 /// `d_j = e_j + e_{j+1} K(B) − K(e_{j+1} K(B))` — the arithmetic of the
@@ -778,18 +915,49 @@ impl PropagatorInsertionEvaluator {
                     } else {
                         depth as i64 + order as i64 - row.loops() as i64
                     };
-                    let collected = collected
+                    collected
                         .into_iter()
                         .map(|(m, c)| Ok((m, truncate(&c, top)?)))
-                        .collect::<Result<Vec<_>>>()?;
-                    Ok(Atom::add_many(
-                        collected
-                            .into_iter()
-                            .map(|(m, c)| if m == 0 { c } else { c * x.pow(Atom::num(m as i64)) }),
-                    ))
+                        .filter(|r| !matches!(r, Ok((_, c)) if c.is_zero()))
+                        .collect::<Result<Vec<_>>>()
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let tensor = hole_tensor(&current, vertex, row.field, &forms)?;
+            // THE OWNER'S FORM (2026-11-27, verbatim: "The epsilon series should
+            // indeed not be expanded during contraction: it is static. Make sure
+            // that the whole amplitude R(sigma) is inserted in the form (C_A/ep
+            // +nf/ep +..)*tensor structure"): the vertex is Σ_m S_m x^m × T(q),
+            // S_m = ε^(−p) C one static scalar per (hole, marker power m) — an
+            // opaque symbol with its ε-series, pole order p and exact-through
+            // order as data ([`static_scalar`]), substituted only after the
+            // record's value returns ([`restore_static_scalars`]) — and T the
+            // exact, ε-free tensor structure: q² g^{μν} − q^μ q^ν for a gluon row
+            // whose form factors are opposite term by term (transverse), slash(q)
+            // for a quark, q² for a ghost. A gluon row that is not transverse
+            // (the T+L validation switch) gets one scalar per structure (q² g and
+            // q q). The hole's certified order (capture certificate): depth − N − 1.
+            let exact_through = depth as i64 - row.loops() as i64 - 1;
+            let scalar = |list: &[(u32, Atom)]| -> Result<Atom> {
+                let mut terms = Vec::with_capacity(list.len());
+                for (m, c) in list {
+                    let s = static_scalar(c, exact_through)?;
+                    terms.push(if *m == 0 { s } else { s * x.pow(Atom::num(*m as i64)) });
+                }
+                Ok(Atom::add_many(terms.iter()))
+            };
+            let transverse = row.field == HoleField::Gluon
+                && forms[0].len() == forms[1].len()
+                && forms[0].iter().zip(&forms[1]).all(|((m, a), (n, b))| m == n && (a + b).expand().is_zero());
+            let tensor = if transverse {
+                scalar(&forms[0])? * hole_tensor(&current, vertex, row.field, &[Atom::num(1), Atom::num(-1)])?
+            } else {
+                let width = row.field.form_factors();
+                let mut out = Atom::Zero;
+                for (k, list) in forms.iter().enumerate() {
+                    let unit = (0..width).map(|i| Atom::num(i64::from(i == k))).collect::<Vec<_>>();
+                    out = out + scalar(list)? * hole_tensor(&current, vertex, row.field, &unit)?;
+                }
+                out
+            };
             let tensor = open_slashes(&freshen_insertion_indices(
                 &tensor,
                 &[

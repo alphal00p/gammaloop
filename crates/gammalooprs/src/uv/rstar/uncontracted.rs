@@ -1263,10 +1263,12 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
         let mut attempt = pending.attempt;
         let counted = vakint::timing::Snapshot::now();
         let evaluate_started = Instant::now();
+        // the capture sees the explicit coefficients (static scalars written out)
+        let written_out = with_static_scalars_written_out(&pending.built.record)?;
         super::sink::capture_record(
             site.vakint,
             &pending.settings,
-            &pending.built.record,
+            &written_out,
             &pending.prefactor,
             &pending.built.flavour,
             &pending.built.index_renames,
@@ -1317,8 +1319,10 @@ pub(super) fn attempt_capture(
 ) -> Result<Option<Attempt>> {
     let counted = vakint::timing::Snapshot::now();
     let evaluate_started = Instant::now();
+    // the capture sees the explicit coefficients (static scalars written out)
+    let written_out = with_static_scalars_written_out(&pending.built.record)?;
     let captured = capture(
-        &pending.built.record,
+        &written_out,
         &pending.settings,
         &pending.prefactor,
         &pending.built.flavour,
@@ -1421,6 +1425,9 @@ pub(super) fn attempt_evaluate(
     for (original, renamed) in &built.index_renames {
         value_back = value_back.replace(renamed.clone()).with(original.clone());
     }
+    // lane-rows2, the owner's form: the static insertion scalars are put back
+    // only now, cut jointly at the record's own truncation order
+    let value_back = restore_record_static_scalars(&value_back, &built.record, &settings, &prefactor)?;
     let finished = if !finish {
         Ok(value_back)
     } else {
@@ -4407,6 +4414,9 @@ pub(super) fn row_record(
     for (original, renamed) in &built.index_renames {
         value = value.replace(renamed.clone()).with(original.clone());
     }
+    // lane-rows2, the owner's form: the static insertion scalars back (a direct
+    // record is not truncated by vakint: the plain product)
+    let value = restore_record_static_scalars(&value, &built.record, &settings, &Atom::num(1))?;
     let delta = counted.elapsed();
     if vakint::timing::record_log_enabled() {
         eprintln!(
@@ -4528,6 +4538,55 @@ mod record_value_shape_tests {
         let scalar = Atom::var(symbol!("x")).pow(Atom::num(2)) + Atom::num(1);
         assert_eq!(record_value_shape(&scalar), "scalar");
     }
+}
+
+/// The static insertion scalars of a record value put back (lane-rows2, the
+/// owner's form): substituted and expanded, and cut at the ε order through which
+/// vakint returned the record (`insertion_truncation_target`; lowered by the
+/// prefactor's pole order, since the caller's value carries the prefactor): the
+/// joint truncation of several insertions. The orders kept are exactly the
+/// orders vakint returned exactly; nothing is computed from a series inside vakint.
+pub(super) fn restore_record_static_scalars(
+    value: &Atom,
+    record: &vakint::p_integral::factorized::FactorizedNumerator,
+    settings: &VakintSettings,
+    prefactor: &Atom,
+) -> Result<Atom> {
+    if super::insertions::static_scalars_in(value).is_empty() {
+        return Ok(value.clone());
+    }
+    let target = vakint::p_integral::factorized::insertion_truncation_target(settings, record)
+        .map_err(|e| eyre!("the record's truncation order for its static insertion scalars: {e}"))?;
+    let prefactor_pole = super::insertions::laurent_valuation(prefactor)?.unwrap_or(0).min(0);
+    super::insertions::restore_static_scalars(value, target.map(|t| t + prefactor_pole))
+}
+
+/// A record with its static insertion scalars written out (`ε^(−p) C -> c`): the
+/// form a capture takes (capture spectators must stay ε-free; the table of the
+/// scalars in the capture is the bucket lane's "fill in at the end" option, not
+/// yet defined: until then the capture sees the explicit coefficients, exactly as
+/// before the owner's form).
+pub(super) fn with_static_scalars_written_out(
+    record: &vakint::p_integral::factorized::FactorizedNumerator,
+) -> Result<vakint::p_integral::factorized::FactorizedNumerator> {
+    let mut out = record.clone();
+    let mut put = |atom: &mut Atom| -> Result<()> {
+        if !super::insertions::static_scalars_in(atom).is_empty() {
+            *atom = super::insertions::restore_static_scalars(atom, None)?;
+        }
+        Ok(())
+    };
+    for edge in &mut out.edges {
+        put(&mut edge.factor)?;
+    }
+    for vertex in &mut out.vertices {
+        put(&mut vertex.factor)?;
+    }
+    for insertion in &mut out.insertions {
+        put(&mut insertion.coefficient)?;
+        put(&mut insertion.factor)?;
+    }
+    Ok(out)
 }
 
 /// The opaque record name of a flavour symbol (see [`rename_flavour`]).
