@@ -1034,6 +1034,7 @@ pub(super) const DESIGNED_LOCAL: &[&str] = &[
     "root_normalisation_opaque",
     "additional_normalization",
     "top_mass_mode",
+    "one_loop_tree_cut",
     "insertion_mass_symbol",
     "insertions_share_a_vertex",
     "no_closing_line",
@@ -4529,9 +4530,28 @@ fn build(
         insertions,
         record: None,
     };
-    // lane sites: the single-propagator shape (only the closing line, the
-    // former designed `one_loop_tree_cut`) is vakint's one-loop massive
-    // tadpole closure (closure/tadpole.rs), a record like any other
+    // lane sites: the single-propagator shape (only the closing line) is
+    // vakint's one-loop massive tadpole closure (closure/tadpole.rs), a record
+    // like any other — EXCEPT a FERMION closing line: in the decorated quotient
+    // (B L4 3185, 3825: a quark line closing on the decorated vertex, whose
+    // factor carries no bispinor slot) vakint refuses the orientation; until
+    // that record carries its Dirac structure the shape stays the designed
+    // `one_loop_tree_cut` (today's route), as before site 2 (F14)
+    if single_propagator(&record.edges, usize::from(marked))
+        && record
+            .edges
+            .iter()
+            .any(|edge| edge.id == usize::from(marked) && edge.line == LineKind::Fermion)
+    {
+        return Err(Decline::new(
+            "one_loop_tree_cut",
+            format!(
+                "the remainder {}: its only propagator is the fermion closing line {}",
+                super::plan::join_edge_ids(&super::plan::uv_child_edge_ids(graph, &region.remaining)),
+                usize::from(marked)
+            ),
+        ));
+    }
     // a pole in ε (or a field not provably regular at ε = 0) outside the
     // insertions is outside the gated grammar: declined before the record is
     // written, so vakint's NotScalar ("a pole in ε outside an insertion")
