@@ -1765,13 +1765,15 @@ mod static_scalar_order_tests {
         assert!(refused.detail.contains("not a physical line marker"), "{refused:?}");
     }
 
-    /// The generic marker branch is gone: an ε-exponent power without a
-    /// static scalar is not read (the ordinary reader refuses it).
+    /// The generic marker branch is gone: a factor without a static scalar is
+    /// read by the ordinary reader alone (its order is the ordinary reader's).
     #[test]
-    fn a_marker_without_static_scalar_is_not_read() {
+    fn a_marker_without_static_scalar_takes_the_ordinary_reader() {
         let eps = Atom::var(GS.dim_epsilon);
-        let refused = declared_order(Factor::QuotientVertexNumerator, "t".to_owned(), &(marker(1, 1) / &eps));
-        assert!(refused.is_err(), "{refused:?}");
+        let factor = marker(1, 1) / &eps;
+        let declared = declared_order(Factor::QuotientVertexNumerator, "t".to_owned(), &factor).unwrap();
+        let ordinary = super::super::depth::factor_pole_order(&normalise(Factor::QuotientVertexNumerator, &factor).unwrap());
+        assert_eq!(Some(declared.k), ordinary);
     }
 
     /// Review 15 finding 1 at the depth predicate: the tensor beside a static
