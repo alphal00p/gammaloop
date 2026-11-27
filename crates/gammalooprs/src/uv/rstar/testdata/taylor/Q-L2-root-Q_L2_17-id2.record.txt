@@ -1,0 +1,39 @@
+schema	pint6.factorized-numerator.v3
+label	u7a kind=root graph=Q_L2_17 scope=root:2,3,4,5,6 term=remainder_loops=1 remaining=2,3 contracted=4,5,6 marked_edge=2 closure=closed path=root id=2
+kind	closure	externals=conserved
+dimension	gammalooprs::{}::dim
+momenta	loops=1	externals=1
+loop	1	edge=2
+external	1	edge=0
+edges	4
+edge	0	source=ext	target=2	hedges=-,0	particle=Q	line=vector	power=1	momentum=0,1	0
+edge_factor	0	1
+edge	1	source=0	target=ext	hedges=1,-	particle=Q	line=vector	power=1	momentum=0,1	0
+edge_factor	1	1
+edge	2	source=0	target=2	hedges=2,3	particle=c	line=ghost	power=1	momentum=1,0	gammalooprs::{scalar}::rstar_reference_mass_squared
+edge_factor	2	𝑖
+edge	3	source=2	target=0	hedges=4,5	particle=c	line=ghost	power=1	momentum=1,1	0
+edge_factor	3	𝑖
+vertices	2
+vertex	0	rule=V_ccQ	UFO::{}::gs_minus*gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(2,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(1,1)))
+vertex	2	rule=ct:edges-4-5-6	1
+ports	2
+port	spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(0,1))
+port	spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(1,1))
+projector	p2_power=-2	gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(0,1)))*gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(0,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(1,1)))
+open	0
+prefactor	loop_sign=1	nf_power=0
+prefactor_overall	1
+prefactor_scalars	(-𝑖)*beta_projection::{}::longitudinal
+prefactor_colour	1
+colour_branch	none
+closure	edge=2	power=1	gammalooprs::{scalar}::rstar_reference_mass_squared
+taylor	degree=2	compensate_mass=1	scaled_edges=0	orders=all	gammalooprs::{scalar}::rstar_mass_squared
+softs	0
+original_cycles	fermion=0	ghost=1
+depth	1
+insertions	1
+insertion	2	hedges=0,3,4	cycles=0,0	-1/64*UFO::{}::gs_minus^3*gammalooprs::{}::ε^(-1)*𝜋^(-2)
+insertion_factor	2	gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(3,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(0,1)))
+lines	38
+end

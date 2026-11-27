@@ -269,3 +269,98 @@ fn an_empty_top_grade_is_an_exact_zero_only_on_the_opaque_form() {
         assert_eq!(expand(&mut opaque, Mode::Top, epsilon()).map_err(|d| d.detail), Ok(false), "{label}: the opaque form");
     }
 }
+
+/// ONE-OFF generator (lane-taylor, run once on pre-removal/vakint-taylor with
+/// GAMMALOOP_TAYLOR_REGENERATE=1): (1) R*'s pre-step inputs of this module
+/// with vakint's Taylor-step values as stored references
+/// (testdata/taylor/<name>.{record,value}.txt); (2) every vakint fixture with a
+/// Taylor step rewritten as R* hands it to vakint (top grade, fixed mass);
+/// (3) its paired `.value.txt` mapped to the massless class of the stored
+/// value (the top grade at the fixed mass, DESIGN §0).
+#[test]
+#[ignore = "one-off fixture generator (lane-taylor)"]
+fn regenerate_fixtures_for_the_removal_of_vakints_taylor_step() {
+    use std::path::{Path, PathBuf};
+    if std::env::var("GAMMALOOP_TAYLOR_REGENERATE").as_deref() != Ok("1") {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let vakint_dir = root.join("../vakint");
+    let ours = root.join("src/uv/rstar/testdata/taylor");
+    std::fs::create_dir_all(&ours).unwrap();
+    let vakint = Vakint::new().unwrap();
+    // (1) R*'s inputs (the pre-step records, testdata/taylor, from the tag)
+    // and their stored values
+    for (name, _) in FIXTURES {
+        let text = std::fs::read_to_string(ours.join(format!("{name}.record.txt"))).unwrap();
+        assert!(text.contains("\ntaylor\tdegree="), "{name}: not a pre-step record");
+        let record = read(name, &text);
+        let v = value(&vakint, &record);
+        std::fs::write(ours.join(format!("{name}.value.txt")), v.to_canonical_string()).unwrap();
+        eprintln!("TAYLOR_REGEN stored {name}");
+    }
+    // (2) + (3) vakint's fixtures
+    let mut files: Vec<PathBuf> = Vec::new();
+    for dir in [
+        "src/p_integral/factorized/fixtures",
+        "src/p_integral/stages/fixtures/factorized",
+        "tests/fixtures/wh_ports",
+    ] {
+        for entry in std::fs::read_dir(vakint_dir.join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if (name.ends_with(".record.txt") || name.ends_with(".input.txt"))
+                && std::fs::read_to_string(&path).unwrap().contains("\ntaylor\tdegree=")
+            {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    for path in files {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let what = path.display().to_string();
+        let record = read(&what, &text);
+        let (out, mass) = match super::taylor_record::fixtures::pre_expanded(&record) {
+            Ok(found) => found,
+            Err(e) if e.to_string().contains("no term of the top grade survives") => {
+                // an exact zero of R*'s expansion: never handed to vakint
+                eprintln!("TAYLOR_REGEN ZERO {what}");
+                continue;
+            }
+            Err(e) => panic!("{what}: {e}"),
+        };
+        let written = out.to_text().unwrap_or_else(|e| panic!("{what}: {e}"));
+        let back = read(&what, &written);
+        assert_eq!(back.to_text().unwrap(), written, "{what}: round trip");
+        std::fs::write(&path, &written).unwrap();
+        let stem = path.to_string_lossy().replace(".record.txt", "").replace(".input.txt", "");
+        let value_path = PathBuf::from(format!("{stem}.value.txt"));
+        if value_path.exists() {
+            let mass = mass.expect("a Taylor step");
+            let old = std::fs::read_to_string(&value_path).unwrap();
+            let mut lines = Vec::new();
+            for line in old.lines() {
+                if let Some(rest) = line.strip_prefix("value\t") {
+                    let atom = symbolica::parse!(rest);
+                    let class = super::taylor_record::fixtures::massless_class(&atom, &mass);
+                    lines.push(format!("value\t{}", class.to_canonical_string()));
+                } else if let Some(rest) = line.strip_prefix("label\t") {
+                    lines.push(format!(
+                        "label\t{rest}; lane-taylor: the MASSLESS CLASS of that value (top grade at the fixed mass), the value of the pre-expanded record R* hands vakint"
+                    ));
+                } else if let Some((key, rest)) = line
+                    .split_once('\t')
+                    .filter(|(key, _)| matches!(*key, "readable" | "cross_check"))
+                {
+                    lines.push(format!("{key}\t(of the Taylor-step value, before lane-taylor) {rest}"));
+                } else {
+                    lines.push(line.to_owned());
+                }
+            }
+            std::fs::write(&value_path, lines.join("\n") + "\n").unwrap();
+            eprintln!("TAYLOR_REGEN value {}", value_path.display());
+        }
+        eprintln!("TAYLOR_REGEN record {what}");
+    }
+}
