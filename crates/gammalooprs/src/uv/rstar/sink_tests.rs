@@ -296,6 +296,10 @@ fn expect_refusal<T: std::fmt::Debug>(result: Result<T>, needles: &[&str]) -> Re
 #[test]
 fn u1_environment_refusals_name_the_variable() -> Result<()> {
     sink::validate_env_snapshot(&strict_env())?;
+    // the main profile with the quotient kind (lane quotient; F15) passes too
+    let mut main = strict_env();
+    main.0.insert("GAMMALOOP_UNCONTRACTED_NUMERATOR".into(), "on:root,child,ir-hard,quotient".into());
+    sink::validate_env_snapshot(&main)?;
     let offending: &[(&str, Option<&str>)] = &[
         ("GAMMALOOP_IR_OUTER", Some("analytic")),
         ("GAMMALOOP_IR_QUOTIENT", Some("check")),
@@ -1136,5 +1140,20 @@ fn cp_ir_hard_records_are_captured_in_linear_form_and_reconstruct_exactly() -> R
         }
         ensure!(ir_captured >= 1, "no IR hard record was captured in the two-loop background roots");
         Ok(())
+    })
+}
+
+/// R-quotient (F15): inside the R* of a decorated IR quotient (kind
+/// quotient, the soft side C_j) nothing is captured: the capture entries'
+/// guard refuses there and admits outside.
+#[test]
+fn r_quotient_no_capture_inside_a_decorated_quotient() -> Result<()> {
+    let main = super::uncontracted::Switch::parse(Some("on:root,child,ir-hard,quotient")).expect("switch");
+    super::uncontracted::with_switch(main, || {
+        sink::refuse_in_quotient_scope("outside")?;
+        let inside = super::uncontracted::scoped(super::uncontracted::Scope::Quotient, || {
+            sink::refuse_in_quotient_scope("inside")
+        });
+        expect_refusal(inside, &["R-quotient", "decorated IR quotient"])
     })
 }
