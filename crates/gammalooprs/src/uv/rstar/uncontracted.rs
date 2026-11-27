@@ -1425,9 +1425,10 @@ pub(super) fn attempt_build<R: std::borrow::Borrow<RStarIntegrand>>(
         ))
     } else if !kind.implemented() {
         Err(Decline::new("kind_not_built", kind.as_str()))
-    } else if region.loops == 0 && kind != Kind::IrHard {
-        // an IR hard part's zero-loop term (Δ(γ) alone) is vakint's zero-loop
-        // closure record (closure/tree.rs); no other kind has one
+    } else if region.loops == 0 && !matches!(kind, Kind::IrHard | Kind::Quotient) {
+        // a zero-loop term (an IR hard part's Δ(γ) alone; a decorated
+        // quotient's remainder that is its decorated vertex alone) is vakint's
+        // zero-loop closure record (closure/tree.rs); no other kind has one
         Err(Decline::new("zero_loops", "a zero-loop remainder"))
     } else {
         // terminal sink (capture point): the build (routing, children Δ,
@@ -3105,6 +3106,21 @@ fn insertion_masses(edges: &[FactorizedEdge]) -> BTreeSet<String> {
 
 /// Whether `atom` contains a mass symbol of `masses` (or R*'s auxiliary
 /// mass symbol by name; the reference mass is admitted: lane sites).
+fn mass_names(atom: &Atom, masses: &BTreeSet<String>) -> String {
+    let mut names = BTreeSet::new();
+    atom.as_view().visitor(&mut |part| {
+        if let AtomView::Var(v) = part {
+            let symbol = v.get_symbol();
+            let name = symbol.get_name();
+            if masses.contains(name) || name.ends_with("::rstar_mass_squared") {
+                names.insert(name.to_string());
+            }
+        }
+        true
+    });
+    names.into_iter().collect::<Vec<_>>().join(",")
+}
+
 fn mentions_mass(atom: &Atom, masses: &BTreeSet<String>) -> bool {
     let mut found = false;
     atom.as_view().visitor(&mut |part| {
@@ -4130,7 +4146,7 @@ fn build(
     }
     // a zero-loop remainder (an IR hard part's Δ(γ) alone) has no line to
     // close: vakint's zero-loop closure record (closure/tree.rs)
-    if !closing && !(region.loops == 0 && kind == Kind::IrHard) {
+    if !closing && !(region.loops == 0 && matches!(kind, Kind::IrHard | Kind::Quotient)) {
         return Err(Decline::new(
             "no_closing_line",
             format!(
@@ -4199,11 +4215,12 @@ fn build(
                     return Err(Decline::new(
                         "insertion_mass_symbol",
                         format!(
-                            "the counterterm of {} contains a mass symbol",
+                            "the counterterm of {} contains a mass symbol ({})",
                             super::plan::join_edge_ids(&super::plan::uv_child_edge_ids(
                                 graph,
                                 &slot.support
-                            ))
+                            )),
+                            mass_names(&delta, &masses)
                         ),
                     ));
                 }
