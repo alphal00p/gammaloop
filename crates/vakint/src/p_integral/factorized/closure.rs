@@ -205,16 +205,36 @@ fn is_marker(symbol: Symbol) -> bool {
     symbol == closing_marker() || marker_edge(symbol).is_some()
 }
 
-thread_local! {
-    /// marked edge -> the line of its series class that survives the cut
-    /// graph's normalisation (filled by [`marked_lines`] per record).
-    static MARKER_SURVIVORS: std::cell::RefCell<std::collections::BTreeMap<usize, usize>> =
-        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
-}
-
-/// The surviving line of a marked edge's series class ([`marked_lines`]).
-fn marker_survivor(edge: usize) -> usize {
-    MARKER_SURVIVORS.with(|map| map.borrow().get(&edge).copied().unwrap_or(edge))
+/// Every internal massless edge of `value` -> the line of its series class
+/// that survives the cut graph's normalisation: lines of equal loop momentum
+/// (up to sign) are merged in series after the Taylor step, which keeps the
+/// first of each class in edge order (`PGraph::normalize`). A function of the
+/// record alone, carried on its [`Prepared`] value to the lowering
+/// ([`lower_prepared_boundary`]): no state is shared between records, so a
+/// record evaluated between another record's preparation and lowering (a
+/// coefficient callback of the linear entries) cannot change it
+/// (astra-impl-9 finding 1: a thread-local map was overwritten there).
+fn marker_survivors(value: &FactorizedNumerator) -> BTreeMap<usize, usize> {
+    let loops = value.loops();
+    let lines = value
+        .edges
+        .iter()
+        .filter(|edge| !edge.is_external() && edge.mass_squared.is_zero())
+        .collect::<Vec<_>>();
+    lines
+        .iter()
+        .map(|edge| {
+            let own = &edge.momentum[..loops];
+            let negated = own.iter().map(|c| -c).collect::<Vec<_>>();
+            let survivor = lines
+                .iter()
+                .filter(|other| other.momentum[..loops] == *own || other.momentum[..loops] == negated[..])
+                .map(|other| other.id)
+                .min()
+                .unwrap_or(edge.id);
+            (edge.id, survivor)
+        })
+        .collect()
 }
 
 /// The edge of a line-marker symbol ([`line_marker`]).
@@ -314,26 +334,10 @@ fn marked_lines(value: &FactorizedNumerator, factor: &Atom, closing: usize, tayl
             );
             return;
         }
-        // Lines of equal loop momentum (up to sign) are merged in series by the
-        // cut graph's normalisation after the Taylor step, which keeps the
-        // first of each class in edge order (`PGraph::normalize`). The marker
-        // keeps its OWN edge (the Taylor step expands it with that line's
-        // momentum, d7f20ade55); the surviving line of its class is recorded
-        // for the ε-family lowering ([`marker_survivor`]; lane-onegraph).
-        let own = &edge.momentum[..loops];
-        let negated = own.iter().map(|c| -c).collect::<Vec<_>>();
-        let survivor = value
-            .edges
-            .iter()
-            .filter(|other| {
-                !other.is_external()
-                    && other.mass_squared.is_zero()
-                    && (other.momentum[..loops] == *own || other.momentum[..loops] == negated[..])
-            })
-            .map(|other| other.id)
-            .min()
-            .unwrap_or(edge.id);
-        MARKER_SURVIVORS.with(|map| map.borrow_mut().insert(edge.id, survivor));
+        // The marker keeps its OWN edge (the Taylor step expands it with that
+        // line's momentum, d7f20ade55); the ε-family lowering finds the
+        // surviving line of its series class in the record's
+        // [`marker_survivors`] (lane-onegraph).
         **out = Atom::var(line_marker(edge.id)).pow(Atom::num(m));
     });
     match error {
@@ -1250,6 +1254,9 @@ struct Prepared {
     /// the q-monomials (stage b); the rest is the graded split and the
     /// denominator expansion.
     tensor_seconds: f64,
+    /// The record's [`marker_survivors`], for the lowering of its marked
+    /// patterns (empty without a boundary).
+    survivors: BTreeMap<usize, usize>,
 }
 
 /// The edge id whose `Q(id, ..)` stands for the loop momentum `k(i+1)` in the
@@ -1700,6 +1707,7 @@ fn prepare(
             contract_seconds,
             split_seconds: started.elapsed().as_secs_f64(),
             tensor_seconds: 0.0,
+            survivors: BTreeMap::new(),
         });
     }
     // step 3: the denominator terms (or the sector as it is)
@@ -1905,6 +1913,7 @@ fn prepare(
             contract_seconds,
             split_seconds,
             tensor_seconds,
+            survivors: BTreeMap::new(),
         });
     }
     let boundary = injected(
@@ -1929,6 +1938,7 @@ fn prepare(
         contract_seconds,
         split_seconds,
         tensor_seconds,
+        survivors: marker_survivors(value),
     })
 }
 
@@ -2145,7 +2155,7 @@ fn evaluate_prepared(
                 ..Default::default()
             };
             let lowering = Instant::now();
-            let lowered = lower_prepared_boundary(vakint, &local, boundary.clone(), &options)
+            let lowered = lower_prepared_boundary(vakint, &local, boundary.clone(), &prepared.survivors, &options)
                 .map_err(staged_error)?;
             let lower_seconds = lowering.elapsed().as_secs_f64();
             let reducing = Instant::now();
@@ -2385,6 +2395,7 @@ fn lower_prepared_boundary(
     vakint: &Vakint,
     local: &VakintSettings,
     mut boundary: RemainderBoundary,
+    survivors: &BTreeMap<usize, usize>,
     lower: &crate::p_integral::stages::LowerOptions,
 ) -> std::result::Result<PreparedLowering, crate::p_integral::stages::StageError> {
     use crate::p_integral::stages::{self, InputValidity, LiftedInput, StageError};
@@ -2512,7 +2523,7 @@ fn lower_prepared_boundary(
                 let edge = if graph.lines.iter().any(|line| usize::try_from(line.id).ok() == Some(edge)) {
                     edge
                 } else {
-                    marker_survivor(edge)
+                    survivors.get(&edge).copied().unwrap_or(edge)
                 };
                 if !graph.lines.iter().any(|line| usize::try_from(line.id).ok() == Some(edge)) {
                     return Err(invalid(format!(
@@ -3166,7 +3177,7 @@ fn lower_staged(
                     None
                 } else {
                     let lower = record_options(1)?;
-                    let lowered = lower_prepared_boundary(vakint, &local, boundary, &lower)?;
+                    let lowered = lower_prepared_boundary(vakint, &local, boundary, &prepared.survivors, &lower)?;
                     stats.lift_seconds = lowered.lift_seconds;
                     stats.lifted_patterns = lowered.lifted_patterns;
                     lowered.capture.zip(lowered.stats)
@@ -3430,7 +3441,7 @@ mod ep_normalisation {
                     inputs: stages::InputValidity::AllExact,
                     ..Default::default()
                 };
-                let lowered = lower_prepared_boundary(&vakint, &settings, boundary, &options).unwrap();
+                let lowered = lower_prepared_boundary(&vakint, &settings, boundary, &BTreeMap::new(), &options).unwrap();
                 let capture = lowered.capture.unwrap();
                 let bound = capture.exact_through_bound().unwrap();
                 let (reduced, _) = stages::reduce(&vakint, &settings, &capture, &Default::default()).unwrap();
@@ -3522,7 +3533,7 @@ mod ep_normalisation {
                 inputs: stages::InputValidity::AllExact,
                 ..Default::default()
             };
-            let family = match lower_prepared_boundary(&vakint, &local, single, &options).unwrap().capture {
+            let family = match lower_prepared_boundary(&vakint, &local, single, &prepared.survivors, &options).unwrap().capture {
                 None => Atom::Zero,
                 Some(capture) => {
                     let bound = capture.exact_through_bound().unwrap();
@@ -3592,7 +3603,7 @@ mod ep_normalisation {
                         inputs: stages::InputValidity::AllExact,
                         ..Default::default()
                     };
-                    let staged = match lower_prepared_boundary(&vakint, &settings, boundary, &options) {
+                    let staged = match lower_prepared_boundary(&vakint, &settings, boundary, &BTreeMap::new(), &options) {
                         Err(error) => {
                             eprintln!("ABSORB power {power} {numerator} marked {marked}: staged error {error}");
                             continue;
@@ -3709,7 +3720,7 @@ mod ep_normalisation {
                     inputs: stages::InputValidity::AllExact,
                     ..Default::default()
                 };
-                let capture = lower_prepared_boundary(&vakint_b, &settings_b, boundary, &options)
+                let capture = lower_prepared_boundary(&vakint_b, &settings_b, boundary, &BTreeMap::new(), &options)
                     .map_err(|e| e.to_string())?
                     .capture
                     .ok_or("no capture")?;
@@ -3789,7 +3800,7 @@ mod ep_normalisation {
                 inputs: stages::InputValidity::AllExact,
                 ..Default::default()
             };
-            let capture = lower_prepared_boundary(&vakint, &settings, boundary, &options)
+            let capture = lower_prepared_boundary(&vakint, &settings, boundary, &BTreeMap::new(), &options)
                 .unwrap()
                 .capture
                 .unwrap();

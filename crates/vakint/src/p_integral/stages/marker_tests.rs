@@ -933,3 +933,116 @@ fn a_moving_marker_on_a_pinched_line() {
         }
     }
 }
+
+/// astra-impl-9 finding 1: the outer record of the reviewer's probe (the q L2
+/// root fixture, marker on edge 6, merged into survivor 5) and the inner one
+/// (the Q L2 root fixture with edges 4 and 6 exchanged, marker on edge 6,
+/// survivor 3).
+pub(crate) fn nested_records() -> (FactorizedNumerator, FactorizedNumerator) {
+    let outer = record(ROOT_2);
+    let m = marker(&outer, 6, 1);
+    let outer = marked(outer, &m);
+    let inner = record(include_str!(
+        "fixtures/factorized/Q-L2-root2-Q_L2_16-id1-swap46.record.txt"
+    ));
+    let m = marker(&inner, 6, 1);
+    (outer, marked(inner, &m))
+}
+
+/// astra-impl-9 finding 1 (BLOCKER): a record evaluated inside the coefficient
+/// callback of the linear entries, i.e. between the outer record's
+/// preparation and its lowering, must not change the outer value. The
+/// reviewer's probe gave a double pole of 1/24 instead of 1/12 (the survivor
+/// map of merged marked lines was one thread-local slot, overwritten by the
+/// inner record). Immediate and staged linear entries; the inner record a
+/// DISTINCT record with the same marked edge id and another survivor, and the
+/// outer record itself (same survivor); inner evaluations before the first
+/// outer call (cold caches) and after it (warm).
+#[test]
+fn a_nested_marked_record_leaves_the_callers_value_unchanged() {
+    within(600, "nested marked record", || {
+        let (outer, inner) = nested_records();
+        let settings = settings(RustRedMasterMode::Symbolic);
+        let prefactor = outer.prefactor.total();
+        let validated = crate::p_integral::factorized::ValidatedRecord::new(outer.clone()).unwrap();
+        let nested = |what: &FactorizedNumerator| {
+            evaluate_factorized_closure(
+                &VAKINT,
+                &settings,
+                std::slice::from_ref(what),
+                &[what.prefactor.total()],
+            )
+            .unwrap_or_else(|error| panic!("nested: {error}"))
+            .value
+        };
+        let immediate = |inner: Option<&FactorizedNumerator>| {
+            let mut calls = 0;
+            let value = crate::p_integral::factorized::evaluate_validated_closure_linear(
+                &VAKINT,
+                &settings,
+                &validated,
+                &prefactor,
+                &mut |t| {
+                    if let Some(inner) = inner {
+                        calls += 1;
+                        let _ = nested(inner);
+                    }
+                    Ok(t.clone())
+                },
+            )
+            .unwrap_or_else(|error| panic!("immediate linear: {error}"))
+            .value
+            .expand();
+            assert!(inner.is_none() || calls > 0, "the callback was not called");
+            value
+        };
+        let staged = |inner: Option<&FactorizedNumerator>| {
+            let (capture, _) = crate::p_integral::factorized::lower_factorized_closure_staged_linear(
+                &VAKINT,
+                &settings,
+                std::slice::from_ref(&outer),
+                std::slice::from_ref(&prefactor),
+                &LowerOptions {
+                    inputs: InputValidity::AllExact,
+                    ..LowerOptions::default()
+                },
+                &mut |_, t| {
+                    if let Some(inner) = inner {
+                        let _ = nested(inner);
+                    }
+                    Ok(t.clone())
+                },
+            )
+            .unwrap_or_else(|error| panic!("staged linear: {error}"));
+            capture.fingerprint()
+        };
+        // cold: the distinct inner record nested before any plain outer call
+        let cold_immediate = immediate(Some(&inner));
+        let cold_staged = staged(Some(&inner));
+        let plain_immediate = immediate(None);
+        let plain_staged = staged(None);
+        assert!(!plain_immediate.is_zero());
+        assert_eq_exact("immediate: nested distinct (cold) = plain", &plain_immediate, &cold_immediate);
+        assert_eq!(cold_staged, plain_staged, "staged: nested distinct (cold) = plain");
+        // warm, distinct and identical inner records
+        for (what, inner) in [("distinct", &inner), ("identical", &outer)] {
+            assert_eq_exact(
+                &format!("immediate: nested {what} (warm) = plain"),
+                &plain_immediate,
+                &immediate(Some(inner)),
+            );
+            assert_eq!(staged(Some(inner)), plain_staged, "staged: nested {what} (warm) = plain");
+        }
+        // and the plain linear value (identity coefficients) equals the
+        // immediate entry's (edge 6 carries the external momentum: a MOVING
+        // marker, which the raised-cut reference does not lift)
+        let direct = evaluate_factorized_closure(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(&outer),
+            &[prefactor.clone()],
+        )
+        .unwrap();
+        assert_eq_exact("linear (identity) = immediate", &direct.records[0].value.expand(), &plain_immediate);
+    });
+}
