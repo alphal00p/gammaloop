@@ -1306,6 +1306,49 @@ fn r16_1_a_reciprocal_whose_constant_terms_cancel_is_valued_exactly() -> Result<
     Ok(())
 }
 
+/// Review 16 finding 12: BOTH linear IR callbacks (the plain route's
+/// `evaluate_validated_closure_linear`, the capture route's
+/// `capture_record_linear`) reach `ir_structure_coefficient`, whose restored
+/// input is guarded BEFORE `finish_tensor`: a structure carrying vakint's
+/// backend dummy inside a slot payload (`Q(1, mink(D, dot_dummy_ind(7)))`,
+/// multiplied on by a test hook) fails the diagram with error:value_dummy
+/// on each route (a hard error, not a decline).
+#[test]
+fn r16_12_a_dummy_in_a_linear_ir_callback_structure_fails_on_both_routes() -> Result<()> {
+    with_production_piece_limit(|| -> Result<()> {
+        test_initialise()?;
+        let vakint = Vakint::new()?;
+        let root = background(include_str!("testdata/l2-d0.dot"))?;
+        let slot = Minkowski {}.new_rep(GS.dim).to_symbolic([S.dot_dummy_ind(Atom::num(7))]);
+        let factor = function!(GS.emr_mom, 1, slot);
+        let refused = |what: &str, result: Result<String>| -> Result<()> {
+            match result {
+                Ok(value) => Err(eyre!("{what}: the dummy must fail the diagram, got {value}")),
+                Err(error) => {
+                    let text = format!("{error:#}");
+                    ensure!(
+                        text.contains("error:value_dummy") && text.contains("linear IR callback"),
+                        "{what}: not the callback guard: {text}"
+                    );
+                    Ok(())
+                }
+            }
+        };
+        super::uncontracted::with_switch(records_on(), || -> Result<()> {
+            let plain = super::evaluate::with_structure_factor(factor.clone(), || {
+                in_strict_scope(|| root.evaluate(&vakint)).map(|value| value.to_string())
+            });
+            refused("plain route", plain)?;
+            sink::mark_validated_for_tests();
+            let captured = super::evaluate::with_structure_factor(factor.clone(), || {
+                in_strict_scope(|| capture_roots(request("test/r16-12", 2), || root.evaluate(&vakint)))
+                    .map(|(value, _)| value.to_string())
+            });
+            refused("capture route", captured)
+        })
+    })
+}
+
 /// R-quotient (F15): inside the R* of a decorated IR quotient (kind
 /// quotient, the soft side C_j) nothing is captured: the capture entries'
 /// guard refuses there and admits outside.
