@@ -601,6 +601,21 @@ impl PropagatorInsertionEvaluator {
                         .map(|values| values[k].clone())
                         .collect::<Vec<_>>();
                     let collected = collect_powers(&row_polynomial(&e, &y, &kb)?.expand(), placeholder)?;
+                    // lane-rows2 (depth 7): each coefficient c_m of x^m truncated at
+                    // ε^(depth + L − N) (L = the parent's order, N = the hole's). An
+                    // error at grade G in a c_m reaches an output e_k of the parent at
+                    // grade >= G − (L − N) (at most one pole per remaining loop) − (L − k)
+                    // (the d_j -> e_j recursion multiplies by K(B) once per step); the
+                    // output needs grade depth − L + k − 1, so any G >= depth + L − N is
+                    // harmless (one more grade kept as margin). Counterterms need poles
+                    // only. Without it the unit-bubble powers carried c_m to ε^16 at
+                    // depth 7 and vakint's direct reader declined the record (Q L3 107:
+                    // "a canonical coefficient beyond a machine rational").
+                    let top = depth as i64 + order as i64 - row.loops() as i64;
+                    let collected = collected
+                        .into_iter()
+                        .map(|(m, c)| Ok((m, truncate(&c, top)?)))
+                        .collect::<Result<Vec<_>>>()?;
                     Ok(Atom::add_many(
                         collected
                             .into_iter()
