@@ -1630,6 +1630,13 @@ mod tests {
 /// `T(q)·Σ_m c_m x^m` (x = (−q²/μ²)^(−ε), lane-onegraph): the largest pole
 /// order in ε over the coefficients c_m (each power is integrated on its own).
 /// `None` when the factor carries no tagged line weight.
+///
+/// Review 12 finding 11 (independent marker bases): every DISTINCT base of an
+/// ε-power gets its own channel variable, and the coefficient of each
+/// monomial in those variables is bounded on its own, before anything
+/// cancels. (Before, every power was mapped to one variable `t`, which
+/// identified `x(q1) − x(q2)` with zero for different line momenta and hid
+/// the two channels' poles.) Same base: the powers add in one channel.
 fn tagged_pole_order(expression: &Atom) -> Option<usize> {
     let epsilon = GS.dim_epsilon;
     let mut tagged = false;
@@ -1641,21 +1648,66 @@ fn tagged_pole_order(expression: &Atom) -> Option<usize> {
     if !tagged {
         return None;
     }
-    let t = Atom::var(symbolica::symbol!("gammalooprs::onegraph_tagged_power"));
+    let mut bases: Vec<Atom> = Vec::new();
+    let mut channels: Vec<Atom> = Vec::new();
     let marked = expression.replace_map(|view, _, out| {
         if let AtomView::Pow(p) = view
             && p.get_exp().contains_symbol(epsilon)
             && !matches!(p.get_exp(), AtomView::Num(_))
             && let Ok(m) = i64::try_from((p.get_exp().to_owned() / -Atom::var(epsilon)).expand().as_view())
         {
-            **out = t.pow(Atom::num(m));
+            let base = p.get_base().to_owned();
+            let i = match bases.iter().position(|b| *b == base) {
+                Some(i) => i,
+                None => {
+                    bases.push(base);
+                    channels.push(Atom::var(symbolica::symbol!(format!(
+                        "gammalooprs::onegraph_tagged_power_{}",
+                        bases.len() - 1
+                    ))));
+                    bases.len() - 1
+                }
+            };
+            **out = channels[i].pow(Atom::num(m));
         }
     });
     let d = Atom::num(4) - Atom::num(2) * Atom::var(epsilon);
     let marked = marked.replace(Atom::var(GS.dim)).with(d).expand();
     let mut order = 0usize;
-    for (_, coefficient) in marked.coefficient_list::<i8>(std::slice::from_ref(&t)) {
+    if channels.is_empty() {
+        return Some(super::depth::factor_pole_order(&marked)?);
+    }
+    for (_, coefficient) in marked.coefficient_list::<i8>(&channels) {
         order = order.max(super::depth::factor_pole_order(&coefficient)?);
     }
     Some(order)
+}
+
+#[cfg(test)]
+mod marker_base_tests {
+    use super::*;
+
+    /// Review 12 finding 11: `(x(q1) − x(q2))/ε^r` with x(q) = (−q²/μ²)^(−ε).
+    /// Same line (q1 = q2): the difference is zero, no pole. Different lines:
+    /// two channels with r poles each — the order is r, never 0. A sum of
+    /// powers of ONE base: the largest pole order of its coefficients. A
+    /// coefficient with hidden tensor dependence (an open index beside the
+    /// pole) is still read per channel.
+    #[test]
+    fn independent_marker_bases_are_bounded_per_channel() {
+        let eps = Atom::var(GS.dim_epsilon);
+        let mu = Atom::var(GS.mu_r_sq);
+        let x = |q: &str| (-symbolica::parse!(format!("spenso::dot({q},{q})")) / &mu).pow(-&eps);
+        let same = (x("gammalooprs::q1") - x("gammalooprs::q1")) / eps.pow(Atom::num(2));
+        // same base: symbolica cancels it to 0 (no tagged power left)
+        assert_eq!(tagged_pole_order(&same), None);
+        let different = (x("gammalooprs::q1") - x("gammalooprs::q2")) / eps.pow(Atom::num(2));
+        assert_eq!(tagged_pole_order(&different), Some(2), "two channels with a double pole each");
+        let one_base = Atom::num(3) + x("gammalooprs::q1") / &eps - x("gammalooprs::q1").pow(Atom::num(2)) * Atom::num(2);
+        assert_eq!(tagged_pole_order(&one_base), Some(1));
+        let tensor = (x("gammalooprs::q1") * symbolica::parse!("spenso::g(spenso::mink(4,1),spenso::mink(4,2))")
+            - x("gammalooprs::q2") * symbolica::parse!("spenso::g(spenso::mink(4,1),spenso::mink(4,2))"))
+            / &eps;
+        assert_eq!(tagged_pole_order(&tensor), Some(1), "hidden tensor dependence, two channels");
+    }
 }
