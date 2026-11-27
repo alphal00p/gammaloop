@@ -44,7 +44,7 @@ use crate::{
         UVgenerationSettings, UltravioletGraph,
         approx::{
             counts,
-            integrated::{Integrated, to_vakint_integrand},
+            integrated::Integrated,
             streamed,
         },
         uv_graph::UVE,
@@ -4255,20 +4255,16 @@ impl RStarIntegrand {
             if !rules.is_empty() {
                 edge_debug_dump("to_vakint_input", &expanded);
             }
-            let input = crate::uv::approx::integrated::with_momentum_combinations(
+            let input = crate::uv::approx::integrated::to_vakint_integrand_kept(
+                expanded,
+                &self.graph.underlying,
+                &self.region.remaining,
+                &self.graph.empty_subgraph::<SuBitGraph>(),
+                &uv_settings.vakint,
+                false,
                 &rules,
-                || -> Result<_> {
-                    to_vakint_integrand(
-                        expanded,
-                        &self.graph.underlying,
-                        &self.region.remaining,
-                        &self.graph.empty_subgraph::<SuBitGraph>(),
-                        &uv_settings.vakint,
-                        false,
-                    )
-                    .wrap_err("while converting with kept edge momenta")
-                },
-            )?;
+            )
+            .wrap_err("while converting with kept edge momenta")?;
             timing.conversion = timing.lap();
             let integrated = integrate_single_mass(vakint, vakint_settings, &input)
                 .inspect_err(|_| edge_debug_dump("single_mass_error", &Atom::num(1)))?;
@@ -4722,6 +4718,7 @@ mod tests {
         finalized_runtime_dot, graph::parse::IntoFinalizedRuntimeGraph,
         initialisation::test_initialise, utils::load_generic_model, uv::rstar::RStarPlan,
     };
+    use crate::uv::approx::integrated::to_vakint_integrand;
     use vakint::symbols::S;
 
     #[test]

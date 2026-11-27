@@ -109,6 +109,7 @@ pub(super) fn prepare(
     Ok(Prepared {
         boundary: None,
         tree: (!tree.is_zero()).then_some(tree),
+        weights: vec![0; tensors.len()],
         tensors,
         blocks,
         reduced_monomials: 0,

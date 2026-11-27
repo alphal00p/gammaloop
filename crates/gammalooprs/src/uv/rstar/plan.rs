@@ -619,19 +619,6 @@ pub(crate) struct ChildClass {
     pub seconds: f64,
 }
 
-thread_local! {
-    /// Set by [`mark_quotient_child`] for the next
-    /// [`RStarPlan::rstar_child_counterterm`] on this thread only (taken at
-    /// its entry, so the quotient root's own children are ordinary children).
-    static QUOTIENT_CHILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// The next child counterterm of this thread is the R* root of a decorated
-/// IR quotient (`quotient_rstar`): counted as `uv_child_quotient:`.
-pub(super) fn mark_quotient_child() {
-    QUOTIENT_CHILD.with(|slot| slot.set(true));
-}
-
 /// The necklace strands of `graph` (beta skeleton mode, dressed skeletons):
 /// the edges of a scalar bubble chain (feynkit-graph
 /// `replace_region_with_chain`), i.e. the internal non-dummy edges with
@@ -1828,6 +1815,7 @@ impl RStarPlan {
                     self.uv_child_closure,
                     None,
                     false,
+                    false,
                 )?;
                 let at_zero = polynomial
                     .replace(*super::REFERENCE_MASS_SQUARED)
@@ -2065,7 +2053,28 @@ impl RStarPlan {
         closure: UvChildClosure,
     ) -> Result<(Atom, ChildClass)> {
         Self::rstar_child_counterterm_census(
-            cache, graph, support, model, vakint, settings, route, closure, None, true,
+            cache, graph, support, model, vakint, settings, route, closure, None, true, false,
+        )
+    }
+
+    /// [`Self::rstar_child_counterterm_classified`] for the R* root of a
+    /// decorated IR quotient whose owner has no closure (`quotient_rstar`):
+    /// the same value, counted as `route:uv_child_quotient:<route>:<kind>`.
+    /// That this use is a quotient's is an argument of the call, not a mark
+    /// left on the thread for the next child (lane-r12gl thread-local audit).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn rstar_quotient_counterterm_open(
+        cache: &Arc<CountertermCache>,
+        graph: &Graph,
+        support: &SuBitGraph,
+        model: &Model,
+        vakint: &Vakint,
+        settings: &UVgenerationSettings,
+        route: UvChildrenRoute,
+        closure: UvChildClosure,
+    ) -> Result<(Atom, ChildClass)> {
+        Self::rstar_child_counterterm_census(
+            cache, graph, support, model, vakint, settings, route, closure, None, true, true,
         )
     }
 
@@ -2088,14 +2097,15 @@ impl RStarPlan {
         root: &QuotientRootClosure,
     ) -> Result<(Atom, ChildClass)> {
         Self::rstar_child_counterterm_census(
-            cache, graph, support, model, vakint, settings, route, closure, Some(root), true,
+            cache, graph, support, model, vakint, settings, route, closure, Some(root), true, true,
         )
     }
 
     /// [`Self::rstar_child_counterterm_classified`]; `census` false for a
     /// computation that is not a use of the child (the
     /// `GAMMALOOP_MASSIVE_ROUTES=check` comparison): its route is not
-    /// counted.
+    /// counted. `quotient`: the R* root of a decorated IR quotient (counted
+    /// as `uv_child_quotient:`).
     #[allow(clippy::too_many_arguments)]
     fn rstar_child_counterterm_census(
         cache: &Arc<CountertermCache>,
@@ -2108,8 +2118,8 @@ impl RStarPlan {
         closure: UvChildClosure,
         root: Option<&QuotientRootClosure>,
         census: bool,
+        quotient: bool,
     ) -> Result<(Atom, ChildClass)> {
-        let quotient = QUOTIENT_CHILD.with(|slot| slot.replace(false));
         let degree = child_key_taylor_order(graph, support);
         let classified = Instant::now();
         // a root-closed quotient: its kind is classified (census) and its

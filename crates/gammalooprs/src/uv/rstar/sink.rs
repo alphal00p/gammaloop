@@ -1756,10 +1756,20 @@ pub(super) fn capture_record(
 /// cache lookups are allowed), and its census events are the root's (as the
 /// immediate callback's on the plain leg).
 fn nested_from_capture<T>(f: impl FnOnce() -> T) -> T {
-    let armed = ARMED.with(|slot| slot.borrow_mut().take());
-    let result = suspended(|| super::strict::with_owner(super::strict::Owner::Root, f));
-    ARMED.with(|slot| *slot.borrow_mut() = armed);
-    result
+    // the armed term comes back also when `f` unwinds (lane-r12gl audit)
+    struct Rearm(Option<ArmedTerm>);
+    impl Drop for Rearm {
+        fn drop(&mut self) {
+            let armed = self.0.take();
+            let _ = ARMED.try_with(|slot| {
+                if let Ok(mut slot) = slot.try_borrow_mut() {
+                    *slot = armed;
+                }
+            });
+        }
+    }
+    let _rearm = Rearm(ARMED.with(|slot| slot.borrow_mut().take()));
+    suspended(|| super::strict::with_owner(super::strict::Owner::Root, f))
 }
 
 /// THE capture point of a claimed root's IR correction (lane-sink cp; the
@@ -1794,7 +1804,7 @@ pub(super) fn capture_record_linear(
     loops: usize,
     depth: usize,
     root_externals: &[usize],
-    coefficient: &mut dyn FnMut(&Atom) -> std::result::Result<Atom, String>,
+    coefficient: &mut dyn FnMut(&Atom, u32) -> std::result::Result<Atom, String>,
 ) -> Result<bool> {
     use vakint::stages::InputValidity;
     let kind = TermKind::K3IrOuter;
@@ -1837,7 +1847,8 @@ pub(super) fn capture_record_linear(
     // root graph's edge ids) travel as `fc_tensor_*` placeholders
     // (lane-stages/cr); anything
     // else vakint refuses with a named reason, which is a hard error here.
-    let mut staged = |_record: usize, structure: &Atom| nested_from_capture(|| coefficient(structure));
+    let mut staged =
+        |_record: usize, structure: &Atom, weight: u32| nested_from_capture(|| coefficient(structure, weight));
     let lowered = super::strict::with_owner(super::strict::Owner::Pending, || {
         vakint::p_integral::route_census::in_strict_scope(|| {
             idenso::strict::owned_by_vakint(|| {

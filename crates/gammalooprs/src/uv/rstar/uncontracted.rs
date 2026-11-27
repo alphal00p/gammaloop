@@ -5089,7 +5089,10 @@ pub(super) fn row_record(
 
 /// The shape of a record value (census): `dummy` when it holds vakint's
 /// backend dummy index or a slot index twice (a contraction left for the
-/// reassembly), `open` when it has free slots, `scalar` otherwise.
+/// reassembly), `open` when it has free slots, `scalar` otherwise. A slot
+/// inside the base of a power counts as repeated (review 12 finding 7: the
+/// canonical form of two equal indexed momenta `Q(e, mink(D, a))²` is a
+/// power, which the visitor sees once; it needs a contraction).
 pub(super) fn record_value_shape(value: &Atom) -> &'static str {
     let dummy_symbol = vakint::symbols::S.dot_dummy_ind(Atom::num(0));
     let dummy_head = match dummy_symbol.as_view() {
@@ -5109,6 +5112,22 @@ pub(super) fn record_value_shape(value: &Atom) -> &'static str {
     for term in &terms {
         counts.clear();
         term.as_view().visitor(&mut |view| {
+            if let AtomView::Pow(power) = view {
+                let (base, _) = power.get_base_exp();
+                let mut slot_in_base = false;
+                base.visitor(&mut |inner| {
+                    if let AtomView::Fun(f) = inner
+                        && (f.get_symbol() == mink || f.get_symbol() == bis)
+                        && f.get_nargs() == 2
+                    {
+                        slot_in_base = true;
+                    }
+                    !slot_in_base
+                });
+                if slot_in_base {
+                    dummy = true;
+                }
+            }
             if let AtomView::Fun(f) = view {
                 if Some(f.get_symbol()) == dummy_head {
                     dummy = true;
@@ -5133,6 +5152,34 @@ pub(super) fn record_value_shape(value: &Atom) -> &'static str {
         "open"
     } else {
         "scalar"
+    }
+}
+
+#[cfg(test)]
+mod record_value_shape_tests {
+    use super::record_value_shape;
+    use symbolica::{
+        atom::{Atom, AtomCore},
+        function, symbol,
+    };
+
+    fn slotted(momentum: i64, index: &str) -> Atom {
+        let slot = function!(symbol!("spenso::mink"), Atom::var(symbol!("D")), Atom::var(symbol!(index)));
+        function!(symbol!("test_shape::Q"), Atom::num(momentum), slot)
+    }
+
+    /// Review 12 finding 7: a power of an indexed momentum is a contraction
+    /// (`dummy`), as the same index written twice is; free slots are `open`.
+    #[test]
+    fn a_power_of_an_indexed_slot_is_a_contraction() {
+        let square = slotted(1, "a").pow(Atom::num(2));
+        assert_eq!(record_value_shape(&square), "dummy");
+        assert_eq!(record_value_shape(&(&square * Atom::var(symbol!("x")) + Atom::num(3))), "dummy");
+        assert_eq!(record_value_shape(&(slotted(1, "a") * slotted(2, "a"))), "dummy");
+        assert_eq!(record_value_shape(&(slotted(1, "a") * slotted(2, "b"))), "open");
+        assert_eq!(record_value_shape(&slotted(1, "a")), "open");
+        let scalar = Atom::var(symbol!("x")).pow(Atom::num(2)) + Atom::num(1);
+        assert_eq!(record_value_shape(&scalar), "scalar");
     }
 }
 

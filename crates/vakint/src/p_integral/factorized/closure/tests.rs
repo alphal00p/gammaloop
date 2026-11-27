@@ -4044,7 +4044,7 @@ fn a_zero_loop_record_is_truncated_and_split_without_an_integral() {
         &settings(),
         &validated,
         &Atom::num(1),
-        &mut |t| {
+        &mut |t, _| {
             structures.push(t.clone());
             Ok(if matches!(t.as_view(), symbolica::atom::AtomView::Num(_)) {
                 Atom::num(5)
@@ -5825,7 +5825,7 @@ fn loop_free_marked_inputs(value: &FactorizedNumerator) -> Vec<(Atom, Atom)> {
         panic!("not a closure record");
     };
     let (local, _, _) = super::closure_settings(&record_settings(), value, spec).unwrap();
-    let prepared = super::prepare(&vakint, &local, value, spec, &value.prefactor.total()).unwrap();
+    let prepared = super::prepare(&vakint, &local, value, spec, &value.prefactor.total(), false).unwrap();
     prepared
         .boundary
         .unwrap()
@@ -5940,7 +5940,7 @@ fn the_marker_survivors_travel_with_the_prepared_record() {
     };
     let settings = record_settings();
     let (local, _, _) = super::closure_settings(&settings, &outer, spec).unwrap();
-    let prepared = super::prepare(&vakint, &local, &outer, spec, &outer.prefactor.total()).unwrap();
+    let prepared = super::prepare(&vakint, &local, &outer, spec, &outer.prefactor.total(), false).unwrap();
     assert_eq!(prepared.survivors, super::marker_survivors(&outer));
     let boundary = prepared.boundary.clone().unwrap();
     let options = crate::p_integral::stages::LowerOptions {
