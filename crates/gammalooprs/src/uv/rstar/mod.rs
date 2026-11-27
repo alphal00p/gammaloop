@@ -156,7 +156,7 @@ pub use expression::{
 };
 pub use insertion_identity::{InsertionSkeletonIdentity, InsertionSkeletonKey};
 pub use insertions::{
-    RTableRequest, HoleField, SkeletonHole, SkeletonVertex, TwoPointRow,
+    RTableRequest, HoleField, SkeletonHole, TwoPointRow,
     GroupedInsertionPoleResult, IdentityCounterterm, InsertionIdentity, InsertionPoleResult,
     PreparedInsertion, PreparedInsertionHole, PropagatorInsertionEvaluator, insertion_identity,
     insertion_identity_log,
