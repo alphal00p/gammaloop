@@ -1286,8 +1286,13 @@ fn linear_entry_drops_exactly_zero_coefficients_only() {
             )
             .unwrap_or_else(|error| panic!("{name}: {error}"))
         };
-        // (a) every C_j zero
+        // (a) every C_j zero: every pattern is dropped and counted once
+        crate::p_integral::route_census::reset();
         let (empty, stats) = staged_with(&mut |_, _| Atom::Zero, &truncated());
+        let dropped = crate::p_integral::route_census::take()
+            .get("route:vakint_staged_zero_coefficient_pattern")
+            .copied()
+            .unwrap_or(0);
         assert!(empty.is_empty(), "{name}: an all-zero record captures nothing");
         assert_eq!(empty.exact_through_bound(), None, "{name}");
         assert_eq!(empty.header().input_validity(), INPUTS_CERTIFIED, "{name}");
@@ -1297,7 +1302,7 @@ fn linear_entry_drops_exactly_zero_coefficients_only() {
         let alone = bucket(vec![empty.clone()]);
         assert!(alone.to_atom().is_zero(), "{name}: the bucket of the empty capture is zero");
         let mut seen = Vec::<Atom>::new();
-        let (other, _) = staged_with(
+        let (other, other_stats) = staged_with(
             &mut |_, t| {
                 let j = seen.iter().position(|s| s == t).unwrap_or_else(|| {
                     seen.push(t.clone());
@@ -1308,6 +1313,8 @@ fn linear_entry_drops_exactly_zero_coefficients_only() {
             &truncated(),
         );
         assert!(!other.is_empty(), "{name}");
+        let patterns = other_stats.factorized[0].patterns as u64;
+        assert_eq!(dropped, patterns, "{name}: each dropped pattern is counted once (the patterns a nonzero C_j keeps)");
         assert_eq_exact(
             &format!("{name}: beside another capture"),
             &bucket(vec![other.clone()]).to_atom(),
