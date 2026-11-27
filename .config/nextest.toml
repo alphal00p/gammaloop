@@ -270,3 +270,9 @@ global-timeout = "120m"
 [profile.local_test_all]
 slow-timeout = { period = "5m" }
 fail-fast = false
+
+[[profile.default.overrides]]
+# lane sites (F10): the R* depth tests run several typed R* evaluations each (180 s is exceeded under load; lane irlin
+# ran them green at 900 s), round8b::repair_rc_s1_one_projection_object included
+filter = "test(/^uv::rstar::depth_tests::a_/) or test(/^uv::rstar::depth_tests::round8b::/)"
+slow-timeout = { period = "60s", terminate-after = 15 }
