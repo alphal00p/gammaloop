@@ -1192,7 +1192,7 @@ fn declared_order(
     // A tagged skeleton vertex T(q)·Σ_m c_m x^m (lane-onegraph): the whole
     // factor is regular, but vakint integrates each power x^m separately, so
     // the order that raises the depth is the largest pole order of the c_m.
-    if let Some(k) = tagged_pole_order(expression) {
+    if let Some(k) = tagged_pole_order(factor, &label, expression)? {
         return Ok(Declared {
             factor: entry(factor).name,
             label,
@@ -1637,7 +1637,11 @@ mod tests {
 /// cancels. (Before, every power was mapped to one variable `t`, which
 /// identified `x(q1) − x(q2)` with zero for different line momenta and hid
 /// the two channels' poles.) Same base: the powers add in one channel.
-fn tagged_pole_order(expression: &Atom) -> Option<usize> {
+fn tagged_pole_order(
+    factor: Factor,
+    label: &str,
+    expression: &Atom,
+) -> std::result::Result<Option<usize>, Refused> {
     let epsilon = GS.dim_epsilon;
     let mut tagged = false;
     expression.visitor(&mut |part| {
@@ -1646,7 +1650,29 @@ fn tagged_pole_order(expression: &Atom) -> Option<usize> {
         !tagged
     });
     if !tagged {
-        return None;
+        return Ok(None);
+    }
+    let refused = |class: Refusal, detail: String| Refused {
+        class,
+        factor: entry(factor).name,
+        detail: format!("{label}: {detail}"),
+    };
+    // Review 13 finding 6b: the channel indeterminates are reserved names;
+    // an input that already carries one would cancel against a channel.
+    let mut reserved = None;
+    expression.visitor(&mut |part| {
+        if let AtomView::Var(v) = part
+            && v.get_symbol().get_name().starts_with(TAGGED_CHANNEL_PREFIX)
+        {
+            reserved = Some(v.get_symbol().get_name().to_owned());
+        }
+        reserved.is_none()
+    });
+    if let Some(name) = reserved {
+        return Err(refused(
+            Refusal::OpaqueFunction,
+            format!("the input carries the reserved channel name {name} (it would cancel against a marker channel)"),
+        ));
     }
     let mut bases: Vec<Atom> = Vec::new();
     let mut channels: Vec<Atom> = Vec::new();
@@ -1662,7 +1688,7 @@ fn tagged_pole_order(expression: &Atom) -> Option<usize> {
                 None => {
                     bases.push(base);
                     channels.push(Atom::var(symbolica::symbol!(format!(
-                        "gammalooprs::onegraph_tagged_power_{}",
+                        "{TAGGED_CHANNEL_PREFIX}{}",
                         bases.len() - 1
                     ))));
                     bases.len() - 1
@@ -1671,17 +1697,38 @@ fn tagged_pole_order(expression: &Atom) -> Option<usize> {
             **out = channels[i].pow(Atom::num(m));
         }
     });
-    let d = Atom::num(4) - Atom::num(2) * Atom::var(epsilon);
-    let marked = marked.replace(Atom::var(GS.dim)).with(d).expand();
+    // Review 13 finding 6a: every extracted coefficient takes the ORDINARY
+    // normalisation of its factor (traces read as D, refusals as for an
+    // untagged factor) before its order is read; a marker no longer
+    // bypasses it. (The dimension is not replaced first: the normalisation
+    // reads the trace of mink(dim) itself.)
     let mut order = 0usize;
-    if channels.is_empty() {
-        return Some(super::depth::factor_pole_order(&marked)?);
+    let pieces = if channels.is_empty() {
+        vec![marked.expand()]
+    } else {
+        marked
+            .expand()
+            .coefficient_list::<i8>(&channels)
+            .into_iter()
+            .map(|(_, coefficient)| coefficient)
+            .collect()
+    };
+    for coefficient in pieces {
+        let normalised = normalise(factor, &coefficient)?;
+        let k = super::depth::factor_pole_order(&normalised).ok_or_else(|| {
+            refused(
+                Refusal::PoleInFixedFactor,
+                format!("the ε order of a marker coefficient cannot be read ({})", short(coefficient.as_view())),
+            )
+        })?;
+        order = order.max(k);
     }
-    for (_, coefficient) in marked.coefficient_list::<i8>(&channels) {
-        order = order.max(super::depth::factor_pole_order(&coefficient)?);
-    }
-    Some(order)
+    Ok(Some(order))
 }
+
+/// The prefix of the channel indeterminates of [`tagged_pole_order`]
+/// (reserved: an input carrying one is refused).
+const TAGGED_CHANNEL_PREFIX: &str = "gammalooprs::onegraph_tagged_power_";
 
 #[cfg(test)]
 mod marker_base_tests {
@@ -1700,14 +1747,37 @@ mod marker_base_tests {
         let x = |q: &str| (-symbolica::parse!(format!("spenso::dot({q},{q})")) / &mu).pow(-&eps);
         let same = (x("gammalooprs::q1") - x("gammalooprs::q1")) / eps.pow(Atom::num(2));
         // same base: symbolica cancels it to 0 (no tagged power left)
-        assert_eq!(tagged_pole_order(&same), None);
+        assert_eq!(tagged_pole_order(Factor::QuotientVertexNumerator, "t", &same).unwrap(), None);
         let different = (x("gammalooprs::q1") - x("gammalooprs::q2")) / eps.pow(Atom::num(2));
-        assert_eq!(tagged_pole_order(&different), Some(2), "two channels with a double pole each");
+        assert_eq!(tagged_pole_order(Factor::QuotientVertexNumerator, "t", &different).unwrap(), Some(2), "two channels with a double pole each");
         let one_base = Atom::num(3) + x("gammalooprs::q1") / &eps - x("gammalooprs::q1").pow(Atom::num(2)) * Atom::num(2);
-        assert_eq!(tagged_pole_order(&one_base), Some(1));
+        assert_eq!(tagged_pole_order(Factor::QuotientVertexNumerator, "t", &one_base).unwrap(), Some(1));
         let tensor = (x("gammalooprs::q1") * symbolica::parse!("spenso::g(spenso::mink(4,1),spenso::mink(4,2))")
             - x("gammalooprs::q2") * symbolica::parse!("spenso::g(spenso::mink(4,1),spenso::mink(4,2))"))
             / &eps;
-        assert_eq!(tagged_pole_order(&tensor), Some(1), "hidden tensor dependence, two channels");
+        assert_eq!(tagged_pole_order(Factor::QuotientVertexNumerator, "t", &tensor).unwrap(), Some(1), "hidden tensor dependence, two channels");
+    }
+
+    /// Review 13 finding 6, the reviewer's two probes (tls/channel.rs): (a) a
+    /// marker times 1/(g·g − 4) is a simple pole (the trace is D: the
+    /// ordinary normalisation now reads each channel coefficient), never 0;
+    /// (b) a spectator already named like a channel indeterminate is refused
+    /// instead of cancelling against the marker.
+    #[test]
+    fn tagged_coefficients_take_the_ordinary_normalisation_and_channels_are_reserved() {
+        let eps = Atom::var(GS.dim_epsilon);
+        let mu = Atom::var(GS.mu_r_sq);
+        let x = (-symbolica::parse!("spenso::dot(gammalooprs::Q(1,spenso::mink(4)),gammalooprs::Q(1,spenso::mink(4)))") / &mu).pow(-&eps);
+        let g = symbolica::parse!("spenso::g(spenso::mink(4,1),spenso::mink(4,2))");
+        let untagged = Atom::num(1) / (g.pow(Atom::num(2)) - Atom::num(4));
+        // the untagged control: the trace is D, 1/(D − 4) a simple pole
+        let control = super::super::depth::factor_pole_order(&normalise(Factor::QuotientVertexNumerator, &untagged).unwrap());
+        assert_eq!(control, Some(1));
+        let tagged = tagged_pole_order(Factor::QuotientVertexNumerator, "t", &(&x * &untagged));
+        assert_eq!(tagged.unwrap(), Some(1), "a marker must not hide the simple pole of its coefficient");
+        let t = Atom::var(symbolica::symbol!("gammalooprs::onegraph_tagged_power_0"));
+        let collision = (&x - &t) / eps.pow(Atom::num(3));
+        let refused = tagged_pole_order(Factor::QuotientVertexNumerator, "t", &collision).unwrap_err();
+        assert!(refused.detail.contains("reserved channel name"), "{refused:?}");
     }
 }
