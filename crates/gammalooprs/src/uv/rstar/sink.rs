@@ -1194,15 +1194,14 @@ fn add_merge(total: &mut MergeReport, step: &MergeReport) {
     total.contexts_only_right += step.contexts_only_right;
 }
 
-/// Absorb `capture` into `into` (R12, rule D). The same terminal context
-/// met at two ε depths keeps the smaller one (vakint's `absorb`, reported as
-/// `depth_lowered` and summed into the root's merge report); this is admitted
-/// exactly as beta's bucket merges admit it: the merged capture's certificate
-/// (its precision witnesses: every contribution's own validity order, merged
-/// by minimum per loop count) must still reach ε^-1, the pole part. Refused
-/// otherwise, naming the bound. Every contribution was checked through ε^-1
-/// at its capture, so the merged bound (their minimum) is checked again here
-/// as the statement of R12 for the root's ONE accumulated capture.
+/// Absorb `capture` into `into` (R12, rule D). Every contribution carries a
+/// DECLARED bound, fixed when its record is built: per inserted two-point row
+/// its stored ε depth minus the pole order of what multiplies it (exact
+/// without insertions; nested counterterms and everything rational in d are
+/// exact), capped by the depth the record is lowered at. Merging records of
+/// different depths is not an error: per loop count the merged bound is the
+/// minimum of the members' (vakint's `absorb`; `depth_lowered` is counted in
+/// the root's merge report). The one refusal: a merged bound short of ε^-1.
 pub(super) fn absorb_into(
     into: &mut Option<LoweredCapture>,
     capture: LoweredCapture,
@@ -1222,36 +1221,13 @@ pub(super) fn absorb_into(
                 && bound < -1
             {
                 refuse!(
-                    "{who}: the merged capture is exact only through ε^{bound} (< -1) after {} context(s) merged at different depths (R12, rule D)",
-                    report.depth_lowered
+                    "{who}: the merged capture is exact only through ε^{bound} (< -1, the simple pole is not certified; R12, rule D)"
                 );
             }
             add_merge(merge, &report);
             Ok(report)
         }
     }
-}
-
-/// `GAMMALOOP_SINK_MERGE_LOG` (route-neutral `*_LOG`, any value): one stderr
-/// line per absorbed term (the record, its loops, its contexts with their ε
-/// depths, the bounds before and after, the contexts whose depth was lowered).
-fn merge_log_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("GAMMALOOP_SINK_MERGE_LOG").is_some())
-}
-
-/// Per terminal context (its debug spelling): the ε depth and the channel
-/// loop counts of the rows of `capture` (a context without rows is not seen).
-fn context_depths(capture: &LoweredCapture) -> BTreeMap<String, (i64, BTreeSet<usize>)> {
-    let mut depths = BTreeMap::<String, (i64, BTreeSet<usize>)>::new();
-    for row in capture.rows() {
-        let entry = depths
-            .entry(format!("{:?}", row.context))
-            .or_insert_with(|| (row.epsilon_terms, BTreeSet::new()));
-        entry.0 = entry.0.min(row.epsilon_terms);
-        entry.1.insert(row.loops);
-    }
-    depths
 }
 
 impl RootSlot {
@@ -1269,7 +1245,6 @@ impl RootSlot {
         capture: LoweredCapture,
         lower: LowerSummary,
         hook: &'static str,
-        what: &str,
     ) -> Result<()> {
         CAPTURES_PUSHED.with(|count| count.set(count.get() + 1));
         let fingerprint = capture.fingerprint();
@@ -1281,40 +1256,7 @@ impl RootSlot {
             self.stats.k1_remnant_s += lower.remnant_s;
         }
         let who = format!("graph {} term {term}", self.graph);
-        let log = merge_log_enabled().then(|| {
-            (
-                context_depths(&capture),
-                self.lowered.as_ref().map(context_depths).unwrap_or_default(),
-                capture.exact_through_bound(),
-                self.lowered.as_ref().and_then(LoweredCapture::exact_through_bound),
-            )
-        });
-        let result = absorb_into(&mut self.lowered, capture, &mut self.merge, &who);
-        if let Some((incoming, present, in_bound, before)) = log {
-            let after = self.lowered.as_ref().and_then(LoweredCapture::exact_through_bound);
-            let lowered = incoming
-                .iter()
-                .filter_map(|(context, (terms, loops))| {
-                    let (other, other_loops) = present.get(context)?;
-                    (other != terms).then(|| {
-                        format!("{context} [present {other} loops {other_loops:?} | incoming {terms} loops {loops:?}]")
-                    })
-                })
-                .collect::<Vec<_>>();
-            let contexts = incoming
-                .iter()
-                .map(|(context, (terms, loops))| format!("{context} terms={terms} loops={loops:?}"))
-                .collect::<Vec<_>>();
-            eprintln!(
-                "SINK_MERGE {who} hook={hook} id={id} kind={} loops={loops} what={{{what}}} in_bound={in_bound:?} before={before:?} after={after:?} depth_lowered={} ok={} lowered=[{}] contexts=[{}]",
-                kind.as_str(),
-                result.as_ref().map(|report| report.depth_lowered).unwrap_or(0),
-                result.is_ok(),
-                lowered.join(" ; "),
-                contexts.join(" ; "),
-            );
-        }
-        result?;
+        absorb_into(&mut self.lowered, capture, &mut self.merge, &who)?;
         self.terms.push(TermCapture {
             integration_id: id,
             kind,
@@ -1810,7 +1752,7 @@ pub(super) fn capture_record(
             c.slot.stats.fc_lower_s += r.lower_seconds;
         }
         let term = c.term;
-        c.slot.push_term(id, kind, term, loops, capture, summary, "record", &what)?;
+        c.slot.push_term(id, kind, term, loops, capture, summary, "record")?;
         c.slot.stats.boundary_terms += 1;
         if kind == TermKind::K1TreeCut {
             c.slot.stats.k1_boundary += 1;
@@ -1998,7 +1940,7 @@ pub(super) fn capture_record_linear(
         slot.stats.fc_tensor_reduce_s += r.tensor_reduce_seconds;
         slot.stats.fc_lower_s += r.lower_seconds;
     }
-    slot.push_term(id, kind, term, loops, capture, summary, "ir", &what)?;
+    slot.push_term(id, kind, term, loops, capture, summary, "ir")?;
     slot.stats.ir_records_captured += 1;
     Ok(true)
 }
