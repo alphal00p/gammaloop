@@ -2124,3 +2124,141 @@ fn a_truncated_zero_takes_the_callers_soft_pole_bound() {
         &bucket(prefix, -1).unwrap(),
     );
 }
+
+/// R14-0 (astra-impl-11, rule D audit P/rule-d): the R13-1 zero prefix must
+/// be REFUSED through the FULL bucket round trip — capture, merge with its
+/// completion in both orders, binary file, spectator partition, strict
+/// finalisation at ε^−1 — also inside a root-sized sum with a depth-lowered
+/// pair of ordinary members in the same terminal context (the event rule D
+/// admits); and the reviewer's honest controls stay green: members with
+/// bounds 0 and +1 (one colour cancelling) merge to 0 in every order and in
+/// both colour parts after a round trip, and an additional −2 member lowers
+/// the whole and both parts to −2.
+#[test]
+fn the_bucket_round_trip_refuses_the_soft_pole_zero_and_keeps_honest_bounds() {
+    use crate::p_integral::factorized::lower_factorized_closure_staged_linear;
+    let parse = |s: &str| crate::utils::vakint_macros::vk_parse!(s).unwrap();
+    let round_trip = |capture: &LoweredCapture| {
+        let mut bytes = Vec::new();
+        capture.write(&mut bytes).unwrap();
+        LoweredCapture::read(&VAKINT, &mut bytes.as_slice()).unwrap()
+    };
+    // (1) the R13-1 case through the bucket
+    let text = include_str!("fixtures/factorized/q-L3-ir-hard-q_L3_06-id5.record.txt");
+    let value = record(&text.replace("depth\t2\n", "depth\t7\n"));
+    let settings = VakintSettings {
+        number_of_terms_in_epsilon_expansion: 7,
+        ..site_settings(RustRedMasterMode::Symbolic)
+    };
+    let epsilon = Atom::var(settings_symbol(&settings.epsilon_symbol));
+    let options = |certificate: InputCertificate| LowerOptions {
+        inputs: InputValidity::PerInput(vec![certificate]),
+        remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+        ..LowerOptions::default()
+    };
+    let low = |insertion: Atom, certificate: InputCertificate| {
+        let mut value = value.clone();
+        value.insertions[0].coefficient = insertion;
+        lower_factorized_closure_staged_linear(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(&value),
+            &[value.prefactor.total()],
+            &options(certificate),
+            Some(1),
+            &mut |_, _, _| Ok(Atom::num(1) / &epsilon),
+        )
+        .unwrap()
+        .0
+    };
+    let prefix = low(Atom::Zero, InputCertificate::ExactThrough(0));
+    let truth = low(epsilon.clone(), InputCertificate::Exact);
+    let strict = |capture: LoweredCapture| {
+        reduce_and_finalize_bucket(
+            &VAKINT,
+            &settings,
+            [Ok(capture)],
+            &ReduceOptions::default(),
+            &FinalizeOptions::new(-1).requiring_stated_inputs(),
+        )
+        .map(|out| out.series.truncated(-1).to_atom())
+    };
+    for swap in [false, true] {
+        let (mut joined, other) = if swap {
+            (truth.clone(), prefix.clone())
+        } else {
+            (prefix.clone(), truth.clone())
+        };
+        joined.absorb(other).unwrap();
+        let part = round_trip(&joined).partition_spectators(&[]).unwrap().remove(0).capture;
+        assert_eq!(part.exact_through_bound(), Some(-2), "order {swap}: the bound after file and partition");
+        assert!(
+            matches!(strict(part), Err(StageError::DepthBelowRequired { required: -1, exact_through: -2 })),
+            "order {swap}: the zero prefix was admitted through the bucket"
+        );
+    }
+    let ordinary = |numerator: &str, terms: i64| {
+        let mut local = settings.clone();
+        local.number_of_terms_in_epsilon_expansion = terms;
+        let closure = crate::p_integral::MassiveClosure {
+            momentum: parse("p(1)"),
+            mass_squared: parse("M2"),
+            power: 2,
+        };
+        let mut lower = options(InputCertificate::Exact);
+        lower.inputs = InputValidity::AllExact;
+        super::lower(&VAKINT, &local, StageInput::Closures(&[(closure, parse(numerator))]), &lower).unwrap().0
+    };
+    let mut pair = ordinary("topo(P1L(p(1),2,1))", 3);
+    pair.absorb(ordinary("topo(P2L(p(1),2,1,1,1,1))", 5)).unwrap();
+    let mut all = pair.clone();
+    all.absorb(prefix.clone()).unwrap();
+    let part = round_trip(&all).partition_spectators(&[]).unwrap().remove(0).capture;
+    assert!(strict(part).is_err(), "rule D: the zero prefix in a depth-lowered root sum was admitted");
+    // (2) the reviewer's honest controls (default settings, spectator z)
+    let low_plain = |numerator: &str, terms: i64| {
+        let settings = VakintSettings {
+            evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(RustRedEvaluationOptions {
+                master_mode: RustRedMasterMode::Symbolic,
+            })]),
+            n_cores: 1,
+            number_of_terms_in_epsilon_expansion: terms,
+            integral_normalization_factor: LoopNormalizationFactor::FMFTandMATAD,
+            ..Default::default()
+        };
+        let closure = crate::p_integral::MassiveClosure {
+            momentum: parse("p(1)"),
+            mass_squared: parse("1"),
+            power: 2,
+        };
+        super::lower(&VAKINT, &settings, StageInput::Closures(&[(closure, parse(numerator))]), &exact()).unwrap().0
+    };
+    let z = settings_symbol("z");
+    let a = low_plain("z*topo(P1L(p(1),2,1))", 3);
+    let b = low_plain("topo(P2L(p(1),2,1,1,1,1))", 5);
+    let minus = low_plain("-z*topo(P1L(p(1),2,1))", 3);
+    let shallow = low_plain("z*topo(P2L(p(1),2,1,1,1,1))", 2);
+    assert_eq!(
+        [a.exact_through_bound(), b.exact_through_bound(), minus.exact_through_bound(), shallow.exact_through_bound()],
+        [Some(0), Some(1), Some(0), Some(-2)]
+    );
+    for order in [[0, 1, 2], [2, 0, 1], [1, 2, 0]] {
+        let members = [a.clone(), b.clone(), minus.clone()];
+        let mut merged = members[order[0]].clone();
+        merged.absorb(members[order[1]].clone()).unwrap();
+        merged.absorb(members[order[2]].clone()).unwrap();
+        let merged = round_trip(&merged);
+        for (short, expected) in [(false, Some(0)), (true, Some(-2))] {
+            let mut capture = merged.clone();
+            if short {
+                capture.absorb(shallow.clone()).unwrap();
+            }
+            assert_eq!(capture.exact_through_bound(), expected, "{order:?} short={short}");
+            let parts = capture.partition_spectators(&[z]).unwrap();
+            assert_eq!(parts.len(), 2, "{order:?} short={short}: both colour parts");
+            for part in &parts {
+                assert_eq!(part.capture.exact_through_bound(), expected, "{order:?} short={short}: part {:?}", part.exponents);
+            }
+        }
+    }
+}
