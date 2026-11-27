@@ -588,6 +588,15 @@ impl ChildRoute {
 #[derive(Clone, Debug)]
 pub(crate) struct QuotientRootClosure {
     pub closure: Atom,
+    /// The d-DEPENDENT part `c(d)` of the owner's root normalisation (a
+    /// momentum-free scalar). The owner's rule (finding 11b, 2026-11-27): the
+    /// projector acts inside K WITH its d-dependent normalisation,
+    /// `K R̄[c(d) P̂ · q]`; so the quotient's R* root carries `c(d)` on its
+    /// own records and nothing d-dependent multiplies its K from outside (it
+    /// was `c(d) · K R̄[P̂ · q]`). The ε-free rest of the owner's factor
+    /// (momenta, i, the weight) and its routing σ commute with K and stay a
+    /// multiplication of the quotient's value ([`split_by_dimension`]).
+    pub normalization: Atom,
     pub degree: i32,
     /// The owner's root legs (edge ids; a decorated graph keeps them): the
     /// quotient's crown must be exactly these legs, else the closure does not
@@ -601,11 +610,74 @@ impl QuotientRootClosure {
     /// they are the same object on the same legs) and its degree.
     fn key_suffix(&self) -> String {
         format!(
-            "#quotient-root-closure={}@{}",
+            "#quotient-root-closure={}@{}#norm={}",
             self.closure.to_canonical_string(),
-            self.degree
+            self.degree,
+            self.normalization.to_canonical_string()
         )
     }
+}
+
+/// `factor = inside · outside` with `inside` the product of the factors of
+/// `factor` that depend on the dimension (ε, or `GS.dim` outside an index
+/// representation such as `mink(dim)`) and `outside` the ε-free rest
+/// (finding 11b: only the d-dependent part must act inside a K; an ε-free
+/// factor commutes with K). Products and integer powers of products are split
+/// factor by factor. `None` when a factor mixes both (e.g. `(d−1) q²` inside
+/// one sum) or the d-dependent part carries a momentum.
+pub(crate) fn split_by_dimension(factor: &Atom) -> Option<(Atom, Atom)> {
+    use crate::utils::GS;
+    use symbolica::atom::{AtomCore, AtomView};
+    fn depends(view: AtomView) -> bool {
+        let mut found = view.contains_symbol(GS.dim_epsilon);
+        view.visitor(&mut |part| {
+            match part {
+                AtomView::Fun(f) => {
+                    let symbol = f.get_symbol();
+                    let name = symbol.get_name();
+                    // an index representation's dimension is notation, not a factor
+                    !(name.ends_with("::mink") || name.ends_with("::bis") || name.ends_with("::euc"))
+                }
+                AtomView::Var(v) => {
+                    if v.get_symbol() == GS.dim {
+                        found = true;
+                    }
+                    true
+                }
+                _ => true,
+            }
+        });
+        found
+    }
+    fn split(view: AtomView) -> Option<(Atom, Atom)> {
+        match view {
+            AtomView::Mul(product) => {
+                let (mut inside, mut outside) = (Atom::num(1), Atom::num(1));
+                for part in product.iter() {
+                    let (i, o) = split(part)?;
+                    inside = inside * i;
+                    outside = outside * o;
+                }
+                Some((inside, outside))
+            }
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                if matches!(exponent, AtomView::Num(_)) && !depends(exponent) {
+                    let (i, o) = split(base)?;
+                    Some((i.pow(exponent.to_owned()), o.pow(exponent.to_owned())))
+                } else if depends(view) {
+                    (!view.contains_symbol(GS.emr_mom)).then(|| (view.to_owned(), Atom::num(1)))
+                } else {
+                    Some((Atom::num(1), view.to_owned()))
+                }
+            }
+            _ if depends(view) => (!view.contains_symbol(GS.emr_mom)).then(|| (view.to_owned(), Atom::num(1))),
+            _ => Some((Atom::num(1), view.to_owned())),
+        }
+    }
+    let (inside, outside) = split(factor.as_view())?;
+    // the split is exact
+    ((&inside * &outside - factor).expand().is_zero()).then_some((inside, outside))
 }
 
 /// A child's [`ChildKind`] and [`ChildRoute`].
@@ -3077,5 +3149,44 @@ pub(super) mod tests {
             "the complete UV polynomial retains its inherited mass squared"
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod split_by_dimension_tests {
+    use super::split_by_dimension;
+    use crate::utils::GS;
+    use spenso::structure::representation::{Minkowski, RepName};
+    use spenso::network::tags::SPENSO_TAG;
+    use symbolica::{
+        atom::{Atom, AtomCore},
+        function, symbol,
+    };
+
+    /// Finding 11b: the owner's root normalisations split into a
+    /// momentum-free d-dependent factor (inside K) and an ε-free rest; the
+    /// dimension of an index representation is not a factor.
+    #[test]
+    fn owner_normalisations_split_into_a_d_dependent_scalar_and_an_eps_free_rest() {
+        let q = function!(GS.emr_mom, 0, Minkowski {}.new_rep(GS.dim).to_symbolic([]));
+        let q2 = function!(SPENSO_TAG.dot, &q, &q);
+        let t = Atom::var(symbol!("transverse"));
+        let d = Atom::var(GS.dim);
+        // c, ccQ: -i t / q² (no d): all outside
+        let ghost = -(Atom::i() * &t) / &q2;
+        assert_eq!(split_by_dimension(&ghost), Some((Atom::num(1), ghost.clone())));
+        // Q transverse: t / ((d-1) i q⁴): 1/(d-1) inside
+        let gluon = &t / (Atom::i() * &q2 * &q2 * (&d - Atom::num(1)));
+        let (inside, outside) = split_by_dimension(&gluon).unwrap();
+        assert!(!inside.contains_symbol(GS.emr_mom) && inside.contains_symbol(GS.dim));
+        assert!((&inside * &outside - &gluon).expand().is_zero());
+        assert!(!outside.contains_symbol(GS.dim_epsilon));
+        // qqQ: t / (4 d i): 1/d inside
+        let vertex = &t / (Atom::num(4) * &d * Atom::i());
+        let (inside, _) = split_by_dimension(&vertex).unwrap();
+        assert!(inside.contains_symbol(GS.dim));
+        // a sum mixing both does not separate
+        let mixed = Atom::num(1) / (&d * &q2 + Atom::num(1));
+        assert_eq!(split_by_dimension(&mixed), None);
     }
 }
