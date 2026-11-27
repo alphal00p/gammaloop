@@ -2159,6 +2159,9 @@ impl<'a> Evaluation<'a> {
                 super::strict::route("ir_soft_line_check:attempted");
                 let value = self.ir_correction_child(correction_index, correction)?;
                 let regulated = Integrated::dimensionally_regularized(&value).expand();
+                // tests only: the negative control's perturbation of a checked value
+                #[cfg(test)]
+                let regulated = (regulated + soft_pair::test_check_offset()).expand();
                 ensure!(
                     regulated.is_zero(),
                     "GAMMALOOP_IR_SOFT_LINE=check: graph {} correction {correction_index} (marked as a structural zero by \

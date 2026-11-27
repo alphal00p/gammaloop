@@ -329,6 +329,33 @@ impl SoftLine {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests only (review 14 finding 8, the negative control): a value added
+    /// to every soft-line-checked correction, so that `check` must fail.
+    static TEST_CHECK_OFFSET: std::cell::RefCell<Option<Atom>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests only: the offset of [`with_check_offset`] (zero when none is set).
+#[cfg(test)]
+pub(super) fn test_check_offset() -> Atom {
+    TEST_CHECK_OFFSET.with(|slot| slot.borrow().clone()).unwrap_or_else(Atom::new)
+}
+
+/// Tests only: run `f` with `offset` added to every checked correction.
+#[cfg(test)]
+pub(crate) fn with_check_offset<T>(offset: Atom, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Atom>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            TEST_CHECK_OFFSET.with(|slot| *slot.borrow_mut() = previous);
+        }
+    }
+    let _restore = Restore(TEST_CHECK_OFFSET.with(|slot| slot.replace(Some(offset))));
+    f()
+}
+
 /// Only a regular hard attachment may multiply the completed zero kernel.
 /// Scalar Laurent coefficients remain outside K. A singular dimension in a
 /// tensor slot or an opaque tensor operation can defeat that separation.
@@ -1021,6 +1048,43 @@ mod tests {
             &plan.pole_part(&graph, &model, &vakint, &settings)?,
             &reference,
         )
+    }
+
+    /// Review 14 finding 8: `GAMMALOOP_IR_SOFT_LINE=check` evaluates every
+    /// marked correction and requires zero. Positive: the sunset's two marked
+    /// corrections are attempted and zero, and the pole part equals the
+    /// dropping one. NEGATIVE (sensitive) control: with a nonzero value
+    /// added to each checked correction (test hook), `check` fails and names
+    /// the graph and the correction.
+    #[test]
+    fn soft_line_check_evaluates_marked_corrections_and_fails_on_a_nonzero_one() -> Result<()> {
+        use crate::uv::rstar::plan::{IrSoftLine, with_ir_soft_line};
+        test_initialise()?;
+        let model = load_generic_model("scalars");
+        let graph = sunset(&model)?;
+        let settings = settings();
+        let vakint = Vakint::new()?;
+        let plan = RStarPlan::new(&graph, &model, EdgeIndex::from(0), &settings)?;
+        assert_eq!(plan.ir_soft_line.len(), 2);
+        let dropped = in_dressed_scope(|| plan.pole_part(&graph, &model, &vakint, &settings))?;
+        let _ = routes();
+        let checked = with_ir_soft_line(IrSoftLine::Check, || {
+            in_dressed_scope(|| plan.pole_part(&graph, &model, &vakint, &settings))
+        })?;
+        let census = routes();
+        assert_eq!(census.get("route:ir_soft_line_check:attempted"), Some(&2), "{census:?}");
+        assert_eq!(census.get("route:ir_soft_line_check:zero"), Some(&2), "{census:?}");
+        crate::uv::rstar::tests::assert_same_counterterm(&checked, &dropped)?;
+        let offset = Atom::var(symbolica::symbol!("gammalooprs::soft_check_negative_control"));
+        let failed = with_check_offset(offset, || {
+            with_ir_soft_line(IrSoftLine::Check, || {
+                in_dressed_scope(|| plan.pole_part(&graph, &model, &vakint, &settings))
+            })
+        });
+        let message = format!("{:#}", failed.expect_err("a nonzero marked correction must fail the check"));
+        assert!(message.contains("NONZERO") && message.contains("correction"), "{message}");
+        assert!(message.contains(&graph.name), "{message}");
+        Ok(())
     }
 
     /// The rule runs after the plan is built: the automatic marked edge,
