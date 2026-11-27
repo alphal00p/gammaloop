@@ -167,8 +167,9 @@ impl Spectators {
 }
 
 /// A rational, real or purely imaginary, number factor whose numerator and
-/// denominator fit 128 bits — what RustRed's coefficients take
-/// (`rustred_evaluation::p_integral::coefficient`): a rational beyond a machine
+/// denominator fit 128 bits — the direct reader's stated input limit (RustRed's
+/// coefficients themselves cross the bridge at any size since R15-2,
+/// `rustred_evaluation::p_integral::coefficient`): a rational beyond a machine
 /// word (`CoefficientView::Large`) within that range is read exactly
 /// (lane-rows2's refusal A: four-loop two-point row terms at depth 7 carry such
 /// coefficients, at depth 4 they fit); beyond 128 bits it is declined.
@@ -204,7 +205,7 @@ fn gaussian(view: AtomView) -> Option<(Rational, Rational)> {
     }
 }
 
-/// Numerator and denominator within 128 bits: what RustRed's coefficients take.
+/// Numerator and denominator within 128 bits: the direct reader's input limit.
 fn fits_128(value: &Rational) -> bool {
     i128::try_from(value.numerator_ref().clone()).is_ok() && i128::try_from(value.denominator_ref().clone()).is_ok()
 }
@@ -1702,7 +1703,7 @@ pub(crate) fn lower_frame(
             // a coefficient beyond a machine rational is exact too: its
             // bucket takes the exact rational substitution (substitute_integer
             // returns None for large numbers; lane-rows2 refusal A); beyond
-            // 128 bits RustRed cannot take it
+            // 128 bits the direct reader declines it (its input limit)
             if !fits_128(&value) {
                 return Ok(Err(Declined("a canonical coefficient beyond 128 bits")));
             }

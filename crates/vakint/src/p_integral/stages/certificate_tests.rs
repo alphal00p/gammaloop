@@ -790,3 +790,131 @@ fn the_reserved_order_is_refused_before_a_capture_is_written() {
     assert_eq!(back.exact_through_bound(), Some(i64::MIN + 1));
     assert_eq!(back.fingerprint(), lowest.fingerprint());
 }
+
+/// astra-impl-12 finding 10 (R15-10): the product certificate's arithmetic
+/// neither wraps nor panics: the reviewer's factors (valuations 1, i64::MIN,
+/// −1; the first truncated through 0) have the bound −2^63 − 1, which is not
+/// an i64: refused as an overflow; an ordinary product keeps its value; a
+/// bound of exactly i64::MIN is representable and returned.
+#[test]
+fn the_product_certificate_neither_wraps_nor_panics() {
+    let product = |valuations: [i64; 3]| {
+        InputCertificate::Product(vec![
+            FactorValidity::truncated(valuations[0], 0),
+            FactorValidity::exact(valuations[1]),
+            FactorValidity::exact(valuations[2]),
+        ])
+        .exact_through()
+    };
+    assert_eq!(product([1, 10, -1]).unwrap(), Some(9));
+    assert!(
+        matches!(product([1, i64::MIN, -1]), Err(StageError::Invalid(text)) if text.contains("overflow")),
+        "the unrepresentable bound wrapped"
+    );
+    assert_eq!(product([1, i64::MIN, 0]).unwrap(), Some(i64::MIN));
+    // an intermediate sum beyond i64 whose final bound is representable
+    assert_eq!(product([1, i64::MAX, i64::MIN]).unwrap(), Some(-1));
+}
+
+/// astra-impl-12 finding 2 (R15-2): RustRed's exact algebra grows native
+/// coefficients beyond 128 bits; the reduced codec and every import of a
+/// native coefficient are lossless. (a) The reviewer's four records scaled by
+/// i128::MAX (the bubble's terminal acquires −2·i128::MAX): reduced, written,
+/// read back, written again with the same bytes, finalised equal to
+/// i128::MAX × the unit result. (b) A numerator dot(k,p)/(2^127 − 1): family
+/// substitution doubles its denominator beyond 128 bits; reduced and
+/// finalised it equals the unscaled numerator's capture scaled by
+/// 1/(2^127 − 1).
+#[test]
+fn native_coefficients_beyond_128_bits_round_trip() {
+    let retain = settings(4, LoopNormalizationFactor::FMFTandMATAD, RustRedMasterMode::Retain);
+    let max = Rational::from(i128::MAX);
+    for text in [
+        "topo(P1L(p(1),1,1))",
+        "topo(P1L(p(1),2,1))",
+        "topo(P1L(p(1),3,1))",
+        "topo(P2L(p(1),2,1,1,1,1))",
+    ] {
+        let unit = lower_closures(&retain, &[(closure(), parse(text))], &with_inputs(InputValidity::AllExact)).unwrap();
+        let mut scaled = unit.clone();
+        scaled.scale(&max).unwrap();
+        let (reduced, _) = reduce(&VAKINT, &retain, &scaled, &ReduceOptions::default()).unwrap();
+        let bytes = reduced_bytes(&reduced);
+        let back = ReducedCapture::read(&VAKINT, &mut bytes.as_slice())
+            .unwrap_or_else(|error| panic!("{text}: the reduced file of i128::MAX × the record: {error}"));
+        assert!(reduced_bytes(&back) == bytes, "{text}: the reduced file is not reproduced");
+        let finalised = |reduced: &ReducedCapture| {
+            finalize(&VAKINT, &retain, reduced, &FinalizeOptions::new(0)).unwrap().0.to_atom()
+        };
+        let (unit_reduced, _) = reduce(&VAKINT, &retain, &unit, &ReduceOptions::default()).unwrap();
+        assert_eq_exact(
+            text,
+            &(Atom::num(max.clone()) * finalised(&unit_reduced)).expand(),
+            &finalised(&back).expand(),
+        );
+    }
+    // (b) growth under family substitution
+    let deep = symbolic(4);
+    let input = |numerator: &str| crate::p_integral::DirectClosureInput {
+        topology: parse(BUBBLE),
+        numerator: parse(numerator),
+        routing: vec![(parse("k(1)"), parse("k(1)")), (parse("p(1)"), parse("p(1)"))],
+    };
+    let direct = |numerator: &str| {
+        lower(&VAKINT, &deep, StageInput::Direct(&[(closure(), input(numerator))]), &with_inputs(InputValidity::AllExact))
+            .unwrap()
+            .0
+    };
+    let small = Rational::from(i128::MAX).inv();
+    let big = direct("dot(k(1),p(1))/170141183460469231731687303715884105727");
+    let mut reference = direct("dot(k(1),p(1))");
+    reference.scale(&small).unwrap();
+    let value = |capture: &LoweredCapture| {
+        let (reduced, _) = reduce(&VAKINT, &deep, capture, &ReduceOptions::default())
+            .unwrap_or_else(|error| panic!("the 1/(2^127-1) numerator: {error}"));
+        let back = ReducedCapture::read(&VAKINT, &mut reduced_bytes(&reduced).as_slice()).unwrap();
+        finalize(&VAKINT, &deep, &back, &FinalizeOptions::new(0)).unwrap().0.to_atom()
+    };
+    assert_eq_exact("1/(2^127-1) numerator", &value(&reference).expand(), &value(&big).expand());
+}
+
+/// R15-2, the rest of the reviewer's close condition: MERGING and several
+/// Horner rounds. Two lowered captures of one record scaled by i128::MAX and
+/// by i128::MAX² (77 digits) are merged (coefficients (i128::MAX +
+/// i128::MAX²) × the unit ones), written and read back as a LOWERED file
+/// (the same bytes), reduced and read back as a reduced file; and the two
+/// reduced captures merged, written and read back (the same bytes). Both
+/// finalise to (i128::MAX + i128::MAX²) × the unit result.
+#[test]
+fn native_coefficients_beyond_128_bits_survive_merging_and_lowered_files() {
+    let retain = settings(4, LoopNormalizationFactor::FMFTandMATAD, RustRedMasterMode::Retain);
+    let max = Rational::from(i128::MAX);
+    let square = &max * &max;
+    let total = &max + &square;
+    let finalised =
+        |reduced: &ReducedCapture| finalize(&VAKINT, &retain, reduced, &FinalizeOptions::new(0)).unwrap().0.to_atom();
+    let reduced_of = |capture: &LoweredCapture| reduce(&VAKINT, &retain, capture, &ReduceOptions::default()).unwrap().0;
+    for text in ["topo(P1L(p(1),2,1))", "topo(P2L(p(1),2,1,1,1,1))"] {
+        let unit = lower_closures(&retain, &[(closure(), parse(text))], &with_inputs(InputValidity::AllExact)).unwrap();
+        let expected = (Atom::num(total.clone()) * finalised(&reduced_of(&unit))).expand();
+        let (mut a, mut b) = (unit.clone(), unit.clone());
+        a.scale(&max).unwrap();
+        b.scale(&square).unwrap();
+        // lowered merge -> lowered file -> reduced file
+        let bytes = bytes_of(&merged(&a, &b));
+        let back = LoweredCapture::read(&VAKINT, &mut bytes.as_slice())
+            .unwrap_or_else(|error| panic!("{text}: the lowered file of the merged capture: {error}"));
+        assert!(bytes_of(&back) == bytes, "{text}: the lowered file is not reproduced");
+        let reduced = ReducedCapture::read(&VAKINT, &mut reduced_bytes(&reduced_of(&back)).as_slice())
+            .unwrap_or_else(|error| panic!("{text}: the reduced file of the merged capture: {error}"));
+        assert_eq_exact(text, &expected, &finalised(&reduced).expand());
+        // reduced merge -> reduced file
+        let mut sum = reduced_of(&a);
+        sum.absorb(reduced_of(&b)).unwrap();
+        let bytes = reduced_bytes(&sum);
+        let back = ReducedCapture::read(&VAKINT, &mut bytes.as_slice())
+            .unwrap_or_else(|error| panic!("{text}: the reduced file of the reduced merge: {error}"));
+        assert!(reduced_bytes(&back) == bytes, "{text}: the merged reduced file is not reproduced");
+        assert_eq_exact(text, &expected, &finalised(&back).expand());
+    }
+}

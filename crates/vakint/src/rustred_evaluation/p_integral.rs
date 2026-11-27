@@ -565,14 +565,43 @@ fn coefficient(
     value: &Rational,
     limits: ExactAlgebraLimits,
 ) -> Result<Coefficient, RustRedEvaluationError> {
+    let native = RustRedEvaluationError::from_native;
+    // LOSSLESS (astra-impl-12 finding 2): an integer of any size, as
+    // RustRed's exact algebra produces them (a reduced capture read back, a
+    // coefficient grown under family substitution, scaling or merging).
+    // Within i128 one native integer; beyond it composed exactly in the
+    // native context from 38-digit decimal chunks (10^38 < 2^128), Horner.
     let integer = |integer: &Integer| -> Result<Coefficient, RustRedEvaluationError> {
-        let value = i128::try_from(integer.clone())
-            .map_err(|_| invalid(format!("coefficient {value} exceeds 128 bits")))?;
-        let magnitude = context.unsigned_integer(value.unsigned_abs());
-        if value < 0 {
-            context
-                .try_neg(&magnitude, limits)
-                .map_err(RustRedEvaluationError::from_native)
+        let (negative, magnitude) = match i128::try_from(integer.clone()) {
+            Ok(value) => (value < 0, context.unsigned_integer(value.unsigned_abs())),
+            Err(_) => {
+                let text = integer.to_string();
+                let (negative, digits) = match text.strip_prefix('-') {
+                    Some(digits) => (true, digits),
+                    None => (false, text.as_str()),
+                };
+                if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(invalid(format!("coefficient {value}: not an integer spelling {text}")));
+                }
+                let chunk = |part: &str| {
+                    part.parse::<u128>()
+                        .map_err(|error| invalid(format!("coefficient {value}: {error}")))
+                };
+                let base = context.unsigned_integer(10u128.pow(38));
+                let head = digits.len() % 38;
+                let (first, rest) = digits.split_at(if head == 0 { 38 } else { head });
+                let mut total = context.unsigned_integer(chunk(first)?);
+                for start in (0..rest.len()).step_by(38) {
+                    total = context.try_mul(&total, &base, limits).map_err(native)?;
+                    total = context
+                        .try_add(&total, &context.unsigned_integer(chunk(&rest[start..start + 38])?), limits)
+                        .map_err(native)?;
+                }
+                (negative, total)
+            }
+        };
+        if negative {
+            context.try_neg(&magnitude, limits).map_err(native)
         } else {
             Ok(magnitude)
         }
@@ -1857,7 +1886,7 @@ pub(crate) fn epsilon_coefficient(
     match view {
         AtomView::Num(_) => {
             // a real rational of any spelling (machine-size or Large):
-            // `coefficient` refuses one beyond 128 bits (lane-rows2 refusal A)
+            // `coefficient` takes it at any size (R15-2; lane-rows2 refusal A)
             let value = match parts::rational(view) {
                 Some(value) => fraction(value),
                 None => match view {
