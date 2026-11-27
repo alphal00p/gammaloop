@@ -1487,7 +1487,7 @@ fn timing_fields(
             |bytes| format!("{:.2}", bytes as f64 / (1u64 << 30) as f64),
         );
     format!(
-        " depth={} degree={} externals={} insertions={} conserved={} today={} patterns={} blocks={} key_plans={} lowered_entries={} build_s={build_seconds:.3} finish_s={finish_seconds:.3}{}{} wall_s={wall_seconds:.3} rss_gib={rss} record_bytes={}",
+        " depth={} degree={} externals={} insertions={} conserved={} today={} patterns={} blocks={} key_plans={} lowered_entries={} build_s={build_seconds:.3} finish_s={finish_seconds:.3}{}{} wall_s={wall_seconds:.3} rss_gib={rss} record_bytes={} idenso_calls={} prepare_contract_s={:.3} split_s={:.3} tensor_s={:.3}",
         depth,
         built.degree,
         built.externals,
@@ -1500,7 +1500,11 @@ fn timing_fields(
         record.lowered_entries,
         delta.fields(),
         delta.stage_fields(),
-        built.text.len()
+        built.text.len(),
+        record.idenso_calls,
+        record.contract_seconds,
+        record.split_seconds,
+        record.tensor_seconds
     )
 }
 

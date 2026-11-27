@@ -80,6 +80,7 @@ pub(super) fn prepare(
         .flat_map(|p| p.terms.iter().map(|(b, _)| *b))
         .collect::<BTreeSet<_>>();
     let mut scalars = BTreeMap::<usize, Atom>::new();
+    let mut contractions = 0;
     for b in &used {
         let block = &expansion.blocks[*b];
         let mut network = Atom::Zero;
@@ -102,6 +103,7 @@ pub(super) fn prepare(
             continue;
         }
         let network = &projector * network;
+        contractions += 1;
         let contracted = super::super::oracle::contract_with_idenso_unexpanded(&network, false)?;
         let scalar = map_to_vakint_vacuum(&view, &contracted)?;
         if !scalar.is_zero() {
@@ -127,7 +129,10 @@ pub(super) fn prepare(
                 scalar += c * s;
             }
         }
-        return super::tree::prepare_expanded(&scalar.expand(), lambda, prefactor, p2, d, in_epsilon, contract_seconds);
+        let mut prepared =
+            super::tree::prepare_expanded(&scalar.expand(), lambda, prefactor, p2, d, in_epsilon, contract_seconds)?;
+        prepared.idenso_calls = contractions;
+        return Ok(prepared);
     }
     // step 2: per block the q-structures and their loop scalars
     let mut split = Vec::<(Atom, usize, Atom)>::new();
@@ -145,6 +150,7 @@ pub(super) fn prepare(
         contract_seconds,
         split_seconds,
         tensor_seconds,
+        idenso_calls: contractions,
         survivors: BTreeMap::new(),
     };
     if split.is_empty() {
@@ -289,6 +295,7 @@ pub(super) fn prepare(
         contract_seconds,
         split_seconds,
         tensor_seconds,
+        idenso_calls: contractions,
         survivors: marker_survivors(value),
     })
 }

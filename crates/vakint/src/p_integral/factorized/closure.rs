@@ -958,6 +958,10 @@ pub struct ClosureRecordValue {
     pub key_plans: usize,
     pub lowered_entries: usize,
     pub distinct_monomials: usize,
+    /// The coefficients' tensor reduction inside `split_seconds`.
+    pub tensor_seconds: f64,
+    /// idenso contractions made for the record.
+    pub idenso_calls: usize,
 }
 
 /// The value of [`evaluate_factorized_closure`].
@@ -1346,6 +1350,8 @@ struct Prepared {
     /// the q-monomials (stage b); the rest is the graded split and the
     /// denominator expansion.
     tensor_seconds: f64,
+    /// idenso contractions made for the record (lane-taylor measurement).
+    idenso_calls: usize,
     /// The record's [`marker_survivors`], for the lowering of its marked
     /// patterns (empty without a boundary).
     survivors: BTreeMap<usize, usize>,
@@ -1835,6 +1841,7 @@ fn prepare(
             contract_seconds,
             split_seconds: started.elapsed().as_secs_f64(),
             tensor_seconds: 0.0,
+            idenso_calls: 1,
             survivors: BTreeMap::new(),
         });
     }
@@ -2046,6 +2053,7 @@ fn prepare(
             contract_seconds,
             split_seconds,
             tensor_seconds,
+            idenso_calls: 1,
             survivors: BTreeMap::new(),
         });
     }
@@ -2072,6 +2080,7 @@ fn prepare(
         contract_seconds,
         split_seconds,
         tensor_seconds,
+        idenso_calls: 1,
         survivors: marker_survivors(value),
     })
 }
@@ -2477,6 +2486,8 @@ fn evaluate_prepared(
         reduced_monomials: prepared.reduced_monomials,
         contract_seconds: prepared.contract_seconds,
         split_seconds: prepared.split_seconds,
+        tensor_seconds: prepared.tensor_seconds,
+        idenso_calls: prepared.idenso_calls,
         evaluate_seconds,
         lower_seconds,
         reduce_seconds,

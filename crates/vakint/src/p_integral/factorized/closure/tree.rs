@@ -116,6 +116,7 @@ pub(super) fn prepare(
         contract_seconds,
         split_seconds: started.elapsed().as_secs_f64(),
         tensor_seconds: 0.0,
+        idenso_calls: 1,
         survivors: BTreeMap::new(),
     })
 }
@@ -158,6 +159,7 @@ pub(super) fn prepare_expanded(
         contract_seconds,
         split_seconds: started.elapsed().as_secs_f64(),
         tensor_seconds: 0.0,
+        idenso_calls: 1,
         survivors: BTreeMap::new(),
     })
 }
