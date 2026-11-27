@@ -1229,3 +1229,134 @@ fn linear_staged_certificate_counts_the_pole_of_the_coefficients() {
         );
     }
 }
+
+// ------------------------------------- review of 6ce9a8fd3b (lane-stages/cr item 3)
+
+/// ITEM 3 (lane-stages/cr), the review of `6ce9a8fd3b` (the staged linear
+/// entry drops terms whose C_j expands to exactly 0): (a) every C_j zero
+/// with a TRUNCATED certificate (the case that was refused before) gives an
+/// EMPTY capture that states its inputs certified; a bucket of it alone
+/// finalises (requiring stated inputs) to an exact zero, and beside another
+/// capture changes nothing (same series) — an exact zero, not a missing
+/// record; (b) some C_j zero: staged = immediate linear exactly; (c) the
+/// zero test is made after `D -> 4 - 2ε`: a C_j = D − 4 (zero only at
+/// D = 4) is NOT dropped and gives the immediate value with D = 4 − 2ε.
+#[test]
+fn linear_entry_drops_exactly_zero_coefficients_only() {
+    use crate::p_integral::factorized::{
+        ValidatedRecord, evaluate_validated_closure_linear, lower_factorized_closure_staged_linear,
+    };
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let epsilon = Atom::var(settings_symbol(&settings.epsilon_symbol));
+    let truncated = || LowerOptions {
+        remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+        inputs: InputValidity::PerInput(vec![InputCertificate::ExactThrough(1)]),
+        ..LowerOptions::default()
+    };
+    let bucket = |captures: Vec<LoweredCapture>| {
+        reduce_and_finalize_bucket(
+            &VAKINT,
+            &settings,
+            captures.into_iter().map(Ok),
+            &ReduceOptions::default(),
+            &FinalizeOptions::new(-1).requiring_stated_inputs(),
+        )
+        .unwrap()
+        .series
+    };
+    for value in [fixture("Q-L2-ir-hard-Q_L2_17-id3"), record(ZERO_LOOP_FIXTURES[0].1)] {
+        let name = value.label.clone();
+        let prefactor = value.prefactor.total();
+        let staged_with = |c: &mut dyn FnMut(usize, &Atom) -> Atom, options: &LowerOptions| {
+            lower_factorized_closure_staged_linear(
+                &VAKINT,
+                &settings,
+                std::slice::from_ref(&value),
+                std::slice::from_ref(&prefactor),
+                options,
+                &mut |_, t| Ok(c(0, t)),
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error}"))
+        };
+        // (a) every C_j zero
+        let (empty, stats) = staged_with(&mut |_, _| Atom::Zero, &truncated());
+        assert!(empty.is_empty(), "{name}: an all-zero record captures nothing");
+        assert_eq!(empty.exact_through_bound(), None, "{name}");
+        assert_eq!(empty.header().input_validity(), INPUTS_CERTIFIED, "{name}");
+        assert_eq!(stats.factorized.len(), 1, "{name}: the record is accounted");
+        assert_eq!(stats.factorized[0].patterns, 0, "{name}");
+        assert_eq!(stats.accounting.inputs, 0, "{name}: nothing was lowered");
+        let alone = bucket(vec![empty.clone()]);
+        assert!(alone.to_atom().is_zero(), "{name}: the bucket of the empty capture is zero");
+        let mut seen = Vec::<Atom>::new();
+        let (other, _) = staged_with(
+            &mut |_, t| {
+                let j = seen.iter().position(|s| s == t).unwrap_or_else(|| {
+                    seen.push(t.clone());
+                    seen.len() - 1
+                });
+                Atom::num(j as i64 + 3)
+            },
+            &truncated(),
+        );
+        assert!(!other.is_empty(), "{name}");
+        assert_eq_exact(
+            &format!("{name}: beside another capture"),
+            &bucket(vec![other.clone()]).to_atom(),
+            &bucket(vec![other, empty]).to_atom(),
+        );
+        // (b) and (c) against the immediate linear value
+        let validated = ValidatedRecord::new(value.clone()).unwrap();
+        let FactorizedKind::Closure(spec) = &value.kind else {
+            panic!("not a closure record");
+        };
+        let complete = immediate_truncation(&settings, &value).unwrap_or_else(|| {
+            closure_settings(&settings, &value, spec).unwrap().2 - value.loops() as i64 - 1
+        });
+        let dimension = Atom::var(value.dimension);
+        let in_epsilon = Atom::num(4) - Atom::num(2) * &epsilon;
+        let cases: [(&str, Box<dyn Fn(usize) -> Atom>); 2] = [
+            (
+                "some zero",
+                Box::new(|j: usize| if j % 2 == 0 { Atom::Zero } else { Atom::num(j as i64 + 1) }),
+            ),
+            ("D - 4", Box::new(|j: usize| (&dimension - Atom::num(4)) * Atom::num(j as i64 + 1))),
+        ];
+        for (what, coefficient) in cases {
+            let mut structures = Vec::<Atom>::new();
+            let mut index = |t: &Atom| match structures.iter().position(|s| s == t) {
+                Some(j) => j,
+                None => {
+                    structures.push(t.clone());
+                    structures.len() - 1
+                }
+            };
+            let expected = evaluate_validated_closure_linear(
+                &VAKINT,
+                &settings,
+                &validated,
+                &prefactor,
+                &mut |t| Ok(coefficient(index(t))),
+            )
+            .unwrap()
+            .value
+            .replace(dimension.clone())
+            .with(in_epsilon.clone())
+            .expand();
+            let (capture, _) = staged_with(&mut |_, t| coefficient(index(t)), &exact());
+            if what == "D - 4" {
+                assert!(!capture.is_empty(), "{name}: D - 4 was dropped");
+            }
+            let (reduced, _) =
+                reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).unwrap();
+            let bound = capture.exact_through_bound().map_or(64, |b| b.min(64));
+            let (series, _) =
+                finalize(&VAKINT, &settings, &reduced, &FinalizeOptions::new(bound)).unwrap();
+            assert_eq_exact(
+                &format!("{name}: {what}"),
+                &truncate(&settings, &expected, complete),
+                &series.truncated(complete).to_atom(),
+            );
+        }
+    }
+}
