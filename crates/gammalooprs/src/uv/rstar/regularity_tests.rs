@@ -375,8 +375,8 @@ fn a_propagator_power_cannot_carry_a_pole() -> Result<()> {
     Ok(())
 }
 
-/// Entries compensation, root_normalisation, moment_reduction: the fixed
-/// factors have no excess (the compensation polynomial, 1/(d−1), 1/(i q²)
+/// Entries root_normalisation, moment_reduction: the fixed
+/// factors have no excess (1/(d−1), 1/(i q²)
 /// with an ε-free invariant, the rank-two vacuum reduction 1/d); a closed
 /// trace contracts to d = 4−2ε.
 #[test]
@@ -384,23 +384,6 @@ fn the_fixed_normalisations_are_regular() -> Result<()> {
     crate::initialisation::test_initialise()?;
     use crate::utils::GS;
     let d = Atom::var(GS.dim);
-    for a in [-2_i64, 0, 1, 3] {
-        for (loops, order, degree) in [(1, 0, 2), (2, 1, 3), (3, 0, 4)] {
-            let factor = super::super::top_mass::compensation_factor(
-                super::super::top_mass::TopMassTerms::Keep,
-                a,
-                loops,
-                order,
-                degree,
-                GS.dim_epsilon,
-            );
-            assert_eq!(
-                regularity::certified_excess(Factor::Compensation, &factor),
-                Ok(Some(0)),
-                "{factor}"
-            );
-        }
-    }
     let q2 = symbolica::parse!("irh_r5_test::q2");
     for regular in [
         Atom::one() / (&d - Atom::num(1)),

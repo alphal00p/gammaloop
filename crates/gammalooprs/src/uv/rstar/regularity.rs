@@ -112,7 +112,8 @@ use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use crate::{utils::GS, uv::approx::integrated::Integrated};
 
 /// Every factor that enters the child route's product `h_j · z_j · closure
-/// · compensation · root projection` (the closed list of the module doc).
+/// · root projection` (the closed list of the module doc; lane-taylor D2: no
+/// compensation factor, the top outer order at the fixed mass).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Factor {
     QuotientVertexNumerator,
@@ -127,7 +128,6 @@ pub enum Factor {
     RootNormalisation,
     RootProjector,
     RowInsertion,
-    Compensation,
     MomentReduction,
     AdditionalNormalisation,
     VakintNormalisation,
@@ -151,7 +151,7 @@ pub struct Entry {
 /// THE closed list: every factor of the product, where it is multiplied and
 /// how it is certified. A factor not named here is refused
 /// ([`Refusal::OutsideList`]).
-pub const FACTORS: [Entry; 17] = [
+pub const FACTORS: [Entry; 16] = [
     Entry {
         factor: Factor::QuotientVertexNumerator,
         name: "quotient_vertex_numerator",
@@ -235,13 +235,6 @@ pub const FACTORS: [Entry; 17] = [
         multiplied: "E_j of each row, the decorated quotient's insertion (Evaluation::ir_forest)",
         certified: "round 8b (C4): ε-free by construction (a leaf of the hard numerator's tensor structure, its scalars in h_j: moments::hard_moments), checked on every returned row (depth::eps_free); a row that is not declines (insertion_not_eps_free); a dropped row has a vanishing coefficient at depth B",
         witness: "depth_tests::a_row_without_a_known_bound_is_refused_after_the_first_depth",
-    },
-    Entry {
-        factor: Factor::Compensation,
-        name: "compensation",
-        multiplied: "Σ_k (-1)^k binom(a-εL, k) of the fixed-mass outer Taylor step (top_mass::compensation_factor)",
-        certified: "a polynomial in ε by construction",
-        witness: "depth_tests::round5::the_fixed_normalisations_are_regular",
     },
     Entry {
         factor: Factor::MomentReduction,
@@ -1313,7 +1306,7 @@ fn quotient_factors(
 
 /// The certificate of one IR correction (round 8b): `L_q` and the declared
 /// orders of every factor that multiplies the quotient side of the product
-/// `h_j · z_j · closure · compensation · root projection`, each on its own:
+/// `h_j · z_j · closure · root projection`, each on its own:
 /// * every quotient vertex and edge numerator (`k_v`, the decorated
 ///   quotient's integrand);
 /// * the root closure (`k_closure`);
@@ -1329,7 +1322,7 @@ fn quotient_factors(
 /// quotient excess). The hard numerator is checked for its grammar only (its
 /// scalar poles are `h_j`'s, exact through `ε^(B−1)` once d = 4 − 2ε before
 /// the truncation, C1). `ω`, the hard loops, the rows `E_j` (ε-free by
-/// construction, asserted per row), the compensation and the tensor finish
+/// construction, asserted per row) and the tensor finish
 /// add nothing (TOPOLOGICAL-BOUND.md section 2).
 pub(super) fn certify_graph_correction(
     graph: &crate::graph::Graph,
