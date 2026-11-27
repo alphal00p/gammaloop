@@ -1837,7 +1837,7 @@ fn a_truncated_zero_of_a_loop_free_pattern_keeps_its_witness() {
             std::slice::from_ref(&value),
             &[prefactor],
             &options(certificate),
-            &mut |_, _| Ok(Atom::num(1)),
+            &mut |_, _, _| Ok(Atom::num(1)),
         )
     };
     let bucket = |capture: LoweredCapture, order: i64| {
@@ -1920,7 +1920,7 @@ fn factorised_bounds_are_a_function_of_the_multiset_on_random_merge_trees() {
             std::slice::from_ref(value),
             &[value.prefactor.total()],
             &options(certificate),
-            &mut |_, _| Ok(Atom::num(1)),
+            &mut |_, _, _| Ok(Atom::num(1)),
         )
         .unwrap_or_else(|error| panic!("{}: {error}", value.label))
         .0
