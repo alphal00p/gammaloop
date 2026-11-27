@@ -96,6 +96,7 @@
       "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
+      "feynkit-uv",
       "idenso",
       "linnest",
       "linnet",
@@ -376,6 +377,9 @@
       "feynkit-observables": [],
       "feynkit-tensor": [],
       "feynkit-ufo": [],
+      "feynkit-uv": [
+        "svg"
+      ],
       "idenso": [],
       "linnest": [
         "svg"
@@ -805,6 +809,7 @@
       "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
+      "feynkit-uv",
       "gammaloop-workspace-hack",
       "idenso",
       "kurvst",
@@ -844,6 +849,8 @@
       "feynkit-model",
       "gammaloop-workspace-hack",
       "idenso",
+      "kurvst",
+      "linnest",
       "linnet",
       "spenso",
       "spenso-macros",
@@ -1169,6 +1176,7 @@
       "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
+      "feynkit-uv",
       "gammaloop-workspace-hack",
       "idenso",
       "kurvst",
@@ -1210,6 +1218,8 @@
       "feynkit-model",
       "gammaloop-workspace-hack",
       "idenso",
+      "kurvst",
+      "linnest",
       "linnet",
       "spenso",
       "spenso-hep-lib",
@@ -1565,6 +1575,7 @@
       "feynkit-observables",
       "feynkit-tensor",
       "feynkit-ufo",
+      "feynkit-uv",
       "idenso",
       "linnest",
       "linnet",
@@ -1882,6 +1893,9 @@
       "feynkit-observables": [],
       "feynkit-tensor": [],
       "feynkit-ufo": [],
+      "feynkit-uv": [
+        "svg"
+      ],
       "idenso": [],
       "linnest": [
         "svg"
