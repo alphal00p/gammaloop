@@ -4708,11 +4708,27 @@ impl FactorizedNumerator {
                 true
             });
         }
+        // lane sites (`insertion_mass_symbol`): a closure record's REFERENCE
+        // mass may occur in an insertion — a UV child's Δ computed at the
+        // reference mass (a quadratically divergent child: M² terms). The
+        // closure substitutes it everywhere, insertions included (R -> M_aux²
+        // fixed, (1 - λ²) M_aux² compensated), exactly as R*'s outer Taylor
+        // step treats the child insertions; any other mass stays refused.
+        let reference = match &self.kind {
+            FactorizedKind::Closure(spec) => match spec.mass_squared.as_view() {
+                AtomView::Var(v) => Some(v.get_symbol()),
+                _ => None,
+            },
+            _ => None,
+        };
         let mut found = None;
         atom.visitor(&mut |part| {
             if let AtomView::Var(v) = part {
                 let symbol = v.get_symbol();
                 let name = symbol.get_name();
+                if Some(symbol) == reference {
+                    return true;
+                }
                 if masses.contains(name)
                     || name.ends_with("::rstar_reference_mass_squared")
                     || name.ends_with("::rstar_mass_squared")

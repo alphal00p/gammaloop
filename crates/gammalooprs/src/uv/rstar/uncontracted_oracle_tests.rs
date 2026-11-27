@@ -1120,21 +1120,33 @@ fn site_rr2_with_the_fixture_delta_equals_its_value() -> Result<()> {
     })
 }
 
-/// A mass symbol inside a child counterterm (the auxiliary mass, then the
-/// reference mass R) that momentum conservation cannot remove: declined
-/// `insertion_mass_symbol`, no value (the hook then takes today's path).
+/// A mass symbol inside a child counterterm that momentum conservation
+/// cannot remove: the AUXILIARY mass is declined `insertion_mass_symbol`
+/// (no value, no text); the REFERENCE mass R is admitted (lane sites: vakint
+/// substitutes R everywhere, insertions included) and the record evaluates.
 #[test]
 fn site_mass_symbol_in_an_insertion_declines() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         assume_defaults()?;
         let case = l4_40()?;
-        for mass in [auxiliary_mass(), Atom::var(*REFERENCE_MASS_SQUARED)] {
+        for (mass, admitted) in [
+            (auxiliary_mass(), false),
+            (Atom::var(*REFERENCE_MASS_SQUARED), true),
+        ] {
             let mut deltas = deltas_of(&case);
             for delta in deltas.values_mut() {
                 *delta = &*delta * (Atom::num(1) + &mass);
             }
             let attempt = site_attempt(&case, &deltas, None, None)?;
+            if admitted {
+                ensure!(
+                    attempt.value().is_some() && attempt.text.is_some(),
+                    "mass {mass}: outcome {:?}",
+                    attempt.outcome
+                );
+                continue;
+            }
             ensure!(
                 declined_code(&attempt).as_deref() == Some("insertion_mass_symbol"),
                 "mass {mass}: outcome {:?}",
