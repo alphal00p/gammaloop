@@ -5712,3 +5712,88 @@ fn the_pole_memo_returns_the_computed_pole_keyed_by_everything_it_reads() {
         assert_eq!(value.insertion_pole_order(epsilon).unwrap(), direct);
     }
 }
+
+/// ITEM 1 (lane-stages/cr), the closing line alone (closure/tadpole.rs, lane
+/// sites' site 2): the staged entry captures the one-loop massive tadpole
+/// (the closure with an empty cut graph: a loop-free cut, lowered by the
+/// ordinary twin into a `Local` remnant, no reduction key), and capture →
+/// d) → e) equals the immediate entry exactly — the bare closing line at
+/// degree 0, and with a numerator in the loop and external momenta at
+/// degree 2.
+#[test]
+fn the_massive_tadpole_closure_is_captured_staged() {
+    use crate::p_integral::stages::{
+        FinalizeOptions, InputValidity, LowerOptions, ReduceOptions, RemnantReason, finalize,
+        reduce,
+    };
+    let tadpole = |degree: u32, factor: &str| {
+        record(
+            "one loop, the closing line alone",
+            1,
+            vec![Some(20)],
+            vec![
+                line(3, 1, 1, &[1, 0], R),
+                leg(20, 1, true, &[0, 1]),
+                leg(21, 1, false, &[0, 1]),
+            ],
+            vec![vertex(1, factor)],
+            Vec::new(),
+            None,
+            3,
+            taylor(degree, vec![20, 21], false),
+            false,
+        )
+    };
+    let numerator = format!(
+        "3 + {}*{}*{METRIC}({},{}) + {}*{}*{METRIC}({},{})",
+        q(20, &hedge(120)),
+        q(21, &hedge(121)),
+        hedge(120),
+        hedge(121),
+        q(3, &hedge(122)),
+        q(3, &hedge(123)),
+        hedge(122),
+        hedge(123)
+    );
+    let vakint = Vakint::new().unwrap();
+    let settings = settings();
+    for (name, value) in [
+        ("bare, degree 0", tadpole(0, "")),
+        ("numerator, degree 2", tadpole(2, &numerator)),
+    ] {
+        value.validate().unwrap();
+        let immediate = evaluate_factorized_closure(
+            &vakint,
+            &settings,
+            std::slice::from_ref(&value),
+            &[Atom::num(1)],
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .value
+        .expand();
+        assert!(!immediate.is_zero(), "{name}");
+        let options = LowerOptions {
+            inputs: InputValidity::AllExact,
+            ..LowerOptions::default()
+        };
+        let (capture, stats) = crate::p_integral::factorized::lower_factorized_closure_staged(
+            &vakint,
+            &settings,
+            std::slice::from_ref(&value),
+            &[Atom::num(1)],
+            &options,
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(capture.size().rows, 0, "{name}: the empty cut graph has no reduction key");
+        assert!(
+            capture.remnant().counts.get(&RemnantReason::Local).is_some_and(|n| *n > 0),
+            "{name}: {:?}",
+            capture.remnant().counts
+        );
+        assert_eq!(stats.accounting.via_ordinary, 0, "{name}");
+        let bound = capture.exact_through_bound().unwrap();
+        let (reduced, _) = reduce(&vakint, &settings, &capture, &ReduceOptions::default()).unwrap();
+        let (series, _) = finalize(&vakint, &settings, &reduced, &FinalizeOptions::new(bound)).unwrap();
+        assert_eq!(series.to_atom().expand(), immediate, "{name}");
+    }
+}
