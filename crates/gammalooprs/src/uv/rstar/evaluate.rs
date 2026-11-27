@@ -3141,7 +3141,13 @@ impl<'a> Evaluation<'a> {
             match built {
                 Err(finished) => finished,
                 Ok(pending) => {
-                    let captured = if self.terminal.is_some() {
+                    // a zero-loop record (lane sites) has no integral: vakint
+                    // evaluates it by the immediate entry only
+                    let zero_loop = term.remainder.loops == 0;
+                    if zero_loop && let Some(slot) = self.terminal.as_mut() {
+                        slot.note_ir_term_immediate(super::sink::IrImmediate::ZeroLoop);
+                    }
+                    let captured = if self.terminal.is_some() && !zero_loop {
                     // Terminal sink, THE capture point of a claimed root's IR
                     // correction (lane-sink cp): the record is lowered by
                     // vakint's staged linear entry with the same coefficient

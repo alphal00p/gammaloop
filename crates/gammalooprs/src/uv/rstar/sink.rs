@@ -259,6 +259,9 @@ pub struct TermCapture {
 /// Why an IR hard term of a claimed root is evaluated immediately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum IrImmediate {
+    /// A zero-loop record: no integral; vakint's staged entry refuses it by
+    /// design (the immediate entry evaluates it).
+    ZeroLoop,
     /// The correction is not on the linear route.
     OffLinear,
     /// The record builder declined the record.
@@ -315,8 +318,8 @@ pub struct RootStats {
     pub fc_tensor_reduce_s: f64,
     pub fc_lower_s: f64,
     /// The root's IR work evaluated immediately: every IR hard term that is
-    /// not captured (since the linear form, lane-sink cp: terms off the
-    /// linear route, declined records, non-scalar C_j). With
+    /// not captured (since the linear form, lane-sink cp: zero-loop records,
+    /// terms off the linear route, declined records, non-scalar C_j). With
     /// `ordinary_immediate`, 0 means the root captures completely. (The
     /// soft-side coefficients C_j are immediate by design and not counted.)
     pub ir_corrections_immediate: u32,
@@ -328,8 +331,10 @@ pub struct RootStats {
     /// Of `ir_terms_immediate`: terms with a non-scalar soft-side coefficient
     /// (not admitted by vakint's staged linear entry).
     pub ir_non_scalar: u32,
-    /// Of `ir_terms_immediate`, by reason: terms off the linear route,
-    /// records declined (zero-loop terms have a record since lane sites).
+    /// Of `ir_terms_immediate`, by reason: zero-loop records (lane sites; no
+    /// integral, vakint evaluates them by the immediate entry only), terms
+    /// off the linear route, records declined.
+    pub ir_immediate_zero_loop: u32,
     pub ir_immediate_off_linear: u32,
     pub ir_immediate_declined: u32,
     /// The root's ordinary remainders whose record the builder declined by
@@ -1187,6 +1192,7 @@ impl RootSlot {
     /// share reads: complete capture = it and `ordinary_immediate` are 0).
     pub(super) fn note_ir_term_immediate(&mut self, why: IrImmediate) {
         match why {
+            IrImmediate::ZeroLoop => self.stats.ir_immediate_zero_loop += 1,
             IrImmediate::OffLinear => self.stats.ir_immediate_off_linear += 1,
             IrImmediate::Declined => self.stats.ir_immediate_declined += 1,
             IrImmediate::NonScalar => {}
