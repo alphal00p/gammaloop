@@ -1886,7 +1886,7 @@ pub(crate) fn epsilon_coefficient(
     match view {
         AtomView::Num(_) => {
             // a real rational of any spelling (machine-size or Large):
-            // `coefficient` refuses one beyond 128 bits (lane-rows2 refusal A)
+            // `coefficient` takes it at any size (R15-2; lane-rows2 refusal A)
             let value = match parts::rational(view) {
                 Some(value) => fraction(value),
                 None => match view {

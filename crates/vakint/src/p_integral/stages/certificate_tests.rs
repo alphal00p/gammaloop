@@ -877,3 +877,44 @@ fn native_coefficients_beyond_128_bits_round_trip() {
     };
     assert_eq_exact("1/(2^127-1) numerator", &value(&reference).expand(), &value(&big).expand());
 }
+
+/// R15-2, the rest of the reviewer's close condition: MERGING and several
+/// Horner rounds. Two lowered captures of one record scaled by i128::MAX and
+/// by i128::MAX² (77 digits) are merged (coefficients (i128::MAX +
+/// i128::MAX²) × the unit ones), written and read back as a LOWERED file
+/// (the same bytes), reduced and read back as a reduced file; and the two
+/// reduced captures merged, written and read back (the same bytes). Both
+/// finalise to (i128::MAX + i128::MAX²) × the unit result.
+#[test]
+fn native_coefficients_beyond_128_bits_survive_merging_and_lowered_files() {
+    let retain = settings(4, LoopNormalizationFactor::FMFTandMATAD, RustRedMasterMode::Retain);
+    let max = Rational::from(i128::MAX);
+    let square = &max * &max;
+    let total = &max + &square;
+    let finalised =
+        |reduced: &ReducedCapture| finalize(&VAKINT, &retain, reduced, &FinalizeOptions::new(0)).unwrap().0.to_atom();
+    let reduced_of = |capture: &LoweredCapture| reduce(&VAKINT, &retain, capture, &ReduceOptions::default()).unwrap().0;
+    for text in ["topo(P1L(p(1),2,1))", "topo(P2L(p(1),2,1,1,1,1))"] {
+        let unit = lower_closures(&retain, &[(closure(), parse(text))], &with_inputs(InputValidity::AllExact)).unwrap();
+        let expected = (Atom::num(total.clone()) * finalised(&reduced_of(&unit))).expand();
+        let (mut a, mut b) = (unit.clone(), unit.clone());
+        a.scale(&max).unwrap();
+        b.scale(&square).unwrap();
+        // lowered merge -> lowered file -> reduced file
+        let bytes = bytes_of(&merged(&a, &b));
+        let back = LoweredCapture::read(&VAKINT, &mut bytes.as_slice())
+            .unwrap_or_else(|error| panic!("{text}: the lowered file of the merged capture: {error}"));
+        assert!(bytes_of(&back) == bytes, "{text}: the lowered file is not reproduced");
+        let reduced = ReducedCapture::read(&VAKINT, &mut reduced_bytes(&reduced_of(&back)).as_slice())
+            .unwrap_or_else(|error| panic!("{text}: the reduced file of the merged capture: {error}"));
+        assert_eq_exact(text, &expected, &finalised(&reduced).expand());
+        // reduced merge -> reduced file
+        let mut sum = reduced_of(&a);
+        sum.absorb(reduced_of(&b)).unwrap();
+        let bytes = reduced_bytes(&sum);
+        let back = ReducedCapture::read(&VAKINT, &mut bytes.as_slice())
+            .unwrap_or_else(|error| panic!("{text}: the reduced file of the reduced merge: {error}"));
+        assert!(reduced_bytes(&back) == bytes, "{text}: the merged reduced file is not reproduced");
+        assert_eq_exact(text, &expected, &finalised(&back).expand());
+    }
+}
