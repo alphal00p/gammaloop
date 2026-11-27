@@ -26,7 +26,7 @@ use std::{
     sync::LazyLock,
 };
 
-use eyre::{Result, ensure, eyre};
+use eyre::{Result, eyre};
 use linnet::half_edge::{
     involution::{EdgeIndex, HedgePair},
     subgraph::{Inclusion, InternalSubGraph, ModifySubSet, SuBitGraph, SubSetLike, SubSetOps},
@@ -223,25 +223,18 @@ pub(crate) fn remainder_basis(
 ) -> Result<LoopMomentumBasis> {
     // lane-onegraph (ported onto num-est at the consolidation): a tagged
     // skeleton vertex carries (−Q²/μ²)^(−mε) on its line; the boundary
-    // momenta are routed around such lines (the first component of the
-    // enumeration key), so the line weight sees loop momenta only and is
-    // never Taylor-expanded in an outer momentum. Value neutral (R* is
-    // routing independent); without tagged lines the key is unchanged.
+    // momenta are preferably routed around such lines (the first component
+    // of the enumeration key: fewer Taylor terms). Where no routing avoids
+    // them (two holes covering a loop), the marked line carries the external
+    // momentum and vakint's Taylor step expands it (the line at power n + mε
+    // in the denominator series, lane-stages/ep d7f20ade55). Value neutral (R*
+    // is routing independent); without tagged lines the key is unchanged.
     let avoid = analytic_line_edges(graph, &outer.subtract(&shrunken.filter));
     let lmb = match guided_shrunken_sub_lmb(graph, outer, shrunken, externals.clone(), marked, numerator, &avoid)? {
         Some(lmb) => lmb,
         // No guide (a remainder without boundary flow): the production basis.
         None => graph.shrunken_sub_lmb(outer, shrunken, externals).map_err(|e| eyre!("{e}"))?,
     };
-    // No tagged-vertex line may carry an external momentum.
-    for &edge in &avoid {
-        ensure!(
-            lmb.ext_atom::<symbolica::atom::Atom>(edge, crate::utils::GS.emr_mom, &[], true)
-                .is_zero(),
-            "{}: the tagged-vertex line {edge:?} carries an external momentum and no routing avoids it",
-            graph.name
-        );
-    }
     Ok(lmb)
 }
 

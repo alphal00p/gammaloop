@@ -3175,6 +3175,34 @@ impl RStarIntegrand {
         // 4 − 2ε first.
         let numerator = Integrated::regulated_for_expansion(&numerator, "physical_integral_input")?
             .into_owned();
+        // lane-onegraph: a massless remainder through which no external
+        // momentum flows has no scale: zero in dimensional regularisation
+        // (the integer-power path gets the same zero from vakint's scaleless
+        // rule; the line-weight marker path needs a p-integral's external
+        // momentum to read the lines, so it is decided here).
+        let has_scale = self
+            .graph
+            .iter_edges_of(&self.region.remaining)
+            .filter(|(pair, _, _)| matches!(pair, HedgePair::Paired { .. }))
+            .any(|(_, edge, _)| {
+                !self.basis.ext_atom::<Atom>(edge, GS.emr_mom, &[], true).is_zero()
+            });
+        if !has_scale && numerator.contains_symbol(GS.dim_epsilon) && propagators.contains_symbol(S.prop) {
+            let marked = {
+                let mut found = false;
+                numerator.visitor(&mut |part| {
+                    found |= matches!(part, AtomView::Pow(p) if p.get_exp().contains_symbol(GS.dim_epsilon)
+                        && !matches!(p.get_exp(), AtomView::Num(_)));
+                    !found
+                });
+                found
+            };
+            if marked {
+                timing.conversion = timing.lap();
+                drop(conversion_stage);
+                return Ok(Atom::Zero);
+            }
+        }
         let input = vakint::p_integral::with_analytic_line_powers(
             numerator,
             function!(S.topo, propagators),

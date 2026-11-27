@@ -205,6 +205,18 @@ fn is_marker(symbol: Symbol) -> bool {
     symbol == closing_marker() || marker_edge(symbol).is_some()
 }
 
+thread_local! {
+    /// marked edge -> the line of its series class that survives the cut
+    /// graph's normalisation (filled by [`marked_lines`] per record).
+    static MARKER_SURVIVORS: std::cell::RefCell<std::collections::BTreeMap<usize, usize>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+/// The surviving line of a marked edge's series class ([`marked_lines`]).
+fn marker_survivor(edge: usize) -> usize {
+    MARKER_SURVIVORS.with(|map| map.borrow().get(&edge).copied().unwrap_or(edge))
+}
+
 /// The edge of a line-marker symbol ([`line_marker`]).
 fn marker_edge(symbol: Symbol) -> Option<usize> {
     symbol
@@ -302,6 +314,26 @@ fn marked_lines(value: &FactorizedNumerator, factor: &Atom, closing: usize, tayl
             );
             return;
         }
+        // Lines of equal loop momentum (up to sign) are merged in series by the
+        // cut graph's normalisation after the Taylor step, which keeps the
+        // first of each class in edge order (`PGraph::normalize`). The marker
+        // keeps its OWN edge (the Taylor step expands it with that line's
+        // momentum, d7f20ade55); the surviving line of its class is recorded
+        // for the ε-family lowering ([`marker_survivor`]; lane-onegraph).
+        let own = &edge.momentum[..loops];
+        let negated = own.iter().map(|c| -c).collect::<Vec<_>>();
+        let survivor = value
+            .edges
+            .iter()
+            .filter(|other| {
+                !other.is_external()
+                    && other.mass_squared.is_zero()
+                    && (other.momentum[..loops] == *own || other.momentum[..loops] == negated[..])
+            })
+            .map(|other| other.id)
+            .min()
+            .unwrap_or(edge.id);
+        MARKER_SURVIVORS.with(|map| map.borrow_mut().insert(edge.id, survivor));
         **out = Atom::var(line_marker(edge.id)).pow(Atom::num(m));
     });
     match error {
@@ -2468,17 +2500,29 @@ fn lower_prepared_boundary(
                     continue;
                 }
                 let edge = marker_edge(*symbol).expect("a marker symbol");
+                // a marked line merged into another line of its class
+                let edge = if graph.lines.iter().any(|line| usize::try_from(line.id).ok() == Some(edge)) {
+                    edge
+                } else {
+                    marker_survivor(edge)
+                };
                 if !graph.lines.iter().any(|line| usize::try_from(line.id).ok() == Some(edge)) {
                     return Err(invalid(format!(
                         "the marked edge {edge} is no propagator of the cut graph {topology}"
                     )));
                 }
                 let units = u8::try_from(power).map_err(|_| invalid(format!("{power} ε units")))?;
-                marks.insert(edge as i64, units);
+                let entry = marks.entry(edge as i64).or_insert(0);
+                *entry = entry.checked_add(units).ok_or_else(|| invalid(format!("{power} ε units")))?;
                 total += power as i64;
             }
-            let frame = crate::p_integral::eps_family::eps_frame(&handle, &graph, &marks)
-                .map_err(|reason| invalid(format!("{reason}: {topology}")))?;
+            let frame = match crate::p_integral::eps_family::eps_frame(&handle, &graph, &marks) {
+                Ok(frame) => frame,
+                // a scaleless ε-shifted cut graph (e.g. a massless tadpole of a
+                // merged tagged line): the pattern is zero
+                Err(reason) if reason == crate::p_integral::eps_family::SCALELESS => continue,
+                Err(reason) => return Err(invalid(format!("{reason}: {topology}"))),
+            };
             let numerator = Atom::add_many(terms.iter().map(|(b, c)| &boundary.blocks[*b] * c));
             let mut stats = crate::rustred_evaluation::p_lowering::DirectStats::default();
             let folded = crate::rustred_evaluation::p_lowering::lower_frame(

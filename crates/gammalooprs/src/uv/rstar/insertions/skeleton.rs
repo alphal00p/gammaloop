@@ -772,8 +772,22 @@ impl PropagatorInsertionEvaluator {
             }
         }
         let term = scaled[1].clone();
-        let coefficients =
-            self.renormalized_insertion_core(&term, vakint, depth, Some((order, &scaled)))?;
+        // the records of the row's forest see each tagged vertex as the
+        // counterterm route does (skeleton scope, K5 provenance: a vertex
+        // whose coefficients carry ε poles is an `ins:` insertion)
+        let chains = self
+            .onegraph_skeleton_scaled(skeleton, holes, vakint, depth, 1)?
+            .map(|(_, _, chains)| chains)
+            .unwrap_or_default();
+        let provenance =
+            crate::uv::rstar::uncontracted::k5::skeleton_provenance(skeleton, &term, &chains)?;
+        let coefficients = crate::uv::rstar::expression::in_dressed_scope(|| {
+            crate::uv::rstar::expression::in_skeleton_scope(|| {
+                crate::uv::rstar::uncontracted::k5::in_skeleton_context(provenance, || {
+                    self.renormalized_insertion_core(&term, vakint, depth, Some((order, &scaled)))
+                })
+            })
+        })?;
         let row = project_two_point_order(&term, &coefficients, depth, order)?;
         let mut truncated = TwoPointRow::zero(field, order);
         for (k, values) in row.coefficients.iter().enumerate() {
