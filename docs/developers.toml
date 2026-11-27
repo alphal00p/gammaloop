@@ -1067,7 +1067,7 @@ anchor = "pub struct SymbolicTensor<S = OrderedStructure<LibraryRep, AbstractInd
 # ordered/scalar intake, invalid-multiplicity rejection (panic for new_scalar),
 # and canonical named result interfaces for wrapping and negation, with positional
 # bindings retained. This source review adds no scientific qualification.
-digest = "99cca3b376185cb52b7374595ef6ee52c2ae66cf"
+digest = "16e19521841a0bdd9cf9eefac77b410d8641a528"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/indexed.rs"
@@ -1255,7 +1255,7 @@ anchor = "pub(crate) struct CollectedOutput"
 # Reviewed 2026-11-30: Preserved scalar sums with integer powers and exact
 # complex phases cancel cumulatively per tensor sector under bounded term and
 # signed-exponent gates, pruning vanished sectors from the emitted polynomial.
-digest = "d8cb03273be4df94fb500d409b3aa150b1546a9a"
+digest = "86361ef33f15a941ef0e2820569254ebf1dd865a"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/collection.rs"
@@ -1269,7 +1269,7 @@ end_anchor = "    fn collection_observations("
 # independently scoped parser-lowered power arms in both collection modes,
 # retained subgraph history and scalar-local versus repeated public power uses.
 # The existing range and frontier/refusal boundaries remain; no new physics claim.
-digest = "8f4fa1170ddf1173dbfa3298209428ba24c9ae72"
+digest = "49af200c6f7e23b021fdf09e50a5c15e3ffe1df2"
 
 [[section.note]]
 id = "idenso-form-color-dirac-source-map"

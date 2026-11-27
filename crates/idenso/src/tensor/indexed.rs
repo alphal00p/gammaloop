@@ -205,7 +205,7 @@ impl IndexedTensor {
     }
 
     /// Route a producer-known momentum head to a scalar linear combination
-    /// of components of the same head. The producer can change momentum owners
+    /// of rank-one constructors. The producer can change momentum owners
     /// and weights. It must preserve the exact written port or concrete component,
     /// including its dimension, and introduce no new tensor indices. A label-only
     /// momentum in scalar metadata can change its owner or scalar weight too.
