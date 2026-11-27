@@ -574,9 +574,43 @@ pub fn restore_static_scalars(value: &Atom, truncate_at: Option<i64>) -> Result<
     }
     let out = out.expand();
     match truncate_at {
-        Some(top) if !out.is_zero() => Ok(out.series(GS.dim_epsilon, 0, top)?.to_atom().expand()),
+        Some(top) if !out.is_zero() => drop_explicit_eps_above(&out, top),
         _ => Ok(out),
     }
+}
+
+/// The terms of an expanded value whose explicit integer power of ε is at most
+/// `top` (factors with ε inside a non-integer exponent, e.g. (p²)^(−ε), are
+/// left alone: such a term contributes only at orders >= its explicit power, so
+/// dropping the terms above `top` keeps every order <= top exactly). For a
+/// polynomial in ε this is the series truncation at `top`.
+fn drop_explicit_eps_above(value: &Atom, top: i64) -> Result<Atom> {
+    let eps = GS.dim_epsilon;
+    let terms = match value.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+        _ => vec![value.clone()],
+    };
+    let mut kept = Vec::with_capacity(terms.len());
+    for term in terms {
+        let mut power = 0i64;
+        let factors = match term.as_view() {
+            AtomView::Mul(m) => m.iter().map(|f| f.to_owned()).collect::<Vec<_>>(),
+            _ => vec![term.clone()],
+        };
+        for factor in factors {
+            match factor.as_view() {
+                AtomView::Var(v) if v.get_symbol() == eps => power += 1,
+                AtomView::Pow(p) if matches!(p.get_base(), AtomView::Var(v) if v.get_symbol() == eps) => {
+                    power += i64::try_from(p.get_exp()).map_err(|_| eyre!("a non-integer power of ε in a restored value"))?;
+                }
+                _ => {}
+            }
+        }
+        if power <= top {
+            kept.push(term);
+        }
+    }
+    Ok(Atom::add_many(kept.iter()))
 }
 
 /// The renormalized row polynomial of one form factor, from the attached

@@ -4414,9 +4414,16 @@ pub(super) fn row_record(
     for (original, renamed) in &built.index_renames {
         value = value.replace(renamed.clone()).with(original.clone());
     }
-    // lane-rows2, the owner's form: the static insertion scalars back (a direct
-    // record is not truncated by vakint: the plain product)
-    let value = restore_record_static_scalars(&value, &built.record, &settings, &Atom::num(1))?;
+    // lane-rows2, the owner's form: the static insertion scalars back, cut at the
+    // integral's own last order ε^(terms − loops − 1): vakint expanded the direct
+    // record through `terms` Laurent terms, so no order above it is exact, and the
+    // row's own truncation (record_row) uses fewer
+    let value = if super::insertions::static_scalars_in(&value).is_empty() {
+        value
+    } else {
+        let top = i64::try_from(terms)? - i64::try_from(built.record.loops())? - 1;
+        super::insertions::restore_static_scalars(&value, Some(top))?
+    };
     let delta = counted.elapsed();
     if vakint::timing::record_log_enabled() {
         eprintln!(
