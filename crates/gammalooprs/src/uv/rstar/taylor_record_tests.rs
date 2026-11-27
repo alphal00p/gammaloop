@@ -179,3 +179,41 @@ fn a_record_naming_a_taylor_symbol_is_refused() {
         "the spectator is kept as a constant"
     );
 }
+
+/// R16-2 (review 16 finding 2): an exact zero is decided only independently of
+/// every TRUNCATED coefficient. On the B L4 skeleton root (three `ins:` holes,
+/// their two-point rows written out): (1) a hole whose truncated series reads
+/// zero is REFUSED (a bounded zero, never dropped); (2) the same zero on an
+/// ordinary vertex is an exact zero (`Ok(false)`); (3) the hole on the opaque
+/// form (its coefficient a static scalar `gammalooprs::rsigma_*`) expands as
+/// the written-out record does.
+#[test]
+fn a_hole_that_reads_zero_is_refused_not_dropped() {
+    let (name, text) = FIXTURES.iter().find(|(n, _)| *n == "B-L4-root-B_skeleton_L4_1-id1").unwrap();
+    let base = read(name, text);
+    let hole = base.insertions.first().expect("a hole insertion").vertex;
+    assert!(base.vertex(hole).is_some_and(|v| v.rule.starts_with("ins:")), "{name}: the insertion is not at an ins: vertex");
+    // (1) the hole's truncated series reads zero
+    let mut zero_hole = base.clone();
+    zero_hole.insertions[0].coefficient = Atom::Zero;
+    match expand(&mut zero_hole, Mode::Top, epsilon()) {
+        Err(decline) => assert!(decline.detail.contains("bounded zero"), "{}", decline.detail),
+        Ok(survives) => panic!("a zero hole was decided (survives = {survives}), expected a refusal"),
+    }
+    // (2) a zero ordinary vertex: an exact zero of the record
+    let ordinary = base.vertices.iter().position(|v| !v.rule.starts_with("ins:")).expect("an ordinary vertex");
+    let mut zero_vertex = base.clone();
+    zero_vertex.vertices[ordinary].factor = Atom::Zero;
+    assert_eq!(expand(&mut zero_vertex, Mode::Top, epsilon()).map_err(|d| d.detail), Ok(false));
+    // (3) the opaque form: the hole coefficient times a static scalar
+    let mut opaque = base.clone();
+    let scalar = Atom::var(symbolica::symbol!("gammalooprs::rsigma_r16test"));
+    opaque.insertions[0].coefficient = &opaque.insertions[0].coefficient * &scalar;
+    let out = expanded(name, &opaque, Mode::Top);
+    let plain = expanded(name, &base, Mode::Top);
+    let FactorizedKind::Closure(a) = &out.kind else { panic!() };
+    let FactorizedKind::Closure(b) = &plain.kind else { panic!() };
+    let (a, b) = (a.expansion.as_ref().unwrap(), b.expansion.as_ref().unwrap());
+    assert_eq!(a.blocks, b.blocks, "the opaque form has the written-out form's blocks");
+    assert_eq!(a.patterns.len(), b.patterns.len());
+}
