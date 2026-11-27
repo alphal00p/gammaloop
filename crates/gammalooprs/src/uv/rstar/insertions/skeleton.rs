@@ -640,8 +640,22 @@ impl PropagatorInsertionEvaluator {
         order: usize,
         field: HoleField,
     ) -> Result<TwoPointRow> {
-        // R8: rows are computed in their own runs, never inside a capture request
-        super::super::sink::refuse_if_requested("two_point_row")?;
+        // R8 (F20): a row entry under a capture request runs immediately with the
+        // request suspended, is never captured, and is refused only if a capture
+        // is pushed inside it
+        super::super::sink::immediate_row("two_point_row", || {
+            self.record_row_body(graph, vakint, depth, order, field)
+        })
+    }
+
+    fn record_row_body(
+        &self,
+        graph: &FeynmanDiagram,
+        vakint: &Vakint,
+        depth: usize,
+        order: usize,
+        field: HoleField,
+    ) -> Result<TwoPointRow> {
         let gl = graph.to_gamma_loop_graph(None, true)?;
         let boundary = gl.external_filter::<SuBitGraph>();
         let (external_edge, _) = RStarIntegrand::physical_external_routing(&gl, &boundary)?;
