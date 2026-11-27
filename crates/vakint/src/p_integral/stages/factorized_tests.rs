@@ -1629,3 +1629,159 @@ fn an_exact_zero_pattern_of_a_multiplicative_record_is_captured() {
         assert!(capture.is_empty(), "{name}: the exact zero pattern is dropped");
     }
 }
+
+/// astra-impl-9 finding 3, the boundary half (the reviewer's replay of review
+/// 8 finding 1): a zero input known only through ε^0 (its true tail ε times a
+/// one-loop bubble) keeps its precision witness on the direct entry AND on
+/// the boundary made from it (before: the boundary lost it, merged with an
+/// exact capture claimed +1 and passed a stated-input finalisation at ε^−1,
+/// off by 1/(512π⁴ε)). The same zero stated EXACT keeps no witness: the
+/// exact capture alone, its value accepted.
+#[test]
+fn a_zero_prefix_keeps_its_witness_on_the_direct_and_boundary_entries() {
+    LazyLock::force(&VAKINT);
+    let parse = |s: &str| crate::utils::vakint_macros::vk_parse!(s).unwrap();
+    let settings = VakintSettings {
+        evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(RustRedEvaluationOptions {
+            master_mode: RustRedMasterMode::Symbolic,
+        })]),
+        n_cores: 1,
+        number_of_terms_in_epsilon_expansion: 4,
+        integral_normalization_factor: LoopNormalizationFactor::MSbar,
+        ..Default::default()
+    };
+    let closure = crate::p_integral::MassiveClosure {
+        momentum: parse("p(1)"),
+        mass_squared: parse("1"),
+        power: 2,
+    };
+    let topology = "topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(2,1),k(1)-p(1),0,1))";
+    let input = crate::p_integral::DirectClosureInput {
+        topology: parse(topology),
+        numerator: Atom::Zero,
+        routing: vec![(parse("k(1)"), parse("k(1)")), (parse("p(1)"), parse("p(1)"))],
+    };
+    let boundary = crate::p_integral::RemainderBoundary::from_direct(&closure, &input);
+    let certified = |certificate: InputCertificate| LowerOptions {
+        inputs: InputValidity::PerInput(vec![certificate]),
+        ..LowerOptions::default()
+    };
+    let lower_both = |certificate: InputCertificate| {
+        let options = certified(certificate);
+        let direct = lower(&VAKINT, &settings, StageInput::Direct(&[(closure.clone(), input.clone())]), &options)
+            .unwrap()
+            .0;
+        let from_boundary = lower(&VAKINT, &settings, StageInput::Boundary(&boundary, Default::default()), &options)
+            .unwrap()
+            .0;
+        (direct, from_boundary)
+    };
+    let exact_capture = lower(
+        &VAKINT,
+        &settings,
+        StageInput::Closures(&[(closure.clone(), parse(topology))]),
+        &exact(),
+    )
+    .unwrap()
+    .0;
+    let bucket = |capture: LoweredCapture, order: i64| {
+        reduce_and_finalize_bucket(
+            &VAKINT,
+            &settings,
+            [Ok(capture)],
+            &ReduceOptions::default(),
+            &FinalizeOptions::new(order).requiring_stated_inputs(),
+        )
+        .map(|out| out.series)
+    };
+    // a zero known through ε^0: both entries carry the same witness, the
+    // merge keeps it, and a finalisation one order beyond it is refused
+    let (direct, from_boundary) = lower_both(InputCertificate::ExactThrough(0));
+    let witness = direct.exact_through_bound();
+    assert_eq!(witness, Some(-2), "direct entry");
+    assert_eq!(from_boundary.exact_through_bound(), witness, "boundary entry");
+    for (what, mut capture) in [("direct", direct), ("boundary", from_boundary)] {
+        capture.absorb(exact_capture.clone()).unwrap();
+        assert_eq!(capture.exact_through_bound(), Some(-2), "{what} + exact");
+        assert!(bucket(capture.clone(), -2).is_ok(), "{what} + exact at ε^-2");
+        assert!(bucket(capture, -1).is_err(), "{what} + exact admitted at ε^-1");
+    }
+    // the same zero stated exact: no witness, the exact capture's value
+    let (direct, from_boundary) = lower_both(InputCertificate::Exact);
+    let alone = bucket(exact_capture.clone(), -1).unwrap().to_atom();
+    for (what, mut capture) in [("direct", direct), ("boundary", from_boundary)] {
+        capture.absorb(exact_capture.clone()).unwrap();
+        assert_eq!(capture.exact_through_bound(), exact_capture.exact_through_bound(), "{what}: exact zero");
+        assert_eq_exact(&format!("{what}: exact zero + exact"), &alone, &bucket(capture, -1).unwrap().to_atom());
+    }
+}
+
+/// astra-impl-9 finding 3, the factorised half (the reviewer's retained-path
+/// probe): the q L2 root record at depth 7 with a prefactor known zero only
+/// through ε^0. Before: no row, no disposition, no bound (also without any
+/// certificate); merged with the ordinary record the capture had the exact
+/// control's fingerprint, claimed ε^4 and passed a stated-input finalisation
+/// at ε^−1 off by gs_minus² gs_i² transverse/(2048π⁴ε). Now: the missing
+/// certificate is refused before pruning; the zero prefix keeps a witness
+/// (its vanished patterns are lowered as zero inputs), the merge keeps it and
+/// the finalisation beyond it is refused. The same zero prefactor stated
+/// EXACT is an exact zero: the merged capture equals the ordinary one.
+#[test]
+fn a_zero_prefix_record_keeps_its_witness_on_the_factorised_entry() {
+    let text = include_str!("fixtures/factorized/q-L2-root2-q_L2_2-id1.record.txt");
+    assert!(text.contains("depth\t2\n"), "the fixture's depth line");
+    let value = record(&text.replace("depth\t2\n", "depth\t7\n"));
+    let settings = VakintSettings {
+        number_of_terms_in_epsilon_expansion: 7,
+        ..site_settings(RustRedMasterMode::Symbolic)
+    };
+    let normal = value.prefactor.total();
+    let options = |certificates: Vec<InputCertificate>| LowerOptions {
+        inputs: InputValidity::PerInput(certificates),
+        remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+        ..LowerOptions::default()
+    };
+    let low = |prefactor: Atom, certificates: Vec<InputCertificate>| {
+        lower(
+            &VAKINT,
+            &settings,
+            StageInput::FactorizedClosure {
+                records: std::slice::from_ref(&value),
+                prefactors: &[prefactor],
+            },
+            &options(certificates),
+        )
+    };
+    // a missing certificate: refused before the zero record is pruned
+    assert!(
+        matches!(low(Atom::Zero, vec![]), Err(StageError::Invalid(_))),
+        "a zero record without its certificate was accepted"
+    );
+    let ordinary = low(normal.clone(), vec![InputCertificate::Exact]).unwrap().0;
+    let bucket = |capture: LoweredCapture, order: i64| {
+        reduce_and_finalize_bucket(
+            &VAKINT,
+            &settings,
+            [Ok(capture)],
+            &ReduceOptions::default(),
+            &FinalizeOptions::new(order).requiring_stated_inputs(),
+        )
+        .map(|out| out.series)
+    };
+    // zero through ε^0 only: a witness
+    let (mut prefix, stats) = low(Atom::Zero, vec![InputCertificate::ExactThrough(0)]).unwrap();
+    let witness = prefix.exact_through_bound();
+    eprintln!("ZERO_PREFIX bound={witness:?} dispositions={:?}", stats.dispositions.len());
+    let bound = witness.expect("the zero prefix has no bound");
+    assert!(bound < -1, "the zero prefix claims exactness through ε^{bound}");
+    prefix.absorb(ordinary.clone()).unwrap();
+    assert_eq!(prefix.exact_through_bound(), Some(bound), "merged with the ordinary record");
+    assert_ne!(prefix.fingerprint(), ordinary.fingerprint(), "the witness is lost in the merge");
+    assert!(bucket(prefix.clone(), bound).is_ok(), "merged capture at its bound");
+    assert!(bucket(prefix, bound + 1).is_err(), "merged capture admitted beyond its bound");
+    // the same zero stated exact: an exact zero, nothing is added
+    let (mut zero, _) = low(Atom::Zero, vec![InputCertificate::Exact]).unwrap();
+    assert_eq!(zero.exact_through_bound(), None, "an exact zero has a bound");
+    zero.absorb(ordinary.clone()).unwrap();
+    assert_eq!(zero.fingerprint(), ordinary.fingerprint(), "an exact zero changed the capture");
+}

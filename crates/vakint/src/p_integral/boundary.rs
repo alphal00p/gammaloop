@@ -711,18 +711,35 @@ impl RemainderBoundary {
                         );
                         (Outcome::Zero(ZeroReason::ZeroInput), "zero input".to_owned())
                     } else {
-                        let head = self.closure(pattern).validated_head(&inner)?;
+                        let closure = self.closure(pattern);
+                        let head = closure.validated_head(&inner)?;
                         match crate::rustred_evaluation::p_lowering::match_cut(
                             vakint,
                             &inner,
                             &pattern.topology,
                             &head,
                         )? {
+                            // a scaleless cut vanishes for every numerator:
+                            // an exact zero
                             Ok(None) => (
                                 Outcome::Zero(ZeroReason::Scaleless),
                                 "scaleless p-integral".to_owned(),
                             ),
-                            _ => (Outcome::Rows, String::new()),
+                            // astra-impl-9 finding 3: no channel from terms
+                            // that assemble to zero (zero coefficients) or
+                            // rows that cancelled: under a truncated
+                            // certificate the omitted tail still multiplies
+                            // this cut, so the witness is kept (nothing for
+                            // an exact input)
+                            _ => {
+                                builder.witness_zero_input(
+                                    TerminalContext::closure(&closure, head),
+                                    terms,
+                                    stages::cut_loop_count(pattern.topology.as_view()),
+                                    index as u32,
+                                );
+                                (Outcome::Rows, String::new())
+                            }
                         }
                     };
                     builder.expect(index as u32, 1);
