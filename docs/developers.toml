@@ -1067,7 +1067,7 @@ anchor = "pub struct SymbolicTensor<S = OrderedStructure<LibraryRep, AbstractInd
 # ordered/scalar intake, invalid-multiplicity rejection (panic for new_scalar),
 # and canonical named result interfaces for wrapping and negation, with positional
 # bindings retained. This source review adds no scientific qualification.
-digest = "cad1e680d34f5e7c94cef4b8fe8d057526055ed6"
+digest = "99cca3b376185cb52b7374595ef6ee52c2ae66cf"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/indexed.rs"
@@ -1269,7 +1269,7 @@ end_anchor = "    fn collection_observations("
 # independently scoped parser-lowered power arms in both collection modes,
 # retained subgraph history and scalar-local versus repeated public power uses.
 # The existing range and frontier/refusal boundaries remain; no new physics claim.
-digest = "63639129090993f9aed1e0ec0c3999e72351eedc"
+digest = "8f4fa1170ddf1173dbfa3298209428ba24c9ae72"
 
 [[section.note]]
 id = "idenso-form-color-dirac-source-map"
