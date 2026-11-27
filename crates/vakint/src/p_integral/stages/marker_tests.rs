@@ -1006,6 +1006,7 @@ fn a_nested_marked_record_leaves_the_callers_value_unchanged() {
                     inputs: InputValidity::AllExact,
                     ..LowerOptions::default()
                 },
+                None,
                 &mut |_, t, _| {
                     if let Some(inner) = inner {
                         let _ = nested(inner);
@@ -1135,6 +1136,7 @@ fn linear_entry_hands_each_structure_with_its_analytic_weight() {
                 inputs: InputValidity::AllExact,
                 ..LowerOptions::default()
             },
+            None,
             &mut |_, t, w| {
                 staged_weights.insert(w);
                 Ok(Atom::num((index(&mut seen, t) as i64 + 1) * weighted(w)))

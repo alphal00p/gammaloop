@@ -1488,6 +1488,15 @@ struct IrSoft {
     closure: Option<DiracBoundary>,
     /// The record's integration id of the structure being finished.
     id: usize,
+    /// THE SOFT POLE BOUND of the correction (astra-impl-10 finding 1): no
+    /// coefficient C_j has an ε pole above it — the forest bound B (every
+    /// step's K has at most its region's loops of poles; a measured need
+    /// above B is a fatal DepthAlarm) and the depth `extra` the hard part is
+    /// deepened by, whichever is larger. Known before any record is prepared;
+    /// handed to vakint's staged linear entry, which lowers a truncated
+    /// record's bound by it (a part pruned before the callback never shows
+    /// its C_j).
+    soft_pole: usize,
     cache: BTreeMap<(Atom, usize), Atom>,
     /// The largest pole order of any coefficient: the measured need the
     /// certificate's bound is checked against.
@@ -2649,6 +2658,7 @@ impl<'a> Evaluation<'a> {
                 omega,
                 closure: closure.clone(),
                 id: 0,
+                soft_pole: bound.map_or(extra, |bound| bound.max(extra)),
                 cache: BTreeMap::new(),
                 needed: 0,
                 structures: 0,
@@ -3214,6 +3224,12 @@ impl<'a> Evaluation<'a> {
                     if let Some(soft) = self.ir_soft.as_mut() {
                         soft.id = id;
                     }
+                    // the correction's soft pole bound, stated before vakint prepares the record
+                    let soft_pole = self
+                        .ir_soft
+                        .as_ref()
+                        .map(|soft| u32::try_from(soft.soft_pole))
+                        .transpose()?;
                     let label = super::sink::TermLabel::IrOuter {
                         correction: u32::try_from(call.correction_index)?,
                         term: u32::try_from(call.term_index)?,
@@ -3253,6 +3269,7 @@ impl<'a> Evaluation<'a> {
                             loops,
                             depth,
                             &root_externals,
+                            soft_pole,
                             &mut coefficient,
                         )
                     });
