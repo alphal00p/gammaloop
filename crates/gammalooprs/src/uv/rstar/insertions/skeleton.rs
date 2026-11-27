@@ -221,14 +221,36 @@ impl TwoPointRow {
         .expect("a list of strings serialises")
     }
 
-    /// Every coefficient mapped by `f` (a change of spelling, e.g. the
-    /// couplings), with the depth and identity kept and the certified range
-    /// checked again.
+    /// Every coefficient mapped by `f` ε-COEFFICIENT BY ε-COEFFICIENT: `f` sees
+    /// the ε-free coefficient of each ε^k and must return an ε-free value, so
+    /// the map cannot move a term across the declared range and the depth label
+    /// stays true (review 14 finding 6: an ε-dependent map, e.g. a factor 1/ε,
+    /// turned e_1 = ε and its completion ε + ε^7 into 1 and 1 + ε^6, which differ
+    /// inside depth 7, while both kept D7). Depth and identity kept; the certified
+    /// range checked again.
     pub fn map_coefficients(&self, mut f: impl FnMut(&Atom) -> Result<Atom>) -> Result<Self> {
+        let mut map = |value: &Atom| -> Result<Atom> {
+            if value.is_zero() {
+                return Ok(Atom::Zero);
+            }
+            let parts = collect_powers(&value.expand(), GS.dim_epsilon)
+                .wrap_err_with(|| format!("a two-point row coefficient that is not a polynomial in ε: {value}"))?;
+            let mut out = Vec::with_capacity(parts.len());
+            for (k, c) in parts {
+                let mapped = f(&c)?;
+                ensure!(
+                    !mapped.contains_symbol(GS.dim_epsilon),
+                    "a two-point row map must keep ε-free coefficients ε-free (it would change what the depth label \
+                     certifies): {c} -> {mapped}"
+                );
+                out.push(mapped * Atom::var(GS.dim_epsilon).pow(Atom::num(k as i64)));
+            }
+            Ok(Atom::add_many(out.iter()).expand())
+        };
         let coefficients = self
             .coefficients
             .iter()
-            .map(|row| row.iter().map(&mut f).collect::<Result<Vec<_>>>())
+            .map(|row| row.iter().map(&mut map).collect::<Result<Vec<_>>>())
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             origin: self.origin.clone(),
@@ -246,6 +268,15 @@ impl TwoPointRow {
     /// term, and a silent lowering would hide it).
     pub fn add_scaled(&mut self, other: &Self, weight: &Atom) -> Result<()> {
         ensure!(self.field == other.field, "adding two-point rows of different fields");
+        // review 14 finding 6: the depth label survives a sum only with ε-free
+        // weights (an ε-dependent weight moves known and unknown orders across
+        // the declared range); an ε-dependent weight is a hard error
+        ensure!(
+            !weight.contains_symbol(GS.dim_epsilon),
+            "adding the two-point row {} with an ε-dependent weight {weight}: refused (the depth label would not \
+             survive it)",
+            other.identity()
+        );
         ensure!(
             other.coefficients.len() <= self.coefficients.len(),
             "adding a two-point row of higher order"
@@ -1167,6 +1198,33 @@ mod row_depth_tests {
         assert_eq!(at4.content_sha256(), twopoint_row_sha256(4, &at4.coefficients_json()));
         assert_eq!(at4.clone().with_origin("x").content_sha256(), at4.content_sha256());
         assert_eq!(at4.clone().with_origin("x"), at4);
+    }
+
+    /// Review 14 finding 6 (the reviewer's probe): a shallow series against its
+    /// deeper completion, e_1 = ε vs ε + ε^7, both labelled depth 7 for a one-loop
+    /// ghost row (known through ε^6): an ε-dependent factor 1/ε would make them
+    /// differ inside depth 7 under the same label, so both operations refuse it;
+    /// ε-free factors act on both identically.
+    #[test]
+    fn depth_preserving_operations_take_eps_free_factors_only() {
+        let row = |e1: Atom| TwoPointRow::new(HoleField::Ghost, 7, vec![vec![Atom::Zero], vec![e1]]);
+        let shallow = row(eps()).unwrap();
+        // its completion ε + ε^7 is outside the declared range at depth 7 (the constructor refuses it) ...
+        assert!(row(eps() + eps().pow(Atom::num(7))).is_err());
+        // ... and agrees with the shallow row on every order the label certifies
+        let completion_at_8 = TwoPointRow::new(HoleField::Ghost, 8, vec![vec![Atom::Zero], vec![eps() + eps().pow(Atom::num(7))]]).unwrap();
+        assert_eq!(completion_at_8.truncated(7).unwrap(), shallow);
+        let inverse = Atom::num(1) / eps();
+        let error = shallow.map_coefficients(|v| Ok(v * &inverse)).unwrap_err().to_string();
+        assert!(error.contains("ε-free"), "{error}");
+        let mut sum = TwoPointRow::zero(HoleField::Ghost, 1, 7);
+        let error = sum.add_scaled(&shallow, &inverse).unwrap_err().to_string();
+        assert!(error.contains("ε-dependent weight"), "{error}");
+        // ε-free factors: allowed, and they commute with truncation
+        let scaled = completion_at_8.map_coefficients(|v| Ok((v * Atom::num(3)).expand())).unwrap();
+        assert_eq!(scaled.truncated(7).unwrap(), shallow.map_coefficients(|v| Ok((v * Atom::num(3)).expand())).unwrap());
+        sum.add_scaled(&shallow, &Atom::num(2)).unwrap();
+        assert_eq!(sum.coefficients()[1][0], (Atom::num(2) * eps()).expand());
     }
 
     #[test]
