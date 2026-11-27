@@ -677,26 +677,27 @@ impl PropagatorInsertionEvaluator {
     ) -> Result<TwoPointRow> {
         let gl = graph.to_gamma_loop_graph(None, true)?;
         let boundary = gl.external_filter::<SuBitGraph>();
-        let (external, _) = RStarIntegrand::physical_external_routing(&gl, &boundary)?;
-        let external = usize::from(external);
+        let (external_edge, _) = RStarIntegrand::physical_external_routing(&gl, &boundary)?;
+        let external = usize::from(external_edge);
         let shape = super::super::propagator::insertion_shape(&gl)?
             .map_err(|reason| eyre!("two-point graph {} has no closed form: {reason}", graph.name()))?;
-        let index_free = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
-        let p = function!(GS.emr_mom, external, &index_free);
         // (projector, power of p²) per channel
         use super::super::propagator::InsertionShape;
+        // R*'s own root closures (the projectors vakint takes on root records)
+        use super::super::expression::RootClosure;
+        let support = gl.no_dummy().subtract(&boundary);
+        let closure = |kind: RootClosure| {
+            RStarIntegrand::root_closure_of(&gl, &support, kind, external_edge)
+        };
         let channels: Vec<(Atom, i64)> = match (field, &shape) {
-            (HoleField::Gluon, InsertionShape::Gluon { slots: [mu, nu] }) => vec![
-                (ETS.metric(mu, nu), 0),
-                (
-                    function!(GS.emr_mom, external, mu) * function!(GS.emr_mom, external, nu),
-                    -1,
-                ),
+            (HoleField::Gluon, InsertionShape::Gluon { .. }) => vec![
+                (closure(RootClosure::Metric)?, 0),
+                (closure(RootClosure::Longitudinal)?, -1),
             ],
-            (HoleField::Ghost, InsertionShape::Scalar) => vec![(Atom::one(), 0)],
-            (HoleField::Quark, InsertionShape::Quark { row, column, .. }) => {
+            (HoleField::Ghost, InsertionShape::Scalar) => vec![(closure(RootClosure::Scalar)?, 0)],
+            (HoleField::Quark, InsertionShape::Quark { row, .. }) => {
                 quark_row_slot_on_outgoing_leg(graph, row)?;
-                vec![(function!(idenso::dirac::AGS.gamma, column, row, &p), 0)]
+                vec![(closure(RootClosure::DiracSlash)?, 0)]
             }
             (field, shape) => {
                 return Err(eyre!(
