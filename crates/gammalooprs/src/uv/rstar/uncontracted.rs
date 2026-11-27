@@ -4164,6 +4164,17 @@ fn build(
     if let Some(detail) = record_eps_pole(&record) {
         return Err(Decline::new("factor_eps_pole", detail));
     }
+    // lane-rows2 (review 16 finding 2, condition (d) of lane-taylor's
+    // verifier): a static insertion scalar lives only in its hole's `ins:`
+    // insertion, where R*'s Taylor step and the capture certificate see it;
+    // anywhere else (prefactor, an edge or vertex factor, a `ct:` child, an
+    // insertion coefficient) it is not guarded: declined, on every kind
+    if let Some(place) = stray_static_scalar(&record) {
+        return Err(Decline::new(
+            "static_scalar_outside_hole",
+            format!("a static insertion scalar outside its hole's ins: insertion ({place})"),
+        ));
+    }
     // lane-taylor: R* applies the Taylor step and the mass rearrangement to
     // the record itself (taylor_record.rs): only the top grade at the fixed
     // closing mass (DESIGN §0); vakint receives the pre-expanded record
@@ -4203,6 +4214,28 @@ fn build(
         flavour,
         index_renames,
     }))
+}
+
+/// Where a static insertion scalar sits outside a hole's `ins:` insertion
+/// factor, if anywhere (lane-rows2; see the decline `static_scalar_outside_hole`).
+fn stray_static_scalar(record: &vakint::p_integral::factorized::FactorizedNumerator) -> Option<String> {
+    let has = |atom: &Atom| !super::insertions::static_scalars_in(atom).is_empty();
+    if has(&record.prefactor.scalars) || has(&record.prefactor.overall) || has(&record.prefactor.colour) {
+        return Some("the prefactor".to_owned());
+    }
+    if let Some(edge) = record.edges.iter().find(|e| has(&e.factor)) {
+        return Some(format!("edge {}", edge.id));
+    }
+    if let Some(vertex) = record.vertices.iter().find(|v| has(&v.factor)) {
+        return Some(format!("vertex {}", vertex.id));
+    }
+    for insertion in &record.insertions {
+        let rule = record.vertices.iter().find(|v| v.id == insertion.vertex).map(|v| v.rule.as_str()).unwrap_or("");
+        if has(&insertion.coefficient) || (!rule.starts_with("ins:") && has(&insertion.factor)) {
+            return Some(format!("the `{rule}` insertion at {}", insertion.vertex));
+        }
+    }
+    None
 }
 
 /// Lane nocontract (lane-onegraph DESIGN §8, marker form of lane-stages/ep):

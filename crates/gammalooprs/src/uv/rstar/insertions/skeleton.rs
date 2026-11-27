@@ -20,6 +20,7 @@
 //! one renormalized two-point evaluation (split by `m` before integration)
 //! for the rows of the next level.
 use super::*;
+use eyre::bail;
 use feynkit_graph::{DiagramEndpoint, DiagramHalfEdge};
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
@@ -501,11 +502,13 @@ pub fn laurent_valuation(value: &Atom) -> Result<Option<i64>> {
 /// ε-free symbol standing for `ε^p c` (p = the pole order of c, written out so
 /// that vakint's insertion pole order and depth raise, and the depth bound of
 /// the record's factors, read it as before), registered with its exact-through
-/// order. Zero for c = 0.
+/// order. A zero `c` is refused (a bounded zero, review 16 finding 2).
 pub fn static_scalar(c: &Atom, exact_through: i64) -> Result<Atom> {
     use sha2::{Digest, Sha256};
+    // review 16 finding 2: a zero coefficient is never turned into a scalar
+    // (the caller drops a zero part beside nonzero ones, or refuses the hole)
     let Some(valuation) = laurent_valuation(c)? else {
-        return Ok(Atom::Zero);
+        bail!("a static insertion scalar of a zero coefficient (a bounded zero, review 16 finding 2)");
     };
     let pole = u32::try_from((-valuation).max(0)).map_err(|_| eyre!("a static insertion scalar's pole order overflows"))?;
     let eps = Atom::var(GS.dim_epsilon);
@@ -922,8 +925,17 @@ impl PropagatorInsertionEvaluator {
             .iter()
             .map(|hole| hole.row.truncated(depth))
             .collect::<Result<Vec<_>>>()?;
-        if rows.iter().any(TwoPointRow::is_zero) {
-            return Ok(None);
+        // review 16 finding 2 (lane-taylor's verifier, condition (b)): a hole
+        // row that reads zero through its depth is a BOUNDED zero (its tail is
+        // unknown), never an exact one: refused here, not dropped
+        if let Some(hole) = holes.iter().zip(&rows).find(|(_, row)| row.is_zero()).map(|(hole, _)| hole) {
+            bail!(
+                "hole_row_bounded_zero: the {:?} hole row at vertex {:?} ({} loop(s)) reads zero through ε^{} (depth {depth}); a bounded zero is not an exact zero (review 16 finding 2)",
+                hole.row.field,
+                hole.vertex,
+                hole.row.loops(),
+                depth as i64 - hole.row.loops() as i64 - 1
+            );
         }
         // The unit bubble (GammaLoop's normalisation, the one every row was
         // built with) at the same depth; its pole K(B).
@@ -1044,6 +1056,17 @@ impl PropagatorInsertionEvaluator {
                 }
                 out
             };
+            // review 16 finding 2, condition (b): a hole whose every coefficient
+            // reads zero after the truncation is a bounded zero: refused, never
+            // a zero vertex (a coefficient that reads zero beside nonzero ones is
+            // dropped: one q-degree per field, condition (c))
+            if tensor.is_zero() {
+                bail!(
+                    "hole_bounded_zero: every coefficient of the {:?} hole at vertex {vertex:?} ({} loop(s)) reads zero through its kept order (review 16 finding 2)",
+                    row.field,
+                    row.loops()
+                );
+            }
             let tensor = open_slashes(&freshen_insertion_indices(
                 &tensor,
                 &[
@@ -1567,6 +1590,13 @@ mod row_depth_tests {
         }
         let back = Atom::add_many(parts.iter().map(|(m, p)| m * p).collect::<Vec<_>>().iter());
         assert!((back - &c).expand().is_zero());
+    }
+
+    /// Review 16 finding 2: a zero coefficient never becomes a static scalar
+    /// (a bounded zero is refused, not turned into an exact 0).
+    #[test]
+    fn a_zero_coefficient_is_not_a_static_scalar() {
+        assert!(static_scalar(&Atom::Zero, 3).is_err());
     }
 
     fn eps() -> Atom {
