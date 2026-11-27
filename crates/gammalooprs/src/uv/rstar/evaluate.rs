@@ -826,10 +826,10 @@ impl RStarPlan {
             graph.name,
             root.legs
         );
-        // finding 11b (owner): `K R̄[c(d) P̂ · q]`, the owner's normalisation
-        // and routing inside this K (on every input of this root)
+        // finding 11b (owner): `K R̄[c(d) P̂ · q]`, the d-dependent part of
+        // the owner's normalisation inside this K (on every input of this root)
         let normalization = root.normalization.clone();
-        let typed = TypedRoot::new(normalization.clone(), root.routing.clone(), true);
+        let typed = TypedRoot::scalar(&normalization);
         let normalize = |tensor: &Atom| -> Result<Atom> { Ok(typed.apply(tensor)) };
         let mut evaluation = Evaluation::new(
             self,
@@ -844,7 +844,7 @@ impl RStarPlan {
         evaluation.root_closure = Some(root.closure.clone());
         evaluation.closure_degree = root.degree;
         evaluation.typed_root = Some(typed.clone());
-        evaluation.channel = ("quotient root closure", "the owner's normalisation");
+        evaluation.channel = ("quotient root closure", "the owner's c(d)");
         evaluation.closure_data = super::uncontracted::closure_data(
             super::uncontracted::ChildClosure::QuotientRoot,
             &normalization,
@@ -3824,15 +3824,28 @@ impl<'a> Evaluation<'a> {
         // contracted here
         // finding 11b (owner): the closure acts inside the quotient's K WITH
         // the owner's normalisation and routing (its typed root form)
+        // (its d-dependent part; the ε-free rest and σ commute with K and
+        // multiply the quotient's value below)
+        let mut outside = None;
         let root = match (self.root_closure.as_ref(), self.typed_root.as_ref()) {
             (None, _) => None,
-            (Some(closure), Some(typed)) => Some(super::plan::QuotientRootClosure {
-                closure: closure.clone(),
-                normalization: typed.factor.clone(),
-                routing: typed.routing.clone(),
-                degree: self.closure_degree,
-                legs: self.root_edges.iter().map(|edge| usize::from(*edge)).collect(),
-            }),
+            (Some(closure), Some(typed)) => {
+                let (inside, rest) = super::plan::split_by_dimension(&typed.factor).ok_or_else(|| {
+                    eyre!(
+                        "graph {}: the owner's root normalisation {} does not separate into a momentum-free \
+                         d-dependent factor and an ε-free rest (finding 11b)",
+                        self.graph.name,
+                        typed.factor
+                    )
+                })?;
+                outside = Some((rest, typed.routing.clone()));
+                Some(super::plan::QuotientRootClosure {
+                    closure: closure.clone(),
+                    normalization: inside,
+                    degree: self.closure_degree,
+                    legs: self.root_edges.iter().map(|edge| usize::from(*edge)).collect(),
+                })
+            }
             (Some(_), None) => {
                 return Err(eyre!(
                     "graph {}: a root-closed quotient needs the owner's typed root form (its normalisation acts inside \
@@ -3913,11 +3926,11 @@ impl<'a> Evaluation<'a> {
             self.graph.name,
             sum.as_view().get_byte_size()
         );
-        // root-closed: the owner's normalisation and σ acted INSIDE the
-        // quotient's K (finding 11b); nothing multiplies it here. An open
-        // owner: its normalisation (and σ) is a multiplication.
-        let regulated = if root.is_some() {
-            Integrated::dimensionally_regularized(&sum)
+        // root-closed: the owner's d-dependent normalisation acted INSIDE the
+        // quotient's K (finding 11b); only its ε-free rest and σ multiply
+        // here. An open owner: its normalisation (and σ) is a multiplication.
+        let regulated = if let Some((rest, routing)) = &outside {
+            Integrated::dimensionally_regularized(&(rest * sum.replace_multiple(routing)))
         } else {
             let Some(regulated) = self.child_root_projection(sum)? else {
                 return Ok(Err(PROJECTOR_SCOPE.into()));

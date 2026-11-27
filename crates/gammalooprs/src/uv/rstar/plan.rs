@@ -588,14 +588,15 @@ impl ChildRoute {
 #[derive(Clone, Debug)]
 pub(crate) struct QuotientRootClosure {
     pub closure: Atom,
-    /// The owner's root NORMALISATION `c(d)` and its external routing `σ`
-    /// (the owner's typed root form). The owner's rule (finding 11b,
-    /// 2026-11-27): the projector acts inside K WITH its d-dependent
-    /// normalisation, `K R̄[c(d) P̂ · q]`; so the quotient's R* root carries
-    /// them on its own records and nothing d-dependent multiplies its K from
-    /// outside (it was `c(d) · K R̄[P̂ · q]`).
+    /// The d-DEPENDENT part `c(d)` of the owner's root normalisation (a
+    /// momentum-free scalar). The owner's rule (finding 11b, 2026-11-27): the
+    /// projector acts inside K WITH its d-dependent normalisation,
+    /// `K R̄[c(d) P̂ · q]`; so the quotient's R* root carries `c(d)` on its
+    /// own records and nothing d-dependent multiplies its K from outside (it
+    /// was `c(d) · K R̄[P̂ · q]`). The ε-free rest of the owner's factor
+    /// (momenta, i, the weight) and its routing σ commute with K and stay a
+    /// multiplication of the quotient's value ([`split_by_dimension`]).
     pub normalization: Atom,
-    pub routing: Vec<symbolica::id::Replacement>,
     pub degree: i32,
     /// The owner's root legs (edge ids; a decorated graph keeps them): the
     /// quotient's crown must be exactly these legs, else the closure does not
@@ -609,13 +610,40 @@ impl QuotientRootClosure {
     /// they are the same object on the same legs) and its degree.
     fn key_suffix(&self) -> String {
         format!(
-            "#quotient-root-closure={}@{}#norm={}#routing={}",
+            "#quotient-root-closure={}@{}#norm={}",
             self.closure.to_canonical_string(),
             self.degree,
-            self.normalization.to_canonical_string(),
-            self.routing.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(";")
+            self.normalization.to_canonical_string()
         )
     }
+}
+
+/// `factor = inside · outside` with `inside` the product of the factors of
+/// `factor` that depend on the dimension (`GS.dim` or ε) and `outside` the
+/// ε-free rest (finding 11b: only the d-dependent part must act inside a K;
+/// an ε-free factor commutes with K). `None` when `factor` is not a product
+/// that separates so (a sum mixing both), or the d-dependent part carries a
+/// momentum.
+pub(crate) fn split_by_dimension(factor: &Atom) -> Option<(Atom, Atom)> {
+    use crate::utils::GS;
+    use symbolica::atom::{AtomCore, AtomView};
+    let depends = |a: AtomView| a.contains_symbol(GS.dim) || a.contains_symbol(GS.dim_epsilon);
+    let (mut inside, mut outside) = (Atom::num(1), Atom::num(1));
+    match factor.as_view() {
+        AtomView::Mul(product) => {
+            for part in product.iter() {
+                if depends(part) {
+                    inside = inside * part.to_owned();
+                } else {
+                    outside = outside * part.to_owned();
+                }
+            }
+        }
+        view if depends(view) => inside = factor.clone(),
+        _ => outside = factor.clone(),
+    }
+    let momentum_free = !inside.contains_symbol(GS.emr_mom) && !inside.contains_symbol(GS.dot);
+    momentum_free.then_some((inside, outside))
 }
 
 /// A child's [`ChildKind`] and [`ChildRoute`].
