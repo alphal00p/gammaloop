@@ -2979,11 +2979,23 @@ fn lower_staged(
         let view = caller_view(value).map_err(refused)?;
         let mut table = BTreeMap::new();
         let mut renames = Vec::new();
+        // the linear form: the smallest ε power of the C_j (at most 0), or the
+        // C_j that is not a Laurent polynomial in ε (`Err`)
+        let mut coefficient_valuation: std::result::Result<i64, String> = Ok(0);
         for (placeholder, tensor) in &prepared.tensors {
             let caller = vacuum::to_caller_notation(&view, tensor).expand();
             if let Some(coefficient) = coefficient.as_mut() {
-                let scalar = linear::staged_coefficient(coefficient, r, value, &local, &caller)
-                    .map_err(refused)?;
+                // the kinematic invariants of C_j enter the table
+                let scalar = linear::staged_coefficient(
+                    coefficient,
+                    r,
+                    value,
+                    &local,
+                    &caller,
+                    &mut table,
+                )
+                .map_err(refused)?;
+                coefficient_valuation = linear::lowest_valuation(coefficient_valuation, &scalar, epsilon_symbol);
                 renames.push((placeholder.clone(), scalar));
                 continue;
             }
@@ -3016,7 +3028,13 @@ fn lower_staged(
         // one certificate (the record's), expanded per unit where it is lowered
         let record_options = |_: usize| -> std::result::Result<LowerOptions, StageError> {
             let mut lower = options.clone();
-            lower.inputs = per_record(r)?;
+            // the C_j are exact factors of every coefficient: their poles lower
+            // a truncated certificate
+            lower.inputs = linear::with_coefficient_valuation(
+                per_record(r)?,
+                &coefficient_valuation,
+                &value.label,
+            )?;
             lower.origin = if options.origin.is_empty() {
                 value.label.clone()
             } else {
