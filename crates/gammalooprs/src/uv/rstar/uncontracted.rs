@@ -4123,8 +4123,10 @@ fn build(
     // lane-taylor: R* applies the Taylor step and the mass rearrangement to
     // the record itself (taylor_record.rs): only the top grade at the fixed
     // closing mass (DESIGN §0); vakint receives the pre-expanded record
-    if super::taylor_record::applies(&record) {
-        super::taylor_record::expand(&mut record, super::taylor_record::Mode::Top, site.epsilon)?;
+    if super::taylor_record::applies(&record)
+        && !super::taylor_record::expand(&mut record, super::taylor_record::Mode::Top, site.epsilon)?
+    {
+        return Ok(None);
     }
     // U8 condition (i): a record carrying gammalooprs::uvind (a function head
     // vakint's reader refuses) is the designed decline `uvind_head` before it

@@ -77,7 +77,8 @@ fn read(name: &str, text: &str) -> FactorizedNumerator {
 
 fn expanded(name: &str, record: &FactorizedNumerator, mode: Mode) -> FactorizedNumerator {
     let mut out = record.clone();
-    expand(&mut out, mode, epsilon()).unwrap_or_else(|e| panic!("{name}: {} {}", e.code, e.detail));
+    let survives = expand(&mut out, mode, epsilon()).unwrap_or_else(|e| panic!("{name}: {} {}", e.code, e.detail));
+    assert!(survives, "{name}: the fixture has a surviving term");
     let text = out.to_text().unwrap_or_else(|e| panic!("{name}: {e}"));
     let back = FactorizedNumerator::from_text(&text).unwrap_or_else(|e| panic!("{name}: read back: {e}"));
     assert_eq!(back.to_text().unwrap(), text, "{name}: byte-identical round trip");

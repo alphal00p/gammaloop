@@ -264,12 +264,15 @@ type Choice = (u32, BTreeMap<usize, i64>, Atom);
 
 /// Turn a closure record with a Taylor step into a pre-expanded one; `epsilon`
 /// is the evaluation's ε (the exponent `n + mε` of a moving marked line).
-pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symbol) -> Result<(), Decline> {
+/// `Ok(false)`: no term of the kept grades survives, the record is an EXACT
+/// zero (top mode: its whole value lies in the classes with an M² power,
+/// DESIGN §0) and is not handed to vakint.
+pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symbol) -> Result<bool, Decline> {
     let FactorizedKind::Closure(spec) = &record.kind else {
-        return Ok(());
+        return Ok(true);
     };
     let Some(taylor) = spec.taylor.clone() else {
-        return Ok(());
+        return Ok(true);
     };
     let spec: ClosureSpec = spec.clone();
     let loops = record.loops();
@@ -480,7 +483,7 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
         .filter(|p| !p.terms.is_empty())
         .collect::<Vec<_>>();
     if patterns.is_empty() {
-        return Err(decline("no Taylor term survives (every pattern is zero)"));
+        return Ok(false);
     }
     // the record's own atoms at λ = 0 (the base pieces; tags removed): an
     // implicit location's factor is its grade-0 piece, an explicit one's is
@@ -556,5 +559,5 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
     out.mass_squared = mass.clone();
     out.auxiliary_mass_squared = mass;
     out.expansion = Some(Expansion { blocks, patterns });
-    Ok(())
+    Ok(true)
 }
