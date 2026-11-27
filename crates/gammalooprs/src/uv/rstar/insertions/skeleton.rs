@@ -675,6 +675,8 @@ impl PropagatorInsertionEvaluator {
         order: usize,
         field: HoleField,
     ) -> Result<TwoPointRow> {
+        // R8: rows are computed in their own runs, never inside a capture request
+        super::super::sink::refuse_if_requested("two_point_row")?;
         let gl = graph.to_gamma_loop_graph(None, true)?;
         let boundary = gl.external_filter::<SuBitGraph>();
         let (external_edge, _) = RStarIntegrand::physical_external_routing(&gl, &boundary)?;
@@ -738,7 +740,8 @@ impl PropagatorInsertionEvaluator {
         let binomial = |n: usize, k: usize| -> i64 {
             (0..k).fold(1i64, |acc, i| acc * (n - i) as i64 / (i + 1) as i64)
         };
-        let mut projected = Vec::with_capacity(channels.len());
+        // Every term of every channel from vakint (scalars), continued in d.
+        let mut channel_terms = Vec::with_capacity(channels.len());
         for (projector, p2_power) in &channels {
             let groups = plan.physical_row_terms(
                 &gl,
@@ -749,19 +752,60 @@ impl PropagatorInsertionEvaluator {
                 projector,
                 *p2_power,
             )?;
-            let groups = groups
-                .into_iter()
-                .map(|(n, value)| Ok((n, continued(&value)?)))
-                .collect::<Result<std::collections::BTreeMap<_, _>>>()?;
+            channel_terms.push(
+                groups
+                    .into_iter()
+                    .map(|(n, value)| Ok((n, continued(&value)?)))
+                    .collect::<Result<std::collections::BTreeMap<_, _>>>()?,
+            );
+        }
+        // Each term on the form factors of the open tensor BEFORE the
+        // renormalisation algebra: K (and δ = −K[total]) acts on the form
+        // factors of X = a p² g + b p p (gluon), X = A p² (ghost), X = A p̸
+        // (quark), as on the open tensor; the projections carry d (g^μ_μ = d)
+        // and K[d·T] ≠ d·K[T], so the algebra may not act on the projections.
+        // gluon: s1 = g·X, s2/p² = (p p/p²)·X: a = (s1 − s2/p²)/((d−1)p²),
+        // b = (d s2/p² − s1)/((d−1)p²); ghost A = s/p²; quark A = s/(Tr[1] p²).
+        let d = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
+        let index_free = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
+        let p = function!(GS.emr_mom, external, &index_free);
+        let pp = function!(SPENSO_TAG.dot, &p, &p);
+        let keys = channel_terms
+            .iter()
+            .flat_map(|terms| terms.keys().copied())
+            .collect::<BTreeSet<usize>>();
+        let term = |c: usize, n: usize| channel_terms[c].get(&n).cloned().unwrap_or(Atom::Zero);
+        let mut basis = vec![std::collections::BTreeMap::new(); field.form_factors()];
+        for &n in &keys {
+            let values = match &shape {
+                InsertionShape::Gluon { .. } => {
+                    let (s1, s2_over_p2) = (term(0, n), term(1, n));
+                    vec![
+                        (&s1 - &s2_over_p2) / ((&d - 1) * &pp),
+                        (&d * &s2_over_p2 - &s1) / ((&d - 1) * &pp),
+                    ]
+                }
+                InsertionShape::Scalar => vec![term(0, n) / &pp],
+                InsertionShape::Quark { trace_of_one, .. } => {
+                    let trace = trace_of_one.replace(Atom::var(GS.dim)).with(d.clone());
+                    vec![term(0, n) / (trace * &pp)]
+                }
+            };
+            for (f, value) in values.into_iter().enumerate() {
+                basis[f].insert(n, continued(&value.expand())?);
+            }
+        }
+        let mut form_factors = Vec::with_capacity(basis.len());
+        for groups in &basis {
             let total = Atom::add_many(groups.values());
             let delta = -pole(&total)?;
             let mut normalized = vec![Atom::Zero; order + 1];
-            for (&n, value) in &groups {
+            for (&n, value) in groups {
                 ensure!(n <= order, "a row term scales as X^(-{n} eps) beyond the order {order}");
                 normalized[n] = &normalized[n] + value / bubble_integral.pow(n as i64);
             }
             normalized[0] = &normalized[0] + &delta;
-            let mut d = Vec::with_capacity(order + 1);
+            let mut dj_all = Vec::with_capacity(order + 1);
             for j in 0..=order {
                 let mut dj = Atom::Zero;
                 for k in j..=order {
@@ -778,22 +822,22 @@ impl PropagatorInsertionEvaluator {
                     "summed two-point coefficient d_{j} of {} retains a scale: {dj}",
                     graph.name()
                 );
-                d.push(dj);
+                dj_all.push(dj);
             }
             // the attached basis: Σ_j e_j [y^j + δ(e_j) y^(j-1)] = Σ_j d_j y^j
             let mut e = vec![Atom::Zero; order + 1];
-            e[order] = d[order].clone();
+            e[order] = dj_all[order].clone();
             for j in (0..order).rev() {
                 let next = &e[j + 1];
                 let correction = (next * &kb - pole(&(next * &bubble_integral))?).expand();
-                e[j] = truncate_at(&d[j] - correction, j)?;
+                e[j] = truncate_at(&dj_all[j] - correction, j)?;
                 ensure!(
                     pole(&e[j])?.together().is_zero(),
                     "attached necklace coefficient e_{j} of {} has epsilon poles",
                     graph.name()
                 );
             }
-            projected.push(e);
+            form_factors.push(e);
         }
         tracing::info!(
             uv = true,
@@ -806,9 +850,7 @@ impl PropagatorInsertionEvaluator {
             "Computed a two-point row from vakint records"
         );
         let p2_symbol = symbol!("gammalooprs::skeleton_projection_p2");
-        let p2 = Atom::var(p2_symbol);
-        let d = Atom::num(4) - Atom::num(2) * Atom::var(GS.dim_epsilon);
-        let scalar = |value: Atom| -> Result<Atom> {
+        let scalar = |value: &Atom| -> Result<Atom> {
             // dot(p, p) -> p2, dim -> 4 - 2 eps; the momentum must be gone.
             let value = value
                 .replace(function!(
@@ -816,7 +858,7 @@ impl PropagatorInsertionEvaluator {
                     function!(GS.emr_mom, external, W_.x___),
                     function!(GS.emr_mom, external, W_.y___)
                 ))
-                .with(p2.clone())
+                .with(Atom::var(p2_symbol))
                 .replace(Atom::var(GS.dim))
                 .with(d.clone())
                 .expand();
@@ -827,54 +869,18 @@ impl PropagatorInsertionEvaluator {
             );
             Ok(value)
         };
-        let with_p2 = |value: &Atom| -> Atom {
-            value
-                .replace(function!(
-                    SPENSO_TAG.dot,
-                    function!(GS.emr_mom, external, W_.x___),
-                    function!(GS.emr_mom, external, W_.y___)
-                ))
-                .with(p2.clone())
-        };
         let mut row = TwoPointRow::zero(field, order);
         for j in 0..=order {
             let top = depth as i64 - order as i64 + j as i64 - 1;
-            let values = match (&shape, projected.as_slice()) {
-                (InsertionShape::Gluon { .. }, [metric, longitudinal]) => {
-                    if metric[j].is_zero() && longitudinal[j].is_zero() {
-                        row.coefficients[j] = vec![Atom::Zero; field.form_factors()];
-                        continue;
+            row.coefficients[j] = form_factors
+                .iter()
+                .map(|e| {
+                    if e[j].is_zero() {
+                        return Ok(Atom::Zero);
                     }
-                    // the longitudinal channel's record carries 1/p²: s2/p²
-                    let s1 = with_p2(&metric[j]);
-                    let s2_over_p2 = with_p2(&longitudinal[j]);
-                    let a = (&s1 - &s2_over_p2) / ((&d - 1) * &p2);
-                    let b = (&d * &s2_over_p2 - &s1) / ((&d - 1) * &p2);
-                    vec![scalar(a)?, scalar(b)?]
-                }
-                (InsertionShape::Scalar, [s]) => {
-                    if s[j].is_zero() {
-                        row.coefficients[j] = vec![Atom::Zero];
-                        continue;
-                    }
-                    vec![scalar(with_p2(&s[j]) / &p2)?]
-                }
-                (InsertionShape::Quark { trace_of_one, .. }, [s]) => {
-                    if s[j].is_zero() {
-                        row.coefficients[j] = vec![Atom::Zero];
-                        continue;
-                    }
-                    let trace = trace_of_one.replace(Atom::var(GS.dim)).with(d.clone());
-                    vec![scalar(with_p2(&s[j]) / (trace * &p2))?]
-                }
-                _ => unreachable!("one channel list per shape"),
-            };
-            row.coefficients[j] = values
-                .into_iter()
-                .map(|value| {
                     truncate(
                         &crate::uv::approx::integrated::Integrated::regulated_for_expansion(
-                            &value,
+                            &scalar(&e[j])?,
                             "skeleton_projection",
                         )?
                         .into_owned(),
