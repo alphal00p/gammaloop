@@ -116,6 +116,8 @@ pub(super) fn prepare(
         split_seconds: started.elapsed().as_secs_f64(),
         tensor_seconds: 0.0,
         survivors: BTreeMap::new(),
+        zero_boundary: None,
+        vanished: false,
     })
 }
 

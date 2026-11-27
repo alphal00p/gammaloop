@@ -36,27 +36,72 @@ pub(crate) enum EpsLookup {
 /// GraphKey bytes → presentations of that node, per loaded library.
 type KeyIndex = HashMap<Arc<[u8]>, Vec<PresentationId>>;
 
-fn key_index(handle: &PLibraryHandle) -> Arc<KeyIndex> {
-    static INDEX: Mutex<Option<(usize, Arc<KeyIndex>)>> = Mutex::new(None);
-    let address = Arc::as_ptr(&handle.library) as *const () as usize;
-    let mut cached = INDEX.lock().unwrap_or_else(|poison| poison.into_inner());
-    if let Some((owner, index)) = cached.as_ref()
-        && *owner == address
-    {
-        return Arc::clone(index);
-    }
-    let mut index = KeyIndex::new();
-    for presentation in handle.library.presentations() {
-        if let Some(node) = &presentation.node {
-            index
-                .entry(Arc::clone(&node.graph_key))
-                .or_default()
-                .push(presentation.id);
+/// A value derived from one shared owner, cached for that owner only. The
+/// owner is held WEAKLY and compared by allocation: the weak reference keeps
+/// the allocation (not the value) alive, so a dropped owner's address cannot
+/// be reused by another owner while it is cached, and a dropped owner never
+/// matches (astra-impl-9 finding 12: the ε-family index was keyed by a raw
+/// `Arc` address without retaining it; the 1-4 and 1-5 packages share 437
+/// keys and not one presentation id).
+pub(crate) struct OwnedCache<O, V> {
+    entry: Mutex<Option<(std::sync::Weak<O>, Arc<V>)>>,
+}
+
+impl<O, V> OwnedCache<O, V> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            entry: Mutex::new(None),
         }
     }
-    let index = Arc::new(index);
-    *cached = Some((address, Arc::clone(&index)));
-    index
+
+    /// The cached value of `owner`, else `build(owner)` (then cached).
+    pub(crate) fn get(&self, owner: &Arc<O>, build: impl FnOnce(&O) -> V) -> Arc<V> {
+        let mut cached = self.entry.lock().unwrap_or_else(|poison| poison.into_inner());
+        if let Some((weak, value)) = cached.as_ref()
+            && weak.upgrade().is_some_and(|present| Arc::ptr_eq(&present, owner))
+        {
+            return Arc::clone(value);
+        }
+        let value = Arc::new(build(owner));
+        *cached = Some((Arc::downgrade(owner), Arc::clone(&value)));
+        value
+    }
+}
+
+fn key_index(handle: &PLibraryHandle) -> Arc<KeyIndex> {
+    static INDEX: OwnedCache<rustred::propagator::library::PLibrary, KeyIndex> = OwnedCache::new();
+    INDEX.get(&handle.library, |library| {
+        let mut index = KeyIndex::new();
+        for presentation in library.presentations() {
+            if let Some(node) = &presentation.node {
+                index
+                    .entry(Arc::clone(&node.graph_key))
+                    .or_default()
+                    .push(presentation.id);
+            }
+        }
+        index
+    })
+}
+
+/// The line slots of `presentation` that are lines of its node, in order: an
+/// INDUCED presentation (a sector of a top) keeps the top's other lines as
+/// slots outside its sector `mask`, so the node's i-th line is the i-th line
+/// slot inside the mask, not slot i (astra-impl-9 finding 12: P4L_J2
+/// presentation 5739 has sector slots [0,1,2,3,5,7,9,10]); every line slot
+/// for any other kind.
+pub(crate) fn sector_line_slots(presentation: &rustred::propagator::presentation::Presentation) -> Vec<usize> {
+    let mask = match presentation.kind {
+        rustred::propagator::presentation::PresentationKind::Induced { mask, .. } => mask,
+        _ => u64::MAX,
+    };
+    presentation
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(index, slot)| matches!(slot, rustred::propagator::presentation::Slot::Line(_)) && (*index >= 64 || mask >> index & 1 == 1))
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// The ε-shifted family of `graph` with `marks` (line id → eps units).
@@ -268,6 +313,7 @@ pub(crate) fn eps_frame(
         .iter()
         .take_while(|slot| matches!(slot, Slot::Line(_)))
         .count();
+    let sector = sector_line_slots(presentation);
     let loops = usize::from(presentation.loops);
     if loops != graph.loops {
         return Err(format!(
@@ -332,7 +378,9 @@ pub(crate) fn eps_frame(
     for (line, fate) in graph.lines.iter().zip(&fates) {
         match fate.line() {
             Some(normalised) => {
-                let slot = usize::from(line_map[usize::from(normalised)]);
+                let Some(&slot) = sector.get(usize::from(line_map[usize::from(normalised)])) else {
+                    return Err("a line beyond the presentation's sector lines".to_owned());
+                };
                 if slot >= line_count {
                     return Err("a line beyond the presentation's line slots".to_owned());
                 }
@@ -484,4 +532,67 @@ pub(crate) fn eps_frame(
         integral: format!("eps-family presentation {}", presentation.id.0),
         absorbed_power,
     })
+}
+
+/// astra-impl-9 finding 12: library identity and the sector slots.
+#[cfg(test)]
+mod identity_tests {
+    use std::sync::Arc;
+
+    use super::{OwnedCache, sector_line_slots};
+
+    /// The two-library reuse case: an index built for library A, A dropped,
+    /// another library B allocated (the case where B could take A's freed
+    /// address): B gets B's index, never A's, and A's allocation stays
+    /// reserved while A's entry is cached (so its address cannot be reused).
+    #[test]
+    fn a_dropped_library_never_serves_its_index_to_another() {
+        static CACHE: OwnedCache<Vec<(u32, u32)>, Vec<(u32, u32)>> = OwnedCache::new();
+        let build = |library: &Vec<(u32, u32)>| library.clone();
+        // the same keys, other local ids (as the 1-4 and 1-5 packages)
+        let a = Arc::new(vec![(1, 10), (2, 20)]);
+        let first = CACHE.get(&a, build);
+        assert_eq!(*first, vec![(1, 10), (2, 20)]);
+        assert!(Arc::ptr_eq(&first, &CACHE.get(&a, |_| unreachable!("rebuilt for the same library"))));
+        let address_a = Arc::as_ptr(&a) as usize;
+        drop(a);
+        for _ in 0..64 {
+            let b = Arc::new(vec![(1, 11), (2, 21)]);
+            assert_ne!(Arc::as_ptr(&b) as usize, address_a, "the dropped library's allocation was reused");
+            assert_eq!(*CACHE.get(&b, build), vec![(1, 11), (2, 21)], "another library got a stale index");
+        }
+    }
+
+    /// Every presentation of the loaded library: the sector line slots of an
+    /// induced presentation are exactly the line slots inside its mask (the
+    /// node's lines in order), of any other kind every line slot.
+    #[test]
+    fn sector_line_slots_follow_the_induced_mask() {
+        use rustred::propagator::presentation::{PresentationKind, Slot};
+        let vakint = crate::Vakint::new().unwrap();
+        let handle = vakint.p_library().unwrap();
+        let (mut induced, mut gapped) = (0usize, 0usize);
+        for presentation in handle.library.presentations() {
+            let lines = presentation
+                .slots
+                .iter()
+                .enumerate()
+                .filter(|(_, slot)| matches!(slot, Slot::Line(_)))
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
+            let sector = sector_line_slots(presentation);
+            match presentation.kind {
+                PresentationKind::Induced { mask, .. } => {
+                    induced += 1;
+                    let expected = lines.iter().copied().filter(|i| mask >> i & 1 == 1).collect::<Vec<_>>();
+                    assert_eq!(sector, expected, "presentation {:?}", presentation.id);
+                    if sector.iter().enumerate().any(|(i, slot)| i != *slot) {
+                        gapped += 1;
+                    }
+                }
+                _ => assert_eq!(sector, lines, "presentation {:?}", presentation.id),
+            }
+        }
+        eprintln!("SECTOR induced presentations {induced}, with a gap in the sector {gapped}");
+    }
 }
