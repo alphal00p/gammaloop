@@ -358,32 +358,71 @@ fn classify(
     }
 }
 
-/// The running smallest ε power over the coefficients of a record:
-/// `running` (at most 0) lowered by `scalar`'s lowest power (an exact zero
-/// leaves it), or `Err` naming the first coefficient that is not a Laurent
-/// polynomial in ε (its valuation is not read here).
+/// The running smallest ε valuation over the coefficients of a record:
+/// `running` (at most 0) lowered by `scalar`'s ε-valuation (an exact zero
+/// leaves it), or `Err` naming the first coefficient that is not a rational
+/// function of ε (ε inside a function argument).
+///
+/// The valuation of an exact `C_j` is the lowest power of its Laurent
+/// expansion at ε = 0: for a rational function `N(ε)/D(ε)` (e.g. a factor
+/// `1/(4 − 2ε)` from the dimension) it is `ord_ε N − ord_ε D`, the orders
+/// read on the expanded polynomials. That is all the bound needs: a block
+/// exact through `ε^k` times an exact `C_j` of valuation `v` is exact through
+/// `ε^(k+v)` (the omitted tail `O(ε^(k+1))` times `C_j = O(ε^v)` is
+/// `O(ε^(k+1+v))`).
 pub(super) fn lowest_valuation(
     running: std::result::Result<i64, String>,
     scalar: &Atom,
     epsilon: symbolica::atom::Symbol,
 ) -> std::result::Result<i64, String> {
     let running = running?;
-    let expanded = scalar.expand();
-    if expanded.is_zero() {
-        return Ok(running);
+    match epsilon_valuation(scalar, epsilon) {
+        Some(Some(valuation)) => Ok(running.min(valuation)),
+        Some(None) => Ok(running),
+        None => Err(scalar.to_string()),
     }
-    let terms: Vec<AtomView<'_>> = match expanded.as_view() {
-        AtomView::Add(add) => add.iter().collect(),
-        term => vec![term],
+}
+
+/// The ε-valuation of `scalar` (`Some(None)`: exactly zero), or `None` when
+/// it is not a rational function of ε ([`lowest_valuation`]).
+pub(super) fn epsilon_valuation(
+    scalar: &Atom,
+    epsilon: symbolica::atom::Symbol,
+) -> Option<Option<i64>> {
+    if scalar.expand().is_zero() {
+        return Some(None);
+    }
+    let together = scalar.together();
+    let factors: Vec<AtomView<'_>> = match together.as_view() {
+        AtomView::Mul(mul) => mul.iter().collect(),
+        factor => vec![factor],
     };
-    let mut lowest = running;
-    for term in terms {
-        match super::laurent_power(term, epsilon) {
-            Some(power) => lowest = lowest.min(power),
-            None => return Err(scalar.to_string()),
+    let (mut numerator, mut denominator) = (Atom::num(1), Atom::num(1));
+    for factor in factors {
+        match factor {
+            AtomView::Pow(pow) => {
+                let (base, exponent) = pow.get_base_exp();
+                match i64::try_from(exponent) {
+                    Ok(e) if e < 0 => denominator *= base.to_owned().pow(Atom::num(-e)),
+                    _ => numerator *= factor.to_owned(),
+                }
+            }
+            _ => numerator *= factor.to_owned(),
         }
     }
-    Ok(lowest)
+    // the lowest ε power of an expanded polynomial in ε (ε-free coefficients)
+    let order = |polynomial: &Atom| -> Option<i64> {
+        let expanded = polynomial.expand();
+        let terms: Vec<AtomView<'_>> = match expanded.as_view() {
+            AtomView::Add(add) => add.iter().collect(),
+            term => vec![term],
+        };
+        terms
+            .into_iter()
+            .map(|term| super::laurent_power(term, epsilon))
+            .try_fold(i64::MAX, |lowest, power| Some(lowest.min(power?)))
+    };
+    Some(Some(order(&numerator)?.checked_sub(order(&denominator)?)?))
 }
 
 /// The record's certificate with the coefficients `C_j` as one more EXACT
@@ -391,8 +430,8 @@ pub(super) fn lowest_valuation(
 /// every coefficient of the record by some `C_j`): `ExactThrough(a)` becomes
 /// `ExactThrough(a + valuation)`, a `Product` gains `FactorValidity::exact(
 /// valuation)`, an exact certificate stays exact. A truncated certificate
-/// with a `C_j` that is not a Laurent polynomial in ε is refused (its pole
-/// order is not known here); an exact one does not need it.
+/// with a `C_j` that is not a rational function of ε is refused (its
+/// valuation is not known here); an exact one does not need it.
 pub(super) fn with_coefficient_valuation(
     validity: crate::p_integral::stages::InputValidity,
     valuation: &std::result::Result<i64, String>,
@@ -411,7 +450,7 @@ pub(super) fn with_coefficient_valuation(
         Err(_) if !truncated => 0,
         Err(coefficient) => {
             return Err(StageError::Precondition(format!(
-                "{label}: the coefficient {coefficient} is not a Laurent polynomial in ε and the \
+                "{label}: the coefficient {coefficient} is not a rational function of ε and the \
                  record's certificate is truncated: the capture's bound cannot be stated"
             )));
         }
@@ -434,4 +473,37 @@ pub(super) fn with_coefficient_valuation(
             })
             .collect(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::epsilon_valuation;
+    use symbolica::atom::Atom;
+
+    /// The ε-valuation of exact coefficients rational in ε (the shapes the
+    /// sink hands over: `1/(ε(4−2ε))` from the dimension), and the refusal of
+    /// ε inside a function.
+    #[test]
+    fn valuations_of_rational_coefficients() {
+        crate::Vakint::initialize_vakint_symbols();
+        let eps = symbolica::symbol!("vakint::cr_eps");
+        let e = Atom::var(eps);
+        let x = Atom::var(symbolica::symbol!("vakint::cr_x"));
+        let four = || Atom::num(4) - Atom::num(2) * &e;
+        let cases: [(Atom, Option<Option<i64>>); 7] = [
+            (Atom::num(3) / (&e * four()), Some(Some(-1))),
+            (&x / (&e * four()) + Atom::num(2) / four(), Some(Some(-1))),
+            ((&e * &e + &e) / (Atom::num(2) - &e), Some(Some(1))),
+            (&e / (&e + &e * &e), Some(Some(0))),
+            (Atom::num(1) / (&e * &e) - Atom::num(1) / (&e * &e), Some(None)),
+            (&x * Atom::num(5), Some(Some(0))),
+            (
+                symbolica::function!(symbolica::symbol!("vakint::cr_gamma"), Atom::num(1) - &e),
+                None,
+            ),
+        ];
+        for (atom, expected) in cases {
+            assert_eq!(epsilon_valuation(&atom, eps), expected, "{atom}");
+        }
+    }
 }

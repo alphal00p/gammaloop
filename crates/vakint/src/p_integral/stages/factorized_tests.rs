@@ -787,7 +787,15 @@ fn zero_loop_records_are_captured_as_remnants() {
             staged(&settings, std::slice::from_ref(&value), &exact()).unwrap();
         assert_eq!(stats.rows, stats_again.rows);
         assert_remnant_only(name, &capture, &stats_again);
-        assert_eq!(capture.exact_through_bound(), Some(i64::MAX), "{name}: exact inputs");
+        let FactorizedKind::Closure(spec) = &value.kind else {
+            panic!("not a closure record");
+        };
+        let depth_order = closure_settings(&settings, &value, spec).unwrap().2 - 1;
+        assert_eq!(
+            capture.exact_through_bound(),
+            Some(depth_order),
+            "{name}: exact inputs: the depth"
+        );
         if !capture.header().tensors().is_empty() {
             with_table += 1;
         }
@@ -817,7 +825,7 @@ fn zero_loop_records_are_captured_as_remnants() {
             },
         )
         .unwrap();
-        assert_eq!(shallow.exact_through_bound(), Some(0), "{name}: certificate");
+        assert_eq!(shallow.exact_through_bound(), Some(depth_order.min(0)), "{name}: certificate");
     }
     assert!(with_table > 0, "no zero-loop fixture with a tensor table");
     assert!(nonzero >= 6, "only {nonzero} zero-loop fixtures have a nonzero value");
@@ -1358,5 +1366,120 @@ fn linear_entry_drops_exactly_zero_coefficients_only() {
                 &series.truncated(complete).to_atom(),
             );
         }
+    }
+}
+
+/// REGRESSION of e72400043f (capture lane, q and qqQ L3): an exact C_j that
+/// is RATIONAL in ε (`…/(ε(4−2ε))`, the dimension in a denominator) with a
+/// truncated certificate was refused ("not a Laurent polynomial"). Its
+/// valuation is read on the rational function: the root IR records of a
+/// quark entry and a zero-loop record are captured, the truncated bound is
+/// that of the same record with an ε-free C_j minus 1 (valuation −1), and
+/// with exact inputs staged = immediate linear exactly (one order below the
+/// immediate truncation, C_j having a simple pole).
+#[test]
+fn linear_staged_entry_takes_coefficients_rational_in_epsilon() {
+    use crate::p_integral::factorized::{
+        ValidatedRecord, evaluate_validated_closure_linear, lower_factorized_closure_staged_linear,
+    };
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let epsilon = Atom::var(settings_symbol(&settings.epsilon_symbol));
+    let records = [
+        fixture("q-L3-ir-hard-q_L3_06-id5"),
+        fixture("q-L3-ir-hard2-q_L3_03-id5"),
+        record(ZERO_LOOP_FIXTURES[0].1),
+        record(ZERO_LOOP_FIXTURES[4].1),
+    ];
+    for value in records {
+        let name = value.label.clone();
+        let prefactor = value.prefactor.total();
+        let dimension = Atom::var(value.dimension);
+        // C_j in the caller's notation: the dimension symbol D, read 4 − 2ε
+        let rational = |j: i64| {
+            Atom::num(j + 1) / (&epsilon * &dimension) + Atom::num(j + 2) / (&dimension - Atom::num(1))
+        };
+        let constant = |j: i64| Atom::num(j + 3);
+        let run = |c: &dyn Fn(i64) -> Atom, inputs: InputValidity| {
+            let mut structures = Vec::<Atom>::new();
+            lower_factorized_closure_staged_linear(
+                &VAKINT,
+                &settings,
+                std::slice::from_ref(&value),
+                std::slice::from_ref(&prefactor),
+                &LowerOptions {
+                    remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+                    inputs,
+                    ..LowerOptions::default()
+                },
+                &mut |_, t| {
+                    let j = structures.iter().position(|s| s == t).unwrap_or_else(|| {
+                        structures.push(t.clone());
+                        structures.len() - 1
+                    });
+                    Ok(c(j as i64))
+                },
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error}"))
+            .0
+        };
+        let truncated = || InputValidity::PerInput(vec![InputCertificate::ExactThrough(-3)]);
+        let product = || {
+            InputValidity::PerInput(vec![InputCertificate::Product(vec![
+                FactorValidity::truncated(-3, -3),
+            ])])
+        };
+        for (what, inputs) in [("ExactThrough", truncated as fn() -> InputValidity), ("Product", product)] {
+            assert_eq!(
+                run(&rational, inputs()).exact_through_bound().unwrap(),
+                run(&constant, inputs()).exact_through_bound().unwrap() - 1,
+                "{name}: {what}"
+            );
+        }
+        // exact inputs: staged = immediate linear (D read 4 − 2ε on both sides)
+        let validated = ValidatedRecord::new(value.clone()).unwrap();
+        let mut structures = Vec::<Atom>::new();
+        let expected = evaluate_validated_closure_linear(
+            &VAKINT,
+            &settings,
+            &validated,
+            &prefactor,
+            &mut |t| {
+                let j = structures.iter().position(|s| s == t).unwrap_or_else(|| {
+                    structures.push(t.clone());
+                    structures.len() - 1
+                });
+                Ok(rational(j as i64))
+            },
+        )
+        .unwrap()
+        .value
+        .replace(dimension.clone())
+        .with(Atom::num(4) - Atom::num(2) * &epsilon)
+        .expand();
+        let capture = run(&rational, InputValidity::AllExact);
+        let (reduced, _) = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).unwrap();
+        let bound = capture.exact_through_bound().unwrap().min(64);
+        let (series, _) = finalize(&VAKINT, &settings, &reduced, &FinalizeOptions::new(bound)).unwrap();
+        let FactorizedKind::Closure(spec) = &value.kind else {
+            panic!("not a closure record");
+        };
+        let order = immediate_truncation(&settings, &value).unwrap_or_else(|| {
+            closure_settings(&settings, &value, spec).unwrap().2 - value.loops() as i64 - 1
+        }) - 1;
+        // the immediate value keeps 1/(4 − 2ε): Laurent-expanded here
+        let expected = expected
+            .series(
+                settings_symbol(&settings.epsilon_symbol),
+                Atom::Zero.as_view(),
+                symbolica::domains::rational::Rational::from(order),
+            )
+            .unwrap()
+            .to_atom()
+            .expand();
+        assert_eq_exact(
+            &name,
+            &truncate(&settings, &expected, order),
+            &series.truncated(order).to_atom(),
+        );
     }
 }
