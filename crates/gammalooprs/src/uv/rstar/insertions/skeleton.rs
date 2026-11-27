@@ -222,30 +222,6 @@ fn square(edge: usize) -> Atom {
     function!(SPENSO_TAG.dot, &p, &p)
 }
 
-/// Contract an expression without open indices: gamma traces, metrics and
-/// momenta to dot products.
-fn contract(expression: &Atom) -> Result<Atom> {
-    use idenso::{color::ColorSimplifySettings, dirac::GammaSimplifySettings, tensor::AlgebraSettings};
-    let cooking = CookSettings::indices()
-        .with_mode(CookMode::ReversibleEncoding)
-        .with_representation_payloads(true, true);
-    let tensor = SymbolicTensor::infer_indexed(cooking.try_cook(expression.expand().as_view())?)?
-        .undo_trace()?
-        .undo_chain()?
-        .simplify_algebra(&AlgebraSettings {
-            gamma: Some(GammaSimplifySettings::default()),
-            color: Some(ColorSimplifySettings::default()),
-            ..Default::default()
-        })?;
-    // S3-8 of the skeleton-mode sweep: a closed projection must be complete.
-    crate::uv::rstar::expression::require_complete_reduction(
-        tensor.reduction_status(),
-        "skeleton_contract",
-    )?;
-    let tensor = tensor.to_dots()?;
-    Ok(cooking.uncook(tensor.expression().as_view()).expand())
-}
-
 /// The owner index of a half-edge in representation `rep` with dimension `dim`,
 /// spelled as FeynKit's propagator numerators spell it.
 fn half_edge_slot(diagram: &FeynmanDiagram, half_edge: DiagramHalfEdge, rep: impl RepName, dim: usize) -> Result<Atom> {
@@ -335,20 +311,9 @@ pub(super) fn hole_tensor(
 }
 
 impl PropagatorInsertionEvaluator {
-    /// The attached-necklace coefficients `e_j` (`j = 0..N`) of a standalone
-    /// two-point graph (generated or excised), at parent depth `depth`, as
-    /// open tensors in the graph's own boundary frame. Cached and stored like
-    /// every `renormalized-sigma` row.
-    pub fn two_point_coefficients(
-        &self,
-        graph: &FeynmanDiagram,
-        vakint: &Vakint,
-        depth: usize,
-    ) -> Result<Vec<Atom>> {
-        self.insertion_coefficients(graph, vakint, depth)
-    }
-
-    /// [`Self::two_point_coefficients`] projected on closed form factors.
+    /// The row (closed form factors of the attached-necklace coefficients) of a
+    /// standalone two-point graph at parent depth `depth`, every term a vakint
+    /// record ([`Self::record_row`]).
     pub fn two_point_row(
         &self,
         graph: &FeynmanDiagram,
@@ -397,19 +362,16 @@ impl PropagatorInsertionEvaluator {
         vakint: &Vakint,
         depth: usize,
     ) -> Result<Option<(FeynmanDiagram, Vec<DiagramRelabeling>, Vec<(usize, usize)>)>> {
-        self.onegraph_skeleton_scaled(skeleton, holes, vakint, depth, 1)
+        self.onegraph_skeleton_tagged(skeleton, holes, vakint, depth)
     }
 
-    /// [`Self::onegraph_skeleton`] with every tagged line weight x^m
-    /// multiplied by `scale^m` (the power split of the two-point rows,
-    /// DESIGN §9; scale 1 is the skeleton itself).
-    pub(super) fn onegraph_skeleton_scaled(
+    /// [`Self::onegraph_skeleton`] (the graph, the relabelings, the chains).
+    pub(super) fn onegraph_skeleton_tagged(
         &self,
         skeleton: &FeynmanDiagram,
         holes: &[SkeletonHole<'_>],
         vakint: &Vakint,
         depth: usize,
-        scale: i64,
     ) -> Result<Option<(FeynmanDiagram, Vec<DiagramRelabeling>, Vec<(usize, usize)>)>> {
         ensure!(
             skeleton.cuts().is_empty(),
@@ -429,7 +391,7 @@ impl PropagatorInsertionEvaluator {
         }
         // The unit bubble (GammaLoop's normalisation, the one every row was
         // built with) at the same depth; its pole K(B).
-        let unit = self.unit_scalar_bubble(skeleton, vakint, depth)?;
+        let unit = self.unit_scalar_bubble(vakint, depth)?;
         let kb = unit.series(GS.dim_epsilon, 0, -1)?.to_atom().expand();
         let mut current = skeleton.clone();
         let mut ids = holes.iter().map(|hole| hole.vertex).collect::<Vec<_>>();
@@ -460,7 +422,7 @@ impl PropagatorInsertionEvaluator {
                     Ok(Atom::add_many(
                         collected
                             .into_iter()
-                            .map(|(m, c)| if m == 0 { c } else { c * Atom::num(scale).pow(Atom::num(m as i64)) * x.pow(Atom::num(m as i64)) }),
+                            .map(|(m, c)| if m == 0 { c } else { c * x.pow(Atom::num(m as i64)) }),
                     ))
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -619,7 +581,7 @@ impl PropagatorInsertionEvaluator {
             return Ok(TwoPointRow::zero(field, order));
         }
         let Some((term, _, chains)) =
-            self.onegraph_skeleton_scaled(skeleton, holes, vakint, depth, 1)?
+            self.onegraph_skeleton_tagged(skeleton, holes, vakint, depth)?
         else {
             return Ok(TwoPointRow::zero(field, order));
         };
@@ -926,48 +888,3 @@ fn quark_row_slot_on_outgoing_leg(graph: &FeynmanDiagram, row: &Atom) -> Result<
     Ok(())
 }
 
-/// Every tagged line weight `(…)^(−mε)` (m a positive integer) of `atom`
-/// multiplied by `t^m` (lane-onegraph DESIGN §9: the power split of a
-/// two-point row before integration). Nothing else is touched.
-pub(crate) fn scale_line_weights(atom: &Atom, t: i64) -> Atom {
-    let eps = Atom::var(GS.dim_epsilon);
-    atom.replace_map(|view, _, out| {
-        let AtomView::Pow(power) = view else { return };
-        let (_, exponent) = power.get_base_exp();
-        if !exponent.contains_symbol(GS.dim_epsilon) {
-            return;
-        }
-        let m = (exponent.to_owned() / -&eps).expand();
-        let Ok(m) = i64::try_from(m.as_view()) else { return };
-        if m < 1 {
-            return;
-        }
-        **out = Atom::num(t).pow(Atom::num(m)) * view.to_owned();
-    })
-}
-
-/// The coefficients `P_0 .. P_M` of the polynomial `P(t) = Σ_m P_m t^m` from
-/// its values `values[i] = P(i)` at `t = 0 .. M` (exact Lagrange inversion).
-pub(crate) fn power_parts(values: &[Atom]) -> Vec<Atom> {
-    let n = values.len();
-    let mut parts = vec![Atom::Zero; n];
-    for (i, value) in values.iter().enumerate() {
-        // L_i(t) = Π_{j != i} (t − j) / (i − j), as coefficients in t
-        let mut basis = vec![Atom::num(1)];
-        for j in (0..n).filter(|j| *j != i) {
-            let scale = Atom::num(1) / Atom::num(i as i64 - j as i64);
-            let mut next = vec![Atom::Zero; basis.len() + 1];
-            for (k, c) in basis.iter().enumerate() {
-                next[k] = &next[k] - c * Atom::num(j as i64) * &scale;
-                next[k + 1] = &next[k + 1] + c * &scale;
-            }
-            basis = next;
-        }
-        for (m, c) in basis.iter().enumerate() {
-            if !c.is_zero() {
-                parts[m] = &parts[m] + c * value;
-            }
-        }
-    }
-    parts
-}
