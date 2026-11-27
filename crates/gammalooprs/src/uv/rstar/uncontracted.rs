@@ -1570,9 +1570,9 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
 /// Terminal sink (lane-sink cp, IR hard parts): the built record of
 /// `pending` is CAPTURED by `capture` (the record, the site's settings at its
 /// depth, the prefactor, the flavour and index renames, the depth) instead of
-/// being evaluated. `capture` returns `false` when the term is not capturable
-/// (a non-scalar soft-side coefficient): nothing was captured and the caller
-/// evaluates `pending` immediately. On `true` the attempt's value is 0 (the
+/// being evaluated. `capture` returns `false` when nothing was captured (the
+/// caller then evaluates `pending` immediately; the IR capture never does
+/// since lane-stages/cr). On `true` the attempt's value is 0 (the
 /// captured part is the bucket's). A refusal of the capture fails the diagram.
 pub(super) fn attempt_capture(
     pending: &Pending,
