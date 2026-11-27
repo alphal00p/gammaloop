@@ -468,9 +468,19 @@ impl Evaluation<'_> {
         {
             return Ok(false);
         }
+        // the decorated quotient's records take the inserted vertices (a
+        // skeleton's tagged vertices, a surrogate's chains) in the decorated
+        // graph's ids, as `quotient_rstar` does (lane-onegraph F13)
+        let mut contracted: linnet::half_edge::subgraph::SuBitGraph = self.graph.empty_subgraph();
+        for slot in &call.argument.insertions {
+            linnet::half_edge::subgraph::SubSetOps::union_with(&mut contracted, &slot.support);
+        }
+        let surrogate = uncontracted::k5::decorated_context(self.graph, &graph, &contracted)?;
         let value = uncontracted::scoped(uncontracted::Scope::Quotient, || {
-            expression::in_uv_child_scope(plan.taylor_order, || {
-                plan.counterterm(&graph, self.model, self.vakint, self.uv_settings)
+            uncontracted::k5::in_decorated(surrogate, || {
+                expression::in_uv_child_scope(plan.taylor_order, || {
+                    plan.counterterm(&graph, self.model, self.vakint, self.uv_settings)
+                })
             })
         });
         Ok(value?.is_zero())
