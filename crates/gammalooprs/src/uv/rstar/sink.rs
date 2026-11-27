@@ -1906,7 +1906,18 @@ pub(super) fn capture_record_linear(
     // root graph's edge ids) travel as `fc_tensor_*` placeholders
     // (lane-stages/cr); anything
     // else vakint refuses with a named reason, which is a hard error here.
-    let mut staged = |_record: usize, structure: &Atom| nested_from_capture(|| coefficient(structure));
+    // The record's flavour symbols (`nf`) are opaque placeholders in vakint
+    // (its reader reserves `nf`; uncontracted.rs `rename_flavour`); a C_j
+    // carrying n_f (a soft side with a fermion loop: Q L4 1654, 1665) gets the
+    // same placeholders, so the capture holds ONE spelling of n_f and the
+    // rename back below is a plain rename (it refused "nf already occurs").
+    let mut staged = |_record: usize, structure: &Atom| {
+        nested_from_capture(|| coefficient(structure)).map(|value| {
+            flavour.iter().fold(value, |value, (original, placeholder)| {
+                value.replace(Atom::var(*original)).with(Atom::var(*placeholder))
+            })
+        })
+    };
     let lowered = super::strict::with_owner(super::strict::Owner::Pending, || {
         vakint::p_integral::route_census::in_strict_scope(|| {
             idenso::strict::owned_by_vakint(|| {
