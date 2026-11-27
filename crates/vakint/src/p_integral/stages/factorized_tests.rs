@@ -1592,3 +1592,40 @@ fn linear_staged_entry_admits_listed_root_external_invariants() {
         }
     }
 }
+
+/// F21 (lane-stages/cr): qqQ L3 idx 417 / 420 (`qqQ_skeleton_L3_92/95_zero_leg`,
+/// one-graph route, main 462f8fd2a5), root record id 2: one loop-free
+/// pattern whose input is exactly zero (the skeleton hole A(ε)·(q q − q² g)
+/// contracted on the cut). With the sink's certificate (ct exact, the hole
+/// truncated through ε^1) the staged entry refused it as a zero with an
+/// unknown tail; the record is multiplicative, so the zero is exact: the
+/// capture is empty and equals the immediate value (zero) exactly.
+#[test]
+fn an_exact_zero_pattern_of_a_multiplicative_record_is_captured() {
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    for text in [
+        include_str!("fixtures/factorized/qqQ-L3-417-root-id2.record.txt"),
+        include_str!("fixtures/factorized/qqQ-L3-420-root-id2.record.txt"),
+    ] {
+        let value = record(text);
+        let name = value.label.clone();
+        let options = LowerOptions {
+            remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+            inputs: InputValidity::PerInput(vec![InputCertificate::Product(vec![
+                FactorValidity::exact(-1),
+                FactorValidity::truncated(-1, 1),
+            ])]),
+            ..LowerOptions::default()
+        };
+        let (capture, _, series) = staged(&settings, std::slice::from_ref(&value), &options)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let expected = immediate(&settings, &value);
+        let order = immediate_truncation(&settings, &value).unwrap_or(0);
+        assert_eq_exact(
+            &name,
+            &truncate(&settings, &expected, order),
+            &series.truncated(order).to_atom(),
+        );
+        assert!(capture.is_empty(), "{name}: the exact zero pattern is dropped");
+    }
+}

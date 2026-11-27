@@ -3131,6 +3131,36 @@ fn lower_staged(
                         );
                     }
                 }
+                // F21: a loop-free pattern whose input is exactly zero, in a
+                // multiplicative record with a truncated certificate, is an
+                // exact zero (zero.rs) and is dropped; a non-multiplicative
+                // record keeps the staged lowering's refusal
+                let truncated = matches!(
+                    &per_record(r)?,
+                    InputValidity::PerInput(c)
+                        if c.iter().any(|c| !matches!(c, crate::p_integral::stages::InputCertificate::Exact))
+                );
+                let loop_free = boundary.patterns.iter().all(|p| {
+                    !matches!(p.topology.as_view(), AtomView::Fun(f) if f.get_symbol() == S.topo)
+                        && !p.topology.contains_symbol(S.k)
+                });
+                if truncated && loop_free && zero::multiplicative(value, epsilon_symbol).is_ok() {
+                    let zeros = boundary
+                        .ordinary()
+                        .iter()
+                        .map(|(_, input)| input.expand().is_zero())
+                        .collect::<Vec<_>>();
+                    let mut index = 0;
+                    boundary.patterns.retain(|_| {
+                        index += 1;
+                        !zeros[index - 1]
+                    });
+                    for _ in zeros.iter().filter(|zero| **zero) {
+                        crate::p_integral::route_census::route(
+                            crate::p_integral::route_census::Site::StagedExactZeroPattern,
+                        );
+                    }
+                }
                 stats.patterns = boundary.patterns.len();
                 if boundary.patterns.is_empty() {
                     None
@@ -3288,6 +3318,7 @@ fn series_compare_enabled() -> bool {
 mod linear;
 mod tadpole;
 mod tree;
+mod zero;
 pub use linear::{
     evaluate_validated_closure_linear, lower_factorized_closure_staged_linear,
     lower_factorized_closure_staged_linear_with_root_externals,
