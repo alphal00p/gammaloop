@@ -339,7 +339,7 @@ impl PropagatorInsertionEvaluator {
         }
         // Surface area relative to the unit G(1,1) integral. The first
         // missing term is O(ε^(degree+1)) and cannot contribute a pole.
-        let unit = self.unit_scalar_bubble(diagram, vakint, degree + 2)?;
+        let unit = self.unit_scalar_bubble(vakint, degree + 2)?;
         let log_ratio: Atom = (2..=degree)
             .map(|n| {
                 let coeff =
@@ -454,9 +454,19 @@ impl PropagatorInsertionEvaluator {
         Ok(terms)
     }
 
+    /// lane-rows: the one-loop massless scalar bubble at `Q(0)` through
+    /// `terms` Laurent terms, as a vakint record
+    /// ([`super::super::uncontracted::unit_bubble_record`]).
+    pub(super) fn unit_bubble(&self, vakint: &Vakint, terms: usize) -> Result<Atom> {
+        super::super::uncontracted::unit_bubble_record(
+            vakint,
+            &self.settings.vakint.true_settings(),
+            terms,
+        )
+    }
+
     pub(super) fn unit_scalar_bubble(
         &self,
-        insertion: &FeynmanDiagram,
         vakint: &Vakint,
         depth: usize,
     ) -> Result<Atom> {
@@ -466,7 +476,7 @@ impl PropagatorInsertionEvaluator {
         };
         let q0 = function!(GS.emr_mom, 0, Minkowski {}.new_rep(GS.dim).to_symbolic([]));
         let unit = self
-            .integrate_cached(&scalar_bubble(insertion)?, vakint, depth)?
+            .unit_bubble(vakint, depth)?
             .replace(function!(SPENSO_TAG.dot, &q0, &q0))
             .with(Atom::num(-1))
             .replace(Atom::var(GS.mu_r_sq))
@@ -504,7 +514,7 @@ impl PropagatorInsertionEvaluator {
             )
         };
         let qh = q(external.0);
-        let unit = self.unit_scalar_bubble(insertion, vakint, depth)?;
+        let unit = self.unit_scalar_bubble(vakint, depth)?;
         let eps = GS.dim_epsilon;
         let pole = |a: &Atom| -> Result<Atom> { Ok(a.series(eps, 0, -1)?.to_atom().expand()) };
         let kb = pole(&unit)?;
@@ -530,43 +540,21 @@ impl PropagatorInsertionEvaluator {
         vakint: &Vakint,
         parent_loops: usize,
     ) -> Result<Vec<Atom>> {
-        self.renormalized_insertion_core(insertion, vakint, parent_loops, None)
+        self.renormalized_insertion_core(insertion, vakint, parent_loops)
     }
 
-    /// The attached-necklace coefficients of a two-point graph. With
-    /// `tagged = Some((N, scaled))` the graph carries tagged skeleton vertices
-    /// (the one-graph route, lane-onegraph DESIGN §9): N is its order (loops
-    /// plus the hole orders) and `scaled[t]` the graph with every tagged line
-    /// weight x^m multiplied by t^m (t = 0..M, M the total hole order). Every
-    /// integrated value is split by its total line-weight power m BEFORE
-    /// integration (values at t = 0..M, exact inversion), so each part scales
-    /// as X^(−nε) with n = loops + m (bare) or k + m (a remainder of k loops),
-    /// and is normalised by B^n as in the integer-power case.
+    /// The attached-necklace coefficients (open tensors) of an integer-power
+    /// two-point graph (the direct program's insertion surrogates; the
+    /// skeleton ladder's rows are `record_row`).
     pub(super) fn renormalized_insertion_core(
         &self,
         insertion: &FeynmanDiagram,
         vakint: &Vakint,
         parent_loops: usize,
-        tagged: Option<(usize, &[FeynmanDiagram])>,
     ) -> Result<Vec<Atom>> {
-        let loops = tagged.map_or(insertion.loop_count(), |(order, _)| order);
-        let line_powers = tagged.map_or(0, |(_, scaled)| scaled.len().saturating_sub(1));
+        let loops = insertion.loop_count();
         let started = Instant::now();
-        let bare_parts = match tagged {
-            None => vec![(insertion.loop_count(), self.integrate_cached(insertion, vakint, parent_loops)?)],
-            Some((_, scaled)) => {
-                let values = scaled
-                    .iter()
-                    .map(|graph| self.integrate_cached(graph, vakint, parent_loops))
-                    .collect::<Result<Vec<_>>>()?;
-                super::skeleton::power_parts(&values)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(m, part)| (insertion.loop_count() + m, part.expand()))
-                    .filter(|(_, part)| !part.is_zero())
-                    .collect()
-            }
-        };
+        let bare_parts = vec![(loops, self.integrate_cached(insertion, vakint, parent_loops)?)];
         let bare = Atom::add_many(bare_parts.iter().map(|(_, part)| part));
         let bubble = scalar_bubble(insertion)?;
         let bubble_integral = self.integrate_cached(&bubble, vakint, parent_loops)?;
@@ -604,7 +592,6 @@ impl PropagatorInsertionEvaluator {
             vakint,
             &self.settings,
             parent_loops,
-            line_powers,
         )?;
         let groups = groups
             .into_iter()

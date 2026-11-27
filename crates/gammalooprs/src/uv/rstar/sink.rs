@@ -541,7 +541,8 @@ pub(super) fn refuse_in_quotient_scope(what: &str) -> Result<()> {
     Ok(())
 }
 
-/// R8 (lane-sink, F20): a ROW entry (`integrate_propagator`,
+/// R8 (lane-sink, F20): a ROW entry (`two_point_row` = the record row of a
+/// two-point graph or skeleton (lane-rows), `integrate_propagator`,
 /// `integrate_propagator_closed`, `insertion_coefficients(_at)`,
 /// `physical_uv_terms_by_loops`) reached under a capture request — e.g. the
 /// one-graph route's unit scalar bubble K(B), the normalisation of every

@@ -5352,9 +5352,10 @@ impl VakintExpression {
             .map(|m| function!(S.topo, m.get(&S.props_).unwrap()))
             .collect::<std::collections::BTreeSet<_>>();
 
-        for (integral, numerator) in
-            input.coefficient_list::<i8>(&topo_variables.iter().collect::<Vec<_>>())
-        {
+        let topo_variables = topo_variables.iter().collect::<Vec<_>>();
+        let grouped = Self::group_by_topology(input, &topo_variables)
+            .unwrap_or_else(|| input.coefficient_list::<i8>(&topo_variables));
+        for (integral, numerator) in grouped {
             if integral == Atom::num(1) {
                 return Err(VakintError::InvalidIntegralFormat(format!("{}", numerator)));
             }
@@ -5370,6 +5371,80 @@ impl VakintExpression {
         }
 
         Ok(res)
+    }
+
+    /// `coefficient_list` over the topology variables in one pass, for the
+    /// shape every record produces: a sum whose terms are `coefficient *
+    /// topo(..)` with exactly one `topo` factor at the top level of the
+    /// product. `coefficient_list` sums the coefficients of one topology by
+    /// repeated `a = a + b` (each step copies and renormalises the growing
+    /// sum: quadratic in the number of terms per topology, 9 s on a two-loop
+    /// gluon row record); here each topology's coefficients are summed once.
+    /// Same keys, same order (descending variable index, as the lex order of
+    /// `coefficient_list`), same canonical sums, zero sums dropped. Any other
+    /// shape (a topology inside a power or a nested sum, two topologies in one
+    /// term, a term without one) returns `None` and the caller uses
+    /// `coefficient_list`, which also produces the errors for invalid input.
+    fn group_by_topology(input: AtomView, topo_variables: &[&Atom]) -> Option<Vec<(Atom, Atom)>> {
+        use symbolica::atom::AtomCore;
+        let is_topo = |a: AtomView| matches!(a, AtomView::Fun(f) if f.get_symbol() == S.topo);
+        let mut groups: Vec<Vec<Atom>> = vec![Vec::new(); topo_variables.len()];
+        let index = topo_variables
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.as_view(), i))
+            .collect::<HashMap<_, _>>();
+        let mut place = |term: AtomView| -> Option<()> {
+            if is_topo(term) {
+                groups[*index.get(&term)?].push(Atom::num(1));
+                return Some(());
+            }
+            let AtomView::Mul(product) = term else {
+                return None;
+            };
+            let mut topo = None;
+            let mut rest = Vec::new();
+            for factor in product.iter() {
+                if is_topo(factor) {
+                    if topo.replace(factor).is_some() {
+                        return None;
+                    }
+                } else if factor.contains_symbol(S.topo) {
+                    return None;
+                } else {
+                    rest.push(factor);
+                }
+            }
+            let coefficient = if rest.is_empty() {
+                Atom::num(1)
+            } else {
+                Atom::mul_many(rest)
+            };
+            groups[*index.get(&topo?)?].push(coefficient);
+            Some(())
+        };
+        match input {
+            AtomView::Add(sum) => {
+                for term in sum.iter() {
+                    place(term)?;
+                }
+            }
+            term => place(term)?,
+        }
+        Some(
+            topo_variables
+                .iter()
+                .zip(groups)
+                .rev()
+                .filter_map(|(topo, terms)| {
+                    if terms.is_empty() {
+                        return None;
+                    }
+                    let coefficient = Atom::add_many(terms);
+                    (!coefficient.is_zero()).then(|| ((*topo).clone(), coefficient))
+                })
+                .collect(),
+        )
     }
 
     /// Canonicalize against the supplied registry without artifact I/O. Use
@@ -9038,6 +9113,46 @@ mod tests {
     use symbolica::parse_lit;
 
     use super::*;
+
+    /// The one-pass topology grouping of `split_integrals` gives exactly the
+    /// list of `coefficient_list` (keys, order, canonical sums, a cancelling
+    /// topology dropped), and declines every other shape.
+    #[test]
+    fn topology_grouping_equals_coefficient_list() {
+        Vakint::initialize_vakint_symbols();
+        let t = |i: usize| format!("topo(prop({i},edge(0,1),k(1),0,1)*prop({},edge(1,0),k(1)+p(1),0,1))", i + 10);
+        let mut terms = vec![t(3), format!("-2*a*{}", t(1))];
+        for j in 0..40 {
+            terms.push(format!("(a+{j}*b)*dot(k(1),p(1))^{}*{}", j % 3, t(1 + j % 3)));
+            terms.push(format!("{j}*ep^{}*(c+a^2)*{}", j % 4, t(2)));
+        }
+        terms.push(format!("x*{}", t(4)));
+        terms.push(format!("-x*{}", t(4)));
+        let input = vk_parse!(&terms.join("+")).unwrap();
+        let topology = function!(S.topo, S.props_).to_pattern();
+        let vars = input
+            .pattern_match(&topology, None, None)
+            .map(|m| function!(S.topo, m.get(&S.props_).unwrap()))
+            .collect::<std::collections::BTreeSet<_>>();
+        let vars = vars.iter().collect::<Vec<_>>();
+        let grouped = VakintExpression::group_by_topology(input.as_view(), &vars).expect("record shape");
+        assert_eq!(grouped, input.coefficient_list::<i8>(&vars));
+        assert_eq!(grouped.len(), 3);
+        for declined in [
+            format!("a*{}^2", t(1)),
+            format!("a*{}*{}", t(1), t(2)),
+            format!("(a+{})*b", t(1)),
+            format!("a+{}", t(1)),
+        ] {
+            let input = vk_parse!(&declined).unwrap();
+            let vars = input
+                .pattern_match(&topology, None, None)
+                .map(|m| function!(S.topo, m.get(&S.props_).unwrap()))
+                .collect::<std::collections::BTreeSet<_>>();
+            let vars = vars.iter().collect::<Vec<_>>();
+            assert!(VakintExpression::group_by_topology(input.as_view(), &vars).is_none(), "{declined}");
+        }
+    }
 
     /// The product paths of the dot expansion (a vacuum numerator term: its
     /// coefficient in d, metric tensors, several sums holding dot powers and

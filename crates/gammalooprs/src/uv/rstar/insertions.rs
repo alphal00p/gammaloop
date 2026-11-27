@@ -47,7 +47,6 @@ mod b4_children_tests;
 mod renormalized;
 mod skeleton;
 pub use skeleton::{HoleField, SkeletonHole, TwoPointRow};
-pub(crate) use skeleton::{power_parts, scale_line_weights};
 mod r_table;
 pub use r_table::RTableRequest;
 

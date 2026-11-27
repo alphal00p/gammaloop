@@ -169,8 +169,8 @@ fn background(dot: &str) -> Result<Root> {
     })
 }
 
-/// The one-loop gluon self-energy (every root term a tree cut, K1 or I).
-fn one_loop() -> Result<Root> {
+/// The one-loop gluon self-energy of [`one_loop`], colour factored.
+fn one_loop_diagram() -> Result<feynkit_graph::FeynmanDiagram> {
     use feynkit_generator::{
         GenerationFilter, GenerationOptions, NumeratorGrouping, Process, VertexSelector,
     };
@@ -194,7 +194,13 @@ fn one_loop() -> Result<Root> {
         .into_iter()
         .next()
         .ok_or_else(|| eyre!("no one-loop gluon self-energy"))?;
-    let graph = colour_factored(&diagram)?.to_gamma_loop_graph(None, true)?;
+    colour_factored(&diagram)
+}
+
+/// The one-loop gluon self-energy (every root term a tree cut, K1 or I).
+fn one_loop() -> Result<Root> {
+    let model = load_generic_model("sm");
+    let graph = one_loop_diagram()?.to_gamma_loop_graph(None, true)?;
     let plan = RStarPlan::with_automatic_edge(&graph, &model, &uv_settings())?;
     let closed = metric_normalization(&graph);
     Ok(Root {
@@ -480,13 +486,19 @@ fn u3_row_and_top_level_entries_are_refused_under_a_request() -> Result<()> {
     let under = |f: &dyn Fn() -> Result<()>| {
         in_strict_scope(|| capture_roots(request("test/u3", 2), f).map(|(value, _)| value))
     };
-    let terms = root.plan.physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2, 0)?;
+    let terms = root.plan.physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2)?;
     let bare = super::integrate_propagator(&root.graph, &root.model, &vakint, &settings, 2)?;
+    // lane-rows: the record row of a two-point graph is a row entry too
+    let evaluator = super::PropagatorInsertionEvaluator::new(settings.clone());
+    let diagram = one_loop_diagram()?;
+    let row = evaluator.two_point_row(&diagram, &vakint, 2)?;
     under(&|| {
-        let inside = root.plan.physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2, 0)?;
+        let inside = root.plan.physical_uv_terms_by_loops(&root.graph, &root.model, &vakint, &settings, 2)?;
         ensure!(inside == terms, "physical_uv_terms_by_loops under a request differs");
         let inside = super::integrate_propagator(&root.graph, &root.model, &vakint, &settings, 2)?;
         ensure!(inside == bare, "integrate_propagator under a request differs");
+        let inside = evaluator.two_point_row(&diagram, &vakint, 2)?;
+        ensure!(inside == row, "two_point_row under a request differs");
         ensure!(sink::refuse_if_requested("row").is_err(), "the request is back after the row entries");
         Ok(())
     })?;

@@ -1114,10 +1114,9 @@ impl RStarPlan {
         vakint: &Vakint,
         uv_settings: &UVgenerationSettings,
         terms: usize,
-        line_powers: usize,
     ) -> Result<BTreeMap<usize, Atom>> {
         super::sink::immediate_row("physical_uv_terms_by_loops", || {
-            self.physical_uv_terms_by_loops_body(graph, model, vakint, uv_settings, terms, line_powers)
+            self.physical_uv_terms_by_loops_body(graph, model, vakint, uv_settings, terms)
         })
     }
 
@@ -1129,7 +1128,6 @@ impl RStarPlan {
         vakint: &Vakint,
         uv_settings: &UVgenerationSettings,
         terms: usize,
-        line_powers: usize,
     ) -> Result<BTreeMap<usize, Atom>> {
         let (_, external_routing) = RStarIntegrand::physical_external_routing(
             graph,
@@ -1156,49 +1154,107 @@ impl RStarPlan {
             let mut settings = evaluation.settings.clone();
             settings.number_of_terms_in_epsilon_expansion =
                 i64::try_from(terms.max(term.remainder.loops))?;
-            if line_powers == 0 {
-                let value = remainder.integrate_physical(
-                    vakint,
-                    uv_settings,
-                    &settings,
-                    evaluation.integration_id,
-                )?;
-                let entry = groups
-                    .entry(term.remainder.loops)
-                    .or_insert_with(|| Atom::Zero);
-                *entry += value.replace_multiple(&external_routing);
-                continue;
-            }
-            // lane-onegraph DESIGN §9: a remainder carrying tagged line weights
-            // x^m scales as X^(-(k+m) eps). Split by the total power m BEFORE
-            // integrating: integrate the numerator with every x^m scaled by
-            // t^m at t = 0..M and invert exactly; each part is keyed by k + m.
-            let numerator = remainder.physical_numerator()?;
-            let mut values = Vec::with_capacity(line_powers + 1);
-            for t in 0..=line_powers {
-                if t > 0 {
-                    evaluation.integration_id += 1;
-                }
-                values.push(remainder.integrate_physical_numerator(
-                    super::insertions::scale_line_weights(&numerator, t as i64),
-                    vakint,
-                    uv_settings,
-                    &settings,
-                    evaluation.integration_id,
-                )?);
-            }
-            for (m, part) in super::insertions::power_parts(&values).into_iter().enumerate() {
-                let part = part.expand();
-                if part.is_zero() {
-                    continue;
-                }
-                let entry = groups
-                    .entry(term.remainder.loops + m)
-                    .or_insert_with(|| Atom::Zero);
-                *entry += part.replace_multiple(&external_routing);
-            }
+            let value = remainder.integrate_physical(
+                vakint,
+                uv_settings,
+                &settings,
+                evaluation.integration_id,
+            )?;
+            let entry = groups
+                .entry(term.remainder.loops)
+                .or_insert_with(|| Atom::Zero);
+            *entry += value.replace_multiple(&external_routing);
         }
         evaluation.close_ledger(Ok(groups))
+    }
+
+    /// lane-rows: every term of a two-point row (the bare graph and each
+    /// forest remainder, at the physical external momentum) projected by
+    /// `projector` (times `(p^2)^p2_power`), each ONE vakint DIRECT record
+    /// ([`super::uncontracted::row_record`]); nothing is contracted on the
+    /// GammaLoop side. Keyed by the scale power n of `X^(−nε)`: a term of k
+    /// loops whose tagged line weights have total power m is keyed k + m (the
+    /// split by the record's power tag, lane-onegraph DESIGN §9). `terms`
+    /// has vakint's convention (an L-loop term through ε^(terms−L−1)).
+    pub(super) fn physical_row_terms(
+        &self,
+        graph: &Graph,
+        model: &Model,
+        vakint: &Vakint,
+        uv_settings: &UVgenerationSettings,
+        terms: usize,
+        projector: &Atom,
+        p2_power: i64,
+    ) -> Result<BTreeMap<usize, Atom>> {
+        let (external, external_routing) = RStarIntegrand::physical_external_routing(
+            graph,
+            &graph.external_filter::<SuBitGraph>(),
+        )?;
+        let index_free = spenso::structure::representation::RepName::new_rep(
+            &spenso::structure::representation::Minkowski {},
+            GS.dim,
+        )
+        .to_symbolic([]);
+        let p = symbolica::function!(GS.emr_mom, usize::from(external), &index_free);
+        let p2 = symbolica::function!(spenso::network::tags::SPENSO_TAG.dot, &p, &p);
+        let closed_root = ClosedRootNormalization {
+            external,
+            external_routing: external_routing.clone(),
+            factor: p2.pow(Atom::num(p2_power)),
+        };
+        let mut evaluation = Evaluation::new(
+            self,
+            graph,
+            model,
+            vakint,
+            uv_settings,
+            None,
+            None,
+            ChildMass::Reference,
+        )?;
+        evaluation.root_closure = Some(projector.clone());
+        evaluation.closed_root = Some(&closed_root);
+        let tag = super::uncontracted::row_power();
+        let mut groups = BTreeMap::new();
+        let result = (|| -> Result<()> {
+            for term in &self.ordinary_uv {
+                evaluation.integration_id += 1;
+                let remainder = evaluation.physical_remainder(term)?;
+                let site = evaluation.uncontracted_site_with(term, "row".to_owned());
+                let value = super::uncontracted::row_record(
+                    &site,
+                    &remainder,
+                    evaluation.integration_id,
+                    terms.max(term.remainder.loops),
+                )?;
+                if value.is_zero() {
+                    continue;
+                }
+                for (monomial, coefficient) in value.expand().coefficient_list::<i8>(&[&Atom::var(tag)]) {
+                    let m = if monomial.is_one() {
+                        0
+                    } else if monomial == Atom::var(tag) {
+                        1
+                    } else {
+                        let symbolica::atom::AtomView::Pow(power) = monomial.as_view() else {
+                            return Err(eyre!("row term power tag: unexpected monomial {monomial}"));
+                        };
+                        usize::try_from(i64::try_from(power.get_base_exp().1).map_err(|_| {
+                            eyre!("row term power tag: unexpected monomial {monomial}")
+                        })?)?
+                    };
+                    if coefficient.is_zero() {
+                        continue;
+                    }
+                    let entry = groups
+                        .entry(term.remainder.loops + m)
+                        .or_insert_with(|| Atom::Zero);
+                    *entry += coefficient.replace_multiple(&external_routing);
+                }
+            }
+            Ok(())
+        })();
+        evaluation.close_ledger(result.map(|()| groups))
     }
 
     /// [`Self::pole_part`] of the root-closed graph, `K[g_root G]`: the
