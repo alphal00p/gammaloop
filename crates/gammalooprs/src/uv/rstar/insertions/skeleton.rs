@@ -428,7 +428,10 @@ impl PropagatorInsertionEvaluator {
         }
         // The unit bubble (GammaLoop's normalisation, the one every row was
         // built with) at the same depth; its pole K(B).
-        let unit = self.unit_scalar_bubble(skeleton, vakint, depth)?;
+        // an immediate scalar constant also under a capture request (F18)
+        let unit = crate::uv::rstar::sink::immediate_normalisation("unit_scalar_bubble", || {
+            self.unit_scalar_bubble(skeleton, vakint, depth)
+        })?;
         let kb = unit.series(GS.dim_epsilon, 0, -1)?.to_atom().expand();
         let mut current = skeleton.clone();
         let mut ids = holes.iter().map(|hole| hole.vertex).collect::<Vec<_>>();

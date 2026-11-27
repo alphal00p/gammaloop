@@ -550,6 +550,38 @@ pub(super) fn refuse_in_quotient_scope(what: &str) -> Result<()> {
     Ok(())
 }
 
+/// An immediate normalisation constant computed under a capture request
+/// (lane-sink, F18): the one-graph route's unit scalar bubble K(B), which
+/// normalises every hole row (`PropagatorInsertionEvaluator::
+/// onegraph_skeleton_scaled`), is a one-loop propagator integral — a row
+/// entry (`integrate_propagator`, refused under a request, R8). It is a
+/// scalar constant of the request depth, never a deferred part: `f` runs
+/// with this thread's request lifted (no root can be claimed in it), never
+/// inside a terminal lowering or a record capture (R5), and is refused if a
+/// capture was pushed in it (R-store). Without a request it just runs `f`.
+pub(super) fn immediate_normalisation<T>(site: &'static str, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    if !requested() {
+        return f();
+    }
+    if armed() || record_capture_active() {
+        refuse!("`{site}`: an immediate normalisation inside a terminal lowering or a record capture (R5)");
+    }
+    struct Restore(Option<RequestState>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let state = self.0.take();
+            REQUEST.with(|slot| *slot.borrow_mut() = state);
+        }
+    }
+    let _restore = Restore(REQUEST.with(|slot| slot.borrow_mut().take()));
+    let mark = captures_pushed();
+    let out = f();
+    if captures_pushed() != mark {
+        refuse!("`{site}`: an immediate normalisation pushed a deferred part (R-store)");
+    }
+    out
+}
+
 /// Tests: push a deferred part's mark on this thread, as a capture does.
 #[cfg(test)]
 pub(crate) fn note_capture_pushed_for_tests() {
