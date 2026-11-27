@@ -940,7 +940,7 @@ type LinearMonomials = std::collections::BTreeMap<Vec<u32>, Vec<Atom>>;
 pub fn coefficient_list_linear<T: AtomCore>(input: AtomView, vars: &[T]) -> Vec<(Atom, Atom)> {
     let views = vars.iter().map(|v| v.as_atom_view()).collect::<Vec<_>>();
     let Some(monomials) = linear_monomials(input, &views) else {
-        return input.coefficient_list::<i16, T>(vars);
+        return input.coefficient_list::<i16>(vars);
     };
     monomials
         .into_iter()
@@ -1045,13 +1045,13 @@ mod coefficient_list_linear_tests {
             terms.push(format!("{j}*a^{}*x^{}*(b+{j}*y)", j % 3, j % 4));
         }
         let input = vk_parse!(&terms.join("+")).unwrap();
-        assert_eq!(coefficient_list_linear(input.as_view(), &vars), input.coefficient_list::<i16, _>(&vars));
+        assert_eq!(coefficient_list_linear(input.as_view(), &vars), input.coefficient_list::<i16>(&vars));
         let refs = vars.iter().collect::<Vec<_>>();
-        assert_eq!(coefficient_list_linear(input.as_view(), &refs), input.coefficient_list::<i16, _>(&refs));
+        assert_eq!(coefficient_list_linear(input.as_view(), &refs), input.coefficient_list::<i16>(&refs));
         for other in ["f(x)*a+x", "x^(-1)*a+y", "x^n+y"] {
             let input = vk_parse!(other).unwrap();
             assert!(linear_monomials(input.as_view(), &[x.as_view(), y.as_view()]).is_none(), "{other}");
-            assert_eq!(coefficient_list_linear(input.as_view(), &vars), input.coefficient_list::<i16, _>(&vars));
+            assert_eq!(coefficient_list_linear(input.as_view(), &vars), input.coefficient_list::<i16>(&vars));
         }
     }
 }
