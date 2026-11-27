@@ -313,15 +313,19 @@ pub(super) fn hole_tensor(
 impl PropagatorInsertionEvaluator {
     /// The row (closed form factors of the attached-necklace coefficients) of a
     /// standalone two-point graph at parent depth `depth`, every term a vakint
-    /// record ([`Self::record_row`]).
+    /// record ([`Self::record_row`]): the dressed row's route with no holes
+    /// ([`Self::skeleton_two_point_row`]), so its records carry the same
+    /// skeleton provenance as the counterterm of the same graph (the
+    /// ORIGINAL graph's closed cycles as `original_cycles`; without it a
+    /// record inside a decorated quotient counted the decorated graph's
+    /// cycles: Q_L4_2146, lane-rows2 refusal B).
     pub fn two_point_row(
         &self,
         graph: &FeynmanDiagram,
         vakint: &Vakint,
         depth: usize,
     ) -> Result<TwoPointRow> {
-        let field = external_field(graph)?;
-        self.record_row(graph, vakint, depth, graph.loop_count(), field)
+        self.skeleton_two_point_row(graph, &[], vakint, depth)
             .wrap_err_with(|| format!("two-point row of {}", graph.name()))
     }
 
