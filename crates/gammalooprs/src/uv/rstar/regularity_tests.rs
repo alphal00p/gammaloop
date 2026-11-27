@@ -36,8 +36,7 @@ const BIS: &str = "spenso::{spenso::representation,spenso::self_dual}::bis";
 const GAMMA: &str = "spenso::{linear,spenso::tensor}::gamma";
 
 /// A closed Dirac trace with fresh slots: `−8/(tr(γ_a γ^a) − 16)`, with
-/// `tr(γ_a γ^a) = d tr 1 = 4d`, equal to 1/ε in d = 4−2ε (MATRIX-R45,
-/// testdata/irh_matrix/gen_matrix.py).
+/// `tr(γ_a γ^a) = d tr 1 = 4d`, equal to 1/ε in d = 4−2ε (MATRIX-R45).
 fn dirac_trace() -> String {
     format!("(-8)/({}-16)", dirac_product())
 }
@@ -471,9 +470,8 @@ mod k3 {
 // itself succeeded, no refusal, and equals today's value exactly), REFUSED
 // (loud and counted, today's value; the class is pinned), LOUD (both routes
 // fail with an error, no value) or WRONG (a value different from today's: the
-// test fails). The native half (beta binaries, the DOT attributes) is
-// testdata/irh_matrix/gen_matrix.py with its expected table
-// testdata/irh_matrix/expected.tsv.
+// test fails). (Its native half, the testdata/irh_matrix scripts of the
+// removed closed IR route, is deleted: lane sites3.)
 // ---------------------------------------------------------------------------
 
 /// A MATRIX-R45 disposition.
@@ -550,55 +548,6 @@ fn matrix_r45_every_listed_factor_reads_every_spelling() -> Result<()> {
         "tr(γ_a γ^a) = {contracted:?}"
     );
     ensure!(wrong.is_empty(), "{wrong:#?}");
-    Ok(())
-}
-
-/// The DOT overall factor of gen_matrix.py's `overall-<spelling>` variants:
-/// the production factor times the spelling (and its regular neighbour).
-fn overall_variants() -> Vec<(String, String)> {
-    let production = "(feynkit_generator_factor::{}::AutG(1))^(-1)*feynkit_generator_factor::{}::ExternalFermionOrderingSign(1)";
-    let mut variants = vec![
-        ("eps", Spelling::Epsilon.text()),
-        ("dm4", Spelling::DimensionMinusFour.text()),
-        ("gtr", Spelling::Trace.text()),
-        ("dtr", Spelling::DiracTrace.text()),
-        ("gtr3", tensor().replace("-4)", "-3)")),
-    ]
-    .into_iter()
-    .map(|(name, factor)| {
-        (
-            format!("overall-{name}"),
-            format!("({production})*({factor})"),
-        )
-    })
-    .collect::<Vec<_>>();
-    variants.push(("overall-none".into(), production.into()));
-    variants
-}
-
-/// gen_matrix.py writes the manifest's overall_factor binding from
-/// testdata/irh_matrix/overall_canonical.tsv; it must be the canonical
-/// string beta compares with (`diagram.overall_factor()`, the parsed DOT
-/// attribute).
-#[test]
-fn matrix_r45_the_overall_canonical_table_is_current() -> Result<()> {
-    crate::initialisation::test_initialise()?;
-    let table = include_str!("testdata/irh_matrix/overall_canonical.tsv");
-    let mut wrong = Vec::new();
-    for (name, text) in overall_variants() {
-        let canonical = symbolica::try_parse!(&text)
-            .map_err(|error| eyre::eyre!("{error}"))?
-            .to_canonical_string();
-        let line = format!("{name}\t{canonical}");
-        if !table.lines().any(|row| row == line) {
-            wrong.push(line);
-        }
-    }
-    ensure!(
-        wrong.is_empty(),
-        "IRH_R45_CANONICAL_TABLE missing or stale rows:\n{}",
-        wrong.join("\n")
-    );
     Ok(())
 }
 
