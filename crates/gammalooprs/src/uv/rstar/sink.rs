@@ -254,6 +254,11 @@ pub struct TermCapture {
     /// `Remnant::exact_through` of the term's capture (the K1 local series'
     /// depth; `None` for a term without a remnant).
     pub remnant_exact_through: Option<i64>,
+    /// Whether the term's capture holds a nonzero closed-form remnant (a
+    /// value evaluated at once, carried in the capture and finalised with
+    /// it); with `size.rows` it tells what the term contributes: rows, a
+    /// series, or nothing (a certified zero through `remnant_exact_through`).
+    pub remnant_nonzero: bool,
 }
 
 /// Why an IR hard term of a claimed root is evaluated immediately.
@@ -1250,6 +1255,7 @@ impl RootSlot {
         let fingerprint = capture.fingerprint();
         let size = capture.size();
         let remnant_exact_through = capture.remnant().exact_through;
+        let remnant_nonzero = !capture.remnant().value.is_zero();
         self.stats.captured[kind.index()] += 1;
         self.stats.lower.merge(&lower);
         if kind == TermKind::K1TreeCut {
@@ -1267,6 +1273,7 @@ impl RootSlot {
             lower,
             hook,
             remnant_exact_through,
+            remnant_nonzero,
         });
         Ok(())
     }
@@ -1482,6 +1489,22 @@ fn eps_valuation(atom: &Atom, epsilon: Symbol, what: &str) -> Result<Option<i64>
                     return i64::try_from(exp)
                         .map_err(|_| refusal(format!("{what}: a non-integer power of ε in {atom}")));
                 }
+                if base.to_owned().contains_symbol(epsilon) {
+                    // an integer power of a polynomial in ε (a rational factor
+                    // of the continued dimension, `1/(3 − 2ε)`): n times the
+                    // base's valuation
+                    let n = i64::try_from(exp)
+                        .map_err(|_| refusal(format!("{what}: a non-integer power of a sum in ε in {atom}")))?;
+                    if exp.to_owned().contains_symbol(epsilon) {
+                        refuse!("{what}: ε in an exponent in {atom}");
+                    }
+                    let Some(v) = eps_valuation(&base.to_owned(), epsilon, what)? else {
+                        refuse!("{what}: a power of zero in {atom}");
+                    };
+                    return v
+                        .checked_mul(n)
+                        .ok_or_else(|| refusal(format!("{what}: an ε valuation out of range in {atom}")));
+                }
                 if factor.to_owned().contains_symbol(epsilon) {
                     refuse!("{what}: ε inside a power that is not ε^n in {atom}");
                 }
@@ -1512,15 +1535,50 @@ fn eps_valuation(atom: &Atom, epsilon: Symbol, what: &str) -> Result<Option<i64>
     Ok(least)
 }
 
+/// `atom` with the record's scalar dimension continued, `D → 4 − 2ε` (review
+/// 13 finding 2): the exact factors are valued in ε after it, as vakint's
+/// `insertion_pole_order` reads them, so a pole spelled in D (`1/ε` written
+/// `−2/(D − 4)`) is not read as order 0. A representation slot (`mink(D, i)`:
+/// a label, not a scalar) is kept; D anywhere else becomes ε there, and
+/// [`eps_valuation`] refuses ε inside a function (a hard error, no analysis).
+fn continue_dimension(atom: AtomView<'_>, dimension: Symbol, epsilon: Symbol) -> Atom {
+    match atom {
+        AtomView::Var(v) if v.get_symbol() == dimension => {
+            Atom::num(4) - Atom::num(2) * Atom::var(epsilon)
+        }
+        AtomView::Fun(f) if f.get_symbol().has_tag(&spenso::network::tags::SPENSO_TAG.representation) => {
+            atom.to_owned()
+        }
+        AtomView::Fun(f) => f
+            .iter()
+            .fold(symbolica::atom::FunctionBuilder::new(f.get_symbol()), |builder, arg| {
+                builder.add_arg(continue_dimension(arg, dimension, epsilon))
+            })
+            .finish(),
+        AtomView::Mul(m) => m
+            .iter()
+            .fold(Atom::num(1), |product, factor| product * continue_dimension(factor, dimension, epsilon)),
+        AtomView::Add(a) => a
+            .iter()
+            .fold(Atom::Zero, |sum, term| sum + continue_dimension(term, dimension, epsilon)),
+        AtomView::Pow(p) => {
+            let (base, exponent) = p.get_base_exp();
+            continue_dimension(base, dimension, epsilon).pow(continue_dimension(exponent, dimension, epsilon))
+        }
+        _ => atom.to_owned(),
+    }
+}
+
 /// The validity certificate of one root record (MERGE-NOTE-r3 §2.1, §6): the
 /// order through which `prefactor × Π insertion coefficients × Π insertion
 /// factors` is exact. A `ct:` insertion (a child Δ: a pole polynomial) and
 /// the prefactor are exact factors with their ε valuation; an `ins:`
 /// insertion (a skeleton hole's `e_j`, of an N-loop row truncated at T) is
-/// truncated, exact through ε^(T−N+j−1), with its ε valuation. An insertion
+/// truncated, exact through ε^(T−N+j−1), with its ε valuation. Every factor
+/// is valued after `D → 4 − 2ε` ([`continue_dimension`]). An insertion
 /// of another rule, or a hole that is not in the open necklace term, is
 /// refused (no certificate can be stated).
-fn record_certificate(
+pub(super) fn record_certificate(
     record: &vakint::p_integral::factorized::FactorizedNumerator,
     prefactor: &Atom,
     epsilon: Symbol,
@@ -1531,7 +1589,8 @@ fn record_certificate(
     use vakint::stages::{FactorValidity, InputCertificate};
     let mut factors = Vec::new();
     let mut shown = Vec::new();
-    match eps_valuation(prefactor, epsilon, &format!("{what}: prefactor"))? {
+    let continued = continue_dimension(prefactor.as_view(), record.dimension, epsilon);
+    match eps_valuation(&continued, epsilon, &format!("{what}: prefactor"))? {
         Some(0) | None => {}
         Some(v) => {
             factors.push(FactorValidity::exact(v));
@@ -1545,7 +1604,11 @@ fn record_certificate(
             .find(|vertex| vertex.id == insertion.vertex)
             .map(|vertex| vertex.rule.as_str())
             .unwrap_or("");
-        let content = &insertion.coefficient * &insertion.factor;
+        let content = continue_dimension(
+            (&insertion.coefficient * &insertion.factor).as_view(),
+            record.dimension,
+            epsilon,
+        );
         let valuation = eps_valuation(&content, epsilon, &format!("{what}: insertion at {}", insertion.vertex))?;
         if rule.starts_with("ct:") {
             let v = valuation.unwrap_or(0);

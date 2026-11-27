@@ -1269,3 +1269,50 @@ fn rule_d_refuses_a_merge_left_short_of_the_pole_part() -> Result<()> {
     )?;
     Ok(())
 }
+
+// ---------------------------------------------------------------- review 13 finding 2 (producer valuation in D)
+
+/// The certificate of a record whose exact `ct:` insertion carries its pole
+/// spelled in the dimension, `1/ε = −2/(D − 4)` (review 13 finding 2), is the
+/// same as with the pole spelled in ε: the producer continues `D → 4 − 2ε`
+/// before valuing (it read order 0 before, and a bucket then accepted a wrong
+/// simple pole). D inside a function that is not a representation slot is a
+/// hard error.
+#[test]
+fn r13_2_an_insertion_pole_written_in_d_is_valued_like_its_eps_spelling() -> Result<()> {
+    test_initialise()?;
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../vakint/src/p_integral/stages/fixtures/factorized/Q-L2-ir-hard0-Q_L2_01-id4.record.txt"
+    );
+    let record = vakint::p_integral::factorized::FactorizedNumerator::from_text(&std::fs::read_to_string(path)?)?;
+    let epsilon = symbol!("gammalooprs::ε");
+    let prefactor = Atom::num(1);
+    let (_, shown) = sink::record_certificate(&record, &prefactor, epsilon, 4, &[], "test")?;
+    ensure!(shown == "ct@0:exact(-1)", "ε spelling: {shown}");
+    // the same exact value with the pole written in D
+    let d = Atom::var(record.dimension);
+    let in_d = Atom::num(-2) / (&d - Atom::num(4));
+    let mut written_in_d = record.clone();
+    written_in_d.insertions[0].coefficient = (&record.insertions[0].coefficient * Atom::var(epsilon) * &in_d).expand();
+    ensure!(
+        !written_in_d.insertions[0].coefficient.contains_symbol(epsilon),
+        "the rewritten coefficient still has an explicit ε"
+    );
+    let (_, shown_d) = sink::record_certificate(&written_in_d, &prefactor, epsilon, 4, &[], "test")?;
+    ensure!(shown_d == shown, "D spelling: {shown_d} (ε spelling {shown})");
+    // a rational prefactor in D: 1/(D − 1) has valuation 0, −2/(D − 4) = 1/ε valuation −1
+    let (_, shown_r) = sink::record_certificate(&record, &(Atom::num(1) / (&d - Atom::num(1))), epsilon, 4, &[], "test")?;
+    ensure!(shown_r == shown, "1/(D-1) prefactor: {shown_r}");
+    let (_, shown_p) = sink::record_certificate(&record, &in_d, epsilon, 4, &[], "test")?;
+    ensure!(shown_p == format!("prefactor:exact(-1) {shown}"), "-2/(D-4) prefactor: {shown_p}");
+    // D inside a non-representation function: refused, not valued
+    let mut opaque = record.clone();
+    opaque.insertions[0].coefficient =
+        &record.insertions[0].coefficient * function!(symbol!("gammalooprs::r13_opaque"), &d);
+    let error = sink::record_certificate(&opaque, &prefactor, epsilon, 4, &[], "test")
+        .err()
+        .ok_or_else(|| eyre!("D inside an opaque function was valued"))?;
+    ensure!(format!("{error:#}").contains("inside a function"), "{error:#}");
+    Ok(())
+}
