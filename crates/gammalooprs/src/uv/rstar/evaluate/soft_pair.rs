@@ -133,20 +133,69 @@ pub(in crate::uv::rstar) fn soft_line(
         .then_some(edge)
 }
 
-/// No negative or non-integer power, except of a pure number: the line's
-/// numerator is a polynomial in its momentum (and in everything else).
+/// Whether a line's numerator is a POLYNOMIAL in every momentum, decided on
+/// the mathematical object by a positive grammar (review 12 finding 11a: the
+/// former test descended through any function and admitted a number raised
+/// to a momentum-dependent power, so `2^(-log(q²)/log 2)` = `1/q²` passed
+/// while `1/q²` itself did not). Admitted, and nothing else:
+/// - numbers and symbols; sums and products of admitted factors;
+/// - a power with a non-negative integer exponent of an admitted base;
+/// - a power of a pure number whose exponent is momentum-free (a constant);
+/// - a momentum-free function (a constant or an index structure);
+/// - a non-builtin function (a tensor head: multilinear in its vector slots)
+///   whose every argument is momentum-free or a bare momentum
+///   `Q/K/P(id, rep)`, e.g. `dot(Q(e,·),Q(e,·))`, `Q(e, mink(D,i))`.
+///
+/// Refused: anything else that mentions a momentum — a negative or
+/// non-integer power of it, a builtin (`log`, `exp`, `sqrt`, ...) of it, a
+/// number to a momentum-dependent power, a function of a composite momentum
+/// expression. A refusal only keeps the correction (it is evaluated), never
+/// drops one.
 fn polynomial(view: AtomView<'_>) -> bool {
     match view {
-        AtomView::Pow(power) => {
-            matches!(power.get_base(), AtomView::Num(_))
-                || (i64::try_from(power.get_exp()).is_ok_and(|n| n >= 0)
-                    && polynomial(power.get_base()))
-        }
+        AtomView::Num(_) | AtomView::Var(_) => true,
         AtomView::Add(sum) => sum.iter().all(polynomial),
         AtomView::Mul(product) => product.iter().all(polynomial),
-        AtomView::Fun(function) => function.iter().all(polynomial),
-        _ => true,
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            if i64::try_from(exponent).is_ok_and(|n| n >= 0) {
+                return polynomial(base);
+            }
+            matches!(base, AtomView::Num(_)) && momentum_free(exponent)
+        }
+        AtomView::Fun(function) => {
+            momentum_free(view)
+                || (!function.get_symbol().is_builtin()
+                    && function
+                        .iter()
+                        .all(|argument| momentum_free(argument) || momentum_leaf(argument)))
+        }
     }
+}
+
+/// A momentum head: an edge, loop or external momentum `Q/K/P(id, rep)`.
+fn momentum_head(symbol: symbolica::atom::Symbol) -> bool {
+    use crate::utils::GS;
+    symbol == GS.emr_mom || symbol == GS.loop_mom || symbol == GS.external_mom
+}
+
+/// A bare momentum: a momentum head with momentum-free arguments.
+fn momentum_leaf(view: AtomView<'_>) -> bool {
+    matches!(view, AtomView::Fun(f) if momentum_head(f.get_symbol()) && f.iter().all(momentum_free))
+}
+
+/// No momentum head anywhere in `view`.
+fn momentum_free(view: AtomView<'_>) -> bool {
+    let mut free = true;
+    view.visitor(&mut |part| {
+        if let AtomView::Fun(f) = part
+            && momentum_head(f.get_symbol())
+        {
+            free = false;
+        }
+        free
+    });
+    free
 }
 
 /// [`soft_line`] with the implementation precondition of the soft-pair skip,
@@ -985,6 +1034,86 @@ mod tests {
             );
         }
         assert_eq!(root.estimated_cost(&graph), off.estimated_cost(&graph));
+        Ok(())
+    }
+
+    /// Review 12 finding 11a: the soft-line predicate decides on the
+    /// mathematical object. With `q = Q(e, mink(D))`: polynomials in the
+    /// momentum pass; every non-polynomial spelling of a momentum (also the
+    /// reviewer's `2^(-log(q²)/log 2)` = `1/q²`, a builtin or a foreign
+    /// function of a momentum expression, a number to a momentum power)
+    /// is refused; constants of any form pass.
+    #[test]
+    fn soft_line_predicate_decides_on_the_object_not_the_spelling() -> Result<()> {
+        test_initialise()?;
+        let q = function!(GS.emr_mom, 1, Minkowski {}.new_rep(GS.dim).to_symbolic([]));
+        let k = function!(GS.emr_mom, 2, Minkowski {}.new_rep(GS.dim).to_symbolic([]));
+        let q2 = function!(SPENSO_TAG.dot, &q, &q);
+        let qk = function!(SPENSO_TAG.dot, &q, &k);
+        let with = |text: &str| {
+            symbolica::parse!(text)
+                .replace(symbolica::parse!("x"))
+                .with(q2.clone())
+                .replace(symbolica::parse!("y"))
+                .with(qk.clone())
+        };
+        for text in ["1", "x", "x^2 + 3*y", "x*y - 2", "-x", "2^(1/2)*x", "log(2)*x", "f(3, 4)*x", "a^(-1)*x", "2^a"] {
+            assert!(polynomial(with(text).as_view()), "{text}: a polynomial in the momentum must pass");
+        }
+        assert!(polynomial(q.as_view()), "a bare momentum");
+        for text in [
+            "1/x",
+            "2^(-log(x)/log(2))",
+            "x^(1/2)",
+            "x^(-1)*y",
+            "log(x)",
+            "exp(y)",
+            "BesselK(1, x)",
+            "f(x + 1)",
+            "2^(-x)",
+            "2^x",
+            "(x + y)^(-2)",
+        ] {
+            assert!(!polynomial(with(text).as_view()), "{text}: not a polynomial in the momentum, must be refused");
+        }
+        Ok(())
+    }
+
+    /// Review 12 finding 11a, the reviewer's public plan replay: the sunset's
+    /// dotted line with numerator `1`, `1/q²` and `2^(-log(q²)/log 2)` (the
+    /// latter two the same function). Only the polynomial numerator may mark
+    /// a correction for the soft-line drop; the two spellings of `1/q²` give
+    /// the same (empty) marks.
+    #[test]
+    fn soft_line_marks_do_not_depend_on_the_spelling_of_the_line_numerator() -> Result<()> {
+        test_initialise()?;
+        let model = load_generic_model("scalars");
+        let mut graph: Graph = r#"digraph G {
+            graph [projector=1]; node [num=1]; e [style=invis]; edge [particle="scalar_1" num=1];
+            A -> B [id=0 source="{ufo_order:0}" sink="{ufo_order:0}"];
+            A -> B [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:1}"];
+            A -> B [id=2 lmb_id=1 source="{ufo_order:2}" sink="{ufo_order:2}"];
+            e -> A [id=3 sink="{ufo_order:3}"]; B -> e [id=4 source="{ufo_order:3}"];
+        }"#
+        .into_finalized_runtime_graph(&model)?;
+        let edges = graph.underlying.iter_edges().map(|(_, e, _)| e).collect::<Vec<_>>();
+        for e in &edges {
+            let p = &mut graph.underlying[*e].particle;
+            *p = p.clone().override_mass(Some(Atom::Zero));
+        }
+        let (line, marked) = (edges[1], edges[0]);
+        let q = function!(GS.emr_mom, usize::from(line), Minkowski {}.new_rep(GS.dim).to_symbolic([]));
+        let square = function!(SPENSO_TAG.dot, &q, &q);
+        let mut marks = Vec::new();
+        for text in ["1", "1/x", "2^(-log(x)/log(2))"] {
+            graph.underlying[line].num =
+                Autogen::explicit(symbolica::parse!(text).replace(symbolica::parse!("x")).with(square.clone()));
+            let plan = RStarPlan::new(&graph, &model, marked, &Default::default())?;
+            marks.push(plan.ir_soft_line.iter().copied().collect::<Vec<_>>());
+        }
+        assert!(!marks[0].is_empty(), "the polynomial numerator marks its soft line (control): {marks:?}");
+        assert!(marks[1].is_empty(), "1/q² is not polynomial: no mark ({marks:?})");
+        assert_eq!(marks[1], marks[2], "the two spellings of 1/q² must give the same marks");
         Ok(())
     }
 }
