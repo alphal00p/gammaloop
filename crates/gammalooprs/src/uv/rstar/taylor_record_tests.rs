@@ -141,3 +141,41 @@ fn top_expansion_is_the_massless_class_of_the_record() {
         assert!((&top - &class).expand().is_zero(), "{name}: top {top} != massless class {class}");
     }
 }
+
+/// R16-3 (review 16 finding 3, the reviewer's probe): a vertex of the real,
+/// logarithmic qqQ L2 22 root record multiplied by a scalar named like one of
+/// R*'s Taylor symbols (λ, the grade tag, a unit tag, an exponent) is REFUSED
+/// before the expansion (λ would be set to zero in it); the same vertex times
+/// a scalar of another name expands and keeps that scalar as a constant.
+#[test]
+fn a_record_naming_a_taylor_symbol_is_refused() {
+    let (name, text) = FIXTURES.iter().find(|(n, _)| *n == "qqQ-L2-root2-qqQ_L2_22-id1").unwrap();
+    let base = read(name, text);
+    for reserved in [
+        "gammalooprs::rstar_taylor_lambda",
+        "gammalooprs::rstar_taylor_grade",
+        "gammalooprs::rstar_taylor_units_3",
+        "gammalooprs::rstar_taylor_nu_3",
+    ] {
+        let mut record = base.clone();
+        record.vertices[0].factor = &record.vertices[0].factor * Atom::var(symbolica::symbol!(reserved));
+        match expand(&mut record, Mode::Top, epsilon()) {
+            Err(decline) => {
+                assert_eq!(decline.code, "rstar_taylor", "{reserved}");
+                assert!(decline.detail.contains(reserved), "{reserved}: {}", decline.detail);
+            }
+            Ok(survives) => panic!("{reserved}: expanded (survives = {survives}), expected a refusal"),
+        }
+    }
+    let spectator = Atom::var(symbolica::symbol!("gammalooprs::taylor_test_spectator"));
+    let mut record = base.clone();
+    record.vertices[0].factor = &record.vertices[0].factor * &spectator;
+    let out = expanded(name, &record, Mode::Top);
+    let FactorizedKind::Closure(spec) = &out.kind else { panic!("{name}") };
+    let numerator = &spec.expansion.as_ref().expect("pre-expanded").numerator;
+    assert!(
+        numerator.contains_symbol(symbolica::symbol!("gammalooprs::taylor_test_spectator"))
+            || out.vertices[0].factor.contains_symbol(symbolica::symbol!("gammalooprs::taylor_test_spectator")),
+        "the spectator is kept as a constant"
+    );
+}
