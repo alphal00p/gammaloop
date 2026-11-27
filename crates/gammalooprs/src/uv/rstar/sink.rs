@@ -1194,29 +1194,40 @@ fn add_merge(total: &mut MergeReport, step: &MergeReport) {
     total.contexts_only_right += step.contexts_only_right;
 }
 
-/// Absorb `capture` into `into` (R12: no depth may be lowered).
-fn absorb_into(
+/// Absorb `capture` into `into` (R12, rule D). Every contribution carries a
+/// DECLARED bound, fixed when its record is built: per inserted two-point row
+/// its stored ε depth minus the pole order of what multiplies it (exact
+/// without insertions; nested counterterms and everything rational in d are
+/// exact), capped by the depth the record is lowered at. Merging records of
+/// different depths is not an error: per loop count the merged bound is the
+/// minimum of the members' (vakint's `absorb`; `depth_lowered` is counted in
+/// the root's merge report). The one refusal: a merged bound short of ε^-1.
+pub(super) fn absorb_into(
     into: &mut Option<LoweredCapture>,
     capture: LoweredCapture,
     merge: &mut MergeReport,
     who: &str,
-) -> Result<()> {
+) -> Result<MergeReport> {
     match into {
-        None => *into = Some(capture),
+        None => {
+            *into = Some(capture);
+            Ok(MergeReport::default())
+        }
         Some(present) => {
             let report = present
                 .absorb(capture)
                 .map_err(|error| refusal(format!("{who}: absorb: {error}")))?;
-            if report.depth_lowered != 0 {
+            if let Some(bound) = present.exact_through_bound()
+                && bound < -1
+            {
                 refuse!(
-                    "{who}: {} context(s) merged at different depths (R12, rule D)",
-                    report.depth_lowered
+                    "{who}: the merged capture is exact only through ε^{bound} (< -1, the simple pole is not certified; R12, rule D)"
                 );
             }
             add_merge(merge, &report);
+            Ok(report)
         }
     }
-    Ok(())
 }
 
 impl RootSlot {
@@ -1847,8 +1858,18 @@ pub(super) fn capture_record_linear(
     // root graph's edge ids) travel as `fc_tensor_*` placeholders
     // (lane-stages/cr); anything
     // else vakint refuses with a named reason, which is a hard error here.
-    let mut staged =
-        |_record: usize, structure: &Atom, weight: u32| nested_from_capture(|| coefficient(structure, weight));
+    // The record's flavour symbols (`nf`) are opaque placeholders in vakint
+    // (its reader reserves `nf`; uncontracted.rs `rename_flavour`); a C_j
+    // carrying n_f (a soft side with a fermion loop: Q L4 1654, 1665) gets the
+    // same placeholders, so the capture holds ONE spelling of n_f and the
+    // rename back below is a plain rename (it refused "nf already occurs").
+    let mut staged = |_record: usize, structure: &Atom, weight: u32| {
+        nested_from_capture(|| coefficient(structure, weight)).map(|value| {
+            flavour.iter().fold(value, |value, (original, placeholder)| {
+                value.replace(Atom::var(*original)).with(Atom::var(*placeholder))
+            })
+        })
+    };
     let lowered = super::strict::with_owner(super::strict::Owner::Pending, || {
         vakint::p_integral::route_census::in_strict_scope(|| {
             idenso::strict::owned_by_vakint(|| {
