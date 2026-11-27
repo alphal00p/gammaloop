@@ -1685,8 +1685,9 @@ fn nested_from_capture<T>(f: impl FnOnce() -> T) -> T {
 /// is put into the coefficients before lowering, so every captured block
 /// carries its C_j. Certificate: the record's coefficients as a root record's
 /// ([`record_certificate`]: the prefactor and `ct:` insertions exact with
-/// their ε valuation; a skeleton hole or another rule is refused, R12);
-/// C_j, a pole polynomial, is exact. The record's own truncation at `depth`
+/// their ε valuation, a skeleton hole of the open necklace term truncated at
+/// the request depth; another insertion is refused, R12); C_j, a pole
+/// polynomial, is exact. The record's own truncation at `depth`
 /// (ε^(extra−1)) is vakint's evaluation order; the capture must be exact
 /// through ε^-1 after the product with C_j.
 /// Policy `capture_only().allowing(Local)`, strict scope, capture owner,
@@ -1710,7 +1711,7 @@ pub(super) fn capture_record_linear(
 ) -> Result<bool> {
     use vakint::stages::InputValidity;
     let kind = TermKind::K3IrOuter;
-    let what = format!("graph {} term {term} (IR record {}, {loops} loop(s))", slot.graph, record.label);
+    let what = format!("graph {} term {term} (IR record {}, {loops} loop(s), depth {depth})", slot.graph, record.label);
     let epsilon = vakint_parse!(&settings.epsilon_symbol)
         .map_err(|error| refusal(format!("{what}: the epsilon symbol: {error}")))?
         .get_symbol()
@@ -1719,7 +1720,12 @@ pub(super) fn capture_record_linear(
     lower.remnant = RemnantPolicy::capture_only().allowing(RemnantReason::Local);
     lower.origin = format!("{}/id{id}/{}", slot.label, kind.as_str());
     lower.provenance = slot.provenance.clone();
-    let (certificate, shown) = record_certificate(record, prefactor, epsilon, depth as i64, &[], &what)?;
+    // a skeleton hole's `e_j` is truncated at the REQUEST depth T (as in a
+    // root record): the open necklace term's holes, by vertex
+    let holes = REQUEST.with(|state| {
+        state.borrow().as_ref().map(|state| state.necklace_holes.clone()).unwrap_or_default()
+    });
+    let (certificate, shown) = record_certificate(record, prefactor, epsilon, slot.depth, &holes, &what)?;
     lower.inputs = InputValidity::PerInput(vec![certificate]);
     let records = std::slice::from_ref(record);
     let prefactors = std::slice::from_ref(prefactor);
