@@ -37,6 +37,7 @@
 #![forbid(unsafe_code)]
 
 mod classification;
+mod counterterm;
 mod diagram;
 mod forests;
 mod graph;
@@ -49,6 +50,7 @@ pub use classification::{
     OnShellQuarkPorts, ParseComponentTopologyError, RenormalizationRole, SchemeInventory,
     SchemeResolution, SchemeResolver, SchemeSource, SpinneyClass,
 };
+pub use counterterm::{Counterterm, CountertermError, CountertermScheme, UnknownCountertermScheme};
 pub use forests::{
     ForestEdge, ForestError, Forests, Operation, OperationNode, OperationSpinneyError,
     UnionReplayState,
@@ -58,5 +60,5 @@ pub use scheme::{
     ApproximationType, CTIdentifier, CTRenormalizationRule, DuplicateOverrideError,
     RenormalizationPrescriptionSettings, RenormalizationPreset,
 };
-pub use spinney::Spinney;
+pub use spinney::{Spinney, SpinneyRelation};
 pub use wood::{ForestNode, OwnedForestNode, Wood, WoodInclusion};
