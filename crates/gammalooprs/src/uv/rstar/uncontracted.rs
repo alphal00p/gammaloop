@@ -956,7 +956,7 @@ pub(super) struct Decline {
 }
 
 impl Decline {
-    fn new(code: impl Into<String>, detail: impl Into<String>) -> Self {
+    pub(super) fn new(code: impl Into<String>, detail: impl Into<String>) -> Self {
         Self {
             code: code.into(),
             detail: detail.into(),
@@ -4070,6 +4070,7 @@ fn build(
                 compensate_mass,
                 orders: TaylorOrders::All,
             }),
+            expansion: None,
             softs,
             original_cycles: Some(original_cycles),
             depth: Some(site.depth()),
@@ -4114,6 +4115,12 @@ fn build(
     // in a quotient vertex; no production record has one)
     if let Some(detail) = record_eps_pole(&record) {
         return Err(Decline::new("factor_eps_pole", detail));
+    }
+    // lane-taylor: R* applies the Taylor step and the mass rearrangement to
+    // the record itself (taylor_record.rs); vakint receives the pre-expanded
+    // record. Slice 1: root records whose markers do not move.
+    if kind == Kind::Root && !physical && super::taylor_record::applies(&record) {
+        super::taylor_record::expand(&mut record, super::taylor_record::Mode::Compensated)?;
     }
     // U8 condition (i): a record carrying gammalooprs::uvind (a function head
     // vakint's reader refuses) is the designed decline `uvind_head` before it

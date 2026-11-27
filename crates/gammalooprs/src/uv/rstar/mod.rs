@@ -63,6 +63,7 @@ pub mod sink;
 mod sink_tests;
 pub mod strict;
 mod taylor;
+mod taylor_record;
 #[cfg(test)]
 mod tests;
 mod top_mass;

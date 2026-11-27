@@ -796,6 +796,9 @@ impl FactorizedNumerator {
                         edge.id
                     )));
                 }
+                if let Some(expansion) = &spec.expansion {
+                    self.validate_expansion(expansion)?;
+                }
             }
             Some(taylor) => {
                 if taylor.orders != super::TaylorOrders::All {
@@ -968,6 +971,53 @@ pub struct ClosureValue {
 }
 
 /// The vakint vector `Σ c_i v(i)` of `coefficients` over `head`.
+impl FactorizedNumerator {
+    /// The structural rules of an [`super::Expansion`]: every pattern names
+    /// existing blocks and raises internal lines by at least one, every
+    /// piece sits at a location of the record (at most once per term). The
+    /// atoms are checked with the record's other atoms (`record_atoms`).
+    fn validate_expansion(&self, expansion: &super::Expansion) -> Result<()> {
+        use super::FactorLocation;
+        if expansion.patterns.is_empty() {
+            return Err(refuse("an expansion without a pattern"));
+        }
+        for (b, block) in expansion.blocks.iter().enumerate() {
+            for term in &block.terms {
+                let mut seen = BTreeSet::new();
+                for (location, _) in &term.pieces {
+                    if !seen.insert(*location) {
+                        return Err(refuse(format!("expansion block {b}: {} twice in a term", location.as_text())));
+                    }
+                    let exists = match location {
+                        FactorLocation::Edge(e) => self.edge(*e).is_some(),
+                        FactorLocation::Vertex(v) => self.vertex(*v).is_some(),
+                        FactorLocation::Insertion(v) => self.insertion(*v).is_some(),
+                    };
+                    if !exists {
+                        return Err(refuse(format!("expansion block {b}: no factor at {}", location.as_text())));
+                    }
+                }
+                if term.pieces.windows(2).any(|w| w[0].0 >= w[1].0) {
+                    return Err(refuse(format!("expansion block {b}: pieces not sorted by location")));
+                }
+            }
+        }
+        for (n, pattern) in expansion.patterns.iter().enumerate() {
+            for (e, r) in &pattern.raise {
+                if *r < 1 || !self.edge(*e).is_some_and(|edge| !edge.is_external()) {
+                    return Err(refuse(format!("expansion pattern {n}: raise {e}:{r} is not an internal line raised by >= 1")));
+                }
+            }
+            for (b, _) in &pattern.terms {
+                if *b >= expansion.blocks.len() {
+                    return Err(refuse(format!("expansion pattern {n}: no block {b}")));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 fn vector(head: Symbol, coefficients: &[i64]) -> Atom {
     let mut out = Atom::Zero;
     for (i, c) in coefficients.iter().enumerate() {
@@ -1575,6 +1625,10 @@ fn prepare(
             .pow(Atom::num(projector.p2_power)),
         _ => Atom::num(1),
     };
+    // a pre-expanded record (R* did the Taylor step): closure/expanded.rs
+    if let Some(expansion) = &spec.expansion {
+        return expanded::prepare(vakint, settings, value, spec, expansion, &prefactor, &p2, &d, &in_epsilon);
+    }
     // step 1: the network, R substituted, w = 0 truncated; idenso
     let started = Instant::now();
     let degree_zero = spec.taylor.as_ref().is_some_and(|t| t.degree == 0);
@@ -3474,6 +3528,7 @@ fn series_compare_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("VAKINT_SERIES_COMPARE").is_ok_and(|v| v == "1"))
 }
 
+mod expanded;
 mod linear;
 mod tadpole;
 mod tree;

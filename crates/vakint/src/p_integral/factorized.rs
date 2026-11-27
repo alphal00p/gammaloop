@@ -190,6 +190,10 @@ pub struct ClosureSpec {
     /// `None` = a pre-expanded Taylor sector (`denominators=lambda0`): every
     /// internal edge carries its `λ = 0` momentum.
     pub taylor: Option<TaylorSpec>,
+    /// The caller's (R*'s) Taylor terms of a pre-expanded record (`taylor =
+    /// None` only): numerator blocks and denominator patterns, [`Expansion`].
+    /// `None` with `taylor = None`: the record is one sector as written.
+    pub expansion: Option<Expansion>,
     /// Informational provenance of the crown legs (`soft` lines).
     pub softs: Vec<SoftLeg>,
     /// `(fermion, ghost)` closed cycles of the ORIGINAL graph (provenance).
@@ -257,6 +261,77 @@ impl TaylorOrders {
             _ => return None,
         })
     }
+}
+
+/// The Taylor terms of an R* remainder, expanded by the CALLER (R*) without
+/// contracting anything (lane-taylor DESIGN.md §1): the record's graph carries
+/// the λ = 0 momenta (no external momentum on an internal edge) and the fixed
+/// closing mass; the value is
+/// `Σ_π Σ_{(b, c) ∈ π.terms} c · N_b / Π_e D_e^(power_e + π.raise_e)`, where
+/// `N_b = Σ_{t ∈ blocks[b].terms} t.coefficient · Π factors` with the record's
+/// factor at every location of `t.pieces` replaced by that piece (the
+/// projector multiplies every block). Pieces and coefficients are written in
+/// the record's notation (`Q(e, ..)`, compact `spenso::dot(Q(e, mink(D)),
+/// Q(f, mink(D)))`, the evaluation's ε, the closing mass); a line marker stays
+/// on its line. vakint contracts every block once and lowers all patterns of
+/// the record together; it knows no grade and no λ.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Expansion {
+    pub blocks: Vec<ExpansionBlock>,
+    pub patterns: Vec<ExpansionPattern>,
+}
+
+/// One numerator block: a sum of factorised products.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ExpansionBlock {
+    pub terms: Vec<ExpansionTerm>,
+}
+
+/// One factorised product of a block: a scalar coefficient and the factors
+/// that differ from the record's own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExpansionTerm {
+    pub coefficient: Atom,
+    /// Sorted by location, each location at most once.
+    pub pieces: Vec<(FactorLocation, Atom)>,
+}
+
+/// Where a factor of the record sits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FactorLocation {
+    Edge(usize),
+    Vertex(usize),
+    /// The insertion at this vertex (its `coefficient × factor`).
+    Insertion(usize),
+}
+
+impl FactorLocation {
+    pub(crate) fn as_text(self) -> String {
+        match self {
+            Self::Edge(e) => format!("edge:{e}"),
+            Self::Vertex(v) => format!("vertex:{v}"),
+            Self::Insertion(v) => format!("insertion:{v}"),
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let (kind, id) = text.split_once(':')?;
+        let id = id.parse().ok()?;
+        Some(match kind {
+            "edge" => Self::Edge(id),
+            "vertex" => Self::Vertex(id),
+            "insertion" => Self::Insertion(id),
+            _ => return None,
+        })
+    }
+}
+
+/// One denominator power pattern: the raised powers (edge id -> raise >= 1)
+/// and the blocks it multiplies, each with a scalar coefficient.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExpansionPattern {
+    pub raise: BTreeMap<usize, i64>,
+    pub terms: Vec<(usize, Atom)>,
 }
 
 /// One crown leg of a closure record (`soft<TAB><j><TAB>edge=<x><TAB>role=..`).
@@ -3615,6 +3690,7 @@ impl FactorizedNumerator {
                     power: _,
                     independent_externals: _,
                     taylor: _,
+                    expansion,
                     softs: _,
                     original_cycles: _,
                     depth: _,
@@ -3622,6 +3698,21 @@ impl FactorizedNumerator {
                 } = spec;
                 out.push(("closure mass".to_string(), mass_squared));
                 out.push(("taylor auxiliary mass".to_string(), auxiliary_mass_squared));
+                if let Some(Expansion { blocks, patterns }) = expansion {
+                    for (b, block) in blocks.iter_mut().enumerate() {
+                        for (t, term) in block.terms.iter_mut().enumerate() {
+                            out.push((format!("expansion block {b} term {t} coefficient"), &mut term.coefficient));
+                            for (location, piece) in term.pieces.iter_mut() {
+                                out.push((format!("expansion block {b} term {t} piece {}", location.as_text()), piece));
+                            }
+                        }
+                    }
+                    for (n, pattern) in patterns.iter_mut().enumerate() {
+                        for (b, coefficient) in pattern.terms.iter_mut() {
+                            out.push((format!("expansion pattern {n} block {b} coefficient"), coefficient));
+                        }
+                    }
+                }
                 Some(weights)
             }
             FactorizedKind::Direct => None,
@@ -4207,6 +4298,7 @@ impl FactorizedNumerator {
                     power: _,
                     independent_externals: _,
                     taylor: _,
+                    expansion,
                     softs: _,
                     original_cycles: _,
                     depth: _,
@@ -4214,6 +4306,21 @@ impl FactorizedNumerator {
                 } = spec;
                 out.push(("closure mass".to_string(), mass_squared));
                 out.push(("taylor auxiliary mass".to_string(), auxiliary_mass_squared));
+                if let Some(Expansion { blocks, patterns }) = expansion {
+                    for (b, block) in blocks.iter().enumerate() {
+                        for (t, term) in block.terms.iter().enumerate() {
+                            out.push((format!("expansion block {b} term {t} coefficient"), &term.coefficient));
+                            for (location, piece) in term.pieces.iter() {
+                                out.push((format!("expansion block {b} term {t} piece {}", location.as_text()), piece));
+                            }
+                        }
+                    }
+                    for (n, pattern) in patterns.iter().enumerate() {
+                        for (b, coefficient) in pattern.terms.iter() {
+                            out.push((format!("expansion pattern {n} block {b} coefficient"), coefficient));
+                        }
+                    }
+                }
                 weights.as_slice()
             }
             (FactorizedKind::Direct, _) => &[],

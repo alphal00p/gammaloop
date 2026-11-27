@@ -14,7 +14,7 @@ use super::{
     ClosureSpec, ColourBranchInfo, DirectRecord, Endpoint, FACTORIZED_SCHEMA, FACTORIZED_SCHEMA_V3,
     FactorizedEdge, FactorizedError, FactorizedKind, FactorizedNumerator, FactorizedVertex,
     Insertion, LineKind, Prefactor, Projector, ReaderChange, Result, SoftLeg, TaylorOrders,
-    TaylorSpec,
+    TaylorSpec, Expansion, ExpansionBlock, ExpansionPattern, ExpansionTerm, FactorLocation,
 };
 use symbolica::atom::{Atom, AtomCore, AtomView};
 
@@ -454,6 +454,9 @@ fn write_closure_section(
             one_atom(&spec.auxiliary_mass_squared, "auxiliary mass")?
         )),
     }
+    if let Some(expansion) = &spec.expansion {
+        write_expansion(expansion, lines)?;
+    }
     lines.push(format!("softs\t{}", spec.softs.len()));
     let mut softs = spec.softs.iter().collect::<Vec<_>>();
     softs.sort_by_key(|s| s.external);
@@ -497,6 +500,115 @@ const IGNORED_KEYS: [&str; 6] = [
     "cut_topology",
     "hard",
 ];
+
+/// The `expansion` section of a pre-expanded closure record (lane-taylor):
+/// `expansion<TAB>blocks=B<TAB>patterns=P`, per block `block<TAB>b<TAB>terms=T`
+/// and per term `term<TAB>pieces=k<TAB><coefficient>` followed by `k` lines
+/// `piece<TAB><location><TAB><atom>`, per pattern
+/// `pattern<TAB>n<TAB>raise=e:r,..|-<TAB>terms=T` followed by `T` lines
+/// `pterm<TAB>block=b<TAB><coefficient>`.
+fn write_expansion(expansion: &Expansion, lines: &mut Vec<String>) -> Result<()> {
+    lines.push(format!(
+        "expansion\tblocks={}\tpatterns={}",
+        expansion.blocks.len(),
+        expansion.patterns.len()
+    ));
+    for (b, block) in expansion.blocks.iter().enumerate() {
+        lines.push(format!("block\t{b}\tterms={}", block.terms.len()));
+        for term in &block.terms {
+            lines.push(format!(
+                "term\tpieces={}\t{}",
+                term.pieces.len(),
+                one_atom(&term.coefficient, "expansion term coefficient")?
+            ));
+            for (location, piece) in &term.pieces {
+                lines.push(format!(
+                    "piece\t{}\t{}",
+                    location.as_text(),
+                    one_atom(piece, "expansion piece")?
+                ));
+            }
+        }
+    }
+    for (n, pattern) in expansion.patterns.iter().enumerate() {
+        let raise = if pattern.raise.is_empty() {
+            "-".to_owned()
+        } else {
+            pattern
+                .raise
+                .iter()
+                .map(|(e, r)| format!("{e}:{r}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        lines.push(format!("pattern\t{n}\traise={raise}\tterms={}", pattern.terms.len()));
+        for (block, coefficient) in &pattern.terms {
+            lines.push(format!(
+                "pterm\tblock={block}\t{}",
+                one_atom(coefficient, "expansion pattern coefficient")?
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn read_expansion(reader: &mut Reader<'_>) -> Result<Expansion> {
+    let line = reader.expect("expansion")?;
+    let n_blocks: usize = number(line.number, field(&line, "blocks")?, "blocks")?;
+    let n_patterns: usize = number(line.number, field(&line, "patterns")?, "patterns")?;
+    let mut blocks = Vec::with_capacity(reader.bounded(n_blocks));
+    for b in 0..n_blocks {
+        let line = reader.expect("block")?;
+        let index: usize = number(line.number, line.fields.first().copied().unwrap_or(""), "block")?;
+        if index != b {
+            return Err(reader.syntax(line.number, format!("block {index}, expected {b}")));
+        }
+        let n_terms: usize = number(line.number, field(&line, "terms")?, "terms")?;
+        let mut terms = Vec::with_capacity(reader.bounded(n_terms));
+        for _ in 0..n_terms {
+            let line = reader.expect("term")?;
+            let n_pieces: usize = number(line.number, field(&line, "pieces")?, "pieces")?;
+            let coefficient = last_atom(&line, 1)?;
+            let mut pieces = Vec::with_capacity(reader.bounded(n_pieces));
+            for _ in 0..n_pieces {
+                let line = reader.expect("piece")?;
+                let text = line.fields.first().copied().unwrap_or("");
+                let location = FactorLocation::parse(text)
+                    .ok_or_else(|| reader.syntax(line.number, format!("piece location {text:?}")))?;
+                pieces.push((location, last_atom(&line, 1)?));
+            }
+            terms.push(ExpansionTerm { coefficient, pieces });
+        }
+        blocks.push(ExpansionBlock { terms });
+    }
+    let mut patterns = Vec::with_capacity(reader.bounded(n_patterns));
+    for n in 0..n_patterns {
+        let line = reader.expect("pattern")?;
+        let index: usize = number(line.number, line.fields.first().copied().unwrap_or(""), "pattern")?;
+        if index != n {
+            return Err(reader.syntax(line.number, format!("pattern {index}, expected {n}")));
+        }
+        let text = field(&line, "raise")?;
+        let mut raise = std::collections::BTreeMap::new();
+        if text != "-" {
+            for part in text.split(',') {
+                let (e, r) = part
+                    .split_once(':')
+                    .ok_or_else(|| reader.syntax(line.number, format!("raise {part:?}")))?;
+                raise.insert(number(line.number, e, "raised edge")?, number(line.number, r, "raise")?);
+            }
+        }
+        let n_terms: usize = number(line.number, field(&line, "terms")?, "terms")?;
+        let mut terms = Vec::with_capacity(reader.bounded(n_terms));
+        for _ in 0..n_terms {
+            let line = reader.expect("pterm")?;
+            let block = number(line.number, field(&line, "block")?, "pattern block")?;
+            terms.push((block, last_atom(&line, 1)?));
+        }
+        patterns.push(ExpansionPattern { raise, terms });
+    }
+    Ok(Expansion { blocks, patterns })
+}
 
 fn skip_ignored(reader: &mut Reader<'_>, ignored: &mut Vec<String>) -> Result<()> {
     while let Some(key) = reader.peek_key() {
@@ -547,6 +659,16 @@ fn read_closure_section(
             }),
             last_atom(&line, 4)?,
         )
+    };
+    skip_ignored(reader, &mut ignored)?;
+    let expansion = if reader.peek_key() == Some("expansion") {
+        if taylor.is_some() {
+            let line = reader.raw()?;
+            return Err(reader.syntax(line.number, "`expansion` needs `taylor none`"));
+        }
+        Some(read_expansion(reader)?)
+    } else {
+        None
     };
     skip_ignored(reader, &mut ignored)?;
     let (_, n) = count_section(reader, "softs")?;
@@ -612,6 +734,7 @@ fn read_closure_section(
             power,
             independent_externals,
             taylor,
+            expansion,
             softs,
             original_cycles,
             depth,
