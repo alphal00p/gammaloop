@@ -1116,7 +1116,21 @@ impl RStarPlan {
         terms: usize,
         line_powers: usize,
     ) -> Result<BTreeMap<usize, Atom>> {
-        super::sink::refuse_if_requested("physical_uv_terms_by_loops")?;
+        super::sink::immediate_row("physical_uv_terms_by_loops", || {
+            self.physical_uv_terms_by_loops_body(graph, model, vakint, uv_settings, terms, line_powers)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn physical_uv_terms_by_loops_body(
+        &self,
+        graph: &Graph,
+        model: &Model,
+        vakint: &Vakint,
+        uv_settings: &UVgenerationSettings,
+        terms: usize,
+        line_powers: usize,
+    ) -> Result<BTreeMap<usize, Atom>> {
         let (_, external_routing) = RStarIntegrand::physical_external_routing(
             graph,
             &graph.external_filter::<SuBitGraph>(),

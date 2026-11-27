@@ -550,6 +550,40 @@ pub(super) fn refuse_in_quotient_scope(what: &str) -> Result<()> {
     Ok(())
 }
 
+/// R8 (lane-sink, F20): a ROW entry (`integrate_propagator`,
+/// `integrate_propagator_closed`, `insertion_coefficients(_at)`,
+/// `physical_uv_terms_by_loops`) reached under a capture request — e.g. the
+/// one-graph route's unit scalar bubble K(B), the normalisation of every
+/// tagged vertex factor (`PropagatorInsertionEvaluator::
+/// onegraph_skeleton_scaled`), or a two-point row — is not part of any
+/// counterterm's bucket: it runs IMMEDIATELY with this thread's request
+/// SUSPENDED (no root can be claimed in it, nothing is captured), never inside
+/// a terminal lowering or a record capture (R5), and is refused only if a
+/// capture was pushed in it (R8 / R-store: a row with a deferred part).
+/// Without a request it just runs `f`.
+pub(super) fn immediate_row<T>(site: &'static str, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    if !requested() {
+        return f();
+    }
+    if armed() || record_capture_active() {
+        refuse!("`{site}`: a row entry inside a terminal lowering or a record capture (R5)");
+    }
+    struct Restore(Option<RequestState>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let state = self.0.take();
+            REQUEST.with(|slot| *slot.borrow_mut() = state);
+        }
+    }
+    let _restore = Restore(REQUEST.with(|slot| slot.borrow_mut().take()));
+    let mark = captures_pushed();
+    let out = f();
+    if captures_pushed() != mark {
+        refuse!("`{site}`: a row entry under a capture request pushed a deferred part (R8)");
+    }
+    out
+}
+
 /// Tests: push a deferred part's mark on this thread, as a capture does.
 #[cfg(test)]
 pub(crate) fn note_capture_pushed_for_tests() {
@@ -874,6 +908,7 @@ pub(crate) fn refuse_if_armed(site: &'static str) -> Result<()> {
 
 /// I3 (H10): an error when a request is installed (rows run outside
 /// `capture_roots`).
+#[cfg(test)]
 pub(super) fn refuse_if_requested(site: &'static str) -> Result<()> {
     if !requested() {
         return Ok(());
