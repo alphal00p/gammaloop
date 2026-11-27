@@ -3210,18 +3210,14 @@ impl<'a> Evaluation<'a> {
             match built {
                 Err(finished) => finished,
                 Ok(pending) => {
-                    // a zero-loop record (lane sites) has no integral: vakint
-                    // evaluates it by the immediate entry only
-                    let zero_loop = term.remainder.loops == 0;
-                    if zero_loop && let Some(slot) = self.terminal.as_mut() {
-                        slot.note_ir_term_immediate(super::sink::IrImmediate::ZeroLoop);
-                    }
-                    let captured = if self.terminal.is_some() && !zero_loop {
+                    // (a zero-loop record is captured too: vakint's staged
+                    // entry lowers it to one Local remnant, lane-stages/cr)
+                    let captured = if self.terminal.is_some() {
                     // Terminal sink, THE capture point of a claimed root's IR
                     // correction (lane-sink cp): the record is lowered by
                     // vakint's staged linear entry with the same coefficient
-                    // callback; it contributes 0 here. A term whose C_j is
-                    // not a scalar is not capturable: evaluated below.
+                    // callback; it contributes 0 here. A refusal (e.g. a C_j
+                    // vakint does not admit) fails the diagram.
                     let vakint = self.vakint;
                     let loops = term.remainder.loops;
                     let rename = pending.renamer();
@@ -3273,9 +3269,7 @@ impl<'a> Evaluation<'a> {
                         return Ok((Atom::Zero, 0, true));
                     }
                     let captured = captured?;
-                    if captured.is_none() && let Some(slot) = self.terminal.as_mut() {
-                        slot.note_ir_term_immediate(super::sink::IrImmediate::NonScalar);
-                    }
+                    ensure!(captured.is_some(), "terminal sink: an IR hard record was neither captured nor refused");
                     captured
                     } else {
                         None

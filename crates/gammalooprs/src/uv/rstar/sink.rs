@@ -259,15 +259,10 @@ pub struct TermCapture {
 /// Why an IR hard term of a claimed root is evaluated immediately.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum IrImmediate {
-    /// A zero-loop record: no integral; vakint's staged entry refuses it by
-    /// design (the immediate entry evaluates it).
-    ZeroLoop,
     /// The correction is not on the linear route.
     OffLinear,
     /// The record builder declined the record.
     Declined,
-    /// The soft-side coefficient is not a scalar (counted in `ir_non_scalar`).
-    NonScalar,
 }
 
 /// Wall, CPU and memory of one root evaluation (R* + stages a, b, c) and
@@ -318,8 +313,8 @@ pub struct RootStats {
     pub fc_tensor_reduce_s: f64,
     pub fc_lower_s: f64,
     /// The root's IR work evaluated immediately: every IR hard term that is
-    /// not captured (since the linear form, lane-sink cp: zero-loop records,
-    /// terms off the linear route, declined records, non-scalar C_j). With
+    /// not captured (since the linear form, lane-sink cp: terms off the
+    /// linear route, declined records). With
     /// `ordinary_immediate`, 0 means the root captures completely. (The
     /// soft-side coefficients C_j are immediate by design and not counted.)
     pub ir_corrections_immediate: u32,
@@ -328,13 +323,9 @@ pub struct RootStats {
     /// The root's IR hard terms evaluated immediately (the sum of the
     /// reasons below).
     pub ir_terms_immediate: u32,
-    /// Of `ir_terms_immediate`: terms with a non-scalar soft-side coefficient
-    /// (not admitted by vakint's staged linear entry).
-    pub ir_non_scalar: u32,
-    /// Of `ir_terms_immediate`, by reason: zero-loop records (lane sites; no
-    /// integral, vakint evaluates them by the immediate entry only), terms
-    /// off the linear route, records declined.
-    pub ir_immediate_zero_loop: u32,
+    /// Of `ir_terms_immediate`, by reason: terms off the linear route,
+    /// records declined. (Zero-loop records and C_j with external invariants
+    /// are captured since lane-stages/cr: vakint's staged linear entry.)
     pub ir_immediate_off_linear: u32,
     pub ir_immediate_declined: u32,
     /// The root's ordinary remainders whose record the builder declined by
@@ -1281,10 +1272,8 @@ impl RootSlot {
     /// share reads: complete capture = it and `ordinary_immediate` are 0).
     pub(super) fn note_ir_term_immediate(&mut self, why: IrImmediate) {
         match why {
-            IrImmediate::ZeroLoop => self.stats.ir_immediate_zero_loop += 1,
             IrImmediate::OffLinear => self.stats.ir_immediate_off_linear += 1,
             IrImmediate::Declined => self.stats.ir_immediate_declined += 1,
-            IrImmediate::NonScalar => {}
         }
         self.stats.ir_terms_immediate += 1;
         self.stats.ir_corrections_immediate += 1;
@@ -1841,29 +1830,10 @@ pub(super) fn capture_record_linear(
             merge: MergeReport::default(),
         },
     ));
-    // A soft-side coefficient must be a scalar of numbers and symbols (vakint's
-    // staged linear entry substitutes it before lowering; a function of a
-    // momentum, e.g. the root external's square, is not admitted there): a
-    // term with such a C_j is not capturable and is evaluated immediately.
-    let mut non_scalar: Option<String> = None;
-    let mut staged = |_record: usize, structure: &Atom| {
-        let value = nested_from_capture(|| coefficient(structure))?;
-        let mut bad = None;
-        value.visitor(&mut |view| {
-            if bad.is_none()
-                && let AtomView::Fun(f) = view
-                && f.iter().any(|arg| !matches!(arg, AtomView::Num(_)))
-            {
-                bad = Some(view.to_owned());
-            }
-            bad.is_none()
-        });
-        if let Some(bad) = bad {
-            non_scalar.get_or_insert(format!("{bad}"));
-            return Err("sink: non-scalar soft-side coefficient".to_string());
-        }
-        Ok(value)
-    };
+    // C_j goes to vakint as computed: invariants of the record's external
+    // legs travel as `fc_tensor_*` placeholders (lane-stages/cr); anything
+    // else vakint refuses with a named reason, which is a hard error here.
+    let mut staged = |_record: usize, structure: &Atom| nested_from_capture(|| coefficient(structure));
     let lowered = super::strict::with_owner(super::strict::Owner::Pending, || {
         vakint::p_integral::route_census::in_strict_scope(|| {
             idenso::strict::owned_by_vakint(|| {
@@ -1880,14 +1850,6 @@ pub(super) fn capture_record_linear(
     });
     drop(staged);
     let inside = window.close()?;
-    if non_scalar.is_some() {
-        // nothing was captured (the staged call stopped at the callback):
-        // its work (vakint's contraction of the record) belongs to the term's
-        // immediate evaluation that follows
-        super::strict::reassign(super::strict::Owner::Pending, super::strict::Owner::Immediate);
-        slot.stats.ir_non_scalar += 1;
-        return Ok(false);
-    }
     super::strict::reassign(super::strict::Owner::Pending, super::strict::Owner::Capture);
     let (mut capture, stats) = lowered.map_err(|error| {
         refusal(format!("{what}: the staged linear factorised lowering refused the record (R1/R3): {error} [certificate {shown}]"))
