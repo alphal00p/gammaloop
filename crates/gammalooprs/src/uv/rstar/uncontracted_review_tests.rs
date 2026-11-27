@@ -265,7 +265,7 @@ fn inert_scope_fill_never_serves_an_ordinary_child() -> Result<()> {
                         "{}: the Δ differs after the inert fill",
                         switch.mode.as_str()
                     );
-                    for key in ["expected", "attempted", "compared", "cache_hit"] {
+                    for key in ["expected", "attempted", "uncontracted", "cache_hit"] {
                         ensure!(
                             number(&fresh.2, key) == number(&shadowed.2, key),
                             "{}: {key} differs after an inert-scope fill:\nfresh    {}\nshadowed {}",
