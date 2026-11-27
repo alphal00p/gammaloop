@@ -4121,10 +4121,10 @@ fn build(
         return Err(Decline::new("factor_eps_pole", detail));
     }
     // lane-taylor: R* applies the Taylor step and the mass rearrangement to
-    // the record itself (taylor_record.rs); vakint receives the pre-expanded
-    // record. Slice 1: root records whose markers do not move.
-    if kind == Kind::Root && !physical && super::taylor_record::applies(&record) {
-        super::taylor_record::expand(&mut record, super::taylor_record::Mode::Compensated)?;
+    // the record itself (taylor_record.rs): only the top grade at the fixed
+    // closing mass (DESIGN §0); vakint receives the pre-expanded record
+    if super::taylor_record::applies(&record) {
+        super::taylor_record::expand(&mut record, super::taylor_record::Mode::Top, site.epsilon)?;
     }
     // U8 condition (i): a record carrying gammalooprs::uvind (a function head
     // vakint's reader refuses) is the designed decline `uvind_head` before it
