@@ -2148,9 +2148,29 @@ impl<'a> Evaluation<'a> {
         if dropping {
             self.log_soft_lines();
         }
+        let checking = self.soft_line == SoftLine::Check;
         for (correction_index, correction) in plan.ir.iter().enumerate() {
             // The soft-line rule: a structural zero, skipped whole.
             if dropping && plan.ir_soft_line.contains(&correction_index) {
+                continue;
+            }
+            // GAMMALOOP_IR_SOFT_LINE=check (review 14 finding 8): a marked
+            // correction is EVALUATED on the retained route (the child route
+            // with its records) and must be exactly zero; counted attempted /
+            // passed; a nonzero value is a hard error naming it.
+            if checking && plan.ir_soft_line.contains(&correction_index) {
+                super::strict::route("ir_soft_line_check:attempted");
+                let value = self.ir_correction_child(correction_index, correction)?;
+                let regulated = Integrated::dimensionally_regularized(&value).expand();
+                ensure!(
+                    regulated.is_zero(),
+                    "GAMMALOOP_IR_SOFT_LINE=check: graph {} correction {correction_index} (marked as a structural zero by \
+                     the soft-line rule) evaluates to a NONZERO value ({} bytes): {}",
+                    self.graph.name,
+                    regulated.as_view().get_byte_size(),
+                    regulated
+                );
+                super::strict::route("ir_soft_line_check:zero");
                 continue;
             }
             if self.rstar_terms.keeps(true) {

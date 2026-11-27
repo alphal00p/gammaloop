@@ -254,8 +254,9 @@ pub(super) enum SoftLine {
     /// `GAMMALOOP_IR_SOFT_LINE` on: skipped; on the counterterm route the UV
     /// children only they need are pruned as well.
     Drop,
-    /// `GAMMALOOP_IR_SOFT_LINE=check`: evaluated, and each must give a
-    /// literally zero forest expression at the outer-integration test.
+    /// `GAMMALOOP_IR_SOFT_LINE=check`: each marked correction is evaluated
+    /// on the retained route and must be exactly zero (review 14 finding 8;
+    /// census `route:ir_soft_line_check:attempted` / `:zero`).
     Check,
 }
 
@@ -306,7 +307,6 @@ impl SoftLine {
                     "GAMMALOOP_IR_SOFT_LINE=check with {gate}: the soft-line rule is withheld under it, so nothing would be checked"
                 );
             }
-            soft_line_check_reachable()?;
         }
         let state = match (mode, closed_gate.is_none() && expression::dressed_scope()) {
             (_, false) => Self::Inactive,
@@ -327,16 +327,6 @@ impl SoftLine {
         );
         Ok(state)
     }
-}
-
-/// `GAMMALOOP_IR_SOFT_LINE=check` tests the forest expression at the
-/// outer-integration skip of today's IR term path. A correction taken whole
-/// by the child route, or whose outer step is analytic, never reaches it, so
-/// check mode refuses those routes instead of passing unchecked.
-fn soft_line_check_reachable() -> Result<()> {
-    bail!(
-        "GAMMALOOP_IR_SOFT_LINE=check tested the zero at the outer step of the IR term path that is removed (lane nocontract: the child route is the one IR route and never reaches that test)"
-    )
 }
 
 /// Only a regular hard attachment may multiply the completed zero kernel.
