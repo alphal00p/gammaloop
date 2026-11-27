@@ -3072,6 +3072,15 @@ pub(super) fn routing_conserved(
 /// one-loop remainder (two or more propagators; today's route names every
 /// one-loop remainder `one_loop_tree_cut`) is a record: Astra U7a, "keep the
 /// rebase test narrow".
+/// The single-propagator shape whose closing line is a FERMION line (F14:
+/// the designed `one_loop_tree_cut` that remains).
+pub(super) fn fermion_tadpole(edges: &[FactorizedEdge], closing: usize) -> bool {
+    single_propagator(edges, closing)
+        && edges
+            .iter()
+            .any(|edge| edge.id == closing && edge.line == LineKind::Fermion)
+}
+
 pub(super) fn single_propagator(edges: &[FactorizedEdge], closing: usize) -> bool {
     let mut internal = edges.iter().filter(|edge| !edge.is_external());
     matches!((internal.next(), internal.next()), (Some(edge), None) if edge.id == closing)
@@ -4537,12 +4546,7 @@ fn build(
     // factor carries no bispinor slot) vakint refuses the orientation; until
     // that record carries its Dirac structure the shape stays the designed
     // `one_loop_tree_cut` (today's route), as before site 2 (F14)
-    if single_propagator(&record.edges, usize::from(marked))
-        && record
-            .edges
-            .iter()
-            .any(|edge| edge.id == usize::from(marked) && edge.line == LineKind::Fermion)
-    {
+    if fermion_tadpole(&record.edges, usize::from(marked)) {
         return Err(Decline::new(
             "one_loop_tree_cut",
             format!(
