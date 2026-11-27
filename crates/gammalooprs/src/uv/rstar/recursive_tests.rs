@@ -973,18 +973,21 @@ fn dirac_boundary_takes_only_the_proven_shapes() -> Result<()> {
     Ok(())
 }
 
-/// The Dirac closure in check mode on the two- to four-loop children: every
-/// closed child equals its open tensor (an error otherwise), and every child
-/// still equals massive R exactly.
+/// The Dirac closure on the two- to four-loop children: every child computed
+/// with the closure equals massive R exactly. (lane quotient3: the check mode
+/// against the open tensor is no longer taken here: the open child's nested IR
+/// corrections would need a GammaLoop-side contraction of a Dirac-closed
+/// quotient's `V_nu gamma^nu`, which the soft side refuses since the tensor
+/// path's removal; massive R is the exact reference.)
 #[test]
-fn dirac_child_closure_matches_the_open_tensor_and_massive_r() -> Result<()> {
-    with_production_piece_limit(dirac_child_closure_matches_the_open_tensor_and_massive_r_body)
+fn dirac_child_closure_matches_massive_r() -> Result<()> {
+    with_production_piece_limit(dirac_child_closure_matches_massive_r_body)
 }
 
-fn dirac_child_closure_matches_the_open_tensor_and_massive_r_body() -> Result<()> {
+fn dirac_child_closure_matches_massive_r_body() -> Result<()> {
     test_initialise()?;
     let vakint = Vakint::new()?;
-    let closure = UvChildClosure::parse("isotropic,dirac-check")?;
+    let closure = UvChildClosure::parse("isotropic,dirac")?;
     // This thread's counts (super::plan::DIRAC_LOCAL): robust under
     // cargo test's parallel threads.
     let before = super::plan::DIRAC_LOCAL.with(std::cell::Cell::get);
@@ -1004,10 +1007,8 @@ fn dirac_child_closure_matches_the_open_tensor_and_massive_r_body() -> Result<()
     eprintln!(
         "DIRAC_COVERAGE closed={closed} checked={checked} identical={identical} equal={equal} {coverage:?}"
     );
-    ensure!(
-        closed > 0 && checked == closed && equal == checked,
-        "{coverage:?}"
-    );
+    ensure!(closed > 0 && checked == 0, "{coverage:?}");
+    let _ = (identical, equal);
     ensure!(
         coverage.loops.is_superset(&BTreeSet::from([1, 2, 3])),
         "{coverage:?}"
