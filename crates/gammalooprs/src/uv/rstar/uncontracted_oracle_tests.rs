@@ -217,6 +217,9 @@ pub(super) fn record_differences(
                 a.taylor == b.taylor,
                 format!("taylor {:?} vs {:?}", a.taylor, b.taylor),
             );
+            for d in super::taylor_record::fixtures::expansion_differences(&a.expansion, &b.expansion) {
+                want(false, d);
+            }
             want(
                 format!("{:?}", a.softs) == format!("{:?}", b.softs),
                 "softs".into(),
@@ -591,7 +594,9 @@ fn compare_record(
     input: &str,
     value_text: &str,
 ) -> Result<FactorizedNumerator> {
-    let theirs = record(input).wrap_err_with(|| what.to_owned())?;
+    let fixture = record(input).wrap_err_with(|| what.to_owned())?;
+    // lane-taylor: the emitted record is the fixture after R*'s Taylor step
+    let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded(&fixture)?;
     let wanted = key(&theirs);
     let mut found = Vec::new();
     for attempt in captured.iter().filter(|a| a.kind == Kind::Root) {
@@ -622,7 +627,7 @@ fn compare_record(
         differences.is_empty(),
         "{what}: the emitted record differs from input.txt: {differences:#?}"
     );
-    let expected = fixture_value(value_text)?;
+    let expected = super::taylor_record::fixtures::class_of(&fixture_value(value_text)?, &class_mass);
     let order = valid_through(value_text)?;
     let oracle = oracle_value(vakint, text, attempt.id)?;
     ensure!(
@@ -1072,12 +1077,12 @@ fn site_rr2_with_the_fixture_delta_equals_its_value() -> Result<()> {
             .text
             .clone()
             .ok_or_else(|| eyre!("no record built: {:?}", attempt.outcome))?;
-        let differences = record_differences(&record(&text)?, &case.fixture);
+        let differences = record_differences(&record(&text)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture)?.0);
         ensure!(differences.is_empty(), "rr2: {differences:#?}");
         let value = attempt
             .value()
             .ok_or_else(|| eyre!("rr2 declined: {:?}", attempt.outcome))?;
-        let expected = fixture_value(L4_40_RR2_VALUE)?;
+        let expected = super::taylor_record::fixtures::class_of(&fixture_value(L4_40_RR2_VALUE)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture)?.1);
         let order = valid_through(L4_40_RR2_VALUE)?;
         ensure!(equal_through(&value, &expected, order)?, "rr2: value");
         let oracle = oracle_value(&Vakint::new()?, &text, 2)?;
@@ -1184,7 +1189,7 @@ fn site_conservation_zero_is_removed_exactly() -> Result<()> {
                 .any(|l| l.contains("rstar_mass_squared")),
             "the insertion still carries the auxiliary mass"
         );
-        let expected = fixture_value(L4_40_RR2_VALUE)?;
+        let expected = super::taylor_record::fixtures::class_of(&fixture_value(L4_40_RR2_VALUE)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture)?.1);
         let order = valid_through(L4_40_RR2_VALUE)?;
         ensure!(
             equal_through(&value, &expected, order)?,

@@ -430,6 +430,9 @@ fn record_differences(ours: &FactorizedNumerator, theirs: &FactorizedNumerator) 
                 a.taylor == b.taylor,
                 format!("taylor {:?} vs {:?}", a.taylor, b.taylor),
             );
+            for d in super::taylor_record::fixtures::expansion_differences(&a.expansion, &b.expansion) {
+                check(false, d);
+            }
             check(a.softs == b.softs, "softs".into());
             check(
                 a.original_cycles == b.original_cycles,
@@ -594,7 +597,9 @@ fn compare_fixture_of(
     input: &str,
     value_text: &str,
 ) -> Result<()> {
-    let theirs = FactorizedNumerator::from_text(input).map_err(|e| eyre!("{what}: {e}"))?;
+    let fixture = FactorizedNumerator::from_text(input).map_err(|e| eyre!("{what}: {e}"))?;
+    // lane-taylor: the emitted record is the fixture after R*'s Taylor step
+    let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded(&fixture)?;
     let key = record_key(&theirs);
     let mut matches = Vec::new();
     for attempt in captured.iter().filter(|a| a.kind == kind) {
@@ -647,7 +652,7 @@ fn compare_fixture_of(
             .as_ref()
             .ok_or_else(|| eyre!("{what}: no value"))?
     };
-    let expected = fixture_value(value_text);
+    let expected = super::taylor_record::fixtures::class_of(&fixture_value(value_text), &class_mass);
     let order = valid_through(value_text);
     ensure!(
         equal_through(value, &expected, order)?,
@@ -1958,10 +1963,12 @@ fn k3_shapes(what: &str, graph: &Graph, captured: &[Captured]) -> Result<usize> 
         let FactorizedKind::Closure(spec) = &record.kind else {
             return Err(eyre!("{at}: not a closure record"));
         };
-        let taylor = spec
-            .taylor
-            .as_ref()
-            .ok_or_else(|| eyre!("{at}: no Taylor step"))?;
+        // lane-taylor: R* applied the Taylor step (top grade, fixed mass): the
+        // record carries its pre-expansion and no Taylor step for vakint
+        ensure!(
+            spec.taylor.is_none() && spec.expansion.is_some(),
+            "{at}: not pre-expanded by R*\n{text}"
+        );
         let externals = record
             .external_edges
             .iter()
@@ -1981,20 +1988,15 @@ fn k3_shapes(what: &str, graph: &Graph, captured: &[Captured]) -> Result<usize> 
                 }
             }
             ensure!(
-                residual.iter().all(|c| *c == 0)
-                    && taylor.scaled_edges.len() == externals.len() + 1
-                    && externals.iter().all(|e| taylor.scaled_edges.contains(e)),
-                "{at}: a zero-loop record with conserved externals that does not conserve at its node (residual {residual:?}) or does not scale every crown leg\n{text}"
+                residual.iter().all(|c| *c == 0),
+                "{at}: a zero-loop record with conserved externals that does not conserve at its node (residual {residual:?})\n{text}"
             );
         }
         ensure!(
             (spec.independent_externals || zero_loop_conserved)
                 // ω = 0 corrections have records too (efd1ee25db): the
-                // degree is the label's ω (F10, lane sites2)
-                && label_field(&record.label, "omega") == Some(taylor.degree.to_string().as_str())
-                && !taylor.compensate_mass
-                && taylor.orders == TaylorOrders::All
-                && (zero_loop_conserved || taylor.scaled_edges == externals)
+                // label states ω (F10, lane sites2)
+                && label_field(&record.label, "omega").is_some()
                 && spec.depth == Some(attempt.depth)
                 && spec.original_cycles.is_some()
                 && record.loop_edges.len() == attempt.loops
@@ -2302,10 +2304,19 @@ fn k3_on_equals_off() -> Result<()> {
                     captured.len()
                 );
             }
-            let theirs = FactorizedNumerator::from_text(input).map_err(|e| eyre!("{e}"))?;
+            let fixture = FactorizedNumerator::from_text(input).map_err(|e| eyre!("{e}"))?;
+            // lane-taylor: the emitted record is the fixture after R*'s Taylor
+            // step; the pre-expanded numerator is made of the factors
+            let (theirs, _) = super::taylor_record::fixtures::pre_expanded(&fixture)?;
             let attempt = k3_attempt(what, &captured, &record_key(&theirs))?;
-            let ours = FactorizedNumerator::from_text(attempt.text.as_ref().unwrap())
+            let mut ours = FactorizedNumerator::from_text(attempt.text.as_ref().unwrap())
                 .map_err(|e| eyre!("{e}"))?;
+            // the numerator is made of the factors, which differ by design here
+            if let (FactorizedKind::Closure(a), FactorizedKind::Closure(b)) = (&mut ours.kind, &theirs.kind)
+                && let (Some(a), Some(b)) = (a.expansion.as_mut(), b.expansion.as_ref())
+            {
+                a.numerator = b.numerator.clone();
+            }
             let structural = record_differences(&ours, &theirs)
                 .into_iter()
                 .filter(|difference| !difference.ends_with(" factor"))

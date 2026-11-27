@@ -278,7 +278,9 @@ fn compare_fixture(
     input: &str,
     value_text: &str,
 ) -> Result<FactorizedNumerator> {
-    let theirs = record(input)?;
+    let fixture = record(input)?;
+    // lane-taylor: the emitted record is the fixture after R*'s Taylor step
+    let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded(&fixture)?;
     let wanted = key(&theirs);
     let mut found = Vec::new();
     for attempt in captured.iter().filter(|a| a.kind == kind) {
@@ -314,7 +316,7 @@ fn compare_fixture(
         differences.is_empty(),
         "{what}: the emitted record differs from input.txt: {differences:#?}\n{text}"
     );
-    let expected = fixture_value(value_text)?;
+    let expected = super::taylor_record::fixtures::class_of(&fixture_value(value_text)?, &class_mass);
     let order = valid_through(value_text)?;
     let oracle = oracle_value(vakint, text, attempt.id)?;
     ensure!(
@@ -699,7 +701,7 @@ fn site_child_with_the_fixture_delta_equals_its_value() -> Result<()> {
             .text
             .clone()
             .ok_or_else(|| eyre!("no record built: {:?}", attempt.outcome))?;
-        let differences = record_differences(&record(&text)?, &case.fixture);
+        let differences = record_differences(&record(&text)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture)?.0);
         ensure!(
             differences.is_empty(),
             "k2-child-ins site: {differences:#?}"
@@ -707,7 +709,7 @@ fn site_child_with_the_fixture_delta_equals_its_value() -> Result<()> {
         let value = attempt
             .value()
             .ok_or_else(|| eyre!("declined: {:?}", attempt.outcome))?;
-        let expected = fixture_value(K2_CHILD_INS_VALUE)?;
+        let expected = super::taylor_record::fixtures::class_of(&fixture_value(K2_CHILD_INS_VALUE)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture)?.1);
         let order = valid_through(K2_CHILD_INS_VALUE)?;
         ensure!(
             equal_through(&value, &expected, order)?,

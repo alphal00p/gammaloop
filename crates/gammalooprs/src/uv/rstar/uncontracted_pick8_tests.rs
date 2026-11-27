@@ -505,12 +505,18 @@ fn on_switch() -> Switch {
 /// `order`: off and on (equal to off); at least one evaluated record has `taylor degree=order`, a
 /// `100000 + e` leg, and (with `renamed`) an insertion factor naming it.
 /// Returns off.
+/// `own`: `order` is the child's own degree (its local dod). lane-taylor: R*
+/// keeps only the top grade at the fixed mass, which is the massless class
+/// (the counterterm) exactly when the Taylor degree is the record's own
+/// degree; at a FORCED higher degree (a test-only override, plan.rs) the top
+/// grade is another class, so on equals off only at the own degree.
 fn positive_degree(
     name: &str,
     dot: &str,
     support: &[usize],
     order: i32,
     renamed: bool,
+    own: bool,
 ) -> Result<Atom> {
     let diagram = colour_factored(&load(dot)?)?;
     let (off, nothing) = forced_child_run(&diagram, support, Some(order), Switch::OFF)?;
@@ -538,7 +544,9 @@ fn positive_degree(
                 continue;
             };
             if attempt.kind == Kind::Child
-                && text.contains(&format!("\ntaylor\tdegree={order}\t"))
+                // lane-taylor: the run forces the child's Taylor degree; the
+                // record leaves build() pre-expanded by R* (no `taylor` line)
+                && text.contains("\nexpansion\t")
                 && text.contains("\nedge\t1000")
             {
                 paired += 1;
@@ -573,7 +581,7 @@ fn positive_degree(
                 value == off,
                 "{name} order {order}: check does not return today's value"
             );
-        } else {
+        } else if own {
             ensure!(
                 atoms_equal(&value, &off),
                 "{name} order {order}: on differs from off"
@@ -590,9 +598,9 @@ fn pick8_real_positive_degree_l2_22_child() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         let support = [2, 3, 5];
-        let zero = positive_degree("L2 22", L2_22_DOT, &support, 0, false)?;
-        let one = positive_degree("L2 22", L2_22_DOT, &support, 1, false)?;
-        let two = positive_degree("L2 22", L2_22_DOT, &support, 2, false)?;
+        let zero = positive_degree("L2 22", L2_22_DOT, &support, 0, false, true)?;
+        let one = positive_degree("L2 22", L2_22_DOT, &support, 1, false, false)?;
+        let two = positive_degree("L2 22", L2_22_DOT, &support, 2, false, false)?;
         eprintln!(
             "PICK8 REAL L2 22: order0 zero={} order1 zero={} order2 zero={} two==zero {}",
             zero.is_zero(),
@@ -617,7 +625,7 @@ fn pick8_real_positive_degree_l4_3966_renamed_child() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         let support = [2, 3, 4, 5, 6, 8, 9, 10];
-        let two = positive_degree("L4 3966", L4_3966_DOT, &support, 2, true)?;
+        let two = positive_degree("L4 3966", L4_3966_DOT, &support, 2, true, true)?;
         ensure!(!two.is_zero(), "order 2 is zero: the test shows nothing");
         Ok(())
     })

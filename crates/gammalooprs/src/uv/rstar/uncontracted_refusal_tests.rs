@@ -707,9 +707,16 @@ fn the_single_propagator_shape_is_a_record_equal_to_todays_value() -> Result<()>
                     tadpoles += 1;
                 }
             }
+            // lane-taylor: a one-loop record whose top grade vanishes is an
+            // exact zero of R*'s expansion (outcome zero, no text): the
+            // tadpole shape at the fixed mass carries only M² power classes
+            let zeros = captured
+                .iter()
+                .filter(|a| a.loops == 1 && a.outcome == "zero")
+                .count();
             ensure!(
-                tadpoles == shapes,
-                "{what}: {tadpoles} evaluated single-propagator records, expected {shapes}"
+                tadpoles + zeros == shapes,
+                "{what}: {tadpoles} evaluated single-propagator records + {zeros} exact zeros, expected {shapes}"
             );
         }
         Ok(())
