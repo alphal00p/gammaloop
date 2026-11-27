@@ -71,18 +71,131 @@ impl HoleField {
 /// `coefficients[j]` holds `[a_j, b_j]` (gluon) or `[A_j]` (ghost, quark).
 /// Entries are Laurent-free polynomials in epsilon (any eps-free scalar
 /// symbols, e.g. colour invariants and nf, may multiply them).
-#[derive(Clone, Debug, PartialEq)]
+///
+/// Review 12 finding 10: the row's DEPTH travels with it as data. A row of
+/// order `N` at depth `D` knows `e_j` through `eps^(D - N + j - 1)` and no
+/// further (the first unknown order is `D - N + j`); it serves every parent of
+/// depth `<= D` and is refused by a deeper one ([`Self::truncated`], with the
+/// row's identity and both depths). The depth is part of the row's content
+/// ([`Self::content_sha256`]; equality compares it); the identity
+/// ([`Self::origin`], where it came from) is not. The fields are private: a
+/// row is built only through [`Self::new`] / [`Self::zero`], which state the
+/// depth and check the certified range.
+#[derive(Clone, Debug)]
 pub struct TwoPointRow {
-    pub field: HoleField,
-    pub coefficients: Vec<Vec<Atom>>,
+    field: HoleField,
+    depth: usize,
+    coefficients: Vec<Vec<Atom>>,
+    origin: Option<String>,
+}
+
+/// The depth two-point rows are computed and stored at (owners, 2026-11-26:
+/// "The ladder should have always been run for 6-loop support" / "You can
+/// store the two-points at higher depths"; target 7 for levels 1–4).
+pub const ROW_STORE_DEPTH: usize = 7;
+
+impl PartialEq for TwoPointRow {
+    fn eq(&self, other: &Self) -> bool {
+        self.field == other.field && self.depth == other.depth && self.coefficients == other.coefficients
+    }
+}
+
+/// The content digest of a two-point row from its depth and its canonical
+/// coefficient text (the JSON list of lists of canonical strings that
+/// [`TwoPointRow::coefficients_json`] writes): `sha256("twopoint-row/v2\ndepth
+/// <D>\n<text>")`. One definition for GammaLoop and the ladder's store.
+pub fn twopoint_row_sha256(depth: usize, coefficients_json: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(format!("twopoint-row/v2\ndepth {depth}\n").as_bytes());
+    hasher.update(coefficients_json.as_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 impl TwoPointRow {
-    pub fn zero(field: HoleField, loops: usize) -> Self {
+    /// The zero row of order `loops` at depth `depth` (exactly zero, labelled
+    /// with the depth it is consumed at).
+    pub fn zero(field: HoleField, loops: usize, depth: usize) -> Self {
         Self {
             field,
+            depth,
             coefficients: vec![vec![Atom::Zero; field.form_factors()]; loops + 1],
+            origin: None,
         }
+    }
+
+    /// A row of `field` at depth `depth`: `loops + 1` coefficient vectors of
+    /// the field's width, each `e_j` a polynomial in ε with powers in
+    /// `0..=depth - N + j - 1` only (no pole, nothing beyond what the depth
+    /// certifies). A row cannot state more than it holds beyond that: its
+    /// producer (vakint) refuses unknown master orders.
+    pub fn new(field: HoleField, depth: usize, coefficients: Vec<Vec<Atom>>) -> Result<Self> {
+        ensure!(!coefficients.is_empty(), "a {} two-point row needs at least e_0", field.label());
+        let n = coefficients.len() as i64 - 1;
+        ensure!(
+            depth as i64 >= n,
+            "a {n}-loop {} two-point row cannot have depth {depth} below its order",
+            field.label()
+        );
+        for (j, row) in coefficients.iter().enumerate() {
+            ensure!(
+                row.len() == field.form_factors(),
+                "{n}-loop {} row: e_{j} has {} form factors, expected {}",
+                field.label(),
+                row.len(),
+                field.form_factors()
+            );
+            let top = depth as i64 - n + j as i64 - 1;
+            for value in row {
+                for power in eps_powers(value)? {
+                    ensure!(
+                        (0..=top).contains(&power),
+                        "{n}-loop {} row: e_{j} has an ε^{power} term outside ε^0..ε^{top} (depth {depth})",
+                        field.label()
+                    );
+                }
+            }
+        }
+        Ok(Self { field, depth, coefficients, origin: None })
+    }
+
+    /// The same row with its identity (a store id and digest, a graph name):
+    /// named by every refusal. Not part of the content.
+    pub fn with_origin(mut self, origin: impl Into<String>) -> Self {
+        self.origin = Some(origin.into());
+        self
+    }
+
+    pub fn field(&self) -> HoleField {
+        self.field
+    }
+
+    /// The parent depth the coefficients are exact for (see the type).
+    pub fn depth(&self) -> usize {
+        self.depth
+    }
+
+    pub fn coefficients(&self) -> &[Vec<Atom>] {
+        &self.coefficients
+    }
+
+    pub fn origin(&self) -> Option<&str> {
+        self.origin.as_deref()
+    }
+
+    /// "<origin> (<N>-loop <field> row, depth <D>)", for refusals.
+    pub fn identity(&self) -> String {
+        format!(
+            "{}({}-loop {} row, depth {})",
+            self.origin.as_deref().map(|o| format!("{o} ")).unwrap_or_default(),
+            self.loops(),
+            self.field.label(),
+            self.depth
+        )
     }
 
     /// The order N of the two-point function (`coefficients.len() - 1`).
@@ -96,12 +209,52 @@ impl TwoPointRow {
             .all(|row| row.iter().all(|value| value.is_zero()))
     }
 
-    /// `self += weight * other` (`other` may have fewer necklace degrees).
+    /// The canonical coefficient text (JSON list of lists of canonical strings).
+    pub fn coefficients_json(&self) -> String {
+        serde_json::to_string(
+            &self
+                .coefficients
+                .iter()
+                .map(|ff| ff.iter().map(|a| a.to_canonical_string()).collect::<Vec<_>>())
+                .collect::<Vec<_>>(),
+        )
+        .expect("a list of strings serialises")
+    }
+
+    /// Every coefficient mapped by `f` (a change of spelling, e.g. the
+    /// couplings), with the depth and identity kept and the certified range
+    /// checked again.
+    pub fn map_coefficients(&self, mut f: impl FnMut(&Atom) -> Result<Atom>) -> Result<Self> {
+        let coefficients = self
+            .coefficients
+            .iter()
+            .map(|row| row.iter().map(&mut f).collect::<Result<Vec<_>>>())
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            origin: self.origin.clone(),
+            ..Self::new(self.field, self.depth, coefficients)?
+        })
+    }
+
+    /// The row's content digest: depth and coefficients ([`twopoint_row_sha256`]).
+    pub fn content_sha256(&self) -> String {
+        twopoint_row_sha256(self.depth, &self.coefficients_json())
+    }
+
+    /// `self += weight * other` (`other` may have fewer necklace degrees; both
+    /// rows must have the same depth: a sum is only as deep as its shallowest
+    /// term, and a silent lowering would hide it).
     pub fn add_scaled(&mut self, other: &Self, weight: &Atom) -> Result<()> {
         ensure!(self.field == other.field, "adding two-point rows of different fields");
         ensure!(
             other.coefficients.len() <= self.coefficients.len(),
             "adding a two-point row of higher order"
+        );
+        ensure!(
+            self.depth == other.depth,
+            "adding the two-point row {} to a sum of depth {}: refused (rows of different depths)",
+            other.identity(),
+            self.depth
         );
         for (mine, theirs) in self.coefficients.iter_mut().zip(&other.coefficients) {
             for (a, b) in mine.iter_mut().zip(theirs) {
@@ -111,9 +264,21 @@ impl TwoPointRow {
         Ok(())
     }
 
-    /// Truncate `e_j` at `eps^(depth - N + j - 1)`: the coefficients a hole of
-    /// order `N` needs inside a parent of `depth` loops.
+    /// The row a parent of `depth` loops consumes: `e_j` truncated at
+    /// `eps^(depth - N + j - 1)`, labelled `depth`. A parent deeper than the
+    /// row is REFUSED (review 12 finding 10), naming the row and both depths:
+    /// the coefficients it would need are not known, and a truncation that
+    /// leaves the row unchanged (or a zero prefix that reads as an exact zero)
+    /// would hide that.
     pub fn truncated(&self, depth: usize) -> Result<Self> {
+        ensure!(
+            depth <= self.depth,
+            "two-point row {} consumed by a parent of depth {depth}: the parent needs e_j through \
+             eps^({depth}-{n}+j-1), the row knows them through eps^({}-{n}+j-1) only: refused",
+            self.identity(),
+            self.depth,
+            n = self.loops()
+        );
         let n = self.loops() as i64;
         let coefficients = self
             .coefficients
@@ -127,9 +292,23 @@ impl TwoPointRow {
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             field: self.field,
+            depth,
             coefficients,
+            origin: self.origin.clone(),
         })
     }
+}
+
+/// The powers of ε of the terms of a scalar polynomial in ε.
+fn eps_powers(value: &Atom) -> Result<Vec<i64>> {
+    if value.is_zero() {
+        return Ok(Vec::new());
+    }
+    Ok(collect_powers(&value.expand(), GS.dim_epsilon)
+        .wrap_err_with(|| format!("a two-point row coefficient that is not a polynomial in ε: {value}"))?
+        .into_iter()
+        .map(|(m, _)| m as i64)
+        .collect())
 }
 
 /// The renormalized row polynomial of one form factor, from the attached
@@ -581,12 +760,12 @@ impl PropagatorInsertionEvaluator {
             .map(|(_, ends, _)| ends.source.or(ends.target))
             .collect::<Vec<_>>();
         if matches!(ends.as_slice(), [Some(a), Some(b)] if a == b) {
-            return Ok(TwoPointRow::zero(field, order));
+            return Ok(TwoPointRow::zero(field, order, depth));
         }
         let Some((term, _, chains)) =
             self.onegraph_skeleton_tagged(skeleton, holes, vakint, depth)?
         else {
-            return Ok(TwoPointRow::zero(field, order));
+            return Ok(TwoPointRow::zero(field, order, depth));
         };
         // the records of the row's terms see each tagged vertex as the
         // counterterm route does (skeleton scope, K5 provenance: a vertex
@@ -848,7 +1027,7 @@ impl PropagatorInsertionEvaluator {
             );
             Ok(value)
         };
-        let mut row = TwoPointRow::zero(field, order);
+        let mut row = TwoPointRow::zero(field, order, depth);
         for j in 0..=order {
             let top = depth as i64 - order as i64 + j as i64 - 1;
             row.coefficients[j] = form_factors
@@ -868,7 +1047,8 @@ impl PropagatorInsertionEvaluator {
                 })
                 .collect::<Result<Vec<_>>>()?;
         }
-        Ok(row)
+        // the depth is stated and the certified range checked by the constructor (review 12 finding 10)
+        Ok(TwoPointRow::new(field, depth, row.coefficients)?.with_origin(graph.name().to_string()))
     }
 }
 
@@ -905,3 +1085,90 @@ fn quark_row_slot_on_outgoing_leg(graph: &FeynmanDiagram, row: &Atom) -> Result<
     Ok(())
 }
 
+
+#[cfg(test)]
+mod row_depth_tests {
+    //! Review 12 finding 10 (astra-impl-9): a two-point row carries its depth
+    //! as data; a parent that needs more orders than the row has is refused
+    //! with the row's identity and both depths; the depth is content.
+    use super::*;
+
+    fn eps() -> Atom {
+        Atom::var(GS.dim_epsilon)
+    }
+
+    /// A one-loop ghost row at depth `d`: e_0 = 0, e_1 = 1 + ε + … + ε^(d-1)
+    /// (e_1 known through ε^(d-1-1+1-1) = ε^(d-1)).
+    fn ghost_row(depth: usize) -> TwoPointRow {
+        let e1 = Atom::add_many((0..depth).map(|k| eps().pow(Atom::num(k as i64))).collect::<Vec<_>>().iter());
+        TwoPointRow::new(HoleField::Ghost, depth, vec![vec![Atom::Zero], vec![e1]]).unwrap()
+    }
+
+    /// The reviewer's probe: a depth-4 row passed to a parent of depth 7 was
+    /// truncated "again" (a no-op) and consumed as if it were depth 7.
+    #[test]
+    fn a_shallow_row_is_refused_by_a_deeper_parent_naming_both_depths() {
+        let row = ghost_row(4).with_origin("row 17 sha 0123abcd");
+        let error = row.truncated(7).unwrap_err().to_string();
+        assert!(error.contains("row 17 sha 0123abcd"), "{error}");
+        assert!(error.contains("depth 4"), "{error}");
+        assert!(error.contains("depth 7"), "{error}");
+        assert!(error.contains("refused"), "{error}");
+    }
+
+    /// A row whose known prefix is zero must not read as an exact zero at a
+    /// deeper parent (the one-graph skeleton returns zero for a zero row).
+    #[test]
+    fn a_zero_prefix_row_is_refused_not_a_literal_zero() {
+        let row = TwoPointRow::zero(HoleField::Quark, 2, 4).with_origin("q L2 zero prefix");
+        assert!(row.is_zero());
+        assert!(row.truncated(6).is_err());
+        assert!(row.truncated(4).unwrap().is_zero());
+    }
+
+    #[test]
+    fn a_deep_row_serves_a_shallower_parent_with_its_label_lowered() {
+        let deep = ghost_row(7);
+        let shallow = deep.truncated(4).unwrap();
+        assert_eq!(shallow.depth(), 4);
+        assert_eq!(shallow, ghost_row(4));
+        assert_eq!(deep.truncated(7).unwrap(), deep);
+    }
+
+    /// The depth is part of the content: the same coefficients at two depths
+    /// are two rows (digest and equality); the identity is not content.
+    #[test]
+    fn depth_is_content_and_origin_is_not() {
+        let coefficients = vec![vec![Atom::Zero], vec![Atom::num(1)]];
+        let at4 = TwoPointRow::new(HoleField::Ghost, 4, coefficients.clone()).unwrap();
+        let at7 = TwoPointRow::new(HoleField::Ghost, 7, coefficients).unwrap();
+        assert_eq!(at4.coefficients_json(), at7.coefficients_json());
+        assert_ne!(at4.content_sha256(), at7.content_sha256());
+        assert_ne!(at4, at7);
+        assert_eq!(at4.content_sha256(), twopoint_row_sha256(4, &at4.coefficients_json()));
+        assert_eq!(at4.clone().with_origin("x").content_sha256(), at4.content_sha256());
+        assert_eq!(at4.clone().with_origin("x"), at4);
+    }
+
+    #[test]
+    fn rows_of_different_depths_do_not_add() {
+        let mut sum = TwoPointRow::zero(HoleField::Ghost, 1, 7);
+        sum.add_scaled(&ghost_row(7), &Atom::num(2)).unwrap();
+        let error = sum.add_scaled(&ghost_row(4).with_origin("member 3"), &Atom::num(1)).unwrap_err().to_string();
+        assert!(error.contains("member 3") && error.contains("depth 4") && error.contains("depth 7"), "{error}");
+    }
+
+    /// The constructor states the depth and checks the certified range: no
+    /// pole, nothing beyond ε^(D-N+j-1), the field's width, depth >= order.
+    #[test]
+    fn the_constructor_checks_the_certified_range() {
+        // e_1 of a 1-loop row at depth 4 is known through ε^3
+        let e1_beyond = Atom::num(1) + eps().pow(Atom::num(4));
+        assert!(TwoPointRow::new(HoleField::Ghost, 4, vec![vec![Atom::Zero], vec![e1_beyond.clone()]]).is_err());
+        assert!(TwoPointRow::new(HoleField::Ghost, 5, vec![vec![Atom::Zero], vec![e1_beyond]]).is_ok());
+        let pole = Atom::num(1) + eps().pow(Atom::num(-1));
+        assert!(TwoPointRow::new(HoleField::Ghost, 7, vec![vec![Atom::Zero], vec![pole]]).is_err());
+        assert!(TwoPointRow::new(HoleField::Gluon, 7, vec![vec![Atom::Zero], vec![Atom::Zero]]).is_err());
+        assert!(TwoPointRow::new(HoleField::Ghost, 2, vec![vec![Atom::Zero]; 4]).is_err());
+    }
+}

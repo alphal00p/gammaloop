@@ -33,8 +33,11 @@ impl PropagatorInsertionEvaluator {
         vakint: &Vakint,
         depth: usize,
     ) -> Result<Vec<Atom>> {
+        // the store keeps every Σ at the rows' target depth (owners: "store the
+        // two-points at higher depths", target 7; review 12 finding 10: a
+        // floor of six made requests at six and seven two different entries)
         let stored_depth = if crate::uv::delta_store::installed().is_some() {
-            depth.max(6)
+            depth.max(super::skeleton::ROW_STORE_DEPTH)
         } else {
             depth
         };
