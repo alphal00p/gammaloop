@@ -63,7 +63,10 @@ impl StoreMode {
 }
 
 /// The key format and Δ semantics of this build (design §1.4, §1.5).
-pub const KEY_FORMAT: u16 = 1;
+/// 2 (lane sites3): GAMMALOOP_IR_HARD_DEPTH_STRICT left the skeleton
+/// profile, so every context (its `env`) changed; beta refuses a store born
+/// with another key format instead of silently missing its rows.
+pub const KEY_FORMAT: u16 = 2;
 pub const DELTA_SEMANTICS: u16 = 1;
 pub const KIND_RSTAR_CHILD: &str = "rstar-child-delta";
 
