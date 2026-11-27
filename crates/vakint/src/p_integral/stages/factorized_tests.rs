@@ -700,3 +700,532 @@ fn linear_staged_entry_refuses_a_tensor_coefficient() {
     .unwrap_err();
     assert!(error.to_string().contains("not a scalar") || error.to_string().contains("coefficient"), "{error}");
 }
+
+// ------------------------------------------------- zero-loop records (lane-stages/cr item 1)
+
+/// Zero-loop IR hard records (closure/tree.rs) dumped from main `010db7ae3b`
+/// (gate binary `d61ed50e…`, `skeleton-probe` Q L2, main profile +
+/// `GAMMALOOP_UNCONTRACTED_DUMP`; lane-stages/cr): the eight distinct ones of
+/// the sixteen of Q L2 — the `ct:` vertex alone with its insertion (a simple
+/// pole), Taylor degree 0 with the Dirac vertex projector and degree 1
+/// without projector.
+const ZERO_LOOP_FIXTURES: [(&str, &str); 8] = [
+    (
+        "Q-L2-ir-hard0-Q_L2_01-id4",
+        include_str!("fixtures/factorized/Q-L2-ir-hard0-Q_L2_01-id4.record.txt"),
+    ),
+    (
+        "Q-L2-ir-hard0-Q_L2_02-id4",
+        include_str!("fixtures/factorized/Q-L2-ir-hard0-Q_L2_02-id4.record.txt"),
+    ),
+    (
+        "Q-L2-ir-hard0-Q_L2_08-id4",
+        include_str!("fixtures/factorized/Q-L2-ir-hard0-Q_L2_08-id4.record.txt"),
+    ),
+    (
+        "Q-L2-ir-hard0-Q_L2_09-id4",
+        include_str!("fixtures/factorized/Q-L2-ir-hard0-Q_L2_09-id4.record.txt"),
+    ),
+    (
+        "Q-L2-ir-hard0-Q_L2_10-id4",
+        include_str!("fixtures/factorized/Q-L2-ir-hard0-Q_L2_10-id4.record.txt"),
+    ),
+    (
+        "Q-L2-ir-hard0-Q_L2_11-id4",
+        include_str!("fixtures/factorized/Q-L2-ir-hard0-Q_L2_11-id4.record.txt"),
+    ),
+    (
+        "Q-L2-ir-hard0-Q_L2_17-id4",
+        include_str!("fixtures/factorized/Q-L2-ir-hard0-Q_L2_17-id4.record.txt"),
+    ),
+    (
+        "Q-L2-ir-hard0-Q_L2_20-id4",
+        include_str!("fixtures/factorized/Q-L2-ir-hard0-Q_L2_20-id4.record.txt"),
+    ),
+];
+
+/// The capture of one zero-loop record is rows-free: one `Local` remnant
+/// leaf stating what it is, no reduction input.
+fn assert_remnant_only(name: &str, capture: &LoweredCapture, stats: &LowerStats) {
+    assert_eq!(capture.size().rows, 0, "{name}: rows");
+    assert_eq!(capture.size().contexts, 0, "{name}: contexts");
+    assert_eq!(
+        capture.remnant().counts,
+        BTreeMap::from([(RemnantReason::Local, 1)]),
+        "{name}: remnant counts"
+    );
+    assert_eq!(capture.remnant().dispositions.len(), 1, "{name}");
+    assert_eq!(
+        capture.remnant().dispositions[0].detail,
+        crate::p_integral::factorized::ZERO_LOOP_REMNANT,
+        "{name}: the leaf's statement"
+    );
+    assert_eq!(stats.accounting.inputs, 1, "{name}");
+    assert_eq!(stats.accounting.remnant, 1, "{name}");
+    assert_eq!(stats.accounting.rows, 0, "{name}");
+}
+
+/// ITEM 1 (lane-stages/cr): a zero-loop record is captured, not refused:
+/// capture → d) → e) (the tensor table substituted) equals the immediate
+/// entry exactly, truncated where it truncates; the capture has no rows, one
+/// `Local` remnant leaf, a tensor table when the record has non-numeric
+/// structures; written and read back it keeps its fingerprint and value;
+/// its bound is the input certificate's order (exact inputs: unbounded).
+#[test]
+fn zero_loop_records_are_captured_as_remnants() {
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let mut nonzero = 0;
+    let mut with_table = 0;
+    for (name, text) in ZERO_LOOP_FIXTURES {
+        let value = record(text);
+        assert_eq!(value.loops(), 0, "{name}");
+        if !immediate(&settings, &value).is_zero() {
+            nonzero += 1;
+        }
+        let stats = compare_one(&settings, name, &value);
+        let (capture, stats_again, series) =
+            staged(&settings, std::slice::from_ref(&value), &exact()).unwrap();
+        assert_eq!(stats.rows, stats_again.rows);
+        assert_remnant_only(name, &capture, &stats_again);
+        assert_eq!(capture.exact_through_bound(), Some(i64::MAX), "{name}: exact inputs");
+        if !capture.header().tensors().is_empty() {
+            with_table += 1;
+        }
+        // through a capture file
+        let mut bytes = Vec::new();
+        capture.write(&mut bytes).unwrap();
+        let back = LoweredCapture::read(&VAKINT, &mut bytes.as_slice()).unwrap();
+        assert_eq!(back.fingerprint(), capture.fingerprint(), "{name}: file round trip");
+        let text_back = LoweredCapture::read_text(&VAKINT, &capture.write_text()).unwrap();
+        assert_eq!(text_back.fingerprint(), capture.fingerprint(), "{name}: text round trip");
+        let (reduced, _) = reduce(&VAKINT, &settings, &back, &ReduceOptions::default()).unwrap();
+        let (again, _) =
+            finalize(&VAKINT, &settings, &reduced, &FinalizeOptions::new(-1)).unwrap();
+        assert_eq_exact(name, &series.to_atom(), &again.to_atom());
+        // a stated certificate bounds the capture
+        let (shallow, _) = lower(
+            &VAKINT,
+            &settings,
+            StageInput::FactorizedClosure {
+                records: std::slice::from_ref(&value),
+                prefactors: &[value.prefactor.total()],
+            },
+            &LowerOptions {
+                remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+                inputs: InputValidity::PerInput(vec![InputCertificate::ExactThrough(0)]),
+                ..LowerOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(shallow.exact_through_bound(), Some(0), "{name}: certificate");
+    }
+    assert!(with_table > 0, "no zero-loop fixture with a tensor table");
+    assert!(nonzero >= 6, "only {nonzero} zero-loop fixtures have a nonzero value");
+}
+
+/// ITEM 1, the linear entry: `Σ_j C_j S_j` of a zero-loop record staged then
+/// finalised equals the immediate linear value exactly (an ε-free C_j: at
+/// the immediate truncation; a C_j with a simple pole: one order lower, as
+/// the immediate value is complete only there), with no tensor table.
+#[test]
+fn zero_loop_records_in_the_linear_entry_equal_the_immediate_linear_value() {
+    use crate::p_integral::factorized::{
+        ValidatedRecord, evaluate_validated_closure_linear, lower_factorized_closure_staged_linear,
+    };
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let epsilon = Atom::var(settings_symbol(&settings.epsilon_symbol));
+    for (name, text) in ZERO_LOOP_FIXTURES {
+        let value = record(text);
+        let validated = ValidatedRecord::new(value.clone()).unwrap();
+        let prefactor = value.prefactor.total();
+        let FactorizedKind::Closure(spec) = &value.kind else {
+            panic!("not a closure record");
+        };
+        let complete = immediate_truncation(&settings, &value)
+            .unwrap_or_else(|| closure_settings(&settings, &value, spec).unwrap().2 - 1);
+        for (pole, shift) in [(false, 0), (true, 1)] {
+            let mut structures = Vec::<Atom>::new();
+            let mut c = |t: &Atom| {
+                let j = match structures.iter().position(|s| s == t) {
+                    Some(j) => j,
+                    None => {
+                        structures.push(t.clone());
+                        structures.len() - 1
+                    }
+                } as i64;
+                if pole {
+                    Atom::num(j + 2) + Atom::num(j + 1) / &epsilon
+                } else {
+                    Atom::num(j + 3) + Atom::num(2 * j + 1) * &epsilon
+                }
+            };
+            let expected = evaluate_validated_closure_linear(
+                &VAKINT,
+                &settings,
+                &validated,
+                &prefactor,
+                &mut |t| Ok(c(t)),
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error}"))
+            .value
+            .expand();
+            let (capture, stats) = lower_factorized_closure_staged_linear(
+                &VAKINT,
+                &settings,
+                std::slice::from_ref(&value),
+                std::slice::from_ref(&prefactor),
+                &exact(),
+                &mut |_, t| Ok(c(t)),
+            )
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_remnant_only(name, &capture, &stats);
+            assert!(capture.header().tensors().is_empty(), "{name}: linear: no table");
+            let (reduced, _) =
+                reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).unwrap();
+            let bound = capture.exact_through_bound().unwrap();
+            let (series, _) =
+                finalize(&VAKINT, &settings, &reduced, &FinalizeOptions::new(bound.min(64)))
+                    .unwrap();
+            let order = complete - shift;
+            assert_eq_exact(
+                &format!("{name} (linear, pole {pole})"),
+                &truncate(&settings, &expected, order),
+                &series.truncated(order).to_atom(),
+            );
+        }
+    }
+}
+
+/// ITEM 1, merging and the policy: a zero-loop record and a looped record
+/// in one staged call, and their captures merged in a bucket, equal the sum
+/// of the immediate values; a policy that does not allow `Local` refuses the
+/// zero-loop record (`NotCapturable`, before anything is captured), and an
+/// unstated ε-dependent block under a capture policy is refused.
+#[test]
+fn zero_loop_captures_merge_and_follow_the_policy() {
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let tree = record(ZERO_LOOP_FIXTURES[0].1);
+    let looped = fixture("Q-L2-ir-hard-Q_L2_17-id3");
+    let order = [&tree, &looped]
+        .iter()
+        .filter_map(|value| immediate_truncation(&settings, value))
+        .min()
+        .unwrap_or(-1)
+        .min(0);
+    let expected = truncate(
+        &settings,
+        &(immediate(&settings, &tree) + immediate(&settings, &looped)),
+        order,
+    );
+    let (_, _, series) = staged(&settings, &[tree.clone(), looped.clone()], &exact()).unwrap();
+    assert_eq_exact("one call", &expected, &series.truncated(order).to_atom());
+    let single = |value: &FactorizedNumerator| {
+        Ok(staged(&settings, std::slice::from_ref(value), &exact())?.0)
+    };
+    let bucket = reduce_and_finalize_bucket(
+        &VAKINT,
+        &settings,
+        [single(&looped), single(&tree)],
+        &ReduceOptions::default(),
+        &FinalizeOptions::new(order),
+    )
+    .unwrap();
+    assert_eq_exact("bucket", &expected, &bucket.series.truncated(order).to_atom());
+    let input = StageInput::FactorizedClosure {
+        records: std::slice::from_ref(&tree),
+        prefactors: &[tree.prefactor.total()],
+    };
+    let refused = lower(
+        &VAKINT,
+        &settings,
+        input,
+        &LowerOptions {
+            remnant: RemnantPolicy::capture_only(),
+            inputs: InputValidity::AllExact,
+            ..LowerOptions::default()
+        },
+    );
+    assert!(
+        matches!(
+            &refused,
+            Err(StageError::NotCapturable { disposition })
+                if disposition.outcome == Outcome::Remnant(RemnantReason::Local)
+        ),
+        "{:?}",
+        refused.as_ref().err()
+    );
+    let unstated = lower(
+        &VAKINT,
+        &settings,
+        StageInput::FactorizedClosure {
+            records: std::slice::from_ref(&tree),
+            prefactors: &[tree.prefactor.total()],
+        },
+        &LowerOptions {
+            remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+            ..LowerOptions::default()
+        },
+    );
+    assert!(
+        matches!(&unstated, Err(StageError::Precondition(text)) if text.contains("validity")),
+        "{:?}",
+        unstated.as_ref().err()
+    );
+}
+
+// ------------------------------- kinematic invariants in linear coefficients (lane-stages/cr item 2)
+
+/// `Q(e, mink(D))` of a record (the caller's index-free scalar-product slot).
+fn caller_momentum(value: &FactorizedNumerator, edge: usize) -> Atom {
+    use crate::p_integral::factorized::names;
+    symbolica::function!(
+        symbolica::symbol!(names::MOMENTUM),
+        Atom::num(edge as i64),
+        symbolica::function!(symbolica::symbol!(names::MINK), Atom::var(value.dimension))
+    )
+}
+
+/// `spenso::dot(Q(a, mink(D)), Q(b, mink(D)))` of a record.
+fn caller_dot(value: &FactorizedNumerator, a: usize, b: usize) -> Atom {
+    use crate::p_integral::factorized::names;
+    symbolica::function!(
+        symbolica::symbol!(names::DOT),
+        caller_momentum(value, a),
+        caller_momentum(value, b)
+    )
+}
+
+fn external_edges(value: &FactorizedNumerator) -> Vec<usize> {
+    value.edges.iter().filter(|e| e.is_external()).map(|e| e.id).collect()
+}
+
+/// ITEM 2 (lane-stages/cr): a soft-side coefficient `C_j` carrying
+/// kinematic invariants of the record's EXTERNAL momenta (the root
+/// external's square `dot(Q(a),Q(a))`, a mixed `dot(Q(a),Q(b))`, also in a
+/// denominator) is admitted by the staged linear entry: the invariants ride
+/// as table symbols through c), d) and e) and the value equals the
+/// immediate linear value exactly (through the order both are complete at:
+/// one below the immediate truncation, `C_j` having a simple pole); the
+/// table holds exactly the invariants; two captures with the same invariant
+/// merge.
+#[test]
+fn linear_staged_entry_carries_kinematic_invariants_of_the_externals() {
+    use crate::p_integral::factorized::{
+        ValidatedRecord, evaluate_validated_closure_linear, lower_factorized_closure_staged_linear,
+    };
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let epsilon = Atom::var(settings_symbol(&settings.epsilon_symbol));
+    let mut captures = Vec::new();
+    let names = [
+        "Q-L2-ir-hard-Q_L2_17-id3",
+        "q-L3-ir-hard-q_L3_06-id5",
+        "q-L3-ir-hard2-q_L3_03-id5",
+    ];
+    let records = names
+        .iter()
+        .map(|name| (name.to_string(), fixture(name)))
+        .chain(ZERO_LOOP_FIXTURES[..4].iter().map(|(name, text)| (name.to_string(), record(text))))
+        .collect::<Vec<_>>();
+    for (name, value) in &records {
+        let externals = external_edges(value);
+        let (a, b) = (externals[0], externals[1]);
+        let square = caller_dot(value, a, a);
+        let mixed = caller_dot(value, a, b);
+        let validated = ValidatedRecord::new(value.clone()).unwrap();
+        let prefactor = value.prefactor.total();
+        let mut structures = Vec::<Atom>::new();
+        let mut c = |t: &Atom| {
+            let j = match structures.iter().position(|s| s == t) {
+                Some(j) => j,
+                None => {
+                    structures.push(t.clone());
+                    structures.len() - 1
+                }
+            } as i64;
+            Atom::num(j + 2)
+                + Atom::num(j + 1) * &square / &epsilon
+                + Atom::num(3) * &mixed / &square
+        };
+        let expected = evaluate_validated_closure_linear(
+            &VAKINT,
+            &settings,
+            &validated,
+            &prefactor,
+            &mut |t| Ok(c(t)),
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"))
+        .value
+        .expand();
+        assert!(!expected.is_zero(), "{name}");
+        let (capture, _) = lower_factorized_closure_staged_linear(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(value),
+            std::slice::from_ref(&prefactor),
+            &exact(),
+            &mut |_, t| Ok(c(t)),
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let table = capture.header().tensors();
+        let mut values = table.values().cloned().collect::<Vec<_>>();
+        values.sort();
+        let mut wanted = vec![square.clone(), mixed.clone()];
+        wanted.sort();
+        assert_eq!(values, wanted, "{name}: the table holds exactly the invariants");
+        let (reduced, _) = reduce(&VAKINT, &settings, &capture, &ReduceOptions::default()).unwrap();
+        let bound = capture.exact_through_bound().unwrap().min(64);
+        let (series, _) = finalize(&VAKINT, &settings, &reduced, &FinalizeOptions::new(bound)).unwrap();
+        let FactorizedKind::Closure(spec) = &value.kind else {
+            panic!("not a closure record");
+        };
+        let order = immediate_truncation(&settings, value).unwrap_or_else(|| {
+            closure_settings(&settings, value, spec).unwrap().2 - value.loops() as i64 - 1
+        }) - 1;
+        assert_eq_exact(
+            name,
+            &truncate(&settings, &expected, order),
+            &series.truncated(order).to_atom(),
+        );
+        eprintln!("INVARIANT_FC {name}: {} structures, order {order}", structures.len());
+        captures.push(capture);
+    }
+    // the same invariant in two captures: the tables unite
+    let mut sum = captures[0].clone();
+    sum.absorb(captures[1].clone()).unwrap();
+    assert!(sum.header().tensors().len() >= captures[0].header().tensors().len());
+}
+
+/// ITEM 2, what stays refused, each with its reason named: an open index, the
+/// momentum of a loop or internal line, a momentum of an edge the record does
+/// not have, a vector (a tensor without index), any other function of
+/// non-numeric arguments; the refusal happens before anything is captured.
+#[test]
+fn linear_staged_entry_refuses_non_scalar_coefficients_by_reason() {
+    use crate::p_integral::factorized::{lower_factorized_closure_staged_linear, names};
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let value = fixture("Q-L2-ir-hard-Q_L2_17-id3");
+    let a = external_edges(&value)[0];
+    let internal = value.edges.iter().find(|e| !e.is_external()).unwrap().id;
+    let indexed = symbolica::function!(
+        symbolica::symbol!(names::MOMENTUM),
+        Atom::num(a as i64),
+        symbolica::function!(
+            symbolica::symbol!(names::MINK),
+            Atom::var(value.dimension),
+            symbolica::function!(symbolica::symbol!(names::HEDGE), Atom::num(9), Atom::num(1))
+        )
+    );
+    let cases = [
+        ("open index", &indexed * &indexed, "an open index"),
+        (
+            "internal line",
+            caller_dot(&value, internal, internal),
+            "the momentum of the loop or internal line",
+        ),
+        ("absent edge", caller_dot(&value, 99, 99), "names no edge of the record"),
+        ("vector", caller_momentum(&value, a), "a tensor"),
+        (
+            "function",
+            symbolica::function!(
+                symbolica::symbol!("gammalooprs::cr_test_function"),
+                Atom::var(value.dimension)
+            ),
+            "a tensor",
+        ),
+    ];
+    for (what, offence, reason) in cases {
+        let error = lower_factorized_closure_staged_linear(
+            &VAKINT,
+            &settings,
+            std::slice::from_ref(&value),
+            &[value.prefactor.total()],
+            &exact(),
+            &mut |_, _| Ok(Atom::num(2) + &offence),
+        )
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("is not a scalar") && error.contains(reason),
+            "{what}: {error}"
+        );
+    }
+}
+
+/// The certificate of the staged linear entry (lane-stages/cr): the C_j
+/// multiply every coefficient of the record, so a truncated certificate is
+/// lowered by their smallest ε power — a C_j with a simple pole gives a
+/// bound one order below the same record with an ε-free C_j; an exact
+/// certificate stays unbounded by them.
+#[test]
+fn linear_staged_certificate_counts_the_pole_of_the_coefficients() {
+    use crate::p_integral::factorized::lower_factorized_closure_staged_linear;
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let epsilon = Atom::var(settings_symbol(&settings.epsilon_symbol));
+    for value in [fixture("Q-L2-ir-hard-Q_L2_17-id3"), record(ZERO_LOOP_FIXTURES[0].1)] {
+        let bound = |pole: bool, inputs: InputValidity| {
+            let options = LowerOptions {
+                remnant: RemnantPolicy::capture_only().allowing(RemnantReason::Local),
+                inputs,
+                ..LowerOptions::default()
+            };
+            let mut structures = Vec::<Atom>::new();
+            lower_factorized_closure_staged_linear(
+                &VAKINT,
+                &settings,
+                std::slice::from_ref(&value),
+                &[value.prefactor.total()],
+                &options,
+                &mut |_, t| {
+                    let j = match structures.iter().position(|s| s == t) {
+                        Some(j) => j,
+                        None => {
+                            structures.push(t.clone());
+                            structures.len() - 1
+                        }
+                    } as i64;
+                    Ok(if pole {
+                        Atom::num(j + 1) / &epsilon + Atom::num(j + 2)
+                    } else {
+                        Atom::num(j + 3)
+                    })
+                },
+            )
+            .map(|(capture, _)| {
+                eprintln!(
+                    "CERT_FC {} pole={pole}: size {:?} remnant {:?} bound {:?}",
+                    value.label,
+                    capture.size(),
+                    capture.remnant().exact_through,
+                    capture.exact_through_bound()
+                );
+                capture.exact_through_bound()
+            })
+            .unwrap_or_else(|error| panic!("{}: {error}", value.label))
+        };
+        let truncated = || InputValidity::PerInput(vec![InputCertificate::ExactThrough(-3)]);
+        let product = || {
+            InputValidity::PerInput(vec![InputCertificate::Product(vec![
+                FactorValidity::truncated(-3, -3),
+            ])])
+        };
+        assert_eq!(
+            bound(true, truncated()).unwrap(),
+            bound(false, truncated()).unwrap() - 1,
+            "{}: ExactThrough",
+            value.label
+        );
+        assert_eq!(
+            bound(true, product()).unwrap(),
+            bound(false, product()).unwrap() - 1,
+            "{}: Product",
+            value.label
+        );
+        assert_eq!(
+            bound(true, InputValidity::AllExact),
+            bound(false, InputValidity::AllExact),
+            "{}: exact",
+            value.label
+        );
+    }
+}

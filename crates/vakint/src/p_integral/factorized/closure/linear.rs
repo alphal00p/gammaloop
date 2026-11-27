@@ -158,10 +158,15 @@ fn linear_record(
 /// every external tensor `T_j` of record `r` replaced, in the pattern
 /// coefficients before the lowering, by the scalar `coefficient(r, T_j)`
 /// (caller's notation; the record's dimension symbol is read as `4 - 2ε`).
-/// The capture then holds `Σ_j C_j S_j` and no tensor table; capture → d) →
-/// e) equals the immediate linear value (truncated as the immediate entry
-/// truncates). A coefficient that is not a scalar (a function with a
-/// non-numeric argument: a momentum, an index, a tensor) is refused.
+/// The capture then holds `Σ_j C_j S_j`; capture → d) → e) equals the
+/// immediate linear value (truncated as the immediate entry truncates). A
+/// coefficient may carry kinematic invariants of the record's external
+/// momenta (`dot(Q(a, mink(D)), Q(b, mink(D)))`, [`staged_coefficient`]): they
+/// ride as table symbols, so the table holds them and nothing else. Refused
+/// with the reason named: an open index, the momentum of a loop or internal
+/// line, any other non-scalar function (a tensor). The record's certificate
+/// is lowered by the smallest ε power of its `C_j` (they multiply every
+/// coefficient; [`with_coefficient_valuation`]).
 pub fn lower_factorized_closure_staged_linear(
     vakint: &Vakint,
     settings: &VakintSettings,
@@ -181,23 +186,43 @@ pub fn lower_factorized_closure_staged_linear(
 
 /// One coefficient of the staged linear entry, checked scalar and in
 /// vakint's ε (`D -> 4 - 2ε`, as the prefactor rides in the coefficients).
+///
+/// A scalar is a rational function of numbers, symbols and functions of
+/// numbers, and of KINEMATIC INVARIANTS of the record's external momenta:
+/// `spenso::dot(Q(a, mink(D)), Q(b, mink(D)))`, `a` and `b` external legs of
+/// the record (an IR correction's soft side carries e.g. the root external's
+/// square). Each distinct invariant is carried through c), d) and e) as a
+/// content-addressed ε-free symbol `vakint::fc_tensor_<blake3>` whose value
+/// (the invariant in the caller's notation) rides in the capture header's
+/// table and is substituted after e), exactly like an external tensor of the
+/// plain entry; `table` receives those entries. Refused, with the reason
+/// named: an open index (an index slot anywhere in a function), the momentum
+/// of a loop or internal line (or of an edge the record does not have), any
+/// other function of non-numeric arguments (a tensor).
 pub(super) fn staged_coefficient(
     coefficient: &mut StagedCoefficient<'_>,
     record: usize,
     value: &FactorizedNumerator,
     local: &VakintSettings,
     caller: &Atom,
+    table: &mut std::collections::BTreeMap<String, Atom>,
 ) -> Result<Atom> {
     let c = coefficient(record, caller).map_err(|detail| FactorizedError::Evaluation {
         detail: format!("{}: the coefficient of a structure: {detail}", value.label),
     })?;
-    if let Some(offence) = non_scalar(c.as_view()) {
-        return Err(FactorizedError::Closure {
-            detail: format!(
-                "{}: the coefficient of the structure {caller} is not a scalar ({offence})",
-                value.label
-            ),
-        });
+    let invariants = invariants(value, c.as_view()).map_err(|offence| FactorizedError::Closure {
+        detail: format!(
+            "{}: the coefficient of the structure {caller} is not a scalar ({offence})",
+            value.label
+        ),
+    })?;
+    let mut c = c;
+    for invariant in invariants {
+        let name = super::tensor_placeholder_name(&invariant);
+        c = c
+            .replace(invariant.clone())
+            .with(Atom::var(crate::p_integral::stages::settings_symbol(&name)));
+        table.insert(name, invariant);
     }
     let epsilon = Atom::var(crate::utils::vakint_macros::vk_symbol!(&local.epsilon_symbol));
     Ok(c
@@ -205,21 +230,208 @@ pub(super) fn staged_coefficient(
         .with(Atom::num(4) - Atom::num(2) * epsilon))
 }
 
-/// A function call with a non-numeric argument (the coefficient is then not
-/// a scalar), or `None`.
-fn non_scalar(view: AtomView<'_>) -> Option<String> {
-    let mut found = None;
-    view.visitor(&mut |part| {
-        if found.is_some() {
+/// The distinct kinematic invariants of the record's external momenta in a
+/// coefficient ([`staged_coefficient`]), or the offence that makes it not a
+/// scalar.
+fn invariants(
+    value: &FactorizedNumerator,
+    view: AtomView<'_>,
+) -> std::result::Result<Vec<Atom>, String> {
+    use super::super::names;
+    let dot = symbolica::symbol!(names::DOT);
+    let momentum = symbolica::symbol!(names::MOMENTUM);
+    let mink = symbolica::symbol!(names::MINK);
+    let externals = value
+        .edges
+        .iter()
+        .filter(|e| e.is_external())
+        .map(|e| e.id)
+        .collect::<std::collections::BTreeSet<_>>();
+    let internal = value
+        .edges
+        .iter()
+        .filter(|e| !e.is_external())
+        .map(|e| e.id)
+        .collect::<std::collections::BTreeSet<_>>();
+    // `Q(a, mink(D))` of an external leg `a` (the index-free slot of the
+    // caller's scalar products, `D` the record's dimension)
+    let external_momentum = |argument: AtomView<'_>| -> bool {
+        let AtomView::Fun(q) = argument else {
+            return false;
+        };
+        if q.get_symbol() != momentum || q.get_nargs() != 2 {
             return false;
         }
-        if let AtomView::Fun(function) = part
-            && function.iter().any(|argument| !matches!(argument, AtomView::Num(_)))
-        {
-            found = Some(part.to_owned().to_string());
+        let mut arguments = q.iter();
+        let (edge, slot) = (arguments.next().unwrap(), arguments.next().unwrap());
+        let edge = i64::try_from(edge).ok().and_then(|e| usize::try_from(e).ok());
+        let index_free = matches!(slot, AtomView::Fun(r)
+            if r.get_symbol() == mink
+                && r.get_nargs() == 1
+                && r.iter().next().unwrap() == Atom::var(value.dimension).as_view());
+        index_free && edge.is_some_and(|e| externals.contains(&e))
+    };
+    let mut found = Vec::<Atom>::new();
+    let mut offence = None;
+    view.visitor(&mut |part| {
+        if offence.is_some() {
             return false;
+        }
+        let AtomView::Fun(function) = part else {
+            return true;
+        };
+        if function.iter().all(|argument| matches!(argument, AtomView::Num(_))) {
+            return false;
+        }
+        if function.get_symbol() == dot
+            && function.get_nargs() == 2
+            && function.iter().all(external_momentum)
+        {
+            let invariant = part.to_owned();
+            if !found.contains(&invariant) {
+                found.push(invariant);
+            }
+            return false;
+        }
+        offence = Some(classify(part, momentum, &internal, &externals));
+        false
+    });
+    match offence {
+        Some(offence) => Err(offence),
+        None => Ok(found),
+    }
+}
+
+/// Why a function in a coefficient is not a scalar: an open index, the
+/// momentum of a loop or internal line (or of an edge the record does not
+/// have), else a tensor.
+fn classify(
+    part: AtomView<'_>,
+    momentum: symbolica::atom::Symbol,
+    internal: &std::collections::BTreeSet<usize>,
+    externals: &std::collections::BTreeSet<usize>,
+) -> String {
+    use super::super::names;
+    let representations = [
+        symbolica::symbol!(names::MINK),
+        symbolica::symbol!(names::BIS),
+        symbolica::symbol!(names::COAD),
+        symbolica::symbol!(names::COF),
+        symbolica::symbol!(names::COS),
+        symbolica::symbol!(names::DIND),
+    ];
+    let hedge = symbolica::symbol!(names::HEDGE);
+    let mut index = None;
+    let mut line = None;
+    part.visitor(&mut |inner| {
+        if let AtomView::Fun(f) = inner {
+            let symbol = f.get_symbol();
+            if symbol == hedge
+                || (representations.contains(&symbol) && f.get_nargs() >= 2)
+            {
+                index.get_or_insert_with(|| inner.to_owned().to_string());
+            }
+            if symbol == momentum
+                && let Some(edge) = f.iter().next()
+            {
+                let edge = i64::try_from(edge).ok().and_then(|e| usize::try_from(e).ok());
+                match edge {
+                    Some(e) if internal.contains(&e) => {
+                        line.get_or_insert_with(|| format!("the momentum of the loop or internal line {e}"));
+                    }
+                    Some(e) if externals.contains(&e) => {}
+                    _ => {
+                        line.get_or_insert_with(|| {
+                            format!("{} names no edge of the record", inner.to_owned())
+                        });
+                    }
+                }
+            }
         }
         true
     });
-    found
+    let shown = part.to_owned();
+    match (index, line) {
+        (Some(index), _) => format!("an open index {index} in {shown}"),
+        (None, Some(line)) => format!("{line} in {shown}"),
+        (None, None) => format!("a tensor {shown}"),
+    }
+}
+
+/// The running smallest ε power over the coefficients of a record:
+/// `running` (at most 0) lowered by `scalar`'s lowest power (an exact zero
+/// leaves it), or `Err` naming the first coefficient that is not a Laurent
+/// polynomial in ε (its valuation is not read here).
+pub(super) fn lowest_valuation(
+    running: std::result::Result<i64, String>,
+    scalar: &Atom,
+    epsilon: symbolica::atom::Symbol,
+) -> std::result::Result<i64, String> {
+    let running = running?;
+    let expanded = scalar.expand();
+    if expanded.is_zero() {
+        return Ok(running);
+    }
+    let terms: Vec<AtomView<'_>> = match expanded.as_view() {
+        AtomView::Add(add) => add.iter().collect(),
+        term => vec![term],
+    };
+    let mut lowest = running;
+    for term in terms {
+        match super::laurent_power(term, epsilon) {
+            Some(power) => lowest = lowest.min(power),
+            None => return Err(scalar.to_string()),
+        }
+    }
+    Ok(lowest)
+}
+
+/// The record's certificate with the coefficients `C_j` as one more EXACT
+/// factor of valuation `valuation` (≤ 0; the staged linear entry multiplies
+/// every coefficient of the record by some `C_j`): `ExactThrough(a)` becomes
+/// `ExactThrough(a + valuation)`, a `Product` gains `FactorValidity::exact(
+/// valuation)`, an exact certificate stays exact. A truncated certificate
+/// with a `C_j` that is not a Laurent polynomial in ε is refused (its pole
+/// order is not known here); an exact one does not need it.
+pub(super) fn with_coefficient_valuation(
+    validity: crate::p_integral::stages::InputValidity,
+    valuation: &std::result::Result<i64, String>,
+    label: &str,
+) -> std::result::Result<crate::p_integral::stages::InputValidity, crate::p_integral::stages::StageError>
+{
+    use crate::p_integral::stages::{FactorValidity, InputCertificate, InputValidity, StageError};
+    let InputValidity::PerInput(certificates) = validity else {
+        return Ok(validity);
+    };
+    let truncated = certificates
+        .iter()
+        .any(|certificate| !matches!(certificate, InputCertificate::Exact));
+    let valuation = match valuation {
+        Ok(valuation) => *valuation,
+        Err(_) if !truncated => 0,
+        Err(coefficient) => {
+            return Err(StageError::Precondition(format!(
+                "{label}: the coefficient {coefficient} is not a Laurent polynomial in ε and the \
+                 record's certificate is truncated: the capture's bound cannot be stated"
+            )));
+        }
+    };
+    if valuation == 0 {
+        return Ok(InputValidity::PerInput(certificates));
+    }
+    Ok(InputValidity::PerInput(
+        certificates
+            .into_iter()
+            .map(|certificate| match certificate {
+                InputCertificate::Exact => InputCertificate::Exact,
+                InputCertificate::ExactThrough(order) => {
+                    InputCertificate::ExactThrough(order.saturating_add(valuation))
+                }
+                InputCertificate::Product(mut factors) => {
+                    factors.push(FactorValidity::exact(valuation));
+                    InputCertificate::Product(factors)
+                }
+            })
+            .collect(),
+    ))
 }

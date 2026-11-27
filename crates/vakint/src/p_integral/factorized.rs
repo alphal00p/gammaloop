@@ -74,7 +74,7 @@ pub(crate) use closure::{FORCE_ZERO_DERIVATIVE, raised_cut_reference, record_cut
 pub use closure::{
     ClosureRecordValue, ClosureValue, evaluate_factorized_closure, lower_factorized_closure_staged,
     evaluate_validated_closure, evaluate_validated_closure_linear,
-    lower_factorized_closure_staged_linear,
+    lower_factorized_closure_staged_linear, ZERO_LOOP_REMNANT,
 };
 pub use colour::{
     ColourMode, ColourRow, MergedColourTerm, colour_coefficient, merge_colour_channels,
