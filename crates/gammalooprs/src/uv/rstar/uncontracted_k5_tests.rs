@@ -2427,10 +2427,10 @@ fn k5_hole_cut_mode_is_in_the_resume_identity() -> Result<()> {
         "{decline:?} {form:?}"
     );
     // U8: a bare `on` (the default kinds, without surrogate) has the
-    // identity of the list root,child,ir-hard, with no hole-cut segment
+    // identity of the list root,child,ir-hard,quotient, with no hole-cut segment
     let bare = Switch::parse(Some("on")).map_err(|error| eyre!(error))?;
     ensure!(
-        identity(bare, HoleCut::Form).as_deref() == Some("on:root,child,ir-hard:strict"),
+        identity(bare, HoleCut::Form).as_deref() == Some("on:root,child,ir-hard,quotient:strict"),
         "the bare identity: {:?}",
         identity(bare, HoleCut::Form)
     );

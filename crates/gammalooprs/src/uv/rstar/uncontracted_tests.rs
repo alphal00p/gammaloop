@@ -702,19 +702,20 @@ fn switch_parses_every_form() {
     for off in [Some(""), Some("0"), Some("off"), Some(" off ")] {
         assert_eq!(Switch::parse(off), Ok(Switch::OFF), "{off:?}");
     }
-    // without a list: the default kinds (U8: K1, K2, K3; K5 must be listed)
+    // without a list: the default kinds, the full hand-over (root, child,
+    // ir-hard, quotient; K5 must be listed)
     let on = Switch::parse(Some("on")).unwrap();
     assert_eq!(on.mode, Mode::On);
     assert!(on.enabled(Kind::Root) && on.enabled(Kind::Child) && on.enabled(Kind::IrHard));
-    assert!(!on.enabled(Kind::Surrogate) && !on.enabled(Kind::Quotient));
+    assert!(!on.enabled(Kind::Surrogate) && on.enabled(Kind::Quotient));
     assert_eq!(on.enabled_kinds(), uncontracted::DEFAULT_KINDS.to_vec());
     assert_eq!(Switch::parse(Some("1")), Ok(on));
     assert_eq!(
         on.enabled_kinds(),
-        vec![Kind::Root, Kind::Child, Kind::IrHard]
+        vec![Kind::Root, Kind::Child, Kind::IrHard, Kind::Quotient]
     );
     // a list enables the same kinds, but binds them (U8): not equal
-    let listed = Switch::parse(Some("on:a,b,c")).unwrap();
+    let listed = Switch::parse(Some("on:a,b,c,d")).unwrap();
     assert_eq!(listed.enabled_kinds(), on.enabled_kinds(), "letter aliases");
     assert_ne!(listed, on);
     assert_eq!(listed.explicit_kinds(), on.enabled_kinds());
@@ -749,7 +750,7 @@ fn switch_parses_every_form() {
     );
     assert_eq!(
         on.line(),
-        "UNCONTRACTED_SWITCH mode=on kinds=root,child,ir-hard inert=none"
+        "UNCONTRACTED_SWITCH mode=on kinds=root,child,ir-hard,quotient inert=none"
     );
     for bad in [
         "yes",

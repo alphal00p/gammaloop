@@ -44,7 +44,7 @@ fn routes(uv_children_rstar: bool, ir_hard_child: bool) -> Routes {
 fn default_kinds_are_root_child_ir_hard() {
     assert_eq!(
         DEFAULT_KINDS,
-        [Kind::Root, Kind::Child, Kind::IrHard]
+        [Kind::Root, Kind::Child, Kind::IrHard, Kind::Quotient]
     );
     assert!(!Kind::Surrogate.in_default() && Kind::Surrogate.implemented());
     for kind in Kind::ALL {
@@ -84,7 +84,7 @@ fn switch_source_explicit_bits() {
         parse(Some("on:root,quotient")).explicit_kinds(),
         vec![Kind::Root, Kind::Quotient]
     );
-    let all = parse(Some("on:root,child,ir-hard"));
+    let all = parse(Some("on:root,child,ir-hard,quotient"));
     assert_eq!(all.enabled_kinds(), default.enabled_kinds());
     assert_eq!(all.explicit_kinds(), DEFAULT_KINDS.to_vec());
     assert_ne!(all, default, "the source differs");
@@ -134,10 +134,10 @@ fn default_identity_equals_the_explicit_default_list() {
     let default = identity(Switch::DEFAULT_ON);
     assert_eq!(
         default.as_deref(),
-        Some("on:root,child,ir-hard:strict")
+        Some("on:root,child,ir-hard,quotient:strict")
     );
-    assert_eq!(identity(parse(Some("on:root,child,ir-hard"))), default);
-    assert_eq!(identity(parse(Some("on:a,c,b"))), default);
+    assert_eq!(identity(parse(Some("on:root,child,ir-hard,quotient"))), default);
+    assert_eq!(identity(parse(Some("on:a,c,b,d"))), default);
     // a list with surrogate is another identity (the hole-cut segment)
     assert_eq!(
         identity(parse(Some("on:root,child,ir-hard,surrogate"))).as_deref(),
@@ -147,7 +147,7 @@ fn default_identity_equals_the_explicit_default_list() {
     // a default with a dropped kind is the explicit list without it
     assert_eq!(
         identity(Switch::DEFAULT_ON.without(Kind::IrHard)),
-        identity(parse(Some("on:root,child")))
+        identity(parse(Some("on:root,child,quotient")))
     );
     assert_eq!(identity(Switch::OFF), None);
 }
@@ -160,7 +160,7 @@ fn default_identity_equals_the_explicit_default_list() {
 fn default_kind_route_off_is_dropped() -> Result<()> {
     let initialised = init(Switch::DEFAULT_ON, routes(true, false), false).map_err(|e| eyre!(e))?;
     ensure!(
-        initialised.switch.enabled_kinds() == vec![Kind::Root, Kind::Child]
+        initialised.switch.enabled_kinds() == vec![Kind::Root, Kind::Child, Kind::Quotient]
             && initialised.switch.is_default()
             && initialised.dropped == vec![(Kind::IrHard, "route_off")]
             && initialised.demoted.is_none(),
@@ -252,7 +252,7 @@ fn default_ir_dirac_off_drops_ir_hard() -> Result<()> {
     };
     let initialised = init(Switch::DEFAULT_ON, off.clone(), false).map_err(|e| eyre!(e))?;
     ensure!(
-        initialised.switch.enabled_kinds() == vec![Kind::Root, Kind::Child]
+        initialised.switch.enabled_kinds() == vec![Kind::Root, Kind::Child, Kind::Quotient]
             && initialised.dropped == vec![(Kind::IrHard, "ir_dirac_off")],
         "{initialised:?}"
     );
@@ -414,7 +414,7 @@ fn the_diagram_rule_is_a_notice_under_the_default() {
         ],
         "{notices:#?}"
     );
-    for (value, verb) in [("on", "taken"), ("on:root,child,ir-hard", "taken")] {
+    for (value, verb) in [("on", "taken"), ("on:root,child,ir-hard,quotient", "taken")] {
         let switch = parse(Some(value));
         assert_eq!(
             switch.enabled_kinds(),
@@ -522,11 +522,13 @@ fn run_tally_default_kind_without_record_is_a_notice() -> Result<()> {
     for switch in [Switch::DEFAULT_ON, parse(Some("on"))] {
         let (failures, notices, no_record) = tally_of(switch, &[Kind::Root, Kind::Child])?;
         ensure!(failures.is_empty(), "{switch:?}: {failures:#?}");
-        ensure!(no_record == vec!["ir-hard"], "{switch:?}: {no_record:?}");
+        ensure!(no_record == vec!["ir-hard", "quotient"], "{switch:?}: {no_record:?}");
         ensure!(
             notices
                 == vec![
                     "kind ir-hard: no record taken over the run (0 expected); default kind, not binding"
+                        .to_owned(),
+                    "kind quotient: no record taken over the run (0 expected); default kind, not binding"
                         .to_owned()
                 ],
             "{switch:?}: {notices:#?}"
@@ -535,7 +537,7 @@ fn run_tally_default_kind_without_record_is_a_notice() -> Result<()> {
     // the measured L1 case: root records only
     let (failures, _, no_record) = tally_of(Switch::DEFAULT_ON, &[Kind::Root])?;
     ensure!(
-        failures.is_empty() && no_record == vec!["child", "ir-hard"],
+        failures.is_empty() && no_record == vec!["child", "ir-hard", "quotient"],
         "{failures:#?} {no_record:?}"
     );
     Ok(())
@@ -578,3 +580,24 @@ fn run_tally_mixed() -> Result<()> {
 // G-6: the all-declined coverage rules bind only the kinds named in a list
 // (ruling 18:11Z, in the sense of D1)
 // ---------------------------------------------------------------------------
+
+/// Review 14 finding 2: only the full hand-over (every default kind, mode
+/// on) passes the publishing check; `off`, a list without quotient (the
+/// reviewer's three-kind profile) and a default with a dropped kind are
+/// refused, naming what is left out.
+#[test]
+fn a_publishing_run_needs_the_full_handover() {
+    assert_eq!(uncontracted::full_handover_refusal(Switch::DEFAULT_ON), None);
+    assert_eq!(uncontracted::full_handover_refusal(parse(Some("on"))), None);
+    assert_eq!(
+        uncontracted::full_handover_refusal(parse(Some("on:root,child,ir-hard,quotient,surrogate"))),
+        None
+    );
+    let three = uncontracted::full_handover_refusal(parse(Some("on:root,child,ir-hard")))
+        .expect("the three-kind profile is refused");
+    assert!(three.contains("leaves out the kind(s) quotient"), "{three}");
+    let off = uncontracted::full_handover_refusal(Switch::OFF).expect("off is refused");
+    assert!(off.contains("is off"), "{off}");
+    let dropped = Switch::new(Mode::On, &[Kind::Root, Kind::Child, Kind::Quotient]);
+    assert!(uncontracted::full_handover_refusal(dropped).is_some_and(|r| r.contains("ir-hard")));
+}
