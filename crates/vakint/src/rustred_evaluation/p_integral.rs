@@ -1856,8 +1856,19 @@ pub(crate) fn epsilon_coefficient(
     let native = RustRedEvaluationError::from_native;
     match view {
         AtomView::Num(_) => {
-            let value = parts::rational(view).ok_or_else(|| invalid(format!("number {view}")))?;
-            coefficient(context, &fraction(value), limits)
+            // a real rational of any spelling (machine-size or Large):
+            // `coefficient` refuses one beyond 128 bits (lane-rows2 refusal A)
+            let value = match parts::rational(view) {
+                Some(value) => fraction(value),
+                None => match view {
+                    AtomView::Num(number) => match number.get_coeff_view() {
+                        symbolica::coefficient::CoefficientView::Large(re, im) if im.is_zero() => re.to_rat(),
+                        _ => return Err(invalid(format!("number {view}"))),
+                    },
+                    _ => unreachable!(),
+                },
+            };
+            coefficient(context, &value, limits)
         }
         AtomView::Var(var) if var.get_symbol() == epsilon => Ok(epsilon_at_d.clone()),
         AtomView::Add(sum) => {

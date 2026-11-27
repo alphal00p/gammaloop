@@ -166,12 +166,12 @@ impl Spectators {
     }
 }
 
-/// A rational, real or purely imaginary, number factor, of any size: a
-/// rational beyond a machine word (`CoefficientView::Large`) is as exact as a
-/// small one (lane-rows2's refusal A: four-loop two-point row terms at depth 7
-/// carry such coefficients, at depth 4 they fit; the reader declined them as
-/// "large" although every coefficient domain takes them — `Rational` exactly,
-/// the machine-integer reader by its own decline, which widens to `Rational`).
+/// A rational, real or purely imaginary, number factor whose numerator and
+/// denominator fit 128 bits — what RustRed's coefficients take
+/// (`rustred_evaluation::p_integral::coefficient`): a rational beyond a machine
+/// word (`CoefficientView::Large`) within that range is read exactly
+/// (lane-rows2's refusal A: four-loop two-point row terms at depth 7 carry such
+/// coefficients, at depth 4 they fit); beyond 128 bits it is declined.
 fn number(view: AtomView) -> Result<(Rational, bool), Declined> {
     let AtomView::Num(number) = view else {
         return Err(Declined("not a number"));
@@ -179,8 +179,14 @@ fn number(view: AtomView) -> Result<(Rational, bool), Declined> {
     match number.get_coeff_view() {
         CoefficientView::Natural(nr, dr, 0, _) => Ok((Rational::from((nr, dr)), false)),
         CoefficientView::Natural(0, _, ni, di) => Ok((Rational::from((ni, di)), true)),
-        CoefficientView::Large(re, im) if im.is_zero() => Ok((re.to_rat(), false)),
-        CoefficientView::Large(re, im) if re.is_zero() => Ok((im.to_rat(), true)),
+        CoefficientView::Large(re, im) if im.is_zero() || re.is_zero() => {
+            let (value, imaginary) = if im.is_zero() { (re.to_rat(), false) } else { (im.to_rat(), true) };
+            if fits_128(&value) {
+                Ok((value, imaginary))
+            } else {
+                Err(Declined("a number beyond 128 bits"))
+            }
+        }
         _ => Err(Declined("a complex or inexact number")),
     }
 }
@@ -196,6 +202,11 @@ fn gaussian(view: AtomView) -> Option<(Rational, Rational)> {
         },
         _ => None,
     }
+}
+
+/// Numerator and denominator within 128 bits: what RustRed's coefficients take.
+fn fits_128(value: &Rational) -> bool {
+    i128::try_from(value.numerator_ref().clone()).is_ok() && i128::try_from(value.denominator_ref().clone()).is_ok()
 }
 
 /// vk5l-physrun: polynomials over a coefficient ring.
@@ -1690,7 +1701,11 @@ pub(crate) fn lower_frame(
             }
             // a coefficient beyond a machine rational is exact too: its
             // bucket takes the exact rational substitution (substitute_integer
-            // returns None for large numbers; lane-rows2 refusal A)
+            // returns None for large numbers; lane-rows2 refusal A); beyond
+            // 128 bits RustRed cannot take it
+            if !fits_128(&value) {
+                return Ok(Err(Declined("a canonical coefficient beyond 128 bits")));
+            }
             let r = degree(loop_monomial, count) as i64;
             let scale_power = 2 * loops as i64 - total_power + r;
             distinct.insert(loop_monomial);
@@ -2377,5 +2392,7 @@ mod number_tests {
         assert_eq!(small, Rational::from((-3, 4)));
         let complex = &big + Atom::i();
         assert!(number(complex.as_view()).is_err(), "a complex number");
+        let huge = parse("1234567890123456789012345678901234567890123/7");
+        assert!(number(huge.as_view()).is_err(), "beyond 128 bits");
     }
 }
