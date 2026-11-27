@@ -4875,11 +4875,15 @@ pub(super) fn unit_bubble_record(
     settings: &VakintSettings,
     terms: usize,
 ) -> Result<Atom> {
-    static MEMO: std::sync::OnceLock<Mutex<BTreeMap<(usize, String), Atom>>> =
-        std::sync::OnceLock::new();
+    // the value and the census of its fill (replayed on every hit, as the
+    // counterterm cache does: a served bubble counts what its fill counted, so
+    // the plain and the capture leg of one process count the same)
+    type Memo = BTreeMap<(usize, String), (Atom, super::strict::OwnedCensus)>;
+    static MEMO: std::sync::OnceLock<Mutex<Memo>> = std::sync::OnceLock::new();
     let key = (terms, format!("{:?}|{}|{}", settings.integral_normalization_factor, settings.epsilon_symbol, settings.mu_r_sq_symbol));
     let memo = MEMO.get_or_init(|| Mutex::new(BTreeMap::new()));
-    if let Some(value) = memo.lock().unwrap().get(&key) {
+    if let Some((value, census)) = memo.lock().unwrap().get(&key) {
+        super::strict::replay_owned(census);
         return Ok(value.clone());
     }
     let edge = |id: usize, source: Endpoint, target: Endpoint, hedges: (Option<usize>, Option<usize>), momentum: Vec<i64>| FactorizedEdge {
@@ -4928,16 +4932,19 @@ pub(super) fn unit_bubble_record(
     let mut settings = settings.clone();
     settings.number_of_terms_in_epsilon_expansion = i64::try_from(terms)?;
     // census owner `insertion`, as when B was a counterterm-cache fill of the
-    // insertion route: the sink's accounting compares the vakint request memo
-    // (a hit on the sink leg) as sink <= plain for that owner, not for `root`
+    // insertion route
+    let outer = super::strict::take_owned();
     let value = super::strict::with_owner(super::strict::Owner::Insertion, || {
         idenso::strict::owned_by_vakint(|| {
             vakint::p_integral::factorized::evaluate_factorized_ports(vakint, &settings, &record, &Atom::num(1))
         })
     })
-    .map_err(|error| eyre!("the unit scalar bubble record: {error}"))?
-    .value;
-    memo.lock().unwrap().insert(key, value.clone());
+    .map_err(|error| eyre!("the unit scalar bubble record: {error}"));
+    let fill = super::strict::take_owned();
+    super::strict::replay_owned(&outer);
+    super::strict::replay_owned(&fill);
+    let value = value?.value;
+    memo.lock().unwrap().insert(key, (value.clone(), fill));
     Ok(value)
 }
 
