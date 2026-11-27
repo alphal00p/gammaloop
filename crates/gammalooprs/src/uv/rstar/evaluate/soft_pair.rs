@@ -64,7 +64,23 @@ fn primitive_pair<'a>(graph: &Graph, correction: &'a IrCorrection) -> Option<&'a
         .underlying
         .iter_nodes()
         .find(|(n, _, _)| *n == middle)?;
-    (half_edges.count() == 2 && vertex.dod.value > 0).then_some(call)
+    // A tagged skeleton vertex (its rule carries the line weight
+    // (−q²/μ²)^(−mε)) is not the polynomial vertex this shortcut tests: its
+    // quotient's record would leave the attachment slots open at the
+    // decorated vertex. Such a correction takes the ordinary evaluation
+    // (lane-onegraph F13; the value is unchanged, only the early zero test is
+    // not applied).
+    let tagged = {
+        let value = &vertex.num.value;
+        let mut found = false;
+        value.visitor(&mut |part| {
+            found |= matches!(part, AtomView::Pow(p) if p.get_exp().contains_symbol(crate::utils::GS.dim_epsilon)
+                && !matches!(p.get_exp(), AtomView::Num(_)));
+            !found
+        });
+        found
+    };
+    (half_edges.count() == 2 && vertex.dod.value > 0 && !tagged).then_some(call)
 }
 
 /// The plan-level soft-line rule (notes/11 §6a): the correction's forest is
@@ -468,19 +484,9 @@ impl Evaluation<'_> {
         {
             return Ok(false);
         }
-        // the decorated quotient's records take the inserted vertices (a
-        // skeleton's tagged vertices, a surrogate's chains) in the decorated
-        // graph's ids, as `quotient_rstar` does (lane-onegraph F13)
-        let mut contracted: linnet::half_edge::subgraph::SuBitGraph = self.graph.empty_subgraph();
-        for slot in &call.argument.insertions {
-            linnet::half_edge::subgraph::SubSetOps::union_with(&mut contracted, &slot.support);
-        }
-        let surrogate = uncontracted::k5::decorated_context(self.graph, &graph, &contracted)?;
         let value = uncontracted::scoped(uncontracted::Scope::Quotient, || {
-            uncontracted::k5::in_decorated(surrogate, || {
-                expression::in_uv_child_scope(plan.taylor_order, || {
-                    plan.counterterm(&graph, self.model, self.vakint, self.uv_settings)
-                })
+            expression::in_uv_child_scope(plan.taylor_order, || {
+                plan.counterterm(&graph, self.model, self.vakint, self.uv_settings)
             })
         });
         Ok(value?.is_zero())
