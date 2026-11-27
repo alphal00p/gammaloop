@@ -3446,7 +3446,6 @@ fn series_compare_enabled() -> bool {
 mod linear;
 mod tadpole;
 mod tree;
-mod zero;
 pub use linear::{
     AnalyticWeight, evaluate_validated_closure_linear, lower_factorized_closure_staged_linear,
     lower_factorized_closure_staged_linear_with_root_externals,
