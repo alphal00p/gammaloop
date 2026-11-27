@@ -3029,12 +3029,26 @@ fn lower_staged(
                         *coefficient = coefficient.replace_multiple(&replacements);
                     }
                 }
+                // the linear form: a term whose soft-side coefficient C_j is 0
+                // contributes 0, as in the immediate linear entry (0 · S_j); it
+                // is dropped here so that no zero input reaches the staged
+                // lowering (which cannot place a truncated zero's tail)
+                if coefficient.is_some() {
+                    for pattern in &mut boundary.patterns {
+                        pattern.terms.retain(|(_, c)| !c.expand().is_zero());
+                    }
+                    boundary.patterns.retain(|pattern| !pattern.terms.is_empty());
+                }
                 stats.patterns = boundary.patterns.len();
-                let lower = record_options(1)?;
-                let lowered = lower_prepared_boundary(vakint, &local, boundary, &lower)?;
-                stats.lift_seconds = lowered.lift_seconds;
-                stats.lifted_patterns = lowered.lifted_patterns;
-                lowered.capture.zip(lowered.stats)
+                if boundary.patterns.is_empty() {
+                    None
+                } else {
+                    let lower = record_options(1)?;
+                    let lowered = lower_prepared_boundary(vakint, &local, boundary, &lower)?;
+                    stats.lift_seconds = lowered.lift_seconds;
+                    stats.lifted_patterns = lowered.lifted_patterns;
+                    lowered.capture.zip(lowered.stats)
+                }
             }
         };
         stats.lower_seconds = lowering.elapsed().as_secs_f64();

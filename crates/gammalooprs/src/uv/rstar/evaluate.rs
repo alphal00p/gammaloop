@@ -2041,18 +2041,10 @@ impl<'a> Evaluation<'a> {
             // moments route of closed.rs, which contracted on the GammaLoop
             // side, is removed): the whole correction from its integrated hard
             // part H(γ), every Taylor order; a decline is a hard error.
-            // Terminal sink: a claimed root's IR correction is evaluated
-            // immediately on both legs (its value enters through
-            // `hard_moments` of H(γ)'s value: no record of it can be deferred
-            // yet); census owner `immediate`, counted per root.
-            prepared += if let Some(slot) = self.terminal.as_mut() {
-                slot.note_ir_correction();
-                super::strict::with_owner(super::strict::Owner::Immediate, || {
-                    self.ir_correction_child(correction_index, correction)
-                })?
-            } else {
-                self.ir_correction_child(correction_index, correction)?
-            };
+            // Terminal sink: a claimed root's IR correction is captured at its
+            // IR hard records (the linear form; `integrate_ir_hard_uncontracted`);
+            // what of it is immediate is counted there.
+            prepared += self.ir_correction_child(correction_index, correction)?;
         }
         let result = -self.poles(&prepared)?;
         self.log_top_level();
@@ -2586,22 +2578,28 @@ impl<'a> Evaluation<'a> {
                     }
                     None => (remainder, None),
                 };
-                let (value, routed_bytes, linear) = self.integrate_ir_hard(
-                    IrHardTerm {
-                        correction_index,
-                        term_index,
-                        attempt: attempts,
-                        hard: &correction.hard,
-                        closure: closure.as_ref(),
-                        omega,
-                        degree,
-                        extra,
-                        edge_basis,
-                    },
-                    term,
-                    remainder,
-                    &soft,
-                )?;
+                let ir_term = IrHardTerm {
+                    correction_index,
+                    term_index,
+                    attempt: attempts,
+                    hard: &correction.hard,
+                    closure: closure.as_ref(),
+                    omega,
+                    degree,
+                    extra,
+                    edge_basis,
+                };
+                // Terminal sink: on the sink leg, what of an IR hard term is not
+                // captured (the record's build, a term evaluated immediately) is
+                // owned by `immediate`; the capture call owns its own events
+                // (`pending` -> `capture`), the C_j callback `soft`.
+                let (value, routed_bytes, linear) = if self.terminal.is_some() {
+                    super::strict::with_owner(super::strict::Owner::Immediate, || {
+                        self.integrate_ir_hard(ir_term, term, remainder, &soft)
+                    })?
+                } else {
+                    self.integrate_ir_hard(ir_term, term, remainder, &soft)?
+                };
                 if let Some(failure) = self.ir_soft.as_mut().and_then(|soft| soft.failure.take()) {
                     self.ir_soft = None;
                     return match failure {
@@ -3129,6 +3127,10 @@ impl<'a> Evaluation<'a> {
         let linear = switch.mode == Mode::On
             && self.ir_soft.as_ref().is_some_and(|soft| soft.linear);
         let attempt = if !linear {
+            // terminal sink: off the linear route the term is immediate
+            if let Some(slot) = self.terminal.as_mut() {
+                slot.note_ir_term_immediate(super::sink::IrImmediate::OffLinear);
+            }
             let site = self.uncontracted_ir_hard_site(term, &call, &hard);
             uncontracted::attempt(&site, kind, id, switch.mode, || Ok(&remainder))?
         } else {
@@ -3139,6 +3141,79 @@ impl<'a> Evaluation<'a> {
             match built {
                 Err(finished) => finished,
                 Ok(pending) => {
+                    // a zero-loop record (lane sites) has no integral: vakint
+                    // evaluates it by the immediate entry only
+                    let zero_loop = term.remainder.loops == 0;
+                    if zero_loop && let Some(slot) = self.terminal.as_mut() {
+                        slot.note_ir_term_immediate(super::sink::IrImmediate::ZeroLoop);
+                    }
+                    let captured = if self.terminal.is_some() && !zero_loop {
+                    // Terminal sink, THE capture point of a claimed root's IR
+                    // correction (lane-sink cp): the record is lowered by
+                    // vakint's staged linear entry with the same coefficient
+                    // callback; it contributes 0 here. A term whose C_j is
+                    // not a scalar is not capturable: evaluated below.
+                    let vakint = self.vakint;
+                    let loops = term.remainder.loops;
+                    let rename = pending.renamer();
+                    if let Some(soft) = self.ir_soft.as_mut() {
+                        soft.id = id;
+                    }
+                    let label = super::sink::TermLabel::IrOuter {
+                        correction: u32::try_from(call.correction_index)?,
+                        term: u32::try_from(call.term_index)?,
+                        forest: u32::try_from(call.attempt)?,
+                    };
+                    let mut slot = self.terminal.take().expect("claimed root");
+                    let this = &mut *self;
+                    let captured = uncontracted::attempt_capture(&pending, |record, settings, prefactor, flavour, index_renames, depth| {
+                        let mut coefficient = |structure: &Atom| -> std::result::Result<Atom, String> {
+                            let structure = rename(structure);
+                            let outcome = idenso::strict::owned_by_caller(|| {
+                                this.ir_structure_coefficient(&structure, loops)
+                            });
+                            let (text, failure) = match outcome {
+                                Ok(Ok(coefficient)) => return Ok(coefficient),
+                                Ok(Err(reason)) => (reason.clone(), SoftFailure::Declined(reason)),
+                                Err(error) => (format!("{error:#}"), SoftFailure::Error(error)),
+                            };
+                            if let Some(soft) = this.ir_soft.as_mut() {
+                                soft.failure.get_or_insert(failure);
+                            }
+                            Err(text)
+                        };
+                        super::sink::capture_record_linear(
+                            &mut slot,
+                            label,
+                            vakint,
+                            settings,
+                            record,
+                            prefactor,
+                            flavour,
+                            index_renames,
+                            id,
+                            loops,
+                            depth,
+                            &mut coefficient,
+                        )
+                    });
+                    self.terminal = Some(slot);
+                    // a failure of the soft side is the correction's, not the record's
+                    if self.ir_soft.as_ref().is_some_and(|soft| soft.failure.is_some()) {
+                        finish_hook(hook, "soft_side_failed");
+                        return Ok((Atom::Zero, 0, true));
+                    }
+                    let captured = captured?;
+                    if captured.is_none() && let Some(slot) = self.terminal.as_mut() {
+                        slot.note_ir_term_immediate(super::sink::IrImmediate::NonScalar);
+                    }
+                    captured
+                    } else {
+                        None
+                    };
+                    if let Some(attempt) = captured {
+                        attempt
+                    } else {
                     let vakint = self.vakint;
                     let loops = term.remainder.loops;
                     let rename = pending.renamer();
@@ -3177,6 +3252,7 @@ impl<'a> Evaluation<'a> {
                         return Ok((Atom::Zero, 0, true));
                     }
                     attempt
+                    }
                 }
             }
         };
@@ -3262,6 +3338,9 @@ impl<'a> Evaluation<'a> {
                 Ok((value, remainder.routed_bytes(), linear))
             }
             None => {
+                if let Some(slot) = self.terminal.as_mut() {
+                    slot.note_ir_term_immediate(super::sink::IrImmediate::Declined);
+                }
                 let value = self.integrate_ir_hard_today(&call, remainder, soft);
                 finish_hook(hook, &attempt.outcome_name());
                 unlinear(value)

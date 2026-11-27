@@ -256,6 +256,20 @@ pub struct TermCapture {
     pub remnant_exact_through: Option<i64>,
 }
 
+/// Why an IR hard term of a claimed root is evaluated immediately.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IrImmediate {
+    /// A zero-loop record: no integral; vakint's staged entry refuses it by
+    /// design (the immediate entry evaluates it).
+    ZeroLoop,
+    /// The correction is not on the linear route.
+    OffLinear,
+    /// The record builder declined the record.
+    Declined,
+    /// The soft-side coefficient is not a scalar (counted in `ir_non_scalar`).
+    NonScalar,
+}
+
 /// Wall, CPU and memory of one root evaluation (R* + stages a, b, c) and
 /// its vakint stage split (exclusive wall seconds, `vakint::timing`).
 #[derive(Clone, Debug, Default, Serialize)]
@@ -303,11 +317,26 @@ pub struct RootStats {
     pub fc_split_s: f64,
     pub fc_tensor_reduce_s: f64,
     pub fc_lower_s: f64,
-    /// The root's IR corrections, evaluated immediately on both legs (the
-    /// correction enters through `hard_moments` of H(γ)'s evaluated value;
-    /// no record of it is deferred yet). With `ordinary_immediate`, 0 means
-    /// the root captures completely.
+    /// The root's IR work evaluated immediately: every IR hard term that is
+    /// not captured (since the linear form, lane-sink cp: zero-loop records,
+    /// terms off the linear route, declined records, non-scalar C_j). With
+    /// `ordinary_immediate`, 0 means the root captures completely. (The
+    /// soft-side coefficients C_j are immediate by design and not counted.)
     pub ir_corrections_immediate: u32,
+    /// The root's IR hard records captured (linear form, lane-sink cp).
+    pub ir_records_captured: u32,
+    /// The root's IR hard terms evaluated immediately (the sum of the
+    /// reasons below).
+    pub ir_terms_immediate: u32,
+    /// Of `ir_terms_immediate`: terms with a non-scalar soft-side coefficient
+    /// (not admitted by vakint's staged linear entry).
+    pub ir_non_scalar: u32,
+    /// Of `ir_terms_immediate`, by reason: zero-loop records (lane sites; no
+    /// integral, vakint evaluates them by the immediate entry only), terms
+    /// off the linear route, records declined.
+    pub ir_immediate_zero_loop: u32,
+    pub ir_immediate_off_linear: u32,
+    pub ir_immediate_declined: u32,
     /// The root's ordinary remainders whose record the builder declined by
     /// design (`one_loop_tree_cut`): evaluated immediately on today's path,
     /// as without a request (one disposition each for R16).
@@ -1157,8 +1186,18 @@ impl RootSlot {
         self.stats.boundary_terms += 1;
     }
 
-    /// An IR correction of this root, evaluated immediately.
-    pub(super) fn note_ir_correction(&mut self) {
+    /// An IR hard term of this root evaluated immediately (no record, off
+    /// the linear route, or a declined record). Counted in
+    /// `ir_corrections_immediate` too (the interface beta's schema-5 terminal
+    /// share reads: complete capture = it and `ordinary_immediate` are 0).
+    pub(super) fn note_ir_term_immediate(&mut self, why: IrImmediate) {
+        match why {
+            IrImmediate::ZeroLoop => self.stats.ir_immediate_zero_loop += 1,
+            IrImmediate::OffLinear => self.stats.ir_immediate_off_linear += 1,
+            IrImmediate::Declined => self.stats.ir_immediate_declined += 1,
+            IrImmediate::NonScalar => {}
+        }
+        self.stats.ir_terms_immediate += 1;
         self.stats.ir_corrections_immediate += 1;
     }
 
@@ -1629,6 +1668,201 @@ pub(super) fn capture_record(
         }
         Ok(())
     })
+}
+
+/// Run `f` (nested GammaLoop work requested from inside a capture call: the
+/// soft-side coefficient C_j of an IR hard record) as on the plain leg: the
+/// capture window and the record capture are suspended (evaluations and
+/// cache lookups are allowed), and its census events are the root's (as the
+/// immediate callback's on the plain leg).
+fn nested_from_capture<T>(f: impl FnOnce() -> T) -> T {
+    let armed = ARMED.with(|slot| slot.borrow_mut().take());
+    let result = suspended(|| super::strict::with_owner(super::strict::Owner::Root, f));
+    ARMED.with(|slot| *slot.borrow_mut() = armed);
+    result
+}
+
+/// THE capture point of a claimed root's IR correction (lane-sink cp; the
+/// linear form of lane irlin): the IR hard record `record` with `prefactor`
+/// is lowered by vakint's staged LINEAR factorised entry
+/// (`lower_factorized_closure_staged_linear`): vakint contracts and
+/// tensor-reduces it, the soft-side coefficient C_j of every structure T_j
+/// (`coefficient`, the immediate callback, computed immediately and cached)
+/// is put into the coefficients before lowering, so every captured block
+/// carries its C_j. Certificate: the record's coefficients as a root record's
+/// ([`record_certificate`]: the prefactor and `ct:` insertions exact with
+/// their ε valuation, a skeleton hole of the open necklace term truncated at
+/// the request depth; another insertion is refused, R12); C_j, a pole
+/// polynomial, is exact. The record's own truncation at `depth`
+/// (ε^(extra−1)) is vakint's evaluation order; the capture must be exact
+/// through ε^-1 after the product with C_j.
+/// Policy `capture_only().allowing(Local)`, strict scope, capture owner,
+/// guarded window (suspended while C_j is computed); R10 on spectators and
+/// remnant summands, and no renamed open index of the record in them;
+/// flavour placeholders renamed back. Kind K3, hook `ir`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn capture_record_linear(
+    slot: &mut RootSlot,
+    term: TermLabel,
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    record: &vakint::p_integral::factorized::FactorizedNumerator,
+    prefactor: &Atom,
+    flavour: &[(Symbol, Symbol)],
+    index_renames: &[(Atom, Atom)],
+    id: usize,
+    loops: usize,
+    depth: usize,
+    coefficient: &mut dyn FnMut(&Atom) -> std::result::Result<Atom, String>,
+) -> Result<bool> {
+    use vakint::stages::InputValidity;
+    let kind = TermKind::K3IrOuter;
+    let what = format!("graph {} term {term} (IR record {}, {loops} loop(s), depth {depth})", slot.graph, record.label);
+    let epsilon = vakint_parse!(&settings.epsilon_symbol)
+        .map_err(|error| refusal(format!("{what}: the epsilon symbol: {error}")))?
+        .get_symbol()
+        .ok_or_else(|| refusal(format!("{what}: vakint's epsilon is not a symbol")))?;
+    let mut lower = LowerOptions::default();
+    lower.remnant = RemnantPolicy::capture_only().allowing(RemnantReason::Local);
+    lower.origin = format!("{}/id{id}/{}", slot.label, kind.as_str());
+    lower.provenance = slot.provenance.clone();
+    // a skeleton hole's `e_j` is truncated at the REQUEST depth T (as in a
+    // root record): the open necklace term's holes, by vertex
+    let holes = REQUEST.with(|state| {
+        state.borrow().as_ref().map(|state| state.necklace_holes.clone()).unwrap_or_default()
+    });
+    let (certificate, shown) = record_certificate(record, prefactor, epsilon, slot.depth, &holes, &what)?;
+    lower.inputs = InputValidity::PerInput(vec![certificate]);
+    let records = std::slice::from_ref(record);
+    let prefactors = std::slice::from_ref(prefactor);
+    let window = LoweringWindow(super::ScopedSlot::enter(
+        &ARMED,
+        ArmedTerm {
+            kind: ArmKind::Lowering(kind),
+            depth: slot.depth,
+            graph: slot.graph.clone(),
+            term,
+            origin: format!("{}/ir", slot.label),
+            provenance: BTreeMap::new(),
+            external: slot.external.clone(),
+            lowered: None,
+            lower: LowerSummary::default(),
+            merge: MergeReport::default(),
+        },
+    ));
+    // A soft-side coefficient must be a scalar of numbers and symbols (vakint's
+    // staged linear entry substitutes it before lowering; a function of a
+    // momentum, e.g. the root external's square, is not admitted there): a
+    // term with such a C_j is not capturable and is evaluated immediately.
+    let mut non_scalar: Option<String> = None;
+    let mut staged = |_record: usize, structure: &Atom| {
+        let value = nested_from_capture(|| coefficient(structure))?;
+        let mut bad = None;
+        value.visitor(&mut |view| {
+            if bad.is_none()
+                && let AtomView::Fun(f) = view
+                && f.iter().any(|arg| !matches!(arg, AtomView::Num(_)))
+            {
+                bad = Some(view.to_owned());
+            }
+            bad.is_none()
+        });
+        if let Some(bad) = bad {
+            non_scalar.get_or_insert(format!("{bad}"));
+            return Err("sink: non-scalar soft-side coefficient".to_string());
+        }
+        Ok(value)
+    };
+    let lowered = super::strict::with_owner(super::strict::Owner::Pending, || {
+        vakint::p_integral::route_census::in_strict_scope(|| {
+            idenso::strict::owned_by_vakint(|| {
+                vakint::p_integral::factorized::lower_factorized_closure_staged_linear(
+                    vakint,
+                    settings,
+                    records,
+                    prefactors,
+                    &lower,
+                    &mut staged,
+                )
+            })
+        })
+    });
+    drop(staged);
+    let inside = window.close()?;
+    if non_scalar.is_some() {
+        // nothing was captured (the staged call stopped at the callback):
+        // its work (vakint's contraction of the record) belongs to the term's
+        // immediate evaluation that follows
+        super::strict::reassign(super::strict::Owner::Pending, super::strict::Owner::Immediate);
+        slot.stats.ir_non_scalar += 1;
+        return Ok(false);
+    }
+    super::strict::reassign(super::strict::Owner::Pending, super::strict::Owner::Capture);
+    let (mut capture, stats) = lowered.map_err(|error| {
+        refusal(format!("{what}: the staged linear factorised lowering refused the record (R1/R3): {error} [certificate {shown}]"))
+    })?;
+    if inside.is_some() {
+        refuse!("{what}: a capture was made inside the IR record lowering window (R5)");
+    }
+    if stats.accounting.via_ordinary != 0 {
+        refuse!("{what}: {} leaf/leaves went through the ordinary path (R2)", stats.accounting.via_ordinary);
+    }
+    if let Some(reason) = capture
+        .remnant()
+        .counts
+        .keys()
+        .chain(stats.remnant_counts.keys())
+        .find(|reason| **reason != RemnantReason::Local)
+    {
+        refuse!("{what}: a remnant of reason {reason:?}; only Local is captured (R2)");
+    }
+    if let Some(bound) = capture.exact_through_bound()
+        && bound < -1
+    {
+        refuse!("{what}: the capture is exact only through ε^{bound} (< -1) after the product with C_j (R12)");
+    }
+    for (original, placeholder) in flavour {
+        capture
+            .rename_head(&Atom::var(*placeholder), &Atom::var(*original))
+            .map_err(|error| refusal(format!("{what}: renaming the flavour placeholder back: {error}")))?;
+    }
+    let mut spectators = BTreeSet::new();
+    for row in capture.rows() {
+        spectators.insert(row.spectator.clone());
+    }
+    // the record's renamed open indices (lane nocontract's port names) are
+    // closed by the structures T_j, whose scalar C_j replaced them: none may
+    // reach a captured atom (R10; the capture cannot rename them back)
+    let renamed_in = |atom: &Atom| index_renames.iter().find(|(_, renamed)| atom.as_view().contains(renamed.as_view())).map(|(original, renamed)| format!("{renamed} (for {original})"));
+    for atom in &spectators {
+        check_record_atom(atom, epsilon, false, Some(&slot.external), &what, "spectator")?;
+        if let Some(index) = renamed_in(atom) {
+            refuse!("{what}: the renamed open index {index} reaches a spectator (R10)");
+        }
+    }
+    let value = capture.remnant().value.expand();
+    let summands = match value.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+        _ if value.is_zero() => Vec::new(),
+        _ => vec![value.clone()],
+    };
+    for summand in &summands {
+        check_record_atom(summand, epsilon, true, Some(&slot.external), &what, "remnant summand")?;
+        if let Some(index) = renamed_in(summand) {
+            refuse!("{what}: the renamed open index {index} reaches a remnant summand (R10)");
+        }
+    }
+    let mut summary = LowerSummary::default();
+    summary.add(&stats);
+    for r in &stats.factorized {
+        slot.stats.fc_contract_s += r.contract_seconds;
+        slot.stats.fc_split_s += r.split_seconds;
+        slot.stats.fc_tensor_reduce_s += r.tensor_reduce_seconds;
+        slot.stats.fc_lower_s += r.lower_seconds;
+    }
+    slot.push_term(id, kind, term, loops, capture, summary, "ir")?;
+    slot.stats.ir_records_captured += 1;
+    Ok(true)
 }
 
 /// R10 for a record capture's atoms: no vakint `k(·)`, no GammaLoop momentum

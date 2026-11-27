@@ -62,6 +62,10 @@ pub enum Owner {
     Insertion,
     Quotient,
     Capture,
+    /// A capture call whose outcome is not known yet: reassigned by
+    /// [`reassign`] to `Capture`, or to `Immediate` when it stopped before
+    /// capturing (never stored).
+    Pending,
     /// A claimed root's terminal work that is NOT deferred (a declined
     /// record on today's path, an IR outer integral): evaluated immediately
     /// on the sink leg, by the root on the plain leg.
@@ -76,6 +80,7 @@ impl Owner {
             Owner::Insertion => "insertion",
             Owner::Quotient => "quotient",
             Owner::Capture => "capture",
+            Owner::Pending => "pending",
             Owner::Immediate => "immediate",
         }
     }
@@ -132,6 +137,21 @@ pub fn with_owner<T>(owner: Owner, f: impl FnOnce() -> T) -> T {
     OWNER.with(|o| o.set(owner));
     let _restore = Restore(outer);
     f()
+}
+
+/// Move everything owned by `from` to `to` (a pending capture's outcome).
+pub fn reassign(from: Owner, to: Owner) {
+    drain_into(OWNER.with(|o| o.get()));
+    let _ = OWNED.try_with(|owned| {
+        if let Ok(mut owned) = owned.try_borrow_mut()
+            && let Some(moved) = owned.remove(&from)
+        {
+            let map = owned.entry(to).or_default();
+            for (key, count) in moved {
+                *map.entry(key).or_default() += count;
+            }
+        }
+    });
 }
 
 /// The owned counts of this thread since the last call, then reset: per

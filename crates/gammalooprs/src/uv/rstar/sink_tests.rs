@@ -1076,7 +1076,7 @@ fn cp_two_loop_background_root_records_reconstruct_exactly() -> Result<()> {
             let (plain, rebuilt, harvest) = both(&root, &vakint, 2)?;
             let captured = &harvest.roots[0];
             ensure!(captured.terms.iter().any(|t| t.loops >= 2), "no two-loop record captured: {:?}", captured.terms);
-            ensure!(captured.terms.iter().all(|t| t.hook == "record"));
+            ensure!(captured.terms.iter().all(|t| t.hook == "record" || t.hook == "ir"));
             ensure!(captured.stats.ordinary_terms == captured.stats.boundary_terms);
             ensure!((&plain - &rebuilt).expand().is_zero(), "plain {plain} != rebuilt {rebuilt}");
             Ok(())
@@ -1096,4 +1096,37 @@ fn cp_a_root_remainder_off_the_record_route_is_refused() -> Result<()> {
         in_strict_scope(|| capture_roots(request("test/cp-off", 1), || root.evaluate(&vakint)))
     });
     expect_refusal(refused, &["R"])
+}
+
+/// The capture point of a claimed root's IR corrections (lane-sink cp, the
+/// linear form): two-loop background roots with IR corrections; the IR hard
+/// records are captured through vakint's staged linear entry (hook `ir`,
+/// every block carrying its soft-side coefficient C_j), nothing of an IR
+/// correction with records stays immediate, and the reconstruction equals
+/// the plain value exactly.
+#[test]
+fn cp_ir_hard_records_are_captured_in_linear_form_and_reconstruct_exactly() -> Result<()> {
+    with_production_piece_limit(|| -> Result<()> {
+        test_initialise()?;
+        let vakint = Vakint::new()?;
+        let mut ir_captured = 0;
+        for dot in [include_str!("testdata/l2-d0.dot"), include_str!("testdata/l2-d8.dot")] {
+            let root = background(dot)?;
+            super::uncontracted::with_switch(records_on(), || -> Result<()> {
+                let (plain, rebuilt, harvest) = both(&root, &vakint, 2)?;
+                let captured = &harvest.roots[0];
+                ir_captured += captured.terms.iter().filter(|t| t.hook == "ir").count();
+                ensure!(
+                    captured.stats.ir_records_captured as usize
+                        == captured.terms.iter().filter(|t| t.hook == "ir").count(),
+                    "IR records counted {} vs captured terms",
+                    captured.stats.ir_records_captured
+                );
+                ensure!((&plain - &rebuilt).expand().is_zero(), "{}: plain {plain} != rebuilt {rebuilt}", root.graph.name);
+                Ok(())
+            })?;
+        }
+        ensure!(ir_captured >= 1, "no IR hard record was captured in the two-loop background roots");
+        Ok(())
+    })
 }
