@@ -764,3 +764,29 @@ fn merged_bounds_are_a_function_of_the_multiset_on_random_merge_trees() {
     }
     eprintln!("R12-3 property: {multisets} multisets, {trees} merge trees, {round_trips} file round trips");
 }
+
+/// astra-impl-10 finding 7 (R13-7): the binary body spells an absent order
+/// as `i64::MIN`, so a capture whose bound IS `i64::MIN` (a two-loop record
+/// certified through `i64::MIN + 2`) would read back unbounded and then admit
+/// any order after a merge. Such a capture is refused before it is written;
+/// the order one above round-trips unchanged.
+#[test]
+fn the_reserved_order_is_refused_before_a_capture_is_written() {
+    let settings = symbolic(4);
+    let x = parse("topo(P1L(p(1),2,2))");
+    let base = lower_closures(&settings, &[(closure(), x)], &LowerOptions::default()).unwrap();
+    let mut reserved = base.clone();
+    reserved.declare_exact_through(i64::MIN);
+    assert_eq!(reserved.exact_through_bound(), Some(i64::MIN));
+    let mut bytes = Vec::new();
+    let refused = reserved.write(&mut bytes);
+    assert!(
+        matches!(&refused, Err(StageError::Invalid(text)) if text.contains("reserved")),
+        "{refused:?}"
+    );
+    let mut lowest = base;
+    lowest.declare_exact_through(i64::MIN + 1);
+    let back = LoweredCapture::read(&VAKINT, &mut bytes_of(&lowest).as_slice()).unwrap();
+    assert_eq!(back.exact_through_bound(), Some(i64::MIN + 1));
+    assert_eq!(back.fingerprint(), lowest.fingerprint());
+}
