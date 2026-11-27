@@ -225,7 +225,7 @@ fn a_hole_that_reads_zero_is_refused_not_dropped() {
 /// of the B L4 skeleton root, its three holes written out: (1) a CONTACT — no
 /// line carries the external momentum, no factor depends on it — is an exact
 /// zero (the control of the nine contact zeros); (2) a record whose only
-/// momentum dependence is a factor of pure grade 3 is empty at grade 2 but
+/// momentum dependence is a factor of pure grade 1 is empty at grade 2 but
 /// not by the structure the refusal reads: REFUSED while its holes are written
 /// out; (3) the same record with every hole on the opaque form (static
 /// scalars) is an exact zero.
@@ -246,7 +246,8 @@ fn an_empty_top_grade_is_an_exact_zero_only_by_structure_or_on_the_opaque_form()
     }
     let mut record = contact.clone();
     assert_eq!(expand(&mut record, Mode::Top, epsilon()).map_err(|d| d.detail), Ok(false), "the contact");
-    // a factor of pure grade 3 (three leg momenta Q(0)) at an ordinary vertex
+    // a factor of pure grade 1 (one leg momentum Q(0)) at an ordinary vertex:
+    // the only grade it reaches is 1, never the kept grade 2
     let leg = |h: i64| {
         symbolica::parse!(&format!(
             "gammalooprs::{{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}}::Q(0,spenso::{{spenso::representation,spenso::self_dual}}::mink(gammalooprs::{{}}::dim,gammalooprs::{{spenso::index}}::hedge({h},1)))"
@@ -254,7 +255,7 @@ fn an_empty_top_grade_is_an_exact_zero_only_by_structure_or_on_the_opaque_form()
     };
     let ordinary = contact.vertices.iter().position(|v| !v.rule.starts_with("ins:")).unwrap();
     let mut graded = contact.clone();
-    graded.vertices[ordinary].factor = leg(90) * leg(90) * leg(91);
+    graded.vertices[ordinary].factor = leg(90);
     let mut record = graded.clone();
     match expand(&mut record, Mode::Top, epsilon()) {
         Err(decline) => assert_eq!(decline.code, "rstar_taylor_bounded_zero", "{}", decline.detail),
