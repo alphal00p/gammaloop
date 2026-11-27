@@ -636,15 +636,20 @@ fn enumerate_guide<G: GraphAccess>(
     // momentum through one of them ranks after every tree that does not
     // (zero for every graph without tagged vertices: the key is unchanged).
     let avoid_arcs: Vec<usize> = (0..arcs.len()).filter(|&i| avoid.contains(&arcs[i].edge)).collect();
-    let key = |c: &TreeCost, est: f64| -> (u64, u64, u64, u64, u64, u64) {
+    // A tagged closing (marked) line must never carry a boundary momentum
+    // (vakint refuses a marker on a closing line that carries p; around a
+    // loop the other path always avoids it): first key component.
+    let marked_tagged = marked.is_some_and(|m| avoid.contains(&m));
+    let key = |c: &TreeCost, est: f64| -> (u64, u64, u64, u64, u64, u64, u64) {
         let tagged = avoid_arcs.iter().filter(|&&i| c.arc_roots[i] > 0).count() as u64;
         let m = u64::from(c.marked_root);
+        let closing_tagged = u64::from(marked_tagged && c.marked_root);
         let total = (c.loop_terms + c.root_terms) as u64;
         let (rd, lt) = (c.root_dens as u64, c.loop_terms as u64);
         // a non-negative f64 orders as its bits
-        (tagged, est.max(0.0).to_bits(), total, m, rd, lt)
+        (closing_tagged, tagged, est.max(0.0).to_bits(), total, m, rd, lt)
     };
-    let mut best: Option<((u64, u64, u64, u64, u64, u64), Vec<usize>)> = None;
+    let mut best: Option<((u64, u64, u64, u64, u64, u64, u64), Vec<usize>)> = None;
     let mut count = 0usize;
     // Backtracking over arcs: include (if acyclic) or exclude.
     fn walk(
