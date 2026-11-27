@@ -14,7 +14,7 @@ use std::{
 use eyre::{Result, WrapErr, ensure, eyre};
 use linnet::half_edge::{
     involution::EdgeIndex,
-    subgraph::{SuBitGraph, SubSetLike},
+    subgraph::{SuBitGraph, SubSetLike, SubSetOps},
 };
 use symbolica::{
     atom::{Atom, AtomCore, Symbol},
@@ -4311,6 +4311,13 @@ impl<'a> Evaluation<'a> {
         if !RStarPlan::admits_support_root(&graph, support) {
             return Ok(Err("support_structure".into()));
         }
+        // a decorated quotient of an insertion surrogate: its records take
+        // the chains in the decorated graph's ids (lane quotient)
+        let mut contracted: SuBitGraph = self.graph.empty_subgraph();
+        for slot in &call.argument.insertions {
+            contracted.union_with(&slot.support);
+        }
+        let surrogate = super::uncontracted::k5::decorated_context(self.graph, &graph, &contracted)?;
         let cache =
             self.plan.counterterm_cache.clone().unwrap_or_else(|| {
                 Arc::new(crate::uv::counterterm_cache::CountertermCache::default())
@@ -4325,16 +4332,18 @@ impl<'a> Evaluation<'a> {
             // B.4: the route of the quotient's R* root is counted as
             // `uv_child_quotient:<route>:<kind>`.
             super::plan::mark_quotient_child();
-            RStarPlan::rstar_child_counterterm_classified(
-                &cache,
-                &graph,
-                support,
-                self.model,
-                self.vakint,
-                self.uv_settings,
-                route,
-                self.plan.uv_child_closure,
-            )
+            super::uncontracted::k5::in_decorated(surrogate, || {
+                RStarPlan::rstar_child_counterterm_classified(
+                    &cache,
+                    &graph,
+                    support,
+                    self.model,
+                    self.vakint,
+                    self.uv_settings,
+                    route,
+                    self.plan.uv_child_closure,
+                )
+            })
         })
         .wrap_err_with(|| {
             format!(

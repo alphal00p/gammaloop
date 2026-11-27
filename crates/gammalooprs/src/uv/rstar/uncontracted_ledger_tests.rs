@@ -403,7 +403,7 @@ fn check_with_the_pint6_dump_and_inert_lists_are_refused() {
     // a list without a kind this build emits would build no record
     assert!(
         init(
-            Switch::new(Mode::Check, &[Kind::Quotient, Kind::Insertion]),
+            Switch::new(Mode::Check, &[Kind::Insertion]),
             None,
             None,
             || false,
@@ -467,10 +467,15 @@ fn identity_names_mode_kinds_and_strictness() {
         ledger::identity_of(Switch::new(Mode::On, &[Kind::Root]), &none).as_deref(),
         Some("on:root:strict")
     );
-    // inert kinds do not change what is built
+    // inert kinds do not change what is built; quotient is emitted (lane
+    // quotient) and named
     assert_eq!(
-        ledger::identity_of(Switch::new(Mode::On, &[Kind::Root, Kind::Quotient]), &none),
+        ledger::identity_of(Switch::new(Mode::On, &[Kind::Root, Kind::Insertion]), &none),
         ledger::identity_of(Switch::new(Mode::On, &[Kind::Root]), &none)
+    );
+    assert_eq!(
+        ledger::identity_of(Switch::new(Mode::On, &[Kind::Root, Kind::Quotient]), &none).as_deref(),
+        Some("on:root,quotient:strict")
     );
     // L4 49 id 8, the single-propagator shape: the emitter's own decline
     // `one_loop_tree_cut` (lane B; at the base vakint's `all_massive`)

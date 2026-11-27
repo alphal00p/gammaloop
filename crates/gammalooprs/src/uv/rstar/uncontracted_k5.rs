@@ -94,6 +94,12 @@ pub(crate) struct Provenance {
     /// `(fermion, ghost)` closed cycles of the original diagram.
     pub original_cycles: (u32, u32),
     pub holes: Vec<Hole>,
+    /// Inside the R* of a decorated IR quotient of the surrogate (lane
+    /// quotient): the chains, found on the undecorated graph and written in
+    /// the decorated graph's ids ([`decorated_context`]); the decoration
+    /// renumbers the vertices (half-edges and edges keep theirs), so the
+    /// holes' vertex ids cannot be walked there.
+    pub decorated: Option<Vec<Chain>>,
 }
 
 /// One hole of a surrogate.
@@ -153,6 +159,7 @@ pub(crate) fn provenance<'h>(
         original: graph.name.clone(),
         original_cycles: cycles_of(&internal),
         holes: out,
+        decorated: None,
     })))
 }
 
@@ -205,6 +212,7 @@ pub(crate) fn skeleton_provenance(
                 cycles: (0, 0),
             })
             .collect(),
+        decorated: None,
     }))
 }
 
@@ -212,6 +220,108 @@ pub(crate) fn skeleton_provenance(
 /// chain form of its coefficient vertices in every record).
 pub(crate) fn in_skeleton_context<T>(provenance: Arc<Provenance>, f: impl FnOnce() -> T) -> T {
     with_context(provenance, f)
+}
+
+/// The surrogate context for the R* of a decorated IR quotient of this
+/// thread's surrogate (lane quotient): `None` without a context. `original`
+/// is the graph the quotient was cut from, `decorated` the decorated graph
+/// (the contracted hard part `contracted`, edges of `original`, one vertex).
+/// The chains are walked on `original` and translated through the
+/// half-edges (the decoration keeps half-edge and edge ids, renumbers the
+/// vertices): a chain whose coefficient vertex lies inside the hard part
+/// belongs to the hard side (no ins: in the quotient's records; its bubbles
+/// outside, if any, are plain lines); the others keep their inner
+/// half-edges, lose their contracted bubbles, and their vertices merged into
+/// the decorated vertex become that vertex.
+pub(crate) fn decorated_context(
+    original: &Graph,
+    decorated: &Graph,
+    contracted: &SuBitGraph,
+) -> Result<Option<Arc<Provenance>>> {
+    let Some(provenance) = context() else {
+        return Ok(None);
+    };
+    let chains = chains(original, &provenance).map_err(|decline| {
+        eyre!(
+            "the surrogate chains of {} before its decoration: {}: {}",
+            original.name,
+            decline.code,
+            decline.detail
+        )
+    })?;
+    let mut node = BTreeMap::<usize, usize>::new();
+    for (pair, _, _) in original.iter_edges() {
+        let hedges = match pair {
+            HedgePair::Paired { source, sink } | HedgePair::Split { source, sink, .. } => {
+                vec![source, sink]
+            }
+            HedgePair::Unpaired { hedge, .. } => vec![hedge],
+        };
+        for hedge in hedges {
+            node.insert(
+                usize::from(original.node_id(hedge)),
+                usize::from(decorated.node_id(hedge)),
+            );
+        }
+    }
+    let inside = original
+        .iter_nodes_of(contracted)
+        .map(|(vertex, _, _)| usize::from(vertex))
+        .collect::<BTreeSet<_>>();
+    let consumed = original
+        .iter_edges_of(contracted)
+        .map(|(_, edge, _)| usize::from(edge))
+        .collect::<BTreeSet<_>>();
+    let map = |vertex: usize| {
+        node.get(&vertex).copied().ok_or_else(|| {
+            eyre!(
+                "chain vertex {vertex} of {} has no half-edge",
+                original.name
+            )
+        })
+    };
+    let mut holes = Vec::new();
+    let mut kept = Vec::new();
+    for (hole, chain) in provenance.holes.iter().zip(chains) {
+        if inside.contains(&chain.vertices[0]) {
+            continue;
+        }
+        let mut vertices = Vec::<usize>::new();
+        for vertex in &chain.vertices {
+            let vertex = map(*vertex)?;
+            if vertices.last() != Some(&vertex) {
+                vertices.push(vertex);
+            }
+        }
+        holes.push(Hole {
+            vertex: vertices[0],
+            ..*hole
+        });
+        kept.push(Chain {
+            vertices,
+            bubbles: chain
+                .bubbles
+                .iter()
+                .copied()
+                .filter(|edge| !consumed.contains(edge))
+                .collect(),
+            ..chain
+        });
+    }
+    Ok(Some(Arc::new(Provenance {
+        original: provenance.original.clone(),
+        original_cycles: provenance.original_cycles,
+        holes,
+        decorated: Some(kept),
+    })))
+}
+
+/// Run `f` in `context` (a [`decorated_context`]) when there is one.
+pub(crate) fn in_decorated<T>(context: Option<Arc<Provenance>>, f: impl FnOnce() -> T) -> T {
+    match context {
+        Some(provenance) => with_context(provenance, f),
+        None => f(),
+    }
 }
 
 /// Run `f` with `provenance` as this thread's surrogate context (restored
@@ -569,8 +679,8 @@ pub(super) fn frame<'s>(
 }
 
 /// One scalar chain of the surrogate graph.
-#[derive(Clone, Debug)]
-pub(super) struct Chain {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Chain {
     /// chain[0..=L] (vertex ids).
     pub vertices: Vec<usize>,
     /// The bubble edges.
@@ -643,6 +753,9 @@ pub(super) fn chains(
             .map(|node| graph[*node].name.value.clone())
             .unwrap_or_default()
     };
+    if let Some(chains) = &provenance.decorated {
+        return Ok(chains.clone());
+    }
     let mut out = Vec::new();
     for hole in &provenance.holes {
         if name(hole.vertex) != "scalar_insertion_0" {

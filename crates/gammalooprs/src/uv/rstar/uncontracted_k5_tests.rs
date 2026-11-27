@@ -872,6 +872,7 @@ fn no_frame_is_an_error(switch: Switch) -> Result<()> {
             original: "nowhere".into(),
             original_cycles: (0, 0),
             holes: Vec::new(),
+            decorated: None,
         });
         let scoped = k5::scoped(Some(&provenance), "nowhere", true, &uv, || Ok(()));
         ensure!(
@@ -1573,6 +1574,7 @@ fn k5_site_without_records_fails_per_site() -> Result<()> {
         original: "k5-sites".into(),
         original_cycles: (0, 0),
         holes: Vec::new(),
+        decorated: None,
     });
     for switch in [check_surrogate(), on_surrogate()] {
         with_switch(switch, || -> Result<()> {
@@ -1612,6 +1614,7 @@ fn k5_settings_wide_declines_are_errors() -> Result<()> {
             original: "k5-settings".into(),
             original_cycles: (0, 0),
             holes: Vec::new(),
+            decorated: None,
         });
         let mut odd = settings();
         odd.vakint.additional_normalization = "2".into();
