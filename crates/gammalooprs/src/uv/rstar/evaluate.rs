@@ -4639,10 +4639,9 @@ impl<'a> Evaluation<'a> {
         // quotient (a plain call with the switch off).
         let delta = super::uncontracted::scoped(super::uncontracted::Scope::Quotient, || {
             // B.4: the route of the quotient's R* root is counted as
-            // `uv_child_quotient:<route>:<kind>`.
-            super::plan::mark_quotient_child();
+            // `uv_child_quotient:<route>:<kind>` (both calls say so).
             super::uncontracted::k5::in_decorated(surrogate, || match root {
-                None => RStarPlan::rstar_child_counterterm_classified(
+                None => RStarPlan::rstar_quotient_counterterm_open(
                     &cache,
                     &graph,
                     support,
