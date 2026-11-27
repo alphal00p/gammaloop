@@ -2407,7 +2407,7 @@ impl MassiveClosure {
         let square = function!(S.dot, head, head);
         let mut terms = Vec::new();
         for (monomial, coefficient) in
-            expression.coefficient_list::<i16>(std::slice::from_ref(&square))
+            crate::utils::coefficient_list_linear(expression.as_view(), std::slice::from_ref(&square))
         {
             let radial_power = if monomial == Atom::one() {
                 0
@@ -2450,7 +2450,7 @@ impl MassiveClosure {
         // p-dependent coefficient), and without one its error stands.
         route_census::route(Site::RadialAnalytic);
         let mut terms = Vec::new();
-        for (power, coefficient) in expression.coefficient_list::<i16>(&[&marker]) {
+        for (power, coefficient) in crate::utils::coefficient_list_linear(expression.as_view(), &[&marker]) {
             let shift = if power.is_one() {
                 0
             } else if power == marker {
