@@ -904,7 +904,13 @@ impl FactorizedNumerator {
                 .and_then(|v| v.parse::<usize>().ok());
             // an insertion may carry the reference mass (substituted with
             // the rest of the network: lane sites, `mass_symbol_in`)
-            let detail = if insertion.is_none()
+            // a pre-expanded record (lane-taylor): an insertion's pieces carry
+            // its mass as the insertion does; the denominators' coefficients
+            // may carry the closing mass
+            let carries_mass = insertion.is_some()
+                || field.starts_with("expansion pattern ")
+                || field.contains(" piece insertion:");
+            let detail = if !carries_mass
                 && contains_atom(atom.as_view(), spec.mass_squared.as_view())
             {
                 Some(format!(

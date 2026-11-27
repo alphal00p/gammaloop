@@ -491,12 +491,35 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
                 .with(zero.clone()),
         ))
     };
-    let edge_factors = record.edges.iter().map(|e| at_zero(&e.factor)).collect::<Result<Vec<_>, _>>()?;
-    let vertex_factors = record.vertices.iter().map(|v| at_zero(&v.factor)).collect::<Result<Vec<_>, _>>()?;
+    // an explicit location keeps its OWN factor as written (R -> M² only),
+    // whose index structure and momenta are the record's (its grade-0 piece
+    // may vanish, e.g. a ghost vertex ∝ the external momentum); vakint never
+    // uses it: every term names its piece there
+    let at_one = |atom: &Atom| -> Result<Atom, Decline> { Ok(atom.replace(reference.clone()).with(mass.clone())) };
+    let implicit = table
+        .iter()
+        .map(|(location, implicit, _)| (*location, *implicit))
+        .collect::<BTreeMap<_, _>>();
+    let own = |location: FactorLocation, atom: &Atom| {
+        if implicit[&location] { at_zero(atom) } else { at_one(atom) }
+    };
+    let edge_factors = record
+        .edges
+        .iter()
+        .map(|e| own(FactorLocation::Edge(e.id), &e.factor))
+        .collect::<Result<Vec<_>, _>>()?;
+    let vertex_factors = record
+        .vertices
+        .iter()
+        .map(|v| own(FactorLocation::Vertex(v.id), &v.factor))
+        .collect::<Result<Vec<_>, _>>()?;
     let insertion_atoms = record
         .insertions
         .iter()
-        .map(|i| Ok((at_zero(&i.coefficient)?, at_zero(&i.factor)?)))
+        .map(|i| {
+            let location = FactorLocation::Insertion(i.vertex);
+            Ok((own(location, &i.coefficient)?, own(location, &i.factor)?))
+        })
         .collect::<Result<Vec<_>, Decline>>()?;
     drop(table);
     for (edge, factor) in record.edges.iter_mut().zip(edge_factors) {
