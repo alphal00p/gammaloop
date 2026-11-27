@@ -151,6 +151,16 @@ pub(in crate::uv::rstar) fn soft_line(
 /// number to a momentum-dependent power, a function of a composite momentum
 /// expression. A refusal only keeps the correction (it is evaluated), never
 /// drops one.
+///
+/// REGULAR IN THE REGULATOR (review 13 finding 3): the line numerator stays
+/// inside K, so a momentum-free factor must also be regular at ε = 0 — a
+/// constant that hides a pole would turn the scaleless block's finite part
+/// into a pole (`I₁ + M²I₂ = ε I₁`). Admitted: ε and d themselves and their
+/// non-negative integer powers (polynomials); refused: a number to an
+/// ε-dependent power (`2^(-log(ε)/log 2)` = 1/ε), and any function (builtin
+/// or an unknown head) whose arguments carry ε or d outside an index
+/// representation — its regularity is not proved. (Factors taken OUTSIDE K
+/// are not read by this predicate.)
 fn polynomial(view: AtomView<'_>) -> bool {
     match view {
         AtomView::Num(_) | AtomView::Var(_) => true,
@@ -161,16 +171,39 @@ fn polynomial(view: AtomView<'_>) -> bool {
             if i64::try_from(exponent).is_ok_and(|n| n >= 0) {
                 return polynomial(base);
             }
-            matches!(base, AtomView::Num(_)) && momentum_free(exponent)
+            matches!(base, AtomView::Num(_)) && momentum_free(exponent) && regulator_free(exponent)
         }
         AtomView::Fun(function) => {
-            momentum_free(view)
-                || (!function.get_symbol().is_builtin()
-                    && function
-                        .iter()
-                        .all(|argument| momentum_free(argument) || momentum_leaf(argument)))
+            regulator_free(view)
+                && (momentum_free(view)
+                    || (!function.get_symbol().is_builtin()
+                        && function
+                            .iter()
+                            .all(|argument| momentum_free(argument) || momentum_leaf(argument))))
         }
     }
+}
+
+/// No regulator in `view`: neither ε nor the dimension `d` outside an index
+/// representation (`mink(dim, ·)`, `bis(dim, ·)`, `euc(dim, ·)` are notation).
+fn regulator_free(view: AtomView<'_>) -> bool {
+    use crate::utils::GS;
+    let mut free = true;
+    view.visitor(&mut |part| {
+        match part {
+            AtomView::Fun(f) => {
+                let symbol = f.get_symbol();
+                let name = symbol.get_name();
+                if name.ends_with("::mink") || name.ends_with("::bis") || name.ends_with("::euc") {
+                    return false;
+                }
+            }
+            AtomView::Var(v) if v.get_symbol() == GS.dim_epsilon || v.get_symbol() == GS.dim => free = false,
+            _ => {}
+        }
+        free
+    });
+    free
 }
 
 /// A momentum head: an edge, loop or external momentum `Q/K/P(id, rep)`.
@@ -1078,6 +1111,27 @@ mod tests {
         ] {
             assert!(!polynomial(with(text).as_view()), "{text}: not a polynomial in the momentum, must be refused");
         }
+        // Review 13 finding 3: regular in the regulator (the numerator stays
+        // inside K). ε and d polynomials pass; a hidden pole or an unproved
+        // function of the regulator is refused, whatever its spelling.
+        let e = GS.dim_epsilon.get_name().to_owned();
+        let d = GS.dim.get_name().to_owned();
+        for text in [format!("{e}*x"), format!("({e}^2 + {d})*x"), format!("(1 - 2*{e})^3")] {
+            assert!(polynomial(with(&text).as_view()), "{text}: a regular polynomial must pass");
+        }
+        for text in [
+            format!("1/{e}"),
+            format!("2^(-log({e})/log(2))"),
+            format!("log({e})*x"),
+            format!("f({e})*x"),
+            format!("gamma({e})"),
+            format!("2^{e}*x"),
+            format!("1/({d} - 4)"),
+        ] {
+            assert!(!polynomial(with(&text).as_view()), "{text}: not proved regular at ε = 0, must be refused");
+        }
+        // an index representation's dimension is notation
+        assert!(polynomial(function!(SPENSO_TAG.dot, &q, &k).as_view()));
         Ok(())
     }
 
@@ -1116,6 +1170,23 @@ mod tests {
         assert!(!marks[0].is_empty(), "the polynomial numerator marks its soft line (control): {marks:?}");
         assert!(marks[1].is_empty(), "1/q² is not polynomial: no mark ({marks:?})");
         assert_eq!(marks[1], marks[2], "the two spellings of 1/q² must give the same marks");
+        // Review 13 finding 3, the reviewer's replay: a soft factor 1/ε and
+        // its spelling 2^(-log(ε)/log 2) keep the correction alike (neither
+        // is proved regular at ε = 0); ε itself (regular) may mark it.
+        let e = GS.dim_epsilon.get_name().to_owned();
+        let mut regulator = Vec::new();
+        for text in [format!("1/{e}"), format!("2^(-log({e})/log(2))"), e.clone()] {
+            graph.underlying[line].num = Autogen::explicit(symbolica::parse!(&text));
+            let plan = RStarPlan::new(&graph, &model, marked, &Default::default())?;
+            regulator.push(plan.ir_soft_line.iter().copied().collect::<Vec<_>>());
+        }
+        // (the sunset's other soft line, numerator 1, stays marked)
+        assert!(
+            regulator[0].len() + 1 == marks[0].len() && regulator[0].iter().all(|c| marks[0].contains(c)),
+            "1/ε hides a pole: its line's correction loses its mark ({regulator:?} against {marks:?})"
+        );
+        assert_eq!(regulator[0], regulator[1], "the two spellings of 1/ε must give the same marks");
+        assert_eq!(regulator[2], marks[0], "ε is a regular polynomial: marked like 1 ({regulator:?})");
         Ok(())
     }
 }
