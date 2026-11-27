@@ -1143,6 +1143,14 @@ fn cp_ir_hard_records_are_captured_in_linear_form_and_reconstruct_exactly() -> R
                     "IR records counted {} vs captured terms",
                     captured.stats.ir_records_captured
                 );
+                // the per-term receipt (review 16 note): a term with rows states its
+                // whole bound, never above the remnant's
+                for t in &captured.terms {
+                    ensure!(t.size.rows == 0 || t.exact_through_bound.is_some(), "a term with rows and no bound: {t:?}");
+                    if let (Some(all), Some(remnant)) = (t.exact_through_bound, t.remnant_exact_through) {
+                        ensure!(all <= remnant, "term bound {all} above its remnant's {remnant}: {t:?}");
+                    }
+                }
                 ensure!((&plain - &rebuilt).expand().is_zero(), "{}: plain {plain} != rebuilt {rebuilt}", root.graph.name);
                 Ok(())
             })?;

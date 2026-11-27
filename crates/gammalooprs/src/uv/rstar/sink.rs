@@ -252,8 +252,16 @@ pub struct TermCapture {
     /// integrations).
     pub hook: &'static str,
     /// `Remnant::exact_through` of the term's capture (the K1 local series'
-    /// depth; `None` for a term without a remnant).
+    /// depth or the record's declared static bound; `None` for a term without
+    /// either). The remnant's bound only: the term's admissible order is
+    /// [`Self::exact_through_bound`].
     pub remnant_exact_through: Option<i64>,
+    /// `LoweredCapture::exact_through_bound` of the term's capture: the
+    /// minimum of its row groups' witness bounds and the remnant's bound, i.e.
+    /// the order through which the whole term is certified (review 16 note on
+    /// the per-term receipt: the remnant bound alone leaves rows out); `None`
+    /// for an empty capture.
+    pub exact_through_bound: Option<i64>,
     /// Whether the term's capture holds a nonzero closed-form remnant (a
     /// value evaluated at once, carried in the capture and finalised with
     /// it); with `size.rows` it tells what the term contributes: rows, a
@@ -1268,6 +1276,7 @@ impl RootSlot {
         let fingerprint = capture.fingerprint();
         let size = capture.size();
         let remnant_exact_through = capture.remnant().exact_through;
+        let exact_through_bound = capture.exact_through_bound();
         let remnant_nonzero = !capture.remnant().value.is_zero();
         self.stats.captured[kind.index()] += 1;
         self.stats.lower.merge(&lower);
@@ -1286,6 +1295,7 @@ impl RootSlot {
             lower,
             hook,
             remnant_exact_through,
+            exact_through_bound,
             remnant_nonzero,
         });
         Ok(())
