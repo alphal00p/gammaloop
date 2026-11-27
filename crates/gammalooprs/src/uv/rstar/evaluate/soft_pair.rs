@@ -141,10 +141,11 @@ pub(in crate::uv::rstar) fn soft_line(
 /// - numbers and symbols; sums and products of admitted factors;
 /// - a power with a non-negative integer exponent of an admitted base;
 /// - a power of a pure number whose exponent is momentum-free (a constant);
-/// - a momentum-free function (a constant or an index structure);
+/// - a builtin function of a momentum-free, structure-free constant;
 /// - a non-builtin function (a tensor head: multilinear in its vector slots)
-///   whose every argument is momentum-free or a bare momentum
-///   `Q/K/P(id, rep)`, e.g. `dot(Q(e,·),Q(e,·))`, `Q(e, mink(D,i))`.
+///   whose every argument is a structure-free constant, an index slot or a
+///   bare momentum `Q/K/P(id, rep)`, e.g. `g(mink(D,i), mink(D,j))`,
+///   `dot(Q(e,·),Q(e,·))`, `Q(e, mink(D,i))`.
 ///
 /// Refused: anything else that mentions a momentum — a negative or
 /// non-integer power of it, a builtin (`log`, `exp`, `sqrt`, ...) of it, a
@@ -161,6 +162,24 @@ pub(in crate::uv::rstar) fn soft_line(
 /// or an unknown head) whose arguments carry ε or d outside an index
 /// representation — its regularity is not proved. (Factors taken OUTSIDE K
 /// are not read by this predicate.)
+///
+/// A TENSOR STRUCTURE IS NOT A CONSTANT (review 16 finding 5): a closed
+/// trace is a function of the dimension (`g(i,j) g(i,j)` = D, also with
+/// `mink(4, ·)` slots), so `t = (4 − g(i,j) g(i,j))/2` is ε in disguise and
+/// `2^(−log(t)/log 2)` = 1/ε. A product, sum or non-negative integer power
+/// of tensors stays a polynomial in D after contraction (regular), but under
+/// a nonlinear operation its regularity is not proved by this syntactic
+/// check. So a tensor structure (a spenso tensor, representation or index
+/// symbol anywhere: [`has_tensor_structure`]) is refused, as UNPROVED, in a
+/// non-integer or negative exponent and in any argument of a builtin
+/// function; a non-builtin head (a tensor head) admits as arguments only
+/// structure-free scalars, index slots ([`index_slot`]: `mink(D, i)`,
+/// `cof(3, a)`, `dind(cof(3, a))`, no tensor inside) and bare momenta whose
+/// own arguments are such — a tensor or a tensor expression as the argument
+/// of a function is refused. Colour structures are refused alike (no
+/// dimension, but nothing here proves it). The correction is then kept.
+///
+/// [`has_tensor_structure`]: crate::uv::rstar::regularity::has_tensor_structure
 fn polynomial(view: AtomView<'_>) -> bool {
     match view {
         AtomView::Num(_) | AtomView::Var(_) => true,
@@ -171,17 +190,52 @@ fn polynomial(view: AtomView<'_>) -> bool {
             if i64::try_from(exponent).is_ok_and(|n| n >= 0) {
                 return polynomial(base);
             }
-            matches!(base, AtomView::Num(_)) && momentum_free(exponent) && regulator_free(exponent)
+            matches!(base, AtomView::Num(_))
+                && momentum_free(exponent)
+                && regulator_free(exponent)
+                && structure_free(exponent)
         }
         AtomView::Fun(function) => {
             regulator_free(view)
-                && (momentum_free(view)
-                    || (!function.get_symbol().is_builtin()
-                        && function
-                            .iter()
-                            .all(|argument| momentum_free(argument) || momentum_leaf(argument))))
+                && if function.get_symbol().is_builtin() {
+                    momentum_free(view) && structure_free(view)
+                } else {
+                    function.iter().all(|argument| {
+                        momentum_leaf(argument)
+                            || (momentum_free(argument)
+                                && (structure_free(argument) || index_slot(argument)))
+                    })
+                }
         }
     }
+}
+
+/// No tensor structure anywhere in `view` (no spenso tensor, representation
+/// or index symbol): a scalar whose value cannot depend on the dimension
+/// through a contraction.
+fn structure_free(view: AtomView<'_>) -> bool {
+    !crate::uv::rstar::regularity::has_tensor_structure(&view.to_owned())
+}
+
+/// An index slot: a representation or index head that is not a tensor
+/// (`mink(D, i)`, `bis(D, i)`, `cof(3, a)`, `dind(cof(3, a))`), whose every
+/// argument is structure-free or again an index slot. It names an index and
+/// holds no tensor, so it cannot hold a trace.
+fn index_slot(view: AtomView<'_>) -> bool {
+    use spenso::network::tags::SPENSO_TAG;
+    let AtomView::Fun(function) = view else {
+        return false;
+    };
+    let symbol = function.get_symbol();
+    let tags = &SPENSO_TAG;
+    (symbol.has_tag(&tags.representation)
+        || symbol.has_tag(&tags.index)
+        || symbol.has_tag(&tags.upper)
+        || symbol.has_tag(&tags.lower))
+        && !symbol.has_tag(&tags.tensor)
+        && function
+            .iter()
+            .all(|argument| structure_free(argument) || index_slot(argument))
 }
 
 /// No regulator in `view`: neither ε nor the dimension `d` outside an index
@@ -212,9 +266,13 @@ fn momentum_head(symbol: symbolica::atom::Symbol) -> bool {
     symbol == GS.emr_mom || symbol == GS.loop_mom || symbol == GS.external_mom
 }
 
-/// A bare momentum: a momentum head with momentum-free arguments.
+/// A bare momentum: a momentum head whose arguments are momentum-free and
+/// structure-free (its id) or index slots (`Q(e, mink(D, i))`, review 16
+/// finding 5: no tensor expression inside).
 fn momentum_leaf(view: AtomView<'_>) -> bool {
-    matches!(view, AtomView::Fun(f) if momentum_head(f.get_symbol()) && f.iter().all(momentum_free))
+    matches!(view, AtomView::Fun(f) if momentum_head(f.get_symbol())
+        && f.iter().all(|argument| momentum_free(argument)
+            && (structure_free(argument) || index_slot(argument))))
 }
 
 /// No momentum head anywhere in `view`.
@@ -1184,6 +1242,67 @@ mod tests {
         }
         // an index representation's dimension is notation
         assert!(polynomial(function!(SPENSO_TAG.dot, &q, &k).as_view()));
+        // Review 16 finding 5: a closed trace is a function of D, so
+        // t = (4 − g(i,j) g(i,j))/2 = ε in either index spelling (mink(4, ·)
+        // or mink(d, ·)). The reviewer's 2^(−log(t)/log 2) = 1/ε and every
+        // other nonlinear use of a tensor structure is UNPROVED and refused,
+        // exactly as its scalar spellings ε and (4 − d)/2 are; the
+        // polynomial uses of the same tensors (t itself, a metric times a
+        // momentum square, a slashed momentum, a colour generator) pass.
+        let traces = [
+            "spenso::g(spenso::mink(4,1),spenso::mink(4,2))".to_owned(),
+            format!("spenso::g(spenso::mink({d},1),spenso::mink({d},2))"),
+        ];
+        let scalars = [e.clone(), format!("(4-{d})/2")];
+        for metric in &traces {
+            let t = format!("(4-({metric})^2)/2");
+            let self_trace = metric.replace(",2)", ",1)");
+            for text in [t.clone(), format!("{metric}*x"), format!("({t})^3*x")] {
+                assert!(polynomial(with(&text).as_view()), "{text}: a polynomial in tensors must pass");
+            }
+            for text in [
+                format!("2^(-log({t})/log(2))"),
+                format!("2^({t})"),
+                format!("2^(-{t})*x"),
+                format!("log({t})"),
+                format!("exp({t})*x"),
+                format!("f({t})*x"),
+                format!("f({metric})"),
+                format!("f({self_trace})"),
+                format!("log({self_trace})"),
+                format!("spenso::g(spenso::mink(4,{t}),spenso::mink(4,2))"),
+            ] {
+                assert!(
+                    !polynomial(with(&text).as_view()),
+                    "{text}: a tensor structure under a nonlinear head or in an exponent is unproved, must be refused"
+                );
+            }
+        }
+        for t in &scalars {
+            for text in [format!("2^(-log({t})/log(2))"), format!("log({t})"), format!("f({t})*x")] {
+                assert!(!polynomial(with(&text).as_view()), "{text}: the scalar spelling, refused as before");
+            }
+            assert!(polynomial(with(t).as_view()), "{t}: regular, passes as before");
+        }
+        let gamma = format!(
+            "spenso::gamma(spenso::bis({d},1),spenso::bis({d},2),spenso::mink({d},3))*{}(1,spenso::mink({d},3))",
+            GS.emr_mom.get_name()
+        );
+        let colour = "spenso::t(spenso::coad(8,1),spenso::cof(3,2),spenso::dind(spenso::cof(3,3)))";
+        // (the slots are the registered representations, so the index-slot
+        // path is what admits them)
+        for slot in [
+            format!("spenso::mink({d},3)"),
+            format!("spenso::bis({d},1)"),
+            "spenso::cof(3,2)".to_owned(),
+            "spenso::dind(spenso::cof(3,3))".to_owned(),
+        ] {
+            let slot = symbolica::parse!(&slot);
+            assert!(index_slot(slot.as_view()) && !structure_free(slot.as_view()), "{slot}: an index slot");
+        }
+        for text in [gamma.as_str(), colour] {
+            assert!(polynomial(symbolica::parse!(text).as_view()), "{text}: an index structure must pass");
+        }
         Ok(())
     }
 
@@ -1239,6 +1358,47 @@ mod tests {
         );
         assert_eq!(regulator[0], regulator[1], "the two spellings of 1/ε must give the same marks");
         assert_eq!(regulator[2], marks[0], "ε is a regular polynomial: marked like 1 ({regulator:?})");
+        // Review 16 finding 5, the reviewer's plan replay: ε hidden in a
+        // closed metric trace, t = (4 − g(i,j) g(i,j))/2, with mink(4, ·) and
+        // with mink(d, ·) slots. 2^(−log(t)/log 2) = 1/ε keeps its correction
+        // exactly like its scalar spellings 2^(−log(ε)/log 2) and
+        // 2^(−log((4 − d)/2)/log 2); t itself (= ε, regular) marks like 1.
+        let d = GS.dim.get_name().to_owned();
+        let pole = |t: &str| format!("2^(-log({t})/log(2))");
+        let mut hidden = Vec::new();
+        for rep in ["4".to_owned(), d.clone()] {
+            let t = format!("(4-spenso::g(spenso::mink({rep},1),spenso::mink({rep},2))^2)/2");
+            for text in [pole(&t), t] {
+                graph.underlying[line].num = Autogen::explicit(symbolica::parse!(&text));
+                let plan = RStarPlan::new(&graph, &model, marked, &Default::default())?;
+                hidden.push((text, plan.ir_soft_line.iter().copied().collect::<Vec<_>>()));
+            }
+        }
+        let mut scalar = Vec::new();
+        for t in [e.clone(), format!("(4-{d})/2")] {
+            graph.underlying[line].num = Autogen::explicit(symbolica::parse!(&pole(&t)));
+            let plan = RStarPlan::new(&graph, &model, marked, &Default::default())?;
+            scalar.push(plan.ir_soft_line.iter().copied().collect::<Vec<_>>());
+        }
+        for marks_of_scalar in &scalar {
+            assert_eq!(marks_of_scalar, &regulator[0], "a scalar spelling of 1/ε keeps its correction ({scalar:?})");
+        }
+        // the correction whose soft line is the tested line
+        let tested: Vec<_> = marks[0].iter().filter(|c| !regulator[0].contains(c)).copied().collect();
+        assert_eq!(tested.len(), 1, "one correction has the tested soft line ({marks:?}, {regulator:?})");
+        for (index, (text, got)) in hidden.iter().enumerate() {
+            if index % 2 == 0 {
+                // kept, as its scalar spellings (the other correction, whose
+                // HARD part now holds the tensor pole, may lose its mark too:
+                // the hard-attachment test refuses an unproved tensor power)
+                assert!(
+                    !got.contains(&tested[0]) && got.iter().all(|c| regulator[0].contains(c)),
+                    "{text}: its correction must be kept like 1/ε ({got:?} against {regulator:?})"
+                );
+            } else {
+                assert_eq!(got, &marks[0], "{text}: t = ε is regular, marked like 1 ({got:?})");
+            }
+        }
         Ok(())
     }
 }
