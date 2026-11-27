@@ -1057,7 +1057,7 @@ mod tests {
                 .replace(symbolica::parse!("y"))
                 .with(qk.clone())
         };
-        for text in ["1", "x", "x^2 + 3*y", "x*y - 2", "-x", "2^(1/2)*x", "log(2)*x", "f(3, 4)*x", "a^(-1)*x", "2^a"] {
+        for text in ["1", "x", "x^2 + 3*y", "x*y - 2", "-x", "2^(1/2)*x", "log(2)*x", "f(3, 4)*x", "2^a"] {
             assert!(polynomial(with(text).as_view()), "{text}: a polynomial in the momentum must pass");
         }
         assert!(polynomial(q.as_view()), "a bare momentum");
@@ -1073,6 +1073,8 @@ mod tests {
             "2^(-x)",
             "2^x",
             "(x + y)^(-2)",
+            // conservative, as before: a negative power of anything but a number
+            "a^(-1)*x",
         ] {
             assert!(!polynomial(with(text).as_view()), "{text}: not a polynomial in the momentum, must be refused");
         }
