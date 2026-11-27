@@ -135,7 +135,8 @@ pub(crate) fn gamma_series(
     let expression = Vakint::normalize_gamma_functions(expression.as_view());
     let mut depth = order.max(0) + 8;
     loop {
-        let series = expand_gamma_functions(&expression, epsilon, depth)
+        let expanded = expand_gamma_functions(&expression, epsilon, depth);
+        let series = truncated_exponentials(&expanded, epsilon, depth + 1)
             .series(
                 epsilon,
                 Atom::Zero.as_view(),
@@ -154,6 +155,82 @@ pub(crate) fn gamma_series(
         }
         depth *= 2;
     }
+}
+
+/// Tests: every `exp(P)` with `P` a polynomial in `ε` without constant term
+/// written as its power series `Σ_k P^k/k!` truncated after `ε^through`
+/// (multiplied and truncated term by term). Symbolica's generic series of
+/// `exp` of the nested Γ exponent grows steeply with the depth (4.6 s at
+/// relative depth 6, over 20 s at 7 on one `products_with_unknown_tails`
+/// trial; the test then ran past 30 minutes). Truncating at the Γ tail's own
+/// order `ε^(depth+1)` is exact for [`gamma_series`]: a dropped coefficient can
+/// only reach the requested order if the tail term below it does too, and then
+/// the depth is doubled.
+#[cfg(test)]
+fn truncated_exponentials(expression: &Atom, epsilon: Symbol, through: i64) -> Atom {
+    use symbolica::atom::AtomView;
+    // the ε degree of a monomial (None: not a monomial in ε)
+    let degree = move |term: AtomView<'_>| -> Option<i64> {
+        let factor = |f: AtomView<'_>| -> Option<i64> {
+            match f {
+                AtomView::Var(v) if v.get_symbol() == epsilon => Some(1),
+                AtomView::Pow(p) => {
+                    let (base, exponent) = p.get_base_exp();
+                    match base {
+                        AtomView::Var(v) if v.get_symbol() == epsilon => crate::get_integer_from_atom(exponent),
+                        _ if !f.contains_symbol(epsilon) => Some(0),
+                        _ => None,
+                    }
+                }
+                _ if !f.contains_symbol(epsilon) => Some(0),
+                _ => None,
+            }
+        };
+        match term {
+            AtomView::Mul(m) => m.iter().map(factor).sum(),
+            other => factor(other),
+        }
+    };
+    let truncate = move |atom: &Atom| -> Option<Atom> {
+        let expanded = atom.expand();
+        let terms = match expanded.as_view() {
+            AtomView::Add(sum) => sum.iter().collect::<Vec<_>>(),
+            view => vec![view],
+        };
+        let mut kept = Vec::new();
+        for term in terms {
+            if degree(term)? <= through {
+                kept.push(term.to_owned());
+            }
+        }
+        Some(Atom::add_many(kept.iter()))
+    };
+    expression
+        .replace(function!(Symbol::EXP, Atom::var(S.x_)).to_pattern())
+        .with_map(move |matched| {
+            let argument = matched.get(S.x_).unwrap().to_atom();
+            let original = function!(Symbol::EXP, argument.clone());
+            let Some(argument) = truncate(&argument) else { return original };
+            let terms = match argument.as_view() {
+                AtomView::Add(sum) => sum.iter().collect::<Vec<_>>(),
+                view => vec![view],
+            };
+            // a polynomial in ε without constant term
+            if terms.iter().any(|t| !matches!(degree(*t), Some(d) if d >= 1)) {
+                return original;
+            }
+            let mut sum = Atom::num(1);
+            let mut term = Atom::num(1);
+            for k in 1..=through.max(0) {
+                let Some(next) = truncate(&(&term * &argument)) else { return original };
+                term = next / Atom::num(k);
+                if term.is_zero() {
+                    break;
+                }
+                sum += &term;
+            }
+            sum
+        })
 }
 
 /// Expand the arguments of all exponentials so that merged factors such as
