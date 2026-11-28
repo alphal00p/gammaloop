@@ -3848,8 +3848,8 @@ impl<'a> Evaluation<'a> {
         let finished = if root.is_some() {
             regulated
         } else {
-            // notation only (no repeated index): counted as reassembly
-            RStarIntegrand::finish_tensor(regulated, id)?
+            // notation only (no repeated index; asserted, no idenso contraction)
+            RStarIntegrand::finish_record_value(regulated, id)?
         };
         // IRH-DEPTH (MATRIX-R45 review): the need is also read on the
         // complete coefficient, after the root projection, the regulation and
