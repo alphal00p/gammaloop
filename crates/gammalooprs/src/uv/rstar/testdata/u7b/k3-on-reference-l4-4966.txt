@@ -1,0 +1,1 @@
+(-3355/21233664*UFO::{}::gs_i^6*UFO::{}::gs_minus^2*beta_projection::{}::transverse*gammalooprs::{}::ε^(-1)*𝜋^(-8)+-5/196608*UFO::{}::gs_i^6*UFO::{}::gs_minus^2*beta_projection::{}::transverse*gammalooprs::{}::ε^(-3)*𝜋^(-8)+115/1179648*UFO::{}::gs_i^6*UFO::{}::gs_minus^2*beta_projection::{}::transverse*gammalooprs::{}::ε^(-2)*𝜋^(-8))*-1
