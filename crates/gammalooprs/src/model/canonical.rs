@@ -1205,6 +1205,10 @@ mod tests {
                             .collect()
                     })
                     .collect(),
+                loop_order: 0,
+                role: feynkit_model::VertexRole::Tree,
+                operator: None,
+                grassmann_order: None,
             };
             let mut expected = Atom::Zero;
             for (color, row) in vertex.couplings.iter().enumerate() {

@@ -4890,10 +4890,7 @@ impl ResolvedProcess {
             // Both spinor and ghost chains anticommute. Ghosts therefore
             // enter external permutation signs even though their scalar
             // propagators do not contribute antifermion spin sums.
-            if !model
-                .particle_by_id(external.particle)?
-                .is_anticommutating()
-            {
+            if !model.particle_by_id(external.particle)?.is_grassmann_odd() {
                 continue;
             }
             let [first_leg, second_leg] = legs.as_slice() else {
@@ -4908,9 +4905,9 @@ impl ResolvedProcess {
             let first_particle = all_incoming_particle(&first.1, model)?;
             let second_particle = all_incoming_particle(&second.1, model)?;
             let (anti_leg, anti, particle_leg, particle) = match (
-                first_particle.is_anticommutating(),
+                first_particle.is_grassmann_odd(),
                 first_particle.is_antiparticle(),
-                second_particle.is_anticommutating(),
+                second_particle.is_grassmann_odd(),
                 second_particle.is_antiparticle(),
             ) {
                 (true, true, true, false) => {
@@ -5043,7 +5040,7 @@ impl ResolvedProcess {
             connect(left, right);
         }
         for (index, particle) in self.incoming.iter().enumerate() {
-            if particle.is_anticommutating() {
+            if particle.is_grassmann_odd() {
                 connect(index, self.incoming.len() + index);
             }
         }

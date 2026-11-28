@@ -4,9 +4,9 @@ use miniz_oxide::inflate::decompress_to_vec_zlib;
 
 use super::{
     CouplingDefinition as Coupling, LorentzStructureDefinition as LorentzStructure, Model,
-    ModelDefinition, Order, ParameterDefinition as Parameter, ParameterNature, ParameterType,
-    ParticleDefinition as Particle, PropagatorDefinition as Propagator,
-    VertexRuleDefinition as VertexRule,
+    ModelDefinition, Order, OrderKind, ParameterDefinition as Parameter, ParameterNature,
+    ParameterType, ParticleDefinition as Particle, PropagatorDefinition as Propagator,
+    SchemaVersion, VertexRole, VertexRuleDefinition as VertexRule,
 };
 use crate::ComplexValue;
 
@@ -191,6 +191,7 @@ impl Model {
             })
             .collect();
         let definition = ModelDefinition {
+            schema_version: SchemaVersion::V1,
             covariant_cut_multiplets: Default::default(),
             name: name.to_owned(),
             restriction: None,
@@ -198,6 +199,8 @@ impl Model {
                 name: "SCALAR".to_owned(),
                 expansion_order: 99,
                 hierarchy: 1,
+                kind: OrderKind::Coupling,
+                role: None,
             }],
             parameters,
             particles: vec![Particle {
@@ -221,6 +224,11 @@ impl Model {
                 propagating: true,
                 goldstone: false,
                 propagator: Some("phi_prop".to_owned()),
+                statistics: None,
+                field_kind: None,
+                source_of: None,
+                representations: BTreeMap::new(),
+                multiplet: None,
             }],
             propagators: vec![Propagator {
                 name: "phi_prop".to_owned(),
@@ -238,6 +246,7 @@ impl Model {
                 expression: format!("-1𝑖*UFO::{coupling}"),
                 orders: BTreeMap::from([("SCALAR".to_owned(), 1)]),
                 value: Some(ComplexValue::new(0.0, -1.0)),
+                laurent: None,
             }],
             vertex_rules: vec![VertexRule {
                 name: "V_SCALAR".to_owned(),
@@ -245,9 +254,18 @@ impl Model {
                 color_structures: vec!["1".to_owned()],
                 lorentz_structures: vec!["SCALAR".to_owned()],
                 couplings: vec![vec![Some("SCALAR_COUPLING".to_owned())]],
+                loop_order: 0,
+                role: VertexRole::Tree,
+                operator: None,
+                grassmann_order: None,
             }],
             functions: vec![],
             form_factors: vec![],
+            regularization: None,
+            gauge_groups: vec![],
+            flavour: None,
+            operators: vec![],
+            extensions: BTreeMap::new(),
         };
         Self::new(definition).expect("built-in real scalar model must be valid")
     }
@@ -316,6 +334,8 @@ impl Model {
             name: "QED".to_owned(),
             expansion_order: 99,
             hierarchy: 1,
+            kind: OrderKind::Coupling,
+            role: None,
         });
         // All momenta are incoming. Match the SM's a G- G+ convention: the
         // cubic rule is -i e (p_- - p_+) and the seagull is 2 i e^2 g(mu,nu).
@@ -350,6 +370,7 @@ impl Model {
                 expression: expression.to_owned(),
                 orders: BTreeMap::from([("QED".to_owned(), power)]),
                 value: Some(ComplexValue::new(0.0, value)),
+                laurent: None,
             });
             definition.vertex_rules.push(VertexRule {
                 name: name.to_owned(),
@@ -357,6 +378,10 @@ impl Model {
                 color_structures: vec!["1".to_owned()],
                 lorentz_structures: vec![name.to_owned()],
                 couplings: vec![vec![Some(name.to_owned())]],
+                loop_order: 0,
+                role: VertexRole::Tree,
+                operator: None,
+                grassmann_order: None,
             });
         }
         Self::new(definition).expect("built-in scalar QED model must be valid")

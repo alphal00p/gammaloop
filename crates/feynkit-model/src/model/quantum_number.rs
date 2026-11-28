@@ -18,15 +18,7 @@ impl Input {
         match self {
             Self::Integer(n) => Ok(n.into()),
             Self::Unsigned(n) => Ok(n.into()),
-            Self::Fraction(s) => {
-                let (n, d) = s.split_once('/').unwrap_or((&s, "1"));
-                let n: Integer = n.trim().parse().map_err(E::custom)?;
-                let d: Integer = d.trim().parse().map_err(E::custom)?;
-                if d.is_zero() {
-                    return Err(E::custom("quantum number denominator cannot be zero"));
-                }
-                Ok(Rational::from((n, d)))
-            }
+            Self::Fraction(s) => parse_fraction(&s).map_err(E::custom),
             // UFO JSON also uses floating-point literals for integral charges.
             Self::Float(n) if n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0 => {
                 Rational::try_from(n).map_err(E::custom)
@@ -36,6 +28,23 @@ impl Input {
             )),
         }
     }
+}
+
+/// Parse an exact rational written as an integer or `p/q`.
+pub(super) fn parse_fraction(text: &str) -> Result<Rational, String> {
+    let (n, d) = text.split_once('/').unwrap_or((text, "1"));
+    let n = n
+        .trim()
+        .parse::<Integer>()
+        .map_err(|error| error.to_string())?;
+    let d = d
+        .trim()
+        .parse::<Integer>()
+        .map_err(|error| error.to_string())?;
+    if d.is_zero() {
+        return Err("quantum number denominator cannot be zero".to_owned());
+    }
+    Ok(Rational::from((n, d)))
 }
 
 pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Rational, D::Error> {
