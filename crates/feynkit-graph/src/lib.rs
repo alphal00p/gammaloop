@@ -6140,8 +6140,9 @@ mod tests {
         let imported = FeynmanDiagram::from_dot(Arc::clone(&model), &dot)
             .expect("parameter values must not invalidate canonical DOT");
         assert_eq!(imported.to_dot().unwrap(), dot);
-        // Diagram identity still follows the full model, values included.
-        assert_ne!(imported.id().unwrap(), diagram.id().unwrap());
+        // Diagram ids depend on the canonical form and model names only, not on parameter
+        // values (see `DiagramId`), so pinned ids survive a parameter-card update.
+        assert_eq!(imported.id().unwrap(), diagram.id().unwrap());
         assert!(matches!(
             FeynmanDiagram::from_dot(Arc::new(Model::empty("different-model")), &dot),
             Err(DiagramError::DotModelFingerprintMismatch { .. })

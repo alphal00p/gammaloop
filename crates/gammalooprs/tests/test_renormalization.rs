@@ -603,9 +603,9 @@ fn finite_part_ghost_2loop() {
     digraph GL00{//6
         num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
         1:2	-> 0:3	 [id=2 particle="c"];
         0:4	-> 1:5	 [id=3 particle="c"];
         0:6	-> 3:7	 [id=4 particle="g"];
@@ -616,64 +616,64 @@ fn finite_part_ghost_2loop() {
     digraph GL01{//7
         num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
         1:2	-> 0:3	 [id=2  particle="t"];
         0:4	-> 1:5	 [id=3 particle="t"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 2:9	 [id=5 dir=none particle="g"];
-        3:10	-> 2:11	 [id=6 dir=none particle="ghG"];
+        3:10	-> 2:11	 [id=6 particle="ghG"];
     }
 
     digraph GL02{//8
         num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
         0:2	-> 1:3	 [id=2 dir=none particle="g"];
-        0:4	-> 1:5	 [id=3 dir=none particle="ghG"];
-        3:6	-> 0:7	 [id=4 dir=none particle="ghG"];
-        1:8	-> 2:9	 [id=5 dir=none particle="ghG"];
+        0:4	-> 1:5	 [id=3 particle="ghG"];
+        3:6	-> 0:7	 [id=4 particle="ghG"];
+        1:8	-> 2:9	 [id=5 particle="ghG"];
         2:10-> 3:11	 [id=6 dir=none particle="g"];
     }
 
     digraph GL03{//9
         num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
-        1:2	-> 0:3	 [id=2 dir=none particle="ghG"];
-        0:4	-> 1:5	 [id=3 dir=none particle="ghG"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        1:2	-> 0:3	 [id=2 particle="ghG"];
+        0:4	-> 1:5	 [id=3 particle="ghG"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 2:9	 [id=5 dir=none particle="g"];
-        3:10	-> 2:11	 [id=6 dir=none particle="ghG"];
+        3:10	-> 2:11	 [id=6 particle="ghG"];
     }
 
     digraph GL04{//10
         num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none  particle="ghG" pin="x:@+right"];
-        1:2	-> 0:3	 [id=2 dir=none particle="ghG"];
-        0:4	-> 2:5	 [id=3 dir=none particle="ghG"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        1:2	-> 0:3	 [id=2 particle="ghG"];
+        0:4	-> 2:5	 [id=3 particle="ghG"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 2:9	 [id=5 dir=none particle="g"];
-        3:10	-> 1:11	 [id=6 dir=none particle="ghG"];
+        3:10	-> 1:11	 [id=6 particle="ghG"];
     }
 
 
     digraph GL05{//11
         num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
-        exte0	-> 2:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
+        exte0	-> 2:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        1:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
-        0:2	-> 1:3	 [id=2 dir=none particle="ghG"];
-        2:4	-> 0:5	 [id=3 dir=none particle="ghG"];
+        1:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        0:2	-> 1:3	 [id=2 particle="ghG"];
+        2:4	-> 0:5	 [id=3 particle="ghG"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 3:9	 [id=5 dir=none particle="g"];
         2:10	-> 3:11	 [id=6 dir=none particle="g"];
@@ -682,10 +682,10 @@ fn finite_part_ghost_2loop() {
     digraph GL06{//12
         num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
           exte0	 [style=invis];
-        exte0	-> 1:0	 [id=0 dir=none  particle="ghG" pin="x:@-left"];
+        exte0	-> 1:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        0:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
-        1:2	-> 0:3	 [id=2 dir=none  particle="ghG"];
+        0:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        1:2	-> 0:3	 [id=2 particle="ghG"];
         0:4	-> 3:5	 [id=3 dir=none  particle="g"];
         1:6	-> 2:7	 [id=4 dir=none  particle="g"];
         3:8	-> 2:9	 [id=5 particle="u"];
@@ -695,10 +695,10 @@ fn finite_part_ghost_2loop() {
     digraph GL07{//13
         num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
-        exte0	-> 1:0	 [id=0 dir=none  particle="ghG" pin="x:@-left"];
+        exte0	-> 1:0	 [id=0 particle="ghG" pin="x:@-left"];
            exte1	 [style=invis];
-        0:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
-        1:2	-> 0:3	 [id=2 dir=none   particle="ghG"];
+        0:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
+        1:2	-> 0:3	 [id=2 particle="ghG"];
         0:4	-> 3:5	 [id=3 dir=none    particle="g"];
         1:6	-> 2:7	 [id=4 dir=none    particle="g"];
         2:8	-> 3:9	 [id=5 dir=none   particle="g"];
@@ -707,14 +707,14 @@ fn finite_part_ghost_2loop() {
     digraph GL10{//14
         num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
-        exte0	-> 3:0	 [id=0 dir=none  particle="ghG" pin="x:@-left"];
+        exte0	-> 3:0	 [id=0 particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
-        2:1	-> exte1	 [id=1 dir=none particle="ghG" pin="x:@+right"];
+        2:1	-> exte1	 [id=1 particle="ghG" pin="x:@+right"];
         1:2	-> 0:3	 [id=2  particle="b"];
         0:4	-> 1:5	 [id=3  particle="b"];
         0:6	-> 3:7	 [id=4 dir=none particle="g"];
         1:8	-> 2:9	 [id=5 dir=none particle="g"];
-        3:10	-> 2:11	 [id=6 dir=none   particle="ghG"];
+        3:10	-> 2:11	 [id=6 particle="ghG"];
     }"#,
         &model,
     )
