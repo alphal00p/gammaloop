@@ -1,0 +1,379 @@
+//! The canonical written form of the exact scalars that grouping compares and records.
+//!
+//! A sample of a numerator, a color coefficient of one, and the ratio of two of them are
+//! scalars: rational functions of model parameters (and of momentum components, which samples
+//! keep as symbols) with complex rational coefficients and square roots of rationals. As
+//! computed, such a scalar is written the way it was computed, and Symbolica orders its terms
+//! and picks its factor signs by symbol registration. [`canonical_scalar`] writes it as a
+//! function of its value alone:
+//!
+//! - rational radicals are powers of primes, as [`combine_rational_radicals`] writes them;
+//!   the imaginary unit and every `p^(1/2)` of a prime `p` are variables that satisfy `i^2 = -1`
+//!   and `(p^(1/2))^2 = p`, so each occurs at most to the first power in a term; the products of
+//!   these roots are a basis of the number field they generate, so a reduced polynomial writes
+//!   each of its elements once (a radicand that is not a proven prime is outside the domain);
+//! - the variables (symbols, functions, those square roots and `i`) are ordered by their
+//!   canonical strings, which do not depend on the order in which symbols were registered;
+//! - the scalar is `N / D` with `N` and `D` integer polynomials without a common factor, `D`
+//!   free of square roots and of `i` (the denominator is rationalized) and with a positive
+//!   leading coefficient in the lexicographic order of those variables;
+//! - it is written `c * m * P / Q`: `c` the quotient of the leading coefficients of `N` and
+//!   `D`, `m` the Laurent monomial of the variable powers common to all terms of `N` over those
+//!   common to all terms of `D`, and `P`, `Q` the remaining expanded polynomials, each with
+//!   leading coefficient one.
+//!
+//! Each of these steps is determined by the value, so two scalars of equal value are equal
+//! atoms, and the canonically ordered printers write them identically in every process.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::{Arc, LazyLock};
+
+use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+use symbolica::coefficient::{Coefficient, CoefficientView};
+use symbolica::domains::integer::{Integer, IntegerRing, Z};
+use symbolica::domains::rational::{Q, Rational, RationalField};
+use symbolica::domains::rational_polynomial::{FromNumeratorAndDenominator, RationalPolynomial};
+use symbolica::domains::{Field, Ring, RingOps};
+use symbolica::id::Replacement;
+use symbolica::poly::PolyVariable;
+use symbolica::poly::polynomial::MultivariatePolynomial;
+use symbolica::symbol;
+
+use super::{cancels_polynomially, combine_rational_radicals};
+
+/// An integer polynomial with Symbolica's 16-bit exponents.
+type IntegerPolynomial = MultivariatePolynomial<IntegerRing, u16>;
+
+/// The variable that stands for the imaginary unit while a scalar is a polynomial.
+static IMAGINARY_UNIT: LazyLock<Symbol> =
+    LazyLock::new(|| symbol!("feynkit_generator::canonical_imaginary_unit"));
+
+/// The variable that stands for `radicand^(1/2)` while a scalar is a polynomial. Symbolica would
+/// merge a number with a numerical radical into another radical, so the roots are symbols
+/// until the scalar is written.
+fn root_variable(radicand: i64) -> Symbol {
+    symbol!(&format!("feynkit_generator::canonical_root_{radicand}"))
+}
+
+/// The canonical form of `scalar` (see the module documentation), or `None` when `scalar` is
+/// outside the domain written canonically: a numerical coefficient that is not a complex
+/// rational, a power with a non-integer exponent other than a square root of a positive
+/// rational, or a degree beyond Symbolica's 16-bit exponents. Such a scalar is kept as it is
+/// written.
+pub(super) fn canonical_scalar(scalar: &Atom) -> Option<Atom> {
+    let scalar = combine_rational_radicals(scalar);
+    if !cancels_polynomially(scalar.as_view()) {
+        return None;
+    }
+    let mut found = Variables::default();
+    found.collect(scalar.as_view())?;
+    // Each variable with the root it stands for: its canonical string orders it, and a root
+    // reduces its powers by its radicand.
+    let mut ordered = BTreeMap::<String, (PolyVariable, Option<(Integer, Atom)>)>::new();
+    for symbol in &found.symbols {
+        ordered.insert(
+            Atom::var(*symbol).to_canonical_string(),
+            (PolyVariable::Symbol(*symbol), None),
+        );
+    }
+    for function in &found.functions {
+        let AtomView::Fun(view) = function else {
+            unreachable!("only functions are collected as functions");
+        };
+        ordered.insert(
+            function.to_canonical_string(),
+            (
+                PolyVariable::Function(view.get_symbol(), function.to_owned()),
+                None,
+            ),
+        );
+    }
+    for radicand in &found.radicands {
+        let root = Atom::num(*radicand).pow(Atom::num((1, 2)));
+        ordered.insert(
+            root.to_canonical_string(),
+            (
+                PolyVariable::Symbol(root_variable(*radicand)),
+                Some((Integer::from(*radicand), root)),
+            ),
+        );
+    }
+    if found.imaginary {
+        ordered.insert(
+            Atom::i().to_canonical_string(),
+            (
+                PolyVariable::Symbol(*IMAGINARY_UNIT),
+                Some((Integer::from(-1), Atom::i())),
+            ),
+        );
+    }
+    let scalar = with_root_variables(&scalar);
+    let (variables, roots): (Vec<_>, Vec<_>) = ordered.into_values().unzip();
+    let variables = Arc::new(variables);
+    let rational: RationalPolynomial<IntegerRing, u16> =
+        scalar.try_to_rational_polynomial(&Q, &Z, &variables).ok()?;
+    // Every variable was supplied in canonical order; a conversion that added or reordered
+    // variables would not be canonical.
+    if *rational.numerator.variables() != variables
+        || *rational.denominator.variables() != variables
+    {
+        return None;
+    }
+    let (mut numerator, mut denominator) = (rational.numerator, rational.denominator);
+    for (index, root) in roots.iter().enumerate() {
+        let Some((radicand, _)) = root else {
+            continue;
+        };
+        numerator = reduce_square_root(&numerator, index, radicand);
+        denominator = reduce_square_root(&denominator, index, radicand);
+        if denominator.degree(index) > 0 {
+            // `D = a + b r` with `r^2 = p`: multiplying by `a - b r` leaves `a^2 - p b^2`.
+            // Rationalizing one root keeps the earlier ones out of the denominator.
+            let (free, linear) = split_linear(&denominator, index);
+            let mut exponents = vec![0; variables.len()];
+            exponents[index] = 1;
+            let conjugate = &free - &(&linear * &denominator.monomial(Z.one(), exponents));
+            numerator = reduce_square_root(&(&numerator * &conjugate), index, radicand);
+            denominator = &(&free * &free) - &(&linear * &linear).mul_coeff(radicand.clone());
+        }
+    }
+    let written = written(RationalPolynomial::from_num_den(
+        numerator,
+        denominator,
+        &Z,
+        true,
+    ));
+    let replacements = variables
+        .iter()
+        .zip(&roots)
+        .filter_map(|(variable, root)| {
+            let (_, value) = root.as_ref()?;
+            Some(Replacement::new(
+                Atom::from(variable.clone()),
+                value.clone(),
+            ))
+        })
+        .collect::<Vec<_>>();
+    Some(written.replace_multiple(&replacements))
+}
+
+/// Whether `scalar` is written canonically: it is its own canonical form.
+pub(super) fn is_canonical_scalar(scalar: &Atom) -> bool {
+    canonical_scalar(scalar).is_some_and(|canonical| canonical == *scalar)
+}
+
+/// The distinct variables of a scalar; each is written as a canonical string only once.
+#[derive(Default)]
+struct Variables<'a> {
+    symbols: BTreeSet<Symbol>,
+    functions: HashSet<AtomView<'a>>,
+    radicands: BTreeSet<i64>,
+    imaginary: bool,
+}
+
+impl<'a> Variables<'a> {
+    /// Collects the variables of `view`; `None` for a part outside the canonical domain.
+    fn collect(&mut self, view: AtomView<'a>) -> Option<()> {
+        match view {
+            AtomView::Num(number) => {
+                let Coefficient::Complex(number) = number.get_coeff_view().to_owned() else {
+                    return None;
+                };
+                self.imaginary |= !number.im.is_zero();
+                Some(())
+            }
+            AtomView::Var(variable) => {
+                self.symbols.insert(variable.get_symbol());
+                Some(())
+            }
+            AtomView::Fun(_) => {
+                self.functions.insert(view);
+                Some(())
+            }
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                let AtomView::Num(exponent) = exponent else {
+                    return None;
+                };
+                match exponent.get_coeff_view() {
+                    CoefficientView::Natural(_, 1, 0, _) => self.collect(base),
+                    CoefficientView::Natural(_, 2, 0, _) => {
+                        let (numerator, denominator) = square_root_base(base)?;
+                        for radicand in [numerator, denominator].into_iter().filter(|n| *n > 1) {
+                            if !is_small_prime(radicand) {
+                                return None;
+                            }
+                            self.radicands.insert(radicand);
+                        }
+                        Some(())
+                    }
+                    _ => None,
+                }
+            }
+            AtomView::Add(sum) => sum.iter().try_for_each(|term| self.collect(term)),
+            AtomView::Mul(product) => product.iter().try_for_each(|factor| self.collect(factor)),
+        }
+    }
+}
+
+/// Whether trial division proves `radicand` prime. Square roots of distinct primes and `i` are
+/// independent over the rationals (their products form a basis of the field they generate), so
+/// each can be a variable of its own. [`combine_rational_radicals`] writes every radical whose
+/// base it can factor as powers of primes; a radicand it could not factor, which might share a
+/// prime with another one, is refused.
+fn is_small_prime(radicand: i64) -> bool {
+    if !(2..=1_000_000_000_000).contains(&radicand) {
+        return false;
+    }
+    (2..)
+        .take_while(|divisor| divisor * divisor <= radicand)
+        .all(|divisor| radicand % divisor != 0)
+}
+
+/// The numerator and denominator of the positive rational base of a square root.
+fn square_root_base(base: AtomView<'_>) -> Option<(i64, i64)> {
+    let AtomView::Num(base) = base else {
+        return None;
+    };
+    let CoefficientView::Natural(numerator, denominator, 0, _) = base.get_coeff_view() else {
+        return None;
+    };
+    (numerator > 0 && denominator > 0).then_some((numerator, denominator))
+}
+
+/// `scalar` with every complex number `a + b i` written `a + b I` and every power
+/// `(n/d)^(k/2)` written `R_n^k R_d^(-k)`, with `I` and `R` the variables of [`IMAGINARY_UNIT`]
+/// and [`root_variable`].
+fn with_root_variables(scalar: &Atom) -> Atom {
+    scalar.replace_map(|view, _, out| match view {
+        AtomView::Num(number) => {
+            if let Coefficient::Complex(number) = number.get_coeff_view().to_owned()
+                && !number.im.is_zero()
+            {
+                **out = Atom::num(number.re) + Atom::num(number.im) * Atom::var(*IMAGINARY_UNIT);
+            }
+        }
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            if let AtomView::Num(exponent) = exponent
+                && let CoefficientView::Natural(power, 2, 0, _) = exponent.get_coeff_view()
+                && let Some((numerator, denominator)) = square_root_base(base)
+            {
+                let root = |radicand: i64| {
+                    if radicand == 1 {
+                        Atom::one()
+                    } else {
+                        Atom::var(root_variable(radicand))
+                    }
+                };
+                **out = root(numerator).pow(power) * root(denominator).pow(-power);
+            }
+        }
+        _ => {}
+    })
+}
+
+/// `polynomial` with every power `r^k` of the square root `r` (variable `index`) of `radicand`
+/// written as `radicand^(k div 2) r^(k mod 2)`.
+fn reduce_square_root(
+    polynomial: &IntegerPolynomial,
+    index: usize,
+    radicand: &Integer,
+) -> IntegerPolynomial {
+    if polynomial.degree(index) < 2 {
+        return polynomial.clone();
+    }
+    let mut reduced = polynomial.zero();
+    for term in polynomial {
+        let mut exponents = term.exponents.to_vec();
+        let power = exponents[index];
+        exponents[index] = power % 2;
+        let coefficient = Z.mul(term.coefficient, &Z.pow(radicand, u64::from(power / 2)));
+        reduced.append_monomial(coefficient, &exponents);
+    }
+    reduced
+}
+
+/// `(a, b)` with `polynomial = a + b r` for the variable `r` of `index`, which `polynomial`
+/// has at most to the first power.
+fn split_linear(
+    polynomial: &IntegerPolynomial,
+    index: usize,
+) -> (IntegerPolynomial, IntegerPolynomial) {
+    let (mut free, mut linear) = (polynomial.zero(), polynomial.zero());
+    for term in polynomial {
+        let mut exponents = term.exponents.to_vec();
+        if exponents[index] == 0 {
+            free.append_monomial(term.coefficient.clone(), &exponents);
+        } else {
+            exponents[index] = 0;
+            linear.append_monomial(term.coefficient.clone(), &exponents);
+        }
+    }
+    (free, linear)
+}
+
+/// The atom `c * m * P / Q` of a cancelled rational function with a positive leading
+/// denominator coefficient.
+fn written(rational: RationalPolynomial<IntegerRing, u16>) -> Atom {
+    let RationalPolynomial {
+        numerator,
+        denominator,
+    } = rational;
+    if numerator.is_zero() {
+        return Atom::Zero;
+    }
+    let coefficient = Q.div(
+        &Rational::from(numerator.lcoeff()),
+        &Rational::from(denominator.lcoeff()),
+    );
+    let (numerator, numerator_powers) = monic_without_common_powers(&numerator);
+    let (denominator, denominator_powers) = monic_without_common_powers(&denominator);
+    let monomial = numerator
+        .variables()
+        .iter()
+        .zip(numerator_powers.iter().zip(&denominator_powers))
+        .filter(|(_, (up, down))| up != down)
+        .fold(Atom::one(), |monomial, (variable, (up, down))| {
+            monomial * Atom::from(variable.clone()).pow(i64::from(*up) - i64::from(*down))
+        });
+    Atom::num(coefficient)
+        * monomial
+        * numerator.to_expression()
+        * denominator.to_expression().pow(-1)
+}
+
+/// `polynomial` divided by its leading coefficient and by the variable powers common to all
+/// its terms, and those powers.
+fn monic_without_common_powers(
+    polynomial: &IntegerPolynomial,
+) -> (MultivariatePolynomial<RationalField, u16>, Vec<u16>) {
+    let mut common: Option<Vec<u16>> = None;
+    for term in polynomial {
+        common = Some(match common {
+            None => term.exponents.to_vec(),
+            Some(common) => common
+                .iter()
+                .zip(term.exponents)
+                .map(|(common, power)| *common.min(power))
+                .collect(),
+        });
+    }
+    let common = common.unwrap_or_else(|| vec![0; polynomial.nvars()]);
+    let lead = Rational::from(polynomial.lcoeff());
+    let mut reduced = MultivariatePolynomial::new(
+        &Q,
+        Some(polynomial.nterms()),
+        polynomial.variables().clone(),
+    );
+    for term in polynomial {
+        let exponents = term
+            .exponents
+            .iter()
+            .zip(&common)
+            .map(|(power, common)| power - common)
+            .collect::<Vec<_>>();
+        reduced.append_monomial(Q.div(&Rational::from(term.coefficient), &lead), &exponents);
+    }
+    (reduced, common)
+}
