@@ -1073,27 +1073,7 @@ fn finite_part_ghost_3loop_developed() {
     let a = amp.graphs[3]
         .renormalization_part(&model, &settings)
         .unwrap();
-    // d4: SM-UFO counterpart of RQFT `ghost_nnlo_4` (RQFT d5).
-    // H = p1.p1*gs^6*ca^3
-    // F0/H = rat(9/32*ep^-2 + 33/64*ep^-1)
-    //        + cl2*sqrt3*rat(-3/4*ep^-1)
-    // F7/H = rat(-27/64*ep^-2 - 45/128*ep^-1)
-    //        + cl2*sqrt3*rat(3/4*ep^-1)
-    // F1..F6, F8..F13 = 0
-    // sum(Fi)/H = rat(-9/64*ep^-2 + 21/128*ep^-1)
-    // RQFT uses the ghost momentum at a ghost-gluon vertex, whereas the SM UFO
-    // now uses the antighost momentum. This still exchanges the mirror pair d4/d5:
-    // Hedge terminals {H2y}=F0 and {Fyy}{H2y}=F7, while the others are zero.
-    // Their historical common i*GC_10^4*GC_12 gave a relative -1.
-    // Correcting the three UUV1 vertices gives native GammaLoop / RQFT = +1.
-    insta::assert_snapshot!(
-       align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-9/64+21/128*ε)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-2)"
-    );
-
-    let a = amp.graphs[4]
-        .renormalization_part(&model, &settings)
-        .unwrap();
-    // d5: SM-UFO counterpart of RQFT `ghost_nnlo_3` (RQFT d4).
+    // d4: RQFT `ghost_nnlo_3`.
     // H = p1.p1*gs^6*ca^3
     // F0/H = rat(9/128*ep^-3 + 15/256*ep^-2 + 99/512*ep^-1)
     //        + cl2*sqrt3*rat(-3/32*ep^-1)
@@ -1108,10 +1088,27 @@ fn finite_part_ghost_3loop_developed() {
     // F1..F4, F6, F8..F12 = 0
     // sum(Fi)/H = rat(9/128*ep^-3 - 39/256*ep^-2 + 27/128*ep^-1)
     // Hedge terminals {H2y}=F0, {GqO}{H2y}=F5, {Fyy}{H2y}=F7, and
-    // {Fyy}{GqO}{H2y}=F13. The mirror mapping and three corrected UUV1
-    // vertices give native GammaLoop / RQFT = +1.
+    // {Fyy}{GqO}{H2y}=F13. The FeynRules ghost vertex gives
+    // native GammaLoop / RQFT = +1.
     insta::assert_snapshot!(
        align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-39/256*ε+27/128*ε^2+9/128)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-3)"
+    );
+
+    let a = amp.graphs[4]
+        .renormalization_part(&model, &settings)
+        .unwrap();
+    // d5: RQFT `ghost_nnlo_4`.
+    // H = p1.p1*gs^6*ca^3
+    // F0/H = rat(9/32*ep^-2 + 33/64*ep^-1)
+    //        + cl2*sqrt3*rat(-3/4*ep^-1)
+    // F7/H = rat(-27/64*ep^-2 - 45/128*ep^-1)
+    //        + cl2*sqrt3*rat(3/4*ep^-1)
+    // F1..F6, F8..F13 = 0
+    // sum(Fi)/H = rat(-9/64*ep^-2 + 21/128*ep^-1)
+    // Hedge terminals {H2y}=F0 and {Fyy}{H2y}=F7. The other terms vanish.
+    // The FeynRules ghost vertex gives native GammaLoop / RQFT = +1.
+    insta::assert_snapshot!(
+       align_to_rqft(&a,&model).to_bare_ordered_string(),@"(-9/64+21/128*ε)*(cas(2,coad(8)))^3*dot(P(0,mink(4)),P(0,mink(4)))*gs^6*ε^(-2)"
     );
 
     let a = amp.graphs[5]
@@ -1409,16 +1406,13 @@ mod slow {
     fn finite_part_photon_3loop_no_ghost() {
         test_initialise().unwrap();
 
-        // RQFT's Feynman rules set the down-quark mass to zero; the reference
-        // below is therefore the massless-quark forest sum.
+        // The RQFT forest uses massless quarks. Restrict the model before
+        // building the numerator and propagators.
         let mut model = load_generic_model("sm");
-        let mut restriction = InputParamCard::from_str(
-            include_str!("../../../assets/models/json/sm/restrict_light_quarks_massless.json")
-                .to_owned(),
-            "json",
-        )
-        .unwrap();
-        model.simplify(&mut restriction).unwrap();
+        let mut parameters = model.default_param_card();
+        parameters.insert("MD".into(), Default::default());
+        model.simplify(&mut parameters).unwrap();
+        assert!(model.particle_is_massless(model.get_particle("d")));
         let g: Vec<Graph> = Graph::from_dot(
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
