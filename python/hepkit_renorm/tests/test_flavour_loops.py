@@ -101,14 +101,21 @@ SM_SECTORS = [
     ("gh_G", "Q", "Qbar"),
     ("gh_W", "L", "Lbar"),
     ("gh_B", "U", "Ubar"),
+    ("gh_W", "Q", "Ubar", "H"),
     ("gh_B", "Q", "Ubar", "H"),
     ("gh_W", "H", "Hdag"),
     ("gh_G", "gh_G", "Q", "src_Q"),
+    ("gh_W", "gh_W", "L", "src_L"),
     ("gh_W", "gh_B", "L", "src_L"),
 ]
 """Every sector (``--runslow``): fermion and Higgs two-point functions, Yukawa and gauge vertices, gauge two- and
 three-point functions with fermion loops, the quartic Higgs function, ghost-fermion-antifermion,
 ghost-Yukawa and ghost-ghost-source-fermion breaking classes."""
+
+SM_ZERO = {("gh_B", "Q", "Ubar", "H"), ("gh_W", "gh_B", "L", "src_L")}
+"""Sector classes whose data vanish for every flavour structure, as for one family (``tests/data/
+class_results_golden.json``): the abelian ghost reaches the Yukawa and source classes only through ``Delta_1`` with
+both fermion legs internal."""
 
 FROZEN_KEYS = (
     ("G", "gh_G"),
@@ -297,7 +304,7 @@ def test_sm_selection_against_brute_force(computer3, fields):
 @pytest.mark.slow
 @pytest.mark.parametrize("fields", SM_SECTORS, ids=[" ".join(f) for f in SM_SECTORS])
 def test_sm_sectors_against_brute_force(computer3, fields):
-    assert check_brute_force(computer3, fields, seed=7)
+    assert check_brute_force(computer3, fields, seed=7) == (fields not in SM_ZERO)
 
 
 # ---------------------------------------------------------------------------------------------- diagonal matrices
