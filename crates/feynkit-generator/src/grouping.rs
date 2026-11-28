@@ -1224,6 +1224,55 @@ pub(crate) fn group_diagrams_with_beam_images(
         }
     }
     let mut groups = formed.into_values().flatten().collect::<Vec<_>>();
+    // A group integrates to zero when its master's integrand is odd under a propagator-
+    // preserving relabelling of its own loop momenta: the members are proportional to the
+    // master, so the group vanishes after integration, as a cancelling group does.
+    let vanishing = groups
+        .iter()
+        .map(|group| {
+            let Some(own) = &propagators[group.master] else {
+                return Ok(false);
+            };
+            for relabelling in own.relabellings_onto(own) {
+                if relabelling.is_identity() {
+                    continue;
+                }
+                let comparison_error = |source| GroupingError::NumeratorComparison {
+                    candidate: retained[group.master]
+                        .comparison()
+                        .name()
+                        .map(str::to_owned),
+                    master: retained[group.master]
+                        .comparison()
+                        .name()
+                        .map(str::to_owned),
+                    source: Box::new(source),
+                };
+                let relabelled = relabelling
+                    .apply(&prepared[group.master].sample_source, &own.connections)
+                    .map_err(comparison_error)?;
+                let samples = numerical_tensor_samples(
+                    &relabelled,
+                    retained[group.master].comparison(),
+                    options,
+                )?;
+                if compare_samples(
+                    &samples,
+                    &prepared[group.master].samples,
+                    ComparisonMode::UpToSign,
+                    &scalar_names,
+                )
+                .map_err(comparison_error)?
+                .is_some_and(|ratio| ratio == -Atom::one())
+                {
+                    return Ok(true);
+                }
+            }
+            Ok::<_, GroupingError>(false)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut vanishing = vanishing.into_iter();
+    groups.retain(|_| !vanishing.next().expect("one flag per group"));
     // Compare complete scalar weights after numerator ratios have been proved.
     // Opposite members can cancel even though neither numerator is zero. Keep
     // the graph numerators and retained provenance of surviving groups intact.
@@ -3656,6 +3705,102 @@ mod tests {
             .unwrap()
             .0;
         diagram.with_loop_momentum_edges(&[m_edge]).unwrap()
+    }
+
+    /// An amplitude bubble of two lines of mass M between two vector legs, with numerator
+    /// `(Q_phi - Q_chi) . e`: with the loop momentum on the phi line it is `(2k - p) . e`.
+    fn odd_bubble(model: &Arc<Model>, name: &str) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let vector = || DiagramEdge::new(particle(model, 21), false);
+        let incoming = builder.add_leg(
+            left,
+            Flow::Sink,
+            vector(),
+            leg("in", 0, ExternalState::Incoming, 0),
+        );
+        let phi = builder.add_edge(left, right, DiagramEdge::new(particle(model, 25), false));
+        let chi = builder.add_edge(left, right, DiagramEdge::new(particle(model, 35), false));
+        builder.add_leg(
+            right,
+            Flow::Source,
+            vector(),
+            leg("out", 1, ExternalState::Outgoing, 1),
+        );
+        let endpoint = feynkit_graph::symbols::hedge_index().call(((2 * incoming.0 + 1) as i64, 1));
+        let index = Minkowski {}.new_rep(4).to_symbolic([endpoint]);
+        let momentum = |edge: EdgeId| {
+            FunctionBuilder::new(kinematics_symbols::momentum())
+                .add_arg(edge.0 as i64)
+                .add_arg(index.clone())
+                .finish()
+        };
+        let projector = FunctionBuilder::new(feynkit_graph::symbols::epsilon())
+            .add_arg(incoming.0 as i64)
+            .add_arg(index.clone())
+            .finish();
+        let diagram = builder
+            .builder
+            .numerator(
+                feynkit_graph::NumeratorInterface::admit(momentum(phi) - momentum(chi), None)
+                    .unwrap(),
+            )
+            .projector(feynkit_graph::NumeratorInterface::admit(projector, None).unwrap())
+            .build()
+            .unwrap();
+        let loop_edge = diagram
+            .edges()
+            .find(|(_, _, edge)| edge.external.is_none() && edge.particle == particle(model, 25))
+            .unwrap()
+            .0;
+        diagram.with_loop_momentum_edges(&[loop_edge]).unwrap()
+    }
+
+    #[test]
+    fn groups_odd_under_a_self_relabelling_integrate_to_zero() {
+        let model = Arc::new(model());
+        // Exchanging the two lines of mass M, k -> p - k, maps the propagators onto themselves
+        // and the numerator (2k - p) . e onto its negative, so the integral vanishes although
+        // the numerator does not: the equal-mass scalar loop with one vector coupling.
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        for grouping in [
+            Grouping::Identical(options.clone()),
+            Grouping::UpToSign(options.clone()),
+            Grouping::UpToScalar(options.clone()),
+        ] {
+            let grouped = group_diagrams(
+                vec![DiagramPair::Shared(odd_bubble(&model, "g0"))],
+                &model,
+                &grouping,
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.zero_numerator_count, 0);
+            assert!(grouped.groups.is_empty());
+        }
+        // The numerator k.e of the same bubble is not odd under the exchange and is kept.
+        let grouped = group_diagrams(
+            vec![DiagramPair::Shared(mass_routed_bubble(
+                &model, "g1", 25, 35,
+            ))],
+            &model,
+            &Grouping::UpToScalar(options),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 1);
     }
 
     #[test]
