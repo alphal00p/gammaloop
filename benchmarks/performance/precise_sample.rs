@@ -42,7 +42,7 @@ fn paper_real_zero_certificate(
     ensure!(
         graph.global_prefactor.projector
             == parse!(
-                "spenso::g(spenso::mink(4,gammalooprs::hedge(0)),spenso::mink(4,gammalooprs::hedge(1)))"
+                "spenso::g(spenso::mink(4,gammalooprs::hedge(0,1)),spenso::mink(4,gammalooprs::hedge(1,1)))"
             )
             && graph.global_prefactor.num == Atom::one()
             && graph.overall_factor == Atom::one()
