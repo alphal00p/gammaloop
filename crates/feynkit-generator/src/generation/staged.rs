@@ -359,6 +359,7 @@ impl BuiltDiagramSet {
                     break;
                 }
                 'candidate: {
+                    selection.match_forced_cuts(diagram, &mut matched);
                     if selected
                         .as_ref()
                         .is_some_and(|indices| !indices.contains(&index))
@@ -1386,6 +1387,18 @@ impl BuiltDiagramSet {
 }
 
 impl Selection {
+    /// Mark the forced cuts that `diagram` carries. Forced cuts are resolved against the whole
+    /// set before selection, as names and ids are, so a selection or veto that leaves out
+    /// every diagram carrying a forced cut does not make that cut unknown.
+    fn match_forced_cuts(&self, diagram: &FeynmanDiagram, matched: &mut [bool]) {
+        for cut in diagram.cuts() {
+            let edges = cut.cut.iter().map(|h| h.edge).collect::<BTreeSet<_>>();
+            for (i, requested) in self.forced_cuts.iter().enumerate() {
+                matched[i] |= *requested == edges;
+            }
+        }
+    }
+
     fn retain_cuts(
         &self,
         diagram: FeynmanDiagram,
