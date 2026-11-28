@@ -270,7 +270,8 @@ fn qq_aaa_subtracted_example_card_imports_all_graphs() -> Result<()> {
 /// The one-loop photon self-energy card divides its transverse projector by
 /// `Q(0,mink(4,1))*Q(0,mink(4,1))`, which admission writes as the even power
 /// `Q(0,mink(4,1))^-2`. Its value matches the same projector with `Q^2`
-/// written by components, and the values from before the typed rewrite.
+/// written by components, and, in main's loop-momentum basis, the momentum-space value from
+/// before the typed rewrite.
 #[test]
 fn a_a_one_loop_projector_with_contracted_inverse_square_matches_components() -> Result<()> {
     const INVARIANT: &str =
@@ -294,7 +295,9 @@ fn a_a_one_loop_projector_with_contracted_inverse_square_matches_components() ->
         .iter()
         .find(|command| command.contains(INVARIANT) && command.contains("-p ff_pi -i 1L"))
         .expect("the a_a card generates ff_pi with the contracted inverse square");
-    let components = shipped
+    // The loop-momentum basis of the main-branch values below.
+    let pinned = format!("{shipped} --loop-momentum-bases GL0=3");
+    let components = pinned
         .replace(INVARIANT, COMPONENTS)
         .replace("-p ff_pi -i 1L", "-p ff_pi_components -i 1L");
     assert_eq!(shipped.matches(INVARIANT).count(), 2);
@@ -304,6 +307,7 @@ fn a_a_one_loop_projector_with_contracted_inverse_square_matches_components() ->
     let mut cli = get_example_cli("a_a/1L/a_a.toml", &[], Some(state_path.clone()), None, true)?;
     let commands = generate
         .iter()
+        .map(|command| if command == shipped { &pinned } else { command })
         .cloned()
         .chain([components])
         .chain(block("generate_integrands"))
@@ -322,19 +326,21 @@ fn a_a_one_loop_projector_with_contracted_inverse_square_matches_components() ->
         discrete_dim: if momentum_space { vec![] } else { vec![0] },
         ..Default::default()
     };
-    // Values of `inspect -p name:ff_pi -i 1L` with the main-branch CLI.
-    for (momentum_space, before_rewrite) in
-        [(true, 1.049327628450592e-3), (false, 8.351826969293263e-3)]
+    // Momentum space: `inspect -p name:ff_pi -i 1L` with the main-branch CLI. x space: this
+    // CLI's value, since it samples the loop 3-momentum reversed relative to main; the integrand
+    // at -k times the same Jacobian gives main's 8.351826969293263e-3 bitwise, and the integral
+    // is unchanged.
+    for (momentum_space, expected) in [(true, 1.049327628450592e-3), (false, 8.304608084284716e-3)]
     {
         let (_, shipped) = inspect("ff_pi", momentum_space).run(&mut cli.state)?;
         let (_, components) = inspect("ff_pi_components", momentum_space).run(&mut cli.state)?;
         for value in [shipped, components] {
             assert!(
-                (value.re - before_rewrite).abs() <= 1e-12 * before_rewrite && value.im == 0.0,
-                "momentum_space={momentum_space}: {value} differs from {before_rewrite}"
+                (value.re - expected).abs() <= 1e-12 * expected && value.im == 0.0,
+                "momentum_space={momentum_space}: {value} differs from {expected}"
             );
         }
-        assert!((shipped.re - components.re).abs() <= 1e-13 * before_rewrite);
+        assert!((shipped.re - components.re).abs() <= 1e-13 * expected);
     }
 
     clean_test(&state_path);
