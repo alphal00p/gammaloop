@@ -3,9 +3,11 @@ use crate::generation::cp_merge_diagnostic;
 use feynkit_kinematics::symbols as kinematics_symbols;
 #[cfg(test)]
 use serde_json::json;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::ops::Neg;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
@@ -30,7 +32,7 @@ use linnet::half_edge::canon::{CanonicalForm, ignore};
 use linnet::half_edge::involution::{Flow, Orientation};
 use linnet::half_edge::{HedgeGraph, NoData, NodeIndex};
 use spenso::network::library::LibraryTensor;
-use spenso::network::library::function_lib::{INBUILTS, Panic};
+use spenso::network::library::function_lib::{INBUILTS, Panic, SymbolLib};
 use spenso::network::library::symbolic::{ETS, ExplicitKey, TensorLibrary};
 use spenso::network::parsing::{
     ParseSettings as TensorParseSettings, ShadowedStructure, ShorthandParsing,
@@ -1250,6 +1252,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                 source: Box::new(source),
             };
             let topology = (key.0, key.1.clone(), RoutedDenominators::new());
+            let evaluator = Rc::new(OnceCell::new());
             for (group_key, groups) in formed
                 .range(topology..)
                 .take_while(|(group_key, _)| group_key.0 == key.0 && group_key.1 == key.1)
@@ -1272,7 +1275,8 @@ pub(crate) fn group_diagrams_with_beam_images(
                         retained[diagram].comparison(),
                         options,
                     )
-                    .relabelled(relabelling, candidate.connections.clone());
+                    .relabelled(relabelling, candidate.connections.clone())
+                    .sharing(&evaluator);
                     for (group_index, group) in groups.iter().enumerate() {
                         if propagators[group.master].is_none() {
                             continue;
@@ -1434,6 +1438,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                 // `C o F_C o g`, shared by every master it is compared with; a master is
                 // compared at its canonical points, `M o F_M`. The maps between their own
                 // routings are `F_C g F_M^-1`, the maps of the per-pair search.
+                let evaluator = Rc::new(OnceCell::new());
                 let relabelled = |to_candidate: LoopRelabelling| {
                     LazySamples::new(
                         &prepared[diagram].sample_source,
@@ -1441,6 +1446,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                         options,
                     )
                     .relabelled(to_candidate, connections.clone())
+                    .sharing(&evaluator)
                 };
                 let mut orbit = maps
                     .iter()
@@ -1594,6 +1600,7 @@ pub(crate) fn group_diagrams_with_beam_images(
             let Some(own) = &propagators[group.master] else {
                 return Ok(false);
             };
+            let evaluator = Rc::new(OnceCell::new());
             for relabelling in own.relabellings_onto(own) {
                 if relabelling.is_identity() {
                     continue;
@@ -1616,6 +1623,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                     options,
                 )
                 .relabelled(relabelling, own.connections.clone())
+                .sharing(&evaluator)
                 .compare_native(
                     &native[group.master],
                     ComparisonMode::UpToSign,
@@ -2876,6 +2884,8 @@ struct LazySamples<'a> {
     /// ([`has_momentum_components`]), and its relabelling once substituted for them.
     symbolic: bool,
     substituted: Option<SymbolicTensor<PartialStructure>>,
+    /// The evaluator of the numerator, shared by the relabelled samples of one numerator.
+    evaluator: Option<Rc<OnceCell<SampleEvaluator>>>,
     evaluated: Vec<SymbolicTensor<PartialStructure>>,
 }
 
@@ -2892,8 +2902,17 @@ impl<'a> LazySamples<'a> {
             moved: None,
             symbolic: false,
             substituted: None,
+            evaluator: None,
             evaluated: Vec::new(),
         }
+    }
+
+    /// The samples evaluated through `evaluator`, shared with the other relabellings of the
+    /// same numerator: the same operations on the same data as [`evaluate_tensor_sample_at`],
+    /// with the point-independent part done once.
+    fn sharing(mut self, evaluator: &Rc<OnceCell<SampleEvaluator>>) -> Self {
+        self.evaluator = Some(Rc::clone(evaluator));
+        self
     }
 
     /// The samples of `numerator` relabelled by `relabelling`, taken at the moved points. A
@@ -2924,16 +2943,40 @@ impl<'a> LazySamples<'a> {
                     let substituted = self.substituted.as_ref().expect("substituted above");
                     evaluate_tensor_sample(substituted, self.diagram, self.options, sample)?
                 }
-                moved => evaluate_tensor_sample_at(
-                    self.numerator,
-                    self.diagram,
-                    self.options,
-                    sample,
-                    moved.as_ref().map(|(relabelling, connections)| MovedPoint {
+                moved => {
+                    let moved = moved.as_ref().map(|(relabelling, connections)| MovedPoint {
                         relabelling,
                         connections,
-                    }),
-                )?,
+                    });
+                    // Without components the expression is not relabelled, so one evaluator
+                    // serves every point.
+                    match &self.evaluator {
+                        Some(shared) if !self.symbolic && !self.numerator.is_zero() => {
+                            if shared.get().is_none() {
+                                let evaluator = SampleEvaluator::new(
+                                    self.numerator,
+                                    self.diagram,
+                                    self.options,
+                                    sample,
+                                )?;
+                                let _ = shared.set(evaluator);
+                            }
+                            shared.get().expect("the evaluator is set above").evaluate(
+                                self.diagram,
+                                self.options,
+                                sample,
+                                moved,
+                            )?
+                        }
+                        _ => evaluate_tensor_sample_at(
+                            self.numerator,
+                            self.diagram,
+                            self.options,
+                            sample,
+                            moved,
+                        )?,
+                    }
+                }
             };
             self.evaluated.push(value);
         }
@@ -3105,187 +3148,274 @@ fn evaluate_tensor_sample_at(
     } else {
         numerator
     };
-    let library = tensor_sample_library_at(diagram, options, sample, moved)?;
-    let settings = TensorParseSettings {
-        shorthand_parsing: ShorthandParsing::expand_schoonschip_only(),
-        ..TensorParseSettings::default()
-    };
-    let scalar_replacements = if options.fully_numerical_substitution {
-        diagram
-            .model()
-            .parameters()
-            .iter()
-            .filter(|parameter| parameter.value.is_some())
-            .map(|parameter| {
-                Replacement::new(
-                    Atom::var(symbol!(&format!("UFO::{}", parameter.name))),
-                    complex_sample_value(
-                        &format!("model:UFO::{}", parameter.name),
-                        options.numerical_sample_seed,
-                        sample,
-                    ),
-                )
-            })
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
+    SampleEvaluator::new(numerator, diagram, options, sample)?
+        .evaluate(diagram, options, sample, moved)
+}
 
-    let mut functions = Panic::new_lib();
-    functions.insert(
-        INBUILTS.conj,
-        |tensor: ParamTensor<ShadowedStructure<GroupingIndex>>| {
-            tensor.map_data_self(|value| value.conj())
-        },
-    );
-    let color_replacements = [
-        Replacement::new(Atom::var(CS.nc), Atom::num(3)),
-        Replacement::new(color_idx!(2, cof!(RS.d_)), Atom::num(1) / Atom::num(2)),
-    ];
-    let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
-    let sectors = numerator
-        .coefficient_list(TensorCollectFilter::Reps([
-            ColorAdjoint {}.into(),
-            ColorFundamental {}.into(),
-            ColorSextet {}.into(),
-        ]))
-        .map_err(|error| {
-            tensor_evaluation_error(diagram, sample, format!("color-sector separation: {error}"))
-        })?;
-    let contributions = sectors
-        .into_iter()
-        .map(|(color, lorentz)| {
-            // Separating a color coefficient can expose a closed metric loop
-            // that the mixed tensor expression retained. Complete that isolated
-            // contraction before comparing it with a colorless scalar sample.
-            let color = color
-                .contract(ContractSettings::default())
-                .map_err(|error| {
-                    tensor_evaluation_error(diagram, sample, format!("color contraction: {error}"))
-                })?;
-            let lowered: Canonicalized<GroupingTensorNetwork> = lorentz
-                .into_network(&library, &functions, &settings, Some(&cooking))
-                .map_err(|error| {
-                    tensor_evaluation_error(diagram, sample, format!("Lorentz parsing: {error}"))
-                })?;
-            let (mut network, layout) = lowered.into_parts();
-            if layout.order() != 0 {
-                return Err(tensor_evaluation_error(
+/// The parts of the samples of one numerator that do not depend on the sample point: its
+/// color sectors, each with its contracted, canonical color factor and its Lorentz part
+/// lowered to a tensor network. A network refers to the momenta of the sample library by
+/// key, so it is executed at any point by cloning it and supplying that point's library.
+/// [`evaluate_tensor_sample_at`] builds one and evaluates it once; the relabelled samples of
+/// one numerator share one across their points.
+struct SampleEvaluator {
+    sectors: Vec<(SymbolicTensor<PartialStructure>, GroupingTensorNetwork)>,
+    /// The sample of a numerator without color sectors.
+    empty: Option<SymbolicTensor<PartialStructure>>,
+}
+
+impl SampleEvaluator {
+    fn functions() -> SymbolLib<ParamTensor<ShadowedStructure<GroupingIndex>>, Panic> {
+        let mut functions = Panic::new_lib();
+        functions.insert(
+            INBUILTS.conj,
+            |tensor: ParamTensor<ShadowedStructure<GroupingIndex>>| {
+                tensor.map_data_self(|value| value.conj())
+            },
+        );
+        functions
+    }
+
+    /// The evaluator of `numerator`, a numerator of `diagram`, whose errors are reported for
+    /// `sample`.
+    fn new(
+        numerator: &SymbolicTensor<PartialStructure>,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        sample: usize,
+    ) -> Result<Self, GroupingError> {
+        // Lowering reads only the keys and structures of the library's tensors.
+        let library = tensor_sample_library_at(diagram, options, sample, None)?;
+        let settings = TensorParseSettings {
+            shorthand_parsing: ShorthandParsing::expand_schoonschip_only(),
+            ..TensorParseSettings::default()
+        };
+        let functions = Self::functions();
+        let cooking = CookSettings::indices().with_mode(CookMode::ReversibleEncoding);
+        let sectors = numerator
+            .coefficient_list(TensorCollectFilter::Reps([
+                ColorAdjoint {}.into(),
+                ColorFundamental {}.into(),
+                ColorSextet {}.into(),
+            ]))
+            .map_err(|error| {
+                tensor_evaluation_error(
                     diagram,
                     sample,
-                    "Lorentz sampling retained open tensor ports",
-                ));
-            }
-            for scalar in &mut network.store.scalar {
-                *scalar = scalar.replace_multiple(&scalar_replacements);
-            }
-            network
-                .execute::<Sequential, MinResultRank, _, _, _>(&library, &functions)
-                .map_err(|error| {
-                    tensor_evaluation_error(diagram, sample, format!("Lorentz execution: {error}"))
-                })?;
-            let mut scalar: Atom = network
-                .result_scalar()
-                .map_err(|error| {
-                    tensor_evaluation_error(diagram, sample, format!("scalar extraction: {error}"))
-                })?
-                .into();
-            // Contraction leaves exact finite component coefficients in different
-            // nested Horner forms. Collect those coefficients before comparing
-            // samples; retain every function and composite power as an opaque
-            // factor, so this cannot distribute a graph numerator or denominator.
-            let mut exact = true;
-            scalar.visitor(&mut |part| {
-                if let AtomView::Num(number) = part {
-                    exact &= matches!(
-                        number.get_coeff_view(),
-                        symbolica::coefficient::CoefficientView::Natural(..)
-                            | symbolica::coefficient::CoefficientView::Large(..)
-                    );
+                    format!("color-sector separation: {error}"),
+                )
+            })?;
+        let sectors = sectors
+            .into_iter()
+            .map(|(color, lorentz)| {
+                // Separating a color coefficient can expose a closed metric loop
+                // that the mixed tensor expression retained. Complete that isolated
+                // contraction before comparing it with a colorless scalar sample.
+                let color = color
+                    .contract(ContractSettings::default())
+                    .map_err(|error| {
+                        tensor_evaluation_error(
+                            diagram,
+                            sample,
+                            format!("color contraction: {error}"),
+                        )
+                    })?;
+                let lowered: Canonicalized<GroupingTensorNetwork> = lorentz
+                    .into_network(&library, &functions, &settings, Some(&cooking))
+                    .map_err(|error| {
+                        tensor_evaluation_error(
+                            diagram,
+                            sample,
+                            format!("Lorentz parsing: {error}"),
+                        )
+                    })?;
+                let (network, layout) = lowered.into_parts();
+                if layout.order() != 0 {
+                    return Err(tensor_evaluation_error(
+                        diagram,
+                        sample,
+                        "Lorentz sampling retained open tensor ports",
+                    ));
                 }
-                exact
-            });
-            if exact {
-                let mut used = scalar.get_all_symbols(true);
-                let mut aliases = BTreeMap::<Atom, Atom>::new();
-                let mut serial = 0usize;
-                let mut collected = scalar.replace_map(|part, _, output| {
-                    let opaque = match part {
-                        AtomView::Fun(_) => true,
-                        AtomView::Pow(power) => {
-                            !matches!(power.get_base(), AtomView::Var(_))
-                                || !i64::try_from(power.get_exp())
-                                    .is_ok_and(|exponent| exponent > 0)
+                let color = color.canonize().map_err(|error| {
+                    tensor_evaluation_error(
+                        diagram,
+                        sample,
+                        format!("color canonicalization: {error}"),
+                    )
+                })?;
+                let color = color
+                    .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
+                    .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+                Ok((color, network))
+            })
+            .collect::<Result<Vec<_>, GroupingError>>()?;
+        let empty = sectors
+            .is_empty()
+            .then(|| numerator.with_checked_expression(Atom::Zero))
+            .transpose()
+            .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+        Ok(Self { sectors, empty })
+    }
+
+    /// The sample `sample` of the numerator at the point moved by `moved`.
+    fn evaluate(
+        &self,
+        diagram: &FeynmanDiagram,
+        options: &GraphGroupingOptions,
+        sample: usize,
+        moved: Option<MovedPoint<'_>>,
+    ) -> Result<SymbolicTensor<PartialStructure>, GroupingError> {
+        if let Some(empty) = &self.empty {
+            return Ok(empty.clone());
+        }
+        let library = tensor_sample_library_at(diagram, options, sample, moved)?;
+        let scalar_replacements = if options.fully_numerical_substitution {
+            diagram
+                .model()
+                .parameters()
+                .iter()
+                .filter(|parameter| parameter.value.is_some())
+                .map(|parameter| {
+                    Replacement::new(
+                        Atom::var(symbol!(&format!("UFO::{}", parameter.name))),
+                        complex_sample_value(
+                            &format!("model:UFO::{}", parameter.name),
+                            options.numerical_sample_seed,
+                            sample,
+                        ),
+                    )
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let functions = Self::functions();
+        let color_replacements = [
+            Replacement::new(Atom::var(CS.nc), Atom::num(3)),
+            Replacement::new(color_idx!(2, cof!(RS.d_)), Atom::num(1) / Atom::num(2)),
+        ];
+        let contributions = self
+            .sectors
+            .iter()
+            .map(|(color, network)| {
+                let mut network = network.clone();
+                for scalar in &mut network.store.scalar {
+                    *scalar = scalar.replace_multiple(&scalar_replacements);
+                }
+                network
+                    .execute::<Sequential, MinResultRank, _, _, _>(&library, &functions)
+                    .map_err(|error| {
+                        tensor_evaluation_error(
+                            diagram,
+                            sample,
+                            format!("Lorentz execution: {error}"),
+                        )
+                    })?;
+                let scalar: Atom = network
+                    .result_scalar()
+                    .map_err(|error| {
+                        tensor_evaluation_error(
+                            diagram,
+                            sample,
+                            format!("scalar extraction: {error}"),
+                        )
+                    })?
+                    .into();
+                let scalar = normalized_sample_scalar(scalar);
+                color
+                    .with_algebra_result(color.expression() * scalar)
+                    .and_then(|weighted| {
+                        weighted.map_produced_expression(&HashMap::new(), |node| {
+                            let mapped = node.replace_multiple(&color_replacements);
+                            Ok::<_, TensorInferenceError>(
+                                (mapped.as_view() != node).then_some(mapped),
+                            )
+                        })
+                    })
+                    .map_err(|error| tensor_evaluation_error(diagram, sample, error))
+            })
+            .collect::<Result<Vec<_>, GroupingError>>()?;
+        let mut contributions = contributions.into_iter();
+        let mut sum = contributions
+            .next()
+            .expect("an evaluator without sectors returns its empty sample");
+        for contribution in contributions {
+            sum = sum
+                .try_add(&contribution)
+                .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+        }
+        Ok(sum)
+    }
+}
+
+/// A contracted Lorentz scalar of a sample with its exact numerical coefficients collected.
+fn normalized_sample_scalar(mut scalar: Atom) -> Atom {
+    // Contraction leaves exact finite component coefficients in different
+    // nested Horner forms. Collect those coefficients before comparing
+    // samples; retain every function and composite power as an opaque
+    // factor, so this cannot distribute a graph numerator or denominator.
+    let mut exact = true;
+    scalar.visitor(&mut |part| {
+        if let AtomView::Num(number) = part {
+            exact &= matches!(
+                number.get_coeff_view(),
+                symbolica::coefficient::CoefficientView::Natural(..)
+                    | symbolica::coefficient::CoefficientView::Large(..)
+            );
+        }
+        exact
+    });
+    if exact {
+        let mut used = scalar.get_all_symbols(true);
+        let mut aliases = BTreeMap::<Atom, Atom>::new();
+        let mut serial = 0usize;
+        let mut collected = scalar.replace_map(|part, _, output| {
+            let opaque = match part {
+                AtomView::Fun(_) => true,
+                AtomView::Pow(power) => {
+                    !matches!(power.get_base(), AtomView::Var(_))
+                        || !i64::try_from(power.get_exp()).is_ok_and(|exponent| exponent > 0)
+                }
+                _ => false,
+            };
+            if opaque {
+                let alias = aliases.entry(part.to_owned()).or_insert_with(|| {
+                    loop {
+                        let symbol =
+                            symbol!(&format!("feynkit_generator::sample_coefficient_{serial}"));
+                        serial += 1;
+                        if used.insert(symbol) {
+                            break Atom::var(symbol);
                         }
-                        _ => false,
-                    };
-                    if opaque {
-                        let alias = aliases.entry(part.to_owned()).or_insert_with(|| {
-                            loop {
-                                let symbol = symbol!(&format!(
-                                    "feynkit_generator::sample_coefficient_{serial}"
-                                ));
-                                serial += 1;
-                                if used.insert(symbol) {
-                                    break Atom::var(symbol);
-                                }
-                            }
-                        });
-                        **output = alias.clone();
                     }
                 });
-                let normalize_content = |value: &Atom| {
-                    value.replace_map_bottom_up(|part, _, output| {
-                        if matches!(part, AtomView::Add(_)) {
-                            **output = part.collect_numeric_content();
-                        }
-                    })
-                };
-                collected = normalize_content(&collected);
-                loop {
-                    let next =
-                        normalize_content(&collected.expand_num().collect_horner::<Symbol>(None))
-                            .collect_factors();
-                    if next.as_view().get_byte_size() >= collected.as_view().get_byte_size() {
-                        break;
-                    }
-                    collected = next;
-                }
-                let mut collected = AliasedAtom::from(collected);
-                for (original, alias) in aliases {
-                    collected.register_alias(alias, original);
-                }
-                scalar = collected.into_inner();
+                **output = alias.clone();
             }
-            let color = color.canonize().map_err(|error| {
-                tensor_evaluation_error(diagram, sample, format!("color canonicalization: {error}"))
-            })?;
-            let color = color
-                .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
-                .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
-            color
-                .with_algebra_result(color.expression() * scalar)
-                .and_then(|weighted| {
-                    weighted.map_produced_expression(&HashMap::new(), |node| {
-                        let mapped = node.replace_multiple(&color_replacements);
-                        Ok::<_, TensorInferenceError>((mapped.as_view() != node).then_some(mapped))
-                    })
-                })
-                .map_err(|error| tensor_evaluation_error(diagram, sample, error))
-        })
-        .collect::<Result<Vec<_>, GroupingError>>()?;
-    let mut contributions = contributions.into_iter();
-    let Some(mut sum) = contributions.next() else {
-        return numerator
-            .with_produced_expression(Atom::Zero)
-            .map_err(|error| tensor_evaluation_error(diagram, sample, error));
-    };
-    for contribution in contributions {
-        sum = sum
-            .try_add(&contribution)
-            .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+        });
+        let normalize_content = |value: &Atom| {
+            value.replace_map_bottom_up(|part, _, output| {
+                if matches!(part, AtomView::Add(_)) {
+                    **output = part.collect_numeric_content();
+                }
+            })
+        };
+        collected = normalize_content(&collected);
+        loop {
+            let next = normalize_content(&collected.expand_num().collect_horner::<Symbol>(None))
+                .collect_factors();
+            if next.as_view().get_byte_size() >= collected.as_view().get_byte_size() {
+                break;
+            }
+            collected = next;
+        }
+        let mut collected = AliasedAtom::from(collected);
+        for (original, alias) in aliases {
+            collected.register_alias(alias, original);
+        }
+        scalar = collected.into_inner();
     }
-    Ok(sum)
+    scalar
 }
 
 #[cfg(test)]
@@ -5713,12 +5843,15 @@ mod tests {
             fully_numerical_substitution: true,
             ..options
         };
-        let m = complex_sample_value("model:UFO::M", options.numerical_sample_seed, 0);
-        let n = complex_sample_value("model:UFO::N", options.numerical_sample_seed, 0);
-        assert_eq!(
-            evaluate_tensor_sample(&numerator, &diagram, &options, 0).unwrap(),
-            Atom::num(-4) * (m + n).pow(30),
-        );
+        // Every sample substitutes its own parameter values.
+        for sample in 0..options.number_of_numerical_samples {
+            let m = complex_sample_value("model:UFO::M", options.numerical_sample_seed, sample);
+            let n = complex_sample_value("model:UFO::N", options.numerical_sample_seed, sample);
+            assert_eq!(
+                evaluate_tensor_sample(&numerator, &diagram, &options, sample).unwrap(),
+                Atom::num(-4) * (m + n).pow(30),
+            );
+        }
     }
 
     #[test]
@@ -7728,6 +7861,83 @@ mod tests {
         .unwrap();
         assert_eq!(grouped.zero_numerator_count, 0);
         assert_eq!(grouped.groups.len(), 1);
+    }
+
+    #[test]
+    fn shared_evaluators_sample_as_fresh_evaluations() {
+        // One evaluator per numerator serves every point of its relabellings: at each
+        // self-map of the canonical routing and each sample it gives exactly the sample that
+        // a fresh evaluation gives, for an affine shift, two loops, open color sectors and
+        // model parameters, with and without their numerical substitution.
+        let model = Arc::new(model());
+        let routed = |diagram: &FeynmanDiagram| {
+            let numerator = diagram
+                .numerator()
+                .unwrap()
+                .multiply(diagram.projector())
+                .unwrap();
+            super::normalize_momentum_routing(diagram, &numerator).unwrap()
+        };
+        let color = feynkit_graph::NumeratorInterface::admit(
+            test_atom("spenso::g(spenso::coad(8,a),spenso::coad(8,b))"),
+            None,
+        )
+        .unwrap();
+        let spectator =
+            feynkit_graph::NumeratorInterface::admit(test_atom("(UFO::M+UFO::N)^3+UFO::M"), None)
+                .unwrap();
+        let bubble = shifted_bubble(&model, "g0", false);
+        let sunset = mass_routed_sunset(&model, "g1", false);
+        let numerators = [
+            (bubble.clone(), routed(&bubble)),
+            (sunset.clone(), routed(&sunset)),
+            (sunset.clone(), routed(&sunset).multiply(&color).unwrap()),
+            (
+                bubble.clone(),
+                routed(&bubble).multiply(&spectator).unwrap(),
+            ),
+        ];
+        for fully_numerical in [false, true] {
+            let options = GraphGroupingOptions {
+                check_canonical_numerator: false,
+                fully_numerical_substitution: fully_numerical,
+                ..GraphGroupingOptions::default()
+            };
+            for (diagram, numerator) in &numerators {
+                let (_, frame, maps) = framed(&model, &options, diagram);
+                let connections = &frame.propagators.connections;
+                let externals = connections.len();
+                let evaluator = SampleEvaluator::new(numerator, diagram, &options, 0).unwrap();
+                let shared = Rc::new(OnceCell::new());
+                for map in &maps {
+                    let to_candidate = frame.to_own.compose(map, externals);
+                    let moved = MovedPoint {
+                        relabelling: &to_candidate,
+                        connections,
+                    };
+                    let mut lazily = LazySamples::new(numerator, diagram, &options)
+                        .relabelled(to_candidate.clone(), connections.clone())
+                        .sharing(&shared);
+                    let lazily = lazily.first(usize::MAX).unwrap().to_vec();
+                    for (sample, lazy) in lazily.iter().enumerate() {
+                        let fresh = evaluate_tensor_sample_at(
+                            numerator,
+                            diagram,
+                            &options,
+                            sample,
+                            Some(moved),
+                        )
+                        .unwrap();
+                        let reused = evaluator
+                            .evaluate(diagram, &options, sample, Some(moved))
+                            .unwrap();
+                        assert_eq!(reused.expression(), fresh.expression());
+                        assert_eq!(reused.structure(), fresh.structure());
+                        assert_eq!(lazy.expression(), fresh.expression());
+                    }
+                }
+            }
+        }
     }
 
     #[test]
