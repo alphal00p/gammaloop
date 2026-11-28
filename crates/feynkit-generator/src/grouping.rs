@@ -1508,8 +1508,16 @@ impl RoutedPropagators {
             && self.edges.len() == master.edges.len()
             && self.connections == master.connections
         {
+            let images = master
+                .edges
+                .iter()
+                .map(|(color, loops, external)| {
+                    let (loops, external) = sign_fixed(loops.clone(), external.clone());
+                    (color.clone(), loops, external)
+                })
+                .collect::<BTreeSet<_>>();
             let mut targets = Vec::with_capacity(self.loop_edges.len());
-            self.assign_loop_edges(master, &mut targets, &mut found);
+            self.assign_loop_edges(master, &images, &mut targets, &mut found);
         }
         // Parallel master propagators with equal momenta yield the same map more than once.
         let mut distinct = Vec::with_capacity(found.len());
@@ -1530,6 +1538,7 @@ impl RoutedPropagators {
     fn assign_loop_edges(
         &self,
         master: &Self,
+        images: &BTreeSet<RoutedPropagator>,
         targets: &mut Vec<(usize, isize)>,
         found: &mut Vec<LoopRelabelling>,
     ) {
@@ -1560,10 +1569,45 @@ impl RoutedPropagators {
             }
             for sign in [1, -1] {
                 targets.push((edge, sign));
-                self.assign_loop_edges(master, targets, found);
+                if self.partially_maps_onto(master, images, targets) {
+                    self.assign_loop_edges(master, images, targets, found);
+                }
                 targets.pop();
             }
         }
+    }
+
+    /// Whether every propagator whose momentum involves only the loop momenta assigned in
+    /// `targets` has an image among the master's sign-fixed `images` of its class. This is
+    /// necessary for [`Self::maps_onto`], so pruning by it keeps every relabelling and its order.
+    fn partially_maps_onto(
+        &self,
+        master: &Self,
+        images: &BTreeSet<RoutedPropagator>,
+        targets: &[(usize, isize)],
+    ) -> bool {
+        let assigned = targets.len();
+        let signed = |coefficients: &[isize], sign: isize| {
+            coefficients.iter().map(|c| sign * c).collect::<Vec<_>>()
+        };
+        let partial = LoopRelabelling {
+            loops: targets
+                .iter()
+                .map(|&(edge, sign)| signed(&master.edges[edge].1, sign))
+                .collect(),
+            shifts: targets
+                .iter()
+                .map(|&(edge, sign)| signed(&master.edges[edge].2, sign))
+                .collect(),
+        };
+        self.edges.iter().all(|(color, loops, external)| {
+            if loops[assigned..].iter().any(|&c| c != 0) {
+                return true;
+            }
+            let (loops, external) = partial.image(&loops[..assigned], external);
+            let (loops, external) = sign_fixed(loops, external);
+            images.contains(&(color.clone(), loops, external))
+        })
     }
 
     /// Whether `relabelling` maps every propagator onto a distinct master propagator.
