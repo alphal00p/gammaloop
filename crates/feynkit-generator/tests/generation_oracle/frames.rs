@@ -226,10 +226,10 @@ fn representative_frames_with_left_right_symmetrization() {
             inverse_symmetry: (128, 1),
             weights: (176, 1),
             symmetry_factors: &[(1, 128)],
-            content: 0x73d0868ffb0e3f2d,
-            numerators: 0x5f7645e8e3f8170a,
-            named: 0x0907b17e79dbdb61,
-            ids: 0x36441f31ab81e12a,
+            content: 0xe7459e5b14d288ac,
+            numerators: 0xb74667ec25143997,
+            named: 0x06eb9fd3e2570020,
+            ids: 0xb4cc4ba1d35600ee,
         },
     );
 }

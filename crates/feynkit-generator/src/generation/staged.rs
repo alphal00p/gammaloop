@@ -2322,6 +2322,104 @@ mod tests {
         }
     }
 
+    /// Every physical sewn graph and its global CP image must share one orbit key.
+    #[test]
+    fn mirror_images_of_qed_pair_production_share_orbit_keys() {
+        let model = Arc::new(Model::qed());
+        let process = Process::new(["e-", "e+"], ["mu-", "mu+"]);
+        let request = |left_right| {
+            process
+                .clone()
+                .cross_section(Loops::forward(2..=2))
+                .with_topology(TopologyRules::new().with_self_loops(false))
+                .with_cuts(
+                    Cuts::new()
+                        .with_blobs(1..=1)
+                        .with_spectators(0..=0)
+                        .with_symmetrize_left_right(left_right),
+                )
+        };
+        let run = Run::default().threads(1);
+        let exact = request(false).generate(Arc::clone(&model), &run).unwrap();
+        let mirrored = request(true);
+        let resolved =
+            ResolvedProcess::new(&model, &process, GenerationType::CrossSection, &mirrored)
+                .unwrap();
+        let stars = InteractionStars::new(&model);
+        let generator = Generator::new(Arc::clone(&model));
+        let context = &exact.context;
+        let mut failures = Vec::new();
+        for (index, diagram) in exact.diagrams.iter().enumerate() {
+            let raw = context
+                .search
+                .externals
+                .graph(&diagram.compact, &context.search.signatures);
+            let externals: BTreeMap<usize, ExternalNode> = raw
+                .externals()
+                .map(|(_, external, _)| (external.index, external))
+                .collect();
+            let n = externals.len() / 2;
+            let partner = |external: ExternalNode| {
+                externals[&if external.index < n {
+                    external.index + n
+                } else {
+                    external.index - n
+                }]
+            };
+            let positions = (0..raw.n_vertices()).collect::<Vec<_>>();
+            let image = stars
+                .repair_graph(
+                    raw.reframed(
+                        &positions,
+                        raw.edges().enumerate().map(|(edge_id, edge)| {
+                            let particle = if edge.directed {
+                                stars.cp_particle(edge.particle).unwrap()
+                            } else {
+                                edge.particle
+                            };
+                            (edge_id, false, particle)
+                        }),
+                        partner,
+                    ),
+                    &model,
+                )
+                .unwrap();
+            let aut = diagram.compact.symmetry_factor().unwrap();
+            let input = |graph: GeneratedGraph| {
+                generator
+                    .diagram_input(&resolved, graph, aut, 1, &mirrored, &Grouping::None)
+                    .unwrap()
+                    .unwrap()
+            };
+            let (left, right) = (input(raw.clone()), input(image.clone()));
+            if OrbitKey::of(&left) != OrbitKey::of(&right) {
+                let canonical = |graph: &GeneratedGraph| {
+                    resolved
+                        .canonicalize_numerator_graph(graph, &model, &stars, &Grouping::None)
+                        .unwrap()
+                };
+                failures.push(json!({
+                    "index": index,
+                    "raw": cp_merge_diagnostic::graph(&raw),
+                    "image": cp_merge_diagnostic::graph(&image),
+                    "canonical_raw": cp_merge_diagnostic::graph(&canonical(&raw)),
+                    "canonical_image": cp_merge_diagnostic::graph(&canonical(&image)),
+                    "same_canonical": canonical(&raw) == canonical(&image),
+                    "same_representative": left.representative.graph == right.representative.graph,
+                    "same_cuts": left.representative.cut_partitions == right.representative.cut_partitions,
+                    "same_signs": left.signs == right.signs,
+                }));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} of {} graphs differ from their mirror image: {}",
+            failures.len(),
+            exact.diagrams.len(),
+            serde_json::to_string_pretty(&failures).unwrap()
+        );
+    }
+
     #[test]
     #[ignore = "one focused scalar observation; requires a new FEYNKIT_ORACLE_DUMP directory"]
     fn scalar_preparation_and_group_components() {

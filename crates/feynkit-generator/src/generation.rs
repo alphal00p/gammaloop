@@ -3715,16 +3715,29 @@ impl ResolvedProcess {
         // Internal fermion direction is omitted from the reduced skeleton but restored below.
         // Ghost vertices differentiate one propagator end, so a ghost edge keeps its
         // ghost-number arrow: reversing storage while conjugating the ghost describes the
-        // same directed edge. The two global left/right choices share incidence and edge
-        // colors. Prepare that skeleton once and vary only its external half-edge keys when
-        // canonizing it.
+        // same directed edge. The two global left/right choices share incidence. Their
+        // edge colors differ: the exchanged choice is the reduced skeleton of the CP image,
+        // whose directed fields, including every external leg, carry their CP partners.
         let edges = graph
             .edges()
             .map(|edge| {
-                let color = self
-                    .numerator_colors
-                    .edge(&edge, model, exact_internal_particles)?;
-                let particle = model.particle_by_id(edge.particle)?;
+                let color = |particle| {
+                    self.numerator_colors.edge(
+                        &GeneratedEdge { particle, ..edge },
+                        model,
+                        exact_internal_particles,
+                    )
+                };
+                let image = if include_left_right_remapping && edge.directed {
+                    stars.cp_particle(edge.particle)?
+                } else {
+                    edge.particle
+                };
+                let colors = [color(edge.particle)?, color(image)?];
+                let particles = [
+                    model.particle_by_id(edge.particle)?,
+                    model.particle_by_id(image)?,
+                ];
                 let labels = match (edge.source, edge.sink) {
                     (Endpoint::External(external), _) | (_, Endpoint::External(external)) => {
                         let normal = external_color(external)?;
@@ -3737,40 +3750,48 @@ impl ResolvedProcess {
                     }
                     _ => None,
                 };
-                Ok((edge, color, labels, particle))
+                Ok((edge, colors, labels, particles, image))
             })
             .collect::<Result<Vec<_>, GenerationError>>()?;
         // The reduced skeleton of one global left/right choice, in edge order.
         let reduced_edges = |swapped: bool| {
-            edges.iter().map(
-                move |&(edge, key, labels, particle)| match (edge.source, edge.sink) {
-                    (Endpoint::Vertex(source), Endpoint::Vertex(sink)) => {
-                        let ghost = particle.is_ghost().then(|| particle.is_antiparticle());
-                        let ((source, sink), orientation) = match ghost {
-                            Some(true) => ((sink, source), Orientation::Default),
-                            Some(false) => ((source, sink), Orientation::Default),
-                            None => ((source, sink), Orientation::Undirected),
-                        };
-                        KeyedEdge::Paired {
-                            source: (NodeIndex(source), None),
-                            sink: (NodeIndex(sink), None),
-                            key,
-                            orientation,
+            let choice = usize::from(swapped);
+            edges
+                .iter()
+                .map(move |&(edge, colors, labels, particles, _)| {
+                    (edge, colors[choice], labels, particles[choice])
+                })
+                .map(
+                    move |(edge, key, labels, particle)| match (edge.source, edge.sink) {
+                        (Endpoint::Vertex(source), Endpoint::Vertex(sink)) => {
+                            let ghost = particle.is_ghost().then(|| particle.is_antiparticle());
+                            let ((source, sink), orientation) = match ghost {
+                                Some(true) => ((sink, source), Orientation::Default),
+                                Some(false) => ((source, sink), Orientation::Default),
+                                None => ((source, sink), Orientation::Undirected),
+                            };
+                            KeyedEdge::Paired {
+                                source: (NodeIndex(source), None),
+                                sink: (NodeIndex(sink), None),
+                                key,
+                                orientation,
+                            }
                         }
-                    }
-                    (Endpoint::External(_), Endpoint::Vertex(vertex))
-                    | (Endpoint::Vertex(vertex), Endpoint::External(_)) => KeyedEdge::Dangling {
-                        node: NodeIndex(vertex),
-                        hedge_key: labels.map(|labels| labels[usize::from(swapped)]),
-                        key,
-                        orientation: Orientation::Default,
-                        flow: Flow::Sink,
+                        (Endpoint::External(_), Endpoint::Vertex(vertex))
+                        | (Endpoint::Vertex(vertex), Endpoint::External(_)) => {
+                            KeyedEdge::Dangling {
+                                node: NodeIndex(vertex),
+                                hedge_key: labels.map(|labels| labels[choice]),
+                                key,
+                                orientation: Orientation::Default,
+                                flow: Flow::Sink,
+                            }
+                        }
+                        (Endpoint::External(_), Endpoint::External(_)) => {
+                            unreachable!("generated edges touch an interaction vertex")
+                        }
                     },
-                    (Endpoint::External(_), Endpoint::External(_)) => {
-                        unreachable!("generated edges touch an interaction vertex")
-                    }
-                },
-            )
+                )
         };
         // Rule colors belong to the physical CP action, before either canonical
         // comparison or residual anchoring. Reuse the same star owner as final
@@ -3782,18 +3803,7 @@ impl ResolvedProcess {
                 edges
                     .iter()
                     .enumerate()
-                    .map(|(edge_id, (edge, _, _, _))| {
-                        Ok((
-                            edge_id,
-                            false,
-                            if edge.directed {
-                                stars.cp_particle(edge.particle)?
-                            } else {
-                                edge.particle
-                            },
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, GenerationError>>()?,
+                    .map(|(edge_id, &(_, _, _, _, image))| (edge_id, false, image)),
                 partner,
             );
             Some(stars.repair_graph(candidate, model)?)
@@ -3934,7 +3944,7 @@ impl ResolvedProcess {
         let mut edges = edges
             .into_iter()
             .enumerate()
-            .map(|(edge_id, (edge, _, _, _))| {
+            .map(|(edge_id, (edge, _, _, _, image))| {
                 // All external edges point into the interaction graph and internal
                 // edges point from the lower to the higher canonical vertex.
                 let flipped = edge.sink.external().is_some()
@@ -3945,8 +3955,8 @@ impl ResolvedProcess {
                     );
                 // CP changes species without reversing ghost-number flow; storage
                 // reversal then exchanges propagator ends independently of CP.
-                let mut particle = if edge.directed && left_right_swapped {
-                    stars.cp_particle(edge.particle)?
+                let mut particle = if left_right_swapped {
+                    image
                 } else {
                     edge.particle
                 };
