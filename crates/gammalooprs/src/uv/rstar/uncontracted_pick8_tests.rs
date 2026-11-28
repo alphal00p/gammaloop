@@ -265,23 +265,39 @@ fn pick8_guard_refuses_undeclared_and_unmirrored_legs() -> Result<()> {
             &swapped_value,
             "paired_leg",
         )?;
-        value_refused(
-            &format!("degree {degree} Q(200013)"),
-            &renamed_in_insertions(&good, 100_013, 200_013),
-            "undeclared_momentum",
-        )?;
-        let mut dropped = good.clone();
-        dropped.edges.retain(|edge| edge.id != 100_013);
-        value_refused(
-            &format!("degree {degree} leg line dropped"),
-            &dropped,
-            "undeclared_momentum",
-        )?;
-        value_refused(
-            &format!("degree {degree} pre-pick-8 Q(13) at vertex 3"),
-            &renamed_in_insertions(&good, 100_013, 13),
-            "insertion_momentum",
-        )?;
+        // lane-taylor: R*'s step truncates the insertion at the degree; at
+        // degree 0 its Q(100013) term (grade 1) is gone from the record, so
+        // the renaming and dropping cases have nothing to act on (at degree 2 the
+        // insertion is a listed location and keeps its factor as written)
+        let renames = renamed_in_insertions(&good, 100_013, 200_013) != good;
+        ensure!(
+            renames || degree == 0,
+            "degree {degree}: the handed record names no Q(100013) in an insertion"
+        );
+        if renames {
+            value_refused(
+                &format!("degree {degree} Q(200013)"),
+                &renamed_in_insertions(&good, 100_013, 200_013),
+                "undeclared_momentum",
+            )?;
+        }
+        // (likewise the dropped leg line: at degree 0 nothing names it)
+        if renames {
+            let mut dropped = good.clone();
+            dropped.edges.retain(|edge| edge.id != 100_013);
+            value_refused(
+                &format!("degree {degree} leg line dropped"),
+                &dropped,
+                "undeclared_momentum",
+            )?;
+        }
+        if renames {
+            value_refused(
+                &format!("degree {degree} pre-pick-8 Q(13) at vertex 3"),
+                &renamed_in_insertions(&good, 100_013, 13),
+                "insertion_momentum",
+            )?;
+        }
         let mut moved = good.clone();
         for edge in moved.edges.iter_mut().filter(|edge| edge.id == 100_013) {
             edge.momentum = vec![0, 0, 0, 1, 0];
