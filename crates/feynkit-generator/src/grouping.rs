@@ -371,7 +371,9 @@ impl InternalParticleColor {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum PropagatorClass {
     Pole(Option<ParameterId>),
-    Denominator(String),
+    /// Any other model denominator, by its canonical form, and whether it is even in its
+    /// momentum.
+    Denominator(String, bool),
 }
 
 impl PropagatorClass {
@@ -400,9 +402,26 @@ impl PropagatorClass {
             {
                 pole
             } else {
-                Self::Denominator(denominator.to_canonical_string())
+                // A denominator that is odd somewhere in its momentum, such as an eikonal or a
+                // linear term, is a different propagator for the opposite momentum.
+                let args = symbol!("feynkit_generator::propagator_args___");
+                let reversed = denominator
+                    .replace(function!(symbol!("UFO::P"), args))
+                    .with(-function!(symbol!("UFO::P"), args));
+                let even = (denominator - &reversed).expand().is_zero();
+                Self::Denominator(denominator.to_canonical_string(), even)
             },
         )
+    }
+
+    /// The coefficients by which a propagator of this class is matched: up to their overall
+    /// sign when the denominator is even in its momentum, as they are otherwise.
+    fn matched(&self, loops: Vec<isize>, external: Vec<isize>) -> (Vec<isize>, Vec<isize>) {
+        if matches!(self, Self::Denominator(_, false)) {
+            (loops, external)
+        } else {
+            sign_fixed(loops, external)
+        }
     }
 }
 
@@ -1535,7 +1554,7 @@ fn routed_denominator_frame(
         let mut even = edges
             .into_iter()
             .map(|(color, loops, external)| {
-                let (loops, external) = sign_fixed(loops, external);
+                let (loops, external) = color.matched(loops, external);
                 (color, loops, external)
             })
             .collect::<RoutedDenominators>();
@@ -1657,7 +1676,7 @@ impl RoutedPropagators {
                 .edges
                 .iter()
                 .map(|(color, loops, external)| {
-                    let (loops, external) = sign_fixed(loops.clone(), external.clone());
+                    let (loops, external) = color.matched(loops.clone(), external.clone());
                     (color.clone(), loops, external)
                 })
                 .collect::<BTreeSet<_>>();
@@ -1750,7 +1769,7 @@ impl RoutedPropagators {
                 return true;
             }
             let (loops, external) = partial.image(&loops[..assigned], external);
-            let (loops, external) = sign_fixed(loops, external);
+            let (loops, external) = color.matched(loops, external);
             images.contains(&(color.clone(), loops, external))
         })
     }
@@ -1760,13 +1779,13 @@ impl RoutedPropagators {
         let mut used = vec![false; master.edges.len()];
         self.edges.iter().all(|(color, loops, external)| {
             let (loops, external) = relabelling.image(loops, external);
-            let image = sign_fixed(loops, external);
+            let image = color.matched(loops, external);
             let target = master
                 .edges
                 .iter()
                 .enumerate()
                 .position(|(edge, (c, l, e))| {
-                    !used[edge] && c == color && sign_fixed(l.clone(), e.clone()) == image
+                    !used[edge] && c == color && c.matched(l.clone(), e.clone()) == image
                 });
             target.inspect(|&edge| used[edge] = true).is_some()
         })
@@ -3731,9 +3750,8 @@ mod tests {
         feynkit_graph::NumeratorInterface::export(&result).0
     }
 
-    fn model() -> Model {
-        Model::from_json(
-            r#"{
+    /// The grouping test model, without propagator entries: every propagator is a pole.
+    const GROUPING_MODEL: &str = r#"{
                 "name":"grouping",
                 "restriction":null,
                 "orders":[],
@@ -3760,8 +3778,18 @@ mod tests {
                 ],
                 "functions":[],
                 "form_factors":[]
-            }"#,
-        )
+            }"#;
+
+    fn model() -> Model {
+        model_with_propagators("")
+    }
+
+    /// The grouping test model with the propagator entries `propagators` (JSON objects).
+    fn model_with_propagators(propagators: &str) -> Model {
+        Model::from_json(&GROUPING_MODEL.replace(
+            "\"propagators\":[]",
+            &format!("\"propagators\":[{propagators}]"),
+        ))
         .unwrap()
     }
 
@@ -4178,6 +4206,86 @@ mod tests {
         )
         .unwrap();
         assert_eq!(grouped.groups.len(), 1);
+    }
+
+    /// A vacuum bubble of a phi line and a chi line in opposite directions, so both carry the
+    /// loop momentum k, with the numerator `Q(phi, cind(0)) = k^0`.
+    fn reversed_vacuum_bubble(model: &Arc<Model>, name: &str) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let phi = builder.add_edge(left, right, DiagramEdge::new(particle(model, 25), false));
+        builder.add_edge(right, left, DiagramEdge::new(particle(model, 35), false));
+        let numerator = FunctionBuilder::new(kinematics_symbols::momentum())
+            .add_arg(phi.0 as i64)
+            .add_arg(AIND_SYMBOLS.cind.call_args([0_i64]))
+            .finish();
+        let diagram = builder
+            .builder
+            .numerator(feynkit_graph::NumeratorInterface::admit(numerator, None).unwrap())
+            .build()
+            .unwrap();
+        let loop_edge = diagram
+            .edges()
+            .find(|(_, _, edge)| edge.particle == particle(model, 25))
+            .unwrap()
+            .0;
+        diagram.with_loop_momentum_edges(&[loop_edge]).unwrap()
+    }
+
+    #[test]
+    fn oriented_denominators_keep_the_sign_of_their_momentum() {
+        // The same lines with a custom denominator: even in the momentum (a constant term), or
+        // with a term linear in it, D(q) = q^2 - M^2 + M q, so that D(-q) != D(q).
+        let propagators = |extra: &str| {
+            ["phi", "chi"]
+                .map(|particle| {
+                    format!(
+                        r#"{{"name":"{particle}_prop","particle":"{particle}","numerator":"1","denominator":"(UFO::{{}}::P(UFO::{{}}::idx(1,1)))^2+-1*UFO::{{}}::M^2+{extra}"}}"#
+                    )
+                })
+                .join(",")
+        };
+        let even = Arc::new(model_with_propagators(&propagators(
+            "UFO::{}::M*UFO::{}::N",
+        )));
+        let oriented = Arc::new(model_with_propagators(&propagators(
+            "UFO::{}::M*UFO::{}::P(UFO::{}::idx(1,1))",
+        )));
+        let class = |model: &Model| PropagatorClass::of(model, particle(model, 25)).unwrap();
+        assert!(matches!(
+            class(&even),
+            PropagatorClass::Denominator(_, true)
+        ));
+        assert!(matches!(
+            class(&oriented),
+            PropagatorClass::Denominator(_, false)
+        ));
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        // The inversion k -> -k reverses both momenta. Even propagators are mapped onto
+        // themselves, the numerator k^0 is odd under it and the group integrates to zero; an
+        // oriented propagator is not its own reversal, so the group is kept.
+        for (model, kept) in [(even, 0), (oriented, 1)] {
+            let bubble = reversed_vacuum_bubble(&model, "g0");
+            let own = RoutedPropagators::of(&bubble, &model).unwrap();
+            assert_eq!(own.relabellings_onto(&own).len(), 2 - kept);
+            let grouped = group_diagrams(
+                vec![DiagramPair::Shared(bubble)],
+                &model,
+                &Grouping::UpToSign(options.clone()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.groups.len(), kept);
+        }
     }
 
     #[test]
