@@ -78,7 +78,10 @@ anchor = "load_state_manifest(&save_path)?"
 # Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
 # No-impact attestation 2026-11-24: the symbol replay test pins manifest
 # version 24. Production persistence behavior is unchanged.
-digest = "c95ae5fb27c5eae1a846e9ab61cab34869528f9d"
+# No-impact attestation 2026-11-28 (rebase onto the published stack; pending owner
+# confirmation): State::load carries the stack's partial-failure generation record next to
+# the port's version-24 manifest. Persistence ownership and load order are unchanged.
+digest = "b21c87f499f0032fc744bc4532774878c7df7c14"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/integrate.rs"
@@ -285,7 +288,11 @@ anchor = "impl Request {"
 # No-impact attestation 2026-11-26 (spectator-only graphs; pending owner confirmation):
 # beam-exchange orbit keys also compare the spectator cuts of selection-only diagrams.
 # Stage ownership, order and persistence are unchanged.
-digest = "170c3736c997a9e5d382be79a48f6d2cc0df95d9"
+# No-impact attestation 2026-11-28 (rebase onto the published stack; pending owner
+# confirmation): numerator options validate the sample count through the grouping's own
+# check, so one-sample scalar rescaling is refused, and Q3 projectors move and change sign
+# with Q. Stage ownership, order and persistence are unchanged.
+digest = "74d23f213b18cab8f5764cfd0fa7f061057dcf18"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -324,12 +331,14 @@ anchor = "pub struct Model {"
 # Reviewed 2026-11-29: Model::scalar_symbol exposes read-only UFO parameter and coupling
 # symbol lookup for diagram expression parsing; model ownership, serialization, and
 # fingerprints are unchanged.
-digest = "26c52a78eff3a8908d0bdf321784faa13ed0549d"
+# No-impact attestation 2026-11-28 (rebase onto the published stack; pending owner
+# confirmation): the stack's deferred parameter-label publication wraps model construction;
+# model ownership and fingerprints are unchanged.
+digest = "6d5ce0c07f7e9a25640dd30f7a54edc08e855c61"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
 symbol = "feynkit_graph::FeynmanDiagram"
-# Reviewed 2026-11-26: ForwardGraph describes unsewn forward graphs by their leg vertices; compact DOT import recovers missed cut partitions with the same rules and honours the optional n_cut_blobs attribute.
 # Reviewed 2026-11-26: Q3 is registered once by FeynKit, before any parsing, as a momentum carrier transported with Q.
 anchor = "pub struct FeynmanDiagram {"
 # Reviewed 2026-09-16: the current architecture documents this standalone
@@ -408,7 +417,10 @@ anchor = "pub struct FeynmanDiagram {"
 # spectator cuts that selected it, as the architecture's selection-only paragraph records.
 # JSON and DOT carry them as an optional field omitted when empty, and they enter the
 # canonical form; diagrams with physical cuts serialize and identify as before.
-digest = "1a4d088bc9d961126a9f75d4b1f37c8590f755da"
+# No-impact attestation 2026-11-28 (rebase onto the published stack; pending owner
+# confirmation): initialization registers Q3 with the other momentum carriers.
+# FeynmanDiagram ownership, serialization and cut metadata are unchanged.
+digest = "052fa2c0dc22914ce96113d7ba79e66a6a0638c2"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
