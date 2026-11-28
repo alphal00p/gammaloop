@@ -341,13 +341,14 @@ fn spectator_ranges_do_not_filter_physical_cuts_as_on_main() {
         &model,
         &[(1, 4), (4, 6), (4, 5), (5, 7), (5, 3), (0, 6), (6, 7), (7, 2)],
     );
-    // Main: physical (spectator-free) cuts never depend on the spectator range;
-    // the range only decides whether spectator cuts also select the graph.
-    let mut report = Vec::new();
-    for (label, graph, final_phis) in [
-        ("one-sided", &one_sided, 3),
-        ("two-sided", &two_sided, 4),
-        ("two-sided", &two_sided, 2),
+    // (graph, final-state phis, [(range, physical cuts, spectator cuts)]), counted by hand
+    // with main's rule: only the external vertices are fixed, a singleton cut
+    // side is a spectator, and the blob and spectator ranges apply to each side. Physical
+    // (spectator-free) cuts never depend on the spectator range.
+    for (label, graph, final_phis, expected) in [
+        ("one-sided", &one_sided, 3, [(0..=0, 0, 0), (0..=1, 0, 2), (1..=1, 0, 0)]),
+        ("two-sided", &two_sided, 4, [(0..=0, 0, 0), (0..=1, 0, 2), (1..=1, 0, 2)]),
+        ("two-sided", &two_sided, 2, [(0..=0, 1, 0), (0..=1, 1, 0), (1..=1, 1, 0)]),
     ] {
         let process = Process::new(["phi", "phi"], vec!["phi"; final_phis]);
         let request_for = |range: RangeInclusive<usize>| {
@@ -367,37 +368,59 @@ fn spectator_ranges_do_not_filter_physical_cuts_as_on_main() {
         let default = resolved
             .cut_partitions(graph, &model, &default_request)
             .unwrap();
-        for range in [0..=0, 0..=1, 1..=1] {
-            let request = request_for(range.clone());
-            let inventory = resolved.cut_partitions(graph, &model, &request).unwrap();
-            report.push(format!(
-                "{label} {final_phis} phis spectators {range:?}: physical {} (default {})",
-                inventory.physical.len(),
-                default.physical.len()
-            ));
+        for (range, physical, spectator) in expected {
+            let inventory = resolved
+                .cut_partitions(graph, &model, &request_for(range.clone()))
+                .unwrap();
+            let case = format!("{label}, {final_phis} phis, spectators {range:?}");
+            assert_eq!(inventory.physical.len(), physical, "{case}");
+            assert_eq!(inventory.spectator.len(), spectator, "{case}");
+            // Spectator counting never changes the serialized inventories.
+            assert_eq!(inventory.physical, default.physical, "{case}");
+            assert_eq!(
+                inventory.topology_threshold_candidates, default.topology_threshold_candidates,
+                "{case}"
+            );
         }
     }
-    eprintln!("{}", report.join("\n"));
-    // Main's counts for the spectator-free (physical) cuts, by hand: 0, 0 and 1.
-    for line in &report {
-        let physical: usize = line
-            .split("physical ")
-            .nth(1)
-            .unwrap()
-            .split(' ')
-            .next()
-            .unwrap()
-            .parse()
-            .unwrap();
-        let default: usize = line
-            .split("default ")
-            .nth(1)
-            .unwrap()
-            .trim_end_matches(')')
-            .parse()
-            .unwrap();
-        assert_eq!(physical, default, "spectator range filtered physical cuts: {line}");
-    }
+}
+
+#[test]
+fn spectator_ranges_count_spectator_only_graphs_beside_physical_ones() {
+    let model = Arc::new(scalar_model());
+    let generate = |final_phis: usize, range: RangeInclusive<usize>| {
+        let request = Process::new(["phi", "phi"], vec!["phi"; final_phis])
+            .cross_section(Loops::forward(1..=1))
+            .with_topology(TopologyRules::new().with_max_vertices(4))
+            .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(range));
+        let built = build(&request, &model);
+        let spectator_only = built.report().spectator_only_count.clone();
+        let ids = built
+            .diagrams()
+            .iter()
+            .map(|diagram| {
+                assert!(!diagram.cuts().is_empty());
+                diagram.id().unwrap()
+            })
+            .collect::<BTreeSet<_>>();
+        (ids, spectator_only)
+    };
+    let zero = num_bigint::BigUint::from(0_u32);
+    // A spectator-free three-phi cut of a forward graph closes two loops, so one-loop graphs
+    // are selected only through a spectator. Main listed them without a physical cut, and the
+    // stack keeps them as selection-only diagrams. The port drops them and counts them.
+    let (ids, spectator_only) = generate(3, 0..=0);
+    assert!(ids.is_empty() && spectator_only == zero);
+    let (ids, up_to_one) = generate(3, 0..=1);
+    assert!(ids.is_empty() && up_to_one > zero);
+    let (ids, exactly_one) = generate(3, 1..=1);
+    assert!(ids.is_empty() && zero < exactly_one && exactly_one < up_to_one);
+    // With physical cuts available, the diagrams that carry them are the same for every
+    // range containing zero, and 1..=1 narrows them.
+    let (no_spectator, spectator_only) = generate(2, 0..=0);
+    assert!(!no_spectator.is_empty() && spectator_only == zero);
+    assert_eq!(generate(2, 0..=1).0, no_spectator);
+    assert!(generate(2, 1..=1).0.is_subset(&no_spectator));
 }
 
 #[test]
