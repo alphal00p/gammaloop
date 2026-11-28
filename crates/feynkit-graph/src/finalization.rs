@@ -478,6 +478,7 @@ impl FeynmanDiagramBuilder {
             loop_momentum_basis: Arc::clone(&UNROUTED_BASIS),
             cuts: self.cuts,
             topology_threshold_candidates: self.topology_threshold_candidates,
+            spectator_cuts: self.spectator_cuts,
             validation: OnceLock::new(),
             routing_validation: OnceLock::new(),
         };
@@ -485,9 +486,11 @@ impl FeynmanDiagramBuilder {
         for tensor in [&mut diagram.numerator_prefactor, &mut diagram.projector] {
             translate(tensor)?;
         }
-        // Only cross sections have cuts and threshold candidates.
+        // Only cross sections have cuts, threshold candidates and spectator cuts.
         if let Some(frame) = &frame
-            && !(diagram.cuts.is_empty() && diagram.topology_threshold_candidates.is_empty())
+            && !(diagram.cuts.is_empty()
+                && diagram.topology_threshold_candidates.is_empty()
+                && diagram.spectator_cuts.is_empty())
         {
             let mut incoming = BTreeSet::new();
             let mut outgoing = BTreeSet::new();
@@ -1175,10 +1178,22 @@ impl FeynmanDiagram {
             candidate.cut.sort();
             candidate.cut.dedup();
         }
+        // Spectator cuts list internal crossings only; their spectators are already named by
+        // external connection, with incoming legs on the left as the generator enumerates them.
+        for spectator_cut in &mut self.spectator_cuts {
+            spectator_cut.cut = spectator_cut
+                .cut
+                .iter()
+                .map(native)
+                .collect::<Result<Vec<_>, _>>()?;
+            spectator_cut.normalize();
+        }
         self.cuts.sort();
         self.cuts.dedup();
         self.topology_threshold_candidates.sort();
         self.topology_threshold_candidates.dedup();
+        self.spectator_cuts.sort();
+        self.spectator_cuts.dedup();
         Ok(())
     }
 }
