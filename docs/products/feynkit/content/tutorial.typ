@@ -125,8 +125,12 @@ forward = process.cross_section(
 The cross-section result contains sewn forward diagrams and cut metadata; phase-space
 integration is a later operation. A two-particle tree cut requires one forward loop.
 The example explicitly preserves a one-blob, zero-spectator cut policy; these restrictions
-are not defaults. `into_amplitude()` rejects incomplete or empty output rather than
-presenting an incomplete coherent sum. It also rejects already-sewn forward diagrams.
+are not defaults. An unrestricted or zero spectator range generates no graph that only a
+spectator cut selects. A bounded range admitting spectators also generates those graphs,
+as GammaLoop main does, as selection-only diagrams: they carry the spectator cuts that
+selected them instead of physical cuts. `into_amplitude()` rejects incomplete or empty
+output rather than presenting an incomplete coherent sum. It also rejects already-sewn
+forward and selection-only diagrams.
 
 Identical final-state particles of a cross section are cut edges, already counted by graph
 automorphisms, so cross-section requests reject `Symmetrize.FINAL`.

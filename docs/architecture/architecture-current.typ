@@ -441,8 +441,13 @@ An edge mass override changes its propagator denominator, while a numerator
 filled from the model keeps the model mass. Overrides are installed before the parameter and energy map
 is built; overridden mass evaluators use that completed parameter layout.
 Selection-only cross-section diagrams retain the spectator cuts that selected
-them. They support listing and canonical DOT/JSON export, while integrand
-generation rejects them. Import infers final states from physical cuts only
+them. They are generated only for a bounded spectator range admitting spectators,
+as on main. They support listing, grouping, canonical DOT/JSON export and saved
+states. Having no physical Cutkosky cut, they are left out of integrand
+generation and contribute zero; integrand generation fails when every graph is
+selection-only, and amplitude construction rejects them. Main also selects no
+Cutkosky cut for them, but preprocesses them and panics on their empty cut
+groups. Import infers final states from physical cuts only
 and never from selection metadata. A file in which every graph is
 selection-only therefore needs an explicit `--process-spec`; a file that also
 contains graphs with physical cuts reimports without one.

@@ -268,7 +268,10 @@ anchor = "impl Request {"
 # symmetrized amplitude orbits carry their leg-permutation multiplicity, forced cuts
 # resolve against the whole routed set before selection, and the report counts
 # spectator-only cross-section graphs. Stage ownership, order and persistence are unchanged.
-digest = "ae23c670c5bcea0bd8a6731eebf7909aff99542e"
+# No-impact attestation 2026-11-26 (spectator-only graphs; pending owner confirmation):
+# beam-exchange orbit keys also compare the spectator cuts of selection-only diagrams.
+# Stage ownership, order and persistence are unchanged.
+digest = "170c3736c997a9e5d382be79a48f6d2cc0df95d9"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -357,7 +360,12 @@ anchor = "pub struct FeynmanDiagram {"
 # threshold-candidate validation recovers the side of removed initial-state crowns and
 # excludes fixed bridges, in this set-based check and its dense twin. FeynmanDiagram
 # ownership, serialization and cut/threshold metadata decoding are unchanged.
-digest = "dac1715ff00fea124e3a9e94c911fc262949549d"
+# Attestation 2026-11-26 (spectator-only graphs; pending owner review): a sewn
+# diagram without physical cuts is valid only as a selection-only diagram carrying the
+# spectator cuts that selected it, as the architecture's selection-only paragraph records.
+# JSON and DOT carry them as an optional field omitted when empty, and they enter the
+# canonical form; diagrams with physical cuts serialize and identify as before.
+digest = "1a4d088bc9d961126a9f75d4b1f37c8590f755da"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
