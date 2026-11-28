@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     ops::RangeInclusive,
+    str::FromStr,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -16,6 +17,7 @@ use symbolica::{
     graph::Graph,
     parser::ParseSettings,
 };
+use thiserror::Error;
 
 use crate::{EdgeColor, NodeColor, ParticleSelector, SelectorError, VertexSelector};
 
@@ -70,6 +72,113 @@ pub enum NumeratorGrouping {
     Identical(GraphGroupingOptions),
     UpToSign(GraphGroupingOptions),
     UpToScalar(GraphGroupingOptions),
+}
+
+/// How the Grassmann sign of an amplitude diagram enters its overall factor.
+///
+/// The *chain* convention is the one FeynKit always used: a factor
+/// `InternalFermionLoopSign(-1)` per odd number of closed fermion and ghost
+/// loops, and `ExternalFermionOrderingSign(±1)`, the parity of the external
+/// legs relative to the pairs (antiparticle, particle) of the open chains. It
+/// is defined only when the Grassmann-odd lines form non-branching chains
+/// whose open ends are a particle and an antiparticle.
+///
+/// The *Wick* convention is one global sign `GrassmannSign(±1)` (report
+/// `eq:m-Gamma`): the parity of the permutation that takes the odd fields of
+/// every vertex, in its declared monomial order
+/// (`feynkit_model::VertexRule::odd_leg_order`), to the propagator pairs
+/// `(φ, φ̄)` followed by the external odd legs in the order of
+/// [`GenerationOptions::grassmann_leg_order`]. It is defined for any vertex,
+/// including vertices with three odd legs and BRST-source vertices, and
+/// equals the chain sign wherever that is defined and the model keeps the
+/// version-1 conventions.
+///
+/// # Examples
+///
+/// ```
+/// use feynkit_generator::{GenerationOptions, GrassmannSignMode};
+///
+/// let mode: GrassmannSignMode = "wick".parse()?;
+/// assert_eq!(mode, GrassmannSignMode::Wick);
+/// assert_eq!(GrassmannSignMode::default().to_string(), "auto");
+/// let options = GenerationOptions::default().grassmann_signs(mode);
+/// assert_eq!(options.grassmann_sign_mode(), GrassmannSignMode::Wick);
+/// # Ok::<(), feynkit_generator::UnknownGrassmannSignMode>(())
+/// ```
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    bincode_trait_derive::Encode,
+    bincode_trait_derive::Decode,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum GrassmannSignMode {
+    /// The chain factors where they are defined and agree with the Wick sign
+    /// (so version-1 models keep their output), the Wick sign otherwise and
+    /// whenever an external leg order is given.
+    #[default]
+    Auto,
+    /// Always the global Wick sign.
+    Wick,
+    /// Always the chain factors; generation fails where they are undefined.
+    Chain,
+}
+
+impl GrassmannSignMode {
+    const NAMES: [(Self, &'static str); 3] = [
+        (Self::Auto, "auto"),
+        (Self::Wick, "wick"),
+        (Self::Chain, "chain"),
+    ];
+
+    fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
+}
+
+impl fmt::Display for GrassmannSignMode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (_, name) = Self::NAMES
+            .iter()
+            .find(|(mode, _)| mode == self)
+            .expect("every mode has a name");
+        formatter.write_str(name)
+    }
+}
+
+/// A name that is not one of `auto`, `wick` or `chain`.
+///
+/// # Examples
+///
+/// ```
+/// use feynkit_generator::GrassmannSignMode;
+///
+/// let error = "global".parse::<GrassmannSignMode>().unwrap_err();
+/// assert!(error.to_string().contains("global"));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("unknown Grassmann sign mode '{0}'; expected 'auto', 'wick' or 'chain'")]
+pub struct UnknownGrassmannSignMode(pub String);
+
+impl FromStr for GrassmannSignMode {
+    type Err = UnknownGrassmannSignMode;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::NAMES
+            .iter()
+            .find(|(_, known)| *known == name)
+            .map(|(mode, _)| *mode)
+            .ok_or_else(|| UnknownGrassmannSignMode(name.to_owned()))
+    }
 }
 
 #[derive(
@@ -373,6 +482,8 @@ pub struct GenerationOptions {
     pub(crate) forced_cuts: Vec<BTreeSet<EdgeId>>,
     pub(crate) numerator_prefactor: Atom,
     pub(crate) projector: Option<Atom>,
+    pub(crate) grassmann_signs: GrassmannSignMode,
+    pub(crate) grassmann_leg_order: Option<Vec<usize>>,
     pub(crate) cancellation: CancellationToken,
     pub(crate) cancellation_check: Option<CancellationCheck>,
     pub(crate) progress: Option<ProgressCallback>,
@@ -416,6 +527,12 @@ struct GenerationOptionsPersistent {
     forced_cuts: Vec<BTreeSet<usize>>,
     numerator_prefactor: String,
     projector: Option<String>,
+    // Omitted from JSON at their defaults, so earlier option files and their
+    // JSON stay unchanged; bincode encodes them after the earlier fields.
+    #[serde(default, skip_serializing_if = "GrassmannSignMode::is_auto")]
+    grassmann_signs: GrassmannSignMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grassmann_leg_order: Option<Vec<usize>>,
 }
 
 impl From<&GenerationOptions> for GenerationOptionsPersistent {
@@ -467,6 +584,8 @@ impl From<&GenerationOptions> for GenerationOptionsPersistent {
                 .projector
                 .as_ref()
                 .map(AtomCore::to_canonical_string),
+            grassmann_signs: options.grassmann_signs,
+            grassmann_leg_order: options.grassmann_leg_order.clone(),
         }
     }
 }
@@ -545,6 +664,8 @@ impl Default for GenerationOptions {
             forced_cuts: Vec::new(),
             numerator_prefactor: Atom::one(),
             projector: None,
+            grassmann_signs: GrassmannSignMode::Auto,
+            grassmann_leg_order: None,
             cancellation: CancellationToken::new(),
             cancellation_check: None,
             progress: None,
@@ -680,6 +801,8 @@ impl GenerationOptions {
                 .projector
                 .map(|projector| parse(projector, "projector"))
                 .transpose()?,
+            grassmann_signs: persistent.grassmann_signs,
+            grassmann_leg_order: persistent.grassmann_leg_order,
             cancellation: CancellationToken::new(),
             cancellation_check: None,
             progress: None,
@@ -758,6 +881,8 @@ impl fmt::Debug for GenerationOptions {
             .field("forced_cuts", &self.forced_cuts)
             .field("numerator_prefactor", &self.numerator_prefactor)
             .field("projector", &self.projector)
+            .field("grassmann_signs", &self.grassmann_signs)
+            .field("grassmann_leg_order", &self.grassmann_leg_order)
             .field("cancelled", &self.cancellation.is_cancelled())
             .field("cancellation_check", &self.cancellation_check.is_some())
             .field("progress", &self.progress.is_some())
@@ -989,6 +1114,75 @@ impl GenerationOptions {
     pub fn projector(mut self, projector: Atom) -> Self {
         self.projector = Some(projector);
         self
+    }
+
+    /// Select how Grassmann signs enter the overall factors; see
+    /// [`GrassmannSignMode`]. The default is [`GrassmannSignMode::Auto`].
+    ///
+    /// # Examples
+    ///
+    /// See [`GrassmannSignMode`].
+    ///
+    /// ```
+    /// use feynkit_generator::{GenerationOptions, GrassmannSignMode};
+    ///
+    /// let options = GenerationOptions::default().grassmann_signs(GrassmannSignMode::Chain);
+    /// assert_eq!(options.grassmann_sign_mode(), GrassmannSignMode::Chain);
+    /// ```
+    pub fn grassmann_signs(mut self, mode: GrassmannSignMode) -> Self {
+        self.grassmann_signs = mode;
+        self
+    }
+
+    /// The selected Grassmann sign convention.
+    ///
+    /// # Examples
+    ///
+    /// See [`GenerationOptions::grassmann_signs`].
+    ///
+    /// ```
+    /// use feynkit_generator::{GenerationOptions, GrassmannSignMode};
+    ///
+    /// assert_eq!(GenerationOptions::default().grassmann_sign_mode(), GrassmannSignMode::Auto);
+    /// ```
+    pub fn grassmann_sign_mode(&self) -> GrassmannSignMode {
+        self.grassmann_signs
+    }
+
+    /// The order `Φ_1 … Φ_n` of the external legs in the Wick sign, as process
+    /// leg indices (incoming legs first, then outgoing, from zero); it must be
+    /// a permutation of all legs. Only the Grassmann-odd legs matter. Without
+    /// it the process order is used. Giving an order selects the Wick sign
+    /// under [`GrassmannSignMode::Auto`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_generator::GenerationOptions;
+    ///
+    /// // Gamma_{omega Psibar Psi} for the process (omega, Psi) -> Psi:
+    /// // the outgoing leg 2 is Psibar and comes second.
+    /// let options = GenerationOptions::default().grassmann_leg_order([0, 2, 1]);
+    /// assert_eq!(options.grassmann_legs(), Some(&[0, 2, 1][..]));
+    /// ```
+    pub fn grassmann_leg_order(mut self, legs: impl IntoIterator<Item = usize>) -> Self {
+        self.grassmann_leg_order = Some(legs.into_iter().collect());
+        self
+    }
+
+    /// The explicit external leg order of the Wick sign, if one was given.
+    ///
+    /// # Examples
+    ///
+    /// See [`GenerationOptions::grassmann_leg_order`].
+    ///
+    /// ```
+    /// use feynkit_generator::GenerationOptions;
+    ///
+    /// assert_eq!(GenerationOptions::default().grassmann_legs(), None);
+    /// ```
+    pub fn grassmann_legs(&self) -> Option<&[usize]> {
+        self.grassmann_leg_order.as_deref()
     }
 
     pub fn cancellation_token(mut self, token: CancellationToken) -> Self {
