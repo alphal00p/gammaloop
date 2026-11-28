@@ -14,6 +14,10 @@
 //!   each of its elements once (a radicand that is not a proven prime is outside the domain);
 //! - the variables (symbols, functions, those square roots and `i`) are ordered by their
 //!   canonical strings, which do not depend on the order in which symbols were registered;
+//! - a function atom, such as a conjugate or a momentum component, is one opaque variable,
+//!   identified by how Symbolica writes it once the radicals are combined: the writer never
+//!   rewrites its arguments, so two arguments of equal value written differently are different
+//!   variables;
 //! - the scalar is `N / D` with `N` and `D` integer polynomials without a common factor, `D`
 //!   free of square roots and of `i` (the denominator is rationalized) and with a positive
 //!   leading coefficient in the lexicographic order of those variables;
@@ -300,9 +304,12 @@ fn square_root_base(base: AtomView<'_>) -> Option<(i64, i64)> {
 }
 
 /// `scalar` with every complex number `a + b i` written `a + b I` and every power
-/// `(n/d)^(k/2)` written `R_n^k R_d^(-k)`, with `I` and `R` the [`Placeholders`].
+/// `(n/d)^(k/2)` written `R_n^k R_d^(-k)`, with `I` and `R` the [`Placeholders`]. A function
+/// atom is one variable of the scalar ([`Variables::collect`]), so it is kept whole: a root or a
+/// complex number among its arguments belongs to that variable.
 fn with_root_variables(scalar: &Atom, placeholders: &Placeholders) -> Atom {
     scalar.replace_map(|view, _, out| match view {
+        AtomView::Fun(_) => **out = view.to_owned(),
         AtomView::Num(number) => {
             if let Coefficient::Complex(number) = number.get_coeff_view().to_owned()
                 && !number.im.is_zero()
