@@ -6,8 +6,8 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Neg;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_graph::symbols;
@@ -34,13 +34,15 @@ use spenso::network::parsing::{
     ParseSettings as TensorParseSettings, ShadowedStructure, ShorthandParsing,
 };
 use spenso::network::store::NetworkStore;
+use spenso::network::tags::SPENSO_TAG;
 use spenso::network::{MinResultRank, Network, Sequential};
 use spenso::shadowing::{Collectable, TensorCollectFilter};
 use spenso::structure::Canonicalized;
-use spenso::structure::abstract_index::AbstractIndex;
+use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
 use spenso::structure::partial::{PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
 use spenso::structure::slot::{AbsInd, DummyAind, IsAbstractSlot, ParseableAind, SlotError};
+use spenso::symbolica_init::SymbolicaInitLazy;
 use spenso::tensors::data::{DataTensor, StorageTensor};
 use spenso::tensors::parametric::ParamTensor;
 use spenso_hep_lib::{
@@ -1340,6 +1342,20 @@ fn comparison_frame(
 /// loop momenta by basis position and external momenta by physical connection,
 /// matching the normalization that historically preceded numerator
 /// comparison.
+/// GammaLoop's spatial edge momentum `Q3(e, x)`, the spatial part of `Q(e, x)`.
+const SPATIAL_MOMENTUM: &str = "gammalooprs::Q3";
+
+/// The time direction `n(0, x) = (1, 0, 0, 0)` in the sampled components of a four-vector.
+fn time_direction() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| {
+        symbol!(
+            "feynkit_generator::time_direction",
+            tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
+        )
+    });
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
 fn normalize_momentum_routing(
     diagram: &FeynmanDiagram,
     source: &SymbolicTensor<PartialStructure>,
@@ -1350,6 +1366,34 @@ fn normalize_momentum_routing(
         .edges()
         .filter_map(|(id, _, edge)| edge.external.as_ref().map(|leg| (id, leg.connection)))
         .collect::<BTreeMap<_, _>>();
+    // The spatial part Q3(e, x) = (0, q_e) of an edge momentum is routed and relabelled with
+    // it: Q3(e, x) = Q(e, x) - Q(e, cind(0)) n(x), with n the time direction of the sampled
+    // components. GammaLoop owns the Q3 symbol, so it is recognised by name.
+    numerator = numerator.replace_map(|term, _, output| {
+        let AtomView::Fun(function) = term else {
+            return;
+        };
+        if function.get_symbol().get_name() != SPATIAL_MOMENTUM || function.get_nargs() != 2 {
+            return;
+        }
+        let mut arguments = function.iter();
+        let (edge, slot) = (arguments.next(), arguments.next());
+        let (Some(edge), Some(slot)) = (edge, slot) else {
+            return;
+        };
+        let momentum = |slot: AtomView<'_>| {
+            FunctionBuilder::new(kinematics_symbols::momentum())
+                .add_arg(edge)
+                .add_arg(slot)
+                .finish()
+        };
+        let time = AIND_SYMBOLS.cind.call_args([0_i64]);
+        let direction = FunctionBuilder::new(time_direction())
+            .add_arg(Atom::Zero)
+            .add_arg(slot)
+            .finish();
+        **output = momentum(slot) - momentum(time.as_view()) * direction;
+    });
     numerator = basis.route_expression(&numerator);
     let args = symbol!("feynkit_generator::routing_args___");
     let replacements = basis
@@ -2408,6 +2452,14 @@ fn tensor_sample_library(
     let mut library = GroupingTensorLibrary::new();
     library.update_ids();
     insert_dirac_tensors(&mut library);
+    // The time direction that separates a spatial momentum from its edge momentum.
+    insert_vector(
+        &mut library,
+        time_direction(),
+        Atom::Zero,
+        [1, 0, 0, 0].map(Atom::num).to_vec(),
+        sample,
+    )?;
 
     for loop_index in 0..diagram.loop_momentum_basis().loop_edges.len() {
         insert_sample_vector(
@@ -2555,7 +2607,6 @@ fn insert_sample_vector(
     options: &GraphGroupingOptions,
     sample: usize,
 ) -> Result<(), GroupingError> {
-    let key = ExplicitKey::from_iter([Minkowski {}.new_rep(4)], head, Some(vec![argument]));
     let data = (0..4)
         .map(|component| {
             let component_label = format!("{label}:{component}");
@@ -2570,6 +2621,18 @@ fn insert_sample_vector(
             }
         })
         .collect();
+    insert_vector(library, head, argument, data, sample)
+}
+
+/// Insert the four-vector `head(argument, mink(4, ·))` with the components `data`.
+fn insert_vector(
+    library: &mut GroupingTensorLibrary,
+    head: Symbol,
+    argument: Atom,
+    data: Vec<Atom>,
+    sample: usize,
+) -> Result<(), GroupingError> {
+    let key = ExplicitKey::from_iter([Minkowski {}.new_rep(4)], head, Some(vec![argument]));
     let tensor = ParamTensor::from_dense(key.into_canonical(), data).map_err(|error| {
         GroupingError::TensorEvaluation {
             diagram: Some("sample library".to_owned()),
@@ -3894,6 +3957,131 @@ mod tests {
             None
         );
         assert_eq!(lazy.evaluated.len(), 1);
+    }
+
+    /// A bubble of a phi and a chi line whose numerator is `head(e, x)` on the phi line `e`,
+    /// which carries the loop momentum, contracted with the incoming polarization. The phi
+    /// line is inserted first or second, so its edge label differs between the variants.
+    fn spatial_bubble(
+        model: &Arc<Model>,
+        name: &str,
+        head: Symbol,
+        phi_first: bool,
+    ) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let vector = || DiagramEdge::new(particle(model, 21), false);
+        let incoming = builder.add_leg(
+            left,
+            Flow::Sink,
+            vector(),
+            leg("in", 0, ExternalState::Incoming, 0),
+        );
+        builder.add_leg(
+            right,
+            Flow::Source,
+            vector(),
+            leg("out", 1, ExternalState::Outgoing, 1),
+        );
+        let mut line =
+            |pdg| builder.add_edge(left, right, DiagramEdge::new(particle(model, pdg), false));
+        let phi = if phi_first {
+            let phi = line(25);
+            line(35);
+            phi
+        } else {
+            line(35);
+            line(25)
+        };
+        let endpoint = feynkit_graph::symbols::hedge_index().call(((2 * incoming.0 + 1) as i64, 1));
+        let index = Minkowski {}.new_rep(4).to_symbolic([endpoint]);
+        let numerator = FunctionBuilder::new(head)
+            .add_arg(phi.0 as i64)
+            .add_arg(index.clone())
+            .finish();
+        let projector = FunctionBuilder::new(feynkit_graph::symbols::epsilon())
+            .add_arg(incoming.0 as i64)
+            .add_arg(index)
+            .finish();
+        let admit = |atom| feynkit_graph::NumeratorInterface::admit(atom, None).unwrap();
+        let diagram = builder
+            .builder
+            .numerator(admit(numerator))
+            .projector(admit(projector))
+            .build()
+            .unwrap();
+        // Building lists the legs first, so it keeps the labels that the numerator names.
+        let built = diagram
+            .edges()
+            .find(|(_, _, edge)| edge.external.is_none() && edge.particle == particle(model, 25))
+            .unwrap()
+            .0;
+        assert_eq!(built, phi);
+        diagram.with_loop_momentum_edges(&[phi]).unwrap()
+    }
+
+    #[test]
+    fn spatial_momenta_are_routed_like_edge_momenta() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        // GammaLoop owns the spatial momentum, a rank-one tensor; name it as GammaLoop does.
+        let spatial = symbol!(
+            SPATIAL_MOMENTUM,
+            tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
+        );
+        let group = |diagrams: Vec<FeynmanDiagram>| {
+            group_diagrams(
+                diagrams.into_iter().map(DiagramPair::Shared).collect(),
+                &model,
+                &Grouping::Identical(options.clone()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        };
+        // The loop line carries the same routed momentum k in both variants, so q and its
+        // spatial part are each the same numerator whatever the line's label.
+        for head in [kinematics_symbols::momentum(), spatial] {
+            let variants = [false, true].map(|phi_first| {
+                spatial_bubble(
+                    &model,
+                    &format!("g{}", u8::from(phi_first)),
+                    head,
+                    phi_first,
+                )
+            });
+            assert_ne!(
+                variants[0].loop_momentum_basis().loop_edges,
+                variants[1].loop_momentum_basis().loop_edges
+            );
+            let grouped = group(variants.to_vec());
+            assert_eq!(grouped.groups.len(), 1, "{head}");
+            assert_eq!(grouped.groups[0].members.len(), 2, "{head}");
+        }
+        // The spatial part is not the momentum itself.
+        let grouped = group(vec![
+            spatial_bubble(&model, "g0", kinematics_symbols::momentum(), false),
+            spatial_bubble(&model, "g1", spatial, true),
+        ]);
+        assert_eq!(grouped.groups.len(), 2);
+        // Routing leaves no spatial momentum behind: its edge label is resolved.
+        let diagram = spatial_bubble(&model, "g2", spatial, true);
+        let projected = diagram
+            .numerator()
+            .unwrap()
+            .multiply(diagram.projector())
+            .unwrap();
+        let routed = super::normalize_momentum_routing(&diagram, &projected).unwrap();
+        assert!(!routed.expression().contains_symbol(spatial));
+        assert!(routed.expression().contains_symbol(time_direction()));
     }
 
     #[test]
