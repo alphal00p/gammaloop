@@ -94,6 +94,10 @@ use serde_json::json;
 mod main_generation_regressions;
 
 #[cfg(test)]
+#[path = "stack_review_parity.rs"]
+mod stack_review_parity;
+
+#[cfg(test)]
 pub(crate) mod cp_merge_diagnostic;
 
 #[derive(Debug, Error)]
@@ -4669,7 +4673,7 @@ mod tests {
         ]
     }
 
-    fn scalar_model() -> Model {
+    pub(super) fn scalar_model() -> Model {
         Model::from_json(
             r#"{
                 "name":"phi3",
@@ -4701,7 +4705,7 @@ mod tests {
         .unwrap()
     }
 
-    fn fermion_model() -> Model {
+    pub(super) fn fermion_model() -> Model {
         Model::from_json(
             r#"{
                 "name":"toy_qed",
@@ -4814,7 +4818,7 @@ mod tests {
         .unwrap()
     }
 
-    fn standard_model() -> Model {
+    pub(super) fn standard_model() -> Model {
         Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap()
     }
 
@@ -4822,7 +4826,7 @@ mod tests {
         Process::new([22_i64], [22_i64])
     }
 
-    fn scalar_cross_section_process() -> Process {
+    pub(super) fn scalar_cross_section_process() -> Process {
         Process::new(["phi", "phi"], ["phi", "phi"])
     }
 
