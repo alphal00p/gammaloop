@@ -6,13 +6,15 @@
 //! different chain notations, depending on whether its labels or the pool
 //! dummies `d_n` were created first, and on the order of the labels.
 
+use crate::tensor::{AlgebraSettings, ContractSettings};
 use itertools::Itertools;
 use spenso::dind;
 use spenso::network::library::symbolic::ETS;
+use std::env;
+use std::process::Command;
 use symbolica::id::Replacement;
 
 use super::*;
-use crate::tensor::{AlgebraSettings, ContractSettings};
 
 /// SU(3) colour slots of the labels `scope::name`.
 struct Labels(String);
@@ -268,7 +270,25 @@ fn canonical(expression: Atom) -> Atom {
 /// pool dummies and once after them, simplifies to the same result.
 #[test]
 fn colour_results_are_independent_of_label_order() {
-    test_initialize();
+    const MODE: &str = "IDENSO_COLOUR_LABEL_ORDER_POOL";
+    let Ok(position) = env::var(MODE) else {
+        // Symbol registration is process-global. Separate children ensure the
+        // before-pool case runs before any other test initializes the dummies.
+        for position in ["before", "after"] {
+            let status = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "color::test::label_order::colour_results_are_independent_of_label_order",
+                    "--nocapture",
+                ])
+                .env(MODE, position)
+                .status()
+                .unwrap();
+            assert!(status.success(), "label-order child {position} failed");
+        }
+        return;
+    };
+    assert!(position == "before" || position == "after");
     let cases = cases();
     let scopes = |position: &str| {
         cases
@@ -289,11 +309,19 @@ fn colour_results_are_independent_of_label_order() {
             })
             .collect::<Vec<_>>()
     };
-    let before_pool = scopes("before");
-    for index in 0..32 {
-        let _ = Atom::from(AbstractIndex::Dummy(index));
+    let warm_pool = || {
+        for index in 0..32 {
+            let _ = Atom::from(AbstractIndex::Dummy(index));
+        }
+    };
+    if position == "after" {
+        warm_pool();
     }
-    let after_pool = scopes("after");
+    let labels_by_case = scopes(&position);
+    if position == "before" {
+        warm_pool();
+    }
+    test_initialize();
     let settings = AlgebraSettings {
         color: Some(ColorSimplifySettings::default()),
         ..Default::default()
@@ -301,12 +329,20 @@ fn colour_results_are_independent_of_label_order() {
     let common = Labels("label_order".into());
     for (index, case) in cases.iter().enumerate() {
         let expected = (case.expected)(&common);
-        for labels in before_pool[index].iter().chain(&after_pool[index]) {
-            let result = SymbolicTensor::infer((case.build)(labels))
-                .unwrap()
-                .simplify_algebra(&settings)
-                .unwrap()
-                .into_expression();
+        for labels in &labels_by_case[index] {
+            let source = SymbolicTensor::infer((case.build)(labels)).unwrap();
+            let reduced = source.simplify_algebra(&settings).unwrap();
+            assert_eq!(source.structure(), reduced.structure(), "{}", case.name);
+            let retained = reduced.explicit_indices().unwrap().collect::<Vec<_>>();
+            assert!(
+                source
+                    .explicit_indices()
+                    .unwrap()
+                    .all(|index| retained.contains(&index)),
+                "{} lost index history",
+                case.name
+            );
+            let result = reduced.into_expression();
             let relabelled = result.replace_multiple(
                 case.labels
                     .iter()
