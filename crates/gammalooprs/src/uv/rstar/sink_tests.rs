@@ -1232,14 +1232,19 @@ fn r16_1_a_reciprocal_whose_constant_terms_cancel_is_valued_exactly() -> Result<
         record.insertions.iter().position(|i| i.vertex == 3).ok_or_else(|| eyre!("no insertion at vertex 3"))?,
     );
     record.insertions[hole].coefficient = (&record.insertions[hole].coefficient * &eps).expand();
-    record.insertions[hole].factor = eps.pow(Atom::num(-1)) * &record.insertions[hole].factor;
+    // lane-rows2: the hole in the owner's static form, ε^(-1) C × (the fixture's
+    // ε-free factor), C a static scalar of series 1 exact through ε^0 (the
+    // certificate reads the hole from the scalar's data, review 15 finding 1)
+    let fixture_hole = record.insertions[hole].factor.clone();
+    record.insertions[hole].factor = super::insertions::static_scalar(&eps.pow(Atom::num(-1)), 0)? * &fixture_hole;
     ensure!(!record.insertions[hole].coefficient.contains_symbol(epsilon), "the hole coefficient kept its ε");
     let prefactor = record.prefactor.total();
     let holes = [(3usize, 1usize, 0usize)];
     let u = (Atom::num(4) - Atom::var(record.dimension)) / Atom::num(2);
     let hidden = (Atom::num(1) - Atom::num(1) / (Atom::num(1) + &u)) * (Atom::num(1) + &u);
     let old_ct = record.insertions[ct].coefficient.clone();
-    let old_hole = record.insertions[hole].factor.clone();
+    // the hole's explicit value (the completions below are lowered as exact inputs)
+    let old_hole = eps.pow(Atom::num(-1)) * &fixture_hole;
     let lower = |record: &vakint::p_integral::factorized::FactorizedNumerator, certificate: InputCertificate| {
         let mut options = LowerOptions::default();
         options.inputs = InputValidity::PerInput(vec![certificate]);
