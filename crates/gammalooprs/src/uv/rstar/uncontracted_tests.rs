@@ -1294,8 +1294,11 @@ fn k1_on_equals_off_l4_100() -> Result<()> {
 /// and `log(μᵣ²)` times `Q(1) - Q(2) - Q(3)`, a momentum-conservation zero
 /// at the `ct:` node), the other children as computed. The root remainder
 /// {2,3} with that child contracted is emitted with `conserved=1` (no
-/// `insertion_mass_symbol` decline), evaluated by vakint and, in check
-/// mode, equal to today's value of the same Δ; mode on == off.
+/// `insertion_mass_symbol` decline), evaluated by vakint, and the value
+/// equals the one with the computed Δ (mode on both times: the comparison
+/// with the removed GammaLoop-side contracting route is rewritten against
+/// the computed Δ, which differs from the dumped one by the
+/// momentum-conservation zero only).
 #[test]
 fn conservation_on_l3_016() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
@@ -1314,13 +1317,27 @@ fn conservation_on_l3_016() -> Result<()> {
             .find(|support| super::plan::uv_child_edge_ids(&graph, support) == [4, 5, 6, 7, 8])
             .cloned()
             .ok_or_else(|| eyre!("L3 016 has no child {{4,5,6,7,8}}"))?;
-        let dumped = parse(include_str!("testdata/u7a/l3-016-delta.txt").trim());
+        let computed = children.clone();
+        // the dump (2026-11-21, U7a era) is today's Δ only up to conventions; its
+        // momentum-conservation zero Z = Δ_old − Δ_old|Q(1)->Q(2)+Q(3) (the mass
+        // and scale logs times Q(1) − Q(2) − Q(3) at the ct: node) is what the
+        // conservation step must remove: the child enters as today's Δ + Z
+        let old = parse(include_str!("testdata/u7a/l3-016-delta.txt").trim());
+        let conserved_q1 = old
+            .replace(function!(GS.emr_mom, 1, W_.x___))
+            .with(function!(GS.emr_mom, 2, W_.x___) + function!(GS.emr_mom, 3, W_.x___));
+        let zero = (&old - conserved_q1).expand();
+        ensure!(
+            zero.contains_symbol(symbol!("rstar_mass_squared"; Scalar)),
+            "L3 016: the dump's conservation zero carries no mass log"
+        );
+        let dumped = (&children[&support] + &zero).expand();
         children.insert(support, dumped);
         let closed_root = beta_normalization(&graph);
         let callback = |tensor: &Atom| -> Result<Atom> {
             Ok(tensor.replace_multiple(&closed_root.external_routing) * &closed_root.factor)
         };
-        let run = |switch: Switch| {
+        let run = |switch: Switch, children: &BTreeMap<linnet::half_edge::subgraph::SuBitGraph, Atom>| {
             let (value, captured) = with_switch(switch, || {
                 with_strict(true, || {
                     with_boundary_mode(BoundaryMode::On, false, || {
@@ -1340,9 +1357,8 @@ fn conservation_on_l3_016() -> Result<()> {
             });
             value.map(|value| (value, captured))
         };
-        let (off, nothing) = run(Switch::OFF)?;
-        ensure!(nothing.is_empty());
-        let (on, captured) = run(Switch::new(Mode::On, &ROOT_CHILD))?;
+        let (reference, _) = run(Switch::new(Mode::On, &ROOT_CHILD), &computed)?;
+        let (on, captured) = run(Switch::new(Mode::On, &ROOT_CHILD), &children)?;
         expect_outcomes("L3 016 on", &captured, &[])?;
         let conserved = captured
             .iter()
@@ -1370,7 +1386,7 @@ fn conservation_on_l3_016() -> Result<()> {
                 .all(|i| !i.coefficient.contains_symbol(mass) && !i.factor.contains_symbol(mass)),
             "L3 016: a mass symbol survives in the record's insertion\n{text}"
         );
-        ensure!(atoms_agree(&on, &off), "L3 016: mode on differs from off");
+        ensure!(atoms_agree(&on, &reference), "L3 016: the dumped Δ's value differs from the computed Δ's");
         Ok(())
     })
 }

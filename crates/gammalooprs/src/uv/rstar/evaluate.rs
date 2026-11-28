@@ -582,18 +582,25 @@ impl RStarPlan {
         closed_root: &ClosedRootNormalization,
         children: BTreeMap<SuBitGraph, Atom>,
     ) -> Result<Atom> {
+        // the production projection object (as projected_counterterm_closing_root_scalar):
+        // the typed form on closed scalars, the callback elsewhere, and the typed root
+        // recorded, so the depth certificate reads the certified form (a bare callback
+        // is an opaque projector: depth_refused:opaque_projector under the strict scope)
+        let typed = TypedRoot::on_closed_scalars(closed_root, RootClosure::Metric);
+        let projection = |tensor: &Atom| typed.project(tensor, root_normalization);
         let mut evaluation = Evaluation::new(
             self,
             graph,
             model,
             vakint,
             uv_settings,
-            Some(root_normalization),
+            Some(&projection),
             Some(children),
             ChildMass::Reference,
         )?
         .closing_root()?;
         evaluation.closed_root = Some(closed_root);
+        evaluation.typed_root = Some(typed.clone());
         evaluation.counterterm()
     }
 
