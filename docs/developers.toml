@@ -420,7 +420,11 @@ anchor = "pub struct FeynmanDiagram {"
 # No-impact attestation 2026-11-28 (rebase onto the published stack; pending owner
 # confirmation): initialization registers Q3 with the other momentum carriers.
 # FeynmanDiagram ownership, serialization and cut metadata are unchanged.
-digest = "052fa2c0dc22914ce96113d7ba79e66a6a0638c2"
+# No-impact attestation 2026-11-28 (explicit vertex numerators; pending owner
+# confirmation): a compact DOT vertex with an explicit numerator records the interaction its
+# particles match only when int_id names it. FeynmanDiagram ownership, serialization and cut
+# metadata are unchanged.
+digest = "b61ef5cb58fc7d76452d9af10ca34c3e5ce4c691"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"

@@ -548,7 +548,10 @@ impl FeynmanDiagram {
     /// Match every vertex to a model interaction and assign its endpoint slots in the
     /// interaction's leg order. Dummy edges take the slots after the legs. A vertex
     /// with an explicit numerator may match no interaction; its slots then follow
-    /// the incident half-edges.
+    /// the incident half-edges. An explicit numerator replaces the interaction's
+    /// Feynman rule, so a matched interaction is recorded for such a vertex only when
+    /// `int_id` names it; otherwise it orders the slots alone, and nothing downstream
+    /// reads a rule that the numerator does not come from.
     fn assign_compact_interactions(
         model: &Model,
         parsed: &DotGraph,
@@ -603,7 +606,10 @@ impl FeynmanDiagram {
             let mut slots = Vec::new();
             match matches.as_slice() {
                 [rule] => {
-                    builder.vertices[vertex.0].interaction = Some(model.vertex_rule_id_at(*rule)?);
+                    if requested.is_some() || !explicit.vertices.contains(&vertex) {
+                        builder.vertices[vertex.0].interaction =
+                            Some(model.vertex_rule_id_at(*rule)?);
+                    }
                     for particle in &model.vertex_rules()[*rule].particles {
                         let index = incident
                             .iter()
@@ -878,7 +884,9 @@ mod tests {
             b -> ext [id=2 particle=scalar_1];
         }}"#
         );
-        let (diagram, source) = FeynmanDiagram::from_compact_dot(
+        let DotDiagram {
+            diagram, source, ..
+        } = FeynmanDiagram::from_compact_dot(
             Arc::clone(&model),
             DotGraph::from_string(&input).unwrap(),
         )
@@ -968,8 +976,9 @@ mod tests {
             * &lam
             * lorentz_pair(Some(scope_edge))
             * adjoint_pair(Some(scope_edge));
-        assert!(diagram.numerator().is_scalar());
-        assert_eq!(source_of(diagram.numerator()), aggregate);
+        let diagram_numerator = diagram.numerator().unwrap();
+        assert!(diagram_numerator.is_scalar());
+        assert_eq!(source_of(diagram_numerator), aggregate);
         let [prefactor, projector] = [
             (
                 diagram.numerator_prefactor(),
@@ -978,8 +987,7 @@ mod tests {
             (diagram.projector(), symbols::projector_scope()),
         ]
         .map(|(tensor, scope)| tensor.claim_private_indices(scope).unwrap());
-        let complete = diagram
-            .numerator()
+        let complete = diagram_numerator
             .multiply(&prefactor)
             .unwrap()
             .multiply(&projector)
@@ -998,7 +1006,7 @@ mod tests {
 
         // DOT and JSON exports, and short-name JSON input, restore the diagram.
         let json = diagram.to_json().unwrap();
-        let mut snapshot = diagram.serde_view();
+        let mut snapshot = diagram.serde_view().unwrap();
         snapshot.numerator_prefactor = prefactor_source;
         snapshot.projector = projector_source;
         snapshot.projector_interface = Some(vec!["coad(Nc^2 - 1, 8)".into()]);
@@ -1009,9 +1017,52 @@ mod tests {
         ] {
             let restored = restored.unwrap();
             assert_eq!(restored.to_json().unwrap(), json);
-            assert_eq!(source_of(restored.numerator()), aggregate);
+            assert_eq!(source_of(restored.numerator().unwrap()), aggregate);
             assert_eq!(restored.projector().structure().logical_slots(), ports);
         }
+    }
+
+    #[test]
+    fn explicit_numerators_record_their_interaction_only_when_int_id_names_it() {
+        let model = Arc::new(
+            Model::from_json(include_str!(
+                "../../feynkit-model/tests/fixtures/scalars_2p_3p.json"
+            ))
+            .unwrap(),
+        );
+        let import = |vertices: &str| {
+            let input = format!(
+                r#"digraph explicit_vertices {{
+                    in0 [style=invis]; out0 [style=invis];
+                    {vertices}
+                    in0 -> a [id=0 particle=scalar_1];
+                    a -> b [id=1 particle=scalar_1];
+                    a -> b [id=2 particle=scalar_1];
+                    b -> out0 [id=3 particle=scalar_1];
+                }}"#
+            );
+            let DotDiagram { diagram, .. } = FeynmanDiagram::from_compact_dot(
+                Arc::clone(&model),
+                DotGraph::from_string(&input).unwrap(),
+            )
+            .unwrap();
+            diagram
+                .vertices()
+                .map(|(_, vertex)| (vertex.name.clone(), vertex.interaction))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let rule = model.vertex_rule_id("V_3_SCALAR_111").unwrap();
+        // Without a numerator, a vertex takes the interaction its particles match.
+        assert_eq!(
+            import(""),
+            BTreeMap::from([("a".to_owned(), Some(rule)), ("b".to_owned(), Some(rule))])
+        );
+        // An explicit numerator replaces the interaction's Feynman rule: the matched
+        // interaction is recorded only when `int_id` names it.
+        assert_eq!(
+            import(r#"a [num="2"]; b [num="3", int_id="V_3_SCALAR_111"];"#),
+            BTreeMap::from([("a".to_owned(), None), ("b".to_owned(), Some(rule))])
+        );
     }
 
     #[test]
