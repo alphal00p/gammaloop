@@ -312,6 +312,7 @@ impl RoutedSet {
                 break;
             }
             'candidate: {
+                selection.match_forced_cuts(&diagram.geometry, &mut matched);
                 if selected
                     .as_ref()
                     .is_some_and(|indices| !indices.contains(&index))

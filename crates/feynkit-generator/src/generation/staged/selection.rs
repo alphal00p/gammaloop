@@ -12,6 +12,27 @@ pub(super) struct Selectors<'a> {
     canonical_names: bool,
 }
 
+/// The id of `diagram` restricted to the cuts in `forced`, when that drops some but not all of
+/// its cuts.
+fn restricted_id(
+    diagram: &FeynmanDiagram,
+    forced: &[BTreeSet<EdgeId>],
+) -> Result<Option<DiagramId>, GenerationError> {
+    if forced.is_empty() {
+        return Ok(None);
+    }
+    let cuts = diagram
+        .cuts()
+        .iter()
+        .filter(|cut| forced.contains(&cut.cut.iter().map(|h| h.edge).collect()))
+        .cloned()
+        .collect::<Vec<_>>();
+    if cuts.is_empty() || cuts.len() == diagram.cuts().len() {
+        return Ok(None);
+    }
+    Ok(Some(diagram.clone().with_cuts(cuts)?.id()?))
+}
+
 impl<'a> Selectors<'a> {
     pub(super) fn new(
         diagrams: impl IntoIterator<Item = &'a FeynmanDiagram>,
@@ -27,9 +48,19 @@ impl<'a> Selectors<'a> {
 
     // A missing key in an incomplete set may identify a source that was never built.
     fn resolve_id(&self, id: DiagramId) -> Result<Option<usize>, GenerationError> {
+        self.resolve_restricted_id(id, &[])
+    }
+
+    /// [`Self::resolve_id`], where a diagram also answers to the id of its restriction to the
+    /// `forced` cuts. Ids cover the cuts, so that is the id its forced survivor carries.
+    fn resolve_restricted_id(
+        &self,
+        id: DiagramId,
+        forced: &[BTreeSet<EdgeId>],
+    ) -> Result<Option<usize>, GenerationError> {
         let mut matches = Vec::new();
         for (index, diagram) in self.diagrams.iter().enumerate() {
-            if diagram.id()? == id {
+            if diagram.id()? == id || restricted_id(diagram, forced)? == Some(id) {
                 matches.push(index);
             }
         }
@@ -128,7 +159,7 @@ impl<'a> Selectors<'a> {
                 }
             }
             for &id in ids.into_iter().flatten() {
-                if let Some(index) = self.resolve_id(id)? {
+                if let Some(index) = self.resolve_restricted_id(id, &selection.forced_cuts)? {
                     indices.insert(index);
                 }
             }
