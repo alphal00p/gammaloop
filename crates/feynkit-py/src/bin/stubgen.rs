@@ -19,7 +19,7 @@ fn main() -> pyo3_stub_gen::Result<()> {
         })?;
     fs::write(
         root.join("python/symbolica/community/hepkit/__init__.pyi"),
-        normalize_stub_source(&feynkit_py::FeynkitModule::stub_source(module)),
+        feynkit_py::stub_source(module),
     )?;
     Ok(())
 }
