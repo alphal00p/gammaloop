@@ -515,34 +515,28 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
         }
         table.push((*location, listed, graded));
     }
-    // ONE numerator for the listed locations, truncated at grade w factor by
-    // factor (nested: P_g <- Σ_k P_(g-k) F^(k)); grade tagged by τ^g, the
-    // moving units by their own tags: the record's data, vakint splits by them
+    // The numerator of the listed locations: the PRODUCT of their graded
+    // sums Σ_{k ≤ w} τ^k F^(k), one factor per location (grade tagged by τ,
+    // the moving units by their own tags), NOT the truncated product
+    // expanded into one node: each location stays its own node of vakint's
+    // network, so its one contraction proceeds factor by factor as it did
+    // with vakint's λ (INBOX 269: the merged node of a six-loop root's four
+    // p-carrying vertices, 8.2 KB as factors, was 49.6 KB and stage a ≥ 5×
+    // slower). vakint drops the contracted grades above w (a tag power above
+    // every block's) and splits the rest by the blocks.
     let tau = Atom::var(grade_tag());
-    let mut by_grade = vec![Atom::Zero; w as usize + 1];
-    by_grade[0] = Atom::num(1);
+    let mut numerator = Atom::num(1);
     for (_, listed, graded) in &table {
         if !*listed {
             continue;
         }
-        let mut next = vec![Atom::Zero; w as usize + 1];
-        for (d, partial) in by_grade.iter().enumerate() {
-            if partial.is_zero() {
-                continue;
-            }
-            for (k, piece) in graded.iter().enumerate() {
-                if d + k <= w as usize && !piece.is_zero() {
-                    next[d + k] = &next[d + k] + partial * piece;
-                }
+        let mut sum = Atom::Zero;
+        for (k, piece) in graded.iter().enumerate() {
+            if k <= w as usize && !piece.is_zero() {
+                sum = sum + tau.pow(Atom::num(k as i64)) * piece;
             }
         }
-        by_grade = next;
-    }
-    let mut numerator = Atom::Zero;
-    for (g, partial) in by_grade.iter().enumerate() {
-        if !partial.is_zero() {
-            numerator = numerator + tau.pow(Atom::num(g as i64)) * partial;
-        }
+        numerator = numerator * sum;
     }
     let mut tags = vec![grade_tag()];
     tags.extend(moving.iter().map(|e| units_tag(*e)).filter(|t| numerator.contains_symbol(*t)));
