@@ -38,6 +38,20 @@ without such gradings raises :class:`GradingError` (pass ``degree`` bounds inste
 Parameters may be *fixed* to rational values (the gauge-fixing parameter in Feynman gauge, or all of them for a
 computation at one rational point, e.g. with loop data computed at that point): fixed parameters are substituted
 before the expansion and are not variables of the reconstruction.
+
+Complex parameters and flavour matrices
+---------------------------------------
+* A complex scalar parameter ``y`` (``real = false``, not a matrix) gives two independent variables, ``y`` and
+  ``conj(y)`` (name ``"conj:y"``, symbol ``conj(y)``), placed next to each other; fixing ``y`` fixes both to the
+  same rational value. A reconstructed coefficient is a polynomial in ``y, conj(y)``; the coefficient of a hermitian
+  basis element is *real* when it equals its conjugate (:meth:`ParameterSpace.conjugate`: ``y <-> conj(y)`` and
+  ``i -> -i`` on the coefficients).
+* Flavour matrices (``generations > 1``) are not variables of the reconstruction: their dependence is carried by the
+  flavour structures of the basis elements (:mod:`hepkit_renorm.flavour`) and their values are sample data of the
+  fingerprints. They enter the gradings: ``matrix_weights[y]`` and ``matrix_dimensions[y]`` are derived from
+  ``S_0`` like those of the variables (a monomial counts every ``y(..)`` and ``conj(y(..))`` head), and
+  :meth:`ParameterSpace.grade` counts them, so that the support of the coefficient of ``structure x word`` is the
+  scalar support of weight ``2 l - grade``. They cannot be fixed.
 """
 
 from __future__ import annotations
@@ -83,8 +97,9 @@ def _num(q: Fraction | int) -> Expression:
 
 
 def _monomial_exponents(key: Expression, symbols: Sequence[Expression]) -> Exponent:
-    """Exponents of a product of powers of ``symbols`` (a key of ``Expression.coefficient_list``)."""
-    names = {s.get_name(): k for k, s in enumerate(symbols)}
+    """Exponents of a product of powers of ``symbols`` (a key of ``Expression.coefficient_list``; a symbol may be
+    ``conj(y)``)."""
+    names = {s.to_canonical_string(): k for k, s in enumerate(symbols)}
     out = [0] * len(symbols)
     if key.get_type() == AtomType.Num:
         return tuple(out)
@@ -92,9 +107,25 @@ def _monomial_exponents(key: Expression, symbols: Sequence[Expression]) -> Expon
     for f in factors:
         if f.get_type() == AtomType.Pow:
             base, exp = list(f)
-            out[names[base.get_name()]] += int(exp.to_canonical_string())
+            out[names[base.to_canonical_string()]] += int(exp.to_canonical_string())
         else:
-            out[names[f.get_name()]] += 1
+            out[names[f.to_canonical_string()]] += 1
+    return tuple(out)
+
+
+def _matrix_counts(coefficient: Expression, heads: Sequence[str]) -> tuple[int, ...]:
+    """Number of factors ``y(..)`` or ``conj(y(..))`` per flavour matrix (symbol names ``heads``) in a product term."""
+    out = [0] * len(heads)
+    index = {h: k for k, h in enumerate(heads)}
+    for fa in (list(coefficient) if coefficient.get_type() == AtomType.Mul else [coefficient]):
+        n = 1
+        if fa.get_type() == AtomType.Pow:
+            fa, ex = list(fa)
+            n = int(ex.to_canonical_string())
+        if fa.get_type() == AtomType.Fn and fa.get_name() == "symbolica::conj":
+            fa = next(iter(fa))
+        if fa.get_type() == AtomType.Fn and fa.get_name() in index:
+            out[index[fa.get_name()]] += n
     return tuple(out)
 
 
@@ -102,8 +133,10 @@ def _monomial_exponents(key: Expression, symbols: Sequence[Expression]) -> Expon
 class ParameterSpace:
     """The free parameters of a computation, the fixed ones and the derived gradings (module docstring).
 
-    ``fixed``: ``{name: rational value}`` (specification names, e.g. ``{"xi": 1}``); every other coupling and real
-    parameter of the model is free. ``action``: the tree-level action used for the gradings (``S_0``).
+    ``fixed``: ``{name: rational value}`` (specification names, e.g. ``{"xi": 1}``); every other coupling and scalar
+    parameter of the model is free (a complex one as two variables, module docstring). ``action``: the tree-level
+    action used for the gradings (``S_0``). ``names`` / ``symbols``: the variables; ``matrices``: the flavour
+    matrices, with ``matrix_weights`` and ``matrix_dimensions``.
     """
 
     def __init__(self, model: Model, action: LocalFunctional, fixed: Mapping[str, Fraction | int] | None = None
@@ -114,14 +147,34 @@ class ParameterSpace:
         unknown = set(self.fixed) - set(every)
         if unknown:
             raise KeyError(f"unknown parameters {sorted(unknown)}")
-        for name, par in model.parameters.items():
-            if not par.real and name not in self.fixed:
-                raise NotImplementedError(f"complex parameter {name!r}: conj(p) as a variable is not implemented")
-        self.names: tuple[str, ...] = tuple(n for n in every if n not in self.fixed)
-        self.symbols: tuple[Expression, ...] = tuple(model.param(n) for n in self.names)
-        self._fixed_symbols = [(model.param(n), _num(v)) for n, v in self.fixed.items()]
+        fixed_matrices = [n for n in self.fixed if model.is_matrix(n)]
+        if fixed_matrices:
+            raise ValueError(f"flavour matrices cannot be fixed: {fixed_matrices}")
+        self.matrices: tuple[str, ...] = tuple(model.flavour_matrices)
+        names: list[str] = []
+        symbols: list[Expression] = []
+        for n in every:
+            if n in self.fixed or model.is_matrix(n):
+                continue
+            names.append(n)
+            symbols.append(model.param(n))
+            if n in model.parameters and not model.parameters[n].real:
+                names.append(f"conj:{n}")
+                symbols.append(model.param(n).conj())
+        self.names: tuple[str, ...] = tuple(names)
+        self.symbols: tuple[Expression, ...] = tuple(symbols)
+        self._matrix_heads = tuple(model.param(n).get_name() for n in self.matrices)
+        self._fixed_symbols = []
+        for n, v in self.fixed.items():
+            self._fixed_symbols.append((model.param(n), _num(v)))
+            if n in model.parameters and not model.parameters[n].real:
+                self._fixed_symbols.append((model.param(n).conj(), _num(v)))
         self._cache: dict[int, tuple[weakref.ref, dict[Exponent, LocalFunctional]]] = {}
-        self.weights, self.dimensions = self._gradings(action)
+        graded = self._gradings(action)
+        k = len(self.names)
+        self.weights, self.dimensions = graded[0][:k], graded[1][:k]
+        self.matrix_weights: dict[str, Fraction] = dict(zip(self.matrices, graded[0][k:]))
+        self.matrix_dimensions: dict[str, Fraction] = dict(zip(self.matrices, graded[1][k:]))
 
     def __len__(self) -> int:
         return len(self.names)
@@ -160,7 +213,7 @@ class ParameterSpace:
                 g = sum(fields[n].ghost_number for n in legs)
                 dim = sum((fields[n].dimension for n in legs), Fraction(0))
                 ders = sum(len(o.derivatives) for o in m.occurrences)
-                yield e, len(legs), 4 + g * ds - dim - ders
+                yield tuple(e) + _matrix_counts(m.coefficient, self._matrix_heads), len(legs), 4 + g * ds - dim - ders
 
     def _gradings(self, action: LocalFunctional) -> tuple[tuple[Fraction, ...], tuple[Fraction, ...]]:
         rows_w, rhs_w, rows_d, rhs_d = [], [], [], []
@@ -175,7 +228,7 @@ class ParameterSpace:
         return self._solve_grading(rows_w, rhs_w, "loop weight"), self._solve_grading(rows_d, rhs_d, "dimension")
 
     def _solve_grading(self, rows, rhs, what: str) -> tuple[Fraction, ...]:
-        k = len(self.names)
+        k = len(self.names) + len(self.matrices)
         if k == 0:
             return ()
         a = np.array(rows, dtype=object).reshape(len(rows), k)
@@ -198,9 +251,11 @@ class ParameterSpace:
         """``(grade, excess)`` of a functional (module docstring); raises :class:`GradingError` if its monomials
         do not share them."""
         found = set()
+        weights = self.weights + tuple(self.matrix_weights.values())
+        dimensions = self.dimensions + tuple(self.matrix_dimensions.values())
         for e, n, required in self._legs_and_dimension(functional):
-            w = sum(Fraction(x) * y for x, y in zip(e, self.weights))
-            d = sum(Fraction(x) * y for x, y in zip(e, self.dimensions))
+            w = sum(Fraction(x) * y for x, y in zip(e, weights))
+            d = sum(Fraction(x) * y for x, y in zip(e, dimensions))
             found.add((w - (n - 2), required - d))
         if len(found) != 1:
             raise GradingError(f"functional with several (grade, excess) values {sorted(found)}")
@@ -239,9 +294,25 @@ class ParameterSpace:
     # ------------------------------------------------------------------ points and values
     def values(self, point: Sequence[int]) -> dict[str, object]:
         """Fingerprinter values (``Fingerprinter(values=...)``) for a point of the free parameters (field
-        elements) together with the fixed values."""
+        elements) together with the fixed values (a fixed complex parameter also fixes its conjugate)."""
         out: dict[str, object] = dict(self.fixed)
+        out.update({f"conj:{n}": v for n, v in self.fixed.items()
+                    if n in self.model.parameters and not self.model.parameters[n].real})
         out.update({n: int(x) for n, x in zip(self.names, point)})
+        return out
+
+    def conjugate(self, poly: Mapping[Exponent, Fraction | tuple[Fraction, Fraction]]) -> Polynomial:
+        """The complex conjugate of a polynomial in the variables: ``y <-> conj(y)`` (exponents swapped) and complex
+        coefficients conjugated. A polynomial is real iff it equals its conjugate."""
+        perm = list(range(len(self.names)))
+        for k, n in enumerate(self.names):
+            if n.startswith("conj:"):
+                j = self.names.index(n.removeprefix("conj:"))
+                perm[k], perm[j] = j, k
+        out: Polynomial = {}
+        for e, c in poly.items():
+            key = tuple(e[perm[k]] for k in range(len(e)))
+            out[key] = (c[0], -c[1]) if isinstance(c, tuple) else c
         return out
 
     def random_points(self, field: PrimeField, n: int, seed: int = 0) -> np.ndarray:
