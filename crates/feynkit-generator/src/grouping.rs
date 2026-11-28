@@ -630,10 +630,13 @@ pub(crate) fn group_diagrams_with_beam_images(
         crate::Stage::GroupingPreparation
     };
     generation_options.report_progress(preparation_stage, 0usize, Some(total));
-    let compares_numerators = matches!(
-        grouping,
-        Grouping::Identical(_) | Grouping::UpToSign(_) | Grouping::UpToScalar(_)
-    );
+    let comparison_options = match grouping {
+        Grouping::Identical(options)
+        | Grouping::UpToSign(options)
+        | Grouping::UpToScalar(options) => Some(options),
+        Grouping::None => None,
+    };
+    let compares_numerators = comparison_options.is_some();
     let (compares_canonical_numerators, concrete_canonical_color) = match grouping {
         Grouping::Identical(options)
         | Grouping::UpToSign(options)
@@ -758,8 +761,17 @@ pub(crate) fn group_diagrams_with_beam_images(
         if is_zero {
             return Ok(None);
         }
-        let sample_source = if compares_numerators {
-            normalize_momentum_routing(diagram, &simplified).map_err(&color_error)?
+        let sample_source = if let Some(options) = comparison_options {
+            let routed = normalize_momentum_routing(diagram, &simplified).map_err(&color_error)?;
+            // A sewn diagram keyed by its external-flow reversal is compared at -k, in the
+            // frame of that key; exact and sampled comparisons both start from here.
+            if routed_denominator_frame(diagram, model, options, symmetrize_left_right)?.1 {
+                LoopRelabelling::inversion(diagram.loop_momentum_basis().loop_edges.len())
+                    .apply(&routed)
+                    .map_err(&color_error)?
+            } else {
+                routed
+            }
         } else {
             SymbolicTensor::from_produced_parts(
                 Atom::one(),
@@ -910,6 +922,21 @@ pub(crate) fn group_diagrams_with_beam_images(
         .into_iter()
         .map(|image| image.map(|image| image.map(|(pair, _, numerator)| (pair, numerator))))
         .collect::<Result<Vec<_>, GroupingError>>()?;
+    // An image prepared after cancellation holds the placeholder numerator of `prepare` and
+    // could match, and then cancel, a real group. Cancellation is never withdrawn, so no
+    // placeholder exists unless it is still requested; the interrupted result then keeps
+    // the retained sources ungrouped, as above.
+    if images.iter().any(Option::is_some) && generation_options.cancellation_requested() {
+        return GroupingOutcome::ungrouped(
+            retained,
+            &source_diagrams
+                .iter()
+                .copied()
+                .map(source_index)
+                .collect::<Vec<_>>(),
+            zero_numerator_count,
+        );
+    }
     let total = retained.len();
     generation_options.report_progress_with_zero_count(
         crate::Stage::GroupingSamples,
@@ -1313,6 +1340,23 @@ fn routed_denominators(
     options: &GraphGroupingOptions,
     symmetrize_left_right: bool,
 ) -> Result<RoutedDenominators, GroupingError> {
+    Ok(routed_denominator_frame(diagram, model, options, symmetrize_left_right)?.0)
+}
+
+/// The [`routed_denominators`] key of a diagram, and whether it is the external-flow
+/// reversal of the diagram's own routing.
+///
+/// Up to the sign of each propagator momentum, which a quadratic denominator ignores,
+/// reversing every external flow is the loop inversion k -> -k. A diagram keyed by its
+/// reversal is therefore compared through its routed numerator at -k: equal samples
+/// then imply equal integrands, and the ratio is unchanged by the unit-Jacobian
+/// inversion of the diagram's own integral.
+fn routed_denominator_frame(
+    diagram: &FeynmanDiagram,
+    model: &Model,
+    options: &GraphGroupingOptions,
+    symmetrize_left_right: bool,
+) -> Result<(RoutedDenominators, bool), GroupingError> {
     let propagators = RoutedPropagators::of(diagram, model, options)?;
     // Propagator denominators are even in their momentum.
     let even = |edges: Vec<RoutedPropagator>| {
@@ -1328,16 +1372,22 @@ fn routed_denominators(
     };
     let routed = even(propagators.edges.clone());
     if !(symmetrize_left_right && is_sewn(diagram)) {
-        return Ok(routed);
+        return Ok((routed, false));
     }
-    let reversed = propagators
-        .edges
-        .into_iter()
-        .map(|(color, loops, external)| {
-            (color, loops, external.into_iter().map(Neg::neg).collect())
-        })
-        .collect();
-    Ok(routed.min(even(reversed)))
+    let reversed = even(
+        propagators
+            .edges
+            .into_iter()
+            .map(|(color, loops, external)| {
+                (color, loops, external.into_iter().map(Neg::neg).collect())
+            })
+            .collect(),
+    );
+    Ok(if reversed < routed {
+        (reversed, true)
+    } else {
+        (routed, false)
+    })
 }
 
 /// A momentum's coefficients up to their overall sign: the first nonzero one is positive.
@@ -1516,6 +1566,19 @@ impl LoopRelabelling {
             previous = matrix[pivot][pivot];
         }
         size == 0 || (sign * matrix[size - 1][size - 1]).abs() == 1
+    }
+
+    /// The loop inversion k -> -k of `loops` loop momenta.
+    fn inversion(loops: usize) -> Self {
+        Self {
+            loops: (0..loops)
+                .map(|row| {
+                    (0..loops)
+                        .map(|column| -isize::from(row == column))
+                        .collect()
+                })
+                .collect(),
+        }
     }
 
     fn is_identity(&self) -> bool {
@@ -2509,8 +2572,58 @@ fn compare_atoms(
     // The quotient now depends on model scalars only. A sampled quotient still
     // carries the sample-dependent polynomial factors that its numerator and
     // denominator share; cancel them so the recorded ratio is the exact scalar,
-    // independent of the sampled coordinates and the seed.
-    Ok(Some(ratio.cancel()))
+    // independent of the sampled coordinates and the seed. Cancellation converts
+    // the factors to polynomials over the complex rationals and cannot fail
+    // softly: a quotient outside that domain, such as one with a decimal model
+    // coupling, is kept as it is.
+    Ok(Some(if cancels_polynomially(ratio.as_view()) {
+        ratio.cancel()
+    } else {
+        ratio
+    }))
+}
+
+/// Whether Symbolica's `cancel` can convert `expression` to polynomials: every
+/// numerical coefficient is a complex rational and a bound on the degree fits
+/// its 16-bit exponents.
+fn cancels_polynomially(expression: AtomView<'_>) -> bool {
+    /// An upper bound on the total degree of any polynomial built from `atom`,
+    /// or `None` for an unsupported coefficient or an overflowing bound.
+    fn degree(atom: AtomView<'_>) -> Option<u64> {
+        match atom {
+            AtomView::Num(number) => matches!(
+                number.get_coeff_view(),
+                symbolica::coefficient::CoefficientView::Natural(..)
+                    | symbolica::coefficient::CoefficientView::Large(..)
+            )
+            .then_some(0),
+            // A function becomes one variable; a decimal argument is still rejected.
+            AtomView::Var(_) => Some(1),
+            AtomView::Fun(function) => {
+                for argument in function.iter() {
+                    degree(argument)?;
+                }
+                Some(1)
+            }
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                let base = degree(base)?;
+                degree(exponent)?;
+                match i64::try_from(exponent) {
+                    Ok(exponent) => base.checked_mul(exponent.unsigned_abs()),
+                    // A non-integer power is converted to one variable.
+                    Err(_) => Some(base.max(1)),
+                }
+            }
+            AtomView::Mul(product) => product
+                .iter()
+                .try_fold(0u64, |sum, factor| sum.checked_add(degree(factor)?)),
+            AtomView::Add(sum) => sum
+                .iter()
+                .try_fold(0u64, |bound, term| Some(bound.max(degree(term)?))),
+        }
+    }
+    degree(expression).is_some_and(|bound| bound <= u64::from(u16::MAX))
 }
 
 fn expressions_equal(
@@ -4717,6 +4830,187 @@ mod tests {
         assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
     }
 
+    /// A sewn bubble with propagators M and N, one beam carrier and numerator
+    /// `1 + sign * k.p`, with k the M line. Reversing the carrier reverses the
+    /// external flow: the N propagator changes from `(k+p)^2-N^2` to `(k-p)^2-N^2`.
+    fn sewn_parity_bubble(
+        model: &Arc<Model>,
+        name: &str,
+        reverse: bool,
+        sign: i64,
+    ) -> FeynmanDiagram {
+        let mut builder = FeynmanDiagram::builder(model.clone(), name);
+        let vertex = |name: &str| DiagramVertex {
+            name: name.to_owned(),
+            interaction: None,
+            numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
+        };
+        let a = builder.add_vertex(vertex("A"));
+        let z = builder.add_vertex(vertex("B"));
+        let mut beam = DiagramEdge::new(particle(model, 21), false);
+        beam.external = Some(leg("incoming", 0, ExternalState::Incoming, 0));
+        let (source, target) = if reverse { (z, a) } else { (a, z) };
+        builder.add_edge(source, target, beam).unwrap();
+        for pdg in [25, 45] {
+            builder
+                .add_edge(a, z, DiagramEdge::new(particle(model, pdg), false))
+                .unwrap();
+        }
+        let diagram = builder.build().unwrap();
+        let (left, right) = diagram.half_edges().partition(|half_edge| {
+            diagram
+                .underlying()
+                .node_id(diagram.half_edge_id(*half_edge).unwrap())
+                .0
+                == target.0
+        });
+        let diagram = diagram.with_cut_partitions(vec![(left, right)]).unwrap();
+        let k = diagram
+            .edges()
+            .find(|(_, _, edge)| edge.particle == particle(model, 25))
+            .unwrap()
+            .0;
+        let p = diagram
+            .edges()
+            .find(|(_, _, edge)| edge.external.is_some())
+            .unwrap()
+            .0;
+        let mu = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([feynkit_graph::symbols::vertex_index().call((0, 9))]);
+        let q = |edge: EdgeId| {
+            FunctionBuilder::new(kinematics_symbols::momentum())
+                .add_arg(edge.0 as i64)
+                .add_arg(mu.clone())
+                .finish()
+        };
+        diagram
+            .with_loop_momentum_edges(&[k])
+            .unwrap()
+            .with_numerator(
+                SymbolicTensor::infer(Atom::one() + Atom::num(sign) * q(k) * q(p)).unwrap(),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn sewn_flow_reversal_is_compared_after_loop_inversion() {
+        // Left/right identification gives the
+        // bubble and its carrier reversal one denominator key. That key is the loop
+        // inversion k -> -k of the reversed bubble, so its numerator `1 + k.p` becomes
+        // `1 - k.p` there: the two integrands are not proportional.
+        let model = Arc::new(model());
+        let sampled = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..Default::default()
+        };
+        // The canonical numerator is prepared from the same transported routing.
+        for options in [sampled, exact_options()] {
+            let group = |reversed_sign| {
+                let a = sewn_parity_bubble(&model, "a", false, 1);
+                let b = sewn_parity_bubble(&model, "b", true, reversed_sign);
+                assert_ne!(
+                    routed_denominators(&a, &model, &options, false).unwrap(),
+                    routed_denominators(&b, &model, &options, false).unwrap()
+                );
+                assert_eq!(
+                    routed_denominators(&a, &model, &options, true).unwrap(),
+                    routed_denominators(&b, &model, &options, true).unwrap()
+                );
+                group_diagrams(
+                    vec![DiagramPair::Shared(a), DiagramPair::Shared(b)],
+                    &model,
+                    &Grouping::UpToScalar(options.clone()),
+                    true,
+                    &Run::default(),
+                    false,
+                    DiagramLabels::default(),
+                )
+                .unwrap()
+            };
+            assert_eq!(group(1).groups.len(), 2);
+            // The reversed bubble with numerator `1 - k.p` is the same integrand after k -> -k.
+            let grouped = group(-1);
+            assert_eq!(grouped.groups.len(), 1);
+            assert_eq!(grouped.groups[0].members.len(), 2);
+            assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
+        }
+    }
+
+    #[test]
+    fn cancellation_during_beam_image_preparation_keeps_sources_ungrouped() {
+        // Two exchange-invariant two-beam diagrams
+        // with numerators 1 and 2 and factors +1 and -1 sum to -1. Cancelling on the first
+        // image preparation must not let placeholder images cancel that weight.
+        let model = Arc::new(model());
+        let mut builder = FeynmanDiagram::builder(model.clone(), "beams");
+        let vertex = |name: &str| DiagramVertex {
+            name: name.to_owned(),
+            interaction: None,
+            numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
+        };
+        let a = builder.add_vertex(vertex("a"));
+        let z = builder.add_vertex(vertex("z"));
+        for beam in 0..2 {
+            let mut edge = DiagramEdge::new(particle(&model, 25), false);
+            edge.external = Some(leg(
+                &format!("beam{beam}"),
+                beam,
+                ExternalState::Incoming,
+                beam,
+            ));
+            builder.add_edge(a, z, edge).unwrap();
+        }
+        builder
+            .add_edge(a, z, DiagramEdge::new(particle(&model, 25), false))
+            .unwrap();
+        let diagram = builder.build().unwrap();
+        let (left, right) = diagram.half_edges().partition(|half_edge| {
+            diagram
+                .underlying()
+                .node_id(diagram.half_edge_id(*half_edge).unwrap())
+                .0
+                == z.0
+        });
+        let unit = diagram.with_cut_partitions(vec![(left, right)]).unwrap();
+        let double = unit
+            .clone()
+            .with_numerator_prefactor(SymbolicTensor::infer(Atom::num(2)).unwrap())
+            .with_overall_factor(Atom::num(-1));
+        for cancel in [false, true] {
+            let polls = AtomicUsize::new(0);
+            // The fifth poll is the first image preparation.
+            let run = Run::default()
+                .threads(1)
+                .cancellation_check(move || cancel && polls.fetch_add(1, Ordering::SeqCst) >= 4);
+            let pair = |diagram: &FeynmanDiagram| {
+                (
+                    DiagramPair::Shared(diagram.clone()),
+                    Some(DiagramPair::Shared(diagram.clone())),
+                )
+            };
+            let grouped = group_diagrams_with_beam_images(
+                vec![pair(&unit), pair(&double)],
+                &model,
+                &Grouping::Identical(exact_options()),
+                false,
+                &run,
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(run.cancellation_requested(), cancel);
+            assert_eq!(grouped.zero_numerator_count, 0);
+            assert_eq!(grouped.groups.len(), 2, "cancel {cancel}");
+            for (source, group) in grouped.groups.iter().enumerate() {
+                assert_eq!(group.members.len(), 1);
+                assert_eq!(group.members[0].source_diagram, source);
+                assert_eq!(group.members[0].ratio, Atom::one());
+            }
+        }
+    }
+
     #[test]
     fn groups_numerators_up_to_sign() {
         let model = Arc::new(model());
@@ -5411,6 +5705,44 @@ mod tests {
             ratio(["M^2-N^2", "3*(M+N)"], ["M-N", "3"]),
             test_atom("M+N")
         );
+    }
+
+    #[test]
+    fn decimal_scalar_ratios_are_kept_without_polynomial_cancellation() {
+        // A finite decimal coupling such as
+        // `1.25*ee` leaves a floating-point factor in the scalar quotient. Polynomial
+        // cancellation over the complex rationals cannot convert it, so the quotient is
+        // kept as it is instead of aborting the comparison.
+        let model = model();
+        let numerator = |samples: &[&str]| PreparedNumerator {
+            exact: SymbolicTensor::infer(Atom::one()).unwrap(),
+            sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
+            samples: samples
+                .iter()
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .collect(),
+        };
+        let ratio = compare(
+            &numerator(&["1.25*M*N"]),
+            &numerator(&["M"]),
+            ComparisonMode::UpToScalar,
+            &GraphGroupingOptions::default(),
+            &scalar_names(&model),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(ratio, test_atom("1.25*N"));
+        // Rational quotients are still reduced.
+        let ratio = compare(
+            &numerator(&["5/4*(M^2-N^2)"]),
+            &numerator(&["M-N"]),
+            ComparisonMode::UpToScalar,
+            &GraphGroupingOptions::default(),
+            &scalar_names(&model),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(ratio, test_atom("5/4*(M+N)"));
     }
 
     #[test]
