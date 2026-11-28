@@ -555,3 +555,31 @@ Design note (binding for the stage D modules): `SCRATCHPAD/automation/stageD/DES
   `sm.toml` = `sm_one_family`. Unit tests: `tests/test_flavour.py`.
 - Not yet flavour-aware (later stage D steps, see the design note): operator bases and the action of `b`, the loop
   back-end and class results, matching and the solver, the writer, the driver.
+
+### Stage D writer (step 2c): `output` with flavour
+
+The model writer handles several generations, flavour matrices and complex parameters (module docstring of
+`output`, section *Flavour*); flavour is enumerated only here.
+
+- Particles per flavour component: the generation is the last label, `_g` (1-based): `Q1_2` (SU(2) component 1,
+  generation 2), `Q1_2~`, `U_3`, `src_Qbar2_1`; the reverse map records it as `{slot: component}` like a group slot.
+  The broken-phase names and PDG codes of `assets/models/json/sm/sm.json` do not apply to the unbroken BMHV fields.
+- Parameters: complex scalar `p`: externals `Re_p`, `Im_p`, internal `p`, `conj(p)` written `complexconjugate(p)`;
+  matrix `y`: externals `Re_y_i_j`, `Im_y_i_j` (blocks `Y_U`, `IMY_U`, code `[i, j]`), internal `y_i_j`, couplings
+  in `y_i_j` and `complexconjugate(y_i_j)`; reverse-map kinds `matrix_entry`, `matrix_entry_real`,
+  `matrix_entry_imaginary`, `parameter_real`, `parameter_imaginary`; `ReverseMap.matrix_entry(ufo_name) -> (matrix,
+  i, j)`. Top-level `flavour` block (v2 metadata): generations, multiplets, matrices with row/column multiplets,
+  index convention, `field_renormalisation`, `mass_basis`.
+- Vertex rules per tuple of flavour components; flavoured counterterm entries (words, traces, identity loops,
+  Laurent coefficients, evanescent tag) through the same path.
+- Mass basis (optional output restriction): `mass_basis(model, unitary="CKM") -> MassBasis(diagonal, mixed)` derived
+  from the Yukawa terms (SM: `y_u`, `y_e` diagonal, `y_d = V diag` with `V` the CKM matrix on the doublet index,
+  convention `ubar_L gamma V d'_L W^+`); `WriterOptions(mass_basis=...)` writes the standard parametrisation
+  (`CKM_s12`, `CKM_s23`, `CKM_s13`, `CKM_delta`, internals `CKM_c..`, `CKM_phase`, `CKM_i_j`) and the eigenvalues
+  `y_u_1, ...`, and drops vanishing couplings and vertices.
+- Gates: `tests/test_output_flavour.py` (about 45 s): toy and three-family tree models load in HepKIT and every
+  rule equals the package's rule at its components (random matrices, transposition detected); complex scalars;
+  a synthetic flavoured counterterm store (values, orders, Laurent, round trip); mass basis (derivation, CKM
+  unitarity at a rational point, restricted = general with the parametrisation substituted); one generation:
+  the stage A tree and renormalised files are byte-identical (fresh process, stored store in `tests/data`).
+- Sizes: three-family tree model 454 rules, 0.62 MB, HepKIT load 0.01 s (mass basis: 406 rules, 0.55 MB).
