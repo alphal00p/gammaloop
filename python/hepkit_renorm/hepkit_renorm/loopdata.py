@@ -16,6 +16,20 @@ coefficients are obtained by solving the Vandermonde system exactly. Most graphs
 about one evaluation per graph, and the class data become polynomials (:class:`~hepkit_renorm.parametric.
 ParametricMatrix`) exactly like the parametric fingerprints of local functionals.
 
+With flavour (:mod:`hepkit_renorm.flavour`) a graph is a sum of flavour pieces (:func:`~hepkit_renorm.graphs.
+flavour_pieces`); the support is that of the flavour-blind graph of each piece, whose vertex values no longer carry
+the flavour matrices, so a piece of structure degree ``k`` has the scalar support of weight reduced by ``k`` (the
+matrices are sample data, not parameters: :class:`~hepkit_renorm.parametric.ParameterSpace`).
+
+Flavour
+-------
+Every request is served from the flavour-blind pieces evaluated on the flavour-blind samples of the request
+(:class:`~hepkit_renorm.class_results.FlavourContraction`), resolved per piece, and contracted with the values of
+each piece's structure on the request's samples: ``values`` and ``parametric`` are the data on the samples as they
+are (flavour vectors and per-sample matrices included), exactly what :mod:`hepkit_renorm.matching` compares with
+fingerprints of local functionals. :meth:`ResolvedLoopData.structures` gives the data organised by structure
+(flavour-blind, ``{structure: {exponents: data}}``). Without flavour nothing changes.
+
 Batching
 --------
 Requests ``(class, fingerprinter, samples)`` are collected and evaluated together (:meth:`ResolvedLoopData.prefetch`):
@@ -50,11 +64,12 @@ from symbolica import Expression
 
 from . import linalg
 from .bases import BasisElement
-from .class_results import ClassComputer, ResultCache, _samples_digest, _shift
+from .class_results import ClassComputer, FlavourContraction, ResultCache, _samples_digest, _shift
 from .exact import PrimeField
 from .fingerprint import Fingerprinter, Samples
+from .flavour import Structure
 from .functional import Density, LocalFunctional
-from .graphs import GraphRecord
+from .graphs import FlavourPiece, GraphRecord
 from .loops import Laurent, PreparedGraph, evaluate_jobs
 from .matching import BREAKING, POLE, MatchingError, OrderContext, _data_rows, _failing_classes
 from .parametric import (
@@ -162,22 +177,31 @@ class ResolvedLoopData:
         self.cache = cache
         self.seed = seed
         self.stats = LoopStatistics()
-        self._records: dict[tuple[str, ...], tuple[object, list[GraphRecord], list[PreparedGraph],
-                                                   list[list[Exponent]]]] = {}
-        self._memo: dict[tuple, dict[Exponent, Laurent]] = {}
+        self._records: dict[tuple[str, ...], tuple[object, list[GraphRecord], list[tuple[int, FlavourPiece]],
+                                                   list[PreparedGraph], list[list[Exponent]]]] = {}
+        self._memo: dict[tuple, tuple[dict[Exponent, Laurent], dict[Structure, dict[Exponent, Laurent]]]] = {}
         self._points: dict[int, np.ndarray] = {}
         self._fps: dict[tuple, tuple[Fingerprinter, Fingerprinter]] = {}
 
     # ------------------------------------------------------------------ graphs
-    def graphs(self, fields: Sequence[str]):
-        """``(enumeration, records, prepared graphs, supports)`` of a class (cached)."""
-        fields = tuple(fields)
+    def _class(self, fields: tuple[str, ...]):
         if fields not in self._records:
-            enum, recs = self.computer.records(fields)
-            prepared = [self.computer.backend.prepare(g, self.computer.model) for g in recs]
-            supports = [graph_support(g, self.space, pg.omega) for g, pg in zip(recs, prepared)]
-            self._records[fields] = (enum, recs, prepared, supports)
+            enum, recs, pieces = self.computer.pieces(fields)
+            prepared = [self.computer.backend.prepare(pc.graph, self.computer.model) for _, pc in pieces]
+            supports = [graph_support(pc.graph, self.space, pg.omega) for (_, pc), pg in zip(pieces, prepared)]
+            self._records[fields] = (enum, recs, pieces, prepared, supports)
         return self._records[fields]
+
+    def graphs(self, fields: Sequence[str]):
+        """``(enumeration, records, prepared graphs, supports)`` of a class (cached): the records of the graphs,
+        and the prepared flavour-blind graphs and supports of their flavour pieces (one piece per graph without
+        flavour, and at one loop; :meth:`pieces` maps them to the graphs)."""
+        enum, recs, _, prepared, supports = self._class(tuple(fields))
+        return enum, recs, prepared, supports
+
+    def pieces(self, fields: Sequence[str]) -> list[tuple[int, FlavourPiece]]:
+        """The flavour pieces ``(graph index, piece)`` of a class, in the order of :meth:`graphs`."""
+        return self._class(tuple(fields))[2]
 
     def _point(self, field_: PrimeField, j: int) -> np.ndarray:
         if field_.p not in self._points or len(self._points[field_.p]) <= j:
@@ -214,10 +238,13 @@ class ResolvedLoopData:
         plan = []                        # per request: per graph: list of job slots (one per point)
         jobs, slots, keys = [], [], []
         values: dict[int, Laurent] = {}
+        flavours = []
         for req in todo:
-            _, recs, prepared, supports = self.graphs(req.fields)
+            _, _, pieces, prepared, supports = self._class(req.fields)
+            flavour = FlavourContraction(req.fp, req.samples)
+            flavours.append(flavour)
             per_graph = []
-            for g, pg, sup in zip(recs, prepared, supports):
+            for (_, pc), pg, sup in zip(pieces, prepared, supports):
                 if not sup:                      # a vertex vanishes at the fixed parameters
                     per_graph.append([])
                     continue
@@ -228,14 +255,15 @@ class ResolvedLoopData:
                     slot = len(slots)
                     slots.append(None)
                     idx.append(slot)
-                    key = ResultCache.key(g, comp.backend, fpj, req.samples) if self.cache is not None else None
+                    key = ResultCache.key(pc.graph, comp.backend, fpj, flavour.blind) if self.cache is not None \
+                        else None
                     keys.append(key)
                     hit = self.cache.get(key, fpj, req.samples.n) if self.cache is not None else None
                     if hit is not None:
                         values[slot] = hit
                         self.stats.cached += 1
                     else:
-                        jobs.append((slot, (pg, fpj, req.samples), g.name))
+                        jobs.append((slot, (pg, fpj, flavour.blind), pc.graph.name))
                 per_graph.append(idx)
             plan.append(per_graph)
         if jobs:
@@ -245,11 +273,13 @@ class ResolvedLoopData:
                 if self.cache is not None:
                     self.cache.put(keys[slot], lau, name)
             self.stats.evaluations += len(jobs)
-        for req, per_graph in zip(todo, plan):
-            enum, recs, _, supports = self.graphs(req.fields)
+        for req, flavour, per_graph in zip(todo, flavours, plan):
+            enum, _, pieces, _, supports = self._class(req.fields)
             total: dict[Exponent, Laurent] = {}
+            by_structure: dict[Structure, dict[Exponent, Laurent]] = {}
             p = req.fp.field.p
-            for top, sup, idx in zip(enum.topologies, supports, per_graph):
+            for (i, pc), sup, idx in zip(pieces, supports, per_graph):
+                top = enum.topologies[i]
                 if not idx:
                     continue
                 vals = [_shift(values[s], top.power) for s in idx]
@@ -266,13 +296,18 @@ class ResolvedLoopData:
                              for i, e in enumerate(sup)}
                 else:
                     parts = {(): vals[0]}
+                scale = pow(self.computer.model.generations, pc.identity_loops, p)
+                structure = by_structure.setdefault(pc.structure, {})
                 for e, lau in parts.items():
+                    blind = lau.scale(scale) if pc.identity_loops else lau
+                    structure[e] = structure[e] + blind if e in structure else blind
+                    lau = flavour.apply(pc.structure, pc.identity_loops, lau)
                     total[e] = total[e] + lau if e in total else lau
-            self._memo[self._key(req)] = total
+            self._memo[self._key(req)] = (total, by_structure)
         self.stats.seconds += time.time() - t0
         self.stats.batches += 1
 
-    def _data(self, req: Request) -> dict[Exponent, Laurent]:
+    def _data(self, req: Request) -> tuple[dict[Exponent, Laurent], dict[Structure, dict[Exponent, Laurent]]]:
         self.stats.requests += 1
         key = self._key(req)
         if key not in self._memo:
@@ -280,13 +315,21 @@ class ResolvedLoopData:
         return self._memo[key]
 
     def laurent(self, fields: Sequence[str], fp: Fingerprinter, samples: Samples) -> dict[Exponent, Laurent]:
-        """The summed Laurent data of a class as ``{exponents: data}`` in the free parameters."""
-        return self._data(Request(tuple(fields), fp, samples, True))
+        """The summed Laurent data of a class on the samples as ``{exponents: data}`` in the free parameters."""
+        return self._data(Request(tuple(fields), fp, samples, True))[0]
+
+    def structures(self, fields: Sequence[str], fp: Fingerprinter, samples: Samples, resolved: bool = True,
+                   ) -> dict[Structure, dict[Exponent, Laurent]]:
+        """The data of a class organised by flavour structure: ``{W: {exponents: L_W}}`` with ``L_W`` the
+        flavour-blind sum of the pieces of structure ``W`` (``N_f^loops`` included) on the flavour-blind samples;
+        ``sum_W structure_values(W) x L_W`` is :meth:`laurent`. ``resolved=False``: at the point of ``fp`` (the
+        single exponent key ``()``)."""
+        return self._data(Request(tuple(fields), fp, samples, resolved))[1]
 
     # ------------------------------------------------------------------ the ClassData protocol
     def values(self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, samples: Samples) -> np.ndarray:
         """``quantity`` at the parameter point of ``fp`` (one evaluation per graph)."""
-        data = self._data(Request(tuple(fields), fp, samples, False))
+        data = self._data(Request(tuple(fields), fp, samples, False))[0]
         lau = data.get(())
         return lau.coefficient(*_READOUT[quantity]) % fp.field.p if lau is not None else np.zeros(samples.n, np.int64)
 
