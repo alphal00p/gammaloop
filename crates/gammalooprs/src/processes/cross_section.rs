@@ -521,8 +521,10 @@ pub struct CrossSection {
 
 /// Stored graphs that enter one integrand build, with compact group ids.
 ///
-/// A graph without a selected Cutkosky cut contributes zero: it is neither
-/// preprocessed nor built, and its stored inventory stays untouched.
+/// A graph without a selected Cutkosky cut, for example one that the global
+/// `force_cuts` deselect, contributes zero: it is neither preprocessed nor built,
+/// and its stored inventory stays untouched. A selection-only graph, which only a
+/// spectator cut selected, refuses the whole integrand instead.
 struct ContributingGraphs {
     /// Ascending stored ids; integrand graph `i` is stored graph `graph_ids[i]`.
     graph_ids: Vec<usize>,
@@ -530,13 +532,39 @@ struct ContributingGraphs {
 }
 
 impl CrossSection {
-    /// Single owner of the zero-selected-cut policy for integrand generation.
+    /// Refuse an integrand while any stored graph is selection-only.
+    ///
+    /// A selection-only graph was selected only through a spectator cut and has no
+    /// physical Cutkosky cut, so it has no integrand term. Rather than integrate the
+    /// remaining graphs, generation stops and names the graphs. The stored graphs stay
+    /// listable, drawable and exportable, and nothing is mutated. Main, by contrast,
+    /// preprocesses such graphs and panics on their empty cut groups.
+    fn refuse_selection_only_graphs(&self) -> Result<()> {
+        let selection_only = self
+            .supergraphs
+            .iter()
+            .filter(|supergraph| !supergraph.graph.finalized_spectator_cuts.is_empty())
+            .map(|supergraph| supergraph.graph.name.as_str())
+            .collect_vec();
+        if selection_only.is_empty() {
+            return Ok(());
+        }
+        Err(eyre!(
+            "Cross section '{}': graphs {} were selected only through spectator cuts and have no physical Cutkosky cut, so no integrand can be generated while they are present. Regenerate with '-S/--n-cut-spectators 0 0', or exclude these graphs (with '--veto-graphs', or by removing them from the imported graph file), before integrating. The stored graphs and any previous integrand are unchanged; use '--only-diagrams' to list and export the graphs without an integrand",
+            self.name,
+            selection_only.join(", ")
+        ))
+    }
+
+    /// Single owner of the integrand admission of stored graphs: it refuses any
+    /// selection-only graph, then applies the zero-selected-cut policy.
     fn contributing_graphs(
         &self,
         model: &Model,
         process_definition: &ProcessDefinition,
         settings: &GenerationSettings,
     ) -> Result<ContributingGraphs> {
+        self.refuse_selection_only_graphs()?;
         let has_selected_cut = self
             .supergraphs
             .iter()
@@ -562,43 +590,17 @@ impl CrossSection {
         let graph_ids = (0..self.supergraphs.len())
             .filter(|&id| has_selected_cut[id])
             .collect_vec();
-        // A graph that only a spectator cut selected has no Cutkosky cut of the process, as
-        // on GammaLoop's main, so it is not built and contributes zero. Main preprocesses
-        // such a graph anyway and panics on its empty cut groups.
-        let (selection_only, skipped): (Vec<_>, Vec<_>) = (0..self.supergraphs.len())
-            .filter(|&id| !has_selected_cut[id])
-            .map(|id| &self.supergraphs[id].graph)
-            .partition(|graph| !graph.finalized_spectator_cuts.is_empty());
-        let selection_only = selection_only
-            .into_iter()
-            .map(|graph| graph.name.as_str())
-            .collect_vec();
-        let skipped = skipped
-            .into_iter()
-            .map(|graph| graph.name.as_str())
-            .collect_vec();
         if graph_ids.is_empty() {
             return Err(eyre!(
-                "No graph of cross section '{}' has a selected Cutkosky cut (global force_cuts: {:?}){}; the stored graphs and any previous integrand are unchanged",
+                "No graph of cross section '{}' has a selected Cutkosky cut (global force_cuts: {:?}); the stored graphs and any previous integrand are unchanged",
                 self.name,
-                settings.force_cuts,
-                if selection_only.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        ": graphs {} were selected only through spectator cuts and have no physical cut",
-                        selection_only.join(", ")
-                    )
-                }
+                settings.force_cuts
             ));
         }
-        if !selection_only.is_empty() {
-            info!(
-                "Cross section '{}': graphs selected only through spectator cuts have no physical cut and contribute zero: {}",
-                self.name,
-                selection_only.join(", ")
-            );
-        }
+        let skipped = (0..self.supergraphs.len())
+            .filter(|&id| !has_selected_cut[id])
+            .map(|id| self.supergraphs[id].graph.name.as_str())
+            .collect_vec();
         if !skipped.is_empty() {
             info!(
                 "Cross section '{}': graphs without a selected Cutkosky cut contribute zero: {}",
@@ -4934,11 +4936,17 @@ mod tests {
     use crate::processes::{CrossSection, CrossSectionGraph, ProcessDefinition};
     use crate::settings::global::{GenerationSettings, OrientationPattern};
     use crate::utils::{GS, load_generic_model};
-    use feynkit_generator::GenerationType;
+    use bincode::config;
+    use feynkit_generator::{
+        Cuts, GenerationType, Loops, Naming, NumeratorOptions, Process, Request, Restrict, Run,
+        TopologyRules,
+    };
     use itertools::Itertools;
     use linnet::half_edge::involution::EdgeIndex;
     use linnet::half_edge::subgraph::{OrientedCut, SuBitGraph};
+    use std::collections::BTreeSet;
     use std::slice;
+    use std::sync::Arc;
 
     fn threshold_association(
         cut_boundary_size: usize,
@@ -5924,6 +5932,97 @@ mod tests {
         assert_eq!(
             bincode::encode_to_vec(&cross_section, bincode::config::standard()).unwrap(),
             before
+        );
+    }
+
+    #[test]
+    fn selection_only_graphs_refuse_the_integrand_beside_physical_ones() {
+        test_initialise().unwrap();
+        let model = Arc::new(load_generic_model("scalars"));
+        // At one forward loop, two final-state scalars have physical cuts, while three are
+        // selected only through a spectator cut, so the spectator range 0..=1 mixes both.
+        let run = Run::default().threads(1);
+        let generated = Request::cross_section(
+            Process::new(["scalar_0", "scalar_0"], ["scalar_0", "scalar_0"])
+                .with_final_state_alternatives([vec!["scalar_0"; 2], vec!["scalar_0"; 3]])
+                .unwrap(),
+            Loops::forward(1..=1),
+        )
+        .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(0..=1))
+        .with_topology(TopologyRules::new().with_max_vertices(4))
+        .with_restrict(Restrict::new().only_vertices(["V_3_SCALAR_000"]))
+        .generate(model.clone(), &run)
+        .unwrap()
+        .build(
+            &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+            &run,
+        )
+        .unwrap();
+        let graphs = generated
+            .iter()
+            .map(|diagram| Graph::from_feynkit(diagram, None, true).unwrap())
+            .collect_vec();
+        let (selection_only, physical): (Vec<_>, Vec<_>) = graphs
+            .iter()
+            .cloned()
+            .partition(|graph| !graph.finalized_spectator_cuts.is_empty());
+        assert!(!selection_only.is_empty() && !physical.is_empty());
+        let selection_only_names = selection_only
+            .iter()
+            .map(|graph| graph.name.as_str())
+            .collect::<BTreeSet<_>>();
+        let process =
+            ProcessDefinition::from_graph_list(&graphs, GenerationType::CrossSection, &model)
+                .unwrap();
+        let settings = GenerationSettings::default();
+
+        // Physical graphs beside selection-only ones do not make the integrand buildable.
+        let mixed = CrossSection::from_graph_list("mixed".to_string(), graphs.clone()).unwrap();
+        let before = bincode::encode_to_vec(&mixed, config::standard()).unwrap();
+        let message = mixed
+            .contributing_graphs(&model, &process, &settings)
+            .err()
+            .expect("a selection-only graph refuses the integrand")
+            .to_string();
+        let named = message
+            .split_once("graphs ")
+            .and_then(|(_, rest)| rest.split_once(" were selected only through spectator cuts"))
+            .map(|(names, _)| names.split(", ").collect::<BTreeSet<_>>())
+            .unwrap_or_else(|| panic!("{message}"));
+        assert_eq!(named, selection_only_names, "{message}");
+        for guidance in [
+            "-S/--n-cut-spectators 0 0",
+            "--veto-graphs",
+            "--only-diagrams",
+        ] {
+            assert!(message.contains(guidance), "{message}");
+        }
+        assert_eq!(
+            bincode::encode_to_vec(&mixed, config::standard()).unwrap(),
+            before
+        );
+
+        // So does a cross section of selection-only graphs alone.
+        let message = CrossSection::from_graph_list("selection_only".to_string(), selection_only)
+            .unwrap()
+            .contributing_graphs(&model, &process, &settings)
+            .err()
+            .expect("a selection-only graph refuses the integrand")
+            .to_string();
+        assert!(
+            message.contains("were selected only through spectator cuts"),
+            "{message}"
+        );
+
+        // Without them, every physical graph contributes.
+        let physical_count = physical.len();
+        let contributing = CrossSection::from_graph_list("physical".to_string(), physical)
+            .unwrap()
+            .contributing_graphs(&model, &process, &settings)
+            .unwrap();
+        assert_eq!(
+            contributing.graph_ids,
+            (0..physical_count).collect::<Vec<_>>()
         );
     }
 
