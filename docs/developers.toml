@@ -76,7 +76,9 @@ anchor = "load_state_manifest(&save_path)?"
 # to 25. The exact-version check still precedes model parsing, symbolic import
 # and process decoding, and the load and no-write save tests cover version 25.
 # Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
-digest = "bed17ecd0e179d520f5ecd88b263a2d98ef4a4a5"
+# No-impact attestation 2026-11-24: the symbol replay test now asserts the
+# current manifest version constant. Production persistence behavior is unchanged.
+digest = "4fa5b5940a547408643d5480450928f2d836f2c0"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/integrate.rs"
