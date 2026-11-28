@@ -623,8 +623,9 @@ impl FeynmanDiagramBuilder {
                     candidate
                         .right
                         .retain(|half_edge| !excluded.contains(half_edge));
-                    // A fixed-momentum crossing into an omitted crown disappears,
-                    // while loop-carrying crossings retain their oriented boundary.
+                    // A fixed-momentum crossing into an omitted crown disappears. A
+                    // loop-carrying edge into a crown crosses only when the crown's
+                    // side, recovered from its initial endpoints, is opposite.
                     candidate.cut = diagram
                         .partition_crossing(
                             index,
@@ -646,6 +647,9 @@ impl FeynmanDiagramBuilder {
                         .into_iter()
                         .collect();
                 }
+                // Without its fixed bridges and same-side crown edges, a sewn-graph
+                // candidate can keep a single crossing propagator, which is no threshold.
+                candidates.retain(|candidate| candidate.cut.len() > 1);
                 diagram.topology_threshold_candidates = candidates;
             }
         }
@@ -2232,8 +2236,9 @@ mod tests {
     fn generated_thresholds_project_fixed_and_loop_carrying_crossings() {
         let (source, target) = (DiagramEndpoint::Source, DiagramEndpoint::Target);
         // A bubble between attachment bridges, with a second bubble on the
-        // incoming attachment crown. The second bubble has no crossing before
-        // projection, but both of its edges cross the omitted crown afterward.
+        // incoming attachment crown. The omitted crown keeps the side of its
+        // initial endpoint, which is the second bubble's side, so that bubble
+        // does not cross; the fixed bridges never cross.
         let mut bridged = generated(
             scalar_model(),
             5,
@@ -2282,9 +2287,9 @@ mod tests {
                 bridged,
                 vec![1, 2, 4],
                 vec![1, 2, 4],
-                vec![(3, source), (4, source), (6, target), (7, source)],
+                vec![(3, source), (4, source)],
                 2,
-                2,
+                0,
             ),
         ] {
             let mut slots = vec![0; builder.vertices.len()];

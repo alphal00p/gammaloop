@@ -163,6 +163,11 @@ struct PartitionCheck<'a> {
     existing: Vec<Option<(Hedge, usize)>>,
     /// Internal edges and whether they carry loop momentum, built at first use.
     internal: Option<Vec<(EdgeId, bool)>>,
+    /// Sewn initial-state edges, whose endpoints anchor the removed crowns, built at
+    /// first use.
+    paired: Option<Vec<EdgeId>>,
+    /// Side of every endpoint recovered for a removed crown: [`LEFT`], [`RIGHT`] or 0.
+    recovered: Vec<u8>,
     /// Side of every endpoint in the current partition: [`LEFT`], [`RIGHT`] or 0.
     marks: Vec<u8>,
     /// Sides touching every vertex in the current partition.
@@ -185,9 +190,11 @@ impl<'a> PartitionCheck<'a> {
         Self {
             diagram,
             marks: vec![0; existing.len()],
+            recovered: vec![0; existing.len()],
             seen: vec![0; diagram.graph.node_bound()],
             existing,
             internal: None,
+            paired: None,
             rule_orders: Vec::new(),
         }
     }
@@ -276,24 +283,88 @@ impl<'a> PartitionCheck<'a> {
                 })
                 .collect()
         });
+        let paired = self.paired.get_or_insert_with(|| {
+            diagram
+                .edges()
+                .filter(|(_, endpoints, data)| {
+                    data.external.is_some()
+                        && endpoints.source.is_some()
+                        && endpoints.target.is_some()
+                })
+                .map(|(edge, _, _)| edge)
+                .collect()
+        });
+        // Recover the side of every removed crown as `FeynmanDiagram::partition_crossing`
+        // does: from the paired initial endpoint anchoring its vertex, with the
+        // orientation of the surviving initial endpoints. Anything the set-based check
+        // rejects is left to it.
+        self.recovered.fill(0);
+        if ignored.is_some() {
+            let mut anchors = vec![None; self.seen.len()];
+            let mut incoming_on_left = None;
+            for edge in paired.iter() {
+                for (index, endpoint) in [
+                    (2 * edge.0, DiagramEndpoint::Source),
+                    (2 * edge.0 + 1, DiagramEndpoint::Target),
+                ] {
+                    let side = match self.marks[index] {
+                        LEFT => Some(endpoint == DiagramEndpoint::Target),
+                        RIGHT => Some(endpoint == DiagramEndpoint::Source),
+                        _ => None,
+                    };
+                    if let Some(side) = side
+                        && incoming_on_left.replace(side).is_some_and(|old| old != side)
+                    {
+                        return None;
+                    }
+                    if is_ignored(index) {
+                        let (_, vertex) = self.existing[index]?;
+                        if anchors[vertex].replace(endpoint).is_some_and(|old| old != endpoint) {
+                            return None;
+                        }
+                    }
+                }
+            }
+            let incoming_on_left = incoming_on_left.unwrap_or(true);
+            self.seen.fill(0);
+            for (index, existing) in self.existing.iter().enumerate() {
+                if let Some((_, vertex)) = existing {
+                    self.seen[*vertex] |= if is_ignored(index) { LEFT } else { RIGHT };
+                }
+            }
+            for (index, existing) in self.existing.iter().enumerate() {
+                let Some((_, vertex)) = existing else {
+                    continue;
+                };
+                if !is_ignored(index) {
+                    continue;
+                }
+                // A removed vertex must be complete and anchored.
+                if self.seen[*vertex] != LEFT {
+                    return None;
+                }
+                let anchor = anchors[*vertex]?;
+                self.recovered[index] = if (anchor == DiagramEndpoint::Target) == incoming_on_left {
+                    LEFT
+                } else {
+                    RIGHT
+                };
+            }
+        }
         let marks = &self.marks;
-        let left_of = |index: usize| marks[index] == LEFT;
-        let right_of = |index: usize| marks[index] == RIGHT;
+        let recovered = &self.recovered;
+        let side = |index: usize| marks[index] | recovered[index];
         let mut oriented = Vec::new();
         // The orientation rule of `FeynmanDiagram::partition_crossing`.
-        for &(edge, crosses_ignored) in internal.iter() {
+        for &(edge, carries_loop_momentum) in internal.iter() {
             let (source, target) = (2 * edge.0, 2 * edge.0 + 1);
-            let source_to_target = left_of(source) && right_of(target)
-                || crosses_ignored
-                    && (left_of(source) && is_ignored(target)
-                        || is_ignored(source) && right_of(target));
-            let target_to_source = left_of(target) && right_of(source)
-                || crosses_ignored
-                    && (left_of(target) && is_ignored(source)
-                        || is_ignored(target) && right_of(source));
-            let endpoint = match (source_to_target, target_to_source) {
-                (true, false) => DiagramEndpoint::Source,
-                (false, true) => DiagramEndpoint::Target,
+            // A fixed-momentum edge into a removed crown contributes no crossing.
+            if (is_ignored(source) || is_ignored(target)) && !carries_loop_momentum {
+                continue;
+            }
+            let endpoint = match (side(source), side(target)) {
+                (LEFT, RIGHT) => DiagramEndpoint::Source,
+                (RIGHT, LEFT) => DiagramEndpoint::Target,
                 _ => continue,
             };
             oriented.push(DiagramHalfEdge { edge, endpoint });
@@ -421,7 +492,8 @@ mod tests {
     /// A bubble between two loop-independent bridges, which attach it to the
     /// initial state, and a second bubble on one attachment vertex. The
     /// initial-state tree holds the crowns of both attachment vertices, which
-    /// threshold sides leave out, so the second bubble crosses into the tree.
+    /// threshold sides leave out. The removed crowns keep the sides of their
+    /// initial endpoints, so the second bubble crosses only from the other side.
     fn bridged_cross_section() -> FeynmanDiagram {
         let model = coupled_scalar_model();
         let rule = model.vertex_rule_id("V_1").unwrap();
@@ -652,6 +724,59 @@ mod tests {
                 2 * kinds,
                 "{}: {outcomes:?}",
                 diagram.name().unwrap_or("<unnamed>")
+            );
+        }
+    }
+
+    /// The crossing pattern of `xs_qcd_gguu_L2` and of the stack's DIS triage: a loop on a
+    /// removed crown crosses only from the side opposite the crown, recovered from its
+    /// initial endpoint, and a fixed bridge into a removed crown never
+    /// crosses. Both checkers agree.
+    #[test]
+    fn removed_crowns_keep_their_initial_side_and_fixed_bridges_do_not_cross() {
+        let diagram = bridged_cross_section();
+        let crowns = diagram.vertex_half_edges();
+        let ignored = diagram.initial_state_tree().0;
+        let mut dense = PartitionCheck::new(&diagram);
+        let ignored_mask = dense.ignored_mask(&ignored);
+        let removed = |half_edge: &DiagramHalfEdge| {
+            ignored.includes(&diagram.half_edge_id(*half_edge).unwrap())
+        };
+        let half = |edge, endpoint| DiagramHalfEdge {
+            edge: EdgeId(edge),
+            endpoint,
+        };
+        let (source, target) = (DiagramEndpoint::Source, DiagramEndpoint::Target);
+        // Vertices a = 0 and b = 1 are the removed crowns; b, the incoming one, is on the
+        // left. Edges: 0 initial a -> b, 1 bridge b -> c, 2 and 3 c -> d, 4 bridge d -> a,
+        // 5 b -> e and 6 e -> b.
+        for (left_vertices, expected) in [
+            // The crown bubble is on b's side; the c-d bubble crosses.
+            (vec![2, 4], vec![half(2, source), half(3, source)]),
+            // The bridge b -> c crosses into a crown on the other side: excluded.
+            (vec![4], vec![]),
+            // The crown bubble crosses from e on the right into b on the left; the bridge
+            // d -> a into the right crown is excluded.
+            (vec![2, 3], vec![half(5, source), half(6, target)]),
+        ] {
+            let [left, right] = [true, false].map(|on_left| {
+                (2..crowns.len())
+                    .filter(|vertex| left_vertices.contains(vertex) == on_left)
+                    .flat_map(|vertex| crowns[vertex].clone())
+                    .filter(|half_edge| !removed(half_edge))
+                    .collect::<Vec<_>>()
+            });
+            let set = diagram
+                .partition_crossing(0, &left, &right, &crowns, Some(&ignored))
+                .unwrap()
+                .crossing
+                .into_iter()
+                .collect::<Vec<_>>();
+            assert_eq!(set, expected, "set-based, left {left_vertices:?}");
+            assert_eq!(
+                dense.crossing(&left, &right, Some(&ignored_mask)),
+                Some(expected),
+                "dense, left {left_vertices:?}"
             );
         }
     }
