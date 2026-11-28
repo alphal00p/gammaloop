@@ -330,6 +330,25 @@ enum InternalParticleColor {
 }
 
 impl InternalParticleColor {
+    /// The colour of an internal line of `diagram` carrying `particle` in its topology key:
+    /// the denominator class when lines of equal denominators are identified (see
+    /// [`topology_key_variant`]), the particle colour of [`Self::of`] otherwise.
+    fn of_line(
+        model: &Model,
+        particle: ParticleId,
+        options: &GraphGroupingOptions,
+        diagram: &FeynmanDiagram,
+    ) -> Result<Self, ModelError> {
+        if options.differentiate_particle_masses_only
+            && diagram.cuts().is_empty()
+            && !is_sewn(diagram)
+        {
+            Ok(Self::Denominator(PropagatorClass::of(model, particle)?))
+        } else {
+            Self::of(model, particle, options)
+        }
+    }
+
     /// The propagator class of an internal edge carrying `particle`.
     fn of(
         model: &Model,
@@ -434,7 +453,7 @@ struct RoutedPropagators {
 /// A propagator-preserving change of loop momenta,
 /// `k_candidate[i] = sum_j loops[i][j] k_master[j] + sum_c shifts[i][c] p[c]`, with
 /// `|det loops| = 1` and every external momentum `p` fixed.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct LoopRelabelling {
     loops: Vec<Vec<isize>>,
     /// External coefficients in the external columns of [`RoutedPropagators`].
@@ -1170,7 +1189,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                         retained[diagram].comparison(),
                         options,
                     )
-                    .relabelled(&relabelling, &candidate.connections);
+                    .relabelled(relabelling, candidate.connections.clone());
                     for (group_index, group) in groups.iter().enumerate() {
                         if propagators[group.master].is_none() {
                             continue;
@@ -1193,9 +1212,101 @@ pub(crate) fn group_diagrams_with_beam_images(
             }
             Ok(None)
         };
+    // The diagrams that `find_relabelled` compares across routings are compared instead in the
+    // canonical frame of their topology: each at the shared canonical sample points, against
+    // every master at the points moved by a self-map g of the canonical routing, `M o g`. The
+    // maps tried between a candidate C and a master M are then `F_M g F_C^-1` for g in the
+    // self-maps, the maps the per-pair search enumerates; the samples of `M o g` are evaluated
+    // once for all candidates. Like the per-pair search, a comparison needs equal external
+    // charts (the connections of the external basis columns). A topology keeps the per-pair
+    // search when one of its compared diagrams has no canonical frame, or when two diagrams
+    // of one chart route their canonical frames differently, so the frames cover every map
+    // that search would try. A diagram whose samples keep momentum components as symbols has
+    // no frame: its samples are expressions, compared as they are written, and the per-pair
+    // search keeps writing them as it did. Zero detection, the comparison within a routing (with its exact
+    // path) and the odd test stay at the diagrams' own sample points.
+    let frames = propagators
+        .iter()
+        .zip(&canonical_frames)
+        .zip(retained.iter().zip(&prepared))
+        .map(|((own, topology), (pair, prepared))| {
+            own.as_ref()
+                .filter(|_| !has_momentum_components(&prepared.sample_source, true))
+                .map(|own| CanonicalFrame::of(pair.comparison(), model, options, topology, own))
+                .transpose()
+                .map(Option::flatten)
+        })
+        .collect::<Result<Vec<_>, GroupingError>>()?;
+    let canonical_keys = frames
+        .iter()
+        .map(|frame| {
+            frame.as_ref().map(|frame| {
+                (
+                    frame.propagators.denominators(),
+                    frame.propagators.connections.clone(),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    #[cfg(test)]
+    let per_pair_search = search_trace::per_pair_search();
+    #[cfg(not(test))]
+    let per_pair_search = false;
+    let mut chart_routings = BTreeMap::<
+        (Option<usize>, TopologyKey),
+        Option<BTreeMap<&Vec<Option<usize>>, &RoutedDenominators>>,
+    >::new();
+    for (key, indices) in &buckets {
+        for &index in indices {
+            if propagators[index].is_none() {
+                continue;
+            }
+            let routings = chart_routings
+                .entry((key.0, key.1.clone()))
+                .or_insert_with(|| (!per_pair_search).then(BTreeMap::new));
+            let aligned = match (&canonical_keys[index], routings.as_mut()) {
+                (Some((denominators, connections)), Some(routings)) => {
+                    *routings.entry(connections).or_insert(denominators) == denominators
+                }
+                _ => false,
+            };
+            if !aligned {
+                *routings = None;
+            }
+        }
+    }
+    let framed_topologies = chart_routings
+        .into_iter()
+        .map(|(topology, routings)| (topology, routings.is_some()))
+        .collect::<BTreeMap<_, _>>();
+    #[cfg(test)]
+    search_trace::record(|trace| {
+        trace.per_pair_topologies += framed_topologies
+            .values()
+            .filter(|&&framed| !framed)
+            .count();
+    });
+    // The self-maps and the orbit samples serve the candidates of one topology; buckets are
+    // formed in key order, so they are dropped when the next topology starts.
+    let mut self_maps =
+        BTreeMap::<(RoutedDenominators, Vec<Option<usize>>), Vec<LoopRelabelling>>::new();
+    let mut orbits = BTreeMap::<(usize, usize), LazySamples<'_>>::new();
+    let mut current_topology = None;
     let mut formed = BTreeMap::<BucketKey, Vec<DiagramGroup>>::new();
     let mut through_image = BTreeSet::new();
     for (key, indices) in buckets {
+        if current_topology
+            .as_ref()
+            .is_none_or(|(class, topology)| *class != key.0 || *topology != key.1)
+        {
+            self_maps.clear();
+            orbits.clear();
+            current_topology = Some((key.0, key.1.clone()));
+        }
+        let framed = framed_topologies
+            .get(&(key.0, key.1.clone()))
+            .copied()
+            .unwrap_or(false);
         formed.entry(key.clone()).or_default();
         for diagram in indices {
             let mut matching_group = find(&formed[&key], &prepared[diagram], diagram)?
@@ -1209,7 +1320,89 @@ pub(crate) fn group_diagrams_with_beam_images(
                 through_image.insert(diagram);
                 matching_group = Some((image_key.clone(), group_index, ratio));
             }
-            if matching_group.is_none() {
+            if matching_group.is_none()
+                && framed
+                && let (Some(frame), Some(canonical_key)) =
+                    (&frames[diagram], &canonical_keys[diagram])
+            {
+                let maps = self_maps.entry(canonical_key.clone()).or_insert_with(|| {
+                    let mut maps = frame.propagators.relabellings_onto(&frame.propagators);
+                    if let Some(identity) = maps.iter().position(LoopRelabelling::is_identity) {
+                        let identity = maps.remove(identity);
+                        maps.insert(0, identity);
+                    }
+                    maps
+                });
+                let connections = &frame.propagators.connections;
+                let externals = connections.len();
+                let mut candidate = LazySamples::new(
+                    &prepared[diagram].sample_source,
+                    retained[diagram].comparison(),
+                    options,
+                )
+                .relabelled(frame.to_own.clone(), connections.clone());
+                let topology = (key.0, key.1.clone(), RoutedDenominators::new());
+                'search: for (group_key, groups) in formed
+                    .range(topology..)
+                    .take_while(|(group_key, _)| group_key.0 == key.0 && group_key.1 == key.1)
+                {
+                    for (map_index, map) in maps.iter().enumerate() {
+                        for (group_index, group) in groups.iter().enumerate() {
+                            let (Some(master), Some(master_key)) =
+                                (&frames[group.master], &canonical_keys[group.master])
+                            else {
+                                continue;
+                            };
+                            if master_key != canonical_key {
+                                continue;
+                            }
+                            let to_master = master.to_own.compose(map, externals);
+                            // Within its own routing the candidate was compared directly.
+                            if group_key == &key && to_master.same_map(&frame.to_own, externals) {
+                                continue;
+                            }
+                            #[cfg(test)]
+                            let held = orbits.len();
+                            let orbit =
+                                orbits.entry((group.master, map_index)).or_insert_with(|| {
+                                    #[cfg(test)]
+                                    search_trace::record(|trace| {
+                                        trace.orbits += 1;
+                                        trace.largest_cache = trace.largest_cache.max(held + 1);
+                                    });
+                                    LazySamples::new(
+                                        &prepared[group.master].sample_source,
+                                        retained[group.master].comparison(),
+                                        options,
+                                    )
+                                    .relabelled(to_master, connections.clone())
+                                });
+                            #[cfg(test)]
+                            search_trace::record(|trace| trace.comparisons += 1);
+                            if let Some(ratio) = compare_lazily(
+                                &mut candidate,
+                                orbit,
+                                mode,
+                                &scalar_names,
+                                |source| GroupingError::NumeratorComparison {
+                                    candidate: retained[diagram]
+                                        .comparison()
+                                        .name()
+                                        .map(str::to_owned),
+                                    master: retained[group.master]
+                                        .comparison()
+                                        .name()
+                                        .map(str::to_owned),
+                                    source: Box::new(source),
+                                },
+                            )? {
+                                matching_group = Some((group_key.clone(), group_index, ratio));
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+            } else if matching_group.is_none() {
                 matching_group = find_relabelled(&formed, &key, diagram)?;
             }
             let member = |ratio| GroupMember {
@@ -1274,7 +1467,7 @@ pub(crate) fn group_diagrams_with_beam_images(
                     retained[group.master].comparison(),
                     options,
                 )
-                .relabelled(&relabelling, &own.connections)
+                .relabelled(relabelling, own.connections.clone())
                 .compare(
                     &prepared[group.master].samples,
                     ComparisonMode::UpToSign,
@@ -1383,14 +1576,193 @@ fn comparison_frame(
     Ok((canonical, denominators, zero_samples))
 }
 
-/// Express every edge momentum in a diagram-independent loop/external basis.
+/// Test hooks of the cross-routing search on the calling thread: force the per-pair search,
+/// and count what the canonical frames evaluate.
+#[cfg(test)]
+mod search_trace {
+    use std::cell::{Cell, RefCell};
+
+    #[derive(Debug, Default, Clone, PartialEq)]
+    pub(super) struct Trace {
+        /// Topologies that kept the per-pair search.
+        pub(super) per_pair_topologies: usize,
+        /// Orbit samples `M o g` created.
+        pub(super) orbits: usize,
+        /// Candidate comparisons against an orbit.
+        pub(super) comparisons: usize,
+        /// The largest number of orbit samples held at once.
+        pub(super) largest_cache: usize,
+    }
+
+    thread_local! {
+        static PER_PAIR: Cell<bool> = const { Cell::new(false) };
+        static TRACE: RefCell<Trace> = RefCell::new(Trace::default());
+    }
+
+    pub(super) fn per_pair_search() -> bool {
+        PER_PAIR.with(Cell::get)
+    }
+
+    pub(super) fn record(update: impl FnOnce(&mut Trace)) {
+        TRACE.with(|trace| update(&mut trace.borrow_mut()));
+    }
+
+    /// Run `body` with or without the per-pair search and return what it traced.
+    pub(super) fn traced<T>(per_pair: bool, body: impl FnOnce() -> T) -> (T, Trace) {
+        PER_PAIR.with(|flag| flag.set(per_pair));
+        TRACE.with(|trace| trace.take());
+        let result = body();
+        PER_PAIR.with(|flag| flag.set(false));
+        (result, TRACE.with(|trace| trace.take()))
+    }
+}
+
+/// The canonical routed frame of a diagram's topology, which compares diagrams routed
+/// differently through shared sample points.
 ///
-/// Public diagram numerators intentionally use stable edge IDs. Those IDs are
-/// ideal for inspecting one diagram, but isomorphic diagrams can route the
-/// same momentum through different edges. Grouping instead labels independent
-/// loop momenta by basis position and external momenta by physical connection,
-/// matching the normalization that historically preceded numerator
-/// comparison.
+/// Every internal line is ordered by the canonical labels of its endpoints and its colour, as in
+/// the topology key; lines equal in both are parallel lines of one colour and are
+/// interchangeable. A spanning forest grown in that order fixes the loop lines, whose momenta
+/// flow from the lower to the higher canonical label; the external momenta keep the diagram's
+/// own chart. All diagrams of one topology then route their propagators alike, up to a
+/// self-map of that routing, which comparisons try explicitly.
+struct CanonicalFrame {
+    /// The propagators in the canonical loop momenta.
+    propagators: RoutedPropagators,
+    /// The diagram's own loop momenta in the canonical ones, `k_own = M k + B p`.
+    to_own: LoopRelabelling,
+}
+
+impl CanonicalFrame {
+    /// The canonical frame of `diagram`, whose own routing is `own`; `None` for a line that
+    /// cannot be ordered by its canonical endpoints (a dummy or dangling line) or a frame
+    /// whose external chart is not the diagram's own, so that the own routing is not the
+    /// canonical one under a change of loop momenta alone.
+    fn of(
+        diagram: &FeynmanDiagram,
+        model: &Model,
+        options: &GraphGroupingOptions,
+        topology: &CanonicalTopology,
+        own: &RoutedPropagators,
+    ) -> Result<Option<Self>, GroupingError> {
+        let mut lines = Vec::new();
+        for (id, endpoints, edge) in diagram.edges() {
+            if edge.external.is_some() {
+                continue;
+            }
+            let label =
+                |vertex: Option<VertexId>| vertex.map(|vertex| topology.vertex_map[vertex.0]);
+            let (Some(source), Some(target), false) = (
+                label(endpoints.source),
+                label(endpoints.target),
+                edge.is_dummy,
+            ) else {
+                return Ok(None);
+            };
+            let color = InternalParticleColor::of_line(model, edge.particle, options, diagram)?;
+            lines.push((
+                (source.min(target), source.max(target), color),
+                id,
+                source,
+                target,
+            ));
+        }
+        lines.sort_by(|left, right| (&left.0, left.1).cmp(&(&right.0, right.1)));
+        let mut parent = (0..topology.vertex_map.len()).collect::<Vec<_>>();
+        let root = |parent: &mut Vec<usize>, mut node: usize| {
+            while parent[node] != node {
+                parent[node] = parent[parent[node]];
+                node = parent[node];
+            }
+            node
+        };
+        let (mut loop_lines, mut directions) = (Vec::new(), Vec::new());
+        for (_, id, source, target) in lines {
+            let (a, b) = (root(&mut parent, source), root(&mut parent, target));
+            if a == b {
+                loop_lines.push(id);
+                directions.push(if source > target { -1 } else { 1 });
+            } else {
+                parent[a] = b;
+            }
+        }
+        let framed = diagram
+            .clone()
+            .with_loop_momentum_edges(&loop_lines)
+            .map_err(|error| GroupingError::TopologyConstruction(error.to_string()))?;
+        let routed = RoutedPropagators::of(&framed, model)?;
+        // Each canonical momentum flows along its line, from the lower canonical label.
+        let signs = routed
+            .loop_edges
+            .iter()
+            .zip(directions)
+            .enumerate()
+            .map(|(position, (&line, direction))| direction * routed.edges[line].1[position])
+            .collect::<Vec<_>>();
+        let propagators = routed.with_loop_signs(&signs);
+        if propagators.connections != own.connections || propagators.edges.len() != own.edges.len()
+        {
+            return Ok(None);
+        }
+        let externals = propagators.connections.len();
+        // The own loop momentum i is its loop line's momentum up to that line's sign, and the
+        // canonical routing gives the line's momentum in the canonical loop momenta.
+        let (loops, shifts) = own
+            .loop_edges
+            .iter()
+            .enumerate()
+            .map(|(position, &line)| {
+                let sign = own.edges[line].1[position];
+                let (_, loops, external) = &propagators.edges[line];
+                (
+                    loops.iter().map(|c| sign * c).collect::<Vec<_>>(),
+                    external.iter().map(|c| sign * c).collect::<Vec<_>>(),
+                )
+            })
+            .unzip();
+        let to_own = LoopRelabelling { loops, shifts };
+        // The frame is exact: every propagator momentum of the own routing, written through
+        // `to_own`, is its canonical one. This fails when the own basis takes another external
+        // momentum as dependent than the canonical basis does (an explicit basis).
+        let line = |loops: &[isize], external: &[isize]| LoopRelabelling {
+            loops: vec![loops.to_vec()],
+            shifts: vec![external.to_vec()],
+        };
+        let exact = own.edges.iter().zip(&propagators.edges).all(
+            |((_, own_loops, own_external), (_, loops, external))| {
+                line(own_loops, own_external)
+                    .compose(&to_own, externals)
+                    .same_map(&line(loops, external), externals)
+            },
+        );
+        Ok(exact.then_some(Self {
+            propagators,
+            to_own,
+        }))
+    }
+}
+
+/// Whether `numerator` holds a concrete loop-momentum component `K(i, cind(..))`, or, with
+/// `external`, an external one `P(c, cind(..))`. A sample does not evaluate components: they
+/// stay symbols, and the samples of such a numerator are expressions in them (polynomials, or
+/// rational functions for a projector that divides by one).
+fn has_momentum_components(numerator: &SymbolicTensor<PartialStructure>, external: bool) -> bool {
+    let mut found = false;
+    numerator.expression().visitor(&mut |part| {
+        if let AtomView::Fun(function) = part
+            && (function.get_symbol() == kinematics_symbols::loop_momentum()
+                || external && function.get_symbol() == kinematics_symbols::external_momentum())
+            && function.iter().nth(1).is_some_and(|slot| {
+                matches!(slot, AtomView::Fun(index) if index.get_symbol() == AIND_SYMBOLS.cind)
+            })
+        {
+            found = true;
+        }
+        !found
+    });
+    found
+}
+
 /// GammaLoop's spatial edge momentum `Q3(e, x)`, the spatial part of `Q(e, x)`.
 const SPATIAL_MOMENTUM: &str = "gammalooprs::Q3";
 
@@ -1405,6 +1777,14 @@ fn time_direction() -> Symbol {
     *SymbolicaInitLazy::new(&SYMBOL)
 }
 
+/// Express every edge momentum in a diagram-independent loop/external basis.
+///
+/// Public diagram numerators intentionally use stable edge IDs. Those IDs are
+/// ideal for inspecting one diagram, but isomorphic diagrams can route the
+/// same momentum through different edges. Grouping instead labels independent
+/// loop momenta by basis position and external momenta by physical connection,
+/// matching the normalization that historically preceded numerator
+/// comparison.
 fn normalize_momentum_routing(
     diagram: &FeynmanDiagram,
     source: &SymbolicTensor<PartialStructure>,
@@ -1637,6 +2017,30 @@ impl RoutedPropagators {
         })
     }
 
+    /// The propagators in the loop momenta `signs[i] k_i`.
+    fn with_loop_signs(mut self, signs: &[isize]) -> Self {
+        for (_, loops, _) in &mut self.edges {
+            for (coefficient, sign) in loops.iter_mut().zip(signs) {
+                *coefficient *= sign;
+            }
+        }
+        self
+    }
+
+    /// The propagators as a bucket key: sorted, each momentum as its class matches it.
+    fn denominators(&self) -> RoutedDenominators {
+        let mut denominators = self
+            .edges
+            .iter()
+            .map(|(color, loops, external)| {
+                let (loops, external) = color.matched(loops.clone(), external.clone());
+                (color.clone(), loops, external)
+            })
+            .collect::<RoutedDenominators>();
+        denominators.sort();
+        denominators
+    }
+
     /// Every change of loop momenta that maps the propagators of this diagram one to one onto
     /// the `master`'s, preserving each propagator class and its momentum up to sign, with
     /// every external momentum fixed.
@@ -1816,16 +2220,68 @@ impl LoopRelabelling {
 
     /// The loop inversion k -> -k of `loops` loop momenta.
     fn inversion(loops: usize) -> Self {
+        Self::signs(&vec![-1; loops])
+    }
+
+    /// The change of sign `k_i -> signs[i] k_i` of each loop momentum.
+    fn signs(signs: &[isize]) -> Self {
         Self {
-            loops: (0..loops)
+            loops: (0..signs.len())
                 .map(|row| {
-                    (0..loops)
-                        .map(|column| -isize::from(row == column))
+                    (0..signs.len())
+                        .map(|column| if row == column { signs[row] } else { 0 })
                         .collect()
                 })
                 .collect(),
-            shifts: vec![Vec::new(); loops],
+            shifts: vec![Vec::new(); signs.len()],
         }
+    }
+
+    /// The relabelling `self o inner`: the loop momenta of `self` written through `inner`,
+    /// `k = M (M' k'' + B' p) + B p`, with `externals` external columns.
+    fn compose(&self, inner: &Self, externals: usize) -> Self {
+        let shift = |row: &[isize], column: usize| row.get(column).copied().unwrap_or(0);
+        let loops = self
+            .loops
+            .iter()
+            .map(|row| {
+                (0..inner.loops.first().map_or(0, Vec::len))
+                    .map(|column| {
+                        row.iter()
+                            .zip(&inner.loops)
+                            .map(|(&c, inner_row)| c * inner_row[column])
+                            .sum()
+                    })
+                    .collect()
+            })
+            .collect();
+        let shifts = self
+            .loops
+            .iter()
+            .zip(&self.shifts)
+            .map(|(row, own)| {
+                (0..externals)
+                    .map(|column| {
+                        shift(own, column)
+                            + row
+                                .iter()
+                                .zip(&inner.shifts)
+                                .map(|(&c, inner_row)| c * shift(inner_row, column))
+                                .sum::<isize>()
+                    })
+                    .collect()
+            })
+            .collect();
+        Self { loops, shifts }
+    }
+
+    /// Whether `self` and `other` are the same affine map on `externals` external columns.
+    fn same_map(&self, other: &Self, externals: usize) -> bool {
+        let shift = |row: &[isize], column: usize| row.get(column).copied().unwrap_or(0);
+        self.loops == other.loops
+            && self.shifts.iter().zip(&other.shifts).all(|(left, right)| {
+                (0..externals).all(|column| shift(left, column) == shift(right, column))
+            })
     }
 
     fn is_identity(&self) -> bool {
@@ -1857,19 +2313,7 @@ impl LoopRelabelling {
         numerator: &SymbolicTensor<PartialStructure>,
         connections: &[Option<usize>],
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
-        let mut has_components = false;
-        numerator.expression().visitor(&mut |part| {
-            if let AtomView::Fun(function) = part
-                && function.get_symbol() == kinematics_symbols::loop_momentum()
-                && function.iter().nth(1).is_some_and(|slot| {
-                    matches!(slot, AtomView::Fun(index) if index.get_symbol() == AIND_SYMBOLS.cind)
-                })
-            {
-                has_components = true;
-            }
-            !has_components
-        });
-        if !has_components {
+        if !has_momentum_components(numerator, false) {
             return Ok(numerator.clone());
         }
         let component = AIND_SYMBOLS
@@ -2265,8 +2709,13 @@ struct LazySamples<'a> {
     numerator: &'a SymbolicTensor<PartialStructure>,
     diagram: &'a FeynmanDiagram,
     options: &'a GraphGroupingOptions,
-    /// Where the samples are taken: the sample points, or the points moved by a relabelling.
-    moved: Option<MovedPoint<'a>>,
+    /// Where the samples are taken: the sample points, or the points moved by a relabelling
+    /// with the physical connections of its external columns.
+    moved: Option<(LoopRelabelling, Vec<Option<usize>>)>,
+    /// Whether the numerator's samples keep momentum components as symbols
+    /// ([`has_momentum_components`]), and its relabelling once substituted for them.
+    symbolic: bool,
+    substituted: Option<SymbolicTensor<PartialStructure>>,
     evaluated: Vec<SymbolicTensor<PartialStructure>>,
 }
 
@@ -2281,20 +2730,19 @@ impl<'a> LazySamples<'a> {
             diagram,
             options,
             moved: None,
+            symbolic: false,
+            substituted: None,
             evaluated: Vec::new(),
         }
     }
 
-    /// The samples of `numerator` relabelled by `relabelling`, taken at the moved points.
-    fn relabelled(
-        mut self,
-        relabelling: &'a LoopRelabelling,
-        connections: &'a [Option<usize>],
-    ) -> Self {
-        self.moved = Some(MovedPoint {
-            relabelling,
-            connections,
-        });
+    /// The samples of `numerator` relabelled by `relabelling`, taken at the moved points. A
+    /// numerator whose samples keep momentum components as symbols is relabelled in the
+    /// expression instead and sampled at the sample points: its samples are expressions, and
+    /// their comparison depends on how they are written, which this keeps as it was.
+    fn relabelled(mut self, relabelling: LoopRelabelling, connections: Vec<Option<usize>>) -> Self {
+        self.symbolic = has_momentum_components(self.numerator, true);
+        self.moved = Some((relabelling, connections));
         self
     }
 
@@ -2305,13 +2753,29 @@ impl<'a> LazySamples<'a> {
     ) -> Result<&[SymbolicTensor<PartialStructure>], GroupingError> {
         let count = count.min(self.options.number_of_numerical_samples);
         for sample in self.evaluated.len()..count {
-            self.evaluated.push(evaluate_tensor_sample_at(
-                self.numerator,
-                self.diagram,
-                self.options,
-                sample,
-                self.moved,
-            )?);
+            let value = match &self.moved {
+                Some((relabelling, connections)) if self.symbolic => {
+                    if self.substituted.is_none() {
+                        self.substituted =
+                            Some(relabelling.apply(self.numerator, connections).map_err(
+                                |error| tensor_evaluation_error(self.diagram, sample, error),
+                            )?);
+                    }
+                    let substituted = self.substituted.as_ref().expect("substituted above");
+                    evaluate_tensor_sample(substituted, self.diagram, self.options, sample)?
+                }
+                moved => evaluate_tensor_sample_at(
+                    self.numerator,
+                    self.diagram,
+                    self.options,
+                    sample,
+                    moved.as_ref().map(|(relabelling, connections)| MovedPoint {
+                        relabelling,
+                        connections,
+                    }),
+                )?,
+            };
+            self.evaluated.push(value);
         }
         Ok(&self.evaluated[..count])
     }
@@ -2969,6 +3433,40 @@ fn compare(
     compare_samples(&candidate.samples, &master.samples, mode, scalar_names)
 }
 
+/// [`compare_samples`] of two lazily evaluated sample sets, reading only the samples that
+/// decide it: the first sample fixes the ratio, and a scalar ratio needs a second one.
+fn compare_lazily(
+    candidate: &mut LazySamples<'_>,
+    master: &mut LazySamples<'_>,
+    mode: ComparisonMode,
+    scalar_names: &BTreeSet<String>,
+    comparison_error: impl Fn(TensorInferenceError) -> GroupingError,
+) -> Result<Option<Atom>, GroupingError> {
+    let deciding = if matches!(mode, ComparisonMode::UpToScalar) {
+        2
+    } else {
+        1
+    };
+    if compare_samples(
+        candidate.first(deciding)?,
+        master.first(deciding)?,
+        mode,
+        scalar_names,
+    )
+    .map_err(&comparison_error)?
+    .is_none()
+    {
+        return Ok(None);
+    }
+    compare_samples(
+        candidate.first(usize::MAX)?,
+        master.first(usize::MAX)?,
+        mode,
+        scalar_names,
+    )
+    .map_err(comparison_error)
+}
+
 /// The common ratio of completed finite numerator samples, taken at the same points.
 fn compare_samples(
     candidate: &[SymbolicTensor<PartialStructure>],
@@ -3405,10 +3903,8 @@ fn topology_key_variant(
     // (a W and its Goldstone boson, massless gluons, ghosts and quarks): numerators are compared
     // separately, and only threshold partitions move through the vertex frame, which maps
     // lines of equal denominators onto each other. A cut partition of a cross section keeps the
-    // spin, so the frame never exchanges a cut line for one of another spin.
-    let by_denominator = options.differentiate_particle_masses_only
-        && diagram.cuts().is_empty()
-        && !is_sewn(diagram);
+    // spin, so the frame never exchanges a cut line for one of another spin
+    // (`InternalParticleColor::of_line`).
     let mut graph = HedgeGraphBuilder::new();
     let nodes: Vec<NodeIndex> = diagram.vertices().map(|_| graph.add_node(())).collect();
     for (_, endpoints, edge) in diagram.edges() {
@@ -3425,11 +3921,7 @@ fn topology_key_variant(
                 },
             )
         } else {
-            let color = if by_denominator {
-                InternalParticleColor::Denominator(PropagatorClass::of(model, edge.particle)?)
-            } else {
-                InternalParticleColor::of(model, edge.particle, options)?
-            };
+            let color = InternalParticleColor::of_line(model, edge.particle, options, diagram)?;
             (Orientation::Undirected, TopologyEdge::Internal(color))
         };
         let (mut source, mut target) = (endpoints.source, endpoints.target);
@@ -5946,6 +6438,48 @@ mod tests {
     /// `Q_M . e`. The loop momentum runs through the M line or through the N line; the other
     /// line then carries `p - k`.
     fn shifted_bubble(model: &Arc<Model>, name: &str, loop_through_m: bool) -> FeynmanDiagram {
+        scaled_shifted_bubble(model, name, loop_through_m, 1)
+    }
+
+    /// [`shifted_bubble`] with its numerator multiplied by `scale`.
+    fn scaled_shifted_bubble(
+        model: &Arc<Model>,
+        name: &str,
+        loop_through_m: bool,
+        scale: i64,
+    ) -> FeynmanDiagram {
+        amplitude_bubble(
+            model,
+            name,
+            [25, 45],
+            if loop_through_m { 0 } else { 1 },
+            true,
+            |[m, _], index| edge_momentum(m, index) * Atom::num(scale),
+        )
+    }
+
+    /// The momentum `Q(edge, index)` of an edge.
+    fn edge_momentum(edge: EdgeId, index: &Atom) -> Atom {
+        FunctionBuilder::new(kinematics_symbols::momentum())
+            .add_arg(edge.0 as i64)
+            .add_arg(index.clone())
+            .finish()
+    }
+
+    /// An amplitude bubble of two lines of `species`, both from the left to the right vertex,
+    /// between two vector legs, with the loop momentum through line `loop_line`; the other line
+    /// then carries `p - k`. `numerator` writes the numerator from the two lines (as the builder
+    /// labels them) and the Lorentz index of the incoming polarization `e`, which is the
+    /// projector when `projected`. Building orders the legs by state and connection, so the
+    /// outgoing momentum is the dependent one.
+    fn amplitude_bubble(
+        model: &Arc<Model>,
+        name: &str,
+        species: [i64; 2],
+        loop_line: usize,
+        projected: bool,
+        numerator: impl FnOnce([EdgeId; 2], &Atom) -> Atom,
+    ) -> FeynmanDiagram {
         let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
         let interaction = model.vertex_rule_id("V").unwrap();
         let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
@@ -5957,8 +6491,9 @@ mod tests {
             vector(),
             leg("in", 0, ExternalState::Incoming, 0),
         );
-        let m_edge = builder.add_edge(left, right, DiagramEdge::new(particle(model, 25), false));
-        builder.add_edge(left, right, DiagramEdge::new(particle(model, 45), false));
+        let lines = species.map(|pdg| {
+            builder.add_edge(left, right, DiagramEdge::new(particle(model, pdg), false))
+        });
         builder.add_leg(
             right,
             Flow::Source,
@@ -5967,29 +6502,36 @@ mod tests {
         );
         let endpoint = feynkit_graph::symbols::hedge_index().call(((2 * incoming.0 + 1) as i64, 1));
         let index = Minkowski {}.new_rep(4).to_symbolic([endpoint]);
-        let numerator = FunctionBuilder::new(kinematics_symbols::momentum())
-            .add_arg(m_edge.0 as i64)
-            .add_arg(index.clone())
-            .finish();
-        let projector = FunctionBuilder::new(feynkit_graph::symbols::epsilon())
-            .add_arg(incoming.0 as i64)
-            .add_arg(index)
-            .finish();
-        let diagram = builder
+        let numerator = numerator(lines, &index);
+        let mut diagram = builder
             .builder
-            .numerator(feynkit_graph::NumeratorInterface::admit(numerator, None).unwrap())
-            .projector(feynkit_graph::NumeratorInterface::admit(projector, None).unwrap())
-            .build()
-            .unwrap();
-        let loop_pdg = if loop_through_m { 25 } else { 45 };
-        let loop_edge = diagram
+            .numerator(feynkit_graph::NumeratorInterface::admit(numerator, None).unwrap());
+        if projected {
+            let projector = FunctionBuilder::new(feynkit_graph::symbols::epsilon())
+                .add_arg(incoming.0 as i64)
+                .add_arg(index)
+                .finish();
+            diagram = diagram
+                .projector(feynkit_graph::NumeratorInterface::admit(projector, None).unwrap());
+        }
+        // Building moves the legs first and carries the numerator along; the lines keep their
+        // order.
+        let diagram = diagram.build().unwrap();
+        let built = diagram
             .edges()
-            .find(|(_, _, edge)| {
-                edge.external.is_none() && edge.particle == particle(model, loop_pdg)
-            })
+            .filter(|(_, _, edge)| edge.external.is_none())
+            .map(|(id, _, edge)| (id, edge.particle))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            built
+                .iter()
+                .map(|&(_, particle)| particle)
+                .collect::<Vec<_>>(),
+            species.map(|pdg| particle(model, pdg))
+        );
+        diagram
+            .with_loop_momentum_edges(&[built[loop_line].0])
             .unwrap()
-            .0;
-        diagram.with_loop_momentum_edges(&[loop_edge]).unwrap()
     }
 
     #[test]
@@ -6169,6 +6711,648 @@ mod tests {
             assert_eq!(grouped.groups[0].members.len(), 2);
             assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
         }
+    }
+
+    /// A vacuum multigraph of two equivalent vertices joined by `parallel` phi lines of mixed
+    /// orientation (lines 2, 3, ...), with a chi self-loop at each vertex (lines 0 and 1).
+    /// `order` permutes the insertion of the lines and `tree` picks the phi line left out of
+    /// the loop basis (among the built diagram's phi lines, in its edge order), so the same
+    /// graph is built with other edge labels and another basis. The numerator is a constant.
+    fn symmetric_multigraph(
+        model: &Arc<Model>,
+        name: &str,
+        parallel: usize,
+        order: &[usize],
+        tree: usize,
+        numerator: i64,
+    ) -> FeynmanDiagram {
+        let mut builder =
+            FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name).numerator(
+                feynkit_graph::NumeratorInterface::admit(Atom::num(numerator), None).unwrap(),
+            ));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let a = builder.add_vertex(DiagramVertex::interaction("a", interaction));
+        let b = builder.add_vertex(DiagramVertex::interaction("b", interaction));
+        let line = |line: usize| match line {
+            0 => (a, a, 35),
+            1 => (b, b, 35),
+            even if even % 2 == 0 => (a, b, 25),
+            _ => (b, a, 25),
+        };
+        assert_eq!(order.len(), parallel + 2);
+        for &position in order {
+            let (source, target, pdg) = line(position);
+            builder.add_edge(
+                source,
+                target,
+                DiagramEdge::new(particle(model, pdg), false),
+            );
+        }
+        let diagram = builder.builder.build().unwrap();
+        let phi = diagram
+            .edges()
+            .filter(|(_, endpoints, _)| endpoints.source != endpoints.target)
+            .map(|(id, _, _)| id)
+            .collect::<Vec<_>>();
+        let tree = phi[tree % phi.len()];
+        let loops = diagram
+            .edges()
+            .map(|(id, _, _)| id)
+            .filter(|&id| id != tree)
+            .collect::<Vec<_>>();
+        diagram.with_loop_momentum_edges(&loops).unwrap()
+    }
+
+    /// The own routing of a diagram, its canonical frame and the frame's self-maps.
+    fn framed(
+        model: &Model,
+        options: &GraphGroupingOptions,
+        diagram: &FeynmanDiagram,
+    ) -> (RoutedPropagators, CanonicalFrame, Vec<LoopRelabelling>) {
+        let own = RoutedPropagators::of(diagram, model).unwrap();
+        let topology = canonical_topology(diagram, model, options, false).unwrap();
+        let frame = CanonicalFrame::of(diagram, model, options, &topology, &own)
+            .unwrap()
+            .unwrap();
+        let maps = frame.propagators.relabellings_onto(&frame.propagators);
+        (own, frame, maps)
+    }
+
+    #[test]
+    fn canonical_frames_carry_every_relabelling_between_routings() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions::default();
+        // An amplitude bubble of unequal masses whose frames differ by k -> p - k, a vacuum
+        // sunset whose frames route different lines through the loop momenta, and a multigraph
+        // with parallel lines of one colour, self-loops and two equivalent vertices, built in
+        // permuted orders.
+        let pairs = [
+            (
+                shifted_bubble(&model, "g0", false),
+                shifted_bubble(&model, "g1", true),
+            ),
+            (
+                mass_routed_sunset(&model, "g2", false),
+                mass_routed_sunset(&model, "g3", true),
+            ),
+            (
+                symmetric_multigraph(&model, "g4", 3, &[0, 1, 2, 3, 4], 0, 1),
+                symmetric_multigraph(&model, "g5", 3, &[4, 1, 3, 0, 2], 2, 1),
+            ),
+        ];
+        for (candidate, master) in &pairs {
+            let (candidate_own, candidate_frame, maps) = framed(&model, &options, candidate);
+            let (master_own, master_frame, _) = framed(&model, &options, master);
+            // Both diagrams route their propagators alike in the canonical frame.
+            assert_eq!(
+                candidate_frame.propagators.denominators(),
+                master_frame.propagators.denominators()
+            );
+            assert_eq!(
+                candidate_frame.propagators.connections,
+                master_frame.propagators.connections
+            );
+            let externals = candidate_frame.propagators.connections.len();
+            // Every relabelling between the own routings is F_C g^-1 F_M^-1 for exactly one
+            // self-map g of the canonical routing: R o F_M o g = F_C.
+            let relabellings = candidate_own.relabellings_onto(&master_own);
+            assert!(!relabellings.is_empty());
+            assert_eq!(relabellings.len(), maps.len());
+            for relabelling in &relabellings {
+                let images = maps
+                    .iter()
+                    .filter(|map| {
+                        relabelling
+                            .compose(&master_frame.to_own.compose(map, externals), externals)
+                            .same_map(&candidate_frame.to_own, externals)
+                    })
+                    .count();
+                assert_eq!(images, 1, "{relabelling:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn cross_routing_comparisons_keep_the_legacy_evidence_rules() {
+        let model = Arc::new(model());
+        // The shifted bubble in its two routings, the second numerator twice the first: the
+        // stored ratio is the candidate's over its master's.
+        let scaled = |name: &str, through_m: bool, scale: i64| {
+            scaled_shifted_bubble(&model, name, through_m, scale)
+        };
+        let group =
+            |samples: usize, canonical: bool, mode: fn(GraphGroupingOptions) -> Grouping| {
+                let options = GraphGroupingOptions {
+                    check_canonical_numerator: canonical,
+                    number_of_numerical_samples: samples,
+                    ..GraphGroupingOptions::default()
+                };
+                group_diagrams(
+                    vec![scaled("g0", true, 1), scaled("g1", false, 2)]
+                        .into_iter()
+                        .map(DiagramPair::Shared)
+                        .collect(),
+                    &model,
+                    &mode(options),
+                    false,
+                    &Run::default(),
+                    false,
+                    DiagramLabels::default(),
+                )
+                .unwrap()
+            };
+        let grouped = group(2, false, Grouping::UpToScalar);
+        assert_eq!(grouped.groups.len(), 1);
+        // The members point at the collapsed master; their sources keep the input order. The
+        // master has ratio one and the other member its numerator over the master's.
+        let members = &grouped.groups[0].members;
+        let scale = |source: usize| Atom::num([1, 2][source]);
+        let master = members
+            .iter()
+            .find(|member| member.ratio == Atom::one())
+            .unwrap()
+            .source_diagram;
+        for member in members {
+            assert_eq!(member.ratio, scale(member.source_diagram) / scale(master));
+        }
+        // One sample cannot confirm a scalar ratio across routings, with or without the exact
+        // canonical comparison, which only compares diagrams of one routing.
+        for canonical in [false, true] {
+            assert_eq!(group(1, canonical, Grouping::UpToScalar).groups.len(), 2);
+        }
+        // Identical numerators would merge; these differ by the factor 2.
+        assert_eq!(group(2, false, Grouping::Identical).groups.len(), 2);
+    }
+
+    #[test]
+    fn highly_symmetric_frames_group_through_their_self_maps() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        // Five parallel lines and two self-loops: a large self-map group, the same graph
+        // built in four orders with four loop bases, each with the numerators 1, 2 and 3.
+        let builds = [
+            (vec![0, 1, 2, 3, 4, 5, 6], 0),
+            (vec![6, 5, 4, 3, 2, 1, 0], 4),
+            (vec![2, 0, 6, 1, 4, 3, 5], 1),
+            (vec![3, 1, 5, 0, 6, 2, 4], 3),
+        ];
+        let diagrams = (1..=3)
+            .flat_map(|numerator| {
+                builds
+                    .iter()
+                    .enumerate()
+                    .map(move |(index, (order, tree))| (numerator, index, order, *tree))
+            })
+            .map(|(numerator, index, order, tree)| {
+                symmetric_multigraph(
+                    &model,
+                    &format!("g{numerator}_{index}"),
+                    5,
+                    order,
+                    tree,
+                    numerator,
+                )
+            })
+            .collect::<Vec<_>>();
+        let (_, _, maps) = framed(&model, &options, &diagrams[0]);
+        assert!(maps.len() >= 2 * 5 * 4 * 3 * 2);
+        let (grouped, trace) = search_trace::traced(false, || {
+            group_diagrams(
+                diagrams.into_iter().map(DiagramPair::Shared).collect(),
+                &model,
+                &Grouping::Identical(options),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        });
+        assert_eq!(grouped.groups.len(), 3);
+        assert!(grouped.groups.iter().all(|group| group.members.len() == 4));
+        // A candidate that matches no master tries every self-map of the routing. The orbit
+        // samples are shared: at most one per master and self-map, however many candidates
+        // read them, and only one topology's are held.
+        assert_eq!(trace.per_pair_topologies, 0);
+        assert!(trace.orbits <= 3 * maps.len(), "{trace:?}");
+        assert!(trace.orbits >= maps.len(), "{trace:?}");
+        assert!(trace.comparisons > trace.orbits, "{trace:?}");
+        assert!(trace.largest_cache <= trace.orbits, "{trace:?}");
+    }
+
+    /// The groups of `grouped` by source diagram, each with the ratios of its members.
+    fn partition(grouped: &GroupingOutcome) -> (Vec<Vec<(usize, String)>>, usize) {
+        let mut groups = grouped
+            .groups
+            .iter()
+            .map(|group| {
+                group
+                    .members
+                    .iter()
+                    .map(|member| (member.source_diagram, member.ratio.to_canonical_string()))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        groups.sort();
+        (groups, grouped.zero_numerator_count)
+    }
+
+    /// Group with canonical frames and with the per-pair search; both must decide alike.
+    /// Returns the grouping and what the canonical frames evaluated.
+    fn grouped_as_per_pair(
+        group: impl Fn() -> GroupingOutcome,
+    ) -> (GroupingOutcome, search_trace::Trace) {
+        let (framed, trace) = search_trace::traced(false, &group);
+        let (per_pair, per_pair_trace) = search_trace::traced(true, &group);
+        assert_eq!(partition(&framed), partition(&per_pair));
+        assert_eq!(per_pair_trace.orbits, 0);
+        (framed, trace)
+    }
+
+    #[test]
+    fn canonical_frames_refuse_another_external_chart() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions::default();
+        // Building orders the legs by state and connection, so the outgoing momentum is the
+        // dependent one of every built diagram and of its canonical frame: the bubble routes
+        // {k, k - p_in}. A basis that took the incoming momentum instead would route
+        // {k, k - p_out}, which no change of loop momenta maps onto the first. The frame then
+        // fails its exactness check, and the topology keeps the per-pair search.
+        let diagram = amplitude_bubble(&model, "g0", [25, 45], 0, true, |[m, _], index| {
+            edge_momentum(m, index)
+        });
+        let own = RoutedPropagators::of(&diagram, &model).unwrap();
+        let mut other = RoutedPropagators::of(&diagram, &model).unwrap();
+        for (_, _, external) in &mut other.edges {
+            external.reverse();
+        }
+        assert_ne!(own.denominators(), other.denominators());
+        assert!(other.relabellings_onto(&own).is_empty());
+        let topology = canonical_topology(&diagram, &model, &options, false).unwrap();
+        let frame = |own: &RoutedPropagators| {
+            CanonicalFrame::of(&diagram, &model, &options, &topology, own).unwrap()
+        };
+        assert!(frame(&own).is_some());
+        assert!(frame(&other).is_none());
+    }
+
+    #[test]
+    fn canonical_frames_decide_as_the_per_pair_search() {
+        let model = Arc::new(model());
+        let sampled = |samples: usize, canonical: bool| GraphGroupingOptions {
+            check_canonical_numerator: canonical,
+            number_of_numerical_samples: samples,
+            ..GraphGroupingOptions::default()
+        };
+        let modes: [fn(GraphGroupingOptions) -> Grouping; 3] = [
+            Grouping::Identical,
+            Grouping::UpToSign,
+            Grouping::UpToScalar,
+        ];
+        let group = |diagrams: &[FeynmanDiagram], grouping: &Grouping, symmetrize: bool| {
+            group_diagrams(
+                diagrams.iter().cloned().map(DiagramPair::Shared).collect(),
+                &model,
+                grouping,
+                symmetrize,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        };
+        // Amplitude bubbles in both routings with numerators Q_M.e, 2 Q_M.e and -Q_M.e, and the
+        // sunset and the multigraph in several routings, in every mode and evidence rule.
+        let sets = [
+            vec![
+                scaled_shifted_bubble(&model, "g0", true, 1),
+                scaled_shifted_bubble(&model, "g1", false, 1),
+                scaled_shifted_bubble(&model, "g2", false, 2),
+                scaled_shifted_bubble(&model, "g3", true, -1),
+            ],
+            vec![
+                mass_routed_sunset(&model, "g0", true),
+                mass_routed_sunset(&model, "g1", false),
+            ],
+            vec![
+                symmetric_multigraph(&model, "g0", 3, &[0, 1, 2, 3, 4], 0, 1),
+                symmetric_multigraph(&model, "g1", 3, &[4, 1, 3, 0, 2], 2, 2),
+                symmetric_multigraph(&model, "g2", 3, &[2, 4, 0, 3, 1], 1, 1),
+            ],
+        ];
+        let mut compared = 0;
+        for diagrams in &sets {
+            for mode in modes {
+                for (samples, canonical) in [(1, false), (1, true), (2, false), (2, true)] {
+                    let grouping = mode(sampled(samples, canonical));
+                    let (_, trace) = grouped_as_per_pair(|| group(diagrams, &grouping, false));
+                    assert_eq!(trace.per_pair_topologies, 0);
+                    compared += trace.comparisons;
+                }
+            }
+        }
+        assert!(compared > 0);
+        // Without samples, and for sewn diagrams, nothing is compared across routings.
+        let exact = [
+            diagram(&model, "g0", "x+y", 25, 25),
+            diagram(&model, "g1", "2*x+2*y", 25, 25),
+        ];
+        let (grouped, trace) =
+            grouped_as_per_pair(|| group(&exact, &Grouping::UpToScalar(sampled(0, true)), false));
+        assert_eq!(grouped.groups.len(), 1);
+        assert_eq!(trace, search_trace::Trace::default());
+        for options in [sampled(2, false), sampled(0, true)] {
+            for sign in [1, -1] {
+                let sewn = [
+                    sewn_parity_bubble(&model, "a", false, 1),
+                    sewn_parity_bubble(&model, "b", true, sign),
+                ];
+                let (_, trace) = grouped_as_per_pair(|| {
+                    group(&sewn, &Grouping::UpToScalar(options.clone()), true)
+                });
+                assert_eq!(trace, search_trace::Trace::default());
+            }
+        }
+    }
+
+    #[test]
+    fn equal_mass_shifted_bubbles_relabel_through_their_reflection() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        // Two M lines carry k and p - k; the reflection k -> p - k exchanges them. It maps
+        // Q_a.e onto Q_b.e, and (Q_a - Q_b).e onto its negative, so the odd bubbles vanish,
+        // in both routings, and the even one survives.
+        let bubble = |name: &str, loop_line: usize, numerator: fn([EdgeId; 2], &Atom) -> Atom| {
+            amplitude_bubble(&model, name, [25, 25], loop_line, true, numerator)
+        };
+        let group = |diagrams: Vec<FeynmanDiagram>| {
+            grouped_as_per_pair(|| {
+                group_diagrams(
+                    diagrams.iter().cloned().map(DiagramPair::Shared).collect(),
+                    &model,
+                    &Grouping::UpToScalar(options.clone()),
+                    false,
+                    &Run::default(),
+                    false,
+                    DiagramLabels::default(),
+                )
+                .unwrap()
+            })
+            .0
+        };
+        let (_, frame, maps) = framed(
+            &model,
+            &options,
+            &bubble("g", 0, |[a, _], index| edge_momentum(a, index)),
+        );
+        assert!(
+            maps.iter()
+                .any(|map| map.shifts.iter().flatten().any(|&c| c != 0))
+        );
+        let reflected = group(vec![
+            bubble("g0", 0, |[a, _], index| edge_momentum(a, index)),
+            bubble("g1", 0, |[_, b], index| edge_momentum(b, index)),
+        ]);
+        assert_eq!(
+            partition(&reflected).0,
+            vec![vec![(0, "1".to_owned()), (1, "1".to_owned())]]
+        );
+        let odd =
+            |[a, b]: [EdgeId; 2], index: &Atom| edge_momentum(a, index) - edge_momentum(b, index);
+        let even =
+            |[a, b]: [EdgeId; 2], index: &Atom| edge_momentum(a, index) + edge_momentum(b, index);
+        assert!(
+            group(vec![bubble("g0", 0, odd), bubble("g1", 1, odd)])
+                .groups
+                .is_empty()
+        );
+        assert_eq!(
+            group(vec![bubble("g0", 0, even), bubble("g1", 1, even)])
+                .groups
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn component_samples_keep_their_substituted_relabelling() {
+        // Samples keep momentum components as symbols, so the samples of `Q_M^0 Q_M^1` are
+        // polynomials in them, compared as they are written. Such a numerator is relabelled
+        // in the expression and sampled at the sample points, exactly as before the moved
+        // points, and its topology keeps the per-pair search. A numerator of vectors only is
+        // sampled at the moved points.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        let component = |edge: EdgeId, index: i64| {
+            FunctionBuilder::new(kinematics_symbols::momentum())
+                .add_arg(edge.0 as i64)
+                .add_arg(AIND_SYMBOLS.cind.call_args([index]))
+                .finish()
+        };
+        let bubble = |name: &str, loop_line: usize| {
+            amplitude_bubble(&model, name, [25, 45], loop_line, false, |[m, _], _| {
+                component(m, 0) * component(m, 1)
+            })
+        };
+        let (through_m, through_n) = (bubble("g0", 0), bubble("g1", 1));
+        let candidate = RoutedPropagators::of(&through_n, &model).unwrap();
+        let relabelling = candidate
+            .relabellings_onto(&RoutedPropagators::of(&through_m, &model).unwrap())
+            .remove(0);
+        for diagram in [&through_n, &shifted_bubble(&model, "g2", false)] {
+            let numerator = diagram
+                .numerator()
+                .unwrap()
+                .multiply(diagram.projector())
+                .unwrap();
+            let routed = super::normalize_momentum_routing(diagram, &numerator).unwrap();
+            let symbolic = has_momentum_components(&routed, true);
+            let mut lazy = LazySamples::new(&routed, diagram, &options)
+                .relabelled(relabelling.clone(), candidate.connections.clone());
+            let samples = lazy.first(2).unwrap().to_vec();
+            // The written samples of the two paths can coincide; the path taken is the rule.
+            assert_eq!(lazy.substituted.is_some(), symbolic);
+            let substituted = relabelling.apply(&routed, &candidate.connections).unwrap();
+            let moved = MovedPoint {
+                relabelling: &relabelling,
+                connections: &candidate.connections,
+            };
+            for (sample, value) in samples.iter().enumerate() {
+                let expected = if symbolic {
+                    super::evaluate_tensor_sample(&substituted, diagram, &options, sample)
+                } else {
+                    evaluate_tensor_sample_at(&routed, diagram, &options, sample, Some(moved))
+                }
+                .unwrap();
+                assert_eq!(value.expression(), expected.expression());
+            }
+            assert_eq!(symbolic, std::ptr::eq(diagram, &through_n));
+        }
+        let (grouped, trace) = grouped_as_per_pair(|| {
+            group_diagrams(
+                vec![
+                    DiagramPair::Shared(through_m.clone()),
+                    DiagramPair::Shared(through_n.clone()),
+                ],
+                &model,
+                &Grouping::UpToScalar(options.clone()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        });
+        assert_eq!(grouped.groups.len(), 1);
+        assert_eq!(trace.per_pair_topologies, 1);
+        assert_eq!(trace.orbits, 0);
+    }
+
+    /// A vacuum sunset of an M line and two N lines, with numerator `Q_e^2` of its line
+    /// `numerator_line` (0 the M line, 1 and 2 the N lines in insertion order) and the loop
+    /// momenta through the lines `loop_lines`.
+    fn marked_sunset(
+        model: &Arc<Model>,
+        name: &str,
+        numerator_line: usize,
+        loop_lines: [usize; 2],
+    ) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let lines = [25, 45, 45].map(|pdg| {
+            builder.add_edge(left, right, DiagramEdge::new(particle(model, pdg), false))
+        });
+        let index = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([feynkit_graph::symbols::hedge_index().call((0_i64, 1_i64))]);
+        let momentum = edge_momentum(lines[numerator_line], &index);
+        let diagram = builder
+            .builder
+            .numerator(
+                feynkit_graph::NumeratorInterface::admit(&momentum * &momentum, None).unwrap(),
+            )
+            .build()
+            .unwrap();
+        // Building keeps the order of the lines.
+        let built = diagram.edges().map(|(id, _, _)| id).collect::<Vec<_>>();
+        diagram
+            .with_loop_momentum_edges(&loop_lines.map(|line| built[line]))
+            .unwrap()
+    }
+
+    #[test]
+    fn canonical_frames_compose_the_master_frame_after_the_self_map() {
+        // Sunsets whose numerators mark one N line, in routings through the M line or through
+        // both N lines. Their canonical frames differ from their own and the marked lines
+        // are matched only by exchanging the N lines, so the master orbit is M o F_M o g, with
+        // g the exchange applied first: g o F_M routes another point.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        let diagrams = [
+            marked_sunset(&model, "g0", 1, [0, 1]),
+            marked_sunset(&model, "g1", 2, [1, 2]),
+            marked_sunset(&model, "g2", 2, [0, 1]),
+            marked_sunset(&model, "g3", 1, [2, 0]),
+        ];
+        let moved = diagrams
+            .iter()
+            .filter(|diagram| !framed(&model, &options, diagram).1.to_own.is_identity())
+            .count();
+        assert!(moved >= 2);
+        let (grouped, trace) = grouped_as_per_pair(|| {
+            group_diagrams(
+                diagrams.iter().cloned().map(DiagramPair::Shared).collect(),
+                &model,
+                &Grouping::Identical(options.clone()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        });
+        assert_eq!(grouped.groups.len(), 1);
+        assert_eq!(grouped.groups[0].members.len(), 4);
+        assert!(trace.comparisons > 0);
+        assert_eq!(trace.per_pair_topologies, 0);
+    }
+
+    #[test]
+    fn zero_detection_stays_at_the_native_sample_points() {
+        // The seed-3 case: a numerator can vanish at the canonical sample point of its
+        // topology and not at its own. Zero detection and admission read the own points, so
+        // the numerator is kept, as the per-pair search keeps it.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 1,
+            ..GraphGroupingOptions::default()
+        };
+        let square =
+            |[m, _]: [EdgeId; 2], index: &Atom| edge_momentum(m, index) * edge_momentum(m, index);
+        let routed = |diagram: &FeynmanDiagram| {
+            super::normalize_momentum_routing(diagram, diagram.numerator().unwrap()).unwrap()
+        };
+        // The routing whose canonical frame is not its own.
+        let (loop_line, frame) = [0, 1]
+            .into_iter()
+            .map(|line| {
+                let probe = amplitude_bubble(&model, "g0", [25, 45], line, false, square);
+                (line, framed(&model, &options, &probe).1)
+            })
+            .find(|(_, frame)| !frame.to_own.is_identity())
+            .unwrap();
+        let canonical = |diagram: &FeynmanDiagram| {
+            let moved = MovedPoint {
+                relabelling: &frame.to_own,
+                connections: &frame.propagators.connections,
+            };
+            evaluate_tensor_sample_at(&routed(diagram), diagram, &options, 0, Some(moved))
+                .unwrap()
+                .expression()
+                .clone()
+        };
+        let probe = amplitude_bubble(&model, "g0", [25, 45], loop_line, false, square);
+        let at_canonical = canonical(&probe);
+        let diagram = amplitude_bubble(&model, "g0", [25, 45], loop_line, false, |lines, index| {
+            square(lines, index) - &at_canonical
+        });
+        assert!(canonical(&diagram).expand().is_zero());
+        let native =
+            super::evaluate_tensor_sample(&routed(&diagram), &diagram, &options, 0).unwrap();
+        assert!(!native.expression().expand().is_zero());
+        let (grouped, _) = grouped_as_per_pair(|| {
+            group_diagrams(
+                vec![DiagramPair::Shared(diagram.clone())],
+                &model,
+                &Grouping::UpToScalar(options.clone()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        });
+        assert_eq!(grouped.zero_numerator_count, 0);
+        assert_eq!(grouped.groups.len(), 1);
     }
 
     #[test]
