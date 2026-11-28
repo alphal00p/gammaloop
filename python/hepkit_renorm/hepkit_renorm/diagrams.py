@@ -5,8 +5,11 @@ package's rule sets: every vertex is a :class:`~hepkit_renorm.rules.VertexRule` 
 ``Delta_1``, later the counterterms and breaking insertions of lower orders), every line a propagator of the tree
 action. Nothing is typed in: the vertices, their Grassmann order, the propagators, the symmetry factors and the
 Wick signs follow from the rules (:mod:`hepkit_renorm.graphs` holds the sign rule and the power counting). The
-graphs are multiplet-level: a line or a vertex carries the full group and flavour structure of its fields, which
-the loop back-ends contract as tensors (:mod:`hepkit_renorm.loops`).
+graphs are multiplet-level: a line or a vertex carries the full group and flavour structure of its fields; the loop
+back-ends contract the group tensors (:mod:`hepkit_renorm.loops`), and the flavour dependence of a graph is read off
+its vertices as a word in the flavour matrices (:func:`~hepkit_renorm.graphs.flavour_pieces`). The enumeration does
+not depend on the number of generations: with flavour matrices the vertex families and the graphs are those of one
+generation.
 
 Families of vertices (:class:`VertexFamily`, :func:`store_families`)
 --------------------------------------------------------------------
