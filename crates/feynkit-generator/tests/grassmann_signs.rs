@@ -562,3 +562,40 @@ fn two_point_counterterms_are_bounded_automatically() {
         );
     }
 }
+
+/// The reversed-propagator fallback (an antiparticle without a propagator of
+/// its own) negates the edge momentum in every model, so leaving out either
+/// fermion propagator changes no numerator, in version 1 as in version 2.
+#[test]
+fn reversed_propagators_negate_the_edge_momentum_in_both_versions() {
+    let source: Value =
+        serde_json::from_str(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
+    let options = options(0)
+        .max_vertices(2)
+        .with_graph_filter(GenerationFilter::VertexAllow(vec!["V_98".into()]));
+    for version_two in [true, false] {
+        let mut definition = source.clone();
+        if version_two {
+            definition["schema_version"] = json!(2);
+        }
+        let without = |particle: &str| {
+            let mut definition = definition.clone();
+            definition["propagators"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|propagator| propagator["particle"] != particle);
+            Model::from_json(&definition.to_string()).unwrap()
+        };
+        let complete = Model::from_json(&definition.to_string()).unwrap();
+        let reference = generate(&complete, &["e-", "e+"], &["a", "a"], &options).unwrap();
+        assert_eq!(reference.diagrams.len(), 2);
+        let mut all_equal = true;
+        for model in [without("e+"), without("e-")] {
+            let generated = generate(&model, &["e-", "e+"], &["a", "a"], &options).unwrap();
+            for (actual, expected) in generated.diagrams.iter().zip(&reference.diagrams) {
+                all_equal &= actual.numerator() == expected.numerator();
+            }
+        }
+        assert!(all_equal, "schema version 2: {version_two}");
+    }
+}
