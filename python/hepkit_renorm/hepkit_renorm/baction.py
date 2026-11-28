@@ -499,11 +499,22 @@ def _charge_label(charges: Charges) -> str:
     return ", ".join(parts)
 
 
-def _try_coordinates(basis: OperatorBasis, functional: LocalFunctional, fp: Fingerprinter) -> np.ndarray | None:
-    try:
-        return basis.coordinates([functional], fp)[0]
-    except linalg.InconsistentSystemError:
-        return None
+def _coordinates_in(basis: OperatorBasis, functionals: Sequence[LocalFunctional], fp: Fingerprinter
+                    ) -> list[np.ndarray | None]:
+    """The basis coordinates of every functional, ``None`` for those outside the span (one solve per round: the
+    failing right-hand sides are removed until the rest is consistent)."""
+    out: list[np.ndarray | None] = [None] * len(functionals)
+    todo = list(range(len(functionals)))
+    while todo:
+        try:
+            coords = basis.coordinates([functionals[k] for k in todo], fp)
+        except linalg.InconsistentSystemError as exc:
+            todo = [k for j, k in enumerate(todo) if j not in set(exc.columns)]
+            continue
+        for k, c in zip(todo, coords):
+            out[k] = c
+        break
+    return out
 
 
 def invariant_directions(table: BTable, brst: BRST | None = None) -> KernelAnalysis:
@@ -515,7 +526,12 @@ def invariant_directions(table: BTable, brst: BRST | None = None) -> KernelAnaly
     brst = brst or BRST(model)
     dirs: list[Direction] = []
 
-    def add(name: str, kind: str, functional: LocalFunctional | None, coords: np.ndarray | None) -> None:
+    pending: list[tuple[str, str, LocalFunctional]] = []
+
+    def add(name: str, kind: str, functional: LocalFunctional) -> None:
+        pending.append((name, kind, functional))
+
+    def keep(name: str, kind: str, functional: LocalFunctional | None, coords: np.ndarray | None) -> None:
         if coords is None or not np.any(coords):
             return
         dirs.append(Direction(name, kind, functional, coords, table.is_closed(coords)))
@@ -525,17 +541,17 @@ def invariant_directions(table: BTable, brst: BRST | None = None) -> KernelAnaly
                            order=Q.order)
     for y in exact.elements:
         image = LocalFunctional.integrate(brst.b(y.functional))
-        add(f"b {y.name}", "exact", image, _try_coordinates(Q, image, fp))
+        add(f"b {y.name}", "exact", image)
     action = brst.action
     params = [f.coupling for f in model.factors.values()] + [n for n, p in model.parameters.items() if p.real]
     copies: list[tuple[str, LocalFunctional]] = []
     for name in params:
         deriv = _parameter_derivative(action, model.param(name))
-        add(f"{name} dS0/d{name}", "coupling", deriv, _try_coordinates(Q, deriv, fp))
+        add(f"{name} dS0/d{name}", "coupling", deriv)
         copies.append((f"{name} dS0/d{name}", deriv))
         phase = _phase_part(model, deriv)
         if not phase.is_zero():
-            add(f"phase {name}", "phase", phase, _try_coordinates(Q, phase, fp))
+            add(f"phase {name}", "phase", phase)
     for name, par in model.parameters.items():
         if model.is_matrix(name):
             m = model.flavour_matrices[name]
@@ -544,29 +560,30 @@ def invariant_directions(table: BTable, brst: BRST | None = None) -> KernelAnaly
                 for w in ws:
                     for phase, kind, label in ((False, "coupling", ""), (True, "phase", "i ")):
                         d = yukawa_direction(model, action, name, w, phase=phase)
-                        add(f"{label}d{name}[{w}] . dS0/d{name} + h.c. ({m.row} -> {m.column})", kind, d,
-                            _try_coordinates(Q, d, fp))
+                        add(f"{label}d{name}[{w}] . dS0/d{name} + h.c. ({m.row} -> {m.column})", kind, d)
         elif not par.real:
             for phase, kind, label in ((False, "coupling", ""), (True, "phase", "i ")):
                 d = yukawa_direction(model, action, name, phase=phase)
-                add(f"{label}{name} dS0/d{name} + h.c.", kind, d, _try_coordinates(Q, d, fp))
+                add(f"{label}{name} dS0/d{name} + h.c.", kind, d)
     for label, deriv in copies:
         for ws in flavour.by_degree((), flavour.grade(deriv)).values():
             for w in ws:
                 if w.degree:
                     copy = LocalFunctional.integrate(deriv.scale(flavour.expression(w, (), ())))
-                    add(f"{label} x {w}", "coupling", copy, _try_coordinates(Q, copy, fp))
+                    add(f"{label} x {w}", "coupling", copy)
     for factor, fac in model.factors.items():
         if not fac.abelian:
             continue
         units: dict[str, LocalFunctional] = {}
         for q in global_symmetries(model) if not flavour.active else spurion_charges(model, order=Q.order):
             deform = _charge_deformation(model, factor, q, brst, units)
-            add(f"charge {factor} [{_charge_label(q)}]", "charge", deform, _try_coordinates(Q, deform, fp))
+            add(f"charge {factor} [{_charge_label(q)}]", "charge", deform)
+    for (name, kind, functional), coords in zip(pending, _coordinates_in(Q, [f for _, _, f in pending], fp)):
+        keep(name, kind, functional, coords)
     plain = [k for k, e in enumerate(Q.elements)
              if all(model.fields[n].ghost_number == 0 and not model.fields[n].is_source for c in e.classes for n in c)]
     for k, vec in enumerate(table.restricted(plain)):
-        add(f"invariant {k + 1}", "invariant", None, vec)
+        keep(f"invariant {k + 1}", "invariant", None, vec)
     kern = table.kernel
     dim = kern.shape[0]
     rank_by_kind: dict[str, int] = {}

@@ -188,6 +188,7 @@ class OperatorBasis:
     layout: tuple[tuple[tuple[str, ...], int], ...]
     dimension: int = 4
     order: int = 1
+    _matrices: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def __len__(self) -> int:
         return len(self.elements)
@@ -226,9 +227,14 @@ class OperatorBasis:
 
     def matrix(self, fingerprinter: Fingerprinter, functionals: Sequence[LocalFunctional] | None = None,
                salt: int = 0) -> FingerprintMatrix:
-        """Fingerprints of the basis (or of other ``functionals``) on the rows of :attr:`layout`."""
-        funcs = self.functionals if functionals is None else list(functionals)
-        return fingerprinter.matrix(funcs, layout=self.layout, salt=salt)
+        """Fingerprints of the basis (or of other ``functionals``) on the rows of :attr:`layout` (the basis's own
+        matrix is computed once per fingerprinter and salt)."""
+        if functionals is not None:
+            return fingerprinter.matrix(list(functionals), layout=self.layout, salt=salt)
+        key = (id(fingerprinter), salt)
+        if key not in self._matrices or self._matrices[key][0] is not fingerprinter:
+            self._matrices[key] = (fingerprinter, fingerprinter.matrix(self.functionals, layout=self.layout, salt=salt))
+        return self._matrices[key][1]
 
     def coordinates(self, functionals: Sequence[LocalFunctional], fingerprinter: Fingerprinter | None = None,
                     ) -> np.ndarray:
