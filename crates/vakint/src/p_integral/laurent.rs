@@ -845,7 +845,7 @@ pub(crate) fn expand_with(
     let (masters, expanded) = masters_and_expansion(reduced, &symbols)?;
     let mut total = Atom::Zero;
     let mut counts = SeriesCounts::default();
-    for (monomial, coefficient) in expanded.coefficient_list::<i16>(&masters) {
+    for (monomial, coefficient) in crate::utils::coefficient_list_linear(expanded.as_view(), &masters) {
         if let Some(term) = monomial_term(
             prefactor,
             &monomial,
@@ -1062,7 +1062,7 @@ pub(crate) fn expand_factored(
     let mut counts = SeriesCounts::default();
     // Coefficients of the inner series by power of ε.
     let mut inner = std::collections::BTreeMap::<i64, Vec<Atom>>::new();
-    for (monomial, coefficient) in expanded.coefficient_list::<i16>(&masters) {
+    for (monomial, coefficient) in crate::utils::coefficient_list_linear(expanded.as_view(), &masters) {
         if !Spectator::scalar_denominators(coefficient.as_view(), epsilon, true) {
             return Ok(None);
         }
