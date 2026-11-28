@@ -26,3 +26,10 @@ Lagrangian, SU(2) and the ghosts/sources are encoded in components with `ghost_n
 Naming in `final_counterterms.json`: couplings `g_s`, `g`, `gp` (= g'), `y_u`, `y_d`, `y_e`, `lambda`, `m2`;
 the monomials carry the engine names of `SCRATCHPAD/st/bases.py` and `bases_n.py` and the typst names of the
 report (tab:Qbasis, tab:Nbasis).
+
+Stage D writer (copied 2026-11-28):
+
+| file | origin | sha256 of the origin | content |
+|---|---|---|---|
+| `sm_one_family_store.json.gz` | `SCRATCHPAD/automation/ms27_driver/run_sm_one_family/sm_one_family_store.json` (gzip -9 -n of a verbatim copy) | `27bb91f685e6a87bc8f8aceb998a17476d14098b539fa99e7a88a8922a347f4f` | the order store of the stage A run of `python -m hepkit_renorm sm_one_family`; input of the one-generation regression of `test_output_flavour.py` |
+| `stage_a_one_family_outputs.json` | sha256 and sizes of `sm_one_family_tree.json`, `sm_one_family_renormalised.json`, `sm_one_family_store.json` of the same run | in the file | the byte-identity targets of the one-generation regression |
