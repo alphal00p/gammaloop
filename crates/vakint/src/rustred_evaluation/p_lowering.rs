@@ -2039,30 +2039,30 @@ impl IntegerForms {
     }
 }
 
-/// vk5l-physrun: [`substitute`] over machine integers: every term of one
-/// bucket has the same canonical degree `r` (its scale power), so with the
-/// forms scaled to integers by `D` and the values by their common denominator
-/// `L` the substituted values are exact integers over `L·D^r`. `None` (exact
-/// rational path) for mixed degrees, large numbers or an overflow.
+/// vk5l-physrun: [`substitute`] over machine integers: with the forms scaled
+/// to integers by `D` and the values by their common denominator `L`, a term
+/// of canonical degree `d` substitutes to integers over `L·D^d`; a bucket's
+/// terms (of degrees `d ≤ r`, mixed since the canonical Q² channel puts
+/// `Q²·(degree r−1)` beside `degree r`) are lifted by `D^(r−d)`, so the
+/// substituted values are exact integers over `L·D^r`. `None` (exact
+/// rational path) for large numbers or an overflow.
 fn substitute_integer(
     terms: &[(u128, Rational)],
     vars: usize,
     forms: &IntegerForms,
     work: &SlotWork,
 ) -> Option<HashMap<u128, Rational>> {
-    let r = degree(terms.first()?.0, vars);
+    let r = terms.iter().map(|(monomial, _)| degree(*monomial, vars)).max()?;
     let mut common = 1i128;
-    for (monomial, value) in terms {
-        if degree(*monomial, vars) != r {
-            return None;
-        }
+    for (_, value) in terms {
         common = lcm_i128(common, small_parts(value)?.1)?;
     }
     let mut integer_terms = terms
         .iter()
         .map(|(monomial, value)| {
             let (n, d) = small_parts(value)?;
-            Some((*monomial, n.checked_mul(common / d)?))
+            let lift = forms.scale.checked_pow(r - degree(*monomial, vars))?;
+            Some((*monomial, n.checked_mul(common / d)?.checked_mul(lift)?))
         })
         .collect::<Option<Vec<_>>>()?;
     OVERFLOW.with(|flag| flag.set(false));
@@ -2354,6 +2354,47 @@ mod packed_tests {
         let product = packed_product(125 << J_SHIFT, (125 << J_SHIFT) + slot(2, 7), count).unwrap();
         assert_eq!(product >> J_SHIFT, 250);
         assert_eq!(degree(product, count), 7);
+    }
+}
+
+/// The canonical Q² channel mixes canonical degrees in one bucket: the
+/// machine-integer substitution lifts each term to the bucket's top degree
+/// and equals the exact rational substitution, key by key.
+#[cfg(test)]
+mod mixed_degree_tests {
+    use std::cell::Cell;
+
+    use rustred::propagator::presentation::AffineSlotForm;
+    use symbolica::domains::rational::Rational;
+
+    use super::{BITS, IntegerForms, SlotWork, substitute, substitute_integer};
+
+    #[test]
+    fn integer_substitution_of_a_mixed_degree_bucket_equals_the_rational_one() {
+        let r = |n: i64, d: i64| Rational::from((n, d));
+        // three canonical scalar products as affine slot forms with
+        // fractional coefficients and a constant (q·q = −1 style)
+        let forms = vec![
+            AffineSlotForm { constant: r(-1, 2), terms: vec![(0, r(1, 2)), (1, r(-1, 2))] },
+            AffineSlotForm { constant: r(0, 1), terms: vec![(1, r(1, 1))] },
+            AffineSlotForm { constant: r(1, 3), terms: vec![(0, r(2, 3)), (2, r(-1, 1))] },
+        ];
+        let slot = |index: u32, power: u128| power << (BITS * index);
+        // degrees 3, 2, 1 and 0 in one bucket
+        let terms = vec![
+            (slot(0, 2) + slot(2, 1), r(5, 7)),
+            (slot(1, 1) + slot(2, 1), r(-3, 4)),
+            (slot(0, 1), r(2, 1)),
+            (0, r(-1, 6)),
+        ];
+        let work = || SlotWork { early: None, products: Cell::new(0), dropped: Cell::new(0) };
+        let integer = IntegerForms::new(&forms).expect("small forms");
+        let fast = substitute_integer(&terms, 3, &integer, &work()).expect("the integer path takes mixed degrees");
+        let exact = substitute(&mut terms.clone(), 3, &forms, &work());
+        let clean = |map: Vec<(u128, Rational)>| {
+            map.into_iter().filter(|(_, v)| !v.is_zero()).collect::<std::collections::BTreeMap<_, _>>()
+        };
+        assert_eq!(clean(fast.into_iter().collect()), clean(exact.into_iter().collect()));
     }
 }
 
