@@ -12,29 +12,31 @@
 # lane-taylor 2026-11-28 (removal of vakint's Taylor step): every listed record with a Taylor step was rewritten as R* hands it to vakint
 #   (pre-expanded: top grade, fixed mass, factored numerator; its paired value mapped to the massless class) by the one-off generator
 #   gammalooprs taylor_record_tests::regenerate_fixtures_for_the_removal_of_vakints_taylor_step; the hashes of those 27 files are the new bytes.
-src/p_integral/factorized/fixtures/wh-k1-root.record.txt	2fd8908f031da85df2a50ef343be30df2081bd970dfbc7baef04db67e4e11d4c	wh-fixtures:k1-root/input.txt
+# lane-taylor3 2026-11-28 (compact factors, main 51c438f0fe): those records regenerated from the same pre-step texts (704e52d18b) by R*
+#   as it hands them over now (a factor of λ-degree ≤ w written as itself with λ -> τ); 29 records changed, values untouched.
+src/p_integral/factorized/fixtures/wh-k1-root.record.txt	8abff9c38f59c6396b7dfa3b83874310defb2d677544c8155f9cd27e0ed001e7	wh-fixtures:k1-root/input.txt
 src/p_integral/factorized/fixtures/wh-k1-root.value.txt	82938d5b315a0594ad7502f4353d100a3e39ccd332f57f0c6b1a67afbf8f111b	wh-fixtures:k1-root/value.txt
-src/p_integral/factorized/fixtures/wh-k1-root-rc.record.txt	e483ee20b80a087bcca0e7f2283d92d13c7d052516f3706ec1be824499c8fc79	wh-fixtures:k1-root-rc/input.txt
+src/p_integral/factorized/fixtures/wh-k1-root-rc.record.txt	ce4c96a54d7110528928c623f349ecad2704653f58fdd1403365ad2aa84ea766	wh-fixtures:k1-root-rc/input.txt
 src/p_integral/factorized/fixtures/wh-k1-root-rc.value.txt	81407b2837c73347af04324ad3238d6183bd2da34f00f0ef5305a0ff77a5569b	wh-fixtures:k1-root-rc/value.txt
 src/p_integral/factorized/fixtures/wh-k2-child.record.txt	ac691c45b5c77e92cfbe28e8958fddbc1b2981f352bc49b57edc8b271b98b868	wh-fixtures:k2-child/input.txt
 src/p_integral/factorized/fixtures/wh-k2-child.value.txt	6b2d6e131d318f6bf10ab2f8a88a91802b0a007d6c1aad7c43487832a5f764a6	wh-fixtures:k2-child/value.txt
-src/p_integral/factorized/fixtures/wh-k2-child-ins.record.txt	68b72d131673a727dd82a7f89a3fb7dd70ee727b912d8e42ea24ab6b96504781	wh-fixtures:k2-child-ins/input.txt
+src/p_integral/factorized/fixtures/wh-k2-child-ins.record.txt	daef523037a45acbca67a37aeca7cb12a45976a23086bd8e8614abc1b2db92ed	wh-fixtures:k2-child-ins/input.txt
 src/p_integral/factorized/fixtures/wh-k2-child-ins.value.txt	ddf498c3471ffd0fbc68c095093a2c6503c63301e75fc03d6d4cb607b12b77b8	wh-fixtures:k2-child-ins/value.txt
-src/p_integral/factorized/fixtures/wh-k3-dirac.record.txt	00c9f7849d45ed88c8f649b0918d77d971c375b3b167c11920b55402046ce5ae	wh-fixtures:k3-dirac/input.txt
+src/p_integral/factorized/fixtures/wh-k3-dirac.record.txt	2c10eb3485cf40ac3543ec7f38f17d2907e8e2199cd3df1336cfa55053a2c60f	wh-fixtures:k3-dirac/input.txt
 src/p_integral/factorized/fixtures/wh-k3-dirac.value.txt	4e5488deffdcb071ac0c0d1c37875d52ebff087592100f3dc757d6cd7bc25136	wh-fixtures:k3-dirac/value.txt
-src/p_integral/factorized/fixtures/wh-k3-hs.record.txt	e9df6c9f494a831861be21565b4f8a42663552c6cd90cdd38cebb156e254df9a	wh-fixtures:k3-hs/input.txt
+src/p_integral/factorized/fixtures/wh-k3-hs.record.txt	a0842fd309b4f4e8da86cefa1bb22144cf44a1749b53374fec3eb4628978c25a	wh-fixtures:k3-hs/input.txt
 src/p_integral/factorized/fixtures/wh-k3-hs.value.txt	0cb284e1ae7c08f8ae47fb7a05ec8049ac8c5a9b94651038cfa35556edd8bac4	wh-fixtures:k3-hs/value.txt
 src/p_integral/factorized/fixtures/wh-k4-quotient.record.txt	484eafd7163483b39fb87629eb9d5ba16f0c3982d3eeac0b9ad898a055504ca9	wh-fixtures:k4-quotient/input.txt
 src/p_integral/factorized/fixtures/wh-k4-quotient.value.txt	db785e11db3e6c6aafbb5260435fb206692add24a93ac07fc37f0fdf4bf004e2	wh-fixtures:k4-quotient/value.txt
 src/p_integral/factorized/fixtures/wh-k5-direct.record.txt	f387d24f756796efb38b1bde8502eeaf0d71edd31b3d4b77627d7a65f2e1ec82	wh-fixtures:k5-direct/input.txt
 src/p_integral/factorized/fixtures/wh-k5-direct.value.txt	c6810c7c9da67b51fdcc1fba20ea2d59c10832441e0bd0badf177ebc65f69a98	wh-fixtures:k5-direct/value.txt
-src/p_integral/factorized/fixtures/wh-k5-surrogate.record.txt	a5a3e351f3010a842fcbf6320d18330dd0d6cac9224c2041c30c5ac5cd2c5b20	wh-fixtures:k5-surrogate/input.txt
+src/p_integral/factorized/fixtures/wh-k5-surrogate.record.txt	e34d461a35561e1207e2899a5a408dec1ee95037f8aa1315d7bf07e97aa74a1a	wh-fixtures:k5-surrogate/input.txt
 src/p_integral/factorized/fixtures/wh-k5-surrogate.value.txt	3881aa623b643738f47c123c152ad0d7c995ff56220d221b543c08474b67ebcd	wh-fixtures:k5-surrogate/value.txt
-src/p_integral/factorized/fixtures/wh-k1-root-rc0.record.txt	aacd3bbd2a7623d31ff8e61f723fbb34d4112bc233d4eea3b8fe10db9660da1c	wh-fixtures:k1-root-rc/raw/control-rc0-input.txt
+src/p_integral/factorized/fixtures/wh-k1-root-rc0.record.txt	cd1a34abaab5ab337f239ad94f6a3c1ea466b90f10de6633010556c7858ef2c6	wh-fixtures:k1-root-rc/raw/control-rc0-input.txt
 src/p_integral/factorized/fixtures/wh-k1-root-rc0.value.txt	61347ab6282e99047be360b6c7148ef9564a70fe1ab132006b63ee7f9e10d7e7	wh-fixtures:k1-root-rc/raw/control-rc0-value.txt
 src/p_integral/factorized/fixtures/l3-185-insertions.txt	2501f5a1b5e73f7edfc6ab15b3aea32658028c464e36067a4dcfe8eb1673ebfe	derived:the producer's three-loop record B_self_energy_L3_185 remainder 3 (two contracted children) as a direct-kind v3 record, closure section removed
-tests/fixtures/wh_ports/k3-dirac.input.txt	00c9f7849d45ed88c8f649b0918d77d971c375b3b167c11920b55402046ce5ae	wh-fixtures:k3-dirac/input.txt
-tests/fixtures/wh_ports/k3-hs.input.txt	e9df6c9f494a831861be21565b4f8a42663552c6cd90cdd38cebb156e254df9a	wh-fixtures:k3-hs/input.txt
+tests/fixtures/wh_ports/k3-dirac.input.txt	2c10eb3485cf40ac3543ec7f38f17d2907e8e2199cd3df1336cfa55053a2c60f	wh-fixtures:k3-dirac/input.txt
+tests/fixtures/wh_ports/k3-hs.input.txt	a0842fd309b4f4e8da86cefa1bb22144cf44a1749b53374fec3eb4628978c25a	wh-fixtures:k3-hs/input.txt
 tests/fixtures/wh_ports/k6-bubble.input.txt	e2c2e09aa9b0cdfe43f4830d20767e16479bc28be5168b7b7cb16e5a8c71ebc2	wh-fixtures:k6-norm/bubble/input.txt
 tests/fixtures/wh_ports/k6-bubble.value.txt	4c83a2a954804c9375135f4a0211c9cb6012968cd1f15fe0677c34b983aef0c0	wh-fixtures:k6-norm/bubble/value.txt
 tests/fixtures/wh_ports/k6-gluon.input.txt	d1a52758164d98bc55f11097385fa90e9f9c569aed9fb24c4a518a7def561a50	wh-fixtures:k6-norm/gluon/input.txt
@@ -59,11 +61,11 @@ tests/fixtures/direct_differential/rank4-v1.txt	f57954c778eaba35dd09632544ebb0bc
 tests/fixtures/direct_differential/rank5-v1.txt	0dc83224d43b888eea00b12c31e5b933a5a0f10878aa6a32542492d9f7994b3c	written:the bubble of rank0-v1.txt with 5 external spectators, as rank6-v1.txt / rank7-v1.txt
 src/p_integral/factorized/fixtures/l1-gluon-bubble.txt	977fd204f11e1ce05e9f41193d6d8fb34e6e199f7c6d6be1b976b598004e2dcf	base:in the tree before these tests, unchanged
 src/p_integral/factorized/fixtures/l1-quark-bubble.txt	aaed68157ea2c220894955483d0f6ad58c69347208fe2c4df2e349d906d338f8	base:in the tree before these tests, unchanged
-src/p_integral/factorized/fixtures/gg-l5-143019-child-9-10.record.txt	c26cb054f342c5dfa8a5f199d1c30566b6395fa1b88fdb8902847b0bc052dce7	hole-cut-cases:l5-143019-child-9-10/input.txt
+src/p_integral/factorized/fixtures/gg-l5-143019-child-9-10.record.txt	8928f58613dcc6eb0f72a0be2ef8d299f19a0c0e6d23b38fe72225acd102bd34	hole-cut-cases:l5-143019-child-9-10/input.txt
 src/p_integral/factorized/fixtures/gg-l5-143019-child-9-10.value.txt	545eedb332feac2bcf05fd32b1988bec1a3e077a8a637ef35a4695df47a6a2ac	hole-cut-cases:l5-143019-child-9-10/value.txt
-src/p_integral/factorized/fixtures/gg-l5-175270-child-5-6-7-8.record.txt	bc23f165bc214c4dcb63bd125c14dfb756474ff3042d27e54f6cb7ea65387e18	hole-cut-cases:l5-175270-child-5-6-7-8/input.txt
+src/p_integral/factorized/fixtures/gg-l5-175270-child-5-6-7-8.record.txt	d59c4afeae749237572bcecefeff871d78609876ef3db9c712bd66983ca688cc	hole-cut-cases:l5-175270-child-5-6-7-8/input.txt
 src/p_integral/factorized/fixtures/gg-l5-175270-child-5-6-7-8.value.txt	f1b062bdbfeb0abc89e190d0e8197c8b3ecace54d1fe937fdb383f6f40f40646	hole-cut-cases:l5-175270-child-5-6-7-8/value.txt
-src/p_integral/factorized/fixtures/gg-l5-59943-child-9-10.record.txt	0466c4ff5cfc729aeeb5918b0ef54977b5f1debe10ae5770e5bb7626301c4c16	hole-cut-cases:l5-59943-child-9-10/input.txt
+src/p_integral/factorized/fixtures/gg-l5-59943-child-9-10.record.txt	030ebcdd4375879e582feac8e04e27323746cde213bab36d515aa6663ebb20ff	hole-cut-cases:l5-59943-child-9-10/input.txt
 src/p_integral/factorized/fixtures/gg-l5-59943-child-9-10.value.txt	fca0f940bdbb1df944da323d669cfd01cb713d2d31e5bb748214384fbbdb4269	hole-cut-cases:l5-59943-child-9-10/value.txt
-src/p_integral/factorized/fixtures/gg-l5-120364-id1-000070.record.txt	d7240da1ccd5fa7505be0c5be538d4316e4403da590f3d9ee72c8b8c42c2e373	record-roots:pick8/review/dump/surrogate/B_self_energy_L5_120364_scalar_insertion-id1-4143076-000070.record.txt
+src/p_integral/factorized/fixtures/gg-l5-120364-id1-000070.record.txt	df47bf5403a9d57e81849ba2450940fcf0c357c19970f0eb44d8c6f2900350e4	record-roots:pick8/review/dump/surrogate/B_self_energy_L5_120364_scalar_insertion-id1-4143076-000070.record.txt
 src/p_integral/factorized/fixtures/gg-l5-120364-id1-000070.value.txt	611676a7c4ab8db08e48b40aa791ac4ded6da95e7461e9363872deb5d5a06e78	record-roots:pick8/review/dump/surrogate/B_self_energy_L5_120364_scalar_insertion-id1-4143076-000070.value.txt
