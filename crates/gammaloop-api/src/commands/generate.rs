@@ -268,7 +268,8 @@ pub struct SpecArgs {
     #[arg(long = "symmetrize-left-right-states")]
     pub symmetrize_left_right_states: Option<bool>,
 
-    /// Numerator-aware grouping choice
+    /// Numerator-aware grouping choice (default: group_identical_graphs_up_to_scalar_rescaling;
+    /// use no_grouping to keep every graph)
     #[arg(long = "numerator-grouping", short = 'G', value_enum)]
     pub numerator_aware_isomorphism_grouping: Option<GroupingChoice>,
 
@@ -1223,7 +1224,7 @@ pub(crate) fn parse_process_spec_string(
 
 fn build_grouping_option(args: &SpecArgs) -> Grouping {
     args.numerator_aware_isomorphism_grouping
-        .unwrap_or(GroupingChoice::NoGrouping)
+        .unwrap_or(GroupingChoice::GroupIdenticalGraphsUpToScalarRescaling)
         .to_strategy(
             args.numerical_samples_seed,
             args.number_of_samples_for_numerator_comparisons,
@@ -1911,7 +1912,10 @@ mod tests {
                     panic!("expected diagram generation")
                 };
                 assert_eq!(args.filter_zero_color, enabled);
-                assert!(matches!(build_grouping_option(&args), Grouping::None));
+                assert_eq!(
+                    build_grouping_option(&args),
+                    Grouping::UpToScalar(GraphGroupingOptions::default())
+                );
                 let decoded: SpecArgs =
                     serde_json::from_value(serde_json::to_value(&args).unwrap()).unwrap();
                 assert_eq!(decoded, args);
@@ -2218,7 +2222,10 @@ mod tests {
         // Vacuum requests use the same minimal defaults as other requests.
         assert_eq!(r.topology(), &TopologyRules::default());
         assert_eq!(r.cuts(), &feynkit_generator::Cuts::default());
-        assert!(matches!(ps.process_definition.grouping, Grouping::None));
+        assert_eq!(
+            ps.process_definition.grouping,
+            Grouping::UpToScalar(GraphGroupingOptions::default())
+        );
     }
     #[test]
     fn particle_veto_resolution_cross_section() {

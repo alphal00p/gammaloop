@@ -124,9 +124,10 @@ distinguish that calculation definition from the formal perturbative reach of Lo
 
 == Filters, grouping, and multiplicity
 
-Defaults impose no bridge limit, tadpole/snail/self-energy veto, blob or spectator bound,
-symmetrization, or numerator grouping. Graph-theoretic self-loops are allowed; zero-flow edges
-are excluded. Request additional restrictions explicitly. In particular, an existing
+Defaults impose no bridge limit, tadpole/snail/self-energy veto, blob or spectator bound, or
+symmetrization. Numerator grouping defaults to `group_identical_graphs_up_to_scalar_rescaling`
+with five numerical samples; pass `--numerator-grouping no_grouping` to keep every graph.
+Graph-theoretic self-loops are allowed; zero-flow edges are excluded. Request additional restrictions explicitly. In particular, an existing
 cross-section card that used the former cut defaults should add `--n-cut-blobs 1 1
 --n-cut-spectators 0 0`. Existing cards in this repository state their former filters and
 grouping explicitly. Numeric bounds are nonnegative; omitting a bound means unrestricted.
