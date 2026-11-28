@@ -10,6 +10,9 @@ named below do not. These are historical measurements, not current performance g
 The retained cards and runner were later schema-migrated in revision
 `21cefaeebe9de3f15be8efcf4f871aa6a1275954`; use the evidence revision above for the exact
 capture inputs.
+The 155 grouped DOT files were later regenerated with the current generator, which picks other
+master representatives and fixes 11 stale signs on exact colour-zero graphs. The grouped graph
+names in the CSV summaries and tables below refer to the DOT files at the evidence revision.
 
 #strong[Resource warning:] The recorded whole-amplitude attempts reached about 400--570 GiB RSS.
 Do not repeat those commands on a shared host without an explicit memory guard and resource
