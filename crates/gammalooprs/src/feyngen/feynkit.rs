@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use feynkit_generator::{BuiltDiagramSet, GenerationControl, GenerationReport, Run};
-use feynkit_graph::{EdgeId, FeynmanDiagram};
+use feynkit_graph::FeynmanDiagram;
 use thiserror::Error;
 use tracing::warn;
 
@@ -29,8 +29,6 @@ pub enum FeynkitRuntimeError {
         #[source]
         source: color_eyre::Report,
     },
-    #[error("forced cut edge '{edge}' must use the canonical eN edge-ID syntax")]
-    InvalidForcedCutEdge { edge: String },
 }
 
 /// Downstream GammaLoop behavior for the canonical FeynKit diagram type.
@@ -94,27 +92,6 @@ impl ProcessDefinition {
             warn!("{warning}");
         }
         let result = (|| {
-            let forced_cuts = settings
-                .generation
-                .force_cuts
-                .iter()
-                .map(|cut| {
-                    cut.iter()
-                        .map(|edge| {
-                            edge.strip_prefix('e')
-                                .filter(|index| {
-                                    !index.is_empty()
-                                        && index.bytes().all(|byte| byte.is_ascii_digit())
-                                })
-                                .and_then(|index| index.parse::<usize>().ok())
-                                .map(EdgeId)
-                                .ok_or_else(|| FeynkitRuntimeError::InvalidForcedCutEdge {
-                                    edge: edge.clone(),
-                                })
-                        })
-                        .collect::<Result<Vec<_>, _>>()
-                })
-                .collect::<Result<Vec<_>, _>>()?;
             let run = Run::default()
                 .threads(settings.n_cores.feyngen)
                 .cancellation_check(crate::is_interrupt_requested)
@@ -125,16 +102,13 @@ impl ProcessDefinition {
                         GenerationControl::Continue
                     }
                 });
-            let selection = if forced_cuts.is_empty() {
-                self.selection.clone()
-            } else {
-                self.selection.clone().with_forced_cuts(forced_cuts)
-            };
             let generated = self
                 .request
                 .generate(Arc::new(model.clone()), &run)?
                 .route(&self.numerators, &run)?
-                .select(&selection, &run)?
+                // The global force_cuts setting selects Cutkosky cuts only when integrands are
+                // built; generated diagrams keep their complete cut inventories.
+                .select(&self.selection, &run)?
                 .numerators(&run)?
                 .group(&self.grouping, &run)?;
             if !generated.report().completed || crate::is_interrupt_requested() {
