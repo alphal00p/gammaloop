@@ -532,8 +532,57 @@ impl SamplingProgress {
 struct PreparedNumerator {
     exact: SymbolicTensor<PartialStructure>,
     sample_source: SymbolicTensor<PartialStructure>,
+    // The leading samples that zero detection evaluated ([`NativeSamples`] extends them).
     // Lorentz components have been evaluated, but color ports can remain open.
     samples: Vec<SymbolicTensor<PartialStructure>>,
+}
+
+/// The native samples of a prepared numerator: those that zero detection evaluated, extended
+/// in order when a comparison reads more. Every decision reads the same samples in the same
+/// order as when all are evaluated beforehand, and only as many as decide it.
+struct NativeSamples<'a> {
+    numerator: &'a PreparedNumerator,
+    diagram: &'a FeynmanDiagram,
+    options: &'a GraphGroupingOptions,
+    evaluated: std::cell::RefCell<Vec<SymbolicTensor<PartialStructure>>>,
+}
+
+impl<'a> NativeSamples<'a> {
+    fn new(
+        numerator: &'a PreparedNumerator,
+        diagram: &'a FeynmanDiagram,
+        options: &'a GraphGroupingOptions,
+        evaluated: Vec<SymbolicTensor<PartialStructure>>,
+    ) -> Self {
+        Self {
+            numerator,
+            diagram,
+            options,
+            evaluated: std::cell::RefCell::new(evaluated),
+        }
+    }
+
+    /// The first `count` samples, or all of them if there are fewer.
+    fn first(
+        &self,
+        count: usize,
+    ) -> Result<std::cell::Ref<'_, [SymbolicTensor<PartialStructure>]>, GroupingError> {
+        let count = count.min(self.options.number_of_numerical_samples);
+        {
+            let mut evaluated = self.evaluated.borrow_mut();
+            for sample in evaluated.len()..count {
+                evaluated.push(evaluate_tensor_sample(
+                    &self.numerator.sample_source,
+                    self.diagram,
+                    self.options,
+                    sample,
+                )?);
+            }
+        }
+        Ok(std::cell::Ref::map(self.evaluated.borrow(), |evaluated| {
+            &evaluated[..count]
+        }))
+    }
 }
 
 impl PreparedNumerator {
@@ -1080,6 +1129,40 @@ pub(crate) fn group_diagrams_with_beam_images(
             Some((_, _, true)) | None => None,
         });
     }
+    // The native samples of every compared numerator and beam image, from those zero
+    // detection evaluated.
+    let evaluated = prepared
+        .iter_mut()
+        .map(|numerator| std::mem::take(&mut numerator.samples))
+        .collect::<Vec<_>>();
+    let native = prepared
+        .iter()
+        .zip(&retained)
+        .zip(evaluated)
+        .map(|((numerator, pair), evaluated)| {
+            NativeSamples::new(numerator, pair.comparison(), options, evaluated)
+        })
+        .collect::<Vec<_>>();
+    let image_evaluated = images
+        .iter_mut()
+        .map(|image| {
+            image
+                .as_mut()
+                .map(|(_, numerator)| std::mem::take(&mut numerator.samples))
+        })
+        .collect::<Vec<_>>();
+    let image_native = images
+        .iter()
+        .zip(image_evaluated)
+        .map(|(image, evaluated)| {
+            image
+                .as_ref()
+                .zip(evaluated)
+                .map(|((pair, numerator), evaluated)| {
+                    NativeSamples::new(numerator, pair.comparison(), options, evaluated)
+                })
+        })
+        .collect::<Vec<_>>();
     let total = buckets.values().map(Vec::len).sum();
     let mut completed = 0usize;
     generation_options.report_progress_with_zero_count(
@@ -1089,23 +1172,23 @@ pub(crate) fn group_diagrams_with_beam_images(
         zero_numerator_count,
     );
     // The first group in `groups` whose master `numerator` matches, with its ratio.
-    let find = |groups: &[DiagramGroup], numerator: &PreparedNumerator, diagram: usize| {
+    let find = |groups: &[DiagramGroup], numerator: &NativeSamples<'_>, diagram: usize| {
         for (group_index, group) in groups.iter().enumerate() {
             if let Some(ratio) = compare(
                 numerator,
-                &prepared[group.master],
+                &native[group.master],
                 mode,
                 options,
                 &scalar_names,
-            )
-            .map_err(|source| GroupingError::NumeratorComparison {
-                candidate: retained[diagram].comparison().name().map(str::to_owned),
-                master: retained[group.master]
-                    .comparison()
-                    .name()
-                    .map(str::to_owned),
-                source: Box::new(source),
-            })? {
+                |source| GroupingError::NumeratorComparison {
+                    candidate: retained[diagram].comparison().name().map(str::to_owned),
+                    master: retained[group.master]
+                        .comparison()
+                        .name()
+                        .map(str::to_owned),
+                    source: Box::new(source),
+                },
+            )? {
                 return Ok::<_, GroupingError>(Some((group_index, ratio)));
             }
         }
@@ -1167,8 +1250,8 @@ pub(crate) fn group_diagrams_with_beam_images(
                         if propagators[group.master].is_none() {
                             continue;
                         }
-                        if let Some(ratio) = samples.compare(
-                            &prepared[group.master].samples,
+                        if let Some(ratio) = samples.compare_native(
+                            &native[group.master],
                             mode,
                             None,
                             &scalar_names,
@@ -1289,11 +1372,11 @@ pub(crate) fn group_diagrams_with_beam_images(
             .unwrap_or(false);
         formed.entry(key.clone()).or_default();
         for diagram in indices {
-            let mut matching_group = find(&formed[&key], &prepared[diagram], diagram)?
+            let mut matching_group = find(&formed[&key], &native[diagram], diagram)?
                 .map(|(group_index, ratio)| (key.clone(), group_index, ratio));
             if matching_group.is_none()
-                && let (Some((_, image)), Some((image_key, _))) =
-                    (&images[diagram], &image_frames[diagram])
+                && let (Some(image), Some((image_key, _))) =
+                    (&image_native[diagram], &image_frames[diagram])
                 && let Some(groups) = formed.get(image_key)
                 && let Some((group_index, ratio)) = find(groups, image, diagram)?
             {
@@ -1506,8 +1589,8 @@ pub(crate) fn group_diagrams_with_beam_images(
                     options,
                 )
                 .relabelled(relabelling, own.connections.clone())
-                .compare(
-                    &prepared[group.master].samples,
+                .compare_native(
+                    &native[group.master],
                     ComparisonMode::UpToSign,
                     Some(&odd),
                     &scalar_names,
@@ -1593,9 +1676,18 @@ fn comparison_frame(
     symmetrize_left_right: bool,
 ) -> Result<(CanonicalTopology, RoutedDenominators, bool), GroupingError> {
     let canonical = canonical_topology(diagram, model, options, symmetrize_left_right)?;
-    numerator.samples = numerical_tensor_samples(&numerator.sample_source, diagram, options)?;
-    let mut zero_samples = !numerator.samples.is_empty();
-    for (sample, value) in numerator.samples.iter().enumerate() {
+    // The samples are read in order up to the first that does not vanish; comparisons
+    // evaluate the others when they read them ([`NativeSamples`]).
+    numerator.samples.clear();
+    let mut zero_samples = options.number_of_numerical_samples > 0;
+    for sample in 0..options.number_of_numerical_samples {
+        numerator.samples.push(evaluate_tensor_sample(
+            &numerator.sample_source,
+            diagram,
+            options,
+            sample,
+        )?);
+        let value = &numerator.samples[sample];
         if !PreparedNumerator::finite_samples_equal(value.expression(), &Atom::Zero)
             && !value
                 .coefficients_are_zero(TensorCollectFilter::Reps([
@@ -2730,6 +2822,7 @@ fn scalar_names(model: &Model) -> BTreeSet<String> {
         .collect()
 }
 
+#[cfg(test)]
 fn numerical_tensor_samples(
     numerator: &SymbolicTensor<PartialStructure>,
     diagram: &FeynmanDiagram,
@@ -2819,10 +2912,45 @@ impl<'a> LazySamples<'a> {
         Ok(&self.evaluated[..count])
     }
 
+    /// [`Self::compare`] against native samples, reading only as many of them as decide it.
+    fn compare_native(
+        &mut self,
+        master: &NativeSamples<'_>,
+        mode: ComparisonMode,
+        fixed: Option<&Atom>,
+        scalar_names: &BTreeSet<String>,
+        comparison_error: impl Fn(TensorInferenceError) -> GroupingError,
+    ) -> Result<Option<Atom>, GroupingError> {
+        let deciding = if matches!(mode, ComparisonMode::UpToScalar) {
+            2
+        } else {
+            1
+        };
+        let leading = compare_samples(
+            self.first(deciding)?,
+            &master.first(deciding)?,
+            mode,
+            scalar_names,
+        )
+        .map_err(&comparison_error)?;
+        if leading.is_none_or(|ratio| fixed.is_some_and(|fixed| ratio != *fixed)) {
+            return Ok(None);
+        }
+        compare_samples(
+            self.first(usize::MAX)?,
+            &master.first(usize::MAX)?,
+            mode,
+            scalar_names,
+        )
+        .map_err(comparison_error)
+    }
+
     /// [`compare_samples`] against `master`, reading only the samples that decide it: the
     /// first sample fixes the ratio, and a scalar ratio needs a second one to confirm it.
     /// `fixed` is the ratio the caller accepts, if only one: a different first ratio is not
-    /// confirmed further.
+    /// confirmed further. The searches compare against [`NativeSamples`]
+    /// ([`Self::compare_native`]); this is the reference of the tests.
+    #[cfg(test)]
     fn compare(
         &mut self,
         master: &[SymbolicTensor<PartialStructure>],
@@ -3436,26 +3564,36 @@ fn sample_value(expression: &str, seed: u16, sample: usize) -> i64 {
     }
 }
 
+/// The ratio of two compared numerators within one routing: the exact canonical quotient
+/// when requested, otherwise their native samples, the leading ones first.
 fn compare(
-    candidate: &PreparedNumerator,
-    master: &PreparedNumerator,
+    candidate: &NativeSamples<'_>,
+    master: &NativeSamples<'_>,
     mode: ComparisonMode,
     options: &GraphGroupingOptions,
     scalar_names: &BTreeSet<String>,
-) -> Result<Option<Atom>, TensorInferenceError> {
-    // All provided completed samples belong to the certificate, including when
-    // canonical equality would otherwise return before inspecting them.
-    if candidate
-        .samples
-        .iter()
-        .chain(&master.samples)
-        .any(|value| !value.expression().is_finite())
-    {
-        return Ok(None);
-    }
+    comparison_error: impl Fn(TensorInferenceError) -> GroupingError,
+) -> Result<Option<Atom>, GroupingError> {
+    let all = options.number_of_numerical_samples;
     if options.check_canonical_numerator
-        && let Some(ratio) = compare_atoms(&candidate.exact, &master.exact, mode, scalar_names)?
+        && let Some(ratio) = compare_atoms(
+            &candidate.numerator.exact,
+            &master.numerator.exact,
+            mode,
+            scalar_names,
+        )
+        .map_err(&comparison_error)?
     {
+        // All completed samples belong to the certificate, including when canonical
+        // equality would otherwise return before inspecting them.
+        if candidate
+            .first(all)?
+            .iter()
+            .chain(master.first(all)?.iter())
+            .any(|value| !value.expression().is_finite())
+        {
+            return Ok(None);
+        }
         // A contracted representation dimension can survive as a scalar
         // coefficient. Its decoded Nc becomes visible only at this quotient
         // boundary, so apply the requested concrete-color choice here too.
@@ -3466,7 +3604,31 @@ fn compare(
         };
         return Ok(ratio.is_finite().then_some(ratio));
     }
-    compare_samples(&candidate.samples, &master.samples, mode, scalar_names)
+    // The leading samples reject most pairs. A pair they accept is decided on all samples,
+    // where any sample that is not finite rejects it, as when all are compared at once.
+    let deciding = if matches!(mode, ComparisonMode::UpToScalar) {
+        2
+    } else {
+        1
+    };
+    if compare_samples(
+        &candidate.first(deciding)?,
+        &master.first(deciding)?,
+        mode,
+        scalar_names,
+    )
+    .map_err(&comparison_error)?
+    .is_none()
+    {
+        return Ok(None);
+    }
+    compare_samples(
+        &candidate.first(all)?,
+        &master.first(all)?,
+        mode,
+        scalar_names,
+    )
+    .map_err(comparison_error)
 }
 
 /// [`compare_samples`] of two lazily evaluated sample sets, reading only the samples that
@@ -4036,6 +4198,37 @@ mod tests {
     use spenso::tensor_symbol;
 
     use super::*;
+
+    /// The comparison within one routing with every sample evaluated beforehand, as before
+    /// [`NativeSamples`]; the reference of the frozen-sample tests.
+    fn compare(
+        candidate: &PreparedNumerator,
+        master: &PreparedNumerator,
+        mode: ComparisonMode,
+        options: &GraphGroupingOptions,
+        scalar_names: &BTreeSet<String>,
+    ) -> Result<Option<Atom>, TensorInferenceError> {
+        if candidate
+            .samples
+            .iter()
+            .chain(&master.samples)
+            .any(|value| !value.expression().is_finite())
+        {
+            return Ok(None);
+        }
+        if options.check_canonical_numerator
+            && let Some(ratio) =
+                super::compare_atoms(&candidate.exact, &master.exact, mode, scalar_names)?
+        {
+            let ratio = if options.fully_numerical_substitution {
+                ratio.replace(CS.nc).with(3)
+            } else {
+                ratio
+            };
+            return Ok(ratio.is_finite().then_some(ratio));
+        }
+        super::compare_samples(&candidate.samples, &master.samples, mode, scalar_names)
+    }
 
     fn test_atom(expression: &str) -> Atom {
         Atom::parse(
@@ -7323,6 +7516,176 @@ mod tests {
         assert_eq!(grouped.groups[0].members.len(), 4);
         assert!(trace.comparisons > 0);
         assert_eq!(trace.per_pair_topologies, 0);
+    }
+
+    #[test]
+    fn native_samples_decide_as_when_all_are_evaluated() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        let scalars = scalar_names(&model);
+        let error =
+            |error: TensorInferenceError| GroupingError::TopologyConstruction(error.to_string());
+        let prepared = |diagram: &FeynmanDiagram| {
+            let numerator = diagram
+                .numerator()
+                .unwrap()
+                .multiply(diagram.projector())
+                .unwrap();
+            let routed = super::normalize_momentum_routing(diagram, &numerator).unwrap();
+            PreparedNumerator {
+                exact: routed.clone(),
+                sample_source: routed,
+                samples: Vec::new(),
+            }
+        };
+        // Bubbles with the numerators Q_M.e, 2 Q_M.e and -Q_M.e in one routing, and Q_M.e in
+        // the other, which no ratio maps onto the first.
+        let diagrams = [
+            scaled_shifted_bubble(&model, "g0", true, 1),
+            scaled_shifted_bubble(&model, "g1", true, 2),
+            scaled_shifted_bubble(&model, "g2", true, -1),
+            scaled_shifted_bubble(&model, "g3", false, 1),
+        ];
+        let numerators = diagrams.iter().map(prepared).collect::<Vec<_>>();
+        let complete = diagrams
+            .iter()
+            .zip(&numerators)
+            .map(|(diagram, numerator)| PreparedNumerator {
+                exact: numerator.exact.clone(),
+                sample_source: numerator.sample_source.clone(),
+                samples: numerical_tensor_samples(&numerator.sample_source, diagram, &options)
+                    .unwrap(),
+            })
+            .collect::<Vec<_>>();
+        let all = options.number_of_numerical_samples;
+        for canonical in [false, true] {
+            let options = GraphGroupingOptions {
+                check_canonical_numerator: canonical,
+                ..options.clone()
+            };
+            for mode in [
+                ComparisonMode::Identical,
+                ComparisonMode::UpToSign,
+                ComparisonMode::UpToScalar,
+            ] {
+                let deciding = if matches!(mode, ComparisonMode::UpToScalar) {
+                    2
+                } else {
+                    1
+                };
+                for candidate in 0..diagrams.len() {
+                    for master in 0..diagrams.len() {
+                        let native = |index: usize| {
+                            NativeSamples::new(
+                                &numerators[index],
+                                &diagrams[index],
+                                &options,
+                                Vec::new(),
+                            )
+                        };
+                        let (lazy_candidate, lazy_master) = (native(candidate), native(master));
+                        let lazily = super::compare(
+                            &lazy_candidate,
+                            &lazy_master,
+                            mode,
+                            &options,
+                            &scalars,
+                            error,
+                        )
+                        .unwrap();
+                        let at_once = compare(
+                            &complete[candidate],
+                            &complete[master],
+                            mode,
+                            &options,
+                            &scalars,
+                        )
+                        .unwrap();
+                        assert_eq!(
+                            lazily, at_once,
+                            "{candidate} {master} {deciding} {canonical}"
+                        );
+                        // A rejected pair reads only its deciding samples, unless the exact
+                        // quotient needs every sample.
+                        let read = lazy_candidate.evaluated.borrow().len();
+                        if lazily.is_some() {
+                            assert_eq!(read, all);
+                        } else if !canonical {
+                            assert_eq!(read, deciding);
+                        }
+                    }
+                }
+            }
+        }
+        // A disagreement only in the last sample rejects the pair, also when it is read last.
+        let mut perturbed = complete[1].samples.clone();
+        perturbed[all - 1] = perturbed[all - 1]
+            .with_checked_expression(3 * perturbed[all - 1].expression())
+            .unwrap();
+        let frozen = NativeSamples::new(&numerators[1], &diagrams[1], &options, perturbed);
+        let master = NativeSamples::new(&numerators[0], &diagrams[0], &options, Vec::new());
+        assert!(
+            super::compare(
+                &frozen,
+                &master,
+                ComparisonMode::UpToScalar,
+                &options,
+                &scalars,
+                error
+            )
+            .unwrap()
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn zero_detection_reads_the_samples_up_to_the_first_nonzero_one() {
+        // A numerator that vanishes at its first sample and not at its second is not zero:
+        // zero detection reads on to the first sample that does not vanish.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        let square =
+            |[m, _]: [EdgeId; 2], index: &Atom| edge_momentum(m, index) * edge_momentum(m, index);
+        let routed = |diagram: &FeynmanDiagram| {
+            super::normalize_momentum_routing(diagram, diagram.numerator().unwrap()).unwrap()
+        };
+        let probe = amplitude_bubble(&model, "g0", [25, 45], 0, false, square);
+        let first = super::evaluate_tensor_sample(&routed(&probe), &probe, &options, 0)
+            .unwrap()
+            .expression()
+            .clone();
+        let diagram = amplitude_bubble(&model, "g0", [25, 45], 0, false, |lines, index| {
+            square(lines, index) - &first
+        });
+        let samples = (0..2)
+            .map(|sample| {
+                super::evaluate_tensor_sample(&routed(&diagram), &diagram, &options, sample)
+                    .unwrap()
+                    .expression()
+                    .expand()
+            })
+            .collect::<Vec<_>>();
+        assert!(samples[0].is_zero());
+        assert!(!samples[1].is_zero());
+        let grouped = group_diagrams(
+            vec![DiagramPair::Shared(diagram)],
+            &model,
+            &Grouping::UpToScalar(options),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.zero_numerator_count, 0);
+        assert_eq!(grouped.groups.len(), 1);
     }
 
     #[test]
