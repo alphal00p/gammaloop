@@ -1,4 +1,5 @@
 use feynkit_graph::expressions::evaluate_overall_factor;
+use feynkit_graph::{DiagramEndpoint, DiagramHalfEdge, DiagramSpectatorCut, EdgeId};
 use idenso::tensor::SymbolicTensor;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Index;
@@ -103,6 +104,11 @@ pub struct Graph {
     pub finalized_cuts: Vec<FinalizedCut>,
     /// Complete topology-only threshold inventory finalized by FeynKit.
     pub finalized_topology_threshold_candidates: Vec<FinalizedTopologyThresholdCandidate>,
+    /// Spectator cuts of a selection-only cross-section graph, which a spectator cut alone
+    /// selected: in FeynKit's edge frame, with each spectator named by the edge-order rank of
+    /// its initial-state edge, the connection the canonical DOT export assigns. Such a graph
+    /// has no finalized cuts, so no Cutkosky cut of it is integrated.
+    pub finalized_spectator_cuts: Vec<DiagramSpectatorCut>,
     /// Compact graph-local threshold-counterterm directives from the DOT input.
     pub threshold_counterterms: autogen::Autogen<threshold_counterterms::ThresholdCountertermSpec>,
 }
@@ -125,6 +131,7 @@ impl BincodeEncode for Graph {
             polarizations,
             finalized_cuts,
             finalized_topology_threshold_candidates,
+            finalized_spectator_cuts,
             threshold_counterterms,
         } = self;
         // Identity prefix: decoding checks it before any model-dependent field.
@@ -143,6 +150,7 @@ impl BincodeEncode for Graph {
         BincodeEncode::encode(polarizations, encoder)?;
         BincodeEncode::encode(finalized_cuts, encoder)?;
         BincodeEncode::encode(finalized_topology_threshold_candidates, encoder)?;
+        BincodeEncode::encode(&encode_spectator_cuts(finalized_spectator_cuts), encoder)?;
         BincodeEncode::encode(threshold_counterterms, encoder)
     }
 }
@@ -177,6 +185,7 @@ impl<C: GammaLoopContext> BincodeDecode<C> for Graph {
             polarizations: BincodeDecode::decode(decoder)?,
             finalized_cuts: BincodeDecode::decode(decoder)?,
             finalized_topology_threshold_candidates: BincodeDecode::decode(decoder)?,
+            finalized_spectator_cuts: decode_spectator_cuts(BincodeDecode::decode(decoder)?),
             threshold_counterterms: BincodeDecode::decode(decoder)?,
         };
         graph.validate_external_order().map_err(|error| {
@@ -184,6 +193,52 @@ impl<C: GammaLoopContext> BincodeDecode<C> for Graph {
         })?;
         Ok(graph)
     }
+}
+
+/// A spectator cut as plain data: its crossed `(edge, at source)` half-edges and its left and
+/// right spectators.
+type EncodedSpectatorCut = (Vec<(usize, bool)>, Vec<usize>, Vec<usize>);
+
+fn encode_spectator_cuts(cuts: &[DiagramSpectatorCut]) -> Vec<EncodedSpectatorCut> {
+    cuts.iter()
+        .map(|cut| {
+            (
+                cut.cut
+                    .iter()
+                    .map(|half_edge| {
+                        (
+                            half_edge.edge.0,
+                            half_edge.endpoint == DiagramEndpoint::Source,
+                        )
+                    })
+                    .collect(),
+                cut.left_spectators.clone(),
+                cut.right_spectators.clone(),
+            )
+        })
+        .collect()
+}
+
+fn decode_spectator_cuts(cuts: Vec<EncodedSpectatorCut>) -> Vec<DiagramSpectatorCut> {
+    cuts.into_iter()
+        .map(
+            |(cut, left_spectators, right_spectators)| DiagramSpectatorCut {
+                cut: cut
+                    .into_iter()
+                    .map(|(edge, at_source)| DiagramHalfEdge {
+                        edge: EdgeId(edge),
+                        endpoint: if at_source {
+                            DiagramEndpoint::Source
+                        } else {
+                            DiagramEndpoint::Target
+                        },
+                    })
+                    .collect(),
+                left_spectators,
+                right_spectators,
+            },
+        )
+        .collect()
 }
 
 impl LogMessage for Graph {

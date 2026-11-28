@@ -11,8 +11,10 @@ use crate::debug_tags;
 use crate::graph::Graph;
 use crate::uv::UltravioletGraph;
 use feynkit_generator::{
-    Cuts, GenerationType, Loops, Naming, NumeratorOptions, Process, Request, Run, TopologyRules,
+    Cuts, GenerationType, Loops, Naming, NumeratorOptions, Process, Request, Restrict, Run,
+    TopologyRules,
 };
+use feynkit_graph::DiagramSpectatorCut;
 use linnet::half_edge::involution::Hedge;
 use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike};
 use serde_json::ser;
@@ -23,7 +25,17 @@ fn selection(selected: &SuBitGraph) -> Vec<usize> {
     selected.included_iter().map(|hedge| hedge.0).collect()
 }
 
+/// The runtime frame of `graph`. A selection-only graph also records its spectator cuts; the
+/// stored reference has none, so the key is omitted for every other graph.
 fn snapshot(graph: &Graph, model: &crate::model::Model) -> Value {
+    let mut snapshot = physical_snapshot(graph, model);
+    if !graph.finalized_spectator_cuts.is_empty() {
+        snapshot["spectator_cuts"] = serde_json::to_value(&graph.finalized_spectator_cuts).unwrap();
+    }
+    snapshot
+}
+
+fn physical_snapshot(graph: &Graph, model: &crate::model::Model) -> Value {
     let edges = graph.underlying.iter_edges().map(|(pair, edge, data)| {
         let signature = &graph.loop_momentum_basis.edge_signatures[edge];
         json!({
@@ -171,4 +183,82 @@ fn finalized_graph_matches_gammaloop_reference() {
         "{}",
         ser::to_string_pretty(&differences).unwrap()
     );
+}
+
+#[test]
+fn finalized_snapshot_round_trips_selection_only_spectator_cuts() {
+    use crate::GammaLoopContextContainer;
+    use crate::processes::DotExportSettings;
+    use std::io::Cursor;
+    use symbolica::state::State;
+
+    crate::initialisation::test_initialise().unwrap();
+    let model = std::sync::Arc::new(crate::utils::load_generic_model("scalars"));
+    // A one-loop forward graph with three final-state scalars has no spectator-free cut, so a
+    // spectator range selects it only through a spectator cut and it is finalized as a
+    // selection-only diagram.
+    let run = Run::default().threads(1);
+    let generated = Request::cross_section(
+        Process::new(
+            ["scalar_0", "scalar_0"],
+            ["scalar_0", "scalar_0", "scalar_0"],
+        ),
+        Loops::forward(1..=1),
+    )
+    .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(0..=1))
+    .with_topology(TopologyRules::new().with_max_vertices(4))
+    .with_restrict(Restrict::new().only_vertices(["V_3_SCALAR_000"]))
+    .generate(model.clone(), &run)
+    .unwrap()
+    .build(
+        &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+        &run,
+    )
+    .unwrap();
+    let selection_only = generated
+        .iter()
+        .filter(|diagram| diagram.is_selection_only())
+        .collect::<Vec<_>>();
+    assert!(!selection_only.is_empty());
+    let mut symbols = Vec::new();
+    State::export(&mut symbols).unwrap();
+    let state_map = State::import(&mut Cursor::new(symbols), None).unwrap();
+    for diagram in selection_only {
+        let graph = Graph::from_feynkit(diagram, None, true).unwrap();
+        assert!(graph.finalized_cuts.is_empty());
+        assert!(graph.finalized_topology_threshold_candidates.is_empty());
+        assert_eq!(
+            graph.finalized_spectator_cuts.len(),
+            diagram.spectator_cuts().len()
+        );
+        let stored = snapshot(&graph, &model)["spectator_cuts"].clone();
+        let restored: Vec<DiagramSpectatorCut> = serde_json::from_value(stored).unwrap();
+        assert_eq!(restored, graph.finalized_spectator_cuts);
+
+        // `save dot` writes the canonical form, and `import graphs` restores the state.
+        let dot = graph.dot_serialize(&DotExportSettings::default());
+        assert!(dot.contains("spectator_cuts"), "{dot}");
+        let imported = Graph::from_dot(&dot, &model).unwrap().remove(0);
+        assert!(imported.finalized_cuts.is_empty());
+        assert_eq!(
+            imported.finalized_spectator_cuts,
+            graph.finalized_spectator_cuts
+        );
+        assert_eq!(imported.dot_serialize(&DotExportSettings::default()), dot);
+
+        // Saved states keep it too.
+        let bytes = bincode::encode_to_vec(&graph, bincode::config::standard()).unwrap();
+        let context = GammaLoopContextContainer {
+            model: &model,
+            state_map: &state_map,
+        };
+        let (decoded, consumed): (Graph, usize) =
+            bincode::decode_from_slice_with_context(&bytes, bincode::config::standard(), context)
+                .unwrap();
+        assert_eq!(consumed, bytes.len());
+        assert_eq!(
+            decoded.finalized_spectator_cuts,
+            graph.finalized_spectator_cuts
+        );
+    }
 }

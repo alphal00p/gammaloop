@@ -238,11 +238,24 @@ pub struct SpecArgs {
     pub number_of_fermion_loops: Option<Vec<usize>>,
 
     /// Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut.
-    /// Cross sections default to `1 1`, as on GammaLoop main.
+    ///
+    /// A blob is a connected part of a cut side with more than one half-edge; a lone
+    /// half-edge of a crossed initial-state leg is a spectator instead. Cross sections
+    /// default to `1 1`, as on GammaLoop main. The blob range does not decide
+    /// whether graphs selected only through spectator cuts are generated; see
+    /// `--n-cut-spectators`.
     #[arg(long = "n-cut-blobs", short = 'B', num_args = 2)]
     pub n_cut_blobs: Option<Vec<usize>>,
-    /// Inclusive minimum and maximum number of spectators crossing a cross-section cut.
-    /// Cross sections default to `0 0`, as on GammaLoop main.
+    /// Inclusive minimum and maximum number of spectators on each side of a cross-section cut.
+    ///
+    /// A spectator is an initial-state leg crossed by the cut. Cross sections default to
+    /// `0 0`, as on GammaLoop main, which generates no graph selected only through a
+    /// spectator cut. A range admitting spectators, such as `0 1`, also generates those
+    /// graphs, as main does, and stores them as selection-only diagrams. They can be listed,
+    /// drawn, exported and re-imported, but they have no physical Cutkosky cut: integrand
+    /// generation leaves them out, so they contribute zero, and no amplitude can be built
+    /// from them. A range admitting spectators never changes the content of the diagrams
+    /// with physical cuts, but their generated names can differ.
     #[arg(long = "n-cut-spectators", short = 'S', num_args = 2)]
     pub n_cut_spectators: Option<Vec<usize>>,
 
@@ -1552,6 +1565,90 @@ mod tests {
         assert!(!amplitude.graphs.is_empty());
         assert!(amplitude.integrand.is_none());
         assert!(std::fs::read_dir(temp.path())?.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn spectator_selected_cross_sections_are_listed_exported_and_contribute_zero(
+    ) -> Result<()> {
+        use gammalooprs::graph::Graph;
+        use gammalooprs::processes::{DotExportSettings, ProcessCollection};
+
+        test_initialise()?;
+        let temp = tempfile::tempdir()?;
+        let global = GlobalSettings::default();
+        let runtime = RuntimeSettings::default();
+        let run = |state: &mut State, args: SpecArgs| {
+            Generate {
+                keep_sources: false,
+                mode: Some(GenerateCmd::Xs(args)),
+            }
+            .run(state, temp.path(), true, &global, &runtime)
+        };
+        let new_state = || {
+            let mut state = State::new_test();
+            state.model = load_generic_model("sm");
+            state
+        };
+        // One-loop forward graphs with a three-Higgs final state have no spectator-free cut,
+        // so `--n-cut-spectators 0 1` selects them only through spectator cuts, as on main,
+        // and the default `0 0` generates none of them.
+        let spectator_args = |spectators: Option<Vec<usize>>, only_diagrams: bool| {
+            let mut args = base_args("H H > H H H | H [ {{1}} ]");
+            args.process_name = Some("spectators".to_owned());
+            args.n_cut_spectators = spectators;
+            args.filter_selfenergies = Some(false);
+            args.filter_snails = Some(false);
+            args.filter_tadpoles = Some(false);
+            args.only_diagrams = only_diagrams;
+            args
+        };
+        let supergraph_count = |state: &State| {
+            let ProcessCollection::CrossSections(cross_sections) =
+                &state.process_list.processes[0].collection
+            else {
+                panic!("expected a cross-section process");
+            };
+            cross_sections["default"].supergraphs.len()
+        };
+
+        let mut state = new_state();
+        let error = run(&mut state, spectator_args(None, true));
+        // The default range selects nothing: either no process is stored or it is empty.
+        if error.is_ok() && !state.process_list.processes.is_empty() {
+            assert_eq!(supergraph_count(&state), 0);
+        }
+
+        let mut state = new_state();
+        run(&mut state, spectator_args(Some(vec![0, 1]), true))?;
+        let ProcessCollection::CrossSections(cross_sections) =
+            &state.process_list.processes[0].collection
+        else {
+            panic!("expected a cross-section process");
+        };
+        let supergraphs = &cross_sections["default"].supergraphs;
+        assert!(!supergraphs.is_empty());
+        for supergraph in supergraphs {
+            assert!(supergraph.cuts.is_empty());
+            assert!(!supergraph.graph.finalized_spectator_cuts.is_empty());
+            // `save dot` and `import graphs` keep the selection-only state.
+            let dot = supergraph
+                .graph
+                .dot_serialize(&DotExportSettings::default());
+            let imported = Graph::from_dot(&dot, &state.model)?;
+            assert_eq!(imported.len(), 1);
+            assert_eq!(
+                imported[0].finalized_spectator_cuts,
+                supergraph.graph.finalized_spectator_cuts
+            );
+        }
+
+        // The normal command path stores the diagrams, and the integrand has no Cutkosky cut.
+        let error = run(&mut new_state(), spectator_args(Some(vec![0, 1]), false)).unwrap_err();
+        assert!(
+            format!("{error:?}").contains("were selected only through spectator cuts"),
+            "{error:?}"
+        );
         Ok(())
     }
 
