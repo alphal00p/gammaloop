@@ -273,6 +273,18 @@ attachment, preserving the documented sampling-coordinate convention.
 Converting a generation result into a coherent amplitude requires its completed
 status; cancellation cannot silently publish a complete amplitude.
 
+The model file carries a format version. Version 2 adds optional, validated
+declarations: spin-independent statistics and field kinds (including BRST
+sources), the loop order, role, operator and Grassmann-odd leg order of
+vertex rules, Laurent blocks of counterterm couplings, `Bar`/`Hat` Lorentz
+index spaces, and regularisation, gauge-group, multiplet, flavour, operator
+and extension blocks. They are read only from files that declare version 2
+and are omitted at their defaults, so version-1 JSON, fingerprints and saved
+states are unchanged. Their derived defaults reproduce the version-1 parity
+and ghost predicates, which generation and GammaLoop graph parsing read
+through `is_grassmann_odd` and `is_ghost`. The FeynKit manual page "The model
+file format, version 2" specifies every field.
+
 Python diagram, edge, and vertex numerators use Spenso's `TensorExpression`
 directly, wrapping their retained tensors without re-inferring their interfaces
 or discarding scoped index history. Diagram

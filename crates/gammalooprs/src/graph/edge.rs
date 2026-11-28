@@ -108,7 +108,7 @@ impl PossibleParticle {
 
     pub fn is_anticommutating(&self, model: &Model) -> bool {
         self.particle()
-            .is_some_and(|p| p.resolve(model).is_anticommutating())
+            .is_some_and(|p| p.resolve(model).is_grassmann_odd())
     }
 
     pub fn is_self_antiparticle(&self, model: &Model) -> bool {

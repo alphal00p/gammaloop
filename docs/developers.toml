@@ -229,7 +229,10 @@ anchor = "pub fn generate("
 # Reviewed 2026-11-03: generation and grouping share first-use factor-head
 # registration. The architecture limits reproducibility to controlled fresh
 # initialization histories; numerator admission and transport are unchanged.
-digest = "eb4d0d3a14db5d1cfa7fbc8169d4b1b32fb34b1d"
+# No-impact attestation 2026-11-28: the parity predicate is_anticommutating is
+# renamed is_grassmann_odd (declared statistics, version-1 default unchanged);
+# generation ownership is unchanged.
+digest = "0fdcca05387892c9c853907c3ec22cecb3b7247c"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -262,7 +265,14 @@ anchor = "pub struct Model {"
 # Reviewed 2026-11-03: parameter registration is followed by ordered coupling
 # declaration before parsing. The architecture separates symbol identity/order
 # from parameter callbacks and canonical export, and retains literal expansion.
-digest = "e1689e05ee72e5b7ffb3483c690d7c24d9fe828b"
+# Reviewed 2026-11-28: model format version 2 adds optional validated
+# declarations (statistics, field kinds, BRST sources, vertex loop
+# order/role/operator/Grassmann order, Laurent couplings, Bar/Hat index spaces,
+# regularisation, group, flavour, operator and extension blocks), read only from
+# version-2 files and omitted at their defaults; version-1 JSON, fingerprints
+# and states are unchanged. The architecture records it; the FeynKit model-
+# format page specifies it.
+digest = "6b9d1d6c55d9ec1c8ce9e3e5e0661d0444499274"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -2082,7 +2092,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # plus FeynKit's installed_squared_amplitude_display.py to compile-time test inputs.
 # The documented source ownership and producer/runtime boundaries are unchanged.
 # Reviewed 2026-11-19 against 27ba0987: Parameter binding fixtures are owned by the core test source tier. Test and lint retain them; production and docs Cargo exclude them.
-digest = "feed8d8226f0818aedb8701736d1f189e89e7c22"
+# No-impact attestation 2026-11-28: feynkit-model tests compile in the shipped
+# JSON models and two generator/GammaLoop model fixtures for the version-1
+# fingerprint regression; source ownership is unchanged.
+digest = "01698069f97932188a99053be6794079571dd57f"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
