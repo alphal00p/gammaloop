@@ -141,33 +141,6 @@ fn fully_opaque(factor: &Atom) -> bool {
     }
 }
 
-/// Whether every summand of `f` (expanded) has the same set of nonzero graded
-/// pieces up to `w` (R16-2 (c)).
-fn uniform_grade_support(f: &Atom, w: u32) -> bool {
-    let support = |t: &Atom| {
-        pieces(t, w)
-            .iter()
-            .enumerate()
-            .filter(|(_, piece)| !piece.is_zero())
-            .map(|(g, _)| g)
-            .collect::<Vec<_>>()
-    };
-    let expanded = f.expand();
-    let AtomView::Add(sum) = expanded.as_view() else {
-        return true;
-    };
-    let mut first = None;
-    for term in sum.iter() {
-        let s = support(&term.to_owned());
-        match &first {
-            None => first = Some(s),
-            Some(f0) if *f0 != s => return false,
-            Some(_) => {}
-        }
-    }
-    true
-}
-
 /// The refusal of a zero that may come from a truncated coefficient (R16-2).
 fn bounded_zero(detail: String) -> Decline {
     Decline::new("rstar_taylor_bounded_zero", detail)
@@ -409,8 +382,9 @@ pub(crate) fn applies(record: &FactorizedNumerator) -> bool {
 /// zero (top mode: its whole value lies in the classes with an M² power,
 /// DESIGN §0) and is not handed to vakint — decided only independently of
 /// every truncated coefficient (R16-2): a skeleton hole that reads zero, or
-/// an empty result of a record with a written-out hole whose kept grades are
-/// not empty by structure, is the refusal `rstar_taylor_bounded_zero`.
+/// an empty result of a record with a hole written out as its truncated
+/// series (not the owner's opaque form), is the refusal
+/// `rstar_taylor_bounded_zero`.
 pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symbol) -> Result<bool, Decline> {
     let FactorizedKind::Closure(spec) = &record.kind else {
         return Ok(true);
@@ -479,16 +453,6 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
     let written_out_hole = locations
         .iter()
         .any(|(location, factor)| is_hole(location) && !fully_opaque(factor));
-    // whether any location depends on the external momenta (λ after the
-    // substitution): with no moving line and no such location the kept grade
-    // ω > 0 is empty by the record's STRUCTURE (a contact), whatever any
-    // coefficient is
-    let mut lambda_support = false;
-    // R16-2 (c): every summand of each hole has the same grade support (one
-    // q-degree per field: gluon q²g − qq, ghost q², quark slash q), so a
-    // vanishing component removes only unit keys and the emptiness of the kept
-    // grades does not depend on the hole's coefficients
-    let mut holes_uniform = true;
     // a marker on the closing line is its radial weight (vakint): it may not
     // move (vakint refuses it as well)
     let closing_tag = units_tag(spec.edge);
@@ -504,10 +468,6 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
             return Err(decline(
                 "a marker on the closing line whose routed momentum carries an external momentum",
             ));
-        }
-        lambda_support |= f.contains_symbol(lambda());
-        if is_hole(location) && !uniform_grade_support(&f, w) {
-            holes_uniform = false;
         }
         if f.is_zero() && is_hole(location) {
             // R16-2: a hole that reads zero is a BOUNDED zero (its truncated
@@ -716,15 +676,16 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
         .collect::<Vec<_>>();
     if patterns.is_empty() {
         // R16-2: an exact zero only INDEPENDENTLY of every truncated
-        // coefficient — with every hole non-zero (exit above) and of uniform
-        // grade support (c), the emptiness reads no coefficient of a hole;
-        // otherwise a written-out hole is admitted only when the kept grade is
-        // empty by structure (a contact: degree > 0, no moving line, no
-        // location depending on the external momenta); on the opaque form
-        // (static scalars) the decision reads no truncated value
-        if written_out_hole && !holes_uniform && !(w > 0 && moving.is_empty() && !lambda_support) {
+        // coefficient. On the owner's opaque form (every summand of every hole
+        // carries a static scalar, lane-rows2's only form since 381aeed837;
+        // a static scalar is never zero and never outside its hole) the
+        // emptiness of the kept grades reads no truncated value. A hole written
+        // out as its truncated series has no such guarantee: its empty result
+        // is refused (the contact and uniform-support exemptions of the
+        // written-out form are gone with that form)
+        if written_out_hole {
             return Err(bounded_zero(
-                "no term of the kept grades survives in a record whose hole is written out as its truncated series, and the kept grades are not empty by the record's structure: the zero may come from a truncated coefficient, a bounded zero (R16-2: refused, never dropped)"
+                "no term of the kept grades survives in a record whose hole is written out as its truncated series (not the opaque static form): the zero may come from a truncated coefficient, a bounded zero (R16-2: refused, never dropped)"
                     .into(),
             ));
         }
