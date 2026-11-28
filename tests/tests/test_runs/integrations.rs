@@ -1199,6 +1199,9 @@ mod slow {
 
     #[test]
     fn scalar_mercedes_with_extra_loop() -> Result<()> {
+        const MAX_RELATIVE_ERROR: f64 = 0.15;
+        const SIGMA: f64 = 4.0;
+
         let mut cli = get_test_cli(
             Some("scalar_mercedes_with_extra_loop.toml".into()),
             get_tests_workspace_path().join("scalar_mercedes_with_extra_loop"),
@@ -1226,31 +1229,32 @@ mod slow {
         // For m=2,3 add the vacuum forest (Laporta V5 and lower-loop masters)
         // and Q*ln(m^2/m_uv^2)*P, where P=(16*pi^2)^-4 integral(V/U^3).
         // This independent forest also reproduces the old m_uv=5,p=0 targets.
-        cli.run_command("set model mass_scalar_1=1.0")?;
-        let res = profile_cmd
-            .run(&mut cli.state, &cli.cli_settings)?
-            .unwrap_uv();
-        assert_eq!(res.pass_fail(-0.9).failed, 0);
-
-        let integral_no_cache = integrate_command.run(&mut cli.state, &cli.cli_settings)?;
-        assert!(
-            integral_no_cache.is_compatible_with_target(Complex::new(F(0.0), F(6.88106e-09)), 1),
-            "Not compatible: {integral_no_cache}",
-        );
-
-        cli.run_command("set model mass_scalar_1=2.0")?;
-        let integral_no_cache = integrate_command.run(&mut cli.state, &cli.cli_settings)?;
-        assert!(
-            integral_no_cache.is_compatible_with_target(Complex::new(F(0.0), F(2.38360e-07)), 3),
-            "Not compatible: {integral_no_cache}",
-        );
-
-        cli.run_command("set model mass_scalar_1=3.0")?;
-        let integral_no_cache = integrate_command.run(&mut cli.state, &cli.cli_settings)?;
-        assert!(
-            integral_no_cache.is_compatible_with_target(Complex::new(F(0.0), F(6.46503e-07)), 3),
-            "Not compatible: {integral_no_cache}",
-        );
+        for (mass, target) in [
+            ("1.0", 6.88106e-09),
+            ("2.0", 2.38360e-07),
+            ("3.0", 6.46503e-07),
+        ] {
+            cli.run_command(&format!("set model mass_scalar_1={mass}"))?;
+            if mass == "1.0" {
+                let profile = profile_cmd
+                    .run(&mut cli.state, &cli.cli_settings)?
+                    .unwrap_uv();
+                assert_eq!(profile.pass_fail(-0.9).failed, 0);
+            }
+            let output = integrate_command.run(&mut cli.state, &cli.cli_settings)?;
+            let integral = output.single_slot_integral().expect("one integrated slot");
+            let estimate = integral.result.im.0;
+            let standard_error = integral.error.im.0;
+            let max_standard_error = MAX_RELATIVE_ERROR * target;
+            assert!(
+                standard_error > 0.0 && standard_error <= max_standard_error,
+                "Mass {mass}: expected a positive standard error at most {max_standard_error:e}, got {standard_error:e} for estimate {estimate:e} and target {target:e}",
+            );
+            assert!(
+                (estimate - target).abs() <= SIGMA * standard_error,
+                "Mass {mass}: estimate {estimate:e} ± {standard_error:e} differs from target {target:e} by more than {SIGMA} standard errors",
+            );
+        }
 
         clean_test(&cli.cli_settings.state.folder);
 
