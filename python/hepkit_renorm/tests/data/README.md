@@ -33,3 +33,9 @@ Stage D writer (copied 2026-11-28):
 |---|---|---|---|
 | `sm_one_family_store.json.gz` | `SCRATCHPAD/automation/ms27_driver/run_sm_one_family/sm_one_family_store.json` (gzip -9 -n of a verbatim copy) | `27bb91f685e6a87bc8f8aceb998a17476d14098b539fa99e7a88a8922a347f4f` | the order store of the stage A run of `python -m hepkit_renorm sm_one_family`; input of the one-generation regression of `test_output_flavour.py` |
 | `stage_a_one_family_outputs.json` | sha256 and sizes of `sm_one_family_tree.json`, `sm_one_family_renormalised.json`, `sm_one_family_store.json` of the same run | in the file | the byte-identity targets of the one-generation regression |
+
+Stage D bases (generated 2026-11-28):
+
+| file | origin | content |
+|---|---|---|
+| `stage_a_one_family_bases.json` | generated on the integration branch `bmhv` (commit `33894917f`, stage A code) by `SCRATCHPAD/automation/stageD/bases/gen_names.py` (origin also in the file, key `_origin`) | the stage A names of Q (109), N (353) and the evanescent operators (8), the rank (84) and kernel (25) of the b-table and the derived kernel description; the one-generation regression target of `test_bases_flavour_sm.py` |
