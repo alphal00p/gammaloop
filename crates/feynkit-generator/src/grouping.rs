@@ -9266,6 +9266,43 @@ mod tests {
     }
 
     #[test]
+    fn canonical_writer_bounds_the_degrees_of_its_products() {
+        // Each input fits 16-bit exponents, but
+        // rationalizing the sparse denominator squares it (the norm), the numerator is
+        // multiplied by its conjugate, or a common denominator multiplies two denominators: the
+        // products exceed 16 bits. The writer bounds every product's degree before forming it
+        // and works within 32-bit exponents up to `i32::MAX`, so these are written, with their
+        // values.
+        let at_one = |scalar: &Atom| {
+            canonical_scalar(&scalar.replace(test_atom("M")).with(Atom::one())).unwrap()
+        };
+        for sparse in [
+            "(M^40000+2^(1/2))^(-1)",
+            "M^20000*(M^40000+2^(1/2))^(-1)",
+            "(M^40000+1)^(-1)+(M^40000+2)^(-1)",
+        ] {
+            let scalar = test_atom(sparse);
+            let written = canonical_scalar(&scalar).unwrap();
+            assert_eq!(at_one(&written), at_one(&scalar), "{sparse}");
+        }
+        // A denominator whose norm over 17 roots would exceed even 32 bits is refused before
+        // any product is formed, and the scalar is kept as written.
+        let roots = |count: usize| {
+            [
+                2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59,
+            ][..count]
+                .iter()
+                .map(|prime| format!("{prime}^(1/2)"))
+                .collect::<Vec<_>>()
+                .join("+")
+        };
+        assert!(canonical_scalar(&test_atom(&format!("(M^65535+{})^(-1)", roots(17)))).is_none());
+        // Over 16 roots this norm has degree 40001 * 2^16, within
+        // 32 bits but beyond the `i32::MAX` that Symbolica adds exponents within.
+        assert!(canonical_scalar(&test_atom(&format!("(M^40000*({}))^(-1)", roots(16)))).is_none());
+    }
+
+    #[test]
     fn canonical_scalars_keep_symbols_named_like_their_placeholders() {
         // Input symbols that carry the names the
         // writer would give the roots and the imaginary unit, also inside an opaque function,
