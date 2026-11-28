@@ -3,7 +3,7 @@ use crate::generation::cp_merge_diagnostic;
 use feynkit_kinematics::symbols as kinematics_symbols;
 #[cfg(test)]
 use serde_json::json;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::ops::Neg;
@@ -565,7 +565,7 @@ struct NativeSamples<'a> {
     numerator: &'a PreparedNumerator,
     diagram: &'a FeynmanDiagram,
     options: &'a GraphGroupingOptions,
-    evaluated: std::cell::RefCell<Vec<SymbolicTensor<PartialStructure>>>,
+    evaluated: RefCell<Vec<SymbolicTensor<PartialStructure>>>,
 }
 
 impl<'a> NativeSamples<'a> {
@@ -579,7 +579,7 @@ impl<'a> NativeSamples<'a> {
             numerator,
             diagram,
             options,
-            evaluated: std::cell::RefCell::new(evaluated),
+            evaluated: RefCell::new(evaluated),
         }
     }
 
@@ -587,7 +587,7 @@ impl<'a> NativeSamples<'a> {
     fn first(
         &self,
         count: usize,
-    ) -> Result<std::cell::Ref<'_, [SymbolicTensor<PartialStructure>]>, GroupingError> {
+    ) -> Result<Ref<'_, [SymbolicTensor<PartialStructure>]>, GroupingError> {
         let count = count.min(self.options.number_of_numerical_samples);
         {
             let mut evaluated = self.evaluated.borrow_mut();
@@ -600,7 +600,7 @@ impl<'a> NativeSamples<'a> {
                 )?);
             }
         }
-        Ok(std::cell::Ref::map(self.evaluated.borrow(), |evaluated| {
+        Ok(Ref::map(self.evaluated.borrow(), |evaluated| {
             &evaluated[..count]
         }))
     }
@@ -2515,8 +2515,11 @@ impl LoopRelabelling {
     }
 
     /// [`Self::apply`] to the concrete components `K(i, cind(..))` only. A sample does not
-    /// evaluate components (they stay symbols), so a sample at a moved point relabels them
-    /// here and its vectors through the moved loop momenta.
+    /// evaluate components (they stay symbols): with this, a sample at a moved point relabels
+    /// a numerator's components in the expression and its vectors through the moved loop
+    /// momenta, which the tests compare with the full substitution. Grouping relabels such a
+    /// numerator in the expression only ([`LazySamples::relabelled`]).
+    #[cfg(test)]
     fn apply_to_components(
         &self,
         numerator: &SymbolicTensor<PartialStructure>,
@@ -3178,17 +3181,16 @@ fn evaluate_tensor_sample_at(
             .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
             .map_err(|error| tensor_evaluation_error(diagram, sample, error));
     }
-    // Components are not sampled; at a moved point they are relabelled in the expression.
-    let relabelled;
-    let numerator = if let Some(moved) = moved {
-        relabelled = moved
-            .relabelling
-            .apply_to_components(numerator, moved.connections)
-            .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
-        &relabelled
-    } else {
-        numerator
-    };
+    // A moved point moves the loop vectors of the sample library. Components are not
+    // sampled, so a numerator with components is relabelled in its expression instead
+    // ([`LazySamples::relabelled`]) and never reaches a moved point.
+    if moved.is_some() && has_momentum_components(numerator, true) {
+        return Err(tensor_evaluation_error(
+            diagram,
+            sample,
+            "a numerator with momentum components reached a moved sample point",
+        ));
+    }
     SampleEvaluator::new(numerator, diagram, options, sample)?
         .evaluate(diagram, options, sample, moved)
 }
@@ -7119,9 +7121,17 @@ mod tests {
                 let substituted =
                     super::evaluate_tensor_sample(&relabelled, &through_n, &options, sample)
                         .unwrap();
-                let at_moved_point =
-                    evaluate_tensor_sample_at(&routed, &through_n, &options, sample, Some(moved))
-                        .unwrap();
+                let at_moved_point = SampleEvaluator::new(
+                    &relabelling
+                        .apply_to_components(&routed, &candidate.connections)
+                        .unwrap(),
+                    &through_n,
+                    &options,
+                    sample,
+                )
+                .unwrap()
+                .evaluate(&through_n, &options, sample, Some(moved))
+                .unwrap();
                 let unmoved =
                     super::evaluate_tensor_sample(&routed, &through_n, &options, sample).unwrap();
                 // Components stay symbols in a sample. Its canonical form is a function of its
@@ -7130,6 +7140,12 @@ mod tests {
                 moves |= unmoved.expression() != at_moved_point.expression();
             }
             assert!(moves);
+            // Grouping relabels a numerator with components in its expression; the sample
+            // entry refuses to move its points.
+            assert_eq!(
+                evaluate_tensor_sample_at(&routed, &through_n, &options, 0, Some(moved)).is_err(),
+                has_momentum_components(&routed, true)
+            );
         }
     }
 
