@@ -458,6 +458,24 @@ impl ProcessExternals {
         Some((self.sewn_pair_permutations.len() as u64 + 1) / stabilizer)
     }
 
+    /// The order of the group permuting interchangeable legs: one symmetric group per class of
+    /// legs sharing a [`ExternalLabel::WithinState`] label and stub.
+    ///
+    /// The generator enumerates one diagram per orbit of this group, with the automorphism
+    /// count of the graph whose interchangeable legs are identical. The orbit representative
+    /// therefore stands for the group order over that count, as the labelled diagrams of the
+    /// orbit do together.
+    pub(crate) fn interchangeable_leg_permutations(&self) -> Result<u64, GenerationError> {
+        self.classes
+            .iter()
+            .filter(|((label, _), _)| matches!(label, ExternalLabel::WithinState(_)))
+            .flat_map(|(_, externals)| 1..=externals.len() as u64)
+            .try_fold(1_u64, |order, factor| order.checked_mul(factor))
+            .ok_or(GenerationError::ArithmeticOverflow(
+                "the interchangeable external leg permutations",
+            ))
+    }
+
     /// Exact equality key for quotienting accepted members without invoking search hooks again.
     pub(crate) fn sewn_pair_key(
         &self,
