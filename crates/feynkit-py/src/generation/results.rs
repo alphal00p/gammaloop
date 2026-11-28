@@ -14,15 +14,15 @@ use feynkit_generator::{
 use feynkit_model::ParticleId;
 use linnet::half_edge::generate::SkeletonSnapshot;
 use linnet_py::PyGraph;
-use pyo3::PyRef;
-use pyo3::exceptions::{PyIndexError, PyOverflowError};
+use pyo3::exceptions::{PyIndexError, PyOverflowError, PyUserWarning};
 use pyo3::types::PyModuleMethods;
 use pyo3::types::PyTuple;
-use pyo3::{IntoPyObject, IntoPyObjectExt};
+use pyo3::{IntoPyObject, IntoPyObjectExt, PyErr, PyRef};
 #[cfg(feature = "python-stubs")]
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 #[cfg(not(feature = "python-stubs"))]
 use pyo3_stub_gen_derive::remove_gen_stub;
+use std::ffi::CString;
 
 /// An external state from a prepared diagram. Obtain records from PreparedDiagram.legs or external edge endpoints.
 ///
@@ -983,6 +983,9 @@ impl PyBuiltDiagramSet {
     }
     /// Return numerator-equivalence groups under the requested comparison relation.
     ///
+    /// Scalar rescaling with one numerical sample is refused; identical and sign grouping
+    /// with one sample issue a ``UserWarning``.
+    ///
     /// Examples
     /// --------
     /// Using the setup in this class example:
@@ -1000,6 +1003,10 @@ impl PyBuiltDiagramSet {
     fn group(&self, py: Python<'_>, grouping: &PyGrouping, run: Option<&PyRun>) -> PyResult<Self> {
         let set = self.inner.clone();
         let grouping = grouping.inner.clone();
+        if let Some(warning) = grouping.single_sample_warning() {
+            let warning = CString::new(warning).expect("the grouping warning has no interior NUL");
+            PyErr::warn(py, &py.get_type::<PyUserWarning>(), &warning, 1)?;
+        }
         execution::execute(py, self.model.clone(), None, run, move |_, run| {
             Arc::unwrap_or_clone(set).group(&grouping, &run)
         })

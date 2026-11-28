@@ -280,7 +280,9 @@ pub struct SpecArgs {
     /// Deterministic random seed used for numerical numerator comparisons.
     #[arg(long = "numerical-samples-seed")]
     pub numerical_samples_seed: Option<u16>,
-    /// Number of phase-space samples used to decide whether two numerators are equivalent.
+    /// Number of phase-space samples used to decide whether two numerators are equivalent
+    /// (default 5). Scalar rescaling requires at least two: with one sample any two nonzero
+    /// numerators look proportional. Sign and identical grouping accept one with a warning.
     #[arg(long = "number-of-samples-for-numerator-comparisons")]
     pub number_of_samples_for_numerator_comparisons: Option<usize>,
     /// Distinguish mass parameters while ignoring other model-parameter labels during grouping.
@@ -289,7 +291,8 @@ pub struct SpecArgs {
     /// Numerically substitute every parameter when comparing candidate numerator isomorphisms.
     #[arg(long = "fully-numerical-substitution-when-comparing-numerators")]
     pub fully_numerical_substitution_when_comparing_numerators: Option<bool>,
-    /// Compare canonicalized numerators in addition to graph topology when grouping.
+    /// Compare canonicalized numerators in addition to graph topology when grouping. Pairs
+    /// that this comparison does not match are still compared at the numerical samples.
     #[arg(long = "compare-canonized-numerator")]
     pub compare_canonized_numerator: Option<bool>,
     /// Treat left- and right-side polarization factors symmetrically during numerator grouping.
