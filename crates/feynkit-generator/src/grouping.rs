@@ -3897,14 +3897,13 @@ fn compare(
         }
         // A contracted representation dimension can survive as a scalar
         // coefficient. Its decoded Nc becomes visible only at this quotient
-        // boundary, so apply the requested concrete-color choice here too.
-        let ratio = if options.fully_numerical_substitution {
-            let concrete = ratio.replace(CS.nc).with(3);
-            canonical_scalar(&concrete).unwrap_or(concrete)
+        // boundary, so apply the requested concrete-color choice here too. The concrete
+        // ratio is a ratio only if it does not vanish, as (Nc^2 - 9)/3 does at Nc = 3.
+        return Ok(if options.fully_numerical_substitution {
+            written_ratio(ratio.replace(CS.nc).with(3))
         } else {
-            ratio
-        };
-        return Ok(is_ratio(&ratio).then_some(ratio));
+            Some(ratio)
+        });
     }
     // The leading samples reject most pairs. A pair they accept, or leave undecided, is
     // decided on all samples, where any sample that is not finite rejects it, as when all are
@@ -4026,7 +4025,7 @@ fn sample_vanishes(
 /// The common ratio of completed finite numerator samples, taken at the same points.
 ///
 /// A pair at which both numerators vanish is consistent with every ratio, so it is skipped; a
-/// pair at which only the candidate vanishes has no ratio (see [`is_ratio`]) and rejects the
+/// pair at which only the candidate vanishes has no ratio (see [`written_ratio`]) and rejects the
 /// comparison. The first informative pair fixes the ratio, and every later one must agree. A
 /// scalar ratio read off one informative pair proves nothing (any two nonzero sampled numerators
 /// have one), so it needs a second; identical and sign comparisons fix the ratio to +-1 and need
@@ -4172,15 +4171,42 @@ fn compare_atoms(
     // either sample was computed, and written alike in every process. A quotient
     // outside the canonical domain, such as one with a decimal model coupling, is
     // kept as it is.
-    let ratio = canonical_scalar(&ratio).unwrap_or(ratio);
-    Ok(is_ratio(&ratio).then_some(ratio))
+    Ok(written_ratio(ratio))
 }
 
-/// Whether a scalar quotient of two numerators can be the ratio of a group member to its master:
-/// finite and nonzero. Admission removes every numerator that vanishes, so a quotient of zero
-/// only shows that the candidate vanishes where the master does not, and is no ratio.
-fn is_ratio(quotient: &Atom) -> bool {
-    quotient.is_finite() && !quotient.is_zero()
+/// The ratio that a scalar quotient of two numerators records, or `None` if the quotient is no
+/// ratio. A group member is a finite nonzero multiple of its master, so a quotient whose value is
+/// zero, or one over a master sample worth zero, only shows that one of the two numerators
+/// vanishes where the other does not. Admission removes the numerators proven zero and those
+/// whose own samples are all proven to vanish; a candidate can still vanish at its master's
+/// points.
+///
+/// In the canonical domain the quotient is written canonically, and a zero value is written `0`.
+/// Outside it, such as with a decimal coefficient, the quotient is kept as written and its value
+/// decides ([`has_finite_nonzero_value`]).
+fn written_ratio(quotient: Atom) -> Option<Atom> {
+    match canonical_scalar(&quotient) {
+        Some(ratio) => (ratio.is_finite() && !ratio.is_zero()).then_some(ratio),
+        None => has_finite_nonzero_value(&quotient).then_some(quotient),
+    }
+}
+
+/// Whether a scalar is shown to have a finite nonzero value: its reciprocal is proven nonzero.
+/// The reciprocal of a scalar over a denominator worth zero is zero, and that of a scalar worth
+/// zero is undefined, which no sound test proves nonzero. Floating coefficients are taken at
+/// their stored values, and only finite-field samples and the exact test decide: Symbolica's
+/// numerical samples are heuristic witnesses, not certificates. A scalar that neither decides
+/// is not shown to have such a value.
+fn has_finite_nonzero_value(scalar: &Atom) -> bool {
+    scalar.is_finite()
+        && !scalar.is_zero()
+        && (Atom::one() / scalar)
+            .check_zero_with(
+                &ZeroTestSettings::default()
+                    .numerical_samples(0)
+                    .treat_floats_as_exact(true),
+            )
+            .is_false()
 }
 
 /// Writes every power of a positive rational with a fractional exponent as powers of primes
@@ -4564,13 +4590,11 @@ mod tests {
             && let Some(ratio) =
                 super::compare_atoms(&candidate.exact, &master.exact, mode, scalar_names)?
         {
-            let ratio = if options.fully_numerical_substitution {
-                let concrete = ratio.replace(CS.nc).with(3);
-                super::canonical_scalar(&concrete).unwrap_or(concrete)
+            return Ok(if options.fully_numerical_substitution {
+                written_ratio(ratio.replace(CS.nc).with(3))
             } else {
-                ratio
-            };
-            return Ok(is_ratio(&ratio).then_some(ratio));
+                Some(ratio)
+            });
         }
         super::compare_samples(&candidate.samples, &master.samples, mode, scalar_names)
             .map(SampleEvidence::into_ratio)
@@ -5409,6 +5433,85 @@ mod tests {
             )
             .unwrap(),
             None
+        );
+    }
+
+    #[test]
+    fn ratios_outside_the_canonical_domain_are_decided_by_value() {
+        // A decimal coefficient keeps a quotient outside
+        // the canonical domain, where it stays as computed, and a value of zero need not be
+        // written 0. The value decides instead: a candidate worth zero against a nonzero master
+        // has no ratio, nor has a nonzero candidate against a master worth zero. A nonzero
+        // decimal ratio is still a ratio.
+        let names = BTreeSet::from(["g".to_owned()]);
+        let samples = |values: &[&str]| {
+            values
+                .iter()
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let zero = "(1.5*(g+1)^2-1.5*g^2-3.0*g-1.5)";
+        assert!(!test_atom(zero).is_zero());
+        let zeros = [zero.to_owned(), format!("2*{zero}"), format!("3*{zero}")];
+        let zeros = zeros.iter().map(String::as_str).collect::<Vec<_>>();
+        let masters = ["g", "2*g", "3*g"];
+        let written_differently = [
+            "1.5*(g+1)^2-1.5*g^2-3.0*g-1.5",
+            "2.5*(g+2)^2-2.5*g^2-10.0*g-10.0",
+            "0.5*(g+3)^2-0.5*g^2-3.0*g-4.5",
+        ];
+        for (candidate, master) in [
+            (&zeros[..], &masters[..]),
+            (&masters[..], &zeros[..]),
+            (&written_differently[..], &masters[..]),
+        ] {
+            assert_eq!(
+                compare_samples(
+                    &samples(candidate),
+                    &samples(master),
+                    ComparisonMode::UpToScalar,
+                    &names
+                )
+                .unwrap(),
+                SampleEvidence::Rejected,
+                "{candidate:?} against {master:?}"
+            );
+        }
+        // The exact quotients, also over a master worth zero in the canonical domain.
+        for (candidate, master) in [(zero, "g"), ("g", zero), ("g", "(g+1)^2-g^2-2*g-1")] {
+            assert_eq!(
+                compare_atoms(
+                    &test_atom(candidate),
+                    &test_atom(master),
+                    ComparisonMode::UpToScalar,
+                    &names
+                )
+                .unwrap(),
+                None,
+                "{candidate} against {master}"
+            );
+        }
+        assert!(matches!(
+            compare_samples(
+                &samples(&["1.5*g^2", "3.0*g^2", "4.5*g^2"]),
+                &samples(&masters),
+                ComparisonMode::UpToScalar,
+                &names
+            )
+            .unwrap(),
+            SampleEvidence::Ratio(_)
+        ));
+        // A nonzero decimal ratio written as an unexpanded sum, 3g + 1.5, is shown nonzero only at
+        // a sample of its stored values.
+        assert!(
+            compare_atoms(
+                &test_atom("(1.5*(g+1)^2-1.5*g^2)*g"),
+                &test_atom("g"),
+                ComparisonMode::UpToScalar,
+                &names
+            )
+            .unwrap()
+            .is_some()
         );
     }
 
@@ -10368,6 +10471,72 @@ mod tests {
             .is_none(),
             "an encoded index must not be accepted as a scalar dimension coefficient",
         );
+    }
+
+    #[test]
+    fn concrete_colour_ratios_that_vanish_keep_the_member_apart() {
+        // A representation dimension decoded only at the
+        // quotient gives the member `Nc^2 - 9` times `x` against the master `Nc * x` the exact
+        // ratio (Nc^2 - 9)/Nc. With concrete colour that ratio becomes 0 at Nc = 3, and the
+        // member is not grouped as zero times its master. Without samples, admission cannot
+        // see that the member vanishes, so only the concrete ratio check keeps it apart.
+        let model = Arc::new(model());
+        let nc = Atom::var(CS.nc);
+        let dimension = nc.clone().pow(2) - Atom::num(9);
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let representation = cooking
+            .try_cook(ColorAdjoint {}.to_symbolic([dimension.clone()]).as_view())
+            .unwrap();
+        let encoded_dimension = representation
+            .as_fun_view()
+            .unwrap()
+            .iter()
+            .next()
+            .unwrap()
+            .to_owned();
+        assert_ne!(encoded_dimension, dimension);
+        for concrete in [false, true] {
+            let grouped = group_diagrams(
+                vec![
+                    diagram(
+                        &model,
+                        "master",
+                        &format!("{}*x", nc.to_canonical_string()),
+                        25,
+                        25,
+                    ),
+                    diagram(
+                        &model,
+                        "member",
+                        &format!("{}*x", encoded_dimension.to_canonical_string()),
+                        25,
+                        25,
+                    ),
+                ]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+                &model,
+                &Grouping::UpToScalar(GraphGroupingOptions {
+                    fully_numerical_substitution: concrete,
+                    number_of_numerical_samples: 0,
+                    ..exact_options()
+                }),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.zero_numerator_count, 0);
+            assert_eq!(
+                grouped.groups.len(),
+                if concrete { 2 } else { 1 },
+                "concrete: {concrete}"
+            );
+        }
     }
 
     #[test]
