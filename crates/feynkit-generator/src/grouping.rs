@@ -317,8 +317,14 @@ impl GroupingOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum InternalParticleColor {
-    MassAndSpin { mass: ParameterId, spin: i64 },
+    MassAndSpin {
+        mass: ParameterId,
+        spin: i64,
+    },
     Exact(ParticleId),
+    /// The denominator class alone, for diagrams without cut partitions (see
+    /// [`topology_key_variant`]).
+    Denominator(PropagatorClass),
 }
 
 impl InternalParticleColor {
@@ -2833,6 +2839,14 @@ fn topology_key_variant(
     options: &GraphGroupingOptions,
     left_right_swapped: bool,
 ) -> Result<CanonicalTopology, GroupingError> {
+    // Without cut partitions, lines of equal denominators share a colour whatever their spin
+    // (a W and its Goldstone boson, massless gluons, ghosts and quarks): numerators are compared
+    // separately, and only threshold partitions move through the vertex frame, which maps
+    // lines of equal denominators onto each other. A cut partition of a cross section keeps the
+    // spin, so the frame never exchanges a cut line for one of another spin.
+    let by_denominator = options.differentiate_particle_masses_only
+        && diagram.cuts().is_empty()
+        && !is_sewn(diagram);
     let mut graph = HedgeGraphBuilder::new();
     let nodes: Vec<NodeIndex> = diagram.vertices().map(|_| graph.add_node(())).collect();
     for (_, endpoints, edge) in diagram.edges() {
@@ -2849,7 +2863,11 @@ fn topology_key_variant(
                 },
             )
         } else {
-            let color = InternalParticleColor::of(model, edge.particle, options)?;
+            let color = if by_denominator {
+                InternalParticleColor::Denominator(PropagatorClass::of(model, edge.particle)?)
+            } else {
+                InternalParticleColor::of(model, edge.particle, options)?
+            };
             (Orientation::Undirected, TopologyEdge::Internal(color))
         };
         let (mut source, mut target) = (endpoints.source, endpoints.target);
@@ -3469,6 +3487,93 @@ mod tests {
             [n[0].0, n[1].0]
         };
         diagram.with_loop_momentum_edges(&loop_edges).unwrap()
+    }
+
+    /// A vacuum bubble of an M line of species `m_pdg` and an N line, with numerator `Q_M^2`
+    /// and the loop momentum through the M line.
+    fn species_bubble(model: &Arc<Model>, name: &str, m_pdg: i64) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let m_edge = builder.add_edge(left, right, DiagramEdge::new(particle(model, m_pdg), false));
+        builder.add_edge(left, right, DiagramEdge::new(particle(model, 45), false));
+        let index = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([feynkit_graph::symbols::hedge_index().call((0_i64, 1_i64))]);
+        let momentum = FunctionBuilder::new(kinematics_symbols::momentum())
+            .add_arg(m_edge.0 as i64)
+            .add_arg(index)
+            .finish();
+        let diagram = builder
+            .builder
+            .numerator(
+                feynkit_graph::NumeratorInterface::admit(&momentum * &momentum, None).unwrap(),
+            )
+            .build()
+            .unwrap();
+        let m_edge = diagram
+            .edges()
+            .find(|(_, _, edge)| edge.particle == particle(model, m_pdg))
+            .unwrap()
+            .0;
+        diagram.with_loop_momentum_edges(&[m_edge]).unwrap()
+    }
+
+    #[test]
+    fn uncut_topologies_of_equal_denominators_share_a_bucket() {
+        let model = Arc::new(model());
+        // A vector and a scalar M line in otherwise equal bubbles: the (mass, spin) topologies
+        // differ, the denominators (k^2-M^2)(k^2-N^2) and the numerator k^2 do not.
+        let vector = species_bubble(&model, "g0", 21);
+        let scalar = species_bubble(&model, "g1", 25);
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        assert_eq!(
+            canonical_topology(&vector, &model, &options, false)
+                .unwrap()
+                .key,
+            canonical_topology(&scalar, &model, &options, false)
+                .unwrap()
+                .key
+        );
+        for grouping in [
+            Grouping::Identical(options.clone()),
+            Grouping::UpToSign(options.clone()),
+            Grouping::UpToScalar(options.clone()),
+        ] {
+            let grouped = group_diagrams(
+                vec![vector.clone(), scalar.clone()]
+                    .into_iter()
+                    .map(DiagramPair::Shared)
+                    .collect(),
+                &model,
+                &grouping,
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.groups.len(), 1);
+            assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
+        }
+        // Exact particle grouping keeps the species apart.
+        let exact = GraphGroupingOptions {
+            differentiate_particle_masses_only: false,
+            ..options
+        };
+        assert_ne!(
+            canonical_topology(&vector, &model, &exact, false)
+                .unwrap()
+                .key,
+            canonical_topology(&scalar, &model, &exact, false)
+                .unwrap()
+                .key
+        );
     }
 
     fn cut_diagram(model: &Arc<Model>, mirrored: bool) -> FeynmanDiagram {
