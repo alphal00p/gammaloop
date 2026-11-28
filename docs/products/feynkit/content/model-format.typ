@@ -553,13 +553,36 @@ key is a JSON error.
 == Status of the consumers
 
 The model layer reads, validates, stores and writes every field and exposes
-it in Rust and Python. Diagram generation reads the declared statistics and
-field kinds through `is_grassmann_odd` and `is_ghost` in its existing
-fermion-flow and sign code, which accepts at most two odd legs per vertex and
-odd external legs only in particle-antiparticle pairs. The global Wick sign
-with the declared `grassmann_order`, the exclusion of external-only particles
-from internal lines and the lowering of `Bar` and `Hat` to separate index
-spaces are not implemented yet. Numerical evaluation of couplings with a
-regulator (GammaLoop's parameter recomputation) does not evaluate Laurent
-coefficients separately yet.
+it in Rust and Python. Diagram generation uses the declarations as follows.
+
+- *Statistics and signs.* Fermion lines are followed on spinor legs only, so
+  vertices with three odd legs (the ghost-fermion-antifermion breaking vertex)
+  and BRST-source vertices are generated; more than two spinor legs at one
+  vertex (a four-fermion operator) remains an error. The sign of an amplitude
+  diagram is the global Wick sign of the Grassmann order above, written as
+  `GrassmannSign(±1)` in its overall factor, whenever the chain factors
+  `InternalFermionLoopSign` and `ExternalFermionOrderingSign` are undefined or
+  differ from it; where they agree (every standard model) the chain factors
+  are kept. The generation option `grassmann_signs` (`"auto"`, `"wick"`,
+  `"chain"`) and `grassmann_leg_order` (the order of the external legs, as
+  process leg indices) select the convention explicitly; see the generator's
+  `GrassmannSignMode`. A diagram with more than one Grassmann-odd vertex (two
+  breaking insertions) is rejected, because its sign depends on the order of
+  the insertions. Cross sections keep the chain factors.
+- *External-only particles.* A particle with `propagating: false` never
+  appears on an internal line, its external legs carry no wavefunction (the
+  vertex slot stays open), and vertex rules whose external-only legs cannot
+  all be external legs of the process are removed before enumeration.
+- *Vertex bound.* Without an explicit `max_vertices`, one- and two-point
+  vertices (two-point counterterms, source vertices) get the exact bound
+  `2L - 2 + E + 2 N_1 + N_2` of Euler's formula, with `N_1`, `N_2` bounded by
+  the external-only legs or by the upper coupling-order bounds.
+- *Reversed propagators.* A particle without a propagator of its own uses its
+  antiparticle's propagator read on the reversed line, with the edge momentum
+  negated in version-2 files (version-1 files keep the historical slot swap
+  without the sign, so writers of version-1 files list both propagators).
+
+The lowering of `Bar` and `Hat` to separate index spaces is not implemented
+yet. Numerical evaluation of couplings with a regulator (GammaLoop's parameter
+recomputation) does not evaluate Laurent coefficients separately yet.
 ]

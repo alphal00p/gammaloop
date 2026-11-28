@@ -232,7 +232,8 @@ anchor = "pub fn generate("
 # No-impact attestation 2026-11-28: the parity predicate is_anticommutating is
 # renamed is_grassmann_odd (declared statistics, version-1 default unchanged);
 # generation ownership is unchanged.
-digest = "0fdcca05387892c9c853907c3ec22cecb3b7247c"
+# Reviewed 2026-11-28: generation follows fermion chains on spinor lines, chooses the chain or global Wick Grassmann sign (GrassmannSignMode), keeps external-only particles off internal lines, bounds one- and two-point vertices by Euler's formula and negates reversed version-2 propagator momenta; the current architecture records each.
+digest = "6aa148a64d024578b175fc9cf8f7c9ce54e9d654"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"

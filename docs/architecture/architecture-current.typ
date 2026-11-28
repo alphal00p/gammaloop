@@ -285,6 +285,22 @@ and ghost predicates, which generation and GammaLoop graph parsing read
 through `is_grassmann_odd` and `is_ghost`. The FeynKit manual page "The model
 file format, version 2" specifies every field.
 
+Generation follows fermion-flow chains on spinor lines; a component of odd
+lines that branches or does not keep its flow (a ghost-fermion-antifermion or
+BRST-source vertex) is followed on its spinor lines only, and only more than
+two spinor legs at one vertex is rejected. Amplitude signs come from
+`GrassmannSignMode`: by default the chain factors are kept where they are
+defined and equal the global Wick sign of the report's convention (vertex odd
+fields in their declared monomial order, propagator pairs, external legs in
+process or requested order), and `GrassmannSign(±1)` is written otherwise. The
+sign is computed once on the normalized representative from the numerator's
+slot assignment, and `evaluate_overall_factor` evaluates its head. Particles
+with `propagating: false` are external-only: unmatched vertex signatures are
+removed before enumeration, a search filter rejects their internal lines and
+their legs have no wavefunction. Without an explicit vertex limit, one- and
+two-point signatures receive the exact Euler bound. Version-2 models read a
+reversed propagator template with the edge momentum negated.
+
 Python diagram, edge, and vertex numerators use Spenso's `TensorExpression`
 directly, wrapping their retained tensors without re-inferring their interfaces
 or discarding scoped index history. Diagram
