@@ -1746,16 +1746,8 @@ fn comparison_frame(
             options,
             sample,
         )?);
-        let value = &numerator.samples[sample];
-        if !PreparedNumerator::finite_samples_equal(value.expression(), &Atom::Zero)
-            && !value
-                .coefficients_are_zero(TensorCollectFilter::Reps([
-                    ColorAdjoint {}.into(),
-                    ColorFundamental {}.into(),
-                    ColorSextet {}.into(),
-                ]))
-                .map(|proof| proof.is_true())
-                .map_err(|error| tensor_evaluation_error(diagram, sample, error))?
+        if !sample_vanishes(&numerator.samples[sample])
+            .map_err(|error| tensor_evaluation_error(diagram, sample, error))?
         {
             zero_samples = false;
             break;
@@ -3042,19 +3034,15 @@ impl<'a> LazySamples<'a> {
         scalar_names: &BTreeSet<String>,
         comparison_error: impl Fn(TensorInferenceError) -> GroupingError,
     ) -> Result<Option<Atom>, GroupingError> {
-        let deciding = if matches!(mode, ComparisonMode::UpToScalar) {
-            2
-        } else {
-            1
-        };
-        let leading = compare_samples(
-            self.first(deciding)?,
-            &master.first(deciding)?,
+        if compare_samples(
+            self.first(deciding_samples(mode))?,
+            &master.first(deciding_samples(mode))?,
             mode,
             scalar_names,
         )
-        .map_err(&comparison_error)?;
-        if leading.is_none_or(|ratio| fixed.is_some_and(|fixed| ratio != *fixed)) {
+        .map_err(&comparison_error)?
+        .refuses(fixed)
+        {
             return Ok(None);
         }
         compare_samples(
@@ -3063,6 +3051,7 @@ impl<'a> LazySamples<'a> {
             mode,
             scalar_names,
         )
+        .map(SampleEvidence::into_ratio)
         .map_err(comparison_error)
     }
 
@@ -3080,17 +3069,19 @@ impl<'a> LazySamples<'a> {
         scalar_names: &BTreeSet<String>,
         comparison_error: impl Fn(TensorInferenceError) -> GroupingError,
     ) -> Result<Option<Atom>, GroupingError> {
-        let deciding = if matches!(mode, ComparisonMode::UpToScalar) {
-            2
-        } else {
-            1
-        };
-        let leading = compare_samples(self.first(deciding)?, master, mode, scalar_names)
-            .map_err(&comparison_error)?;
-        if leading.is_none_or(|ratio| fixed.is_some_and(|fixed| ratio != *fixed)) {
+        if compare_samples(
+            self.first(deciding_samples(mode))?,
+            master,
+            mode,
+            scalar_names,
+        )
+        .map_err(&comparison_error)?
+        .refuses(fixed)
+        {
             return Ok(None);
         }
         compare_samples(self.first(usize::MAX)?, master, mode, scalar_names)
+            .map(SampleEvidence::into_ratio)
             .map_err(comparison_error)
     }
 }
@@ -3778,23 +3769,19 @@ fn compare(
         } else {
             ratio
         };
-        return Ok(ratio.is_finite().then_some(ratio));
+        return Ok(is_ratio(&ratio).then_some(ratio));
     }
-    // The leading samples reject most pairs. A pair they accept is decided on all samples,
-    // where any sample that is not finite rejects it, as when all are compared at once.
-    let deciding = if matches!(mode, ComparisonMode::UpToScalar) {
-        2
-    } else {
-        1
-    };
+    // The leading samples reject most pairs. A pair they accept, or leave undecided, is
+    // decided on all samples, where any sample that is not finite rejects it, as when all are
+    // compared at once.
     if compare_samples(
-        &candidate.first(deciding)?,
-        &master.first(deciding)?,
+        &candidate.first(deciding_samples(mode))?,
+        &master.first(deciding_samples(mode))?,
         mode,
         scalar_names,
     )
     .map_err(&comparison_error)?
-    .is_none()
+    .refuses(None)
     {
         return Ok(None);
     }
@@ -3804,11 +3791,12 @@ fn compare(
         mode,
         scalar_names,
     )
+    .map(SampleEvidence::into_ratio)
     .map_err(comparison_error)
 }
 
 /// [`compare_samples`] of two lazily evaluated sample sets, reading only the samples that
-/// decide it: the first sample fixes the ratio, and a scalar ratio needs a second one.
+/// decide it: the first informative pair fixes the ratio, and a scalar ratio needs a second one.
 /// `fixed` is the ratio the caller accepts, if only one: a different first ratio is not
 /// confirmed further, as in [`LazySamples::compare`].
 fn compare_lazily(
@@ -3819,19 +3807,15 @@ fn compare_lazily(
     scalar_names: &BTreeSet<String>,
     comparison_error: impl Fn(TensorInferenceError) -> GroupingError,
 ) -> Result<Option<Atom>, GroupingError> {
-    let deciding = if matches!(mode, ComparisonMode::UpToScalar) {
-        2
-    } else {
-        1
-    };
-    let leading = compare_samples(
-        candidate.first(deciding)?,
-        master.first(deciding)?,
+    if compare_samples(
+        candidate.first(deciding_samples(mode))?,
+        master.first(deciding_samples(mode))?,
         mode,
         scalar_names,
     )
-    .map_err(&comparison_error)?;
-    if leading.is_none_or(|ratio| fixed.is_some_and(|fixed| ratio != *fixed)) {
+    .map_err(&comparison_error)?
+    .refuses(fixed)
+    {
         return Ok(None);
     }
     compare_samples(
@@ -3840,34 +3824,97 @@ fn compare_lazily(
         mode,
         scalar_names,
     )
+    .map(SampleEvidence::into_ratio)
     .map_err(comparison_error)
 }
 
+/// The number of leading samples that decide most comparisons in `mode`: one fixes a ratio of
+/// +-1, and a scalar ratio needs a second one to confirm it.
+fn deciding_samples(mode: ComparisonMode) -> usize {
+    if matches!(mode, ComparisonMode::UpToScalar) {
+        2
+    } else {
+        1
+    }
+}
+
+/// What the samples of two numerators, taken at the same points, show about their ratio.
+#[derive(Clone, Debug, PartialEq)]
+enum SampleEvidence {
+    /// A ratio that every informative pair agrees on, confirmed by as many pairs as the
+    /// comparison mode requires.
+    Ratio(Atom),
+    /// The samples are not proportional, have different interfaces, or one is not finite.
+    Rejected,
+    /// Too few informative pairs to decide: a pair at which both numerators vanish is
+    /// consistent with every ratio and says nothing.
+    Undecided,
+}
+
+impl SampleEvidence {
+    /// The ratio that the evidence proves; undecided evidence proves none.
+    fn into_ratio(self) -> Option<Atom> {
+        match self {
+            Self::Ratio(ratio) => Some(ratio),
+            Self::Rejected | Self::Undecided => None,
+        }
+    }
+
+    /// Whether leading samples already refuse a comparison: they reject it, or give a ratio
+    /// other than `fixed`, the only one the caller accepts. Undecided leading samples leave the
+    /// decision to the others.
+    fn refuses(&self, fixed: Option<&Atom>) -> bool {
+        match self {
+            Self::Ratio(ratio) => fixed.is_some_and(|fixed| ratio != fixed),
+            Self::Rejected => true,
+            Self::Undecided => false,
+        }
+    }
+}
+
+/// Whether a completed sample vanishes: zero as a scalar, or in every color coefficient.
+fn sample_vanishes(
+    sample: &SymbolicTensor<PartialStructure>,
+) -> Result<bool, TensorInferenceError> {
+    if PreparedNumerator::finite_samples_equal(sample.expression(), &Atom::Zero) {
+        return Ok(true);
+    }
+    sample
+        .coefficients_are_zero(TensorCollectFilter::Reps([
+            ColorAdjoint {}.into(),
+            ColorFundamental {}.into(),
+            ColorSextet {}.into(),
+        ]))
+        .map(|proof| proof.is_true())
+}
+
 /// The common ratio of completed finite numerator samples, taken at the same points.
+///
+/// A pair at which both numerators vanish is consistent with every ratio, so it is skipped; a
+/// pair at which only the candidate vanishes has no ratio (see [`is_ratio`]) and rejects the
+/// comparison. The first informative pair fixes the ratio, and every later one must agree. A
+/// scalar ratio read off one informative pair proves nothing (any two nonzero sampled numerators
+/// have one), so it needs a second; identical and sign comparisons fix the ratio to +-1 and need
+/// one. Fewer informative pairs leave the comparison undecided.
 fn compare_samples(
     candidate: &[SymbolicTensor<PartialStructure>],
     master: &[SymbolicTensor<PartialStructure>],
     mode: ComparisonMode,
     scalar_names: &BTreeSet<String>,
-) -> Result<Option<Atom>, TensorInferenceError> {
+) -> Result<SampleEvidence, TensorInferenceError> {
     if candidate
         .iter()
         .chain(master)
         .any(|value| !value.expression().is_finite())
     {
-        return Ok(None);
-    }
-    // A scalar ratio read off one sample proves nothing: any two nonzero sampled numerators
-    // have one. It is accepted only when another sample confirms it. Identical and sign
-    // comparisons fix the ratio to +-1 and test it at every sample they have.
-    if matches!(mode, ComparisonMode::UpToScalar) && candidate.len().min(master.len()) < 2 {
-        return Ok(None);
+        return Ok(SampleEvidence::Rejected);
     }
     let mut first: Option<Atom> = None;
+    let mut informative = 0;
     for (candidate, master) in candidate.iter().zip(master) {
         if !InterfaceInference::additive_interfaces_match(candidate.structure(), master.structure())
         {
-            return Ok(None);
+            return Ok(SampleEvidence::Rejected);
         }
         // This certificate is restricted to completed finite component samples.
         // The optional raw tensor comparison above keeps its existing policy.
@@ -3886,15 +3933,21 @@ fn compare_samples(
                 compare_atoms(candidate, master, mode, scalar_names)?
             };
         let Some(ratio) = ratio else {
-            return Ok(None);
+            return Ok(SampleEvidence::Rejected);
         };
+        // Two vanishing samples compare at +-1; such a pair is no evidence.
+        if (ratio == Atom::one() || ratio == -Atom::one())
+            && sample_vanishes(master)?
+            && sample_vanishes(candidate)?
+        {
+            continue;
+        }
         if let Some(first) = &first {
             // These ratios contain only model/color scalars: all tensor heads
             // have already been excluded. Two ratios written canonically are unequal
             // values when they are unequal atoms, so their difference is not put over a
             // common denominator, which factors it; that normalization decides only for
-            // a ratio kept as written (a decimal coupling). A sample at which both
-            // numerators vanish is still consistent with the first ratio.
+            // a ratio kept as written (a decimal coupling).
             if ratio != *first
                 && ((is_canonical_scalar(&ratio) && is_canonical_scalar(first))
                     || !(&ratio - first).together().is_zero())
@@ -3903,13 +3956,17 @@ fn compare_samples(
                     &(first * master.expression()),
                 )
             {
-                return Ok(None);
+                return Ok(SampleEvidence::Rejected);
             }
         } else {
             first = Some(ratio);
         }
+        informative += 1;
     }
-    Ok(first)
+    Ok(match first {
+        Some(ratio) if informative >= deciding_samples(mode) => SampleEvidence::Ratio(ratio),
+        _ => SampleEvidence::Undecided,
+    })
 }
 
 fn compare_atoms(
@@ -3980,7 +4037,15 @@ fn compare_atoms(
     // either sample was computed, and written alike in every process. A quotient
     // outside the canonical domain, such as one with a decimal model coupling, is
     // kept as it is.
-    Ok(Some(canonical_scalar(&ratio).unwrap_or(ratio)))
+    let ratio = canonical_scalar(&ratio).unwrap_or(ratio);
+    Ok(is_ratio(&ratio).then_some(ratio))
+}
+
+/// Whether a scalar quotient of two numerators can be the ratio of a group member to its master:
+/// finite and nonzero. Admission removes every numerator that vanishes, so a quotient of zero
+/// only shows that the candidate vanishes where the master does not, and is no ratio.
+fn is_ratio(quotient: &Atom) -> bool {
+    quotient.is_finite() && !quotient.is_zero()
 }
 
 /// Writes every power of a positive rational with a fractional exponent as powers of primes
@@ -4353,9 +4418,10 @@ mod tests {
             } else {
                 ratio
             };
-            return Ok(ratio.is_finite().then_some(ratio));
+            return Ok(is_ratio(&ratio).then_some(ratio));
         }
         super::compare_samples(&candidate.samples, &master.samples, mode, scalar_names)
+            .map(SampleEvidence::into_ratio)
     }
 
     fn test_atom(expression: &str) -> Atom {
@@ -5117,6 +5183,98 @@ mod tests {
     }
 
     #[test]
+    fn vanishing_sample_pairs_are_no_evidence() {
+        // A pair at which both numerators vanish
+        // is consistent with every ratio, so it neither fixes nor confirms one.
+        let names = BTreeSet::new();
+        let samples = |values: &[&str]| {
+            values
+                .iter()
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let evidence = |candidate: &[&str], master: &[&str], mode| {
+            compare_samples(&samples(candidate), &samples(master), mode, &names).unwrap()
+        };
+        // The ratio 2 of the informative pairs, after a leading zero pair.
+        assert_eq!(
+            evidence(
+                &["0", "2*x", "2*y"],
+                &["0", "x", "y"],
+                ComparisonMode::UpToScalar
+            ),
+            SampleEvidence::Ratio(Atom::num(2))
+        );
+        // One informative pair does not confirm a scalar ratio; it fixes a ratio of +-1.
+        assert_eq!(
+            evidence(&["0", "2*x"], &["0", "x"], ComparisonMode::UpToScalar),
+            SampleEvidence::Undecided
+        );
+        assert_eq!(
+            evidence(&["0", "-x"], &["0", "x"], ComparisonMode::UpToSign),
+            SampleEvidence::Ratio(-Atom::one())
+        );
+        // Only zero pairs decide nothing, in every mode, and a leading zero pair does not refuse
+        // a fixed ratio of -1.
+        for mode in [
+            ComparisonMode::Identical,
+            ComparisonMode::UpToSign,
+            ComparisonMode::UpToScalar,
+        ] {
+            let zeros = evidence(&["0", "0"], &["0", "0"], mode);
+            assert_eq!(zeros, SampleEvidence::Undecided);
+            assert!(!zeros.refuses(Some(&-Atom::one())));
+            assert_eq!(zeros.into_ratio(), None);
+        }
+        // A one-sided zero is evidence against the pair.
+        assert_eq!(
+            evidence(&["0", "x"], &["x", "x"], ComparisonMode::UpToScalar),
+            SampleEvidence::Rejected
+        );
+    }
+
+    #[test]
+    fn candidates_that_vanish_where_their_master_does_not_have_no_ratio() {
+        // After the zero pair is skipped, the informative pairs
+        // of a candidate that vanishes at every point agree on the quotient 0. Admission removes
+        // every numerator that vanishes, so no candidate is zero times its master, and the
+        // quotient 0 is evidence against the pair, on the sampled and on the exact path.
+        let names = BTreeSet::new();
+        let samples = |values: &[&str]| {
+            values
+                .iter()
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .collect::<Vec<_>>()
+        };
+        for mode in [
+            ComparisonMode::Identical,
+            ComparisonMode::UpToSign,
+            ComparisonMode::UpToScalar,
+        ] {
+            assert_eq!(
+                compare_samples(
+                    &samples(&["0", "0", "0"]),
+                    &samples(&["0", "1", "2"]),
+                    mode,
+                    &names
+                )
+                .unwrap(),
+                SampleEvidence::Rejected
+            );
+        }
+        assert_eq!(
+            compare_atoms(
+                &Atom::Zero,
+                &test_atom("M^2"),
+                ComparisonMode::UpToScalar,
+                &names
+            )
+            .unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn lazy_samples_read_only_the_samples_that_decide_a_comparison() {
         let model = Arc::new(model());
         let options = GraphGroupingOptions {
@@ -5161,7 +5319,7 @@ mod tests {
             );
             assert_eq!(
                 compare_samples(&odd_samples, &even_samples, mode, &names).unwrap(),
-                None
+                SampleEvidence::Rejected
             );
             assert_eq!(lazy.evaluated.len(), deciding);
             // A master they accept is confirmed at every sample.
@@ -8008,6 +8166,125 @@ mod tests {
         }
     }
 
+    /// The value of the scalar numerator that `numerator` writes on a bubble of two lines of
+    /// `species`, at the first canonical sample point of that bubble's topology.
+    fn at_first_canonical_point(
+        model: &Arc<Model>,
+        species: [i64; 2],
+        projected: bool,
+        options: &GraphGroupingOptions,
+        numerator: impl Fn([EdgeId; 2], &Atom) -> Atom,
+    ) -> Atom {
+        let probe = amplitude_bubble(model, "probe", species, 0, projected, numerator);
+        let frame = framed(model, options, &probe).1;
+        let moved = MovedPoint {
+            relabelling: &frame.to_own,
+            connections: &frame.propagators.connections,
+        };
+        let numerator = probe
+            .numerator()
+            .unwrap()
+            .multiply(probe.projector())
+            .unwrap();
+        let routed = super::normalize_momentum_routing(&probe, &numerator).unwrap();
+        evaluate_tensor_sample_at(&routed, &probe, options, 0, Some(moved))
+            .unwrap()
+            .expression()
+            .clone()
+    }
+
+    #[test]
+    fn sample_pairs_that_both_vanish_do_not_fix_the_ratio() {
+        // A master and a candidate in the two
+        // routings of one bubble, with numerators X - c and 2 (X - c), X = Q_M^2 and c its
+        // value at the first canonical sample point: both vanish there, so that pair says
+        // nothing about their ratio, which every other point gives as 2.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 3,
+            ..GraphGroupingOptions::default()
+        };
+        let square =
+            |[m, _]: [EdgeId; 2], index: &Atom| edge_momentum(m, index) * edge_momentum(m, index);
+        let first = at_first_canonical_point(&model, [25, 45], false, &options, square);
+        let numerator = |scale: i64| {
+            let first = first.clone();
+            move |lines: [EdgeId; 2], index: &Atom| {
+                Atom::num(scale) * (square(lines, index) - &first)
+            }
+        };
+        let master = amplitude_bubble(&model, "g0", [25, 45], 0, false, numerator(1));
+        let candidate = amplitude_bubble(&model, "g1", [25, 45], 1, false, numerator(2));
+        let (grouped, _) = grouped_as_per_pair(|| {
+            group_diagrams(
+                vec![
+                    DiagramPair::Shared(master.clone()),
+                    DiagramPair::Shared(candidate.clone()),
+                ],
+                &model,
+                &Grouping::UpToScalar(options.clone()),
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap()
+        });
+        assert_eq!(grouped.zero_numerator_count, 0);
+        assert_eq!(grouped.groups.len(), 1);
+        let ratio = &grouped.groups[0].members[1].ratio;
+        assert!(
+            *ratio == Atom::num(2) || *ratio == Atom::num((1, 2)),
+            "{ratio}"
+        );
+    }
+
+    #[test]
+    fn groups_odd_after_a_vanishing_first_sample_integrate_to_zero() {
+        // For the odd test: the odd numerator
+        // (Q_phi - Q_chi) . e of the equal-mass bubble times Y - y, with Y = Q_phi^2 + Q_chi^2
+        // even under the exchange k -> p - k and y its value at the first canonical sample
+        // point. The numerator and its image both vanish there; the other points show it odd.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 3,
+            ..GraphGroupingOptions::default()
+        };
+        let dummy = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([Atom::var(symbol!("feynkit_grouping_test::d"))]);
+        let even = move |[phi, chi]: [EdgeId; 2]| {
+            edge_momentum(phi, &dummy) * edge_momentum(phi, &dummy)
+                + edge_momentum(chi, &dummy) * edge_momentum(chi, &dummy)
+        };
+        let first =
+            at_first_canonical_point(&model, [25, 35], false, &options, |lines, _| even(lines));
+        let odd = amplitude_bubble(&model, "g0", [25, 35], 0, true, |[phi, chi], index| {
+            (edge_momentum(phi, index) - edge_momentum(chi, index)) * (even([phi, chi]) - &first)
+        });
+        for grouping in [
+            Grouping::UpToSign(options.clone()),
+            Grouping::UpToScalar(options.clone()),
+        ] {
+            let (grouped, _) = grouped_as_per_pair(|| {
+                group_diagrams(
+                    vec![DiagramPair::Shared(odd.clone())],
+                    &model,
+                    &grouping,
+                    false,
+                    &Run::default(),
+                    false,
+                    DiagramLabels::default(),
+                )
+                .unwrap()
+            });
+            assert_eq!(grouped.zero_numerator_count, 0);
+            assert!(grouped.groups.is_empty());
+        }
+    }
+
     #[test]
     fn zero_detection_stays_at_the_native_sample_points() {
         // The seed-3 case: a numerator can vanish at the canonical sample point of its
@@ -8066,6 +8343,76 @@ mod tests {
         });
         assert_eq!(grouped.zero_numerator_count, 0);
         assert_eq!(grouped.groups.len(), 1);
+    }
+
+    #[test]
+    fn candidates_that_vanish_at_the_points_of_their_master_stay_ungrouped() {
+        // With X = Q_M^2 and r_i its value at the master's
+        // sample point i, the candidate (X - r_0)(X - r_1)(X - r_2) vanishes at all three
+        // points and not at its own, so admission keeps it. The master X - r_0 vanishes at the
+        // first point only. Skipping that pair left two that agreed on the quotient 0, and the
+        // candidate was grouped as zero times the master: dropped from the sum.
+        let model = Arc::new(model());
+        let sampled = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 3,
+            ..GraphGroupingOptions::default()
+        };
+        let square =
+            |[m, _]: [EdgeId; 2], index: &Atom| edge_momentum(m, index) * edge_momentum(m, index);
+        let probe = amplitude_bubble(&model, "probe", [25, 45], 1, false, square);
+        let routed_probe =
+            super::normalize_momentum_routing(&probe, probe.numerator().unwrap()).unwrap();
+        let roots = (0..3)
+            .map(|sample| {
+                super::evaluate_tensor_sample(&routed_probe, &probe, &sampled, sample)
+                    .unwrap()
+                    .expression()
+                    .clone()
+            })
+            .collect::<Vec<_>>();
+        assert!(roots[1..].iter().all(|root| root != &roots[0]));
+        let master = amplitude_bubble(&model, "g1", [25, 45], 1, false, |lines, index| {
+            square(lines, index) - &roots[0]
+        });
+        let candidate = amplitude_bubble(&model, "g0", [25, 45], 0, false, |lines, index| {
+            let x = square(lines, index);
+            Atom::mul_many(roots.iter().map(|root| &x - root))
+        });
+        // The master orders first, so the candidate is compared at the master's points.
+        assert!(
+            routed_denominators(&master, &model, false).unwrap()
+                < routed_denominators(&candidate, &model, false).unwrap()
+        );
+        let exact = GraphGroupingOptions {
+            number_of_numerical_samples: 3,
+            ..exact_options()
+        };
+        for options in [sampled, exact] {
+            let (grouped, _) = grouped_as_per_pair(|| {
+                group_diagrams(
+                    vec![
+                        DiagramPair::Shared(candidate.clone()),
+                        DiagramPair::Shared(master.clone()),
+                    ],
+                    &model,
+                    &Grouping::UpToScalar(options.clone()),
+                    false,
+                    &Run::default(),
+                    false,
+                    DiagramLabels::default(),
+                )
+                .unwrap()
+            });
+            assert_eq!(grouped.zero_numerator_count, 0);
+            assert_eq!(
+                grouped.groups.len(),
+                2,
+                "{:?}, exact: {}",
+                partition(&grouped),
+                options.check_canonical_numerator
+            );
+        }
     }
 
     #[test]
@@ -8881,8 +9228,11 @@ mod tests {
                 ComparisonMode::UpToSign,
                 ComparisonMode::UpToScalar,
             ] {
-                // Finite equality, including zero/zero, remains a valid certificate.
+                // Finite equality remains a valid certificate. Samples that all vanish are no
+                // evidence on their own; the
+                // exact canonical path still proves 0 = 0.
                 for finite in [Atom::one(), Atom::Zero] {
+                    let certified = canonical || !finite.is_zero();
                     assert_eq!(
                         compare(
                             &prepared(finite.clone()),
@@ -8892,7 +9242,7 @@ mod tests {
                             &scalars,
                         )
                         .unwrap(),
-                        Some(Atom::one())
+                        certified.then(Atom::one)
                     );
                 }
                 for nonfinite in [Atom::one() / Atom::Zero, Atom::Zero / Atom::Zero] {
