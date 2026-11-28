@@ -411,12 +411,18 @@ struct RoutedPropagators {
     edges: Vec<RoutedPropagator>,
     /// The position in `edges` of the edge carrying each loop momentum.
     loop_edges: Vec<usize>,
+    /// The physical connection of each external column, as labelled in the numerator.
+    connections: Vec<Option<usize>>,
 }
 
-/// A propagator-preserving change of the loop momenta of a vacuum diagram:
-/// `k_candidate[i] = sum_j loops[i][j] k_master[j]`, with `|det loops| = 1`.
+/// A propagator-preserving change of loop momenta,
+/// `k_candidate[i] = sum_j loops[i][j] k_master[j] + sum_c shifts[i][c] p[c]`, with
+/// `|det loops| = 1` and every external momentum `p` fixed.
+#[derive(Debug, PartialEq)]
 struct LoopRelabelling {
     loops: Vec<Vec<isize>>,
+    /// External coefficients in the external columns of [`RoutedPropagators`].
+    shifts: Vec<Vec<isize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -830,7 +836,7 @@ pub(crate) fn group_diagrams_with_beam_images(
             // frame of that key; exact and sampled comparisons both start from here.
             if routed_denominator_frame(diagram, model, symmetrize_left_right)?.1 {
                 LoopRelabelling::inversion(diagram.loop_momentum_basis().loop_edges.len())
-                    .apply(&routed)
+                    .apply(&routed, &[])
                     .map_err(&color_error)?
             } else {
                 routed
@@ -1107,73 +1113,81 @@ pub(crate) fn group_diagrams_with_beam_images(
         }
         Ok(None)
     };
-    // A vacuum diagram can also join a group of the same topology whose master routes the
-    // same propagators only after a change of loop momenta. The candidate's routed
-    // numerator is then relabelled exactly and sampled again in the master's frame.
-    // Diagrams with external legs keep the frame-aligned comparison: their relabellings
-    // would also shift external momenta, and their cut partitions move through vertex
-    // frames.
+    // A vacuum or amplitude diagram can also join a group of the same topology whose master
+    // routes the same propagators only after a change of loop momenta, which may shift them
+    // by external momenta; every external leg keeps its momentum and wavefunction. The
+    // candidate's routed numerator is then relabelled exactly and sampled again in the
+    // master's frame. Cross sections keep the frame-aligned comparison (with the left/right
+    // inversion and the beam images above): their cut partitions move through vertex frames,
+    // which need not follow the relabelling.
     let propagators = retained
         .iter()
         .map(|pair| {
             let diagram = pair.comparison();
             (options.number_of_numerical_samples > 0
-                && diagram.edges().all(|(_, _, edge)| edge.external.is_none()))
+                && diagram.cuts().is_empty()
+                && !is_sewn(diagram))
             .then(|| RoutedPropagators::of(diagram, model))
             .transpose()
         })
         .collect::<Result<Vec<_>, GroupingError>>()?;
-    let find_relabelled =
-        |formed: &BTreeMap<BucketKey, Vec<DiagramGroup>>, key: &BucketKey, diagram: usize| {
-            let Some(candidate) = &propagators[diagram] else {
-                return Ok(None);
+    let find_relabelled = |formed: &BTreeMap<BucketKey, Vec<DiagramGroup>>,
+                           key: &BucketKey,
+                           diagram: usize| {
+        let Some(candidate) = &propagators[diagram] else {
+            return Ok(None);
+        };
+        let comparison_error = |master: usize, source| GroupingError::NumeratorComparison {
+            candidate: retained[diagram].comparison().name().map(str::to_owned),
+            master: retained[master].comparison().name().map(str::to_owned),
+            source: Box::new(source),
+        };
+        let topology = (key.0, key.1.clone(), RoutedDenominators::new());
+        for (group_key, groups) in formed
+            .range(topology..)
+            .take_while(|(group_key, _)| group_key.0 == key.0 && group_key.1 == key.1)
+        {
+            // All masters of a bucket route the same propagators, so the relabellings onto
+            // its first master, and the samples they give, serve every group in it.
+            let Some(target) = groups
+                .first()
+                .and_then(|group| propagators[group.master].as_ref())
+            else {
+                continue;
             };
-            let comparison_error = |master: usize, source| GroupingError::NumeratorComparison {
-                candidate: retained[diagram].comparison().name().map(str::to_owned),
-                master: retained[master].comparison().name().map(str::to_owned),
-                source: Box::new(source),
-            };
-            let topology = (key.0, key.1.clone(), RoutedDenominators::new());
-            for (group_key, groups) in formed
-                .range(topology..)
-                .take_while(|(group_key, _)| group_key.0 == key.0 && group_key.1 == key.1)
-            {
+            for relabelling in candidate.relabellings_onto(target) {
+                // The frame-aligned comparison has already been made.
+                if group_key == key && relabelling.is_identity() {
+                    continue;
+                }
+                let relabelled = relabelling
+                    .apply(&prepared[diagram].sample_source, &candidate.connections)
+                    .map_err(|error| comparison_error(groups[0].master, error))?;
+                let samples =
+                    numerical_tensor_samples(&relabelled, retained[diagram].comparison(), options)?;
                 for (group_index, group) in groups.iter().enumerate() {
-                    let Some(master) = &propagators[group.master] else {
+                    if propagators[group.master].is_none() {
                         continue;
-                    };
-                    for relabelling in candidate.relabellings_onto(master) {
-                        // The frame-aligned comparison has already been made.
-                        if group_key == key && relabelling.is_identity() {
-                            continue;
-                        }
-                        let relabelled = relabelling
-                            .apply(&prepared[diagram].sample_source)
-                            .map_err(|error| comparison_error(group.master, error))?;
-                        let samples = numerical_tensor_samples(
-                            &relabelled,
-                            retained[diagram].comparison(),
-                            options,
-                        )?;
-                        if let Some(ratio) = compare_samples(
-                            &samples,
-                            &prepared[group.master].samples,
-                            mode,
-                            &scalar_names,
-                        )
-                        .map_err(|error| comparison_error(group.master, error))?
-                        {
-                            return Ok::<_, GroupingError>(Some((
-                                group_key.clone(),
-                                group_index,
-                                ratio,
-                            )));
-                        }
+                    }
+                    if let Some(ratio) = compare_samples(
+                        &samples,
+                        &prepared[group.master].samples,
+                        mode,
+                        &scalar_names,
+                    )
+                    .map_err(|error| comparison_error(group.master, error))?
+                    {
+                        return Ok::<_, GroupingError>(Some((
+                            group_key.clone(),
+                            group_index,
+                            ratio,
+                        )));
                     }
                 }
             }
-            Ok(None)
-        };
+        }
+        Ok(None)
+    };
     let mut formed = BTreeMap::<BucketKey, Vec<DiagramGroup>>::new();
     let mut through_image = BTreeSet::new();
     for (key, indices) in buckets {
@@ -1485,6 +1499,14 @@ impl RoutedPropagators {
                 slot,
             )
         });
+        let connections = external_order
+            .iter()
+            .map(|&slot| {
+                external_connections
+                    .get(&basis.external_edges[slot])
+                    .copied()
+            })
+            .collect();
         let mut edges = Vec::new();
         let mut positions = BTreeMap::new();
         for (id, _, edge) in diagram.edges() {
@@ -1513,24 +1535,44 @@ impl RoutedPropagators {
                 })
             })
             .collect::<Result<_, _>>()?;
-        Ok(Self { edges, loop_edges })
+        Ok(Self {
+            edges,
+            loop_edges,
+            connections,
+        })
     }
 
-    /// Every change of loop momenta that maps the propagators of this vacuum diagram one
-    /// to one onto the `master`'s, preserving each propagator class and its momentum up to
-    /// sign.
+    /// Every change of loop momenta that maps the propagators of this diagram one to one onto
+    /// the `master`'s, preserving each propagator class and its momentum up to sign, with
+    /// every external momentum fixed.
     ///
     /// Each loop-basis propagator is assigned a master propagator of its class; this fixes
-    /// the change of variables, which must be unimodular and map every other propagator too.
+    /// the change of variables, an affine map of the loop momenta whose linear part must be
+    /// unimodular and which must map every other propagator too. A shift by an external
+    /// momentum without a physical connection could not be transported into the numerator.
     fn relabellings_onto(&self, master: &Self) -> Vec<LoopRelabelling> {
         let mut found = Vec::new();
         if self.loop_edges.len() == master.loop_edges.len()
             && self.edges.len() == master.edges.len()
+            && self.connections == master.connections
         {
             let mut targets = Vec::with_capacity(self.loop_edges.len());
             self.assign_loop_edges(master, &mut targets, &mut found);
         }
-        found
+        // Parallel master propagators with equal momenta yield the same map more than once.
+        let mut distinct = Vec::with_capacity(found.len());
+        for relabelling in found {
+            if !distinct.contains(&relabelling)
+                && relabelling.shifts.iter().all(|row| {
+                    row.iter()
+                        .zip(&self.connections)
+                        .all(|(&c, connection)| c == 0 || connection.is_some())
+                })
+            {
+                distinct.push(relabelling);
+            }
+        }
+        distinct
     }
 
     fn assign_loop_edges(
@@ -1541,10 +1583,17 @@ impl RoutedPropagators {
     ) {
         let position = targets.len();
         if position == self.loop_edges.len() {
+            let signed = |coefficients: &[isize], sign: isize| {
+                coefficients.iter().map(|c| sign * c).collect::<Vec<_>>()
+            };
             let relabelling = LoopRelabelling {
                 loops: targets
                     .iter()
-                    .map(|&(edge, sign)| master.edges[edge].1.iter().map(|c| sign * c).collect())
+                    .map(|&(edge, sign)| signed(&master.edges[edge].1, sign))
+                    .collect(),
+                shifts: targets
+                    .iter()
+                    .map(|&(edge, sign)| signed(&master.edges[edge].2, sign))
                     .collect(),
             };
             if relabelling.is_unimodular() && self.maps_onto(master, &relabelling) {
@@ -1569,7 +1618,8 @@ impl RoutedPropagators {
     fn maps_onto(&self, master: &Self, relabelling: &LoopRelabelling) -> bool {
         let mut used = vec![false; master.edges.len()];
         self.edges.iter().all(|(color, loops, external)| {
-            let image = sign_fixed(relabelling.image(loops), external.clone());
+            let (loops, external) = relabelling.image(loops, external);
+            let image = sign_fixed(loops, external);
             let target = master
                 .edges
                 .iter()
@@ -1583,15 +1633,19 @@ impl RoutedPropagators {
 }
 
 impl LoopRelabelling {
-    /// The master-frame coefficients of a candidate loop momentum combination.
-    fn image(&self, loops: &[isize]) -> Vec<isize> {
-        let mut image = vec![0; self.loops.first().map_or(0, Vec::len)];
-        for (&coefficient, row) in loops.iter().zip(&self.loops) {
-            for (target, value) in image.iter_mut().zip(row) {
+    /// The master-frame loop and external coefficients of a candidate momentum.
+    fn image(&self, loops: &[isize], external: &[isize]) -> (Vec<isize>, Vec<isize>) {
+        let mut loop_image = vec![0; self.loops.first().map_or(0, Vec::len)];
+        let mut external_image = external.to_vec();
+        for ((&coefficient, row), shift) in loops.iter().zip(&self.loops).zip(&self.shifts) {
+            for (target, value) in loop_image.iter_mut().zip(row) {
+                *target += coefficient * value;
+            }
+            for (target, value) in external_image.iter_mut().zip(shift) {
                 *target += coefficient * value;
             }
         }
-        image
+        (loop_image, external_image)
     }
 
     /// Whether the loop part is an integer matrix of determinant +-1 (unit Jacobian).
@@ -1631,21 +1685,26 @@ impl LoopRelabelling {
                         .collect()
                 })
                 .collect(),
+            shifts: vec![Vec::new(); loops],
         }
     }
 
     fn is_identity(&self) -> bool {
-        self.loops.iter().enumerate().all(|(i, row)| {
-            row.iter()
-                .enumerate()
-                .all(|(j, &c)| c == isize::from(i == j))
-        })
+        self.shifts.iter().flatten().all(|&c| c == 0)
+            && self.loops.iter().enumerate().all(|(i, row)| {
+                row.iter()
+                    .enumerate()
+                    .all(|(j, &c)| c == isize::from(i == j))
+            })
     }
 
-    /// The routed numerator of a candidate in the master's loop momenta.
+    /// The routed numerator of a candidate in the master's loop momenta. External momenta are
+    /// labelled by `connections`, the physical connection of each external column, exactly as
+    /// [`normalize_momentum_routing`] labels them.
     fn apply(
         &self,
         numerator: &SymbolicTensor<PartialStructure>,
+        connections: &[Option<usize>],
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
         let args = symbol!("feynkit_generator::routing_args___");
         let momentum =
@@ -1653,11 +1712,25 @@ impl LoopRelabelling {
         let replacements = self
             .loops
             .iter()
+            .zip(&self.shifts)
             .enumerate()
-            .map(|(index, row)| {
+            .map(|(index, (row, shift))| {
                 let image = row.iter().enumerate().fold(Atom::Zero, |sum, (j, &c)| {
                     sum + Atom::num(c as i64) * momentum(j)
                 });
+                let image = shift
+                    .iter()
+                    .zip(connections)
+                    .filter(|(c, _)| **c != 0)
+                    .fold(image, |sum, (&c, connection)| {
+                        let connection = connection.expect("shifted columns have a connection");
+                        sum + Atom::num(c as i64)
+                            * function!(
+                                kinematics_symbols::external_momentum(),
+                                connection as i64,
+                                args
+                            )
+                    });
                 Replacement::new(momentum(index).to_pattern(), image.to_pattern())
             })
             .collect::<Vec<_>>();
@@ -4838,6 +4911,103 @@ mod tests {
         )
         .unwrap();
         assert_eq!(grouped.groups.len(), 2);
+    }
+
+    /// An amplitude bubble of an M and an N line between two vector legs, with numerator
+    /// `Q_M . e`. The loop momentum runs through the M line or through the N line; the other
+    /// line then carries `p - k`.
+    fn shifted_bubble(model: &Arc<Model>, name: &str, loop_through_m: bool) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let vector = || DiagramEdge::new(particle(model, 21), false);
+        let incoming = builder.add_leg(
+            left,
+            Flow::Sink,
+            vector(),
+            leg("in", 0, ExternalState::Incoming, 0),
+        );
+        let m_edge = builder.add_edge(left, right, DiagramEdge::new(particle(model, 25), false));
+        builder.add_edge(left, right, DiagramEdge::new(particle(model, 45), false));
+        builder.add_leg(
+            right,
+            Flow::Source,
+            vector(),
+            leg("out", 1, ExternalState::Outgoing, 1),
+        );
+        let endpoint = feynkit_graph::symbols::hedge_index().call(((2 * incoming.0 + 1) as i64, 1));
+        let index = Minkowski {}.new_rep(4).to_symbolic([endpoint]);
+        let numerator = FunctionBuilder::new(kinematics_symbols::momentum())
+            .add_arg(m_edge.0 as i64)
+            .add_arg(index.clone())
+            .finish();
+        let projector = FunctionBuilder::new(feynkit_graph::symbols::epsilon())
+            .add_arg(incoming.0 as i64)
+            .add_arg(index)
+            .finish();
+        let diagram = builder
+            .builder
+            .numerator(feynkit_graph::NumeratorInterface::admit(numerator, None).unwrap())
+            .projector(feynkit_graph::NumeratorInterface::admit(projector, None).unwrap())
+            .build()
+            .unwrap();
+        let loop_pdg = if loop_through_m { 25 } else { 45 };
+        let loop_edge = diagram
+            .edges()
+            .find(|(_, _, edge)| {
+                edge.external.is_none() && edge.particle == particle(model, loop_pdg)
+            })
+            .unwrap()
+            .0;
+        diagram.with_loop_momentum_edges(&[loop_edge]).unwrap()
+    }
+
+    #[test]
+    fn shifted_amplitude_frames_group_after_loop_relabelling() {
+        let model = Arc::new(model());
+        // The two frames route different propagators through k. The map k_N = p - k_M carries
+        // both propagators and the numerator of the second frame onto the first, so the
+        // integrands are equal, but only after a shift by the external momentum.
+        let through_m = shifted_bubble(&model, "g0", true);
+        let through_n = shifted_bubble(&model, "g1", false);
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        assert_ne!(
+            routed_denominators(&through_m, &model, false).unwrap(),
+            routed_denominators(&through_n, &model, false).unwrap()
+        );
+        let relabellings = RoutedPropagators::of(&through_n, &model)
+            .unwrap()
+            .relabellings_onto(&RoutedPropagators::of(&through_m, &model).unwrap());
+        assert_eq!(relabellings.len(), 1);
+        assert!(relabellings[0].is_unimodular());
+        assert!(relabellings[0].shifts.iter().flatten().any(|&c| c != 0));
+        for grouping in [
+            Grouping::Identical(options.clone()),
+            Grouping::UpToSign(options.clone()),
+            Grouping::UpToScalar(options.clone()),
+        ] {
+            let grouped = group_diagrams(
+                vec![through_m.clone(), through_n.clone()]
+                    .into_iter()
+                    .map(DiagramPair::Shared)
+                    .collect(),
+                &model,
+                &grouping,
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.groups.len(), 1);
+            assert_eq!(grouped.groups[0].members.len(), 2);
+            assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
+        }
     }
 
     #[test]
