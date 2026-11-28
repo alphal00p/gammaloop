@@ -233,7 +233,7 @@ anchor = "pub fn generate("
 # renamed is_grassmann_odd (declared statistics, version-1 default unchanged);
 # generation ownership is unchanged.
 # Reviewed 2026-11-28: generation follows fermion chains on spinor lines, chooses the chain or global Wick Grassmann sign (GrassmannSignMode), keeps external-only particles off internal lines, bounds one- and two-point vertices by Euler's formula and negates reversed version-2 propagator momenta; the current architecture records each.
-digest = "6aa148a64d024578b175fc9cf8f7c9ce54e9d654"
+digest = "18a5e1cffbe1d993facabd0d619925184b140e51"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"

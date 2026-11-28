@@ -1757,8 +1757,7 @@ impl Generator {
             let external_only = external_only_particles.clone();
             settings = settings.filter_fn(Box::new(move |graph, completed_vertices| {
                 !filter_options.cancellation_requested()
-                    && topology_bounds::internal_external_only_line(graph, &external_only)
-                        .is_none()
+                    && topology_bounds::internal_external_only_line(graph, &external_only).is_none()
                     && user_filter
                         .as_ref()
                         .is_none_or(|filter| filter(graph, completed_vertices))
