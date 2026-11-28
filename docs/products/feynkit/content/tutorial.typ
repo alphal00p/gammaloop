@@ -131,7 +131,10 @@ presenting an incomplete coherent sum. It also rejects already-sewn forward diag
 Identical final-state particles of a cross section are cut edges, already counted by graph
 automorphisms, so cross-section requests reject `Symmetrize.FINAL`.
 `Symmetrize.INITIAL` retains one representative per beam-exchange orbit and weights it
-by the number of represented accepted members. Pruning hooks run before this aggregation.
+by the number of represented accepted members. The exchange is defined for the two beams of
+a $2 -> X$ cross section only: with more incoming particles and a repeated species, no
+Lorentz transformation permutes them, so the request is rejected. This is an intentional
+difference from GammaLoop main, which accepted it. Pruning hooks run before this aggregation.
 `Cuts(symmetrize_left_right=True)` additionally identifies accepted physical mirror
 representatives and sums their multiplicities. Cut enumeration is independent of the
 mirror frame, including when combined with `Symmetrize.INITIAL`.
