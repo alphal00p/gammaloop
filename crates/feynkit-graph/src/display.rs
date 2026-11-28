@@ -285,7 +285,11 @@ impl FeynmanDiagram {
   )
 }}
 "##,
-            if self.cuts().is_empty() { "amplitude" } else { "cross-section" },
+            if self.cuts().is_empty() && !self.is_selection_only() {
+                "amplitude"
+            } else {
+                "cross-section"
+            },
             remap_highlight = if highlight.is_some() {
                 "      highlighted = subgraph.select(raw, hedges: graph.edges(raw).map(e => (e.source, e.sink).filter(h => h != none and subgraph.contains(highlighted, h.origin)).map(h => h.hedge)).flatten())\n"
             } else { "" },

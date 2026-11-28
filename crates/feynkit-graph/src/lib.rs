@@ -319,6 +319,41 @@ pub struct DiagramThresholdCandidate {
     pub right: Vec<DiagramHalfEdge>,
 }
 
+/// A cut that selected a sewn cross-section diagram for a spectator range.
+///
+/// Before sewing, a spectator is an initial-state leg crossed by the cut: the incoming leg of a
+/// connection is a spectator of the left amplitude, its outgoing copy one of the right amplitude.
+/// Sewing merges both legs into one paired external edge, so spectators are recorded by external
+/// connection and side. `cut` holds the left half-edge of every crossed edge that is not a paired
+/// external edge. Such a cut is not an s-t cut of the sewn graph, so it is never a [`DiagramCut`]
+/// or a threshold candidate, and it carries no physical-cut finalization.
+///
+/// Like any cut, it separates vertices: with the near vertices those holding the stored
+/// half-edges and the far vertices their opposite endpoints, the two sets are disjoint and `cut`
+/// crosses every edge, other than a paired external edge, that joins them. The vertex sets and the
+/// spectator connections therefore determine the record, which is what the canonical form encodes.
+///
+/// See [`FeynmanDiagram::spectator_cuts`] for the diagram invariant.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct DiagramSpectatorCut {
+    pub cut: Vec<DiagramHalfEdge>,
+    /// External connections whose incoming leg crosses the cut.
+    pub left_spectators: Vec<usize>,
+    /// External connections whose outgoing leg crosses the cut.
+    pub right_spectators: Vec<usize>,
+}
+
+impl DiagramSpectatorCut {
+    fn normalize(&mut self) {
+        self.cut.sort();
+        self.cut.dedup();
+        self.left_spectators.sort();
+        self.left_spectators.dedup();
+        self.right_spectators.sort();
+        self.right_spectators.dedup();
+    }
+}
+
 /// Side label used by the auxiliary cut-incidence graph in a canonical key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -341,6 +376,11 @@ pub enum CanonicalDiagramVertex {
     },
     TopologyThresholdSide {
         side: CanonicalCutSide,
+    },
+    /// A side of a selection-only diagram's spectator cut with its spectator connections.
+    SpectatorCutSide {
+        side: CanonicalCutSide,
+        spectators: Vec<usize>,
     },
 }
 
@@ -542,8 +582,12 @@ pub enum DiagramError {
     },
     #[error("generated external edge {edge} must have unit numerator")]
     ExternalEdgeNumerator { edge: usize },
-    #[error("cross-section external connections require at least one finalized physical cut")]
+    #[error(
+        "cross-section external connections require at least one finalized physical cut or, for a selection-only diagram, the spectator cuts that selected it"
+    )]
     MissingCrossSectionCuts,
+    #[error("invalid spectator cut {cut}: {message}")]
+    InvalidSpectatorCut { cut: usize, message: String },
     #[error("invalid physical cut {cut}: {message}")]
     InvalidCut { cut: usize, message: String },
     #[error("invalid topology threshold candidate {candidate}: {message}")]
@@ -642,6 +686,8 @@ struct DiagramSerde {
     loop_momentum_basis: LoopMomentumBasis,
     cuts: Vec<DiagramCut>,
     topology_threshold_candidates: Vec<DiagramThresholdCandidate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    spectator_cuts: Vec<DiagramSpectatorCut>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -697,6 +743,7 @@ pub struct FeynmanDiagram {
     loop_momentum_basis: Arc<LoopMomentumBasis>,
     cuts: Vec<DiagramCut>,
     topology_threshold_candidates: Vec<DiagramThresholdCandidate>,
+    spectator_cuts: Vec<DiagramSpectatorCut>,
     // Structural, routing, or numerator edits must invalidate this certificate.
     validation: OnceLock<()>,
     // Numerator and cut edits preserve the routing of the unchanged graph.
@@ -896,6 +943,41 @@ impl FeynmanDiagram {
         &self.topology_threshold_candidates
     }
 
+    /// Spectator cuts that selected a selection-only cross-section diagram.
+    ///
+    /// Invariant, enforced by [`Self::validate`]: a diagram with paired external connections has
+    /// either at least one physical cut, or is selection-only, with a non-empty list of the
+    /// spectator cuts that selected it; never neither. A selection-only diagram has no physical
+    /// cuts and no threshold candidates, and a diagram without paired external connections has no
+    /// spectator cuts. Selection-only diagrams support listing, display, export, re-import and
+    /// grouping; amplitude and integrand construction refuse them, since physical-cut finalization
+    /// for spectators does not exist.
+    pub fn spectator_cuts(&self) -> &[DiagramSpectatorCut] {
+        &self.spectator_cuts
+    }
+
+    /// Whether only spectator cuts selected this cross-section diagram.
+    pub fn is_selection_only(&self) -> bool {
+        !self.spectator_cuts.is_empty()
+    }
+
+    /// Replace the spectator cuts of a selection-only diagram and invalidate its cached ID.
+    pub fn with_spectator_cuts(
+        mut self,
+        mut spectator_cuts: Vec<DiagramSpectatorCut>,
+    ) -> Result<Self, DiagramError> {
+        for cut in &mut spectator_cuts {
+            cut.normalize();
+        }
+        spectator_cuts.sort();
+        spectator_cuts.dedup();
+        self.spectator_cuts = spectator_cuts;
+        self.validation.take();
+        self.validate()?;
+        self.id.take();
+        Ok(self)
+    }
+
     pub fn underlying(&self) -> &HedgeGraph<DiagramEdge, DiagramVertex> {
         &self.graph
     }
@@ -1054,13 +1136,20 @@ impl FeynmanDiagram {
                 reverse_half_edge(half_edge);
             }
         }
+        let mut spectator_cuts = self.spectator_cuts.clone();
+        for spectator_cut in &mut spectator_cuts {
+            for half_edge in &mut spectator_cut.cut {
+                reverse_half_edge(half_edge);
+            }
+        }
         let mut builder = FeynmanDiagramBuilder::new(Arc::clone(&self.model), self.name.clone())
             .symmetry_factor(self.symmetry_factor)
             .overall_factor(self.overall_factor.clone())
             .numerator_prefactor(self.numerator_prefactor.clone())
             .projector(self.projector.clone())
             .cuts(cuts)
-            .topology_threshold_candidates(topology_threshold_candidates);
+            .topology_threshold_candidates(topology_threshold_candidates)
+            .spectator_cuts(spectator_cuts);
         if let DiagramNumerator::Explicit(numerator) = &self.numerator {
             builder = builder.numerator(numerator.clone());
         }
@@ -1198,7 +1287,13 @@ impl FeynmanDiagram {
     }
 
     /// Replace the finalized physical cuts and invalidate the cached structural ID.
+    ///
+    /// Installing physical cuts supersedes a selection-only state, so any spectator cuts are
+    /// dropped when `cuts` is non-empty.
     pub fn with_cuts(mut self, mut cuts: Vec<DiagramCut>) -> Result<Self, DiagramError> {
+        if !cuts.is_empty() {
+            self.spectator_cuts.clear();
+        }
         for cut in &mut cuts {
             cut.cut.sort();
             cut.cut.dedup();
@@ -2002,9 +2097,11 @@ impl FeynmanDiagram {
             }
         }
         let has_paired_external_connection = !paired_external_edges.is_empty();
-        if has_paired_external_connection && self.cuts.is_empty() {
+        if has_paired_external_connection && self.cuts.is_empty() && self.spectator_cuts.is_empty()
+        {
             return Err(DiagramError::MissingCrossSectionCuts);
         }
+        self.validate_spectator_cuts(&paired_external_edges)?;
         if !has_paired_external_connection && !self.cuts.is_empty() {
             return Err(DiagramError::InvalidCut {
                 cut: 0,
@@ -2100,6 +2197,14 @@ impl FeynmanDiagram {
                     dot_value(&serde_json::to_string(interface)?)
                 )?;
             }
+        }
+        // Only selection-only diagrams carry this attribute.
+        if !self.spectator_cuts.is_empty() {
+            write!(
+                interfaces,
+                ", spectator_cuts={}",
+                dot_value(&serde_json::to_string(&self.spectator_cuts)?)
+            )?;
         }
         writeln!(
             output,
@@ -2326,6 +2431,22 @@ impl FeynmanDiagram {
                 })
             })?;
 
+        let spectator_cuts = parsed
+            .global_data
+            .statements
+            .get("spectator_cuts")
+            .map(|spectator_cuts| {
+                serde_json::from_str::<Vec<DiagramSpectatorCut>>(spectator_cuts).map_err(|_| {
+                    DiagramError::InvalidDotAttribute {
+                        target: "graph".to_owned(),
+                        attribute: "spectator_cuts",
+                        value: spectator_cuts.clone(),
+                    }
+                })
+            })
+            .transpose()?
+            .unwrap_or_default();
+
         let numerator_source = match parsed.global_data.statements.get("numerator_source") {
             None => NumeratorSource::Explicit,
             Some(value) => match value.as_str() {
@@ -2376,7 +2497,8 @@ impl FeynmanDiagram {
                     .transpose()?,
             )?)
             .cuts(cuts)
-            .topology_threshold_candidates(topology_threshold_candidates);
+            .topology_threshold_candidates(topology_threshold_candidates)
+            .spectator_cuts(spectator_cuts);
         match numerator_source {
             NumeratorSource::Explicit => builder = builder.numerator(summary),
             NumeratorSource::Derived => derived_summary = Some(summary),
@@ -2858,6 +2980,7 @@ impl FeynmanDiagram {
             loop_momentum_basis: self.loop_momentum_basis().clone(),
             cuts: self.cuts.clone(),
             topology_threshold_candidates: self.topology_threshold_candidates.clone(),
+            spectator_cuts: self.spectator_cuts.clone(),
         })
     }
 
@@ -2904,7 +3027,8 @@ impl FeynmanDiagram {
             )?)
             .loop_momentum_basis(data.loop_momentum_basis)
             .cuts(data.cuts)
-            .topology_threshold_candidates(data.topology_threshold_candidates);
+            .topology_threshold_candidates(data.topology_threshold_candidates)
+            .spectator_cuts(data.spectator_cuts);
         match numerator_source {
             NumeratorSource::Explicit => builder = builder.numerator(summary),
             NumeratorSource::Derived => derived_summary = Some(summary),
@@ -3008,6 +3132,138 @@ pub struct FeynmanDiagramBuilder {
     canonical_routing_cache: Option<Arc<routing::CanonicalRoutingCache>>,
     cuts: Vec<DiagramCut>,
     topology_threshold_candidates: Vec<DiagramThresholdCandidate>,
+    spectator_cuts: Vec<DiagramSpectatorCut>,
+}
+
+impl FeynmanDiagram {
+    /// Enforce the selection-only invariant documented on [`Self::spectator_cuts`].
+    fn validate_spectator_cuts(
+        &self,
+        paired_external_edges: &BTreeSet<EdgeId>,
+    ) -> Result<(), DiagramError> {
+        if self.spectator_cuts.is_empty() {
+            return Ok(());
+        }
+        let invalid = |cut: usize, message: &str| DiagramError::InvalidSpectatorCut {
+            cut,
+            message: message.to_owned(),
+        };
+        if paired_external_edges.is_empty() {
+            return Err(invalid(
+                0,
+                "spectator cuts require paired incoming/outgoing external connections",
+            ));
+        }
+        if !self.cuts.is_empty() || !self.topology_threshold_candidates.is_empty() {
+            return Err(invalid(
+                0,
+                "a selection-only diagram has no physical cuts and no threshold candidates",
+            ));
+        }
+        let connections = self
+            .edges()
+            .filter(|(id, _, _)| paired_external_edges.contains(id))
+            .filter_map(|(_, _, edge)| edge.external.as_ref().map(|leg| leg.connection))
+            .collect::<BTreeSet<_>>();
+        let endpoints = self
+            .edges()
+            .map(|(edge, endpoints, _)| (edge, endpoints))
+            .collect::<BTreeMap<_, _>>();
+        for (index, cut) in self.spectator_cuts.iter().enumerate() {
+            let mut normalized = cut.clone();
+            normalized.normalize();
+            if normalized != *cut {
+                return Err(invalid(
+                    index,
+                    "half-edges and spectators must be sorted and unique",
+                ));
+            }
+            if cut.left_spectators.is_empty() && cut.right_spectators.is_empty() {
+                return Err(invalid(
+                    index,
+                    "a spectator cut crosses at least one initial-state leg",
+                ));
+            }
+            if !cut
+                .left_spectators
+                .iter()
+                .chain(&cut.right_spectators)
+                .all(|connection| connections.contains(connection))
+            {
+                return Err(invalid(
+                    index,
+                    "spectators must name paired external connections",
+                ));
+            }
+            if cut.cut.iter().any(|half_edge| {
+                self.half_edge_id(*half_edge).is_none()
+                    || paired_external_edges.contains(&half_edge.edge)
+            }) {
+                return Err(invalid(
+                    index,
+                    "crossed half-edges must be existing internal half-edges",
+                ));
+            }
+            // A cut separates vertices, so it crosses every edge joining a near vertex to a
+            // far vertex. The canonical form encodes exactly these vertex sets, which therefore
+            // determine the crossed edges.
+            let mut near = BTreeSet::new();
+            let mut far = BTreeSet::new();
+            for half_edge in &cut.cut {
+                let ends = endpoints
+                    .get(&half_edge.edge)
+                    .ok_or_else(|| invalid(index, "a crossed edge does not exist"))?;
+                let (near_vertex, far_vertex) = match half_edge.endpoint {
+                    DiagramEndpoint::Source => (ends.source, ends.target),
+                    DiagramEndpoint::Target => (ends.target, ends.source),
+                };
+                let (Some(near_vertex), Some(far_vertex)) = (near_vertex, far_vertex) else {
+                    return Err(invalid(index, "a crossed edge must join two vertices"));
+                };
+                near.insert(near_vertex);
+                far.insert(far_vertex);
+            }
+            if !near.is_disjoint(&far) {
+                return Err(invalid(
+                    index,
+                    "a vertex cannot lie on both sides of a spectator cut",
+                ));
+            }
+            let separated = endpoints
+                .iter()
+                .filter(|(edge, _)| !paired_external_edges.contains(edge))
+                .filter_map(|(edge, ends)| match (ends.source, ends.target) {
+                    (Some(source), Some(target))
+                        if near.contains(&source) && far.contains(&target) =>
+                    {
+                        Some(DiagramHalfEdge {
+                            edge: *edge,
+                            endpoint: DiagramEndpoint::Source,
+                        })
+                    }
+                    (Some(source), Some(target))
+                        if near.contains(&target) && far.contains(&source) =>
+                    {
+                        Some(DiagramHalfEdge {
+                            edge: *edge,
+                            endpoint: DiagramEndpoint::Target,
+                        })
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            if separated != cut.cut {
+                return Err(invalid(
+                    index,
+                    "a spectator cut must cross every edge joining its near and far vertices",
+                ));
+            }
+        }
+        if !self.spectator_cuts.is_sorted_by(|left, right| left < right) {
+            return Err(invalid(0, "spectator cuts must be sorted and unique"));
+        }
+        Ok(())
+    }
 }
 
 impl FeynmanDiagramBuilder {
@@ -3031,6 +3287,7 @@ impl FeynmanDiagramBuilder {
             canonical_routing_cache: None,
             cuts: Vec::new(),
             topology_threshold_candidates: Vec::new(),
+            spectator_cuts: Vec::new(),
         }
     }
 
@@ -3108,6 +3365,12 @@ impl FeynmanDiagramBuilder {
         candidates: Vec<DiagramThresholdCandidate>,
     ) -> Self {
         self.topology_threshold_candidates = candidates;
+        self
+    }
+
+    /// Mark the diagram selection-only through the spectator cuts that selected it.
+    pub fn spectator_cuts(mut self, spectator_cuts: Vec<DiagramSpectatorCut>) -> Self {
+        self.spectator_cuts = spectator_cuts;
         self
     }
 
@@ -4147,6 +4410,265 @@ mod tests {
             .unwrap();
         diagram.validate().unwrap();
         diagram
+    }
+
+    /// The sewn scalar bubble without physical cuts, and its edges
+    /// `[initial, first, second]`.
+    fn uncut_scalar_bubble() -> (FeynmanDiagramBuilder, [EdgeId; 3]) {
+        let model = scalar_model();
+        let rule = model.vertex_rule_id("V_1").unwrap();
+        let particle = model.particle_id("phi").unwrap();
+        let mut builder = FeynmanDiagram::builder(model, "selection-only-bubble");
+        let a = builder.add_vertex(DiagramVertex::interaction("left", rule));
+        let b = builder.add_vertex(DiagramVertex::interaction("right", rule));
+        let initial = builder
+            .add_edge(
+                a,
+                b,
+                external_edge(particle, "p", 0, ExternalState::Incoming),
+            )
+            .unwrap();
+        let first = builder
+            .add_edge(a, b, DiagramEdge::new(particle, false))
+            .unwrap();
+        let second = builder
+            .add_edge(a, b, DiagramEdge::new(particle, false))
+            .unwrap();
+        (builder, [initial, first, second])
+    }
+
+    /// A spectator record crossing `edges` at their target endpoints.
+    fn spectator_cut(edges: &[EdgeId], left: &[usize], right: &[usize]) -> DiagramSpectatorCut {
+        DiagramSpectatorCut {
+            cut: edges
+                .iter()
+                .map(|&edge| DiagramHalfEdge {
+                    edge,
+                    endpoint: DiagramEndpoint::Target,
+                })
+                .collect(),
+            left_spectators: left.to_vec(),
+            right_spectators: right.to_vec(),
+        }
+    }
+
+    fn selection_only_scalar_bubble() -> FeynmanDiagram {
+        let (builder, [_, first, second]) = uncut_scalar_bubble();
+        let diagram = builder
+            .spectator_cuts(vec![spectator_cut(&[first, second], &[0], &[])])
+            .build()
+            .unwrap();
+        diagram.validate().unwrap();
+        diagram
+    }
+
+    #[test]
+    fn selection_only_state_is_exactly_the_documented_invariant() {
+        // An unmarked cut-less sewn diagram is still rejected.
+        let (builder, [initial, first, second]) = uncut_scalar_bubble();
+        assert!(matches!(
+            builder.build().and_then(|diagram| diagram.validate()),
+            Err(DiagramError::MissingCrossSectionCuts)
+        ));
+
+        let diagram = selection_only_scalar_bubble();
+        assert!(diagram.is_selection_only());
+        assert!(diagram.cuts().is_empty());
+        assert!(diagram.topology_threshold_candidates().is_empty());
+        for invalid in [
+            vec![spectator_cut(&[first, second], &[], &[])],
+            vec![spectator_cut(&[first, second], &[7], &[])],
+            vec![spectator_cut(&[initial], &[0], &[])],
+            // Crossing one of two parallel edges does not separate their vertices.
+            vec![spectator_cut(&[first], &[0], &[])],
+        ] {
+            assert!(matches!(
+                diagram.clone().with_spectator_cuts(invalid),
+                Err(DiagramError::InvalidSpectatorCut { .. })
+            ));
+        }
+        // A diagram with physical cuts cannot also be selection-only.
+        assert!(matches!(
+            cut_scalar_bubble().with_spectator_cuts(vec![spectator_cut(
+                &[first, second],
+                &[0],
+                &[]
+            )]),
+            Err(DiagramError::InvalidSpectatorCut { .. })
+        ));
+        // Installing physical cuts supersedes the selection-only state.
+        let promoted = diagram
+            .clone()
+            .with_cuts(cut_scalar_bubble().cuts().to_vec())
+            .unwrap();
+        assert!(!promoted.is_selection_only());
+        assert_eq!(promoted.cuts(), cut_scalar_bubble().cuts());
+    }
+
+    #[test]
+    fn partial_parallel_spectator_cuts_are_rejected_on_every_path() {
+        // Two records with the same sides: one crosses `first` only, the other
+        // both parallel edges. Only the second is a cut; the first would share
+        // a canonical key with it, so it is rejected wherever it can enter.
+        let (builder, [_, first, second]) = uncut_scalar_bubble();
+        let partial = builder
+            .spectator_cuts(vec![spectator_cut(&[first], &[0], &[])])
+            .build()
+            .unwrap();
+        let complete = selection_only_scalar_bubble();
+        assert_eq!(
+            complete.spectator_cuts(),
+            [spectator_cut(&[first, second], &[0], &[])]
+        );
+        assert!(matches!(
+            partial.validate(),
+            Err(DiagramError::InvalidSpectatorCut { .. })
+        ));
+        let model = partial.model_arc();
+        assert!(matches!(
+            FeynmanDiagram::from_json(Arc::clone(&model), &partial.to_json().unwrap()),
+            Err(DiagramError::InvalidSpectatorCut { .. })
+        ));
+        assert!(matches!(
+            FeynmanDiagram::from_dot(Arc::clone(&model), &partial.to_dot().unwrap()),
+            Err(DiagramError::InvalidSpectatorCut { .. })
+        ));
+        assert!(matches!(
+            complete
+                .clone()
+                .with_spectator_cuts(vec![spectator_cut(&[first], &[0], &[])]),
+            Err(DiagramError::InvalidSpectatorCut { .. })
+        ));
+    }
+
+    #[test]
+    fn spectator_cuts_cross_oppositely_oriented_parallel_edges_together() {
+        // Parallel fermion lines `a -> b` and `b -> a` differ in orientation.
+        // A record crossing only one of them is invalid; crossing both is a
+        // cut whose half-edges keep each line's own endpoint at `b`.
+        let model = fermion_model();
+        let particle = model.particle_id("f").unwrap();
+        let mut builder = FeynmanDiagram::builder(model, "oriented-parallel-lines");
+        let vertex = |name: &str| DiagramVertex {
+            name: name.into(),
+            interaction: None,
+            numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
+        };
+        let a = builder.add_vertex(vertex("a"));
+        let b = builder.add_vertex(vertex("b"));
+        let mut initial = external_edge(particle, "p", 0, ExternalState::Incoming);
+        initial.directed = true;
+        builder.add_edge(a, b, initial).unwrap();
+        let forward = builder
+            .add_edge(a, b, DiagramEdge::new(particle, true))
+            .unwrap();
+        let backward = builder
+            .add_edge(b, a, DiagramEdge::new(particle, true))
+            .unwrap();
+        let at_b = [
+            DiagramHalfEdge {
+                edge: forward,
+                endpoint: DiagramEndpoint::Target,
+            },
+            DiagramHalfEdge {
+                edge: backward,
+                endpoint: DiagramEndpoint::Source,
+            },
+        ];
+        let record = |cut: Vec<DiagramHalfEdge>| DiagramSpectatorCut {
+            cut,
+            left_spectators: vec![0],
+            right_spectators: Vec::new(),
+        };
+        let diagram = builder
+            .spectator_cuts(vec![record(at_b.to_vec())])
+            .build()
+            .unwrap();
+        diagram.validate().unwrap();
+        for single in at_b {
+            assert!(matches!(
+                diagram
+                    .clone()
+                    .with_spectator_cuts(vec![record(vec![single])]),
+                Err(DiagramError::InvalidSpectatorCut { .. })
+            ));
+        }
+        let model = diagram.model_arc();
+        let from_json =
+            FeynmanDiagram::from_json(Arc::clone(&model), &diagram.to_json().unwrap()).unwrap();
+        assert_eq!(from_json.spectator_cuts(), diagram.spectator_cuts());
+        let from_dot =
+            FeynmanDiagram::from_dot(Arc::clone(&model), &diagram.to_dot().unwrap()).unwrap();
+        assert_eq!(from_dot.spectator_cuts(), diagram.spectator_cuts());
+        assert_eq!(from_dot.id().unwrap(), diagram.id().unwrap());
+    }
+
+    #[test]
+    fn selection_only_diagrams_round_trip_and_enter_the_diagram_id() {
+        let model = selection_only_scalar_bubble().model_arc();
+        let (_, [_, first, second]) = uncut_scalar_bubble();
+        // Parallel edges, and the same connection named on both sides.
+        for record in [
+            spectator_cut(&[first, second], &[0], &[]),
+            spectator_cut(&[first, second], &[0], &[0]),
+        ] {
+            let diagram = selection_only_scalar_bubble()
+                .with_spectator_cuts(vec![record.clone()])
+                .unwrap();
+            assert_eq!(diagram.spectator_cuts(), [record]);
+            let json = diagram.to_json().unwrap();
+            let from_json = FeynmanDiagram::from_json(Arc::clone(&model), &json).unwrap();
+            assert_eq!(from_json.spectator_cuts(), diagram.spectator_cuts());
+            assert_eq!(from_json.id().unwrap(), diagram.id().unwrap());
+            let from_dot =
+                FeynmanDiagram::from_dot(Arc::clone(&model), &diagram.to_dot().unwrap()).unwrap();
+            assert_eq!(from_dot.spectator_cuts(), diagram.spectator_cuts());
+            assert_eq!(from_dot.to_json().unwrap(), json);
+        }
+        let diagram = selection_only_scalar_bubble();
+        // Diagrams with physical cuts keep their exports unchanged.
+        let physical = cut_scalar_bubble();
+        assert!(!physical.to_json().unwrap().contains("spectator_cuts"));
+        assert!(!physical.to_dot().unwrap().contains("spectator_cuts"));
+        // The record is part of the canonical key and the content-derived ID.
+        let ids = [&[0][..], &[], &[0]]
+            .into_iter()
+            .zip([&[][..], &[0], &[0]])
+            .map(|(left, right)| {
+                diagram
+                    .clone()
+                    .with_spectator_cuts(vec![spectator_cut(&[first, second], left, right)])
+                    .unwrap()
+                    .id()
+                    .unwrap()
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(ids.len(), 3);
+        // A selection-only diagram is displayed as a cross-section graph.
+        assert!(
+            diagram
+                .to_linnest(None, &BTreeSet::new(), None, "(:)")
+                .unwrap()
+                .contains("cross-section")
+        );
+    }
+
+    #[test]
+    fn excision_keeps_the_selection_only_state_only_for_the_full_region() {
+        let diagram = selection_only_scalar_bubble();
+        let full = diagram.excise(&diagram.graph.full_filter(), &[]).unwrap();
+        assert_eq!(full.spectator_cuts(), diagram.spectator_cuts());
+        assert_eq!(full.id().unwrap(), diagram.id().unwrap());
+        // A proper region opens the sewn carrier and inherits no cuts at all.
+        let (_, [_, first, second]) = uncut_scalar_bubble();
+        let mut internal: SuBitGraph = diagram.graph.empty_subgraph();
+        for edge in [first, second] {
+            internal.add(diagram.graph[&EdgeIndex(edge.0)].1);
+        }
+        let region = diagram.excise(&internal, &[]).unwrap();
+        region.validate().unwrap();
+        assert!(!region.is_selection_only());
+        assert!(region.cuts().is_empty());
     }
 
     pub(crate) fn fermion_model() -> Arc<Model> {

@@ -30,6 +30,8 @@ enum VertexKey<'a> {
     /// A cut side with its coupling orders and loop count.
     CutSide(CanonicalCutSide, &'a BTreeMap<String, usize>, usize),
     ThresholdSide(CanonicalCutSide),
+    /// A spectator-cut side with its spectator connections.
+    SpectatorSide(CanonicalCutSide, &'a [usize]),
 }
 
 /// Edge key of the keyed graph, ordered like the [`CanonicalDiagramEdge`] it stands for. A leg is
@@ -158,6 +160,27 @@ impl FeynmanDiagram {
                 [CanonicalCutSide::Left, CanonicalCutSide::Right].map(VertexKey::ThresholdSide);
             self.add_sides(&mut graph, sides, [&candidate.left, &candidate.right])?;
         }
+        // A spectator cut joins its left side to the near vertices of its crossed edges and its
+        // right side to the far ones. Validation requires a record to cross every edge between
+        // them, so these memberships and the spectator connections determine the record.
+        for spectator_cut in &self.spectator_cuts {
+            let sides = [
+                VertexKey::SpectatorSide(CanonicalCutSide::Left, &spectator_cut.left_spectators),
+                VertexKey::SpectatorSide(CanonicalCutSide::Right, &spectator_cut.right_spectators),
+            ];
+            let far = spectator_cut
+                .cut
+                .iter()
+                .map(|half_edge| DiagramHalfEdge {
+                    edge: half_edge.edge,
+                    endpoint: match half_edge.endpoint {
+                        crate::DiagramEndpoint::Source => crate::DiagramEndpoint::Target,
+                        crate::DiagramEndpoint::Target => crate::DiagramEndpoint::Source,
+                    },
+                })
+                .collect::<Vec<_>>();
+            self.add_sides(&mut graph, sides, [&spectator_cut.cut, &far])?;
+        }
         Ok(graph.canonical_form_by(|&vertex| vertex, |&edge| edge, |&slot| slot))
     }
 
@@ -215,6 +238,10 @@ impl From<VertexKey<'_>> for CanonicalDiagramVertex {
                 loop_count,
             },
             VertexKey::ThresholdSide(side) => Self::TopologyThresholdSide { side },
+            VertexKey::SpectatorSide(side, spectators) => Self::SpectatorCutSide {
+                side,
+                spectators: spectators.to_vec(),
+            },
         }
     }
 }
@@ -270,6 +297,14 @@ impl VertexKey<'_> {
             VertexKey::ThresholdSide(side) => {
                 bytes.tag(2);
                 bytes.tag(side as u8);
+            }
+            VertexKey::SpectatorSide(side, spectators) => {
+                bytes.tag(3);
+                bytes.tag(side as u8);
+                bytes.uint(spectators.len());
+                for &connection in spectators {
+                    bytes.uint(connection);
+                }
             }
         }
         Ok(())
