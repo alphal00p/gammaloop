@@ -60,7 +60,7 @@ use symbolica::atom::{
 use symbolica::coefficient::CoefficientView;
 use symbolica::domains::algebraic::AlgebraicExtension;
 use symbolica::domains::rational::Q;
-use symbolica::id::{AliasedAtom, Replacement};
+use symbolica::id::Replacement;
 #[cfg(test)]
 use symbolica::parser::ParseSettings;
 use symbolica::{function, symbol};
@@ -70,6 +70,9 @@ use crate::generation::{DiagramPair, FACTOR_HEADS};
 use crate::{
     DiagramGroup, GenerationError, GraphGroupingOptions, GroupMember, Grouping, Run, Stage,
 };
+use canonical_scalar::{canonical_scalar, is_canonical_scalar};
+
+mod canonical_scalar;
 
 #[derive(Debug, Error)]
 pub enum GroupingError {
@@ -3356,129 +3359,73 @@ impl SampleEvaluator {
             Replacement::new(Atom::var(CS.nc), Atom::num(3)),
             Replacement::new(color_idx!(2, cof!(RS.d_)), Atom::num(1) / Atom::num(2)),
         ];
-        let contributions = self
-            .sectors
-            .iter()
-            .map(|(color, network)| {
-                let mut network = network.clone();
-                for scalar in &mut network.store.scalar {
-                    *scalar = scalar.replace_multiple(&scalar_replacements);
-                }
-                network
-                    .execute::<Sequential, MinResultRank, _, _, _>(&library, &functions)
-                    .map_err(|error| {
-                        tensor_evaluation_error(
-                            diagram,
-                            sample,
-                            format!("Lorentz execution: {error}"),
-                        )
-                    })?;
-                let scalar: Atom = network
-                    .result_scalar()
-                    .map_err(|error| {
-                        tensor_evaluation_error(
-                            diagram,
-                            sample,
-                            format!("scalar extraction: {error}"),
-                        )
-                    })?
-                    .into();
-                // The contraction of collected factors keeps them in the scalar; expanded,
-                // its ratios cancel as cheaply as those of distributed samples.
-                let scalar = normalized_sample_scalar(scalar.expand());
-                color
-                    .with_algebra_result(color.expression() * scalar)
-                    .and_then(|weighted| {
-                        weighted.map_produced_expression(&HashMap::new(), |node| {
-                            let mapped = node.replace_multiple(&color_replacements);
-                            Ok::<_, TensorInferenceError>(
-                                (mapped.as_view() != node).then_some(mapped),
-                            )
-                        })
-                    })
-                    .map_err(|error| tensor_evaluation_error(diagram, sample, error))
-            })
-            .collect::<Result<Vec<_>, GroupingError>>()?;
-        let mut contributions = contributions.into_iter();
-        let mut sum = contributions
-            .next()
-            .expect("an evaluator without sectors returns its empty sample");
-        for contribution in contributions {
-            sum = sum
-                .try_add(&contribution)
-                .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+        // The scalar of every color structure: sectors whose contracted color factors differ
+        // by a number contribute to one scalar, which is written canonically once, so the
+        // sample is a function of its value whatever the sectors and their contractions.
+        let mut structures = Vec::<(&SymbolicTensor<PartialStructure>, Atom, Atom)>::new();
+        for (color, network) in &self.sectors {
+            let mut network = network.clone();
+            for scalar in &mut network.store.scalar {
+                *scalar = scalar.replace_multiple(&scalar_replacements);
+            }
+            network
+                .execute::<Sequential, MinResultRank, _, _, _>(&library, &functions)
+                .map_err(|error| {
+                    tensor_evaluation_error(diagram, sample, format!("Lorentz execution: {error}"))
+                })?;
+            let scalar: Atom = network
+                .result_scalar()
+                .map_err(|error| {
+                    tensor_evaluation_error(diagram, sample, format!("scalar extraction: {error}"))
+                })?
+                .into();
+            let (number, structure) =
+                numerical_factor(&color.expression().replace_multiple(&color_replacements));
+            let scalar = scalar.replace_multiple(&color_replacements) * number;
+            match structures
+                .iter_mut()
+                .find(|(_, known, _)| *known == structure)
+            {
+                Some((_, _, sum)) => *sum += scalar,
+                None => structures.push((color, structure, scalar)),
+            }
         }
-        Ok(sum)
+        let mut sum: Option<SymbolicTensor<PartialStructure>> = None;
+        for (color, structure, scalar) in structures {
+            // Outside the canonical domain (a decimal coupling) the scalar is expanded, which
+            // its ratios cancel as cheaply as those of distributed samples.
+            let scalar = canonical_scalar(&scalar).unwrap_or_else(|| scalar.expand());
+            let contribution = color
+                .with_checked_expression(structure * scalar)
+                .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+            sum = Some(match sum {
+                Some(sum) => sum
+                    .try_add(&contribution)
+                    .map_err(|error| tensor_evaluation_error(diagram, sample, error))?,
+                None => contribution,
+            });
+        }
+        Ok(sum.expect("an evaluator without sectors returns its empty sample"))
     }
 }
 
-/// A contracted Lorentz scalar of a sample with its exact numerical coefficients collected.
-fn normalized_sample_scalar(mut scalar: Atom) -> Atom {
-    // Contraction leaves exact finite component coefficients in different
-    // nested Horner forms. Collect those coefficients before comparing
-    // samples; retain every function and composite power as an opaque
-    // factor, so this cannot distribute a graph numerator or denominator.
-    let mut exact = true;
-    scalar.visitor(&mut |part| {
-        if let AtomView::Num(number) = part {
-            exact &= matches!(
-                number.get_coeff_view(),
-                symbolica::coefficient::CoefficientView::Natural(..)
-                    | symbolica::coefficient::CoefficientView::Large(..)
-            );
-        }
-        exact
-    });
-    if exact {
-        let mut used = scalar.get_all_symbols(true);
-        let mut aliases = BTreeMap::<Atom, Atom>::new();
-        let mut serial = 0usize;
-        let mut collected = scalar.replace_map(|part, _, output| {
-            let opaque = match part {
-                AtomView::Fun(_) => true,
-                AtomView::Pow(power) => {
-                    !matches!(power.get_base(), AtomView::Var(_))
-                        || !i64::try_from(power.get_exp()).is_ok_and(|exponent| exponent > 0)
-                }
-                _ => false,
-            };
-            if opaque {
-                let alias = aliases.entry(part.to_owned()).or_insert_with(|| {
-                    loop {
-                        let symbol =
-                            symbol!(&format!("feynkit_generator::sample_coefficient_{serial}"));
-                        serial += 1;
-                        if used.insert(symbol) {
-                            break Atom::var(symbol);
-                        }
+/// The numerical factor of `expression` and the rest of it.
+fn numerical_factor(expression: &Atom) -> (Atom, Atom) {
+    match expression.as_view() {
+        AtomView::Num(_) => (expression.clone(), Atom::one()),
+        AtomView::Mul(product) => {
+            product
+                .iter()
+                .fold((Atom::one(), Atom::one()), |(number, rest), factor| {
+                    if matches!(factor, AtomView::Num(_)) {
+                        (number * factor.to_owned(), rest)
+                    } else {
+                        (number, rest * factor.to_owned())
                     }
-                });
-                **output = alias.clone();
-            }
-        });
-        let normalize_content = |value: &Atom| {
-            value.replace_map_bottom_up(|part, _, output| {
-                if matches!(part, AtomView::Add(_)) {
-                    **output = part.collect_numeric_content();
-                }
-            })
-        };
-        collected = normalize_content(&collected);
-        loop {
-            let next = normalize_content(&collected.expand_num().collect_horner::<Symbol>(None))
-                .collect_factors();
-            if next.as_view().get_byte_size() >= collected.as_view().get_byte_size() {
-                break;
-            }
-            collected = next;
+                })
         }
-        let mut collected = AliasedAtom::from(collected);
-        for (original, alias) in aliases {
-            collected.register_alias(alias, original);
-        }
-        scalar = collected.into_inner();
+        _ => (Atom::one(), expression.clone()),
     }
-    scalar
 }
 
 #[cfg(test)]
@@ -3823,7 +3770,8 @@ fn compare(
         // coefficient. Its decoded Nc becomes visible only at this quotient
         // boundary, so apply the requested concrete-color choice here too.
         let ratio = if options.fully_numerical_substitution {
-            ratio.replace(CS.nc).with(3)
+            let concrete = ratio.replace(CS.nc).with(3);
+            canonical_scalar(&concrete).unwrap_or(concrete)
         } else {
             ratio
         };
@@ -3939,10 +3887,14 @@ fn compare_samples(
         };
         if let Some(first) = &first {
             // These ratios contain only model/color scalars: all tensor heads
-            // have already been excluded. Compare their rational normalizations
-            // without distributing either source numerator.
+            // have already been excluded. Two ratios written canonically are unequal
+            // values when they are unequal atoms, so their difference is not put over a
+            // common denominator, which factors it; that normalization decides only for
+            // a ratio kept as written (a decimal coupling). A sample at which both
+            // numerators vanish is still consistent with the first ratio.
             if ratio != *first
-                && !(&ratio - first).together().is_zero()
+                && ((is_canonical_scalar(&ratio) && is_canonical_scalar(first))
+                    || !(&ratio - first).together().is_zero())
                 && !PreparedNumerator::finite_samples_equal(
                     candidate.expression(),
                     &(first * master.expression()),
@@ -4020,72 +3972,12 @@ fn compare_atoms(
     }
     // The quotient now depends on model scalars only. A sampled quotient still
     // carries the sample-dependent polynomial factors that its numerator and
-    // denominator share; cancel them so the recorded ratio is the exact scalar,
-    // independent of the sampled coordinates and the seed. Cancellation converts
-    // the factors to polynomials over the complex rationals and cannot fail
-    // softly: a quotient outside that domain, such as one with a decimal model
-    // coupling, is kept as it is.
-    Ok(Some(if cancels_polynomially(ratio.as_view()) {
-        canonical_ratio_content(&ratio.cancel())
-    } else {
-        ratio
-    }))
-}
-
-/// Writes a cancelled ratio with canonical numerical content. A quotient of sampled
-/// numerators can keep a constant of the samples in both its numerator and denominator
-/// polynomials, and a sign that follows the order of the variables. Every sum among its
-/// factors is therefore divided by the coefficient of its term of greatest monomial, in the
-/// canonical (registration-independent) form, and these coefficients, raised to the integer
-/// powers of their sums, are collected in the numerical factor. The value is unchanged.
-fn canonical_ratio_content(ratio: &Atom) -> Atom {
-    let normalize = |sum: AtomView<'_>| {
-        let AtomView::Add(terms) = sum else {
-            return None;
-        };
-        let split = |term: AtomView<'_>| match term {
-            AtomView::Num(_) => (term.to_owned(), Atom::one()),
-            AtomView::Mul(product) => product.iter().fold(
-                (Atom::one(), Atom::one()),
-                |(coefficient, monomial), factor| {
-                    if matches!(factor, AtomView::Num(_)) {
-                        (coefficient * factor.to_owned(), monomial)
-                    } else {
-                        (coefficient, monomial * factor.to_owned())
-                    }
-                },
-            ),
-            _ => (Atom::one(), term.to_owned()),
-        };
-        let (scale, _) = terms
-            .iter()
-            .map(split)
-            .max_by_key(|(_, monomial)| monomial.to_canonical_string())?;
-        Some(((sum.to_owned() / &scale).expand_num(), scale))
-    };
-    let factors = match ratio.as_view() {
-        AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
-        other => vec![other],
-    };
-    let mut content = Atom::one();
-    let mut rest = Atom::one();
-    for factor in factors {
-        let (base, exponent) = match factor {
-            AtomView::Pow(power) => {
-                let (base, exponent) = power.get_base_exp();
-                (base, i64::try_from(exponent).ok())
-            }
-            other => (other, Some(1)),
-        };
-        match (exponent, normalize(base)) {
-            (Some(exponent), Some((sum, scale))) => {
-                content *= scale.pow(Atom::num(exponent));
-                rest *= sum.pow(Atom::num(exponent));
-            }
-            _ => rest *= factor.to_owned(),
-        }
-    }
-    content * rest
+    // denominator share; the canonical form cancels them, so the recorded ratio is
+    // the exact scalar, independent of the sampled coordinates, the seed and how
+    // either sample was computed, and written alike in every process. A quotient
+    // outside the canonical domain, such as one with a decimal model coupling, is
+    // kept as it is.
+    Ok(Some(canonical_scalar(&ratio).unwrap_or(ratio)))
 }
 
 /// Writes every power of a positive rational with a fractional exponent as powers of primes
@@ -4179,9 +4071,9 @@ fn combine_rational_radicals(expression: &Atom) -> Atom {
     })
 }
 
-/// Whether Symbolica's `cancel` can convert `expression` to polynomials: every
-/// numerical coefficient is a complex rational and a bound on the degree fits
-/// its 16-bit exponents.
+/// Whether Symbolica can convert `expression` to (rational) polynomials over the
+/// complex rationals: every numerical coefficient is a complex rational and a bound
+/// on the degree fits its 16-bit exponents.
 fn cancels_polynomially(expression: AtomView<'_>) -> bool {
     /// An upper bound on the total degree of any polynomial built from `atom`,
     /// or `None` for an unsupported coefficient or an overflowing bound.
@@ -4222,6 +4114,9 @@ fn cancels_polynomially(expression: AtomView<'_>) -> bool {
     degree(expression).is_some_and(|bound| bound <= u64::from(u16::MAX))
 }
 
+/// Whether every color coefficient of `left` equals that of `right`. Samples write each
+/// coefficient canonically ([`canonical_scalar`]), so equal values are equal atoms and a
+/// difference cancels exactly; zero detection of a sample reads the same coefficients.
 fn expressions_equal(
     left: &SymbolicTensor<PartialStructure>,
     right: &SymbolicTensor<PartialStructure>,
@@ -4448,7 +4343,8 @@ mod tests {
                 super::compare_atoms(&candidate.exact, &master.exact, mode, scalar_names)?
         {
             let ratio = if options.fully_numerical_substitution {
-                ratio.replace(CS.nc).with(3)
+                let concrete = ratio.replace(CS.nc).with(3);
+                super::canonical_scalar(&concrete).unwrap_or(concrete)
             } else {
                 ratio
             };
@@ -5887,11 +5783,6 @@ mod tests {
         assert_eq!(sampled_zero.structure(), color.structure());
     }
 
-    /// Whether `sample` has the value `expected`, however each is written.
-    fn sample_has_value(sample: &Atom, expected: &Atom) -> bool {
-        (sample - expected).expand().is_zero()
-    }
-
     #[test]
     fn tensor_samples_keep_symbolic_parameters_and_exact_component_values() {
         let _ = AGS.charge_conjugation;
@@ -5903,10 +5794,10 @@ mod tests {
         );
         let numerator = &spectator * contracted;
         let options = GraphGroupingOptions::default();
-        assert!(sample_has_value(
-            &evaluate_tensor_sample(&numerator, &diagram, &options, 0).unwrap(),
-            &(Atom::num(-4) * &spectator),
-        ));
+        assert_eq!(
+            evaluate_tensor_sample(&numerator, &diagram, &options, 0).unwrap(),
+            canonical_scalar(&(Atom::num(-4) * &spectator)).unwrap(),
+        );
         let options = GraphGroupingOptions {
             fully_numerical_substitution: true,
             ..options
@@ -6236,11 +6127,11 @@ mod tests {
                                             product
                                         }
                                     }));
-                                    assert!(sample_has_value(
-                                        &evaluate_tensor_sample(&routed, &diagram, &options, 0)
+                                    assert_eq!(
+                                        evaluate_tensor_sample(&routed, &diagram, &options, 0)
                                             .unwrap(),
-                                        &(&scalar * &spectator),
-                                    ));
+                                        canonical_scalar(&(&scalar * &spectator)).unwrap(),
+                                    );
                                     let numeric_options = GraphGroupingOptions {
                                         fully_numerical_substitution: true,
                                         ..options
@@ -7039,12 +6930,16 @@ mod tests {
             .multiply(through_n.projector())
             .unwrap();
         // A momentum contracted with a polarization; temporal and spatial components of a
-        // momentum and of its spatial part; a complex conjugate.
+        // momentum and of its spatial part; a complex conjugate; a component in a denominator,
+        // as the a_a projectors divide by one.
         let scalars = [
             component(q, lines[0], 0).pow(Atom::num(2))
                 - Atom::num(3) * component(q, lines[1], 1) * component(spatial, lines[0], 2)
                 + component(spatial, lines[1], 0),
             function!(Symbol::CONJ, component(q, lines[0], 3)) * component(q, lines[1], 3),
+            component(q, lines[0], 1)
+                * (component(q, lines[1], 0) + Atom::num(2) * component(spatial, lines[0], 1))
+                    .pow(Atom::num(-1)),
         ];
         let numerators = std::iter::once(projected)
             .chain(
@@ -7066,15 +6961,10 @@ mod tests {
                         .unwrap();
                 let unmoved =
                     super::evaluate_tensor_sample(&routed, &through_n, &options, sample).unwrap();
-                // Components stay symbols in a sample, so compare polynomials in them.
-                let equal = |left: &Atom, right: &Atom| (left - right).expand().is_zero();
-                assert!(
-                    equal(substituted.expression(), at_moved_point.expression()),
-                    "{} != {}",
-                    substituted.expression(),
-                    at_moved_point.expression()
-                );
-                moves |= !equal(unmoved.expression(), at_moved_point.expression());
+                // Components stay symbols in a sample. Its canonical form is a function of its
+                // value, so the two routes to the moved sample write it alike.
+                assert_eq!(substituted.expression(), at_moved_point.expression());
+                moves |= unmoved.expression() != at_moved_point.expression();
             }
             assert!(moves);
         }
@@ -8104,12 +7994,9 @@ mod tests {
                         let written = written
                             .evaluate(diagram, &options, sample, Some(moved))
                             .unwrap();
+                        // Samples are written canonically, so equal values are equal atoms.
                         assert_eq!(collected.structure(), written.structure());
-                        assert!(
-                            (collected.expression() - written.expression())
-                                .expand()
-                                .is_zero()
-                        );
+                        assert_eq!(collected.expression(), written.expression());
                     }
                 }
             }
@@ -9195,15 +9082,154 @@ mod tests {
             .unwrap()
             .unwrap()
         };
-        let expected = canonical_ratio_content(&test_atom("3*M^2*(M^2-2*M*N+N^2)^(-1)"));
+        let expected = canonical_scalar(&test_atom("3*M^2*(M^2-2*M*N+N^2)^(-1)")).unwrap();
         assert_eq!(ratio(["-629-278𝑖", "2-5𝑖"]), expected);
         assert_eq!(ratio(["-715-136𝑖", "7+𝑖"]), expected);
         assert_eq!(expected, test_atom("3*M^2*(M^2-2*M*N+N^2)^(-1)"));
         // A sum and its negative are written alike, whichever variable leads.
         assert_eq!(
-            canonical_ratio_content(&test_atom("(-1*N^2+M^2)*-1*M^(-2)")),
-            canonical_ratio_content(&test_atom("(-1*M^2+N^2)*M^(-2)"))
+            canonical_scalar(&test_atom("(-1*N^2+M^2)*-1*M^(-2)")).unwrap(),
+            canonical_scalar(&test_atom("(-1*M^2+N^2)*M^(-2)")).unwrap()
         );
+        // The stored ratio is the canonical form of the quotient, not the quotient with its
+        // common factors cancelled, which keeps the factored sums and signs of the samples.
+        let quotient = compare(
+            &numerator(&["(M+N)^3".to_owned(), "2*(M+N)^3".to_owned()]),
+            &numerator(&["N-M".to_owned(), "2*N-2*M".to_owned()]),
+            ComparisonMode::UpToScalar,
+            &GraphGroupingOptions::default(),
+            &scalar_names(&model),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            quotient,
+            canonical_scalar(&test_atom("-1*(M^3+3*M^2*N+3*M*N^2+N^3)*(M-N)^(-1)")).unwrap()
+        );
+    }
+
+    #[test]
+    fn canonical_scalars_are_functions_of_their_values() {
+        // Each row writes one value in several ways: factored, expanded and nested; with a
+        // common constant of samples; with a sum and its negative; with radicals of different
+        // bases and powers, rationalized or not; with complex coefficients, conjugates and the
+        // momentum components that samples keep, also in denominators; and zero. Every way has
+        // one canonical atom, which is its own canonical form.
+        let rows = [
+            &[
+                "(M+N)^3",
+                "M^3+3*M^2*N+3*M*N^2+N^3",
+                "M*(M*(M+3*N)+3*N^2)+N^3",
+            ][..],
+            &[
+                "(2-5𝑖)*3*M^2*((2-5𝑖)*(M-N)^2)^(-1)",
+                "3*M^2*(M^2-2*M*N+N^2)^(-1)",
+                "3*(1-N*M^(-1))^(-2)",
+            ],
+            &[
+                "(N-M)^(-1)*(M+N)",
+                "-1*(M-N)^(-1)*(N+M)",
+                "(M^2-N^2)*(2*M*N-M^2-N^2)^(-1)",
+            ],
+            &[
+                "(1/2)^(1/2)*M",
+                "2^(-1/2)*M",
+                "2^(1/2)*M/2",
+                "M*(2^(1/2)+2)^(-1)*(1+2^(1/2))",
+            ],
+            &[
+                "(1+2^(1/2))^(-1)",
+                "2^(1/2)-1",
+                "(3-2^(3/2))*(2^(1/2)-1)^(-1)",
+            ],
+            &["(2^(1/2)*M+N)^(-1)", "(N-2^(1/2)*M)*(N^2-2*M^2)^(-1)"],
+            &["6^(1/2)*M", "2^(1/2)*3^(1/2)*M", "(3/2)^(1/2)*2*M"],
+            &[
+                "(2^(1/2)+3^(1/2))^(-1)",
+                "3^(1/2)-2^(1/2)",
+                "(5-2*6^(1/2))*(3^(1/2)-2^(1/2))^(-1)",
+            ],
+            &["𝑖*(M+𝑖*N)", "-N+𝑖*M", "(M^2+N^2)*𝑖*(M-𝑖*N)^(-1)"],
+            &["conj(M)*(conj(M)+N)", "conj(M)^2+conj(M)*N"],
+            &[
+                "K(1,cind(0))*(K(1,cind(0))^2-K(1,cind(0))*P(0,cind(1)))^(-1)",
+                "(K(1,cind(0))-P(0,cind(1)))^(-1)",
+            ],
+            &["(M+N)^2-M^2-2*M*N-N^2", "0"],
+        ];
+        for row in rows {
+            let canonical = row
+                .iter()
+                .map(|value| canonical_scalar(&test_atom(value)).unwrap())
+                .collect::<Vec<_>>();
+            for (value, written) in row.iter().zip(&canonical) {
+                assert_eq!(written, &canonical[0], "{value} against {}", row[0]);
+                assert_eq!(&canonical_scalar(written).unwrap(), written);
+            }
+        }
+        assert_eq!(
+            canonical_scalar(&test_atom("2^(3/2)*M")).unwrap(),
+            Atom::num(2) * test_atom("2^(1/2)*M")
+        );
+        assert_eq!(
+            canonical_scalar(&test_atom("(1+2^(1/2))^(-1)")).unwrap(),
+            test_atom("2^(1/2)-1")
+        );
+        // Outside the canonical domain a scalar is kept as it is written.
+        // A radicand that trial division does not factor could share a prime with another one.
+        for outside in [
+            "1.25*M",
+            "M^(1/3)",
+            "(M+N)^(1/2)",
+            "M^N",
+            "1000036000099^(1/2)*M",
+        ] {
+            assert!(canonical_scalar(&test_atom(outside)).is_none(), "{outside}");
+        }
+    }
+
+    #[test]
+    fn canonical_scalars_do_not_depend_on_registration_order() {
+        // The same scalars in two pairs of variables named alike, `a` before `b`, registered in
+        // opposite orders. Symbolica orders terms and chooses leading terms by registration; the
+        // canonical forms of the two copies print alike once their names are aligned, also in
+        // the plain printer, which follows the internal order only within a sum.
+        let early = [
+            symbol!("feynkit_order_test::a1"),
+            symbol!("feynkit_order_test::b1"),
+        ];
+        let late = [
+            symbol!("feynkit_order_test::b2"),
+            symbol!("feynkit_order_test::a2"),
+        ];
+        assert!(early[0] < early[1] && late[0] < late[1]);
+        let copy = |template: &str, suffix: &str| {
+            Atom::parse(
+                template
+                    .replace('a', &format!("feynkit_order_test::a{suffix}"))
+                    .replace('b', &format!("feynkit_order_test::b{suffix}")),
+                "feynkit_order_test",
+                ParseSettings::default(),
+            )
+            .unwrap()
+        };
+        let aligned = |atom: &Atom, suffix: &str| {
+            atom.to_canonical_string()
+                .replace(&format!("a{suffix}"), "a")
+                .replace(&format!("b{suffix}"), "b")
+        };
+        for template in [
+            "(a-b)^(-1)",
+            "(b^2-a^2)*(a+b)^(-1)*a^(-2)",
+            "3*a^2*(a^2-2*a*b+b^2)^(-1)",
+            "((a-b)*(a+b)+b^2)*(a+3*b)^(-1)",
+            "(2+3𝑖)*(a-𝑖*b)^(-1)",
+            "2^(-1/2)*(a+2^(1/2)*b)^(-1)",
+        ] {
+            let [first, second] =
+                ["1", "2"].map(|suffix| canonical_scalar(&copy(template, suffix)).unwrap());
+            assert_eq!(aligned(&first, "1"), aligned(&second, "2"), "{template}");
+        }
     }
 
     #[test]
@@ -9349,18 +9375,26 @@ mod tests {
                  *spenso::g(spenso::dind(spenso::cof({dimension},FeynKit::DummyIndex(1))),spenso::cof({dimension},FeynKit::DummyIndex(0)))"
             ));
             for sample in 0..3 {
-                assert!(sample_has_value(
-                    &evaluate_tensor_sample(
+                assert_eq!(
+                    evaluate_tensor_sample(
                         &source,
                         &diagram,
                         &GraphGroupingOptions::default(),
                         sample
                     )
                     .unwrap(),
-                    &(3 * &spectator)
-                ));
+                    canonical_scalar(&(3 * &spectator)).unwrap()
+                );
             }
             assert!(source.contains(&spectator));
+            // A colorless sector beside the closed color loop: both contract to numbers, so the
+            // sample is the canonical form of their sum, not a sum of canonical forms.
+            let sectors = &source + test_atom("M^7-(M-N)^7");
+            assert_eq!(
+                evaluate_tensor_sample(&sectors, &diagram, &GraphGroupingOptions::default(), 0)
+                    .unwrap(),
+                canonical_scalar(&(3 * &spectator + test_atom("M^7-(M-N)^7"))).unwrap()
+            );
         }
     }
 
