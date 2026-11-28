@@ -387,7 +387,11 @@ anchor = "pub struct FeynmanDiagram {"
 # confirmation): a compact DOT vertex with an explicit numerator records the interaction its
 # particles match only when int_id names it. FeynmanDiagram ownership, serialization and cut
 # metadata are unchanged.
-digest = "b61ef5cb58fc7d76452d9af10ca34c3e5ce4c691"
+# No-impact attestation 2026-11-28 (publication wording; pending owner confirmation): doc
+# comments drop references to the published stack's commit ids and the spectator-cut tests
+# drop their hash prefixes. FeynmanDiagram ownership, serialization and cut metadata are
+# unchanged.
+digest = "a716d871a33f9d0116086539d3ed863bc8246ae5"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"
