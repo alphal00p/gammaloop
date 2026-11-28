@@ -137,7 +137,7 @@ An explicit complete global numerator retains its full-forward meaning; it does 
 
 == Generation options and generated states
 <generation-options-and-generated-states>
-The CLI option `--symmetrize-left-right-states` and the serialized `symmetrize_left_right_states` fields remain available, with the optimization disabled by default. The generated cross-section integrand retains the selected flag so runtime warm-up can repeat its CP-validity warning, including after model updates. The amplitude option retains its existing external-state crossing/symmetrization behavior; independent initial and final permutations remain separately selectable.
+The CLI option `--symmetrize-left-right-states` and the serialized `symmetrize_left_right_states` fields remain available, with the optimization disabled by default. The generated cross-section integrand retains the selected flag so runtime warm-up can repeat its CP-validity warning, including after model updates. The amplitude option retains its existing external-state crossing/symmetrization behavior; independent initial and final permutations remain separately selectable. Identical external anticommuting legs, fermions and Faddeev–Popov ghosts alike, are permuted within a symmetrized amplitude state only with `--allow-symmetrization-of-external-fermions-in-amplitudes`, as on main.
 
 Models declare covariant W/Z cut multiplets explicitly. Generated integrands retain the physical representative used to label their vector, Goldstone and ghost cut events, keeping observable semantics consistent across bare, UV and threshold contributions.
 
