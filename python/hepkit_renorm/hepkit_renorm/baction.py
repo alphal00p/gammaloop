@@ -378,7 +378,10 @@ def _charge_deformation(model: Model, factor: str, charges: Charges, brst: BRST 
             if not c:
                 continue
             if n not in units:
-                units[n] = _phase_deformation(_gauge_part(model), factor, {n: Fraction(1)}, None, model)
+                # only monomials with the multiplet depend on its charge (the others cancel up to their form)
+                unit = _phase_deformation(_gauge_part(model), factor, {n: Fraction(1)}, None, model)
+                mine = [m for m in unit.monomials() if any(model.fields[o.field].multiplet == n for o in m.occurrences)]
+                units[n] = LocalFunctional.integrate(Density.from_monomials(model.fields, mine))
             part = units[n] if w is None else _insert_structure(model, algebra, units[n], n, w)
             total = LocalFunctional.integrate(total + part.scale(Expression.num(c.numerator) / c.denominator))
     return total
