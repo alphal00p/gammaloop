@@ -15,8 +15,8 @@ use feynkit_graph::expressions;
 use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_graph::symbols;
 use feynkit_graph::{
-    DiagramEndpoint, DiagramError, DiagramHalfEdge, EdgeId, ExternalLeg, ExternalState,
-    FeynmanDiagram, VertexId,
+    DiagramEndpoint, DiagramError, DiagramHalfEdge, DiagramSpectatorCut, EdgeId, ExternalLeg,
+    ExternalState, FeynmanDiagram, VertexId,
 };
 use feynkit_model::{Model, ModelError, ParameterId, ParticleId};
 use idenso::color::{CS, ColorSimplifySettings};
@@ -86,6 +86,15 @@ pub enum GroupingError {
         "failed to merge physical cuts from group members {members:?} into master diagram {master:?}: {source}"
     )]
     CutMerge {
+        master: Option<String>,
+        members: Vec<Option<String>>,
+        #[source]
+        source: Box<DiagramError>,
+    },
+    #[error(
+        "failed to merge spectator cuts from group members {members:?} into selection-only master diagram {master:?}: {source}"
+    )]
+    SpectatorCutMerge {
         master: Option<String>,
         members: Vec<Option<String>>,
         #[source]
@@ -477,6 +486,9 @@ enum TopologyEdge {
 
 type TopologyKey = CanonicalForm<NoData, TopologyEdge, NoData>;
 
+/// An edge's color, direction and canonical endpoints; undirected endpoints are sorted.
+type CanonicalEdgeKey = (TopologyEdge, bool, [Option<usize>; 2]);
+
 #[derive(Debug)]
 struct SamplingProgress {
     state: Mutex<SamplingProgressState>,
@@ -697,6 +709,9 @@ struct CanonicalTopology {
     key: TopologyKey,
     /// Mapping from this diagram's input vertex IDs into `key`'s canonical IDs.
     vertex_map: Vec<usize>,
+    /// Every edge with its color, direction and canonical endpoints in `key`.
+    /// Edges of two diagrams in one group correspond exactly when these agree.
+    edge_keys: Vec<(EdgeId, CanonicalEdgeKey)>,
     /// Whether the canonical key was obtained through the global incoming/outgoing swap.
     left_right_swapped: bool,
 }
@@ -2625,6 +2640,54 @@ fn partition_vertices(
         .collect()
 }
 
+/// Map every member vertex to its master vertex through the canonical topology frame.
+fn member_to_master_vertices(
+    member: &FeynmanDiagram,
+    member_frame: &CanonicalTopology,
+    master: &FeynmanDiagram,
+    master_frame: &CanonicalTopology,
+) -> Result<BTreeMap<VertexId, VertexId>, GroupingError> {
+    let error = |message: String| GroupingError::PartitionTransport {
+        member: member.name().map(str::to_owned),
+        master: master.name().map(str::to_owned),
+        message,
+    };
+    if member_frame.vertex_map.len() != member.vertices().count()
+        || master_frame.vertex_map.len() != master.vertices().count()
+    {
+        return Err(error(
+            "canonical vertex map does not cover the diagram".to_owned(),
+        ));
+    }
+
+    let mut canonical_to_master = BTreeMap::new();
+    for (vertex, canonical) in master_frame.vertex_map.iter().copied().enumerate() {
+        if canonical_to_master
+            .insert(canonical, VertexId(vertex))
+            .is_some()
+        {
+            return Err(error(format!(
+                "canonical master vertex {canonical} is not unique"
+            )));
+        }
+    }
+    member_frame
+        .vertex_map
+        .iter()
+        .enumerate()
+        .map(|(vertex, canonical)| {
+            canonical_to_master
+                .get(canonical)
+                .map(|master_vertex| (VertexId(vertex), *master_vertex))
+                .ok_or_else(|| {
+                    error(format!(
+                        "canonical vertex {canonical} has no master preimage"
+                    ))
+                })
+        })
+        .collect()
+}
+
 /// Grouping compares denominator topologies, but half-edge IDs belong to each input graph.
 /// Transport the member's vertex partition through the canonical topology frame before
 /// rebuilding its half-edges on the master.
@@ -2635,50 +2698,11 @@ fn remap_partition(
     master_frame: &CanonicalTopology,
     half_edges: &[DiagramHalfEdge],
 ) -> Result<Vec<DiagramHalfEdge>, GroupingError> {
-    if member_frame.vertex_map.len() != member.vertices().count()
-        || master_frame.vertex_map.len() != master.vertices().count()
-    {
-        return Err(GroupingError::PartitionTransport {
-            member: member.name().map(str::to_owned),
-            master: master.name().map(str::to_owned),
-            message: "canonical vertex map does not cover the diagram".to_owned(),
-        });
-    }
-
-    let mut canonical_to_master = BTreeMap::new();
-    for (vertex, canonical) in master_frame.vertex_map.iter().copied().enumerate() {
-        if canonical_to_master
-            .insert(canonical, VertexId(vertex))
-            .is_some()
-        {
-            return Err(GroupingError::PartitionTransport {
-                member: member.name().map(str::to_owned),
-                master: master.name().map(str::to_owned),
-                message: format!("canonical master vertex {canonical} is not unique"),
-            });
-        }
-    }
-
-    let source_vertices = partition_vertices(member, half_edges, master)?;
-    let mapped_vertices = source_vertices
+    let vertex_map = member_to_master_vertices(member, member_frame, master, master_frame)?;
+    let mapped_vertices = partition_vertices(member, half_edges, master)?
         .into_iter()
-        .map(|vertex| {
-            let canonical = member_frame.vertex_map.get(vertex.0).ok_or_else(|| {
-                GroupingError::PartitionTransport {
-                    member: member.name().map(str::to_owned),
-                    master: master.name().map(str::to_owned),
-                    message: format!("source vertex {} has no canonical image", vertex.0),
-                }
-            })?;
-            canonical_to_master.get(canonical).copied().ok_or_else(|| {
-                GroupingError::PartitionTransport {
-                    member: member.name().map(str::to_owned),
-                    master: master.name().map(str::to_owned),
-                    message: format!("canonical vertex {canonical} has no master preimage"),
-                }
-            })
-        })
-        .collect::<Result<BTreeSet<_>, _>>()?;
+        .map(|vertex| vertex_map[&vertex])
+        .collect::<BTreeSet<_>>();
 
     Ok(master
         .edges()
@@ -2702,6 +2726,134 @@ fn remap_partition(
         })
         .flatten()
         .collect())
+}
+
+/// Map every member edge to the master edge with the same canonical key: its grouping
+/// color, direction and canonical endpoints, which for a sewn initial-state edge include its
+/// external leg and hence its connection. Edges sharing a key are interchangeable under the
+/// canonical labeling and pair in ascending edge order, so the map is deterministic and
+/// one-to-one.
+fn member_to_master_edges(
+    member: &FeynmanDiagram,
+    member_frame: &CanonicalTopology,
+    master: &FeynmanDiagram,
+    master_frame: &CanonicalTopology,
+) -> Result<BTreeMap<EdgeId, EdgeId>, GroupingError> {
+    let mut master_edges = BTreeMap::<_, Vec<EdgeId>>::new();
+    for (edge, key) in &master_frame.edge_keys {
+        master_edges.entry(key).or_default().push(*edge);
+    }
+    let mut used = BTreeMap::<_, usize>::new();
+    member_frame
+        .edge_keys
+        .iter()
+        .map(|(edge, key)| {
+            let next = used.entry(key).or_default();
+            let image = master_edges
+                .get(key)
+                .and_then(|edges| edges.get(*next))
+                .copied();
+            *next += 1;
+            image
+                .map(|image| (*edge, image))
+                .ok_or_else(|| GroupingError::PartitionTransport {
+                    member: member.name().map(str::to_owned),
+                    master: master.name().map(str::to_owned),
+                    message: format!("edge {} has no master edge with its canonical key", edge.0),
+                })
+        })
+        .collect()
+}
+
+/// Transport a member's spectator cut onto the master. One edge map, built once, serves
+/// every crossed edge and every spectator of the record, so a member edge always has the
+/// same image and a connection named on both sides maps to the same master connection. A
+/// global left/right swap exchanges the spectator sides and moves each crossed half-edge to
+/// its opposite endpoint.
+fn remap_spectator_cut(
+    member: &FeynmanDiagram,
+    member_frame: &CanonicalTopology,
+    master: &FeynmanDiagram,
+    master_frame: &CanonicalTopology,
+    spectator_cut: &DiagramSpectatorCut,
+) -> Result<DiagramSpectatorCut, GroupingError> {
+    let error = |message: String| GroupingError::PartitionTransport {
+        member: member.name().map(str::to_owned),
+        master: master.name().map(str::to_owned),
+        message,
+    };
+    let vertex_map = member_to_master_vertices(member, member_frame, master, master_frame)?;
+    let edge_map = member_to_master_edges(member, member_frame, master, master_frame)?;
+    let swapped = member_frame.left_right_swapped != master_frame.left_right_swapped;
+    let edge_data = |diagram: &FeynmanDiagram| {
+        diagram
+            .edges()
+            .map(|(edge, endpoints, data)| {
+                (
+                    edge,
+                    (endpoints, data.external.as_ref().map(|leg| leg.connection)),
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let member_edges = edge_data(member);
+    let master_edges = edge_data(master);
+    let image = |edge: EdgeId| {
+        edge_map
+            .get(&edge)
+            .and_then(|image| master_edges.get(image).map(|data| (*image, *data)))
+            .ok_or_else(|| error(format!("edge {} has no master image", edge.0)))
+    };
+
+    let mut cut = Vec::with_capacity(spectator_cut.cut.len());
+    for half_edge in &spectator_cut.cut {
+        let (endpoints, _) = member_edges
+            .get(&half_edge.edge)
+            .ok_or_else(|| error(format!("unknown source edge {}", half_edge.edge.0)))?;
+        let (near, far) = match half_edge.endpoint {
+            DiagramEndpoint::Source => (endpoints.source, endpoints.target),
+            DiagramEndpoint::Target => (endpoints.target, endpoints.source),
+        };
+        let anchor = (if swapped { far } else { near }).map(|vertex| vertex_map[&vertex]);
+        let (edge, (master_endpoints, _)) = image(half_edge.edge)?;
+        cut.push(DiagramHalfEdge {
+            edge,
+            endpoint: if master_endpoints.source == anchor {
+                DiagramEndpoint::Source
+            } else {
+                DiagramEndpoint::Target
+            },
+        });
+    }
+    let carriers = member_edges
+        .iter()
+        .filter_map(|(edge, (_, connection))| connection.map(|connection| (connection, *edge)))
+        .collect::<BTreeMap<_, _>>();
+    let transport_side = |connections: &[usize]| {
+        connections
+            .iter()
+            .map(|connection| {
+                let carrier = carriers
+                    .get(connection)
+                    .ok_or_else(|| error(format!("unknown source connection {connection}")))?;
+                let (_, (_, master_connection)) = image(*carrier)?;
+                master_connection
+                    .ok_or_else(|| error(format!("connection {connection} has no master image")))
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let left = transport_side(&spectator_cut.left_spectators)?;
+    let right = transport_side(&spectator_cut.right_spectators)?;
+    let (left_spectators, right_spectators) = if swapped {
+        (right, left)
+    } else {
+        (left, right)
+    };
+    Ok(DiagramSpectatorCut {
+        cut,
+        left_spectators,
+        right_spectators,
+    })
 }
 
 fn remap_partitions(
@@ -2737,6 +2889,7 @@ fn collapse_groups(
             let master_frame = &canonical_frames[group.master];
             let mut cut_partitions = Vec::new();
             let mut threshold_partitions = Vec::new();
+            let mut spectator_cuts = Vec::new();
             let mut members = Vec::with_capacity(group.members.len());
             for member in &group.members {
                 let (source, source_frame) = image_comparisons
@@ -2769,6 +2922,15 @@ fn collapse_groups(
                         &candidate.right,
                     )?);
                 }
+                for spectator_cut in source.spectator_cuts() {
+                    spectator_cuts.push(remap_spectator_cut(
+                        source,
+                        source_frame,
+                        topology_master,
+                        master_frame,
+                        spectator_cut,
+                    )?);
+                }
             }
             cut_partitions.sort();
             cut_partitions.dedup();
@@ -2791,14 +2953,21 @@ fn collapse_groups(
                 }
                 factor
             };
-            Ok::<_, GenerationError>((group, cut_partitions, threshold_partitions, factor, members))
+            Ok::<_, GenerationError>((
+                group,
+                cut_partitions,
+                threshold_partitions,
+                spectator_cuts,
+                factor,
+                members,
+            ))
         })
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut masters = Vec::with_capacity(plans.len());
     let mut collapsed_groups = Vec::with_capacity(plans.len());
     let mut inputs = diagrams.into_iter().enumerate();
-    for (group, cut_partitions, threshold_partitions, factor, members) in plans {
+    for (group, cut_partitions, threshold_partitions, spectator_cuts, factor, members) in plans {
         let (_, pair) = inputs
             .find(|(index, _)| *index == group.master)
             .expect("group masters are unique and sorted by input index");
@@ -2808,6 +2977,19 @@ fn collapse_groups(
                 master = master
                     .with_cut_partitions(cut_partitions)
                     .map_err(|source| GroupingError::CutMerge {
+                        master: master_name,
+                        members: members.clone(),
+                        source: Box::new(source),
+                    })?;
+            }
+            // A master without physical cuts is selection-only: it carries the union of its
+            // members' spectator cuts, transported like the physical partitions above.
+            // Physical cuts from any member supersede them.
+            if master.cuts().is_empty() && !spectator_cuts.is_empty() {
+                let master_name = master.name().map(str::to_owned);
+                master = master
+                    .with_spectator_cuts(spectator_cuts)
+                    .map_err(|source| GroupingError::SpectatorCutMerge {
                         master: master_name,
                         members: members.clone(),
                         source: Box::new(source),
@@ -4276,7 +4458,8 @@ fn topology_key_variant(
     // (`InternalParticleColor::of_line`).
     let mut graph = HedgeGraphBuilder::new();
     let nodes: Vec<NodeIndex> = diagram.vertices().map(|_| graph.add_node(())).collect();
-    for (_, endpoints, edge) in diagram.edges() {
+    let mut edges = Vec::new();
+    for (edge_id, endpoints, edge) in diagram.edges() {
         let (orientation, color) = if let Some(external) = &edge.external {
             // External edges retain both their exact particle species and
             // direction: exchanging different mass-degenerate external states
@@ -4297,6 +4480,12 @@ fn topology_key_variant(
         if left_right_swapped && edge.external.is_some() {
             std::mem::swap(&mut source, &mut target);
         }
+        edges.push((
+            edge_id,
+            color.clone(),
+            !matches!(orientation, Orientation::Undirected),
+            [source, target],
+        ));
         match (source, target) {
             (Some(source), Some(target)) => {
                 graph.add_edge(nodes[source.0], nodes[target.0], color, orientation)
@@ -4321,11 +4510,23 @@ fn topology_key_variant(
     }
     let graph: HedgeGraph<TopologyEdge, ()> = graph.build();
     let canonical = graph.canonize_by(ignore, Clone::clone, ignore);
+    let edge_keys = edges
+        .into_iter()
+        .map(|(edge, color, directed, ends)| {
+            let mut ends =
+                ends.map(|vertex| vertex.map(|vertex| canonical.canonical_node(nodes[vertex.0]).0));
+            if !directed {
+                ends.sort();
+            }
+            (edge, (color, directed, ends))
+        })
+        .collect();
     Ok(CanonicalTopology {
         vertex_map: nodes
             .into_iter()
             .map(|node| canonical.canonical_node(node).0)
             .collect(),
+        edge_keys,
         key: canonical.into_canonical_form(),
         left_right_swapped,
     })
@@ -5509,7 +5710,9 @@ mod tests {
         );
     }
 
-    fn cut_diagram(model: &Arc<Model>, mirrored: bool) -> FeynmanDiagram {
+    /// A sewn line `v0 - v1 - v2` closed by the initial-state edge `v0 -> v2`, with edges
+    /// `[initial, v0-v1, v1-v2]`, before any cut is installed.
+    fn cut_line(model: &Arc<Model>) -> (feynkit_graph::FeynmanDiagramBuilder, Vec<VertexId>) {
         let mut builder = FeynmanDiagram::builder(Arc::clone(model), "cut-line");
         let vertices = (0..3)
             .map(|index| {
@@ -5539,6 +5742,29 @@ mod tests {
                 )
                 .unwrap();
         }
+        (builder, vertices)
+    }
+
+    /// The sewn line selected only by a spectator cut crossing `crossed`.
+    fn spectator_diagram(model: &Arc<Model>, crossed: usize) -> FeynmanDiagram {
+        let (builder, _) = cut_line(model);
+        let diagram = builder
+            .spectator_cuts(vec![DiagramSpectatorCut {
+                cut: vec![DiagramHalfEdge {
+                    edge: EdgeId(crossed),
+                    endpoint: DiagramEndpoint::Target,
+                }],
+                left_spectators: vec![0],
+                right_spectators: Vec::new(),
+            }])
+            .build()
+            .unwrap();
+        diagram.validate().unwrap();
+        diagram
+    }
+
+    fn cut_diagram(model: &Arc<Model>, mirrored: bool) -> FeynmanDiagram {
+        let (builder, vertices) = cut_line(model);
         let diagram = builder.build().unwrap();
         // The global transformation exchanges both physical sides at once;
         // the two distinct cuts cross the first or second internal propagator.
@@ -5558,19 +5784,29 @@ mod tests {
         diagram
     }
 
-    fn partitioned_diagram(
+    /// An edge end of the partitioned fixtures: a vertex or the far end of a generated leg.
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum End {
+        Vertex(VertexId),
+        Incoming,
+        Outgoing,
+    }
+
+    /// The topology shared by the partitioned fixtures: generation legs `in` and `out`,
+    /// parallel `left - right` edges and a `marker` leaf, with optionally permuted IDs and a
+    /// global left/right swap of the legs. It returns the builder, every edge with its ends,
+    /// and the ends `[left, right, marker]`.
+    #[allow(clippy::type_complexity)]
+    fn partitioned_topology(
         model: &Arc<Model>,
         name: &str,
         permuted_ids: bool,
         global_left_right_swap: bool,
-    ) -> FeynmanDiagram {
-        /// An edge end: a vertex or the far end of a generated leg.
-        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-        enum End {
-            Vertex(VertexId),
-            Incoming,
-            Outgoing,
-        }
+    ) -> (
+        feynkit_graph::FeynmanDiagramBuilder,
+        Vec<(EdgeId, End, End)>,
+        [End; 3],
+    ) {
         let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
         let internal = |name: &str| DiagramVertex {
             name: name.to_owned(),
@@ -5632,8 +5868,17 @@ mod tests {
             add_edge(left, marker);
             add_edge(target_side, End::Outgoing);
         }
-        let builder = builder.builder;
+        (builder.builder, edges, [left, right, marker])
+    }
 
+    fn partitioned_diagram(
+        model: &Arc<Model>,
+        name: &str,
+        permuted_ids: bool,
+        global_left_right_swap: bool,
+    ) -> FeynmanDiagram {
+        let (builder, edges, [left, right, marker]) =
+            partitioned_topology(model, name, permuted_ids, global_left_right_swap);
         let left_vertices = if global_left_right_swap {
             BTreeSet::from([End::Incoming, right])
         } else {
@@ -5689,6 +5934,44 @@ mod tests {
             .collect();
         let diagram = diagram
             .with_topology_threshold_partitions(partitions)
+            .unwrap();
+        diagram.validate().unwrap();
+        diagram
+    }
+
+    /// The partitioned topology selected only by a spectator cut that crosses both parallel
+    /// `left - right` edges at the incoming attachment and names the sewn connection on both
+    /// sides.
+    fn spectator_partitioned_diagram(
+        model: &Arc<Model>,
+        name: &str,
+        permuted_ids: bool,
+        global_left_right_swap: bool,
+    ) -> FeynmanDiagram {
+        let (builder, edges, [left, right, _]) =
+            partitioned_topology(model, name, permuted_ids, global_left_right_swap);
+        let incoming_attachment = if global_left_right_swap { right } else { left };
+        let cut = edges
+            .iter()
+            .filter(|(_, source, target)| {
+                (*source, *target) == (left, right) || (*source, *target) == (right, left)
+            })
+            .map(|&(edge, source, _)| DiagramHalfEdge {
+                edge,
+                endpoint: if source == incoming_attachment {
+                    DiagramEndpoint::Source
+                } else {
+                    DiagramEndpoint::Target
+                },
+            })
+            .collect();
+        let diagram = builder
+            .spectator_cuts(vec![DiagramSpectatorCut {
+                cut,
+                left_spectators: vec![0],
+                right_spectators: vec![0],
+            }])
+            .build()
             .unwrap();
         diagram.validate().unwrap();
         diagram
@@ -10222,6 +10505,90 @@ mod tests {
             source_cuts,
             "every source cut must survive on the grouped denominator master"
         );
+    }
+
+    #[test]
+    fn distinct_spectator_cuts_are_merged_into_the_selection_only_master() {
+        let model = Arc::new(model());
+        let diagrams = vec![spectator_diagram(&model, 1), spectator_diagram(&model, 2)];
+        let source_spectator_cuts = diagrams
+            .iter()
+            .flat_map(|diagram| diagram.spectator_cuts().iter().cloned())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(source_spectator_cuts.len(), 2);
+        let grouped = group_diagrams(
+            diagrams.into_iter().map(DiagramPair::Shared).collect(),
+            &model,
+            &Grouping::Identical(exact_options()),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+
+        assert_eq!(grouped.groups.len(), 1);
+        assert_eq!(grouped.groups[0].members.len(), 2);
+        let master = &grouped.diagrams[0];
+        master.validate().unwrap();
+        assert!(master.is_selection_only());
+        assert!(master.cuts().is_empty());
+        assert_eq!(
+            master
+                .spectator_cuts()
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>(),
+            source_spectator_cuts,
+            "every member's spectator cut must survive on the selection-only master"
+        );
+        assert!(master.spectator_cuts().is_sorted());
+    }
+
+    #[test]
+    fn spectator_cuts_transport_through_permuted_ids_and_the_global_swap() {
+        let model = Arc::new(model());
+        // (member uses permuted IDs, member is globally swapped, symmetrize).
+        for (permuted_ids, global_left_right_swap, symmetrize) in
+            [(true, false, false), (true, true, true)]
+        {
+            let master = spectator_partitioned_diagram(&model, "master", false, false);
+            let member = spectator_partitioned_diagram(
+                &model,
+                "member",
+                permuted_ids,
+                global_left_right_swap,
+            );
+            let expected = master.spectator_cuts().to_vec();
+            let grouped = group_diagrams(
+                vec![master, member]
+                    .into_iter()
+                    .map(DiagramPair::Shared)
+                    .collect(),
+                &model,
+                &Grouping::Identical(exact_options()),
+                symmetrize,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+
+            assert_eq!(grouped.groups.len(), 1);
+            assert_eq!(grouped.groups[0].members.len(), 2);
+            let master = &grouped.diagrams[0];
+            master.validate().unwrap();
+            // The member's record, crossing the parallel edges and naming the same
+            // connection on both sides, lands exactly on the master's.
+            assert_eq!(
+                master.spectator_cuts(),
+                expected,
+                "swap {global_left_right_swap}: the transported record must coincide"
+            );
+            assert_eq!(master.spectator_cuts()[0].cut.len(), 2);
+            assert_eq!(master.spectator_cuts()[0].left_spectators, [0]);
+            assert_eq!(master.spectator_cuts()[0].right_spectators, [0]);
+        }
     }
 
     #[test]
