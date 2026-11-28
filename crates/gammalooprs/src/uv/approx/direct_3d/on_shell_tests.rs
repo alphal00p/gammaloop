@@ -1496,7 +1496,7 @@ impl DirectForestFixture {
                 Wood::new(CutStructure::empty(&graph), &graph, &model, &settings)?
                     .unfold()
                     .graph
-                    .n_nodes(),
+                    .n_live(),
                 8,
                 "the complete local chain has all eight ordered forest families",
             );
@@ -2302,7 +2302,7 @@ impl ForestTensorEvaluator {
         let mut network = network.evaluate(&parameters);
         let route = self.route;
         let preparation = std::time::Instant::now();
-        let input_nodes = network.graph.graph.n_nodes();
+        let input_nodes = network.graph.graph.n_live();
         let input_hedges = network.graph.graph.n_hedges();
         let moved_leaves = if self.prepare_sum_boundaries {
             network.graph.contract_ready_sum_boundaries()
@@ -2312,7 +2312,7 @@ impl ForestTensorEvaluator {
         crate::debug_tags!(#generation, #profile, #uv, #summary;
             stage = "os_route_oracle_sum_boundary_prepared", route,
             prepared = self.prepare_sum_boundaries, moved_leaves, input_nodes, input_hedges,
-            nodes = network.graph.graph.n_nodes(), hedges = network.graph.graph.n_hedges(),
+            nodes = network.graph.graph.n_live(), hedges = network.graph.graph.n_hedges(),
             elapsed_ms = preparation.elapsed().as_secs_f64() * 1000.0,
             "Prepared finite sum interfaces without opening scalar factors"
         );
@@ -2323,7 +2323,7 @@ impl ForestTensorEvaluator {
             stage = "os_route_oracle_tensor_contraction_start", route,
             fixture = ?self.fixture,
             intermediate_cost = false,
-            nodes = network.graph.graph.n_nodes(),
+            nodes = network.graph.graph.n_live(),
             hedges = network.graph.graph.n_hedges(),
             "Parsed the factorized diagnostic tensor network"
         );
@@ -2337,7 +2337,7 @@ impl ForestTensorEvaluator {
         crate::debug_tags!(#generation, #profile, #uv, #summary;
             stage = "os_route_oracle_tensor_contraction_done", route,
             intermediate_cost = false,
-            nodes = network.graph.graph.n_nodes(),
+            nodes = network.graph.graph.n_live(),
             hedges = network.graph.graph.n_hedges(),
             elapsed_ms = contraction.elapsed().as_secs_f64() * 1000.0,
             "Contracted the finite diagnostic tensor network"

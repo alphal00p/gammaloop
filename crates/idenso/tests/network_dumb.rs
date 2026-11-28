@@ -758,3 +758,321 @@ fn tensor_canonicalization_closes_contractions_inside_nested_sums() {
     assert!(canonical.external_indices.is_empty());
     assert_eq!(canonical.canonical_form, input);
 }
+
+mod colour_wildcards {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use idenso::color::ColorSimplifySettings;
+    use idenso::color_f;
+    use idenso::representations::{ColorAdjoint, ColorFundamental, ColorSextet, initialize};
+    use idenso::tensor::{AlgebraContraction, AlgebraSettings, ReductionStatus, SymbolicTensor};
+    use spenso::structure::abstract_index::AbstractIndex;
+    use spenso::structure::partial::PartialStructure;
+    use spenso::structure::representation::RepName;
+    use spenso::{dind, g, mink, tensor_symbol, vector_symbol};
+    use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
+    use symbolica::{function, symbol};
+
+    fn adjoint(label: Symbol) -> Atom {
+        ColorAdjoint {}.new_rep(8).to_symbolic([Atom::var(label)])
+    }
+
+    fn settings(contract: AlgebraContraction) -> AlgebraSettings {
+        AlgebraSettings {
+            color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+            contract,
+            ..Default::default()
+        }
+    }
+
+    fn assert_capped(source: &SymbolicTensor<PartialStructure>, options: &AlgebraSettings) {
+        let capped = source
+            .simplify_algebra(&AlgebraSettings {
+                max_passes: Some(0),
+                ..options.clone()
+            })
+            .unwrap();
+        assert_eq!(&capped, source);
+        assert_eq!(capped.reduction_status(), ReductionStatus::Capped);
+    }
+
+    #[test]
+    fn compact_wildcard_colour_metric_substitutes_vector_in_one_pass() {
+        initialize();
+        let rep = ColorAdjoint {}.new_rep(8);
+        let a = adjoint(symbol!("test_compact_colour_metric::a_"));
+        let plain = adjoint(symbol!("test_compact_colour_metric::plain"));
+        let v = vector_symbol!("test_compact_colour_metric::v");
+        let compact = function!(v, rep.to_symbolic([]));
+        assert_eq!(g!(&plain, &compact), function!(v, &plain));
+
+        let options = settings(AlgebraContraction::None);
+        for coefficient in [Atom::one(), Atom::num(3)] {
+            let vector = &coefficient * &compact;
+            let expression = g!(&a, &vector);
+            assert_eq!(expression, g!(&vector, &a));
+            let source = SymbolicTensor::infer(expression).unwrap();
+            assert_capped(&source, &options);
+            let result = source
+                .simplify_algebra(&AlgebraSettings {
+                    max_passes: Some(1),
+                    ..options.clone()
+                })
+                .unwrap();
+            assert_eq!(result.expression(), &(&coefficient * function!(v, &a)));
+            assert_eq!(result.structure(), source.structure());
+            assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+        }
+    }
+
+    #[test]
+    fn compact_wildcard_colour_metric_runs_callback_only_on_substitution() {
+        initialize();
+        let rep = ColorAdjoint {}.new_rep(8);
+        let a = adjoint(symbol!("test_compact_colour_callback::a_"));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        let explicit = a.clone();
+        let v = vector_symbol!(
+            "test_compact_colour_callback::v",
+            norm = move |node, _| {
+                if let AtomView::Fun(function) = node
+                    && function.get(0) == explicit.as_view()
+                {
+                    observed.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        );
+        let expected = function!(v, &a);
+        let source = SymbolicTensor::infer(g!(&a, function!(v, rep.to_symbolic([])))).unwrap();
+        calls.store(0, Ordering::Relaxed);
+        let options = settings(AlgebraContraction::None);
+        assert_capped(&source, &options);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        let result = source.simplify_algebra(&options).unwrap();
+        assert_eq!(result.expression(), &expected);
+        assert_eq!(result.structure(), source.structure());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn closed_wildcard_colour_metric_is_an_exact_zero() {
+        initialize();
+        let slot = adjoint(symbol!("test_colour_metric::u_"));
+        let metric = g!(&slot, &slot);
+        let trace_minus_dimension = &metric - 8;
+        assert!(!trace_minus_dimension.is_zero());
+        let options = settings(AlgebraContraction::None);
+        for spectator in [Atom::one(), g!(mink!(4, 17), mink!(4, 18))] {
+            let source = SymbolicTensor::infer(&trace_minus_dimension * spectator).unwrap();
+            let capped = source
+                .simplify_algebra(&AlgebraSettings {
+                    max_passes: Some(0),
+                    ..options.clone()
+                })
+                .unwrap();
+            let result = capped
+                .simplify_algebra(&AlgebraSettings {
+                    max_passes: Some(1),
+                    ..options.clone()
+                })
+                .unwrap();
+            assert!(
+                result.expression().is_zero(),
+                "retained numerator: {}",
+                result.expression()
+            );
+            assert_eq!(capped, source);
+            assert_eq!(capped.reduction_status(), ReductionStatus::Capped);
+            assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+            assert_eq!(result.structure(), source.structure());
+            assert_eq!(
+                result.explicit_indices().unwrap().collect::<Vec<_>>(),
+                source.explicit_indices().unwrap().collect::<Vec<_>>(),
+            );
+        }
+    }
+
+    #[test]
+    fn closed_wildcard_colour_metrics_respect_variance_and_policy() {
+        initialize();
+        let label = Atom::var(symbol!("test_colour_metric::index_"));
+        let fundamental = ColorFundamental {}.new_rep(3).to_symbolic([label.clone()]);
+        let sextet = ColorSextet {}.new_rep(6).to_symbolic([label.clone()]);
+        let lorentz_slot = mink!(4, label);
+        let spectator = g!(&lorentz_slot, &lorentz_slot);
+        let options = settings(AlgebraContraction::None);
+        for (slot, dimension) in [(fundamental, 3), (sextet, 6)] {
+            let metric = g!(&slot, dind!(&slot));
+            let source = SymbolicTensor::infer((&metric - (dimension - 1)) * &spectator).unwrap();
+            let disabled = source
+                .simplify_algebra(&AlgebraSettings {
+                    color: None,
+                    ..options.clone()
+                })
+                .unwrap();
+            assert_eq!(disabled, source);
+            assert_eq!(disabled.reduction_status(), ReductionStatus::Complete);
+            let result = disabled
+                .simplify_algebra(&AlgebraSettings {
+                    max_passes: Some(1),
+                    ..options.clone()
+                })
+                .unwrap();
+            assert_eq!(result.expression(), &spectator);
+            assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+        }
+        let open = g!(
+            adjoint(symbol!("test_colour_metric::left_")),
+            adjoint(symbol!("test_colour_metric::right_"))
+        );
+        for expression in [open, spectator] {
+            let source = SymbolicTensor::infer(expression).unwrap();
+            let result = source
+                .simplify_algebra(&AlgebraSettings {
+                    max_passes: Some(0),
+                    ..options.clone()
+                })
+                .unwrap();
+            assert_eq!(result, source);
+            assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+        }
+    }
+
+    #[test]
+    fn colour_wildcard_contraction_keeps_hidden_history() {
+        initialize();
+        let wildcard = symbol!("test_colour_history::c_");
+        // The former temporary name remains a legitimate user index.
+        let hidden = symbol!(&format!("idenso::wildcard_label_{}_0", wildcard.get_id()));
+        let [a, b, c, d, h] = [
+            symbol!("test_colour_history::a_"),
+            symbol!("test_colour_history::b"),
+            wildcard,
+            symbol!("test_colour_history::d"),
+            hidden,
+        ]
+        .map(adjoint);
+        let lorentz = g!(mink!(4, 17), mink!(4, 18));
+        let source = SymbolicTensor::infer(
+            color_f!(&a, &b, &c) * color_f!(&h, &b, &d) * g!(&a, &h) * &lorentz,
+        )
+        .unwrap();
+        let specialized = source
+            .with_checked_expression(color_f!(&a, &b, &c) * color_f!(&a, &b, &d) * &lorentz)
+            .unwrap();
+        assert!(!specialized.expression().contains_symbol(hidden));
+        assert!(
+            specialized
+                .explicit_indices()
+                .unwrap()
+                .any(|index| index == AbstractIndex::Symbol(hidden.into()))
+        );
+        let expected = Atom::num(3) * g!(&c, &d) * lorentz;
+        for contract in [
+            AlgebraContraction::None,
+            AlgebraContraction::Selected(vec![ColorAdjoint {}.into()]),
+            AlgebraContraction::Fully,
+        ] {
+            let options = settings(contract);
+            assert_capped(&specialized, &options);
+            let result = specialized
+                .simplify_algebra(&AlgebraSettings {
+                    max_passes: Some(1),
+                    ..options.clone()
+                })
+                .unwrap();
+            assert_eq!(result.expression(), &expected);
+            assert_eq!(result.structure(), specialized.structure());
+            assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+            assert_eq!(
+                result.explicit_indices().unwrap().collect::<Vec<_>>(),
+                specialized.explicit_indices().unwrap().collect::<Vec<_>>(),
+            );
+        }
+    }
+
+    #[test]
+    fn colour_round_preserves_callback_arguments_with_unrelated_and_shared_wildcards() {
+        initialize();
+        let shared = symbol!("test_colour_callback::shared_");
+        let unrelated = symbol!("test_colour_callback::unrelated_");
+        let kept = mink!(4, Atom::var(shared));
+        let callback = tensor_symbol!(
+            "test_colour_callback::vector",
+            norm = move |node, output| {
+                if let AtomView::Fun(function) = node
+                    && function.iter().any(|argument| argument != kept.as_view())
+                {
+                    **output = Atom::Zero;
+                }
+            }
+        );
+        let spectator = function!(callback, mink!(4, Atom::var(shared)));
+        let plain = symbol!("test_colour_callback::plain");
+        for label in [plain, unrelated, shared] {
+            let [a, b, c, d] = [
+                symbol!("test_colour_callback::a"),
+                symbol!("test_colour_callback::b"),
+                label,
+                symbol!("test_colour_callback::d"),
+            ]
+            .map(adjoint);
+            let source =
+                SymbolicTensor::infer(color_f!(&a, &b, &c) * color_f!(&a, &b, &d) * &spectator)
+                    .unwrap();
+            let expected = Atom::num(3) * g!(&c, &d) * &spectator;
+            for contract in [
+                AlgebraContraction::None,
+                AlgebraContraction::Selected(vec![ColorAdjoint {}.into()]),
+                AlgebraContraction::Fully,
+            ] {
+                let options = settings(contract);
+                assert_capped(&source, &options);
+                let result = source.simplify_algebra(&options).unwrap();
+                assert_eq!(result.expression(), &expected);
+                assert_eq!(result.structure(), source.structure());
+                assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+            }
+        }
+    }
+
+    #[test]
+    fn colour_round_leaves_unrelated_antisymmetric_wildcard_spectator_literal() {
+        initialize();
+        let [a, b, c, d] = [
+            symbol!("test_lorentz_wildcard::a"),
+            symbol!("test_lorentz_wildcard::b"),
+            symbol!("test_lorentz_wildcard::c"),
+            symbol!("test_lorentz_wildcard::d"),
+        ]
+        .map(adjoint);
+        let x = mink!(4, Atom::var(symbol!("test_lorentz_wildcard::x_")));
+        let antisymmetric = tensor_symbol!("test_lorentz_wildcard::alt"; Antisymmetric);
+        let spectator = function!(antisymmetric, &x, &x);
+        assert!(!spectator.is_zero());
+        let source =
+            SymbolicTensor::infer(color_f!(&a, &b, &c) * color_f!(&a, &b, &d) * &spectator)
+                .unwrap();
+        let options = settings(AlgebraContraction::None);
+        assert_capped(&source, &options);
+        let result = source.simplify_algebra(&options).unwrap();
+        assert_eq!(
+            result.expression(),
+            &(Atom::num(3) * g!(&c, &d) * &spectator)
+        );
+        assert_eq!(result.structure(), source.structure());
+        assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+
+        let no_work = SymbolicTensor::infer(spectator).unwrap();
+        let result = no_work
+            .simplify_algebra(&AlgebraSettings {
+                max_passes: Some(0),
+                ..options
+            })
+            .unwrap();
+        assert_eq!(result, no_work);
+        assert_eq!(result.reduction_status(), ReductionStatus::Complete);
+    }
+}

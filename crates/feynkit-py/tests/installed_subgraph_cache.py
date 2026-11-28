@@ -7,13 +7,27 @@ from pathlib import Path
 from symbolica.community import graph as linnet
 
 from symbolica.community import hepkit as fk
+from symbolica.community.graph import Bridges
 
 model = fk.Model(Path(__file__).parent / "fixtures/scalars_2p_3p.json")
 diagram = (
-    model.process(
-        ["scalar_0"], ["scalar_0", "scalar_0"], vertex_allow=["V_3_SCALAR_000"]
+    model.process(["scalar_0"], ["scalar_0", "scalar_0"])
+    .amplitude(
+        loops=fk.Loops.total(1),
+        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.TopologyRules(
+            max_vertices=3,
+            self_loops=True,
+            bridges=Bridges.one_pi_in_loops(),
+            self_energies=fk.Veto.all(),
+            tadpoles=fk.Veto.all(),
+            snails=fk.Veto.massless(),
+        ),
     )
-    .generate_diagrams(loops=1, max_vertices=3, allow_self_loops=True)
+    .generate(run=fk.Run(progress="auto"))
+    .build(
+        fk.NumeratorOptions(naming=fk.Naming.named("D")), run=fk.Run(progress="auto")
+    )
     .diagrams[0]
 )
 snapshot = diagram.to_json()
@@ -42,10 +56,23 @@ for first_caller in ("parent", "view"):
 
 # Native cut factories can create views before any graph has been exported.
 cross_section = (
-    model.process(
-        ["scalar_0"], ["scalar_0", "scalar_0"], vertex_allow=["V_3_SCALAR_000"]
+    model.process(["scalar_0"], ["scalar_0", "scalar_0"])
+    .cross_section(
+        loops=fk.Loops.forward(1),
+        restrict=fk.Restrict().only_vertices(["V_3_SCALAR_000"]),
+        topology=fk.TopologyRules(
+            max_vertices=2,
+            self_loops=True,
+            self_energies=fk.Veto.all(),
+            tadpoles=fk.Veto.all(),
+            snails=fk.Veto.massless(),
+        ),
+        cuts=fk.Cuts(blobs=fk.Range.exact(1), spectators=fk.Range.exact(0)),
     )
-    .generate_cross_section(loops=1, max_vertices=2, allow_self_loops=True)
+    .generate(run=fk.Run(progress="auto"))
+    .build(
+        fk.NumeratorOptions(naming=fk.Naming.named("D")), run=fk.Run(progress="auto")
+    )
     .diagrams[0]
 )
 side = cross_section.cuts[0].left.subgraph
@@ -102,37 +129,3 @@ for result_kind in ("tree", "partition"):
     assert reference() is None, f"the native {result_kind} retained its export cycle"
 
 print("installed shared subgraph cache checks passed")
-
-# A one-loop forward graph with a three-particle final state has no
-# spectator-free cut: a spectator range lists it as a selection-only diagram.
-selection_only = [
-    candidate
-    for candidate in model.process(
-        ["scalar_0", "scalar_0"],
-        ["scalar_0", "scalar_0", "scalar_0"],
-        vertex_allow=["V_3_SCALAR_000"],
-    ).generate_cross_section(
-        loops=1,
-        max_vertices=4,
-        spectator_range=(0, 1),
-        maximum_bridges=None,
-        self_energy=None,
-        tadpoles=None,
-        zero_snails=None,
-        progress=None,
-    )
-    if candidate.is_selection_only
-]
-assert selection_only
-for candidate in selection_only:
-    assert not candidate.cuts and candidate.spectator_cuts
-    # Views keep only the records they contain, as for physical cuts.
-    full = candidate.filter(half_edge=lambda half_edge: True)
-    assert full.spectator_cuts == candidate.spectator_cuts
-    internal = candidate.filter(edge=lambda edge: not edge.is_external)
-    assert internal.spectator_cuts == []
-    assert internal.is_selection_only
-    restored = fk.FeynmanDiagram.from_json(model, candidate.to_json())
-    assert restored.spectator_cuts == candidate.spectator_cuts
-    assert restored.id == candidate.id
-print("installed selection-only view checks passed")

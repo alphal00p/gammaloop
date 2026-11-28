@@ -15,6 +15,7 @@ from pathlib import Path
 from symbolica import E, Replacement, S
 from symbolica.community import hepkit as hep
 from symbolica.community.tensor import TensorExpression
+from symbolica.community.graph import Bridges
 
 model = hep.Model(Path(__file__).parents[2] / "feynkit-model/tests/fixtures/sm.json")
 d, s, mass_squared, uv_mass, eps, log_mass, log_4pi, flavors = S(
@@ -76,15 +77,15 @@ gmunu = metric(mink(d, mu), mink(d, nu))
 ppmunu = p(0, mink(d, mu)) * p(0, mink(d, nu))
 Qg, Qpp = S("photon_2l::metric_basis", "photon_2l::momentum_basis")
 Q, dot = S("gammalooprs::Q", "spenso::dot")
-result = model.process([22], [22], vertex_allow=["V_98"]).generate_diagrams(
-    loops=2,
-    max_vertices=4,
-    maximum_bridges=0,
-    self_energy=None,
-    tadpoles=None,
-    zero_snails=None,
-    numerator_grouping=None,
-    progress=None,
+result = (
+    model.process([22], [22])
+    .amplitude(
+        loops=hep.Loops.total(2),
+        restrict=hep.Restrict().only_vertices(["V_98"]),
+        topology=hep.TopologyRules(max_vertices=4, bridges=Bridges.at_most(0)),
+    )
+    .generate()
+    .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
 )
 assert len(result.diagrams) == 3
 targets, diagram_integrals = set(), []
@@ -173,9 +174,9 @@ for diagram in result.diagrams:
         .to_expression()
     )
     scalar = source_family.rewrite_numerator(
-        kinematics.apply(reducer.reduce(traced)), coordinates
+        kinematics.apply(reducer.reduce(traced).to_expression()), coordinates
     )
-    scalar *= factor * diagram.numerator_prefactor_expression()
+    scalar *= factor * diagram.numerator_prefactor_expression().to_expression()
     # Scalar basis labels avoid differentiating symbolic-D tensor slots during
     # the epsilon expansion.  The complete open tensor is checked before this.
     cg = scalar.expand().coefficient(gmunu)
@@ -279,21 +280,21 @@ ct_coordinate, ct_integral = S("photon_2l::ctd", "photon_2l::ctI")
 # Keeping the latter's squared denominator through IR rearrangement is essential.
 # Physical electron mass is zero, so its mass counterterm contributes nothing.
 # These explicit local insertions are not automatic CT/forest generation.
-one_loop_generated = model.process([22], [22], vertex_allow=["V_98"]).generate_diagrams(
-    loops=1,
-    max_vertices=2,
-    maximum_bridges=0,
-    self_energy=None,
-    tadpoles=None,
-    zero_snails=None,
-    numerator_grouping=None,
-    progress=None,
+one_loop_generated = (
+    model.process([22], [22])
+    .amplitude(
+        loops=hep.Loops.total(1),
+        restrict=hep.Restrict().only_vertices(["V_98"]),
+        topology=hep.TopologyRules(max_vertices=2, bridges=Bridges.at_most(0)),
+    )
+    .generate()
+    .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
 )
 assert len(one_loop_generated.diagrams) == 1
 one_loop_diagram = one_loop_generated.diagrams[0]
 factor = (
     one_loop_diagram.overall_factor_expression(evaluate=True)
-    * one_loop_diagram.numerator_prefactor_expression()
+    * one_loop_diagram.numerator_prefactor_expression().to_expression()
 )
 assert factor == -one  # Preserve the native closed-fermion-loop sign.
 fermions = [edge for edge in one_loop_diagram.edges if not edge.is_external]
@@ -380,7 +381,7 @@ for label, inserted, powers, weight in insertions:
         .to_expression()
     )
     scalar = ct_family.rewrite_numerator(
-        ct_kinematics.apply(ct_reducer.reduce(trace)), [ct_coordinate]
+        ct_kinematics.apply(ct_reducer.reduce(trace).to_expression()), [ct_coordinate]
     )
     tensor = (factor * scalar / charge**2).together().expand()
     scalar = tensor.replace(gmunu, Qg).replace(ppmunu, Qpp).expand()

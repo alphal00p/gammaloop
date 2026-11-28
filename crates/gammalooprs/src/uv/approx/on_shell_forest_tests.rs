@@ -57,7 +57,7 @@ struct ForestOracle {
 
 impl ForestOracle {
     fn new(source: &str) -> Result<Self> {
-        let mut graphs = Graph::import_dot(source, &crate::utils::load_generic_model("sm"))?;
+        let mut graphs = Graph::from_dot(source, &crate::utils::load_generic_model("sm"))?;
         assert_eq!(graphs.len(), 1, "the forest fixture contains one graph");
         let graph = graphs.remove(0);
         let masses = graph

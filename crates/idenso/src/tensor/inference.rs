@@ -47,16 +47,19 @@ use spenso::structure::{
 use std::cell::Cell;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::iter;
 use std::mem;
 use std::ptr;
 use std::slice;
 use std::sync::{Arc, Mutex, OnceLock};
 use symbolica::atom::{
     Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, NamespacedSymbol, Symbol,
-    SymbolAttribute, SymbolBuilder,
+    SymbolAttribute, SymbolBuilder, UserData,
 };
+use symbolica::coefficient::CoefficientView;
 use symbolica::domains::rational::Rational;
 use symbolica::evaluate::EvaluatorBuilder;
+use symbolica::id::{AtomTreeIterator, MatchSettings};
 use thiserror::Error;
 
 /// Failures of tensor admission, metadata transport, and typed arithmetic.
@@ -1134,6 +1137,22 @@ impl SymbolicTensor<PartialStructure> {
 
     pub(crate) fn explicit_index_occurrences(&self) -> InferenceResult<&ExplicitIndexOccurrences> {
         self.borrowed_parts().explicit_index_occurrences()
+    }
+
+    /// Compare complete explicit-index collision history, including total uses and
+    /// independent base/dual bounds hidden by cancellation. This is separate from
+    /// symbolic value equality and does not compare free-port order or the
+    /// first-observed orientation used to represent a collision key.
+    ///
+    /// For example, a contracted tensor rewritten to zero can have the same value
+    /// as a freshly admitted zero while this comparison returns `false`.
+    ///
+    /// # Errors
+    /// Returns an admission error if either tensor's retained metadata is invalid.
+    pub fn same_collision_history(&self, other: &Self) -> InferenceResult<bool> {
+        Ok(self
+            .explicit_index_occurrences()?
+            .same_collision_history(other.explicit_index_occurrences()?))
     }
 
     /// Iterate retained explicit indices, including identities hidden by cancellation.
@@ -3304,6 +3323,118 @@ impl InterfaceInference {
         Self::normalization_is_intrinsic_with_metric(value, &mut None)
     }
 
+    /// Check whether source admission and canonical formatting can be reused
+    /// without suppressing callbacks or anonymous port allocation.
+    ///
+    /// ```
+    /// use idenso::tensor::inference::InterfaceInference;
+    /// use symbolica::{function, symbol};
+    ///
+    /// let plain = function!(symbol!("plain_source"), 1);
+    /// let custom = symbol!("dynamic_source", norm = |_, _| {});
+    /// assert!(InterfaceInference::admission_is_repeatable(plain.as_view()));
+    /// assert!(!InterfaceInference::admission_is_repeatable(function!(custom, 1).as_view()));
+    /// ```
+    pub fn admission_is_repeatable(value: AtomView<'_>) -> bool {
+        let mut expression = value;
+        let mut slots = SlotMatcher::default();
+        let mut metadata = AHashMap::new();
+        let mut pending = Vec::new();
+        let mut tree = None;
+        loop {
+            if !Self::repeatable_source(expression, &mut slots, &mut pending, &mut tree) {
+                return false;
+            }
+            expression = loop {
+                match pending.pop() {
+                    None => return true,
+                    Some(SourceMetadataVisit::Leave(symbol)) => {
+                        metadata.insert(symbol, true);
+                    }
+                    Some(SourceMetadataVisit::Enter(symbol, payload)) => {
+                        if let Some(&proven) = metadata.get(&symbol) {
+                            if !proven {
+                                return false;
+                            }
+                            continue;
+                        }
+                        // Keep the symbol active until all of its payload edges
+                        // have been proved. Only an active revisit is cyclic.
+                        metadata.insert(symbol, false);
+                        pending.push(SourceMetadataVisit::Leave(symbol));
+                        break payload.as_view();
+                    }
+                }
+            };
+        }
+    }
+
+    fn repeatable_source<'a>(
+        value: AtomView<'a>,
+        slots: &mut SlotMatcher,
+        pending: &mut Vec<SourceMetadataVisit>,
+        tree: &mut Option<AtomTreeIterator<'a>>,
+    ) -> bool {
+        let mut metric = None;
+        let mut check = |node| match node {
+            AtomView::Fun(function) => {
+                let head = function.get_symbol();
+                Self::intrinsic_head_with_metric(head, &mut metric)
+                    && ![AIND_SYMBOLS.aind, AIND_SYMBOLS.openind].contains(&head)
+                    && match slots.classify(node) {
+                        SlotMatch::Other => true,
+                        // Compact and malformed slots can conceal allocation
+                        // or diagnostic paths that an explicit port cannot.
+                        SlotMatch::Opaque => false,
+                        SlotMatch::Explicit(slot) => {
+                            Self::index_diagnostic_is_intrinsic(slot.index())
+                        }
+                    }
+            }
+            AtomView::Num(number) => {
+                // Canonical printing delegates these coefficients to the
+                // ordinary formatter, which can print embedded atoms.
+                !matches!(
+                    number.get_coeff_view(),
+                    CoefficientView::RationalPolynomial(_)
+                )
+            }
+            AtomView::Var(variable) => {
+                let symbol = variable.get_symbol();
+                if let UserData::Atom(payload) = symbol.get_data() {
+                    pending.push(SourceMetadataVisit::Enter(symbol, payload));
+                }
+                true
+            }
+            _ => true,
+        };
+        if matches!(value, AtomView::Num(_) | AtomView::Var(_)) {
+            return check(value);
+        }
+        let tree =
+            tree.get_or_insert_with(|| AtomTreeIterator::new(value, MatchSettings::default()));
+        tree.reset(value);
+        iter::from_fn(|| tree.next_into(None)).all(check)
+    }
+
+    fn index_diagnostic_is_intrinsic(index: AtomView<'_>) -> bool {
+        if AbstractIndex::from_named_source(index).is_some() {
+            return true;
+        }
+        // Cooking may print a rejected index before falling back to reversible
+        // encoding. Unlike canonical printing, this diagnostic uses both
+        // function and variable printers. It sees syntax, not symbol metadata.
+        let check = |node: AtomView<'_>| {
+            node.get_symbol()
+                .is_none_or(|symbol| symbol.get_print_function().is_none())
+        };
+        if matches!(index, AtomView::Num(_) | AtomView::Var(_)) {
+            return check(index);
+        }
+        let mut tree = AtomTreeIterator::new(index, MatchSettings::default());
+        iter::from_fn(|| tree.next_into(None)).all(check)
+    }
+
     fn intrinsic_head_with_metric(symbol: Symbol, metric: &mut Option<Symbol>) -> bool {
         #[cfg(test)]
         {
@@ -4213,6 +4344,12 @@ impl InterfaceInference {
 
         Ok(())
     }
+}
+
+// Payloads belong to Symbolica's registry. The worklist owns no atom data.
+enum SourceMetadataVisit {
+    Enter(Symbol, &'static Atom),
+    Leave(Symbol),
 }
 
 #[derive(Default)]
@@ -5906,6 +6043,29 @@ pub(crate) mod tests {
         assert_eq!(result.structure, source.structure);
         assert!(!result.reduction_observations().is_terminal_polynomial());
         assert_ne!(result.reduction_observations().identity_candidates(), 0);
+    }
+
+    #[test]
+    fn repeatable_admission_proves_shared_metadata_once() {
+        let pair = symbol!("repeatable_admission_metadata_pair");
+        let mut payload = Atom::one();
+        for level in 0..12 {
+            let owner = symbol!(
+                format!("repeatable_admission_metadata_{level}"),
+                data = UserData::Atom(
+                    FunctionBuilder::new(pair)
+                        .add_arg(&payload)
+                        .add_arg(&payload)
+                        .finish()
+                )
+            );
+            payload = Atom::var(owner);
+        }
+        INTRINSIC_HEAD_CHECKS.with(|n| n.set(0));
+        assert!(InterfaceInference::admission_is_repeatable(
+            payload.as_view()
+        ));
+        assert_eq!(INTRINSIC_HEAD_CHECKS.with(|n| n.get()), 12);
     }
 
     #[test]

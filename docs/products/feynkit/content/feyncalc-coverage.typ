@@ -827,7 +827,7 @@ The local kinetic, mass, gauge-fixing and vertex operators are explicit model
 inputs, as in the reference's QED model. Symbolica expands their bare field
 and parameter factors through first order in $a_4$. The normalized model
 stores the resulting rules with a separate `CT` coupling order. Existing
-`Process.generate_diagrams` generates two electron, three photon and one vertex
+`Process.amplitude(...).generate().build()` generates two electron, three photon and one vertex
 counterterm diagrams at topological loop count zero and `CT=1`. Setting
 `CT=0` removes them. Bound `max_vertices` explicitly: two-point insertions do
 not increase the loop count. Shared Dirac projection of these actual graph
@@ -1105,14 +1105,11 @@ a ratio. The two diagrams contribute, in units of $a_4$ relative to the tree,
 $ frac(C_A xi,8epsilon) quad "and" quad frac(3C_A xi,8epsilon). $
 Their sum is $C_A xi/(2epsilon)$ and vanishes in Landau gauge.
 
-The shared SM model uses the antighost-derivative `UUV1` rule `P(3,2)` for
-the ordered fields `[ghost, antighost, vector]`, as derived in the
-#developer-link("sm-conventions-audit", "sm-conventions-audit.typ", "SM conventions audit").
-With physical momenta $P_0=P_1+P_2$, the open tree tensor is
-$-g_s f(a,b,c)(P_0-P_1)_mu$ for an incoming ghost and
-$-g_s f(a,b,c)(P_0)_mu$ for an incoming antighost. Both FeynKit and GammaLoop
-consume this rule; the notebook only specializes the gluon propagator's
-gauge parameter. Shared graph finalization remaps
+The shared SM model supplies the canonical UFO `UUV1` rule
+`P(3,2) + P(3,3)`, equal to $-p_1$ when all vertex momenta are incoming.
+Both FeynKit and GammaLoop consume that rule, which FeynKit instantiates as the
+shorter $-p_1$ by momentum conservation; the notebook only specializes the
+gluon propagator's gauge parameter. Shared graph finalization remaps
 indices inside momentum arguments before transporting their momentum carriers.
 Each signed carrier is transported once, including when a sign change causes
 a product to collapse. This preserves linearity of sums for incoming neutral
@@ -1120,10 +1117,10 @@ vectors as well as the charged-vector and ghost crossings.
 
 The model correction was also validated in all three crossings of the twelve
 electroweak and one QCD SM interactions using `UUV1`: 36 electroweak and three
-QCD cases. Those checks compare the generated tensor with the declared
-antighost momentum, retain the original UFO particle order and couplings and the QCD
-structure-constant sign, and check 15 additional Lorentz-linearity probes.
-They use the portable SM fixture without an external MadGraph installation.
+QCD cases. Those checks compared the generated tensor, particle order and
+couplings with the original UFO convention, retained the QCD
+structure-constant sign, and passed 15 additional Lorentz-linearity probes.
+They used the portable SM fixture without an external MadGraph installation.
 
 The vertex workflow reuses graph UV expansion, Spenso/Idenso color algebra,
 vacuum tensor reduction and native IBP. The two integral targets $I(2)$ and

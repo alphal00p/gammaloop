@@ -9,9 +9,10 @@ use std::iter;
 use std::sync::Arc;
 
 use feynkit_amplitude::SpinSum;
-use feynkit_generator::{GenerationOptions, GenerationType, Process};
+use feynkit_generator::{GenerationType, Loops, NumeratorOptions, Process, Run, TopologyRules};
+use feynkit_graph::FeynmanDiagram;
 use feynkit_graph::expressions::evaluate_overall_factor;
-use feynkit_graph::{FeynmanDiagram, symbols};
+use feynkit_kinematics::symbols as kinematics_symbols;
 use feynkit_model::Model;
 use idenso::dirac::GammaSimplifySettings;
 use idenso::tensor::{AlgebraSettings, ContractSettings, SymbolicTensor};
@@ -44,19 +45,17 @@ impl Decay {
     /// with physical spin sums on the sewn initial state, evaluated at the
     /// physical decay kinematics.
     fn spin_summed_forward_numerator(&self, model: &Arc<Model>) -> Atom {
+        let run = Run::default().threads(1);
         let generated = Process::new([self.initial], self.finals)
-            .generate_cross_section(
-                model.clone(),
-                &GenerationOptions::default()
-                    .with_loop_count(1, 1)
-                    .unwrap()
-                    .threads(1)
-                    .max_vertices(2),
-            )
+            .cross_section(Loops::forward(1..=1))
+            .with_topology(TopologyRules::new().with_max_vertices(2))
+            .generate(Arc::clone(model), &run)
+            .unwrap()
+            .build(&NumeratorOptions::default(), &run)
             .unwrap();
-        assert!(!generated.diagrams.is_empty());
+        assert!(!generated.diagrams().is_empty());
         let value = generated
-            .diagrams
+            .diagrams()
             .iter()
             .map(|diagram| self.forward_numerator(model, diagram))
             .fold(Atom::Zero, |sum, term| sum + term)
@@ -106,7 +105,7 @@ impl Decay {
                         panic!(
                             "{} is not a final state of {}",
                             particle.name,
-                            diagram.name()
+                            diagram.name().unwrap_or("<unnamed>")
                         )
                     })
             };
@@ -154,7 +153,7 @@ impl Decay {
                 .unwrap()
                 .apply(
                     &projector,
-                    &symbols::momentum().call(edge.0),
+                    &kinematics_symbols::momentum().call(edge.0),
                     edge.0,
                     None,
                     None,
@@ -164,6 +163,7 @@ impl Decay {
         let factor = evaluate_overall_factor(diagram.overall_factor().as_view());
         let integrand = diagram
             .numerator()
+            .unwrap()
             .multiply(diagram.numerator_prefactor())
             .unwrap()
             .multiply(&SymbolicTensor::infer(projector).unwrap())
@@ -195,8 +195,16 @@ impl Decay {
             for ((right, right_physical, _), right_sign) in edges.iter().zip(&orientations) {
                 let dot = function!(
                     SPENSO_TAG.dot,
-                    function!(symbols::momentum(), *left, symbol!("sign_test::left___")),
-                    function!(symbols::momentum(), *right, symbol!("sign_test::right___"))
+                    function!(
+                        kinematics_symbols::momentum(),
+                        *left,
+                        symbol!("sign_test::left___")
+                    ),
+                    function!(
+                        kinematics_symbols::momentum(),
+                        *right,
+                        symbol!("sign_test::right___")
+                    )
                 );
                 let invariant = Atom::num((
                     left_sign * right_sign * gram[*left_physical][*right_physical],
@@ -205,8 +213,16 @@ impl Decay {
                 value = value.replace(dot.to_pattern()).with(invariant.to_pattern());
                 let metric = function!(
                     ETS.metric,
-                    function!(symbols::momentum(), *left, symbol!("sign_test::left___")),
-                    function!(symbols::momentum(), *right, symbol!("sign_test::right___"))
+                    function!(
+                        kinematics_symbols::momentum(),
+                        *left,
+                        symbol!("sign_test::left___")
+                    ),
+                    function!(
+                        kinematics_symbols::momentum(),
+                        *right,
+                        symbol!("sign_test::right___")
+                    )
                 );
                 value = value
                     .replace(metric.to_pattern())
@@ -248,7 +264,7 @@ impl Decay {
             "{} > {:?}: {} particles {:?} factor {factor} => {value}",
             self.initial,
             self.finals,
-            diagram.name(),
+            diagram.name().unwrap_or("<unnamed>"),
             diagram
                 .edges()
                 .map(|(_, _, d)| model.particle_by_id(d.particle).unwrap().name.as_str())
@@ -257,7 +273,7 @@ impl Decay {
         assert!(
             matches!(value.as_view(), AtomView::Num(_)),
             "{} did not reduce to a number:\n{value}\nfrom\n{integrand}",
-            diagram.name()
+            diagram.name().unwrap_or("<unnamed>")
         );
         value
     }

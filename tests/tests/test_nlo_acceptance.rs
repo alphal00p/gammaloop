@@ -14,3 +14,6 @@ mod gamma_star_ddx;
 
 #[path = "test_nlo_acceptance/gamma_star_ttx.rs"]
 mod gamma_star_ttx;
+
+#[path = "test_nlo_acceptance/roles.rs"]
+mod roles;

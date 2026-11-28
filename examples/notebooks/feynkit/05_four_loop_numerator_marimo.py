@@ -49,7 +49,16 @@ with app.setup(hide_code=True):
 
     import marimo as mo
     from symbolica import S
-    from symbolica.community.hepkit import Model
+    from symbolica.community.graph import Bridges
+    from symbolica.community.hepkit import (
+        Loops,
+        Model,
+        Naming,
+        NumeratorOptions,
+        Restrict,
+        TopologyRules,
+        Veto,
+    )
     from symbolica.community.tensor import TensorExpression
 
 
@@ -94,9 +103,20 @@ def _():
 def _():
     model = Model.qcd()
 
-    process = model.process(["g"], ["g"], particle_veto=["u", "c", "s", "t", "b"])
-
-    generation_result = process.generate_diagrams(loops=4)
+    process = model.process(["g"], ["g"])
+    _request = process.amplitude(
+        loops=Loops.total(4),
+        restrict=Restrict().exclude_particles(["u", "c", "s", "t", "b"]),
+        topology=TopologyRules(
+            bridges=Bridges.one_pi_in_loops(),
+            self_energies=Veto.all(),
+            tadpoles=Veto.all(),
+            snails=Veto.massless(),
+        ),
+    )
+    generation_result = _request.generate().build(
+        NumeratorOptions(naming=Naming.named("D"))
+    )
     generation_result.report
     return generation_result, model, process
 
