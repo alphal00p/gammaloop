@@ -1175,8 +1175,7 @@ pub fn parse_spec_with_model(
         (Range::Unrestricted, Range::Unrestricted)
     };
     cuts.blobs = SpecArgs::range_or(&args.n_cut_blobs, "--n-cut-blobs", blobs)?;
-    cuts.spectators =
-        SpecArgs::range_or(&args.n_cut_spectators, "--n-cut-spectators", spectators)?;
+    cuts.spectators = SpecArgs::range_or(&args.n_cut_spectators, "--n-cut-spectators", spectators)?;
     cuts.sewn_tadpoles = args.filter_cross_section_tadpoles.unwrap_or(false);
     cuts.symmetrize_left_right =
         kind == GenerationType::CrossSection && args.symmetrize_left_right_states.unwrap_or(false);
