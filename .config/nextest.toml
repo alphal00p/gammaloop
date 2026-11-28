@@ -386,8 +386,8 @@ path = "junit.xml"
 store-success-output = true
 
 # Main can shard this complement of the fast lane from the same native archive.
-# The two ci_validation cases are the exceptions; they exceed a partition's
-# two-hour deadline and run in the scheduled long validation instead.
+# The exceptions are the ci_validation cases, which run in the scheduled long
+# validation, and the manual_validation case, which no CI job runs.
 [profile.ci_slow]
 inherits = "ci_full"
 default-filter = '''
@@ -432,7 +432,6 @@ test(=gamma_star_ttx::gamma_star_ttx_os_nlo_matches_the_analytic_inclusive_cross
     test(=scalar_3l_cross_section_inspects::slow::quartic_energy_numerators::scalar_3l_cross_section_gl16_quartic_energy_inspects_match::q7_quartic) or
     test(=inspect::slow::test_qqx_aaa_ir_subtracted_inspect) or
     test(=integrations::slow::test_integrate_dotted_bubble) or
-    test(=photonic::slow::photonic_amplitudes) or
     test(=profile_bulk::slow::box_4e_self_energy_bulk_profile_passes) or
     test(=slow::aa_aa_2l_gl00_matches_across_local_uv_routes) or
     test(=slow::aa_aa_2l_gl00_uv_profile_and_rich_inspect) or
@@ -491,17 +490,17 @@ threads-required = "num-test-threads"
 path = "junit.xml"
 store-success-output = true
 
-# Scheduled long validation: the two integration cases that exceed a long
-# partition's two-hour deadline. Each runs as its own job with the deadline
-# below; `just test-validation` runs them locally. Keep this list, the
-# overrides, the Nix checks and the workflow matrix in step. See
+# Scheduled long validation: the two integration cases that exceed or nearly
+# exhaust a long partition's two-hour deadline. Each runs as its own job with
+# the deadline below; `just test-validation` runs them locally. Keep this list,
+# the overrides, the Nix checks and the workflow matrix in step. See
 # docs/architecture/ci.typ.
 [profile.ci_validation]
 inherits = "ci_full"
 default-filter = '''
 package(=gammaloop-integration-tests) and (
     (binary(=uv) and test(=slow::aa_aa_3l_gl262_matches_across_local_uv_routes)) or
-    (binary(=test_runs) and test(=integrations::slow::scalar_mercedes_with_extra_loop))
+    (binary(=test_runs) and test(=photonic::slow::photonic_amplitudes))
 )
 '''
 
@@ -515,13 +514,27 @@ package(=gammaloop-integration-tests) and (
 filter = "package(=gammaloop-integration-tests) and binary(=uv) and test(=slow::aa_aa_3l_gl262_matches_across_local_uv_routes)"
 slow-timeout = { period = "30m", terminate-after = 11, on-timeout = "fail" }
 
-# The Mercedes graph with one extra loop integrates three masses (#328).
-# PLACEHOLDER deadline until its routed tropical sampling is measured.
+# The photonic amplitudes took 6,167 s and 5,868 s on the development host. Main's long-4
+# totals imply about 5,900-6,500 s on CI: 82-90 % of a partition's deadline.
+# The 160-minute deadline adds about 50 % headroom over the upper estimate.
 [[profile.ci_validation.overrides]]
-filter = "package(=gammaloop-integration-tests) and binary(=test_runs) and test(=integrations::slow::scalar_mercedes_with_extra_loop)"
-slow-timeout = { period = "60m", terminate-after = 5, on-timeout = "fail" }
+filter = "package(=gammaloop-integration-tests) and binary(=test_runs) and test(=photonic::slow::photonic_amplitudes)"
+slow-timeout = { period = "20m", terminate-after = 8, on-timeout = "fail" }
 
 [profile.ci_validation.junit]
+path = "junit.xml"
+store-success-output = true
+
+# Manual validation only; no CI job selects this profile. The Mercedes graph with
+# one extra loop integrates three masses and cannot resolve its analytic target
+# within any CI budget (#328). Run it with `just test-manual-validation`; it
+# reports every hour and has no deadline.
+[profile.manual_validation]
+inherits = "ci_full"
+default-filter = "package(=gammaloop-integration-tests) and binary(=test_runs) and test(=integrations::slow::scalar_mercedes_with_extra_loop)"
+slow-timeout = { period = "60m" }
+
+[profile.manual_validation.junit]
 path = "junit.xml"
 store-success-output = true
 
