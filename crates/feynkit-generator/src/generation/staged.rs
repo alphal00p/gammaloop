@@ -960,6 +960,11 @@ impl Request {
             diagrams.push(diagram);
             Ok(())
         })?;
+        report.spectator_only_count = search
+            .resolved
+            .spectator_only
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .into();
         let classes = OrderClasses::resolve(self, diagrams.iter().map(|d| d.orders.clone()));
         if let Some(classes) = &classes {
             diagrams.retain(|diagram| classes.retained(classes.class(&diagram.orders)));

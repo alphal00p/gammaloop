@@ -912,6 +912,42 @@ impl Request {
         self.process
             .validate_covariant_cut_restrictions(model, &self.restrictions, self.kind)
     }
+    /// Reject cross-section state requests that no Cutkosky cut can satisfy.
+    ///
+    /// Vacuum cross sections (no initial states) are generated without cut filtering, so a
+    /// final state or a cut-amplitude filter would be silently ignored. Graph-scope ranges such
+    /// as the blob and spectator ranges stay valid. With initial states, an empty final state
+    /// matches only unresolved cut content, so perturbative orders must admit a particle.
+    /// As on the stack, generation checks this, not request validation, so a request can
+    /// still be parsed, named and stored.
+    pub(crate) fn validate_cross_section_states(
+        &self,
+        model: &Model,
+    ) -> Result<(), GenerationError> {
+        if self.kind != GenerationType::CrossSection {
+            return Ok(());
+        }
+        let empty_final_state = self
+            .process
+            .outgoing_alternatives()
+            .iter()
+            .all(Vec::is_empty);
+        if self.process.incoming().is_empty() {
+            if !empty_final_state {
+                return Err(GenerationError::VacuumCrossSectionFinalState);
+            }
+            if self.cuts.amplitude != CutAmplitude::default() {
+                return Err(GenerationError::VacuumCutAmplitudeFilters);
+            }
+        } else if empty_final_state
+            && crate::generation::unresolved_cut_content(model, self)?.is_none_or(|unresolved| {
+                unresolved.maximum_multiplicity == 0 || unresolved.particles.is_empty()
+            })
+        {
+            return Err(GenerationError::EmptyCrossSectionFinalStates);
+        }
+        Ok(())
+    }
     pub(crate) fn validate(&self) -> Result<(), GenerationError> {
         self.process.validate()?;
         let correct = matches!(
