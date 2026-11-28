@@ -2513,7 +2513,7 @@ fn evaluate_prepared(
             Atom::num(0)
         ));
     }
-    let mut caller = vacuum::to_caller_notation(&caller_view, &vakint_value);
+    let mut caller = vacuum::to_caller_notation_checked(&caller_view, &vakint_value)?;
     let vakint_value = match coefficients {
         None => vakint_value,
         Some(coefficients) => {
@@ -3240,7 +3240,7 @@ fn lower_staged(
         // C_j that is not a rational function of ε (`Err`)
         let mut coefficient_valuation: std::result::Result<i64, String> = Ok(0);
         for ((placeholder, tensor), weight) in prepared.tensors.iter().zip(&prepared.weights) {
-            let caller = vacuum::to_caller_notation(&view, tensor).expand();
+            let caller = vacuum::to_caller_notation_checked(&view, tensor).map_err(refused)?.expand();
             if let Some(coefficient) = coefficient.as_mut() {
                 // the kinematic invariants of C_j enter the table
                 let scalar = linear::staged_coefficient(
