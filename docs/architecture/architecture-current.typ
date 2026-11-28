@@ -272,6 +272,8 @@ registered in declaration order, followed by coupling names in model order,
 before their expressions are parsed. Coupling expansion matches both names
 and replacement expressions literally. Propagator lookup, including
 antiparticle orientation, belongs to the model and is reused by generation.
+Accepted conjugate names exclude the literal `UFO::{}::complexconjugate` placeholder
+alias.
 The model lazily caches the fingerprint of its canonical definition, including qualified
 symbol names and function attributes. Model edits invalidate that cache; interchange
 printing remains a separate concern. Native Typst labels and shared particle line styles
@@ -310,6 +312,7 @@ native `Orders`, `Restrict`, `TopologyRules`, `Cuts` and `Symmetrize` values.
 `Classes` is an execution-only `Run` policy, not persisted `Request` data. Loops are explicit
 for every request, including vacuum requests. Both languages use the same minimal defaults;
 there are no Python-only topology presets or keyword-to-filter translators.
+Python count inputs reject booleans in scalar and container forms.
 
 `Request.generate` performs complete physics preparation while retaining compact diagrams and
 shared skeleton storage. `Request.count` uses the same physical acceptance with exact integer
@@ -331,6 +334,14 @@ starts with multiplicity one, and rejected partners contribute no multiplicity. 
 and counting use the same exact orbit keys without rerunning hooks on transformed images.
 Generation without pruning hooks retains its existing orbit admission.
 
+Generation exposes signed loop routing, strict selector diagnostics, execution-only
+`Classes` and class-aware callback deferral. Ghost CP partners are declared by the model;
+generation does not derive a general CP property from them. Discovery diagrams and
+skeletons share their original `Vec` owners through routing and building. A collapsed
+grouping releases the preparations, while `Grouping::None` retains them. Because sharing
+can keep spare discovery capacity alive after a caller drops discovery early, it is not a
+general memory saving.
+
 Numerical numerator preparation restricts symbolic contraction to color;
 complete Lorentz contraction follows momentum sampling. Canonical comparison
 retains its symbolic tensor view and honors the concrete-color option even
@@ -340,6 +351,10 @@ its argument remains a model/color scalar. Vanishing weighted classes are
 removed before cut transport, while surviving provenance retains original
 source identities. Graph numerator products and powers are not distributed by
 these scalar-normalization operations.
+
+An explicit-leg slash source uses the same all-incoming momentum as `P` on that leg. An
+empty sum of active couplings is zero, and active symbolic couplings remain admitted.
+Sewn pairs require matching normalized particle species.
 
 The execution-only `Run` field-search policy `Classes::Auto` first assigns safe directed-line flavour
 classes, then refines them to exact particles; `Classes::None` retains direct particle search.
@@ -359,7 +374,9 @@ only live nodes: an absorbed node slot cannot be read or assigned a numerator be
 and callers follow the compaction remap for renumbered vertices. Local
 numerator fragments stay attached to their edges and vertices; an explicitly supplied
 aggregate is checked against them. Validation and routing certificates are cached and
-invalidated at their owning edit boundaries. The `u128` automorphism order records
+invalidated at their owning edit boundaries. `FeynmanDiagram::validate` compares
+materialized ordered interaction signatures, besides the dense vertex inventory, endpoint
+checks, the dummy-gap guard and partition validation. The `u128` automorphism order records
 provenance; the symbolic overall factor already carries the physical weight.
 
 Three hereditary/terminal hooks use typed Linnet views: `prune_skeletons`, `prune_dressings`,
@@ -471,7 +488,10 @@ of half-edge `h`, with model slots counted from one. Native local zero is valid
 and serializes as `hedge(h)`; it is not model slot one. Ordinary import performs
 no automatic zero-based conversion. Explicit legacy chart conversion is a
 separate source operation. The finalization source map transports fragments and
-attributes. Runtime operations resolve particle and rule identifiers through the
+attributes. The graph owner shares immutable fragments and exports the finalization map
+for deferred tensor transport. During finalization only the exact crate-static `ONE`
+skips fragment translation; independent scalar ones and hidden index history are still
+translated. DOT import borrows vertex and edge tensors and keeps their interface checks. Runtime operations resolve particle and rule identifiers through the
 canonical model rather than retaining a second model representation.
 Process-level projector owners are external-leg labels. Both the generator and
 the current model-aware CLI retain the native slot spelling; the generator
@@ -523,6 +543,24 @@ that same carrier. Reduced-graph composition, color algebra and later UV operati
 it directly. `get_single_atom` is an explicit decoded expression view for
 exports, diagnostics and external algebra consumers, rather than the handoff
 between typed generation stages.
+
+JSON and DOT export reject source notation that would lose retained explicit-index
+collision history across aggregate, prefactor, projector, vertex and edge carriers: exact
+collision keys, totals and independent base and dual bounds must match, while the
+first-observed variance alone is ignored. This is not a full tensor identity check.
+Reversible index aliases are normalized through the source codec and the checked index
+transport before the comparison. Injectivity, exact collision counts and independent bounds
+are still required, and hidden history and alias collapse are rejected. DOT export reuses
+the checked snapshot's local notation in the same iteration order.
+
+JSON and annotated DOT record `numerator_source = derived | explicit`. Derived imports
+reconstruct the checked local edges, then the vertices. Export compares the exact collision
+history of the complete reconstructed local product and checks alias injectivity across it,
+including unchanged and hidden index identities; the aggregate expression and interface are
+an independently checked value and port summary. Explicit aggregates and every local
+factor, prefactor and projector keep independent source-reconstruction checks and
+hidden-history rejection, and global factors are checked independently. Runtime DOT is
+outside this source check.
 
 The generator's model-bound numerator cache retains admitted templates for rules
 whose explicit index identities can be localized injectively. Instantiation
@@ -1783,6 +1821,10 @@ cross-section version 20.
   incompatible predecessors and are rejected before model parsing, Symbolica
   import or process decoding; regenerate states from their run cards or source
   recipes.
+- Graph artifacts without numerator provenance keep the legacy explicit meaning, and an
+  omitted DOT numerator still means one; unknown provenance modes fail. Current readers
+  accept legacy artifacts; older readers do not support derived artifacts, whose
+  provenance they would silently ignore.
 - Version 24 stores the full physical cut inventory, ordered CFF/LTD
   representation payloads and generated fixed OS frames together. Graphs carry
   a structural fingerprint and rebind to the state’s `model.json` on load. Cross sections select cuts from the full inventory on each
