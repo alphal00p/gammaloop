@@ -697,6 +697,76 @@ fn closed_ghost_loops_preserve_statistics_weights() -> Result<()> {
 }
 
 #[test]
+fn grouping_keeps_the_weight_of_massive_multi_loop_requests() -> Result<()> {
+    let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
+    let test_name = "grouping_keeps_the_weight_of_massive_multi_loop_requests";
+    let mut cli = get_test_cli(
+        None,
+        get_tests_workspace_path().join(test_name),
+        Some(test_name.to_string()),
+        true,
+    )?;
+    cli.run_command("import model sm-light_quarks_massless.json")?;
+    // Distinct massive propagator classes in one loop can be routed through
+    // different loop-basis positions in equal topologies. Numerators compared
+    // at those positions looked proportional or opposite, so groups were
+    // formed with wrong ratios and "cancelling" pairs of nonzero graphs were
+    // removed. Every printed ratio of these requests is 1.
+    let total = |summary: String| summary.rsplit(" = ").next().unwrap_or_default().to_owned();
+    let entries = |summary: &str| summary.split(" | ").next().unwrap_or_default().to_owned();
+    for (process, grouped_total, grouped_entries) in [
+        // The two orientations of a charged G+/W loop are equal integrands
+        // after the loop relabelling that maps their propagators onto each
+        // other; they merge, and nothing cancels. Before: 47 entries, 163/6.
+        (
+            "{} > {} | H W+ W- G+ G- [{3}] --max-n-bridges 0 --number-of-factorized-loop-subtopologies 1 1",
+            None,
+            Some("47"),
+        ),
+        // No graph is zero and no class cancels. Before: 12 nonzero graphs
+        // dropped, total 2069/12.
+        ("H > H | H W+ W- G+ G- [{2}]", None, None),
+        // Beyond the ungrouped 1403/4: eight one-particle-reducible graphs of
+        // weight -1 are odd under the reversal of their G+ loop and integrate
+        // to zero, and three cancelling classes carry scalar weights 4, -4 and
+        // -4. Before: 32 nonzero graphs dropped.
+        (
+            "Z > Z | a Z W+ W- H G0 G+ G- ghA ghA~ ghZ ghZ~ ghWp ghWp~ ghWm ghWm~ [{2}]",
+            Some("1451/4"),
+            None,
+        ),
+    ] {
+        let ungrouped = total(feyngen_str(
+            &mut cli,
+            "amp",
+            &format!("{process} --numerator-grouping no_grouping"),
+            false,
+        )?);
+        for grouping in [
+            "group_identical_graphs_up_to_sign",
+            "group_identical_graphs_up_to_scalar_rescaling",
+        ] {
+            let grouped = feyngen_str(
+                &mut cli,
+                "amp",
+                &format!("{process} --numerator-grouping {grouping} --numerical-samples-seed 3"),
+                false,
+            )?;
+            if let Some(expected) = grouped_entries {
+                assert_eq!(entries(&grouped), expected, "{process} {grouping}");
+            }
+            assert_eq!(
+                total(grouped),
+                grouped_total.map_or_else(|| ungrouped.clone(), str::to_owned),
+                "{process} {grouping}"
+            );
+        }
+    }
+    integration_tests::clean_test(&cli.cli_settings.state.folder);
+    Ok(())
+}
+
+#[test]
 fn numerator_grouping_preserves_values_across_worker_counts() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
     use gammaloop_api::commands::inspect::Inspect;
