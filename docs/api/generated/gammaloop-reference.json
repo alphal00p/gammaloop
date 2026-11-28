@@ -9475,7 +9475,7 @@
           "value_names": [
             "ALLOW_SYMMETRIZATION_OF_EXTERNAL_FERMIONS_IN_AMPLITUDES"
           ],
-          "help": "Permit external fermion permutations when identifying equivalent amplitudes",
+          "help": "Permit permutations of external fermions and ghosts when identifying equivalent amplitudes",
           "required": false,
           "positional": false,
           "index": null,
@@ -10924,7 +10924,7 @@
           "value_names": [
             "ALLOW_SYMMETRIZATION_OF_EXTERNAL_FERMIONS_IN_AMPLITUDES"
           ],
-          "help": "Permit external fermion permutations when identifying equivalent amplitudes",
+          "help": "Permit permutations of external fermions and ghosts when identifying equivalent amplitudes",
           "required": false,
           "positional": false,
           "index": null,
