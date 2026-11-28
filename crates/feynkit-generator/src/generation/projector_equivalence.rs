@@ -13,10 +13,16 @@ use super::cases::Case;
 use super::*;
 
 /// The projector of `graph` in process labels: every external state's carrier and half-edge
-/// index name its external leg.
-fn supplied_projector(generator: &Generator, graph: &GeneratedGraph) -> Atom {
+/// index name its external leg. A cross section also closes the colors of each sewn initial
+/// state between its incoming leg and its outgoing copy.
+fn supplied_projector(generator: &Generator, graph: &GeneratedGraph, kind: GenerationType) -> Atom {
     let mut projector = Atom::one();
-    for (_, external, _) in graph.externals() {
+    let externals = graph.externals().map(|(_, external, _)| external).collect::<Vec<_>>();
+    let incoming = externals
+        .iter()
+        .filter(|external| external.state == ExternalState::Incoming)
+        .count();
+    for external in &externals {
         if let Some(factor) = generator
             .external_state_factor(
                 external.particle,
@@ -27,6 +33,11 @@ fn supplied_projector(generator: &Generator, graph: &GeneratedGraph) -> Atom {
             .unwrap()
         {
             projector *= factor;
+        }
+        if kind == GenerationType::CrossSection && external.state == ExternalState::Incoming {
+            projector *= generator
+                .external_color_sum(external.particle, [external.index + incoming, external.index])
+                .unwrap();
         }
     }
     projector
@@ -117,7 +128,7 @@ fn check(name: &str) -> usize {
                     )
                     .unwrap()
             };
-            let projector = supplied_projector(&generator, &topology.graph);
+            let projector = supplied_projector(&generator, &topology.graph, case.kind);
             let automatic = diagram(&options);
             let supplied = diagram(&options.clone().with_projector(projector));
             assert_ne!(
