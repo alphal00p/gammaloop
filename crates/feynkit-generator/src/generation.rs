@@ -155,6 +155,18 @@ pub enum GenerationError {
         "symmetrize_initial exchanges the two identical beams of a 2 -> X cross section, but this process has {incoming} incoming particles with a repeated species, which no Lorentz transformation permutes"
     )]
     UnsupportedBeamSymmetrization { incoming: usize },
+    #[error(
+        "a vacuum cross section (no initial states) has no Cutkosky cut, so its final state must be empty"
+    )]
+    VacuumCrossSectionFinalState,
+    #[error(
+        "a vacuum cross section (no initial states) has no Cutkosky cut, so cut-amplitude filters cannot apply"
+    )]
+    VacuumCutAmplitudeFilters,
+    #[error(
+        "every cross-section final-state alternative is empty; without non-zero perturbative orders admitting massless unresolved particles, no s-channel cut can match it"
+    )]
+    EmptyCrossSectionFinalStates,
     #[error("generation thread count must be greater than zero, received {0}")]
     InvalidThreadCount(usize),
     #[error("numerator grouping requires canonical comparison or at least one numerical sample")]
@@ -308,6 +320,11 @@ pub struct GenerationReport {
     /// Sources removed as zeros by numerator filtering/grouping stages that have run. Sources
     /// rejected by routed selection are never constructed and do not contribute to this count.
     pub zero_numerator_count: BigUint,
+    /// Cross-section graphs that only a spectator cut selects, before numerator filtering.
+    /// Main listed them without a physical cut; a FeynKit cross-section diagram needs one, so
+    /// they are dropped from the output and counted here.
+    #[serde(default)]
+    pub spectator_only_count: BigUint,
     pub completed: bool,
 }
 
@@ -1845,6 +1862,7 @@ impl Generator {
         observe_dressing: impl Fn(&GenerationDressingView<'_>, bool) + Send + Sync + 'static,
     ) -> Result<PreparedSearch, GenerationError> {
         request.validate_in(&self.model)?;
+        request.validate_cross_section_states(&self.model)?;
         let restrictions = request.restrictions.resolve(&self.model)?;
         let expanded = request.process.clone().with_final_state_alternatives(
             request
@@ -1973,24 +1991,35 @@ impl Generator {
             cut_partitions: Vec::new(),
             topology_threshold_candidates: Vec::new(),
         };
-        if resolved.generation_type == GenerationType::CrossSection {
+        let mut spectator_only = false;
+        // Vacuum graphs have no s-channel cut; as on main, they are kept without cut filtering.
+        if resolved.generation_type == GenerationType::CrossSection && !resolved.incoming.is_empty()
+        {
             let inventory = resolved.cut_partitions(&topology.graph, &self.model, options)?;
             topology.cut_partitions = inventory.physical;
             topology.topology_threshold_candidates = inventory.topology_threshold_candidates;
-            if topology.cut_partitions.is_empty() {
+            if topology.cut_partitions.is_empty() && inventory.spectator.is_empty() {
                 #[cfg(test)]
                 cp_merge_diagnostic::record(
                     || json!({"stage": "reject", "reason": "no_physical_cut"}),
                 );
                 return Ok(None);
             }
-            if !self.retain_cut_amplitude_partitions(&mut topology, options)? {
+            // As on main, any cut within the spectator range selects the graph, but only
+            // spectator-free cuts are physical cuts.
+            let has_physical_cut =
+                Self::retain_cut_amplitude_cuts(&mut topology.cut_partitions, options)?;
+            let mut spectator_cuts = inventory.spectator;
+            if !((has_physical_cut && options.cuts.spectators.contains(0))
+                || Self::retain_cut_amplitude_cuts(&mut spectator_cuts, options)?)
+            {
                 #[cfg(test)]
                 cp_merge_diagnostic::record(
                     || json!({"stage": "reject", "reason": "cut_amplitude"}),
                 );
                 return Ok(None);
             }
+            spectator_only = !has_physical_cut;
             if !resolved.passes_sewn_filter(&topology.graph, options) {
                 #[cfg(test)]
                 cp_merge_diagnostic::record(|| json!({"stage": "reject", "reason": "sewn_filter"}));
@@ -2003,6 +2032,15 @@ impl Generator {
             cp_merge_diagnostic::record(
                 || json!({"stage": "reject", "reason": "vertex_selection"}),
             );
+            return Ok(None);
+        }
+        // Main listed a graph that only a spectator cut selects, with no physical cut. A
+        // FeynKit cross-section diagram needs one, so the graph is dropped here and counted in
+        // `GenerationReport::spectator_only_count`; numerator filters have not run yet.
+        if spectator_only {
+            resolved.spectator_only.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            #[cfg(test)]
+            cp_merge_diagnostic::record(|| json!({"stage": "reject", "reason": "spectator_only"}));
             return Ok(None);
         }
         let grassmann_loop_count = self.closed_fermion_loop_count(&topology.graph, true)?;
@@ -2141,14 +2179,13 @@ impl Generator {
         Ok(graph.vertices().all(|rule| restrictions.vertex(rule)))
     }
 
-    fn retain_cut_amplitude_partitions(
-        &self,
-        topology: &mut ColoredTopology,
+    fn retain_cut_amplitude_cuts(
+        cuts: &mut Vec<DiagramCut>,
         request: &Request,
     ) -> Result<bool, GenerationError> {
         let required = &request.cuts.amplitude;
-        let mut retained = Vec::with_capacity(topology.cut_partitions.len());
-        for partition in topology.cut_partitions.drain(..) {
+        let mut retained = Vec::with_capacity(cuts.len());
+        for partition in cuts.drain(..) {
             let total_loops = partition
                 .left
                 .loop_count
@@ -2164,8 +2201,8 @@ impl Generator {
                 retained.push(partition)
             }
         }
-        topology.cut_partitions = retained;
-        Ok(!topology.cut_partitions.is_empty())
+        *cuts = retained;
+        Ok(!cuts.is_empty())
     }
 
     // Count closed, non-branching fermion components, optionally including ghosts
@@ -3069,7 +3106,11 @@ impl DiagramPair {
 
 #[derive(Default)]
 struct CutPartitionInventory {
+    /// Spectator-free cuts between the sewn attachment nodes, serialized on the diagram.
     physical: Vec<DiagramCut>,
+    /// Cuts through initial-state edges within a bounded spectator range. As on main they only
+    /// select the graph: they are never physical cuts or threshold candidates.
+    spectator: Vec<DiagramCut>,
     topology_threshold_candidates: Vec<DiagramThresholdCandidate>,
 }
 
@@ -3463,6 +3504,8 @@ struct ResolvedProcess {
     symmetrize_final: bool,
     symmetrize_left_right: bool,
     symmetrize_external_fermions: bool,
+    /// Prepared graphs that only a spectator cut selects, dropped for want of a physical cut.
+    spectator_only: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl ResolvedProcess {
@@ -3492,6 +3535,7 @@ impl ResolvedProcess {
             symmetrize_final: options.symmetrization.final_state,
             symmetrize_left_right: options.cuts.symmetrize_left_right,
             symmetrize_external_fermions: options.symmetrization.external_fermions,
+            spectator_only: Arc::default(),
         })
     }
 
@@ -4492,6 +4536,8 @@ impl ResolvedProcess {
         // that topology exactly.
         let mut source = BTreeSet::new();
         let mut target = BTreeSet::new();
+        let mut external_source = Vec::new();
+        let mut external_target = Vec::new();
         for (node_id, neighbours, node) in he_graph.iter_nodes() {
             if let PlainVertex::External(external) = node {
                 let incident = neighbours.collect::<Vec<_>>();
@@ -4506,10 +4552,12 @@ impl ResolvedProcess {
                     ExternalState::Incoming => {
                         source.insert(node_id);
                         source.insert(attachment);
+                        external_source.push(node_id);
                     }
                     ExternalState::Outgoing => {
                         target.insert(node_id);
                         target.insert(attachment);
+                        external_target.push(node_id);
                     }
                 }
             }
@@ -4527,19 +4575,48 @@ impl ResolvedProcess {
         let blob_range = options.cuts.blobs;
         let spectator_range = options.cuts.spectators;
 
-        let validate_connectivity = |subgraph: &SuBitGraph| {
+        // Count the blobs and spectators of one cut side. A component with more than one
+        // included half-edge is a blob; a singleton is the external half-edge of an
+        // initial-state edge crossed by the cut, a spectator.
+        let side_shape = |subgraph: &SuBitGraph| {
             let mut blobs = 0;
             let mut spectators = 0;
             for component in he_graph.connected_components(subgraph) {
-                // A component with more than one included half-edge is a blob;
-                // a singleton component is a spectator.
                 if component.n_included() > 1 {
                     blobs += 1;
                 } else {
                     spectators += 1;
                 }
             }
+            (blobs, spectators)
+        };
+        // As on main, the spectator range never filters the physical, spectator-free cuts.
+        let physical_side = |subgraph: &SuBitGraph| {
+            let (blobs, spectators) = side_shape(subgraph);
+            spectators == 0 && blob_range.contains(blobs)
+        };
+        let spectator_side = |subgraph: &SuBitGraph| {
+            let (blobs, spectators) = side_shape(subgraph);
             blob_range.contains(blobs) && spectator_range.contains(spectators)
+        };
+        // Convert sink-oriented cut half-edges to antiparticles so the content describes the
+        // physical state crossing left to right.
+        let matches_final_state = |cut_left: &SuBitGraph| -> Result<bool, GenerationError> {
+            let mut cut_content = cut_left
+                .included_iter()
+                .map(|hedge| {
+                    let particle = he_graph[[&hedge]];
+                    if matches!(he_graph.flow(hedge), Flow::Sink) {
+                        Ok(model.particle_by_id(particle)?.antiparticle)
+                    } else {
+                        Ok(particle)
+                    }
+                })
+                .collect::<Result<Vec<_>, ModelError>>()?;
+            cut_content.sort();
+            Ok(targets
+                .iter()
+                .any(|target| Self::matches_cut_content(&cut_content, target, unresolved.as_ref())))
         };
 
         let stable_half_edges = |subgraph: &SuBitGraph| {
@@ -4603,27 +4680,7 @@ impl ResolvedProcess {
                         right: stable_half_edges(&right),
                     });
             }
-            if !validate_connectivity(&left) || !validate_connectivity(&right) {
-                continue;
-            }
-            // Convert sink-oriented cut half-edges to antiparticles so the
-            // content describes the physical state crossing left to right.
-            let mut cut_content = cut
-                .iter_left_hedges()
-                .map(|hedge| {
-                    let particle = he_graph[[&hedge]];
-                    if matches!(he_graph.flow(hedge), Flow::Sink) {
-                        Ok(model.particle_by_id(particle)?.antiparticle)
-                    } else {
-                        Ok(particle)
-                    }
-                })
-                .collect::<Result<Vec<_>, ModelError>>()?;
-            cut_content.sort();
-            if !targets
-                .iter()
-                .any(|target| Self::matches_cut_content(&cut_content, target, unresolved.as_ref()))
-            {
+            if !physical_side(&left) || !physical_side(&right) || !matches_final_state(&cut.left)? {
                 continue;
             }
             inventory.physical.push(DiagramCut {
@@ -4631,6 +4688,31 @@ impl ResolvedProcess {
                 left: summarize_side(&left)?,
                 right: summarize_side(&right)?,
             });
+        }
+        // Main counted a spectator when a cut, enumerated with only the degree-one external
+        // vertices fixed, crossed an initial-state edge. Such a cut separates that edge's
+        // attachment from its external vertex, so it is not an s-t cut of the sewn graph and
+        // only selects the graph. It is enumerated for a bounded range admitting spectators;
+        // an unrestricted range keeps the spectator-free default of GammaLoop's main.
+        if matches!(spectator_range.bounds(), (_, Some(max)) if max > 0) {
+            for (left, cut, right) in he_graph.all_cuts_from_ids(&external_source, &external_target)
+            {
+                let cut_half_edges = stable_half_edges(&cut.left);
+                if !cut_half_edges
+                    .iter()
+                    .any(|half_edge| initial_state_edges.contains(&half_edge.edge))
+                    || !spectator_side(&left)
+                    || !spectator_side(&right)
+                    || !matches_final_state(&cut.left)?
+                {
+                    continue;
+                }
+                inventory.spectator.push(DiagramCut {
+                    cut: cut_half_edges,
+                    left: summarize_side(&left)?,
+                    right: summarize_side(&right)?,
+                });
+            }
         }
         // Mirror merging compares inventories before finalization, so equal graphs need
         // equally ordered diagram-level cut and threshold keys.
