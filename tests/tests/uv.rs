@@ -7908,7 +7908,7 @@ bare_uv.total > 0 && bare_uv.resolved > 0 && bare_uv.dod_failures > 0
                 );
                 assert!(
                     fixture_source.contains(
-                        "num = \"1/3*spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(0))),spenso::cof(3,gammalooprs::hedge(1)))\""
+                        "num = \"1/3*spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(0,1))),spenso::cof(3,gammalooprs::hedge(1,1)))\""
                     ),
                     "the top-bubble fixture must close the external fundamental string with delta_i^j/N_c",
                 );
