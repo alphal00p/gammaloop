@@ -1882,7 +1882,9 @@ fn atom_from_count(count: u128) -> Result<Atom, TensorReductionError> {
 mod tests {
     use super::*;
     use crate::CosetType;
-    use feynkit_graph::{DiagramEdge, DiagramVertex, FeynmanDiagramBuilder, NumeratorInterface};
+    use feynkit_graph::{
+        DiagramEdge, DiagramError, DiagramVertex, FeynmanDiagramBuilder, NumeratorInterface,
+    };
     use feynkit_model::Model;
     use idenso::representations::Bispinor;
     use idenso::shorthands::UndoShorthands;
@@ -2659,15 +2661,10 @@ mod tests {
     fn fully_contracted_reduction_preserves_optional_scalar_graph_names() {
         let (k, q, p, _) = vectors();
         let dimension = Atom::var(symbol!("feynkit_tensor_test::D_graph_split"));
-        let mut numerator = Atom::one();
-        for position in 0..4 {
-            let index = Atom::var(symbol!(format!(
-                "feynkit_tensor_test::graph_split_mu{position}"
-            )));
-            let integrated = if position < 2 { k } else { q };
-            numerator *= indexed(integrated, 1, &dimension, &index);
-            numerator *= indexed(p, 1, &dimension, &index);
-        }
+        let outside = compact(p, 1, &dimension);
+        // Author the contracted input as dots so its source has no hidden indices.
+        let numerator = dot(&compact(k, 1, &dimension), &outside).pow(2)
+            * dot(&compact(q, 1, &dimension), &outside).pow(2);
         for name in [None, Some(""), Some("vacuum")] {
             let diagram = diagram_with_numerator(name, numerator.clone());
             let reducer = TensorReducer::new(dimension.clone())
@@ -2736,8 +2733,37 @@ mod tests {
         assert_eq!(graph.numerator().unwrap().expression(), &expected);
         assert_eq!(diagram.projector().expression(), &projector);
         graph.validate().unwrap();
-        FeynmanDiagram::from_json(graph.model_arc(), &graph.to_json().unwrap()).unwrap();
-        FeynmanDiagram::from_dot(graph.model_arc(), &graph.to_dot().unwrap()).unwrap();
+        let term = reduction.terms()[0].expression().unwrap();
+        assert!(
+            graph
+                .numerator()
+                .unwrap()
+                .same_collision_history(&term)
+                .unwrap()
+        );
+        assert!(matches!(
+            graph.to_json(),
+            Err(DiagramError::LossyTensorSourceHistory)
+        ));
+        assert!(matches!(
+            graph.to_dot(),
+            Err(DiagramError::LossyTensorSourceHistory)
+        ));
+
+        // A separately authored scalar contribution has a fresh index scope.
+        let authored = graph
+            .clone()
+            .with_numerator(NumeratorInterface::admit(expected.clone(), None).unwrap())
+            .unwrap();
+        let from_json =
+            FeynmanDiagram::from_json(authored.model_arc(), &authored.to_json().unwrap()).unwrap();
+        let from_dot =
+            FeynmanDiagram::from_dot(authored.model_arc(), &authored.to_dot().unwrap()).unwrap();
+        for restored in [from_json, from_dot] {
+            assert_eq!(restored.numerator().unwrap().expression(), &expected);
+            assert_eq!(restored.numerator_prefactor().expression(), &prefactor);
+            assert_eq!(restored.projector().expression(), &Atom::one());
+        }
     }
 
     #[test]
