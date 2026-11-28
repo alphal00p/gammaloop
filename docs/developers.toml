@@ -264,7 +264,11 @@ anchor = "impl Request {"
 # registration. The architecture limits reproducibility to controlled fresh
 # initialization histories; numerator admission and transport are unchanged.
 # Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
-digest = "31e25177796ba72a013a14efedb78180d87712f7"
+# No-impact attestation 2026-11-26 (fixes from the published stack; pending owner confirmation):
+# symmetrized amplitude orbits carry their leg-permutation multiplicity, forced cuts
+# resolve against the whole routed set before selection, and the report counts
+# spectator-only cross-section graphs. Stage ownership, order and persistence are unchanged.
+digest = "ae23c670c5bcea0bd8a6731eebf7909aff99542e"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -349,7 +353,11 @@ anchor = "pub struct FeynmanDiagram {"
 # symbols::parse_expression_in_scope with the diagram's model while Symbolica's
 # native symbol lookup preserves registered user data; DiagramSerde stores
 # canonical port strings directly and graph ownership is unchanged.
-digest = "b702c243d45a5fdb803a58532256df9ef818b9dc"
+# No-impact attestation 2026-11-26 (fixes from the published stack; pending owner confirmation):
+# threshold-candidate validation recovers the side of removed initial-state crowns and
+# excludes fixed bridges, in this set-based check and its dense twin. FeynmanDiagram
+# ownership, serialization and cut/threshold metadata decoding are unchanged.
+digest = "dac1715ff00fea124e3a9e94c911fc262949549d"
 
 [[section.note.scope]]
 path = "crates/feynkit-tensor/src/lib.rs"

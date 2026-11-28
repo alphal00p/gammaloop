@@ -9409,7 +9409,7 @@
           "value_names": [
             "N_CUT_BLOBS"
           ],
-          "help": "Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut",
+          "help": "Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut. Cross sections default to `1 1`, as on GammaLoop main",
           "required": false,
           "positional": false,
           "index": null,
@@ -9439,7 +9439,7 @@
           "value_names": [
             "N_CUT_SPECTATORS"
           ],
-          "help": "Inclusive minimum and maximum number of spectators on each side of a cross-section cut.\n\nA spectator is an initial-state leg crossed by the cut. A graph selected only through such a cut is stored as a selection-only diagram: it can be listed and exported, but no integrand can be generated from it.",
+          "help": "Inclusive minimum and maximum number of spectators crossing a cross-section cut. Cross sections default to `0 0`, as on GammaLoop main",
           "required": false,
           "positional": false,
           "index": null,
@@ -9508,7 +9508,7 @@
           "value_names": [
             "SYMMETRIZE_INITIAL_STATES"
           ],
-          "help": "Identify graphs related by permutations of identical initial-state particles. A cross section keeps one graph per exchange of its two identical beams, weighted by the number of graphs it stands for; this assumes observables, selectors and beam helicities symmetric under the exchange, and can raise the integration error at equal sample counts. With left/right symmetrization the weights inherit its deviations and can differ from its total too",
+          "help": "Identify graphs related by permutations of identical initial-state particles. A cross section keeps one graph per exchange of its two identical beams, weighted by the number of graphs it stands for; this assumes observables, selectors and beam helicities symmetric under the exchange, and can raise the integration error at equal sample counts. With left/right symmetrization the weights inherit its deviations and can differ from its total too. A cross section with more than two incoming particles and a repeated species is refused: no Lorentz transformation permutes those particles. This is an intentional difference from GammaLoop main, which accepted the request",
           "required": false,
           "positional": false,
           "index": null,
@@ -10858,7 +10858,7 @@
           "value_names": [
             "N_CUT_BLOBS"
           ],
-          "help": "Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut",
+          "help": "Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut. Cross sections default to `1 1`, as on GammaLoop main",
           "required": false,
           "positional": false,
           "index": null,
@@ -10888,7 +10888,7 @@
           "value_names": [
             "N_CUT_SPECTATORS"
           ],
-          "help": "Inclusive minimum and maximum number of spectators on each side of a cross-section cut.\n\nA spectator is an initial-state leg crossed by the cut. A graph selected only through such a cut is stored as a selection-only diagram: it can be listed and exported, but no integrand can be generated from it.",
+          "help": "Inclusive minimum and maximum number of spectators crossing a cross-section cut. Cross sections default to `0 0`, as on GammaLoop main",
           "required": false,
           "positional": false,
           "index": null,
@@ -10957,7 +10957,7 @@
           "value_names": [
             "SYMMETRIZE_INITIAL_STATES"
           ],
-          "help": "Identify graphs related by permutations of identical initial-state particles. A cross section keeps one graph per exchange of its two identical beams, weighted by the number of graphs it stands for; this assumes observables, selectors and beam helicities symmetric under the exchange, and can raise the integration error at equal sample counts. With left/right symmetrization the weights inherit its deviations and can differ from its total too",
+          "help": "Identify graphs related by permutations of identical initial-state particles. A cross section keeps one graph per exchange of its two identical beams, weighted by the number of graphs it stands for; this assumes observables, selectors and beam helicities symmetric under the exchange, and can raise the integration error at equal sample counts. With left/right symmetrization the weights inherit its deviations and can differ from its total too. A cross section with more than two incoming particles and a repeated species is refused: no Lorentz transformation permutes those particles. This is an intentional difference from GammaLoop main, which accepted the request",
           "required": false,
           "positional": false,
           "index": null,
