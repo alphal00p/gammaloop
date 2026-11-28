@@ -53,6 +53,10 @@ python/hepkit_renorm/
     driver.py                 the order loop from a specification to the renormalised model, with the run report
     __main__.py               command line: python -m hepkit_renorm SPEC
     models/sm_one_family.toml the one-family Standard Model of the report
+    flavour.py                flavour (generations > 1): words and structures in the flavour matrices,
+                              flavour-blind evaluation, spurion rotations, the field-renormalisation convention
+    models/sm.toml            the full Standard Model: three families, complex Yukawa matrices
+    models/toy_flavour.toml   a U(1) toy with two generations and two Yukawa matrices (fast test bed)
   tests/                      pytest suite; tests/data holds frozen golden data (see tests/data/README.md);
                               test_independent_*.py + independent_support.py: the independent reviews of MS0/MS1
                               and of MS2-MS7 (own evaluator: Weyl representation, own generators, 62-bit prime;
@@ -517,3 +521,37 @@ Import paths are `hepkit_renorm.<module>`; the names re-exported by `hepkit_reno
   GF(p) with the required roots every identity is exact; rational invariants are reconstructed.
 - Grassmann order lives in the ordered occurrence list, outside Symbolica's commutative product; a density is
   stored as one canonical Symbolica expression, so equal monomials merge and equality is exact.
+
+## Stage D: flavour (generations > 1, complex and matrix parameters)
+
+Design note (binding for the stage D modules): `SCRATCHPAD/automation/stageD/DESIGN.md`. Foundations (step 1):
+
+- **spec**: `generations = N_f`; fermions are flavoured by default, scalars not; `Parameter(real, flavour)`. With
+  `N_f > 1` a `flavour = true` parameter is an `N_f x N_f` matrix `FlavourMatrix(name, row, column)` read off its
+  Yukawa terms: `L` contains `-y(i, j) fbar_i phi P f_j + h.c.`, first index on `fermion_bar` (row), second on
+  `fermion` (column); for the SM the doublet index first. `Model.flavour_matrices`, `is_matrix(name)`,
+  `flavoured_multiplets()`, `scalar_multiplet(name)`. Validation: matrices only in Yukawa terms between flavoured
+  fermions with an unflavoured scalar, typed once; a Yukawa between flavoured fermions needs a matrix. Built-in
+  `builtin_model("sm")` (three families) and `builtin_model("toy_flavour")` (two generations).
+- **flavour** (new): `Letter = (matrix, dagger)`, `Word`, `dagger(word)`, `Structure(chains, traces)` (`degree`,
+  `conjugate()`, `str`), `FlavourAlgebra(model)` (`source`/`target` of a letter, `words(start, end, degree)`,
+  `traces(degree)`, `structures(starts, ends, degree, max_traces)`, `expression(structure, start_labels,
+  end_labels)`, `structure(flavour_factor, start_labels, end_labels) -> (Structure, identity loops)`),
+  `split_flavour(expr)` (terms as flavour factor x flavour-free rest), `flavour_role(model, field)` (`"start"` like
+  `fbar`, `"end"` like `f`), `FIELD_RENORMALISATION = "hermitian"` and `field_renormalisation_words`, the
+  flavour-blind path `flavour_blind(fp, samples)`, `structure_values(...)`, `factorised_evaluation(fp, expr,
+  samples)` (equals `fp.evaluate`), and `rotated_samples(fp, samples, {multiplet: A})` (spurion covariance).
+- **fingerprint**: flavour matrices and their conjugates are per-sample random data (`Samples.parameters`, keys
+  `fp.matrix_key(name, conjugate)`, values `fp.matrix_values(name, conjugate, samples)`; fixed when given in
+  `values`); polarisations of flavoured legs are products `rest x phi` (`Samples.flavours`, `Samples.factor(j, p)`);
+  `explicit_samples(..., parameters=None, flavours=())`. Derived samples must keep these fields
+  (`dataclasses.replace`). Nothing changes with one generation.
+- **parametric**: a complex scalar parameter is two variables (`y`, `conj:y`); flavour matrices are not variables
+  but enter the gradings (`matrices`, `matrix_weights`, `matrix_dimensions`; `grade` counts their heads);
+  `ParameterSpace.conjugate(poly)`.
+- **tensors**: Kronecker deltas are absorbed into `conj(y(i, j))`.
+- Gates (`tests/test_flavour_gates.py`, three generations, about 30 s): V1 rules, S_0 hermitian, V2 (ST(S_0) =
+  Delta_1, Delta_1 evanescent, b^2 = 0), anomaly tensor = N_f x one family, spurion covariance, one generation of
+  `sm.toml` = `sm_one_family`. Unit tests: `tests/test_flavour.py`.
+- Not yet flavour-aware (later stage D steps, see the design note): operator bases and the action of `b`, the loop
+  back-end and class results, matching and the solver, the writer, the driver.
