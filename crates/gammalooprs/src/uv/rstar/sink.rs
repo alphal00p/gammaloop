@@ -1502,7 +1502,7 @@ pub(super) fn suspended<T>(f: impl FnOnce() -> T) -> T {
 /// −1, where a minimum over unnormalised summands said 0). Refused, never
 /// estimated: a factor without such a normal form, and ε inside any variable
 /// other than ε itself (a function argument, a non-integer or symbolic power).
-fn eps_valuation(atom: &Atom, epsilon: Symbol, what: &str) -> Result<Option<i64>> {
+pub(super) fn eps_valuation(atom: &Atom, epsilon: Symbol, what: &str) -> Result<Option<i64>> {
     use symbolica::{
         domains::{algebraic::AlgebraicExtension, rational::Q},
         poly::PolyVariable,
@@ -1548,7 +1548,9 @@ fn eps_valuation(atom: &Atom, epsilon: Symbol, what: &str) -> Result<Option<i64>
 /// `−2/(D − 4)`) is not read as order 0. A representation slot (`mink(D, i)`:
 /// a label, not a scalar) is kept; D anywhere else becomes ε there, and
 /// [`eps_valuation`] refuses ε inside a function (a hard error, no analysis).
-fn continue_dimension(atom: AtomView<'_>, dimension: Symbol, epsilon: Symbol) -> Atom {
+/// Shared with the two-point rows (review 16 finding 4: TwoPointRow reads every
+/// coefficient, weight and mapped value after this continuation).
+pub(super) fn continue_dimension(atom: AtomView<'_>, dimension: Symbol, epsilon: Symbol) -> Atom {
     match atom {
         AtomView::Var(v) if v.get_symbol() == dimension => {
             Atom::num(4) - Atom::num(2) * Atom::var(epsilon)

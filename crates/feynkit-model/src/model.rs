@@ -1625,7 +1625,10 @@ impl Model {
         Ok(expression.replace_multiple(&replacements))
     }
 
-    fn coupling_replacement_rules(&self) -> &[Replacement] {
+    /// The rules [`Self::expand_couplings`] applies (a fixed, deterministic
+    /// substitution list; the two-point rows of the beta ladder map their
+    /// coefficients by it).
+    pub fn coupling_replacement_rules(&self) -> &[Replacement] {
         self.coupling_replacement_rules.get_or_init(|| {
             self.couplings
                 .iter()
