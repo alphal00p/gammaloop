@@ -9409,7 +9409,7 @@
           "value_names": [
             "N_CUT_BLOBS"
           ],
-          "help": "Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut. Cross sections default to `1 1`, as on GammaLoop main",
+          "help": "Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut.\n\nA blob is a connected part of a cut side with more than one half-edge; a lone half-edge of a crossed initial-state leg is a spectator instead. Cross sections default to `1 1`, as on GammaLoop main. The blob range does not decide whether graphs selected only through spectator cuts are generated; see `--n-cut-spectators`.",
           "required": false,
           "positional": false,
           "index": null,
@@ -9439,7 +9439,7 @@
           "value_names": [
             "N_CUT_SPECTATORS"
           ],
-          "help": "Inclusive minimum and maximum number of spectators crossing a cross-section cut. Cross sections default to `0 0`, as on GammaLoop main",
+          "help": "Inclusive minimum and maximum number of spectators on each side of a cross-section cut.\n\nA spectator is an initial-state leg crossed by the cut. Cross sections default to `0 0`, as on GammaLoop main, which generates no graph selected only through a spectator cut. A range admitting spectators, such as `0 1`, also generates those graphs, as main does, and stores them as selection-only diagrams. They can be listed, drawn, exported and re-imported, but they have no physical Cutkosky cut: integrand generation leaves them out, so they contribute zero, and no amplitude can be built from them. A range admitting spectators never changes the content of the diagrams with physical cuts, but their generated names can differ.",
           "required": false,
           "positional": false,
           "index": null,
@@ -10858,7 +10858,7 @@
           "value_names": [
             "N_CUT_BLOBS"
           ],
-          "help": "Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut. Cross sections default to `1 1`, as on GammaLoop main",
+          "help": "Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut.\n\nA blob is a connected part of a cut side with more than one half-edge; a lone half-edge of a crossed initial-state leg is a spectator instead. Cross sections default to `1 1`, as on GammaLoop main. The blob range does not decide whether graphs selected only through spectator cuts are generated; see `--n-cut-spectators`.",
           "required": false,
           "positional": false,
           "index": null,
@@ -10888,7 +10888,7 @@
           "value_names": [
             "N_CUT_SPECTATORS"
           ],
-          "help": "Inclusive minimum and maximum number of spectators crossing a cross-section cut. Cross sections default to `0 0`, as on GammaLoop main",
+          "help": "Inclusive minimum and maximum number of spectators on each side of a cross-section cut.\n\nA spectator is an initial-state leg crossed by the cut. Cross sections default to `0 0`, as on GammaLoop main, which generates no graph selected only through a spectator cut. A range admitting spectators, such as `0 1`, also generates those graphs, as main does, and stores them as selection-only diagrams. They can be listed, drawn, exported and re-imported, but they have no physical Cutkosky cut: integrand generation leaves them out, so they contribute zero, and no amplitude can be built from them. A range admitting spectators never changes the content of the diagrams with physical cuts, but their generated names can differ.",
           "required": false,
           "positional": false,
           "index": null,
