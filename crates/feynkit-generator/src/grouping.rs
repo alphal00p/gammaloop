@@ -2667,7 +2667,10 @@ fn compare_atoms(
     if !matches!(mode, ComparisonMode::UpToScalar) || master.is_zero() {
         return Ok(None);
     }
-    let ratio = (candidate.expression() / master.expression()).collect_factors();
+    // Couplings write the same radical with different bases, such as (1/2)^(1/2) and
+    // 2^(-1/2); combine them so an exact rational quotient is stored as a rational.
+    let ratio = combine_rational_radicals(&(candidate.expression() / master.expression()))
+        .collect_factors();
     // Closed color contractions can emit an encoded representation dimension
     // as a scalar weight. Decode only that metadata in the cancelled quotient;
     // keep both tensor bodies and encoded index identities untouched.
@@ -2713,6 +2716,97 @@ fn compare_atoms(
     } else {
         ratio
     }))
+}
+
+/// Writes every power of a positive rational with a fractional exponent as powers of primes
+/// and adds the exponents of each prime within a product, so that equal radicals of
+/// different bases combine, as in `sqrt(1/2)*sqrt(2) = 1`. A base whose factorization needs
+/// trial division beyond `10^6` is left as it is.
+fn combine_rational_radicals(expression: &Atom) -> Atom {
+    fn prime_powers(mut n: i64) -> Option<Vec<(i64, i64)>> {
+        let mut factors = Vec::new();
+        let mut prime = 2;
+        while prime * prime <= n {
+            if prime > 1_000_000 {
+                return None;
+            }
+            let mut power = 0;
+            while n % prime == 0 {
+                n /= prime;
+                power += 1;
+            }
+            if power > 0 {
+                factors.push((prime, power));
+            }
+            prime += 1;
+        }
+        if n > 1 {
+            factors.push((n, 1));
+        }
+        Some(factors)
+    }
+    /// The prime exponents of a radical `(n/d)^(top/bottom)`, `n/d > 0`, `bottom > 1`.
+    fn radical(view: AtomView<'_>) -> Option<Vec<(i64, Atom)>> {
+        let AtomView::Pow(power) = view else {
+            return None;
+        };
+        let (AtomView::Num(base), AtomView::Num(exponent)) = power.get_base_exp() else {
+            return None;
+        };
+        let (
+            symbolica::coefficient::CoefficientView::Natural(numerator, denominator, 0, _),
+            symbolica::coefficient::CoefficientView::Natural(top, bottom, 0, _),
+        ) = (base.get_coeff_view(), exponent.get_coeff_view())
+        else {
+            return None;
+        };
+        if bottom == 1 || numerator <= 0 {
+            return None;
+        }
+        let exponent = |power: i64| Atom::num((power * top, bottom));
+        Some(
+            prime_powers(numerator)?
+                .into_iter()
+                .map(|(prime, power)| (prime, exponent(power)))
+                .chain(
+                    prime_powers(denominator)?
+                        .into_iter()
+                        .map(|(prime, power)| (prime, exponent(-power))),
+                )
+                .collect(),
+        )
+    }
+    let combine = |factors: &mut dyn Iterator<Item = AtomView<'_>>| -> Option<Atom> {
+        let mut exponents = BTreeMap::<i64, Atom>::new();
+        let mut rest = Atom::one();
+        let mut combined = false;
+        for factor in factors {
+            if let Some(primes) = radical(factor) {
+                combined = true;
+                for (prime, power) in primes {
+                    let entry = exponents.entry(prime).or_insert_with(Atom::new);
+                    *entry = &*entry + &power;
+                }
+            } else {
+                rest = rest * factor.to_owned();
+            }
+        }
+        combined.then(|| {
+            exponents.into_iter().fold(rest, |product, (prime, power)| {
+                product * Atom::num(prime).pow(power)
+            })
+        })
+    };
+    expression.replace_map(|view, _, out| {
+        let combined = match view {
+            AtomView::Mul(product) => combine(&mut product.iter()),
+            AtomView::Pow(_) => combine(&mut std::iter::once(view)),
+            _ => None,
+        };
+        if let Some(combined) = combined {
+            **out = combined;
+        }
+    })
 }
 
 /// Whether Symbolica's `cancel` can convert `expression` to polynomials: every
@@ -6050,6 +6144,34 @@ mod tests {
             .unwrap()
             .is_none()
         );
+    }
+
+    #[test]
+    fn radical_ratios_are_stored_as_the_rationals_they_are() {
+        // One coupling writes 1/sqrt(2) as (1/2)^(1/2), another as 2^(-1/2). Their quotient is
+        // the rational 4/3; a census that evaluates the stored ratio needs it in that form.
+        let model = model();
+        let numerator = |samples: &[&str]| PreparedNumerator {
+            exact: SymbolicTensor::infer(Atom::one()).unwrap(),
+            sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
+            samples: samples
+                .iter()
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .collect(),
+        };
+        let ratio = |candidate, master| {
+            compare(
+                &numerator(&[candidate]),
+                &numerator(&[master]),
+                ComparisonMode::UpToScalar,
+                &GraphGroupingOptions::default(),
+                &scalar_names(&model),
+            )
+            .unwrap()
+            .unwrap()
+        };
+        assert_eq!(ratio("4/3*(1/2)^(1/2)*M", "2^(-1/2)*M"), test_atom("4/3"));
+        assert_eq!(ratio("(3/4)^(1/2)*M", "M"), test_atom("1/2*3^(1/2)"));
     }
 
     #[test]
