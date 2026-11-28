@@ -1119,11 +1119,12 @@ pub(crate) fn group_diagrams_with_beam_images(
                     if group_key == key && relabelling.is_identity() {
                         continue;
                     }
-                    let relabelled = relabelling
-                        .apply(&prepared[diagram].sample_source, &candidate.connections)
-                        .map_err(|error| comparison_error(groups[0].master, error))?;
-                    let mut samples =
-                        LazySamples::new(relabelled, retained[diagram].comparison(), options);
+                    let mut samples = LazySamples::new(
+                        &prepared[diagram].sample_source,
+                        retained[diagram].comparison(),
+                        options,
+                    )
+                    .relabelled(&relabelling, &candidate.connections);
                     for (group_index, group) in groups.iter().enumerate() {
                         if propagators[group.master].is_none() {
                             continue;
@@ -1221,19 +1222,21 @@ pub(crate) fn group_diagrams_with_beam_images(
                         .map(str::to_owned),
                     source: Box::new(source),
                 };
-                let relabelled = relabelling
-                    .apply(&prepared[group.master].sample_source, &own.connections)
-                    .map_err(comparison_error)?;
                 let odd = -Atom::one();
-                if LazySamples::new(relabelled, retained[group.master].comparison(), options)
-                    .compare(
-                        &prepared[group.master].samples,
-                        ComparisonMode::UpToSign,
-                        Some(&odd),
-                        &scalar_names,
-                        comparison_error,
-                    )?
-                    .is_some_and(|ratio| ratio == odd)
+                if LazySamples::new(
+                    &prepared[group.master].sample_source,
+                    retained[group.master].comparison(),
+                    options,
+                )
+                .relabelled(&relabelling, &own.connections)
+                .compare(
+                    &prepared[group.master].samples,
+                    ComparisonMode::UpToSign,
+                    Some(&odd),
+                    &scalar_names,
+                    comparison_error,
+                )?
+                .is_some_and(|ratio| ratio == odd)
                 {
                     return Ok(true);
                 }
@@ -1790,7 +1793,46 @@ impl LoopRelabelling {
         numerator: &SymbolicTensor<PartialStructure>,
         connections: &[Option<usize>],
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
-        let args = symbol!("feynkit_generator::routing_args___");
+        let args = Atom::var(symbol!("feynkit_generator::routing_args___"));
+        self.substitute(numerator, connections, &args)
+    }
+
+    /// [`Self::apply`] to the concrete components `K(i, cind(..))` only. A sample does not
+    /// evaluate components (they stay symbols), so a sample at a moved point relabels them
+    /// here and its vectors through the moved loop momenta.
+    fn apply_to_components(
+        &self,
+        numerator: &SymbolicTensor<PartialStructure>,
+        connections: &[Option<usize>],
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
+        let mut has_components = false;
+        numerator.expression().visitor(&mut |part| {
+            if let AtomView::Fun(function) = part
+                && function.get_symbol() == kinematics_symbols::loop_momentum()
+                && function.iter().nth(1).is_some_and(|slot| {
+                    matches!(slot, AtomView::Fun(index) if index.get_symbol() == AIND_SYMBOLS.cind)
+                })
+            {
+                has_components = true;
+            }
+            !has_components
+        });
+        if !has_components {
+            return Ok(numerator.clone());
+        }
+        let component = AIND_SYMBOLS
+            .cind
+            .call_args([Atom::var(symbol!("feynkit_generator::component_"))]);
+        self.substitute(numerator, connections, &component)
+    }
+
+    /// Replace each loop momentum `K(i, slot)` by its image, for the slot pattern `slot`.
+    fn substitute(
+        &self,
+        numerator: &SymbolicTensor<PartialStructure>,
+        connections: &[Option<usize>],
+        args: &Atom,
+    ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
         let momentum =
             |index: usize| function!(kinematics_symbols::loop_momentum(), index as i64, args);
         let replacements = self
@@ -2173,15 +2215,17 @@ fn numerical_tensor_samples(
 /// first one that disagrees, so a master rejected by the leading samples is rejected by all
 /// of them; most candidates of a relabelling search are rejected this way.
 struct LazySamples<'a> {
-    numerator: SymbolicTensor<PartialStructure>,
+    numerator: &'a SymbolicTensor<PartialStructure>,
     diagram: &'a FeynmanDiagram,
     options: &'a GraphGroupingOptions,
+    /// Where the samples are taken: the sample points, or the points moved by a relabelling.
+    moved: Option<MovedPoint<'a>>,
     evaluated: Vec<SymbolicTensor<PartialStructure>>,
 }
 
 impl<'a> LazySamples<'a> {
     fn new(
-        numerator: SymbolicTensor<PartialStructure>,
+        numerator: &'a SymbolicTensor<PartialStructure>,
         diagram: &'a FeynmanDiagram,
         options: &'a GraphGroupingOptions,
     ) -> Self {
@@ -2189,8 +2233,22 @@ impl<'a> LazySamples<'a> {
             numerator,
             diagram,
             options,
+            moved: None,
             evaluated: Vec::new(),
         }
+    }
+
+    /// The samples of `numerator` relabelled by `relabelling`, taken at the moved points.
+    fn relabelled(
+        mut self,
+        relabelling: &'a LoopRelabelling,
+        connections: &'a [Option<usize>],
+    ) -> Self {
+        self.moved = Some(MovedPoint {
+            relabelling,
+            connections,
+        });
+        self
     }
 
     /// The first `count` samples, or all of them if there are fewer.
@@ -2200,11 +2258,12 @@ impl<'a> LazySamples<'a> {
     ) -> Result<&[SymbolicTensor<PartialStructure>], GroupingError> {
         let count = count.min(self.options.number_of_numerical_samples);
         for sample in self.evaluated.len()..count {
-            self.evaluated.push(evaluate_tensor_sample(
-                &self.numerator,
+            self.evaluated.push(evaluate_tensor_sample_at(
+                self.numerator,
                 self.diagram,
                 self.options,
                 sample,
+                self.moved,
             )?);
         }
         Ok(&self.evaluated[..count])
@@ -2243,6 +2302,70 @@ fn evaluate_tensor_sample(
     options: &GraphGroupingOptions,
     sample: usize,
 ) -> Result<SymbolicTensor<PartialStructure>, GroupingError> {
+    evaluate_tensor_sample_at(numerator, diagram, options, sample, None)
+}
+
+/// A sample point moved by a change of loop momenta. The numerator relabelled by
+/// `relabelling` (`k_i -> sum_j loops[i][j] k_j + sum_c shifts[i][c] p[connections[c]]`) takes
+/// at a sample exactly the value of the numerator itself at the point whose loop momenta are
+/// those combinations of the sample's vectors: both make the same linear substitution, in the
+/// expression or in its arguments. Evaluating at the moved point keeps the numerator as it
+/// is, so a relabelled sample costs what an ordinary one does.
+#[derive(Clone, Copy)]
+struct MovedPoint<'a> {
+    relabelling: &'a LoopRelabelling,
+    /// The physical connection of each external column of `relabelling`.
+    connections: &'a [Option<usize>],
+}
+
+impl MovedPoint<'_> {
+    /// The components of moved loop momentum `index`, from those of the sample's loop and
+    /// external momenta.
+    fn loop_momentum(
+        &self,
+        index: usize,
+        loop_vector: &dyn Fn(usize) -> Vec<Atom>,
+        external_vector: impl Fn(usize) -> Vec<Atom>,
+    ) -> Result<Vec<Atom>, GroupingError> {
+        let mut components = vec![Atom::Zero; 4];
+        let mut add = |coefficient: isize, vector: Vec<Atom>| {
+            for (component, value) in components.iter_mut().zip(vector) {
+                *component = &*component + Atom::num(coefficient as i64) * value;
+            }
+        };
+        for (column, &coefficient) in self.relabelling.loops[index].iter().enumerate() {
+            if coefficient != 0 {
+                add(coefficient, loop_vector(column));
+            }
+        }
+        for (column, &coefficient) in self.relabelling.shifts[index].iter().enumerate() {
+            if coefficient == 0 {
+                continue;
+            }
+            let connection = self
+                .connections
+                .get(column)
+                .copied()
+                .flatten()
+                .ok_or_else(|| {
+                    GroupingError::TopologyConstruction(format!(
+                        "relabelling shifts by the unconnected external column {column}"
+                    ))
+                })?;
+            add(coefficient, external_vector(connection));
+        }
+        Ok(components)
+    }
+}
+
+/// [`evaluate_tensor_sample`] at the sample point moved by `moved`.
+fn evaluate_tensor_sample_at(
+    numerator: &SymbolicTensor<PartialStructure>,
+    diagram: &FeynmanDiagram,
+    options: &GraphGroupingOptions,
+    sample: usize,
+    moved: Option<MovedPoint<'_>>,
+) -> Result<SymbolicTensor<PartialStructure>, GroupingError> {
     if numerator.is_zero() {
         let color_reps = [
             ColorAdjoint {}.into(),
@@ -2265,7 +2388,18 @@ fn evaluate_tensor_sample(
             .map_representation_dimensions(|_, dimension| dimension.replace(CS.nc).with(3))
             .map_err(|error| tensor_evaluation_error(diagram, sample, error));
     }
-    let library = tensor_sample_library(diagram, options, sample)?;
+    // Components are not sampled; at a moved point they are relabelled in the expression.
+    let relabelled;
+    let numerator = if let Some(moved) = moved {
+        relabelled = moved
+            .relabelling
+            .apply_to_components(numerator, moved.connections)
+            .map_err(|error| tensor_evaluation_error(diagram, sample, error))?;
+        &relabelled
+    } else {
+        numerator
+    };
+    let library = tensor_sample_library_at(diagram, options, sample, moved)?;
     let settings = TensorParseSettings {
         shorthand_parsing: ShorthandParsing::expand_schoonschip_only(),
         ..TensorParseSettings::default()
@@ -2449,6 +2583,18 @@ fn tensor_sample_library(
     options: &GraphGroupingOptions,
     sample: usize,
 ) -> Result<GroupingTensorLibrary, GroupingError> {
+    tensor_sample_library_at(diagram, options, sample, None)
+}
+
+/// [`tensor_sample_library`] at the sample point moved by `moved`: the loop momenta of the
+/// library are the moved ones, every other vector (external momenta, wavefunctions, the time
+/// direction of `Q3`) is the sample's.
+fn tensor_sample_library_at(
+    diagram: &FeynmanDiagram,
+    options: &GraphGroupingOptions,
+    sample: usize,
+    moved: Option<MovedPoint<'_>>,
+) -> Result<GroupingTensorLibrary, GroupingError> {
     let mut library = GroupingTensorLibrary::new();
     library.update_ids();
     insert_dirac_tensors(&mut library);
@@ -2461,14 +2607,25 @@ fn tensor_sample_library(
         sample,
     )?;
 
+    let loop_vector =
+        |index: usize| sample_vector(&format!("loop-momentum:{index}"), false, options, sample);
     for loop_index in 0..diagram.loop_momentum_basis().loop_edges.len() {
-        insert_sample_vector(
+        let data = match moved {
+            None => loop_vector(loop_index),
+            Some(moved) => moved.loop_momentum(loop_index, &loop_vector, |connection| {
+                sample_vector(
+                    &format!("external-momentum:{connection}"),
+                    false,
+                    options,
+                    sample,
+                )
+            })?,
+        };
+        insert_vector(
             &mut library,
             kinematics_symbols::loop_momentum(),
             Atom::num(loop_index),
-            &format!("loop-momentum:{loop_index}"),
-            false,
-            options,
+            data,
             sample,
         )?;
     }
@@ -2607,7 +2764,18 @@ fn insert_sample_vector(
     options: &GraphGroupingOptions,
     sample: usize,
 ) -> Result<(), GroupingError> {
-    let data = (0..4)
+    let data = sample_vector(label, complex, options, sample);
+    insert_vector(library, head, argument, data, sample)
+}
+
+/// The four components of the sampled vector `label`.
+fn sample_vector(
+    label: &str,
+    complex: bool,
+    options: &GraphGroupingOptions,
+    sample: usize,
+) -> Vec<Atom> {
+    (0..4)
         .map(|component| {
             let component_label = format!("{label}:{component}");
             if complex {
@@ -2620,8 +2788,7 @@ fn insert_sample_vector(
                 ))
             }
         })
-        .collect();
-    insert_vector(library, head, argument, data, sample)
+        .collect()
 }
 
 /// Insert the four-vector `head(argument, mink(4, ·))` with the components `data`.
@@ -3980,7 +4147,8 @@ mod tests {
         ] {
             // The numerators (2k - p).e and k.e are not proportional: the deciding samples
             // reject the master, as all samples do, without evaluating the others.
-            let mut lazy = LazySamples::new(source(&odd), &odd, &options);
+            let odd_source = source(&odd);
+            let mut lazy = LazySamples::new(&odd_source, &odd, &options);
             assert_eq!(
                 lazy.compare(&even_samples, mode, None, &names, error)
                     .unwrap(),
@@ -4000,7 +4168,8 @@ mod tests {
             assert_eq!(lazy.evaluated.len(), 5);
         }
         // A first ratio other than the one the caller accepts is not confirmed further.
-        let mut lazy = LazySamples::new(source(&odd), &odd, &options);
+        let odd_source = source(&odd);
+        let mut lazy = LazySamples::new(&odd_source, &odd, &options);
         assert_eq!(
             lazy.compare(
                 &odd_samples,
@@ -5671,6 +5840,88 @@ mod tests {
             .unwrap()
             .0;
         diagram.with_loop_momentum_edges(&[loop_edge]).unwrap()
+    }
+
+    #[test]
+    fn moved_points_evaluate_relabelled_numerators_exactly() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        let through_m = shifted_bubble(&model, "g0", true);
+        let through_n = shifted_bubble(&model, "g1", false);
+        let candidate = RoutedPropagators::of(&through_n, &model).unwrap();
+        let relabelling = candidate
+            .relabellings_onto(&RoutedPropagators::of(&through_m, &model).unwrap())
+            .remove(0);
+        // An affine map: the loop momentum is shifted by the external one.
+        assert!(relabelling.shifts.iter().flatten().any(|&c| c != 0));
+        let moved = MovedPoint {
+            relabelling: &relabelling,
+            connections: &candidate.connections,
+        };
+        let lines = through_n
+            .edges()
+            .filter(|(_, _, edge)| edge.external.is_none())
+            .map(|(id, _, _)| id.0 as i64)
+            .collect::<Vec<_>>();
+        let component = |head: Symbol, edge: i64, index: i64| {
+            FunctionBuilder::new(head)
+                .add_arg(Atom::num(edge))
+                .add_arg(AIND_SYMBOLS.cind.call_args([index]))
+                .finish()
+        };
+        let spatial = symbol!(
+            SPATIAL_MOMENTUM,
+            tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
+        );
+        let q = kinematics_symbols::momentum();
+        let projected = through_n
+            .numerator()
+            .unwrap()
+            .multiply(through_n.projector())
+            .unwrap();
+        // A momentum contracted with a polarization; temporal and spatial components of a
+        // momentum and of its spatial part; a complex conjugate.
+        let scalars = [
+            component(q, lines[0], 0).pow(Atom::num(2))
+                - Atom::num(3) * component(q, lines[1], 1) * component(spatial, lines[0], 2)
+                + component(spatial, lines[1], 0),
+            function!(Symbol::CONJ, component(q, lines[0], 3)) * component(q, lines[1], 3),
+        ];
+        let numerators = std::iter::once(projected)
+            .chain(
+                scalars
+                    .into_iter()
+                    .map(|scalar| feynkit_graph::NumeratorInterface::admit(scalar, None).unwrap()),
+            )
+            .collect::<Vec<_>>();
+        for numerator in &numerators {
+            let routed = super::normalize_momentum_routing(&through_n, numerator).unwrap();
+            let relabelled = relabelling.apply(&routed, &candidate.connections).unwrap();
+            let mut moves = false;
+            for sample in 0..options.number_of_numerical_samples {
+                let substituted =
+                    super::evaluate_tensor_sample(&relabelled, &through_n, &options, sample)
+                        .unwrap();
+                let at_moved_point =
+                    evaluate_tensor_sample_at(&routed, &through_n, &options, sample, Some(moved))
+                        .unwrap();
+                let unmoved =
+                    super::evaluate_tensor_sample(&routed, &through_n, &options, sample).unwrap();
+                // Components stay symbols in a sample, so compare polynomials in them.
+                let equal = |left: &Atom, right: &Atom| (left - right).expand().is_zero();
+                assert!(
+                    equal(substituted.expression(), at_moved_point.expression()),
+                    "{} != {}",
+                    substituted.expression(),
+                    at_moved_point.expression()
+                );
+                moves |= !equal(unmoved.expression(), at_moved_point.expression());
+            }
+            assert!(moves);
+        }
     }
 
     #[test]
