@@ -583,3 +583,39 @@ The model writer handles several generations, flavour matrices and complex param
   unitarity at a rational point, restricted = general with the parametrisation substituted); one generation:
   the stage A tree and renormalised files are byte-identical (fresh process, stored store in `tests/data`).
 - Sizes: three-family tree model 454 rules, 0.62 MB, HepKIT load 0.01 s (mass basis: 406 rules, 0.55 MB).
+
+### Stage D loops (step 2b): `graphs`, `diagrams`, `loops`, `class_results`, `loopdata` with flavour
+
+Graphs stay multiplet level (the three-family graphs are the one-family graphs, 655 + 2218); a graph's flavour
+dependence is a word in the flavour matrices read off its vertices, and only flavour-blind graphs are evaluated, so
+the loop cost is that of one family (module docstrings of `graphs`, section *Flavour*, and `class_results`).
+
+- **graphs**: `flavour_pieces(graph, model) -> [FlavourPiece(structure, identity_loops, graph)]`: the vertex values and
+  propagator numerators split into flavour factor x rest (`flavour.split_flavour`), the flavour factors contracted
+  along the lines into a `flavour.Structure` on the external flavour labels (chains from the `fbar`-like to the
+  `f`-like legs in the order of the line, traces of closed fermion loops) and `N_f^identity_loops` (closed loops
+  without matrices); `graph` is the flavour-blind record (rests, no flavour labels). One piece per graph at one loop;
+  a graph without flavour slots is its own piece (`NO_FLAVOUR`, unchanged object).
+- **class_results**: `FlavourContraction(fp, samples)`: `blind` (flavour-blind samples, no matrices; the samples
+  themselves without flavour), `values(structure, loops)`, `apply(structure, loops, laurent)`; `ClassComputer.pieces(
+  fields)`; `compute` evaluates the pieces on the blind samples and contracts them: `ClassResult.laurent`, `N0`,
+  `N1` are the data on the samples (flavour vectors and matrices included), `ClassResult.by_structure() -> {Structure:
+  Laurent}` the flavour-blind sums; `GraphResult` gains `structure`, `identity_loops`, `blind` (one per piece).
+  Cache keys: blind graph and blind samples (no matrices; matrices fixed in `values` enter conservatively); with one
+  generation they are the stage A keys (frozen in `tests/test_flavour_loops.py`; a one-family driver run on a copy of
+  the stage A cache evaluates no graph and writes byte-identical files). `_samples_digest` includes per-sample
+  matrices if the samples carry any. `physical_samples` keeps the flavour data.
+- **loopdata**: `ResolvedLoopData` resolves and caches per flavour piece (supports of the flavour-blind graphs: the
+  scalar support of a piece of structure degree `k` has weight `n - k`), contracts on the request's samples (`values`,
+  `parametric` unchanged for the matching); `pieces(fields)`, `structures(fields, fp, samples, resolved=True) ->
+  {Structure: {exponents: Laurent}}`. `graphs(fields)` returns the records per graph and the prepared graphs and
+  supports per piece (the same lists at one loop).
+- **loops**: `embed_samples` keeps the flavour data; a per-sample flavour matrix reaching the back-end raises
+  `ValueError`; matrices fixed in the fingerprinter's `values` are contracted like group tensors (the brute-force
+  reference: every flavour component summed).
+- **diagrams**, **hepkit_graphs**: unchanged (the enumeration does not depend on the generations; the generator
+  route needs the writer's flavour components, not tested here).
+- Gates: `tests/test_flavour_loops.py` (about 1 min by default; `--runslow`: every toy class and every Standard-Model
+  sector): one generation (single pieces, stage A cache keys), enumeration = one family, flavour pieces = brute force
+  (pole D = 6, `P N1` D = 4, random complex matrices), diagonal matrices = sum over families of the one-family graphs,
+  spurion covariance, resolved data (values, parametric, by structure, supports).
