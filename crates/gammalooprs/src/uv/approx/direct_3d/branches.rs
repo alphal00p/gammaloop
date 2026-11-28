@@ -380,11 +380,8 @@ impl DirectResidueBranches {
     }
 
     pub(crate) fn zip_mul_unmapped(&self, other: &Integrands) -> Result<Self> {
-        Self::from_keyed(
-            self.iter_keys()
-                .map(|(key, integrands)| Ok((key.clone(), integrands.zip_mul(other)?)))
-                .collect::<Result<Vec<_>>>()?,
-        )
+        let products = Integrands::zip_mul_rows(self.0.iter().map(|(_, row)| row), other)?;
+        Self::from_keyed(self.0.iter().map(|(key, _)| key.clone()).zip(products))
     }
 
     pub(crate) fn map(&self, mut map: impl FnMut(&Atom) -> Atom) -> Self {
