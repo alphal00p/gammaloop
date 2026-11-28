@@ -130,6 +130,14 @@ fn header_lines(schema: &str, header: &StageHeader) -> String {
             escape(&tensor.to_canonical_string())
         ));
     }
+    for (name, scalar) in &header.scalars {
+        text.push_str(&format!(
+            "scalar {} {} {}\n",
+            escape(name),
+            scalar.exact_through,
+            escape(&scalar.value.to_canonical_string())
+        ));
+    }
     text.push_str(&format!("origin {}\n", escape(&header.origin)));
     text
 }
@@ -141,6 +149,7 @@ struct HeaderText<'a> {
     single: BTreeMap<&'a str, (usize, &'a str)>,
     provenance: Vec<(usize, &'a str)>,
     tensors: Vec<(usize, &'a str)>,
+    scalars: Vec<(usize, &'a str)>,
 }
 
 impl<'a> HeaderText<'a> {
@@ -186,12 +195,15 @@ impl<'a> HeaderText<'a> {
         let mut single = BTreeMap::new();
         let mut provenance = Vec::new();
         let mut tensors = Vec::new();
+        let mut scalars = Vec::new();
         for (index, line) in lines.iter().enumerate().skip(1) {
             let (key, value) = line.split_once(' ').unwrap_or((line, ""));
             if key == "provenance" {
                 provenance.push((index + 1, value));
             } else if key == "tensor" {
                 tensors.push((index + 1, value));
+            } else if key == "scalar" {
+                scalars.push((index + 1, value));
             } else if keys.contains(&key) || extra.contains(&key) {
                 if single.insert(key, (index + 1, value)).is_some() {
                     return Err(damaged(
@@ -215,6 +227,7 @@ impl<'a> HeaderText<'a> {
             single,
             provenance,
             tensors,
+            scalars,
         };
         let (line, semantics) = header.get("semantics")?;
         if semantics != STAGE_SEMANTICS {
@@ -287,6 +300,21 @@ impl<'a> HeaderText<'a> {
                 return Err(bad(format!("repeated tensor {name}")));
             }
         }
+        let mut scalars = BTreeMap::new();
+        for (line, value) in &self.scalars {
+            let bad = |detail: String| damaged(format!("line {line}"), detail);
+            let mut parts = value.splitn(3, ' ');
+            let (Some(name), Some(exact), Some(scalar)) = (parts.next(), parts.next(), parts.next()) else {
+                return Err(bad("bad scalar line".to_owned()));
+            };
+            let name = unescape(name).ok_or_else(|| bad("bad scalar name".to_owned()))?;
+            let exact_through = exact.parse::<i64>().map_err(|_| bad(format!("scalar {name}: bad exact-through order")))?;
+            let scalar = unescape(scalar).ok_or_else(|| bad("bad scalar".to_owned()))?;
+            let value = parse_stage_atom(&scalar).map_err(|error| bad(format!("scalar {name}: {error}")))?;
+            if scalars.insert(name.clone(), super::OpaqueScalar { value, exact_through }).is_some() {
+                return Err(bad(format!("repeated scalar {name}")));
+            }
+        }
         Ok(StageHeader {
             library: self.get("library")?.1.to_owned(),
             library_source: self.text("library_source")?,
@@ -314,6 +342,7 @@ impl<'a> HeaderText<'a> {
             vakint: self.text("vakint")?,
             provenance,
             tensors,
+            scalars,
             origin: self.text("origin")?,
             handle: LibraryRef(None),
         })

@@ -2244,6 +2244,30 @@ pub(super) fn evaluate_validated(
     )
 }
 
+/// The ε order through which the closure entry RETURNS a record's value when it
+/// truncates the insertion product (lane-rows2, static insertion scalars): the
+/// same rule as the immediate and linear entries (`closure_settings`; the
+/// truncation in `evaluate_prepared`): `Some(returned_terms − loops − 1)` when
+/// the insertions carry poles and the masters are not retained, else `None`
+/// (the value is the plain product). A caller that substitutes an ε-series for
+/// an opaque insertion scalar after the value returns truncates at this order,
+/// which reproduces the entry's truncation of the explicit product exactly.
+pub fn insertion_truncation_target(settings: &VakintSettings, value: &FactorizedNumerator) -> Result<Option<i64>> {
+    let FactorizedKind::Closure(spec) = &value.kind else {
+        return Ok(None);
+    };
+    let (_, pole_order, returned_terms) = closure_settings(settings, value, spec)?;
+    if pole_order == 0 || retains_masters(settings) {
+        return Ok(None);
+    }
+    i64::try_from(value.loops())
+        .ok()
+        .and_then(|loops| returned_terms.checked_sub(loops))
+        .and_then(|t| t.checked_sub(1))
+        .map(Some)
+        .ok_or_else(|| refuse(format!("the depth {returned_terms} is out of range: no truncation order for {} loops", value.loops())))
+}
+
 /// The settings a closure record is evaluated with (the entry's pinning and
 /// depth rule), the insertions' pole order `n` and the requested (returned)
 /// number of terms: the record's depth (else the settings'), raised by `n`.

@@ -20,6 +20,7 @@
 //! one renormalized two-point evaluation (split by `m` before integration)
 //! for the rows of the next level.
 use super::*;
+use eyre::bail;
 use feynkit_graph::{DiagramEndpoint, DiagramHalfEdge};
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
@@ -442,6 +443,225 @@ fn eps_powers(value: &Atom) -> Result<Vec<i64>> {
         .collect())
 }
 
+/// The prefix of the static insertion scalars ([`static_scalar`]).
+pub const STATIC_SCALAR_PREFIX: &str = "gammalooprs::rsigma_";
+
+/// One static insertion scalar: `ε^(−pole) × series` is the coefficient c_m of
+/// a hole's vertex (series a polynomial in ε with powers >= 0), exact through
+/// ε^exact_through (the hole's certified order).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StaticScalar {
+    pub series: Atom,
+    pub pole: u32,
+    pub exact_through: i64,
+}
+
+/// Content-addressed: the name is a digest of (series, pole), so a name always
+/// means the same scalar (no reentrancy hazard: an entry is never overwritten
+/// with another value; cache and store keys that contain the name stay distinct).
+static STATIC_SCALARS: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<Symbol, StaticScalar>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// The lowest power of ε of a Laurent polynomial in ε (`None` for zero).
+pub fn laurent_valuation(value: &Atom) -> Result<Option<i64>> {
+    let expanded = value.expand();
+    if expanded.is_zero() {
+        return Ok(None);
+    }
+    let terms = match expanded.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+        _ => vec![expanded.clone()],
+    };
+    let eps = GS.dim_epsilon;
+    let mut least: Option<i64> = None;
+    for term in terms {
+        let factors = match term.as_view() {
+            AtomView::Mul(m) => m.iter().map(|f| f.to_owned()).collect::<Vec<_>>(),
+            _ => vec![term.clone()],
+        };
+        let mut power = 0i64;
+        for factor in factors {
+            match factor.as_view() {
+                AtomView::Var(v) if v.get_symbol() == eps => power += 1,
+                AtomView::Pow(p) if matches!(p.get_base(), AtomView::Var(v) if v.get_symbol() == eps) => {
+                    power += i64::try_from(p.get_exp())
+                        .map_err(|_| eyre!("a non-integer power of ε in a static insertion scalar: {term}"))?;
+                }
+                _ => ensure!(
+                    !factor.contains_symbol(eps),
+                    "ε inside a non-polynomial factor of a static insertion scalar: {factor}"
+                ),
+            }
+        }
+        least = Some(least.map_or(power, |l| l.min(power)));
+    }
+    Ok(least)
+}
+
+/// The static scalar of a vertex coefficient `c`: `ε^(−p) C` with `C` an opaque
+/// ε-free symbol standing for `ε^p c` (p = the pole order of c, written out so
+/// that vakint's insertion pole order and depth raise, and the depth bound of
+/// the record's factors, read it as before), registered with its exact-through
+/// order. A zero `c` is refused (a bounded zero, review 16 finding 2).
+pub fn static_scalar(c: &Atom, exact_through: i64) -> Result<Atom> {
+    use sha2::{Digest, Sha256};
+    // review 16 finding 2: a zero coefficient is never turned into a scalar
+    // (the caller drops a zero part beside nonzero ones, or refuses the hole)
+    let Some(valuation) = laurent_valuation(c)? else {
+        bail!("a static insertion scalar of a zero coefficient (a bounded zero, review 16 finding 2)");
+    };
+    let pole = u32::try_from((-valuation).max(0)).map_err(|_| eyre!("a static insertion scalar's pole order overflows"))?;
+    let eps = Atom::var(GS.dim_epsilon);
+    let series = (c * eps.pow(Atom::num(i64::from(pole)))).expand();
+    let digest = Sha256::digest(format!("{}|{pole}", series.to_canonical_string()).as_bytes());
+    let name = format!("{STATIC_SCALAR_PREFIX}{}", digest.iter().take(10).map(|b| format!("{b:02x}")).collect::<String>());
+    let symbol = symbol!(&name);
+    let entry = StaticScalar { series, pole, exact_through };
+    {
+        let mut table = STATIC_SCALARS.write().map_err(|_| eyre!("the static insertion scalar table is poisoned"))?;
+        match table.get(&symbol) {
+            // the same scalar requested with another certified order keeps the smaller one
+            Some(known) if known.series == entry.series && known.pole == entry.pole => {
+                if entry.exact_through < known.exact_through {
+                    table.insert(symbol, entry);
+                }
+            }
+            Some(known) => {
+                return Err(eyre!("static insertion scalar {name}: two different series ({} and {})", known.series, entry.series));
+            }
+            None => {
+                table.insert(symbol, entry);
+            }
+        }
+    }
+    Ok(eps.pow(Atom::num(-i64::from(pole))) * Atom::var(symbol))
+}
+
+/// A row coefficient split by its colour and flavour monomials: `c = Σ_κ κ c_κ`
+/// with `κ` a monomial in the `beta::` symbols (the colour invariants and n_f
+/// the sink partitions captures by) and `c_κ` free of them (lane-rows2, the
+/// owner's form). Zero parts are dropped.
+pub fn colour_monomials(c: &Atom) -> Vec<(Atom, Atom)> {
+    let is_colour = |view: AtomView<'_>| match view {
+        AtomView::Var(v) => v.get_symbol().get_namespace() == "beta",
+        AtomView::Pow(p) => {
+            matches!(p.get_base(), AtomView::Var(v) if v.get_symbol().get_namespace() == "beta")
+                && matches!(p.get_exp(), AtomView::Num(_))
+        }
+        _ => false,
+    };
+    let expanded = c.expand();
+    let terms = match expanded.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+        _ if expanded.is_zero() => Vec::new(),
+        _ => vec![expanded.clone()],
+    };
+    let mut parts = std::collections::BTreeMap::<String, (Atom, Vec<Atom>)>::new();
+    for term in terms {
+        let factors = match term.as_view() {
+            AtomView::Mul(m) => m.iter().map(|f| f.to_owned()).collect::<Vec<_>>(),
+            _ => vec![term.clone()],
+        };
+        let (mut monomial, mut rest) = (Atom::num(1), Atom::num(1));
+        for f in factors {
+            if is_colour(f.as_view()) {
+                monomial = monomial * f;
+            } else {
+                rest = rest * f;
+            }
+        }
+        parts
+            .entry(monomial.to_canonical_string())
+            .or_insert_with(|| (monomial, Vec::new()))
+            .1
+            .push(rest);
+    }
+    parts
+        .into_values()
+        .map(|(monomial, rests)| (monomial, Atom::add_many(rests.iter()).expand()))
+        .filter(|(_, part)| !part.is_zero())
+        .collect()
+}
+
+/// The static scalars a value or record factor mentions.
+pub fn static_scalars_in(value: &Atom) -> Vec<Symbol> {
+    let mut found = std::collections::BTreeSet::new();
+    value.visitor(&mut |part| {
+        if let AtomView::Var(v) = part
+            && v.get_symbol().get_name().starts_with(STATIC_SCALAR_PREFIX)
+        {
+            found.insert(v.get_symbol());
+        }
+        true
+    });
+    found.into_iter().collect()
+}
+
+/// The data of a static scalar (its series, pole order and exact-through order).
+pub fn static_scalar_data(symbol: Symbol) -> Result<StaticScalar> {
+    STATIC_SCALARS
+        .read()
+        .map_err(|_| eyre!("the static insertion scalar table is poisoned"))?
+        .get(&symbol)
+        .cloned()
+        .ok_or_else(|| eyre!("unknown static insertion scalar {}", symbol.get_name()))
+}
+
+/// Every static scalar of `value` replaced by its series (`C -> ε^p c`), expanded,
+/// and, when `truncate_at` is given, truncated at that ε order (the joint cut of
+/// several insertions: the record's own truncation order, see vakint's
+/// `insertion_truncation_target`). A value without static scalars is returned as is.
+pub fn restore_static_scalars(value: &Atom, truncate_at: Option<i64>) -> Result<Atom> {
+    let symbols = static_scalars_in(value);
+    if symbols.is_empty() {
+        return Ok(value.clone());
+    }
+    let mut out = value.clone();
+    for symbol in symbols {
+        let data = static_scalar_data(symbol)?;
+        out = out.replace(Atom::var(symbol)).with(data.series);
+    }
+    let out = out.expand();
+    match truncate_at {
+        Some(top) if !out.is_zero() => drop_explicit_eps_above(&out, top),
+        _ => Ok(out),
+    }
+}
+
+/// The terms of an expanded value whose explicit integer power of ε is at most
+/// `top` (factors with ε inside a non-integer exponent, e.g. (p²)^(−ε), are
+/// left alone: such a term contributes only at orders >= its explicit power, so
+/// dropping the terms above `top` keeps every order <= top exactly). For a
+/// polynomial in ε this is the series truncation at `top`.
+fn drop_explicit_eps_above(value: &Atom, top: i64) -> Result<Atom> {
+    let eps = GS.dim_epsilon;
+    let terms = match value.as_view() {
+        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+        _ => vec![value.clone()],
+    };
+    let mut kept = Vec::with_capacity(terms.len());
+    for term in terms {
+        let mut power = 0i64;
+        let factors = match term.as_view() {
+            AtomView::Mul(m) => m.iter().map(|f| f.to_owned()).collect::<Vec<_>>(),
+            _ => vec![term.clone()],
+        };
+        for factor in factors {
+            match factor.as_view() {
+                AtomView::Var(v) if v.get_symbol() == eps => power += 1,
+                AtomView::Pow(p) if matches!(p.get_base(), AtomView::Var(v) if v.get_symbol() == eps) => {
+                    power += i64::try_from(p.get_exp()).map_err(|_| eyre!("a non-integer power of ε in a restored value"))?;
+                }
+                _ => {}
+            }
+        }
+        if power <= top {
+            kept.push(term);
+        }
+    }
+    Ok(Atom::add_many(kept.iter()))
+}
+
 /// The renormalized row polynomial of one form factor, from the attached
 /// necklace coefficients `e_j` (Horner in `y`): `Σ_j d_j y^j` with
 /// `d_j = e_j + e_{j+1} K(B) − K(e_{j+1} K(B))` — the arithmetic of the
@@ -705,8 +925,17 @@ impl PropagatorInsertionEvaluator {
             .iter()
             .map(|hole| hole.row.truncated(depth))
             .collect::<Result<Vec<_>>>()?;
-        if rows.iter().any(TwoPointRow::is_zero) {
-            return Ok(None);
+        // review 16 finding 2 (lane-taylor's verifier, condition (b)): a hole
+        // row that reads zero through its depth is a BOUNDED zero (its tail is
+        // unknown), never an exact one: refused here, not dropped
+        if let Some(hole) = holes.iter().zip(&rows).find(|(_, row)| row.is_zero()).map(|(hole, _)| hole) {
+            bail!(
+                "hole_row_bounded_zero: the {:?} hole row at vertex {:?} ({} loop(s)) reads zero through ε^{} (depth {depth}); a bounded zero is not an exact zero (review 16 finding 2)",
+                hole.row.field,
+                hole.vertex,
+                hole.row.loops(),
+                depth as i64 - hole.row.loops() as i64 - 1
+            );
         }
         // The unit bubble (GammaLoop's normalisation, the one every row was
         // built with) at the same depth; its pole K(B).
@@ -778,18 +1007,66 @@ impl PropagatorInsertionEvaluator {
                     } else {
                         depth as i64 + order as i64 - row.loops() as i64
                     };
-                    let collected = collected
+                    collected
                         .into_iter()
                         .map(|(m, c)| Ok((m, truncate(&c, top)?)))
-                        .collect::<Result<Vec<_>>>()?;
-                    Ok(Atom::add_many(
-                        collected
-                            .into_iter()
-                            .map(|(m, c)| if m == 0 { c } else { c * x.pow(Atom::num(m as i64)) }),
-                    ))
+                        .filter(|r| !matches!(r, Ok((_, c)) if c.is_zero()))
+                        .collect::<Result<Vec<_>>>()
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let tensor = hole_tensor(&current, vertex, row.field, &forms)?;
+            // THE OWNER'S FORM (2026-11-27, verbatim: "The epsilon series should
+            // indeed not be expanded during contraction: it is static. Make sure
+            // that the whole amplitude R(sigma) is inserted in the form (C_A/ep
+            // +nf/ep +..)*tensor structure"): the vertex is Σ_m S_m x^m × T(q),
+            // S_m = ε^(−p) C one static scalar per (hole, marker power m) — an
+            // opaque symbol with its ε-series, pole order p and exact-through
+            // order as data ([`static_scalar`]), substituted only after the
+            // record's value returns ([`restore_static_scalars`]) — and T the
+            // exact, ε-free tensor structure: q² g^{μν} − q^μ q^ν for a gluon row
+            // whose form factors are opposite term by term (transverse), slash(q)
+            // for a quark, q² for a ghost. A gluon row that is not transverse
+            // (the T+L validation switch) gets one scalar per structure (q² g and
+            // q q). The hole's certified order (capture certificate): depth − N − 1.
+            let exact_through = depth as i64 - row.loops() as i64 - 1;
+            // one static scalar per (hole, marker power, colour/n_f monomial):
+            // the hole's colour and n_f stay explicit beside the scalar (the
+            // owner's "(C_A/ep + nf/ep + ..)"; the sink's bucket split reads
+            // them, as before the static form), each scalar a pure ε-series
+            let scalar = |list: &[(u32, Atom)]| -> Result<Atom> {
+                let mut terms = Vec::with_capacity(list.len());
+                for (m, c) in list {
+                    for (monomial, part) in colour_monomials(c) {
+                        let s = monomial * static_scalar(&part, exact_through)?;
+                        terms.push(if *m == 0 { s } else { s * x.pow(Atom::num(*m as i64)) });
+                    }
+                }
+                Ok(Atom::add_many(terms.iter()))
+            };
+            let transverse = row.field == HoleField::Gluon
+                && forms[0].len() == forms[1].len()
+                && forms[0].iter().zip(&forms[1]).all(|((m, a), (n, b))| m == n && (a + b).expand().is_zero());
+            let tensor = if transverse {
+                scalar(&forms[0])? * hole_tensor(&current, vertex, row.field, &[Atom::num(1), Atom::num(-1)])?
+            } else {
+                let width = row.field.form_factors();
+                let mut out = Atom::Zero;
+                for (k, list) in forms.iter().enumerate() {
+                    let unit = (0..width).map(|i| Atom::num(i64::from(i == k))).collect::<Vec<_>>();
+                    out = out + scalar(list)? * hole_tensor(&current, vertex, row.field, &unit)?;
+                }
+                out
+            };
+            // review 16 finding 2, condition (b): a hole whose every coefficient
+            // reads zero after the truncation is a bounded zero: refused, never
+            // a zero vertex (a coefficient that reads zero beside nonzero ones is
+            // dropped: one q-degree per field, condition (c))
+            if tensor.is_zero() {
+                bail!(
+                    "hole_bounded_zero: every coefficient of the {:?} hole at vertex {vertex:?} ({} loop(s)) reads zero through its kept order (review 16 finding 2)",
+                    row.field,
+                    row.loops()
+                );
+            }
             let tensor = open_slashes(&freshen_insertion_indices(
                 &tensor,
                 &[
@@ -1294,6 +1571,33 @@ mod row_depth_tests {
     //! as data; a parent that needs more orders than the row has is refused
     //! with the row's identity and both depths; the depth is content.
     use super::*;
+
+    /// lane-rows2, the owner's form: a hole coefficient splits into colour /
+    /// n_f monomials (the `beta::` symbols) times parts free of them; the parts
+    /// sum back to the coefficient.
+    #[test]
+    fn colour_monomials_split_and_sum_back() {
+        let e = eps();
+        let ca = Atom::var(symbolica::symbol!("beta::cA"));
+        let nf = Atom::var(symbolica::symbol!("beta::nf"));
+        let i2r = Atom::var(symbolica::symbol!("beta::I2R"));
+        let gs = Atom::var(symbolica::symbol!("UFO::gs"));
+        let c = (&gs * &gs) * (&ca * Atom::num(5) / &e - &ca * &e + &i2r * &nf * Atom::num(4) / &e + Atom::num(7));
+        let parts = colour_monomials(&c);
+        assert_eq!(parts.len(), 3);
+        for (monomial, part) in &parts {
+            assert!(!part.contains_symbol(ca.get_symbol().unwrap()) && !part.contains_symbol(nf.get_symbol().unwrap()), "{monomial}: {part}");
+        }
+        let back = Atom::add_many(parts.iter().map(|(m, p)| m * p).collect::<Vec<_>>().iter());
+        assert!((back - &c).expand().is_zero());
+    }
+
+    /// Review 16 finding 2: a zero coefficient never becomes a static scalar
+    /// (a bounded zero is refused, not turned into an exact 0).
+    #[test]
+    fn a_zero_coefficient_is_not_a_static_scalar() {
+        assert!(static_scalar(&Atom::Zero, 3).is_err());
+    }
 
     fn eps() -> Atom {
         Atom::var(GS.dim_epsilon)

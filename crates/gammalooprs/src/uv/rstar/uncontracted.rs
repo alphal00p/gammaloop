@@ -1263,6 +1263,9 @@ pub(super) fn attempt<R: std::borrow::Borrow<RStarIntegrand>>(
         let mut attempt = pending.attempt;
         let counted = vakint::timing::Snapshot::now();
         let evaluate_started = Instant::now();
+        // the owner's static form on the capture route too (lane-rows2): the
+        // record keeps its opaque insertion scalars, through R*'s Taylor step
+        // (review 16 finding 2), and the capture carries their table
         super::sink::capture_record(
             site.vakint,
             &pending.settings,
@@ -1317,6 +1320,8 @@ pub(super) fn attempt_capture(
 ) -> Result<Option<Attempt>> {
     let counted = vakint::timing::Snapshot::now();
     let evaluate_started = Instant::now();
+    // the record keeps its opaque insertion scalars (lane-rows2: the capture
+    // carries their table, [`super::sink`])
     let captured = capture(
         &pending.built.record,
         &pending.settings,
@@ -1421,6 +1426,9 @@ pub(super) fn attempt_evaluate(
     for (original, renamed) in &built.index_renames {
         value_back = value_back.replace(renamed.clone()).with(original.clone());
     }
+    // lane-rows2, the owner's form: the static insertion scalars are put back
+    // only now, cut jointly at the record's own truncation order
+    let value_back = restore_record_static_scalars(&value_back, &built.record, &settings, &prefactor)?;
     let finished = if !finish {
         Ok(value_back)
     } else {
@@ -4156,6 +4164,17 @@ fn build(
     if let Some(detail) = record_eps_pole(&record) {
         return Err(Decline::new("factor_eps_pole", detail));
     }
+    // lane-rows2 (review 16 finding 2, condition (d) of lane-taylor's
+    // verifier): a static insertion scalar lives only in its hole's `ins:`
+    // insertion, where R*'s Taylor step and the capture certificate see it;
+    // anywhere else (prefactor, an edge or vertex factor, a `ct:` child, an
+    // insertion coefficient) it is not guarded: declined, on every kind
+    if let Some(place) = stray_static_scalar(&record) {
+        return Err(Decline::new(
+            "static_scalar_outside_hole",
+            format!("a static insertion scalar outside its hole's ins: insertion ({place})"),
+        ));
+    }
     // lane-taylor: R* applies the Taylor step and the mass rearrangement to
     // the record itself (taylor_record.rs): only the top grade at the fixed
     // closing mass (DESIGN §0); vakint receives the pre-expanded record
@@ -4225,45 +4244,74 @@ fn taylor_mode(kind: Kind) -> super::taylor_record::Mode {
     super::taylor_record::Mode::Top
 }
 
+/// Where a static insertion scalar sits outside a hole's `ins:` insertion
+/// factor, if anywhere (lane-rows2; see the decline `static_scalar_outside_hole`).
+fn stray_static_scalar(record: &vakint::p_integral::factorized::FactorizedNumerator) -> Option<String> {
+    let has = |atom: &Atom| !super::insertions::static_scalars_in(atom).is_empty();
+    if has(&record.prefactor.scalars) || has(&record.prefactor.overall) || has(&record.prefactor.colour) {
+        return Some("the prefactor".to_owned());
+    }
+    if let Some(edge) = record.edges.iter().find(|e| has(&e.factor)) {
+        return Some(format!("edge {}", edge.id));
+    }
+    if let Some(vertex) = record.vertices.iter().find(|v| has(&v.factor)) {
+        return Some(format!("vertex {}", vertex.id));
+    }
+    for insertion in &record.insertions {
+        let rule = record.vertices.iter().find(|v| v.id == insertion.vertex).map(|v| v.rule.as_str()).unwrap_or("");
+        if has(&insertion.coefficient) || (!rule.starts_with("ins:") && has(&insertion.factor)) {
+            return Some(format!("the `{rule}` insertion at {}", insertion.vertex));
+        }
+    }
+    None
+}
+
 /// Lane nocontract (lane-onegraph DESIGN §8, marker form of lane-stages/ep):
 /// every `(-dot(Q(e,·),Q(e,·))/mu_r^2)^(-m eps)` (m a positive integer) of
 /// `atom` becomes `gammalooprs::ep(Q(e, mink(D)), m)`. Nothing else is touched.
 pub(super) fn line_weight_markers(atom: &Atom) -> Atom {
     let marker = symbolica::symbol!("gammalooprs::ep");
-    let dot = SPENSO_TAG.dot;
     let index_free = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
     atom.replace_map(|view, _, out| {
-        let AtomView::Pow(power) = view else { return };
-        let (base, exponent) = power.get_base_exp();
-        let m = (exponent.to_owned() / -Atom::var(GS.dim_epsilon)).expand();
-        let Ok(m) = i64::try_from(m.as_view()) else { return };
-        if m < 1 {
-            return;
-        }
-        let mut edge = None;
-        base.visitor(&mut |part| {
-            if let AtomView::Fun(f) = part
-                && f.get_symbol() == dot
-                && f.get_nargs() == 2
-                && let (Some(AtomView::Fun(a)), Some(AtomView::Fun(b))) = (f.iter().next(), f.iter().nth(1))
-                && a.get_symbol() == GS.emr_mom
-                && b.get_symbol() == GS.emr_mom
-                && let (Some(ea), Some(eb)) = (a.iter().next(), b.iter().next())
-                && ea == eb
-            {
-                edge = i64::try_from(ea).ok();
-                return false;
-            }
-            true
-        });
-        let Some(e) = edge else { return };
-        let q = function!(GS.emr_mom, e, &index_free);
-        let expected = -function!(dot, &q, &q) / Atom::var(GS.mu_r_sq);
-        if !(base.to_owned() / expected).expand().is_one() {
-            return;
-        }
-        **out = function!(marker, q, m);
+        let Some((e, m)) = physical_line_marker(view) else { return };
+        **out = function!(marker, function!(GS.emr_mom, e, &index_free), m);
     })
+}
+
+/// The writer's physical line marker (shared with the depth predicate,
+/// review 15 finding 7): `Some((e, m))` when `view` is
+/// `(−dot(Q(e,·),Q(e,·))/μ_r²)^(−m ε)` with an integer `m >= 1` — its base the
+/// physical square of ONE line `e` over μ_r², nothing else.
+pub(super) fn physical_line_marker(view: AtomView<'_>) -> Option<(i64, i64)> {
+    let dot = SPENSO_TAG.dot;
+    let AtomView::Pow(power) = view else { return None };
+    let (base, exponent) = power.get_base_exp();
+    let m = (exponent.to_owned() / -Atom::var(GS.dim_epsilon)).expand();
+    let m = i64::try_from(m.as_view()).ok()?;
+    if m < 1 {
+        return None;
+    }
+    let mut edge = None;
+    base.visitor(&mut |part| {
+        if let AtomView::Fun(f) = part
+            && f.get_symbol() == dot
+            && f.get_nargs() == 2
+            && let (Some(AtomView::Fun(a)), Some(AtomView::Fun(b))) = (f.iter().next(), f.iter().nth(1))
+            && a.get_symbol() == GS.emr_mom
+            && b.get_symbol() == GS.emr_mom
+            && let (Some(ea), Some(eb)) = (a.iter().next(), b.iter().next())
+            && ea == eb
+        {
+            edge = i64::try_from(ea).ok();
+            return false;
+        }
+        true
+    });
+    let e = edge?;
+    let index_free = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
+    let q = function!(GS.emr_mom, e, &index_free);
+    let expected = -function!(dot, &q, &q) / Atom::var(GS.mu_r_sq);
+    (base.to_owned() / expected).expand().is_one().then_some((e, m))
 }
 
 /// lane-rows: the one-loop massless scalar bubble `B` at the external
@@ -4435,6 +4483,16 @@ pub(super) fn row_record(
     for (original, renamed) in &built.index_renames {
         value = value.replace(renamed.clone()).with(original.clone());
     }
+    // lane-rows2, the owner's form: the static insertion scalars back, cut at the
+    // integral's own last order ε^(terms − loops − 1): vakint expanded the direct
+    // record through `terms` Laurent terms, so no order above it is exact, and the
+    // row's own truncation (record_row) uses fewer
+    let value = if super::insertions::static_scalars_in(&value).is_empty() {
+        value
+    } else {
+        let top = i64::try_from(terms)? - i64::try_from(built.record.loops())? - 1;
+        super::insertions::restore_static_scalars(&value, Some(top))?
+    };
     let delta = counted.elapsed();
     if vakint::timing::record_log_enabled() {
         eprintln!(
@@ -4556,6 +4614,27 @@ mod record_value_shape_tests {
         let scalar = Atom::var(symbol!("x")).pow(Atom::num(2)) + Atom::num(1);
         assert_eq!(record_value_shape(&scalar), "scalar");
     }
+}
+
+/// The static insertion scalars of a record value put back (lane-rows2, the
+/// owner's form): substituted and expanded, and cut at the ε order through which
+/// vakint returned the record (`insertion_truncation_target`; lowered by the
+/// prefactor's pole order, since the caller's value carries the prefactor): the
+/// joint truncation of several insertions. The orders kept are exactly the
+/// orders vakint returned exactly; nothing is computed from a series inside vakint.
+pub(super) fn restore_record_static_scalars(
+    value: &Atom,
+    record: &vakint::p_integral::factorized::FactorizedNumerator,
+    settings: &VakintSettings,
+    prefactor: &Atom,
+) -> Result<Atom> {
+    if super::insertions::static_scalars_in(value).is_empty() {
+        return Ok(value.clone());
+    }
+    let target = vakint::p_integral::factorized::insertion_truncation_target(settings, record)
+        .map_err(|e| eyre!("the record's truncation order for its static insertion scalars: {e}"))?;
+    let prefactor_pole = super::insertions::laurent_valuation(prefactor)?.unwrap_or(0).min(0);
+    super::insertions::restore_static_scalars(value, target.map(|t| t + prefactor_pole))
 }
 
 /// The opaque record name of a flavour symbol (see [`rename_flavour`]).

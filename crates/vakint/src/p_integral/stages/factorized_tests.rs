@@ -464,6 +464,39 @@ fn tensor_tables_refuse_conflicts() {
     assert!(!super::codec::header_text_for_tests(&plain).contains("\ntensor "));
 }
 
+/// The producer's opaque scalars (lane-rows2, the static insertion form): a
+/// table entry survives the codec, a value with an ε pole or a nested scalar
+/// is refused, and one name standing for two entries is refused on merge.
+#[test]
+fn opaque_scalar_tables_round_trip_and_refuse_conflicts() {
+    let settings = site_settings(RustRedMasterMode::Symbolic);
+    let value = fixture("q-L2-child-q_L2_2-id1");
+    let (mut capture, _, _) = staged(&settings, std::slice::from_ref(&value), &exact()).unwrap();
+    let eps = Atom::var(settings_symbol(&settings.epsilon_symbol));
+    let name = "gammalooprs::rsigma_tablestest".to_owned();
+    let entry = OpaqueScalar { value: Atom::num(1) + Atom::num(2) * &eps, exact_through: 3 };
+    capture.add_opaque_scalars(BTreeMap::from([(name.clone(), entry.clone())])).unwrap();
+    assert!(super::codec::header_text_for_tests(capture.header()).contains("\nscalar "));
+    let read = LoweredCapture::read_text(&VAKINT, &capture.write_text()).unwrap();
+    assert_eq!(read.header().scalars().get(&name), Some(&entry));
+    let mut poles = capture.clone();
+    assert!(matches!(
+        poles.add_opaque_scalars(BTreeMap::from([("gammalooprs::rsigma_pole".to_owned(), OpaqueScalar { value: Atom::num(1) / &eps, exact_through: 3 })])),
+        Err(StageError::Invalid(_))
+    ));
+    let mut nested = capture.clone();
+    assert!(matches!(
+        nested.add_opaque_scalars(BTreeMap::from([("gammalooprs::rsigma_nested".to_owned(), OpaqueScalar { value: Atom::var(settings_symbol(&name)), exact_through: 3 })])),
+        Err(StageError::Invalid(_))
+    ));
+    let mut forged = capture.clone();
+    forged.header.scalars.insert(name.clone(), OpaqueScalar { value: Atom::num(2), exact_through: 3 });
+    let mut sum = capture.clone();
+    assert!(matches!(sum.absorb(forged), Err(StageError::Incompatible { field: "scalars", .. })));
+    let plain = StageHeader::of(&VAKINT, &settings).unwrap();
+    assert!(plain.scalars().is_empty());
+}
+
 /// Acceptance and timing on dumped records (`VAKINT_TEST_STAGE_FACTORIZED_DUMPS`,
 /// colon-separated directories searched recursively for `*.record.txt`):
 /// every record staged = immediate (or both refuse with the same reason

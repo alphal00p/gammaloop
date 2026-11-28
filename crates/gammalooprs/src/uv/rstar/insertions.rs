@@ -46,7 +46,12 @@ use super::{
 mod b4_children_tests;
 mod renormalized;
 mod skeleton;
-pub use skeleton::{GluonRowProjection, HoleField, SkeletonHole, TwoPointRow, twopoint_row_sha256};
+pub use skeleton::{
+    GluonRowProjection, HoleField, STATIC_SCALAR_PREFIX, SkeletonHole, TwoPointRow, restore_static_scalars,
+    laurent_valuation, static_scalar_data, static_scalars_in, twopoint_row_sha256,
+};
+#[cfg(test)]
+pub(crate) use skeleton::static_scalar;
 mod r_table;
 pub use r_table::RTableRequest;
 
