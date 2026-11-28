@@ -4251,7 +4251,7 @@ fn the_vendored_records_pass_the_namespace_rule() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/p_integral/factorized/fixtures");
     let (records, i, pi) = namespace_rule_on(&record_files(&dir));
     eprintln!("NAMESPACE_RULE vendored records={records} 𝑖={i} 𝜋={pi}");
-    assert_eq!(records, 14);
+    assert_eq!(records, 15); // + b5-094268-child-zero-insertion (lane-five2 row 9198)
     assert!(i > 0 && pi > 0);
 }
 
@@ -5128,4 +5128,30 @@ fn the_marker_survivors_travel_with_the_prepared_record() {
         Err(error) => error.to_string(),
     };
     assert!(error.contains("no propagator of the cut graph"), "{error}");
+}
+
+/// lane-five2's B L5 grouped row 9198 (INBOX 302): the 2-loop remainder of
+/// the 3-loop UV child H2Cqq of B_self_energy_L5_094268 (a QQQQ child, open,
+/// no projector) carries the counterterm of the gluon bubble {13,14} as an
+/// insertion −(Q4+Q7)^μ g^{νρ} + (Q4+Q7)^ν g^{μρ}; routed (Q4 = −k1 + k2,
+/// Q7 = k1 − k2, the third leg a Taylor-zeroed external) it vanishes by
+/// momentum conservation. The record is an exact zero — it was REFUSED
+/// ("vacuum: outside the vacuum scope ... Q(6, mink(dim, hedge(13,1)))"):
+/// idenso's unexpanded contraction of the identically zero network kept
+/// non-port indices. Record dumped by GammaLoop (compute of diagram 094268,
+/// g76 e392e437).
+#[test]
+fn a_counterterm_insertion_that_vanishes_by_conservation_makes_the_record_zero() {
+    let record = include_str!("../fixtures/b5-094268-child-zero-insertion.record.txt");
+    let value = FactorizedNumerator::from_text(record).unwrap_or_else(|e| panic!("{e}"));
+    let vakint = Vakint::new().unwrap();
+    let got = evaluate_factorized_closure(
+        &vakint,
+        &rstar_site_settings(),
+        std::slice::from_ref(&value),
+        &[value.prefactor.total()],
+    )
+    .unwrap_or_else(|e| panic!("the record is refused: {e}"));
+    assert!(got.value.is_zero(), "{}", got.value);
+    assert!(got.vakint_value.is_zero());
 }

@@ -50,10 +50,22 @@ fn network(value: &FactorizedNumerator, spec: &ClosureSpec, expansion: &Expansio
         put(FactorLocation::Vertex(vertex.id), &vertex.factor)?;
     }
     for insertion in &value.insertions {
-        put(
-            FactorLocation::Insertion(insertion.vertex),
-            &(&insertion.coefficient * &insertion.factor),
-        )?;
+        let location = FactorLocation::Insertion(insertion.vertex);
+        if listed.contains(&location) {
+            continue;
+        }
+        let factor = marked_lines(value, &(&insertion.coefficient * &insertion.factor), spec.edge)?;
+        let routed = routed_factor(value, &factor);
+        // a counterterm insertion that vanishes once routed (its leg
+        // momenta sum to zero by momentum conservation: lane-five2's B L5
+        // row 9198, the QQQ bubble counterterm (Q4 + Q7)·g at a vertex whose
+        // third leg is a Taylor-zeroed external): the record is an EXACT zero.
+        // idenso's unexpanded contraction of the identically zero network keeps
+        // non-port indices, which the vacuum mapping would refuse
+        if routed.expand().is_zero() {
+            return Ok(Atom::Zero);
+        }
+        network = &network * routed;
     }
     let numerator = marked_lines(value, &expansion.numerator, spec.edge)?;
     Ok(network * routed_factor(value, &numerator))
