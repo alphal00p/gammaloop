@@ -3696,15 +3696,17 @@
           echo "Nextest worker budget: $NEXTEST_TEST_THREADS" >&2
         ''
         + ''
-          if [ "$selected_profile" = ci_slow ] || [ "$selected_profile" = ci_validation ]; then
+          case "$selected_profile" in
+          ci_slow | ci_validation | manual_validation)
           # These archive runners replace the separate soft-CT acceptance jobs;
-          # the scheduled long validation runs cases moved out of that selection.
+          # the long and manual validations run cases moved out of that selection.
           # Preserve their stack allowance and retain failed generated states in
           # the build tree, while keeping internal Rayon work within this budget.
           export RUST_MIN_STACK=134217728
           export RAYON_NUM_THREADS="$NEXTEST_TEST_THREADS"
           export GAMMALOOP_TESTS_NO_CLEAN_STATE=1
-          fi
+            ;;
+          esac
           mkdir -p target/nextest
           status=${
             if noTests == "fail"
@@ -4039,8 +4041,9 @@
   );
   # Main includes unmeasured slow tests in every package. Integration's fast
   # check and four long-test partitions cover the same full selection, apart
-  # from the long validation cases below, while reusing its archives. Keep these
-  # results outside NixCI's fast scheduling.
+  # from the long validation cases below and the manual_validation profile,
+  # while reusing its archives. Keep these results outside NixCI's fast
+  # scheduling.
   mainTestChecks =
     hestiaChecks
     // lib.listToAttrs (map (target: {
@@ -4079,7 +4082,7 @@
         noTests = "fail";
       });
     };
-  # Cases that exceed a long partition's deadline (#334, #328) reuse the
+  # Cases that exceed or nearly exhaust a long partition's deadline reuse the
   # integration archive in the scheduled long validation, one runner per case so
   # each job keeps its own budget. Keep these in step with ci_validation.
   validationTestChecks = lib.mapAttrs' (case: filter: let
@@ -4096,7 +4099,7 @@
       noTests = "fail";
     }))) {
     gl262 = "binary(=uv) and test(=slow::aa_aa_3l_gl262_matches_across_local_uv_routes)";
-    mercedes-extra-loop = "binary(=test_runs) and test(=integrations::slow::scalar_mercedes_with_extra_loop)";
+    photonic-amplitudes = "binary(=test_runs) and test(=photonic::slow::photonic_amplitudes)";
   };
 in {
   inherit (documentation) docsSvgAssets docsTypst docsFontPath linnetPython alphal00pDocsCargoArtifacts
