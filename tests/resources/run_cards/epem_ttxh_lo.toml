@@ -34,6 +34,14 @@ integral_unit = "picobarn"
 [default_runtime_settings.subtraction]
 disable_threshold_subtraction = true
 
+# Fixed budget for smoke::slow::epem_ttxh_lo: six 100k-sample iterations give a
+# 0.65% error (about 80 s on one core); see alphal00p/gammaloop#333.
+[default_runtime_settings.integrator]
+seed = 69
+n_start = 100000
+n_increase = 0
+n_max = 600000
+
 [cli_settings.global.generation.compile]
 compilation_mode = "assembly"
 optimization_level = "O1"
