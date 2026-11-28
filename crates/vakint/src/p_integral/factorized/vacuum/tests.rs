@@ -1862,11 +1862,13 @@ fn to_text_vacuum_refuses_exactly_what_the_vacuum_entry_refuses_and_round_trips_
         }
     }
     // THE ADAPTED K5 by name: the bytes to_text wrote before it validated; the general
-    // writer and reader refuse it with the general rules' error
+    // writer and reader refuse it with the general rules' error (the bytes
+    // carry the K2 control's closing mass: rstar_mass_squared since R*
+    // rearranges the mass, lane-taylor)
     let text = k5.to_text_vacuum().unwrap();
     assert_eq!(
         format!("{:x}", Sha256::digest(text.as_bytes())),
-        "aadb5f5bde44898918a58b8a7b9e27b3ba433ff0f53752dd56e455bf41f2a5d5",
+        "b981bc469611b415433031be68e57a04dcaf33fc8133d3bbad07ba62adc34f75",
         "{text}"
     );
     let general = debug(&k5.validate());

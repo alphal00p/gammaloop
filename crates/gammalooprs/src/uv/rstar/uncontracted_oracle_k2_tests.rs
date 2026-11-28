@@ -278,9 +278,8 @@ fn compare_fixture(
     input: &str,
     value_text: &str,
 ) -> Result<FactorizedNumerator> {
-    let fixture = record(input)?;
     // lane-taylor: the emitted record is the fixture after R*'s Taylor step
-    let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded(&fixture)?;
+    let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded_text(input)?;
     let wanted = key(&theirs);
     let mut found = Vec::new();
     for attempt in captured.iter().filter(|a| a.kind == kind) {
@@ -557,6 +556,8 @@ struct ChildCase {
     nested: SuBitGraph,
     delta: Atom,
     fixture: FactorizedNumerator,
+    /// The fixture's Taylor step (lane-taylor: R*'s).
+    step: Option<super::taylor_record::Step>,
 }
 
 fn child_case() -> Result<ChildCase> {
@@ -585,6 +586,7 @@ fn child_case() -> Result<ChildCase> {
         .support
         .clone();
     let fixture = record(K2_CHILD_INS)?;
+    let step = super::uncontracted_oracle_tests::step_of(K2_CHILD_INS)?;
     let insertion = fixture
         .insertions
         .first()
@@ -598,6 +600,7 @@ fn child_case() -> Result<ChildCase> {
         nested,
         delta,
         fixture,
+        step,
     })
 }
 
@@ -701,7 +704,7 @@ fn site_child_with_the_fixture_delta_equals_its_value() -> Result<()> {
             .text
             .clone()
             .ok_or_else(|| eyre!("no record built: {:?}", attempt.outcome))?;
-        let differences = record_differences(&record(&text)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture)?.0);
+        let differences = record_differences(&record(&text)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture, &case.step)?.0);
         ensure!(
             differences.is_empty(),
             "k2-child-ins site: {differences:#?}"
@@ -709,7 +712,7 @@ fn site_child_with_the_fixture_delta_equals_its_value() -> Result<()> {
         let value = attempt
             .value()
             .ok_or_else(|| eyre!("declined: {:?}", attempt.outcome))?;
-        let expected = super::taylor_record::fixtures::class_of(&fixture_value(K2_CHILD_INS_VALUE)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture)?.1);
+        let expected = super::taylor_record::fixtures::class_of(&fixture_value(K2_CHILD_INS_VALUE)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture, &case.step)?.1);
         let order = valid_through(K2_CHILD_INS_VALUE)?;
         ensure!(
             equal_through(&value, &expected, order)?,

@@ -958,8 +958,7 @@ fn crown_mismatch_is_its_own_error() -> Result<()> {
         test_initialise()?;
         // the nested Δ of {7,8} as wh-fixtures/k2-child-ins states it
         let fixture =
-            FactorizedNumerator::from_text(include_str!("testdata/u7a/k2-child-ins.input.txt"))
-                .map_err(|e| eyre!("{e}"))?;
+            super::taylor_record::fixtures::pre_step(include_str!("testdata/u7a/k2-child-ins.input.txt"))?.0;
         let insertion = fixture
             .insertions
             .first()
@@ -1176,8 +1175,7 @@ fn a_pole_outside_the_insertions_is_refused_before_the_record() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         let fixture =
-            FactorizedNumerator::from_text(include_str!("testdata/u7a/k2-child-ins.input.txt"))
-                .map_err(|e| eyre!("{e}"))?;
+            super::taylor_record::fixtures::pre_step(include_str!("testdata/u7a/k2-child-ins.input.txt"))?.0;
         let insertion = fixture
             .insertions
             .first()
@@ -1271,8 +1269,7 @@ fn uvind() -> Atom {
 #[test]
 fn uvind_record_fields_are_named() -> Result<()> {
     let fixture =
-        FactorizedNumerator::from_text(include_str!("testdata/u7a/k2-child-ins.input.txt"))
-            .map_err(|e| eyre!("{e}"))?;
+        super::taylor_record::fixtures::pre_step(include_str!("testdata/u7a/k2-child-ins.input.txt"))?.0;
     ensure!(
         uncontracted::record_uvind_head(&fixture).is_none(),
         "no_uvind_is_none: {:?}",
@@ -1329,8 +1326,7 @@ fn uvind_record_is_refused_as_uvind_head_child() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         let fixture =
-            FactorizedNumerator::from_text(include_str!("testdata/u7a/k2-child-ins.input.txt"))
-                .map_err(|e| eyre!("{e}"))?;
+            super::taylor_record::fixtures::pre_step(include_str!("testdata/u7a/k2-child-ins.input.txt"))?.0;
         let insertion = fixture
             .insertions
             .first()

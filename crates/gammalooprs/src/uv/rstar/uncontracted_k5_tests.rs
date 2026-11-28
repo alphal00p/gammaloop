@@ -34,7 +34,7 @@ use symbolica::atom::{Atom, AtomCore};
 use vakint::{
     Vakint,
     p_integral::factorized::{
-        ClosureSpec, FactorizedKind, FactorizedNumerator, TaylorOrders, TaylorSpec,
+        ClosureSpec, FactorizedKind, FactorizedNumerator,
         evaluate_factorized_ports,
     },
 };
@@ -249,16 +249,22 @@ struct RootCase {
     term: usize,
     deltas: BTreeMap<SuBitGraph, Atom>,
     fixture: FactorizedNumerator,
+    /// The fixture's Taylor step (lane-taylor: R*'s).
+    step: Option<super::taylor_record::Step>,
     provenance: Arc<Provenance>,
 }
 
 fn root_case(prepared: &Prepared, input: &str) -> Result<RootCase> {
-    root_case_of(prepared, record(input)?)
+    root_case_of(prepared, record(input)?, super::uncontracted_oracle_tests::step_of(input)?)
 }
 
 /// [`root_case`] of a record given as a value (a constructed one that
 /// vakint's reader would refuse as text).
-fn root_case_of(prepared: &Prepared, fixture: FactorizedNumerator) -> Result<RootCase> {
+fn root_case_of(
+    prepared: &Prepared,
+    fixture: FactorizedNumerator,
+    step: Option<super::taylor_record::Step>,
+) -> Result<RootCase> {
     let diagram = with_branch(&prepared.surrogate, &fixture)?;
     let graph = diagram.to_gamma_loop_graph(None, true)?;
     let plan = RStarPlan::with_automatic_edge(&graph, diagram.model(), &settings())?;
@@ -321,6 +327,7 @@ fn root_case_of(prepared: &Prepared, fixture: FactorizedNumerator) -> Result<Roo
         term,
         deltas,
         fixture,
+        step,
         provenance: prepared.provenance.clone(),
     })
 }
@@ -419,7 +426,7 @@ fn assert_root_fixture(case: &RootCase, value_text: &str, vakint: &Vakint) -> Re
         .ok_or_else(|| eyre!("no record built: {:?}", attempt.outcome))?;
     let ours = record(&text)?;
     // lane-taylor: the emitted record is the fixture after R*'s Taylor step
-    let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded(&case.fixture)?;
+    let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded(&case.fixture, &case.step)?;
     let differences = record_differences(&ours, &theirs);
     ensure!(
         differences.is_empty(),
@@ -503,12 +510,6 @@ fn direct_differences(ours: &FactorizedNumerator, theirs: &FactorizedNumerator) 
         auxiliary_mass_squared: Atom::Zero,
         power: 1,
         independent_externals: false,
-        taylor: Some(TaylorSpec {
-            degree: 0,
-            scaled_edges: Vec::new(),
-            compensate_mass: false,
-            orders: TaylorOrders::All,
-        }),
         expansion: None,
         softs: Vec::new(),
         original_cycles: None,
@@ -1812,7 +1813,7 @@ fn k5_coefficient_momentum_is_written_in_the_anchor_edge() -> Result<()> {
             "the coefficient is not written in Q(10)"
         );
         // lane-taylor: the emitted record is the fixture after R*'s Taylor step
-        let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded(&case.fixture)?;
+        let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded(&case.fixture, &case.step)?;
         let differences = record_differences(&ours, &theirs);
         ensure!(differences.is_empty(), "{differences:#?}");
         let value = attempt.value().ok_or_else(|| eyre!("no value"))?;
@@ -1860,11 +1861,12 @@ fn k5_cut_child_taylor_degree_is_the_local_dod() -> Result<()> {
             let FactorizedKind::Closure(spec) = &value.kind else {
                 return Err(eyre!("not a closure record"));
             };
-            let degree = spec.taylor.as_ref().map(|taylor| taylor.degree);
-            ensure!(
-                degree == Some(2),
-                "child {{9,10}}: Taylor degree {degree:?}"
-            );
+            // lane-taylor: the record is pre-expanded by R*; degree 2 = a
+            // block of grade 2 (τ²)
+            let degree2 = spec.expansion.as_ref().is_some_and(|e| {
+                e.blocks.iter().any(|b| b.to_canonical_string().contains("rstar_taylor_grade^2"))
+            });
+            ensure!(degree2, "child {{9,10}}: no grade-2 block");
         }
         Ok(())
     })
@@ -2946,7 +2948,7 @@ fn k5_surrogate_root_carrying_uvind_is_refused_before_the_record() -> Result<()>
             .find(|vertex| vertex.id == 9 && vertex.rule == "scalar_insertion_1")
             .ok_or_else(|| eyre!("no plain chain vertex 9 in k5-surrogate"))?;
         vertex.factor = symbolica::function!(GS.uvaind, 7);
-        let case = root_case_of(&prepared, fixture)?;
+        let case = root_case_of(&prepared, fixture, super::uncontracted_oracle_tests::step_of(K5_SURROGATE)?)?;
         let attempt = with_switch(on_surrogate(), || {
             root_attempt(&case, &vakint, Some(case.provenance.clone()), false)
         })?;

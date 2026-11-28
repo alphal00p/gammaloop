@@ -222,6 +222,43 @@ fn the_beta_k5_surrogate_root_equals_its_contracted_value() {
     );
 }
 
+/// R*'s pre-expanded record (lane-taylor): the factors of the LISTED
+/// locations are in the expansion numerator (the product of their graded
+/// sums) and vakint reads them THERE. A test that changes a listed
+/// location's factor by a scalar map `f` applies `f` to the numerator too
+/// (exact: the numerator is linear in each listed factor); `relabel` moves
+/// the location to another one (a factor moved between a vertex and its
+/// insertion). Returns whether the location was listed.
+fn on_listed(
+    value: &mut FactorizedNumerator,
+    location: FactorLocation,
+    relabel: Option<FactorLocation>,
+    f: impl Fn(&Atom) -> Atom,
+) -> bool {
+    let FactorizedKind::Closure(spec) = &mut value.kind else {
+        return false;
+    };
+    let Some(expansion) = spec.expansion.as_mut() else {
+        return false;
+    };
+    let Some(at) = expansion.locations.iter().position(|l| *l == location) else {
+        return false;
+    };
+    if let Some(to) = relabel {
+        expansion.locations[at] = to;
+        expansion.locations.sort();
+    }
+    expansion.numerator = f(&expansion.numerator);
+    true
+}
+
+/// The first insertion's coefficient times `x` (and its numerator factor).
+fn times_coefficient(value: &mut FactorizedNumerator, x: &Atom) {
+    value.insertions[0].coefficient = &value.insertions[0].coefficient * x;
+    let at = FactorLocation::Insertion(value.insertions[0].vertex);
+    on_listed(value, at, None, |n| n * x);
+}
+
 /// The k5-surrogate record with insertions of the given coefficients: an
 /// existing insertion's coefficient replaced, any other vertex turned into a
 /// contracted child (ct:) with its own factor as the insertion's factor.
@@ -232,7 +269,10 @@ fn with_coefficients(coefficients: &[(usize, String)]) -> FactorizedNumerator {
     for (vertex, text) in coefficients {
         let coefficient = vk_parse!(text.as_str()).unwrap();
         if let Some(i) = value.insertions.iter().position(|x| x.vertex == *vertex) {
-            value.insertions[i].coefficient = coefficient;
+            let old = std::mem::replace(&mut value.insertions[i].coefficient, coefficient.clone());
+            on_listed(&mut value, FactorLocation::Insertion(*vertex), None, |n| {
+                n * &coefficient * old.pow(Atom::num(-1))
+            });
             continue;
         }
         let hedges = value
@@ -242,6 +282,12 @@ fn with_coefficients(coefficients: &[(usize, String)]) -> FactorizedNumerator {
         let v = value.vertices.iter_mut().find(|v| v.id == *vertex).unwrap();
         let factor = std::mem::replace(&mut v.factor, Atom::num(1));
         v.rule = format!("ct:child{vertex}");
+        on_listed(
+            &mut value,
+            FactorLocation::Vertex(*vertex),
+            Some(FactorLocation::Insertion(*vertex)),
+            |n| n * &coefficient,
+        );
         value.insertions.push(Insertion {
             vertex: *vertex,
             hedges,
@@ -585,6 +631,12 @@ fn insertion_moved_onto_its_vertex(
     v.factor =
         (&insertion.coefficient * Atom::var(eps).pow(Atom::num(n)) * &insertion.factor).expand();
     v.rule = format!("V_moved{vertex}");
+    on_listed(
+        &mut moved,
+        FactorLocation::Insertion(vertex),
+        Some(FactorLocation::Vertex(vertex)),
+        |a| a * Atom::var(eps).pow(Atom::num(n)),
+    );
     (moved, n)
 }
 
@@ -623,7 +675,7 @@ fn retain_keeps_the_exact_product_of_a_poled_insertion() {
     let rational_text = "1/(1+witness::z*gammalooprs::ε)";
     let rational = vk_parse!(rational_text).unwrap();
     let mut twin = k2.clone();
-    twin.insertions[0].coefficient = &twin.insertions[0].coefficient * &rational;
+    times_coefficient(&mut twin, &rational);
     let got = closure_value(&vakint, &retain, &twin);
     assert!(
         (&got - &(&exact * &rational)).expand().is_zero(),
@@ -721,6 +773,7 @@ fn an_undefined_insertion_is_refused_and_its_defined_twins_agree() {
             let replaced = format!("{original_eps}*{pole}");
             let factor = vk_parse!(replaced.as_str()).unwrap();
             value.insertions[0].coefficient = (&value.insertions[0].coefficient * &factor).expand();
+            on_listed(&mut value, FactorLocation::Insertion(4), None, |n| (n * &factor).expand());
             value
         };
         let undefined = with(&format!("1/(gammalooprs::{{}}::dim-4+2*{eps})"));
@@ -741,6 +794,11 @@ fn an_undefined_insertion_is_refused_and_its_defined_twins_agree() {
         .unwrap_err()
         {
             FactorizedError::Insertion { vertex: 4, detail } => {
+                assert!(detail.starts_with(prefix), "{eps}: {detail}")
+            }
+            // the same rule on R*'s expansion numerator, which holds the
+            // listed insertion's coefficient (lane-taylor): it may refuse first
+            FactorizedError::NotScalar { location, detail } if location == "expansion numerator" => {
                 assert!(detail.starts_with(prefix), "{eps}: {detail}")
             }
             other => panic!("{eps}: expected the Insertion refusal, got {other:?}"),
@@ -1110,8 +1168,7 @@ fn an_mzv_is_accepted_exactly_when_it_converges() {
     let reference = closure_value(&vakint, &site_settings(), &original);
     let with = |mzv: &str| {
         let mut value = original.clone();
-        value.insertions[0].coefficient =
-            &value.insertions[0].coefficient * vk_parse!(mzv).unwrap();
+        times_coefficient(&mut value, &vk_parse!(mzv).unwrap());
         value
     };
     for bad in ["vakint::MZV(1)", "vakint::MZV(1,2)"] {
@@ -2521,8 +2578,8 @@ fn the_carried_cycle_cap_counts_an_insertion_span_as_one_node() {
             "edge\t10\tsource=5\ttarget=8\thedges=18,19\tparticle=Q\tline=ghost\tpower=1\tmomentum=0,1,0,0\t0",
         ),
         (
-            "edge\t11\tsource=5\ttarget=7\thedges=20,21\tparticle=Q\tline=vector\tpower=1\tmomentum=0,-1,0,1\t0",
-            "edge\t11\tsource=7\ttarget=5\thedges=21,20\tparticle=Q\tline=ghost\tpower=1\tmomentum=0,1,0,-1\t0",
+            "edge\t11\tsource=5\ttarget=7\thedges=20,21\tparticle=Q\tline=vector\tpower=1\tmomentum=0,-1,0,0\t0",
+            "edge\t11\tsource=7\ttarget=5\thedges=21,20\tparticle=Q\tline=ghost\tpower=1\tmomentum=0,1,0,0\t0",
         ),
         (
             "edge\t12\tsource=9\ttarget=6\thedges=22,23\tparticle=Q\tline=vector\tpower=1\tmomentum=0,1,0,0\t0",
@@ -2535,8 +2592,8 @@ fn the_carried_cycle_cap_counts_an_insertion_span_as_one_node() {
     ];
     let ordinary: &[(&str, &str)] = &[
         (
-            "edge\t6\tsource=1\ttarget=7\thedges=10,11\tparticle=Q\tline=vector\tpower=1\tmomentum=-1,0,0,-1\tgammalooprs::{scalar}::rstar_reference_mass_squared",
-            "edge\t6\tsource=7\ttarget=1\thedges=11,10\tparticle=Q\tline=ghost\tpower=1\tmomentum=1,0,0,1\tgammalooprs::{scalar}::rstar_reference_mass_squared",
+            "edge\t6\tsource=1\ttarget=7\thedges=10,11\tparticle=Q\tline=vector\tpower=1\tmomentum=-1,0,0,0\tgammalooprs::{scalar}::rstar_mass_squared",
+            "edge\t6\tsource=7\ttarget=1\thedges=11,10\tparticle=Q\tline=ghost\tpower=1\tmomentum=1,0,0,0\tgammalooprs::{scalar}::rstar_mass_squared",
         ),
         (
             "edge\t9\tsource=1\ttarget=6\thedges=16,17\tparticle=Q\tline=vector\tpower=1\tmomentum=1,0,0,0\t0",
@@ -2599,8 +2656,11 @@ fn independent_externals_are_conserved_away_from_the_crown_legs() {
     let mut bad = k3.clone();
     bad.edges[i].momentum[loops] += 1;
     let e = bad.validate().unwrap_err();
+    // lane-taylor: an internal edge of a record R* hands over carries no
+    // external momentum at all (no Taylor step in vakint), so the closure
+    // rule refuses the external component before the conservation check
     assert!(
-        matches!(e, FactorizedError::MomentumNotConserved { .. }),
+        matches!(&e, FactorizedError::Closure { detail } if detail.contains("carries an external momentum")),
         "{e:?}"
     );
     assert_eq!(
@@ -3214,7 +3274,9 @@ fn the_spectator_takes_the_other_side_of_the_spinor_chain() {
         "gammalooprs::{}::insertion_slash_9",
     );
     let chain = format!("{gamma}({},{},{})", bis(&hedge(4)), bis(&hedge(7)), mink(a));
-    assert_eq!(text.matches(&chain).count(), 1);
+    // once in the insertion factor, once in R*'s expansion numerator (the
+    // insertion's location is listed): both transposed
+    assert_eq!(text.matches(&chain).count(), 2);
     let transposed = text.replacen(
         &chain,
         &format!(
@@ -3227,7 +3289,7 @@ fn the_spectator_takes_the_other_side_of_the_spinor_chain() {
             mink(b),
             mink(b)
         ),
-        1,
+        2,
     );
     match FactorizedNumerator::from_text(&transposed) {
         Err(FactorizedError::FermionOrientation { location, detail }) => {
@@ -3346,12 +3408,6 @@ fn the_producers_readings_of_the_one_hedge_rule() {
         }
     }
     if let FactorizedKind::Closure(spec) = &mut paired.kind {
-        for e in &mut spec.taylor.as_mut().unwrap().scaled_edges {
-            if *e == 5 {
-                *e = 100005;
-            }
-        }
-        spec.taylor.as_mut().unwrap().scaled_edges.sort();
         for soft in &mut spec.softs {
             if soft.edge == 5 {
                 soft.edge = 100005;
@@ -3444,9 +3500,6 @@ fn an_unpartnered_leg_is_refused() {
         }
     }
     if let FactorizedKind::Closure(spec) = &mut absent.kind {
-        if let Some(t) = spec.taylor.as_mut() {
-            t.scaled_edges.retain(|e| *e != 4);
-        }
         spec.softs.retain(|s| s.edge != 4);
     }
     assert_eq!(

@@ -13,8 +13,8 @@
 use super::{
     ClosureSpec, ColourBranchInfo, DirectRecord, Endpoint, FACTORIZED_SCHEMA, FACTORIZED_SCHEMA_V3,
     FactorizedEdge, FactorizedError, FactorizedKind, FactorizedNumerator, FactorizedVertex,
-    Insertion, LineKind, Prefactor, Projector, ReaderChange, Result, SoftLeg, TaylorOrders,
-    TaylorSpec, Expansion, ExpansionPattern, FactorLocation,
+    Insertion, LineKind, Prefactor, Projector, ReaderChange, Result, SoftLeg,
+    Expansion, ExpansionPattern, FactorLocation,
 };
 use symbolica::atom::{Atom, AtomCore, AtomView};
 
@@ -131,7 +131,7 @@ pub(super) fn reader_change(value: &FactorizedNumerator) -> Option<ReaderChange>
             if !spec.softs.is_sorted_by_key(|s| s.external) {
                 return Some(ReaderChange::SoftOrder);
             }
-            if spec.taylor.is_none() && spec.auxiliary_mass_squared != spec.mass_squared {
+            if spec.auxiliary_mass_squared != spec.mass_squared {
                 return Some(ReaderChange::AuxiliaryMass);
             }
         }
@@ -443,17 +443,7 @@ fn write_closure_section(
         spec.power,
         one_atom(&spec.mass_squared, "closure mass")?
     ));
-    match &spec.taylor {
-        None => lines.push("taylor\tnone".into()),
-        Some(taylor) => lines.push(format!(
-            "taylor\tdegree={}\tcompensate_mass={}\tscaled_edges={}\torders={}\t{}",
-            taylor.degree,
-            u8::from(taylor.compensate_mass),
-            list(&taylor.scaled_edges),
-            taylor.orders.as_str(),
-            one_atom(&spec.auxiliary_mass_squared, "auxiliary mass")?
-        )),
-    }
+    lines.push("taylor\tnone".into());
     if let Some(expansion) = &spec.expansion {
         write_expansion(expansion, lines)?;
     }
@@ -652,34 +642,19 @@ fn read_closure_section(
     let power = number(line.number, field(&line, "power")?, "closure power")?;
     let mass_squared = last_atom(&line, 2)?;
     skip_ignored(reader, &mut ignored)?;
+    // vakint has no Taylor step (lane-taylor: R* expands and rearranges the
+    // mass before the hand-over): the line is `taylor none`
     let line = reader.expect("taylor")?;
-    let (taylor, auxiliary_mass_squared) = if line.fields.as_slice() == ["none"] {
-        (None, mass_squared.clone())
-    } else {
-        let compensate = match field(&line, "compensate_mass")? {
-            "0" => false,
-            "1" => true,
-            other => return Err(reader.syntax(line.number, format!("compensate_mass={other}"))),
-        };
-        let orders = field(&line, "orders")?;
-        let orders = TaylorOrders::parse(orders)
-            .ok_or_else(|| reader.syntax(line.number, format!("orders={orders}")))?;
-        (
-            Some(TaylorSpec {
-                degree: number(line.number, field(&line, "degree")?, "degree")?,
-                scaled_edges: integers(line.number, field(&line, "scaled_edges")?, "scaled edge")?,
-                compensate_mass: compensate,
-                orders,
-            }),
-            last_atom(&line, 4)?,
-        )
-    };
+    if line.fields.as_slice() != ["none"] {
+        return Err(reader.syntax(
+            line.number,
+            "a Taylor step: R* applies the Taylor step and the mass rearrangement and hands the record over \
+             pre-expanded (`taylor none` with an `expansion` section)",
+        ));
+    }
+    let auxiliary_mass_squared = mass_squared.clone();
     skip_ignored(reader, &mut ignored)?;
     let expansion = if reader.peek_key() == Some("expansion") {
-        if taylor.is_some() {
-            let line = reader.raw()?;
-            return Err(reader.syntax(line.number, "`expansion` needs `taylor none`"));
-        }
         Some(read_expansion(reader)?)
     } else {
         None
@@ -747,7 +722,6 @@ fn read_closure_section(
             auxiliary_mass_squared,
             power,
             independent_externals,
-            taylor,
             expansion,
             softs,
             original_cycles,

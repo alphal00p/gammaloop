@@ -132,7 +132,20 @@ pub(super) fn minkowski() -> Atom {
 }
 
 pub(super) fn record(text: &str) -> Result<FactorizedNumerator> {
+    // lane-taylor: a fixture written before R*'s Taylor step (its `taylor
+    // degree=..` line) is read by R*'s test support, without validation
+    if step_of(text)?.is_some() {
+        return Ok(super::taylor_record::fixtures::pre_step(text)?.0);
+    }
     FactorizedNumerator::from_text(text).map_err(|error| eyre!("{error}"))
+}
+
+/// The Taylor step of a pre-step fixture (`None`: `taylor none`).
+pub(super) fn step_of(text: &str) -> Result<Option<super::taylor_record::Step>> {
+    if !text.contains("\ntaylor\tdegree=") {
+        return Ok(None);
+    }
+    Ok(super::taylor_record::fixtures::pre_step(text)?.1)
 }
 
 /// The `value` line of a value file.
@@ -212,10 +225,6 @@ pub(super) fn record_differences(
             want(
                 a.independent_externals == b.independent_externals,
                 "externals".into(),
-            );
-            want(
-                a.taylor == b.taylor,
-                format!("taylor {:?} vs {:?}", a.taylor, b.taylor),
             );
             for d in super::taylor_record::fixtures::expansion_differences(&a.expansion, &b.expansion) {
                 want(false, d);
@@ -594,9 +603,8 @@ fn compare_record(
     input: &str,
     value_text: &str,
 ) -> Result<FactorizedNumerator> {
-    let fixture = record(input).wrap_err_with(|| what.to_owned())?;
     // lane-taylor: the emitted record is the fixture after R*'s Taylor step
-    let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded(&fixture)?;
+    let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded_text(input).wrap_err_with(|| what.to_owned())?;
     let wanted = key(&theirs);
     let mut found = Vec::new();
     for attempt in captured.iter().filter(|a| a.kind == Kind::Root) {
@@ -908,6 +916,8 @@ struct L440 {
     /// The fixture's child counterterms, by contracted support.
     deltas: Vec<(linnet::half_edge::subgraph::SuBitGraph, Atom, usize)>,
     fixture: FactorizedNumerator,
+    /// The fixture's Taylor step (lane-taylor: R*'s).
+    step: Option<super::taylor_record::Step>,
 }
 
 fn l4_40() -> Result<L440> {
@@ -916,6 +926,7 @@ fn l4_40() -> Result<L440> {
     let graph = diagram.to_gamma_loop_graph(None, true)?;
     let plan = RStarPlan::with_automatic_edge(&graph, diagram.model(), &settings())?;
     let fixture = record(L4_40_RR2)?;
+    let step = step_of(L4_40_RR2)?;
     let field = |name: &str| {
         fixture
             .label
@@ -978,6 +989,7 @@ fn l4_40() -> Result<L440> {
         term,
         deltas,
         fixture,
+        step,
     })
 }
 
@@ -1077,12 +1089,12 @@ fn site_rr2_with_the_fixture_delta_equals_its_value() -> Result<()> {
             .text
             .clone()
             .ok_or_else(|| eyre!("no record built: {:?}", attempt.outcome))?;
-        let differences = record_differences(&record(&text)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture)?.0);
+        let differences = record_differences(&record(&text)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture, &case.step)?.0);
         ensure!(differences.is_empty(), "rr2: {differences:#?}");
         let value = attempt
             .value()
             .ok_or_else(|| eyre!("rr2 declined: {:?}", attempt.outcome))?;
-        let expected = super::taylor_record::fixtures::class_of(&fixture_value(L4_40_RR2_VALUE)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture)?.1);
+        let expected = super::taylor_record::fixtures::class_of(&fixture_value(L4_40_RR2_VALUE)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture, &case.step)?.1);
         let order = valid_through(L4_40_RR2_VALUE)?;
         ensure!(equal_through(&value, &expected, order)?, "rr2: value");
         let oracle = oracle_value(&Vakint::new()?, &text, 2)?;
@@ -1189,7 +1201,7 @@ fn site_conservation_zero_is_removed_exactly() -> Result<()> {
                 .any(|l| l.contains("rstar_mass_squared")),
             "the insertion still carries the auxiliary mass"
         );
-        let expected = super::taylor_record::fixtures::class_of(&fixture_value(L4_40_RR2_VALUE)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture)?.1);
+        let expected = super::taylor_record::fixtures::class_of(&fixture_value(L4_40_RR2_VALUE)?, &super::taylor_record::fixtures::pre_expanded(&case.fixture, &case.step)?.1);
         let order = valid_through(L4_40_RR2_VALUE)?;
         ensure!(
             equal_through(&value, &expected, order)?,
