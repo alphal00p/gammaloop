@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Instant;
 
-use symbolica::atom::{Atom, AtomCore};
+use symbolica::atom::{Atom, AtomCore, AtomView};
 
 use super::super::{ClosureSpec, Expansion, FactorLocation, FactorizedKind, FactorizedNumerator, Result};
 use super::{
@@ -104,8 +104,27 @@ pub(super) fn prepare(
     } else {
         crate::utils::coefficient_list_linear(contracted.as_view(), &tags)
     };
+    // the truncation: R* writes the numerator as a product of factor-wise
+    // graded sums, so the contraction also yields tag monomials above the
+    // record's kept grades; a monomial with a tag power above every block's
+    // power of that tag is beyond the truncation and dropped (any other
+    // monomial that is no block is refused below)
+    let tag_ceiling = tags
+        .iter()
+        .map(|t| {
+            expansion
+                .blocks
+                .iter()
+                .map(|block| tag_power(block, t))
+                .max()
+                .unwrap_or(0)
+        })
+        .collect::<Vec<_>>();
     for (monomial, part) in parts {
         if part.is_zero() {
+            continue;
+        }
+        if tags.iter().zip(&tag_ceiling).any(|(t, ceiling)| tag_power(&monomial, t) > *ceiling) {
             continue;
         }
         let Some(b) = block_of.get(&monomial.to_canonical_string()) else {
@@ -340,4 +359,22 @@ pub(super) fn prepare(
         idenso_calls: 1,
         survivors: marker_survivors(value),
     })
+}
+
+/// The power of the tag `t` in a monomial of tags.
+fn tag_power(monomial: &Atom, t: &Atom) -> i64 {
+    let one = |v: AtomView<'_>| -> i64 {
+        match v {
+            _ if v == t.as_view() => 1,
+            AtomView::Pow(p) => {
+                let (b, e) = p.get_base_exp();
+                if b == t.as_view() { i64::try_from(e).unwrap_or(0) } else { 0 }
+            }
+            _ => 0,
+        }
+    };
+    match monomial.as_view() {
+        AtomView::Mul(m) => m.iter().map(one).sum(),
+        v => one(v),
+    }
 }
