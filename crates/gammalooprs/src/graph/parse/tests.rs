@@ -2053,18 +2053,27 @@ fn compact_sewn_projector_uses_the_source_half_edge_chart() {
         .unwrap()
         .remove(0);
     let mut projector = Atom::one();
+    let mut sewn = [None, None];
     for (pair, edge, _) in source.iter_edges() {
         if let HedgePair::Unpaired { hedge, flow } = pair {
-            let slot = Bispinor {}
-                .new_rep(4)
-                .to_symbolic([Atom::from(Aind::Hedge(u16::try_from(hedge.0).unwrap(), 0))]);
+            let index = Atom::from(Aind::Hedge(u16::try_from(hedge.0).unwrap(), 0));
+            let slot = Bispinor {}.new_rep(4).to_symbolic([index.clone()]);
             projector *= function!(
                 if flow == Flow::Sink { GS.u } else { GS.ubar },
                 edge.0,
                 slot
             );
+            // The outgoing copy is the source of the sewn edge, the incoming one its target.
+            sewn[usize::from(flow == Flow::Sink)] = Some(index);
         }
     }
+    // The automatic projector closes the colors of the sewn initial state.
+    let top = model
+        .particle_by_id(model.particle_id("t").unwrap())
+        .unwrap();
+    projector *= feynkit_amplitude::ColorSum::new(top)
+        .unwrap()
+        .expression(sewn.map(Option::unwrap));
     let projector = Aind::compact_to_model_hedge_slots(&projector).unwrap();
     source
         .global_data
