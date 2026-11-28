@@ -2520,8 +2520,34 @@ impl Generator {
             {
                 projector *= factor;
             }
+            // A sewn cross-section initial state carries both copies on one edge. Its color
+            // identity belongs to the projector, without averaging; the external edge
+            // numerator stays unit, and unsewn amplitude color ports stay open.
+            if external.state == ExternalState::Incoming
+                && let Some(outgoing) = positions.iter().find(|position| {
+                    position.edge == edge && position.external.state == ExternalState::Outgoing
+                })
+            {
+                projector *= self.external_color_sum(external.particle, [outgoing.hedge, hedge])?;
+            }
         }
         Ok(NumeratorInterface::admit(projector, None)?)
+    }
+
+    /// The color completeness of `particle` between the outgoing and incoming copies of one
+    /// sewn initial state, at their half-edges.
+    fn external_color_sum(
+        &self,
+        particle: ParticleId,
+        hedges: [usize; 2],
+    ) -> Result<Atom, GenerationError> {
+        let particle = self.model.particle_by_id(particle)?;
+        let indices =
+            hedges.map(|hedge| feynkit_graph::symbols::hedge_index().call((hedge, 1_i64)));
+        Ok(feynkit_amplitude::ColorSum::new(particle)
+            .map_err(feynkit_amplitude::AmplitudeError::from)
+            .map_err(Box::new)?
+            .expression(indices))
     }
 
     /// A requested projector in finalized indices. Process-level expressions name external
@@ -2616,6 +2642,15 @@ impl Generator {
                 {
                     projector *= factor;
                 }
+            }
+            if endpoints.source.is_some() && endpoints.target.is_some() {
+                let hedges = [DiagramEndpoint::Source, DiagramEndpoint::Target].map(|endpoint| {
+                    diagram
+                        .half_edge_id(DiagramHalfEdge { edge, endpoint })
+                        .expect("finalized paired endpoint")
+                        .0
+                });
+                projector *= self.external_color_sum(data.particle, hedges)?;
             }
         }
         Ok(NumeratorInterface::admit(projector, None)?)

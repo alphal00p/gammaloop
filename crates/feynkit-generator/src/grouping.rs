@@ -6260,6 +6260,32 @@ mod tests {
                                         }
                                     });
                                     assert_eq!(ports.len(), 2);
+                                    // Lorentz sampling leaves the automatic color
+                                    // completeness tensor of the sewn state symbolic.
+                                    let (edge, _, data) = diagram
+                                        .edges()
+                                        .find(|(_, _, edge)| edge.external.is_some())
+                                        .unwrap();
+                                    let color_indices =
+                                        [DiagramEndpoint::Source, DiagramEndpoint::Target].map(
+                                            |endpoint| {
+                                                symbols::hedge_index().call((
+                                                    diagram
+                                                        .half_edge_id(DiagramHalfEdge {
+                                                            edge,
+                                                            endpoint,
+                                                        })
+                                                        .unwrap()
+                                                        .0,
+                                                    1_i64,
+                                                ))
+                                            },
+                                        );
+                                    let color = feynkit_amplitude::ColorSum::new(
+                                        model.particle_by_id(data.particle).unwrap(),
+                                    )
+                                    .unwrap()
+                                    .expression(color_indices);
                                     let numerator =
                                         &spectator * &projector * spenso::g!(&ports[0], &ports[1]);
                                     let routed = normalize_momentum_routing(&diagram, numerator);
@@ -6274,7 +6300,7 @@ mod tests {
                                     assert_eq!(
                                         evaluate_tensor_sample(&routed, &diagram, &options, 0)
                                             .unwrap(),
-                                        canonical_scalar(&(&scalar * &spectator)).unwrap(),
+                                        canonical_scalar(&(&scalar * &spectator * &color)).unwrap(),
                                     );
                                     let numeric_options = GraphGroupingOptions {
                                         fully_numerical_substitution: true,
@@ -6298,7 +6324,7 @@ mod tests {
                                             0
                                         )
                                         .unwrap(),
-                                        scalar * (mt + mh).pow(11),
+                                        scalar * (mt + mh).pow(11) * &color,
                                     );
                                 }
                             }
