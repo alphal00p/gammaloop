@@ -197,7 +197,7 @@ of every vertex rule that uses the structure. The heads known to the
 generator are `Identity(i, j)` (spinor identity), `IdentityL(mu, nu)` and
 `Metric(mu, nu)`, `Gamma(mu, i, j)`, `Gamma5(i, j)`, `ProjM(i, j)` = `(1 -
 gamma5)/2`, `ProjP(i, j)` = `(1 + gamma5)/2`, `Sigma(mu, nu, i, j)`,
-`C(i, j)`, `PSlash(i, j, k)` = `gamma.p_k`, `P(mu, k)`, the incoming momentum
+`C(i, j)`, `PSlash(i, j, k)` = `gamma.p_k` (`PSlash(i, j)` in a propagator: the slash of the line momentum), `P(mu, k)`, the incoming momentum
 of leg `k`, and `Epsilon(mu, nu, rho, sigma)`, the UFO Levi-Civita tensor
 (`epsilon^0123 = -1`).
 
