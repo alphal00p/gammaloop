@@ -155,6 +155,12 @@ generation-oracle *args:
 generation-oracle-heavy *args:
     bash scripts/develop.sh --backend cargo test -p feynkit-generator --cargo-profile dev-optim --profile ci_full --retries 0 --test-threads 1 --run-ignored only -E {{ quote(generation_oracle_heavy_filter) }} "$@"
 
+# Run the scheduled long-validation cases (#334 GL262, #328 Mercedes) with their
+# multi-hour budgets; narrow with -E. Main's long partitions exclude them.
+[positional-arguments]
+test-validation *args:
+    bash scripts/develop.sh --backend {{ quote(backend) }} test -p gammaloop-integration-tests --profile ci_validation --no-tests fail "$@"
+
 # Measure diagram-generation instructions or compare retained measurements.
 [positional-arguments]
 generation-ir *args:
