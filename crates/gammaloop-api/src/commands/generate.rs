@@ -252,10 +252,12 @@ pub struct SpecArgs {
     /// `0 0`, as on GammaLoop main, which generates no graph selected only through a
     /// spectator cut. A range admitting spectators, such as `0 1`, also generates those
     /// graphs, as main does, and stores them as selection-only diagrams. They can be listed,
-    /// drawn, exported and re-imported, but they have no physical Cutkosky cut: integrand
-    /// generation leaves them out, so they contribute zero, and no amplitude can be built
-    /// from them. A range admitting spectators never changes the content of the diagrams
-    /// with physical cuts, but their generated names can differ.
+    /// drawn, exported, re-imported and grouped, but they have no physical Cutkosky cut, so
+    /// no integrand or amplitude can be built from them. Integrand generation for a cross
+    /// section containing any of them stops with an error naming them: before integrating,
+    /// regenerate with `-S 0 0` or exclude them with `--veto-graphs`. Use `--only-diagrams`
+    /// to generate them for inspection only. A range admitting spectators never changes the
+    /// content of the diagrams with physical cuts, but their generated names can differ.
     #[arg(long = "n-cut-spectators", short = 'S', num_args = 2)]
     pub n_cut_spectators: Option<Vec<usize>>,
 
@@ -1277,9 +1279,11 @@ mod tests {
     use clap::Parser;
     use feynkit_generator::{NumeratorOptions, Run};
     use gammalooprs::initialisation::test_initialise;
+    use gammalooprs::processes::ProcessCollection;
     use gammalooprs::utils::{self, load_generic_model};
     use spenso::structure::partial::PartialStructureExt;
     use spenso::structure::slot::DummyAind;
+    use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::time::Duration;
     use symbolica::{parse, symbol};
@@ -1570,8 +1574,7 @@ mod tests {
     }
 
     #[test]
-    fn spectator_selected_cross_sections_are_listed_exported_and_contribute_zero(
-    ) -> Result<()> {
+    fn spectator_selected_cross_sections_are_listed_exported_and_refuse_integrands() -> Result<()> {
         use gammalooprs::graph::Graph;
         use gammalooprs::processes::{DotExportSettings, ProcessCollection};
 
@@ -1644,12 +1647,160 @@ mod tests {
             );
         }
 
-        // The normal command path stores the diagrams, and the integrand has no Cutkosky cut.
-        let error = run(&mut new_state(), spectator_args(Some(vec![0, 1]), false)).unwrap_err();
+        // The normal command path stores the diagrams and refuses the integrand, naming them.
+        let mut refused = new_state();
+        let error = run(&mut refused, spectator_args(Some(vec![0, 1]), false)).unwrap_err();
+        let message = format!("{error:?}");
         assert!(
-            format!("{error:?}").contains("were selected only through spectator cuts"),
-            "{error:?}"
+            message.contains("were selected only through spectator cuts"),
+            "{message}"
         );
+        assert!(message.contains("-S/--n-cut-spectators 0 0"), "{message}");
+        let ProcessCollection::CrossSections(cross_sections) =
+            &refused.process_list.processes[0].collection
+        else {
+            panic!("expected a cross-section process");
+        };
+        let cross_section = &cross_sections["default"];
+        assert!(cross_section.integrand.is_none());
+        assert_eq!(cross_section.supergraphs.len(), supergraphs.len());
+        for supergraph in &cross_section.supergraphs {
+            assert!(message.contains(&supergraph.graph.name), "{message}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn selection_only_graphs_beside_physical_ones_refuse_the_integrand() -> Result<()> {
+        test_initialise()?;
+        let temp = tempfile::tempdir()?;
+        let global: GlobalSettings = toml::from_str(
+            r#"
+[n_cores]
+generate = 1
+[generation.uv]
+subtract_uv = false
+generate_integrated = false
+[generation.evaluator]
+compile = false
+summed = false
+iterative_orientation_optimization = false
+[generation.threshold_subtraction]
+enable_thresholds = false
+"#,
+        )?;
+        let runtime = RuntimeSettings::default();
+        let run = |state: &mut State, mode: GenerateCmd| {
+            Generate {
+                keep_sources: false,
+                mode: Some(mode),
+            }
+            .run(state, temp.path(), true, &global, &runtime)
+        };
+        let new_state = || {
+            let mut state = State::new_test();
+            state.model = load_generic_model("sm");
+            state
+        };
+        // At one forward loop, `H H` has physical cuts, while `H H H` is selected only
+        // through a spectator cut: `--n-cut-spectators 0 1` generates both kinds.
+        let mixed_args = |spectators: Vec<usize>, only_diagrams: bool| {
+            let mut args = base_args("H H > { H H, H H H } | H [ {{1}} ]");
+            args.process_name = Some("mixed".to_owned());
+            args.n_cut_spectators = Some(spectators);
+            args.filter_selfenergies = Some(false);
+            args.filter_snails = Some(false);
+            args.filter_tadpoles = Some(false);
+            args.only_diagrams = only_diagrams;
+            args
+        };
+        let cross_section = |state: &State| {
+            let ProcessCollection::CrossSections(cross_sections) =
+                &state.process_list.processes[0].collection
+            else {
+                panic!("expected a cross-section process");
+            };
+            cross_sections["default"].clone()
+        };
+        let names = |cross_section: &CrossSection, selection_only: bool| {
+            cross_section
+                .supergraphs
+                .iter()
+                .filter(|supergraph| {
+                    supergraph.graph.finalized_spectator_cuts.is_empty() != selection_only
+                })
+                .map(|supergraph| supergraph.graph.name.clone())
+                .collect::<BTreeSet<_>>()
+        };
+
+        let mut state = new_state();
+        run(&mut state, GenerateCmd::Xs(mixed_args(vec![0, 1], true)))?;
+        let stored = cross_section(&state);
+        let selection_only = names(&stored, true);
+        let physical = names(&stored, false);
+        assert!(!selection_only.is_empty(), "{physical:?}");
+        assert!(!physical.is_empty(), "{selection_only:?}");
+
+        // `generate existing` on the stored process refuses the integrand, names exactly the
+        // selection-only graphs, and leaves the stored graphs unchanged.
+        let refused_names = |message: &str| {
+            message
+                .split_once("graphs ")
+                .and_then(|(_, rest)| rest.split_once(" were selected only through spectator cuts"))
+                .map(|(names, _)| {
+                    names
+                        .split(", ")
+                        .map(str::to_owned)
+                        .collect::<BTreeSet<_>>()
+                })
+                .unwrap_or_else(|| panic!("{message}"))
+        };
+        let error = run(
+            &mut state,
+            GenerateCmd::Existing(ProcessArgs {
+                process: None,
+                integrand_name: None,
+            }),
+        )
+        .unwrap_err();
+        let message = format!("{error:?}");
+        assert_eq!(refused_names(&message), selection_only, "{message}");
+        for guidance in ["-S/--n-cut-spectators 0 0", "--veto-graphs"] {
+            assert!(message.contains(guidance), "{message}");
+        }
+        let after = cross_section(&state);
+        assert!(after.integrand.is_none());
+        assert_eq!(names(&after, true), selection_only);
+        assert_eq!(names(&after, false), physical);
+
+        // So does the normal command path.
+        let error = run(
+            &mut new_state(),
+            GenerateCmd::Xs(mixed_args(vec![0, 1], false)),
+        )
+        .unwrap_err();
+        let message = format!("{error:?}");
+        assert_eq!(refused_names(&message), selection_only, "{message}");
+
+        // With `-S 0 0` the same process generates only graphs with physical cuts, and its
+        // integrand is built.
+        let mut state = new_state();
+        run(&mut state, GenerateCmd::Xs(mixed_args(vec![0, 0], false)))?;
+        let built = cross_section(&state);
+        assert!(built.integrand.is_some());
+        assert!(names(&built, true).is_empty());
+        assert_eq!(names(&built, false).len(), physical.len());
+
+        // Excluding the named graphs with `--veto-graphs`, as the error suggests, builds the
+        // integrand from exactly the physical graphs listed under `-S 0 1`.
+        let mut vetoed = mixed_args(vec![0, 1], false);
+        vetoed.veto_graphs = Some(selection_only.iter().cloned().collect());
+        let mut state = new_state();
+        run(&mut state, GenerateCmd::Xs(vetoed))?;
+        let built = cross_section(&state);
+        assert!(built.integrand.is_some());
+        assert!(names(&built, true).is_empty());
+        assert_eq!(names(&built, false), physical);
         Ok(())
     }
 
