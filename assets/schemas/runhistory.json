@@ -5619,7 +5619,7 @@
           "minimum": 0
         },
         "numerator_aware_isomorphism_grouping": {
-          "description": "Numerator-aware grouping choice",
+          "description": "Numerator-aware grouping choice (default: group_identical_graphs_up_to_scalar_rescaling;\nuse no_grouping to keep every graph)",
           "anyOf": [
             {
               "$ref": "#/$defs/GroupingChoice"

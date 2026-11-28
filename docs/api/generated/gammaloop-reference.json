@@ -9607,7 +9607,7 @@
           "value_names": [
             "NUMERATOR_AWARE_ISOMORPHISM_GROUPING"
           ],
-          "help": "Numerator-aware grouping choice",
+          "help": "Numerator-aware grouping choice (default: group_identical_graphs_up_to_scalar_rescaling; use no_grouping to keep every graph)",
           "required": false,
           "positional": false,
           "index": null,
@@ -11056,7 +11056,7 @@
           "value_names": [
             "NUMERATOR_AWARE_ISOMORPHISM_GROUPING"
           ],
-          "help": "Numerator-aware grouping choice",
+          "help": "Numerator-aware grouping choice (default: group_identical_graphs_up_to_scalar_rescaling; use no_grouping to keep every graph)",
           "required": false,
           "positional": false,
           "index": null,
