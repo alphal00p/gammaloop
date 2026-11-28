@@ -112,7 +112,7 @@ if [[ $action == test || $action == list ]]; then
     for item in ${filters[@]+"${filters[@]}"}; do union="${union:+$union | }($item)"; done
     [[ -z $union ]] || expression="(all()) & ($union)"
     export NO_SYMBOLICA_OEM_LICENSE=1
-    if [[ $runtime_profile == ci_slow ]]; then
+    if [[ $runtime_profile == ci_slow || $runtime_profile == ci_validation ]]; then
         export RUST_MIN_STACK=134217728 RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-${NEXTEST_TEST_THREADS:-16}} GAMMALOOP_TESTS_NO_CLEAN_STATE=1
     fi
     command=(nextest run --locked --cargo-profile "$profile" ${args[@]+"${args[@]}"} --profile "$runtime_profile")

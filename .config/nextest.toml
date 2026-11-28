@@ -386,6 +386,8 @@ path = "junit.xml"
 store-success-output = true
 
 # Main can shard this complement of the fast lane from the same native archive.
+# The two ci_validation cases are the exceptions; they exceed a partition's
+# two-hour deadline and run in the scheduled long validation instead.
 [profile.ci_slow]
 inherits = "ci_full"
 default-filter = '''
@@ -429,7 +431,6 @@ test(=gamma_star_ttx::gamma_star_ttx_os_nlo_matches_the_analytic_inclusive_cross
     test(=ym_ggg_zero_color_L3) or
     test(=scalar_3l_cross_section_inspects::slow::quartic_energy_numerators::scalar_3l_cross_section_gl16_quartic_energy_inspects_match::q7_quartic) or
     test(=inspect::slow::test_qqx_aaa_ir_subtracted_inspect) or
-    test(=integrations::slow::scalar_mercedes_with_extra_loop) or
     test(=integrations::slow::test_integrate_dotted_bubble) or
     test(=photonic::slow::photonic_amplitudes) or
     test(=profile_bulk::slow::box_4e_self_energy_bulk_profile_passes) or
@@ -446,7 +447,6 @@ test(=gamma_star_ttx::gamma_star_ttx_os_nlo_matches_the_analytic_inclusive_cross
     test(=slow::aa_aa_2l_gl16_uv_profile_and_rich_inspect) or
     test(=slow::aa_aa_2l_gl17_uv_profile_and_rich_inspect) or
     test(=slow::aa_aa_2l_gl18_uv_profile_and_rich_inspect) or
-    test(=slow::aa_aa_3l_gl262_matches_across_local_uv_routes) or
     test(=slow::aa_aa_gl00_uv) or
     test(=slow::ad_ad_with_gluon_correction_uv) or
     test(=slow::epem_ttxh_gl00_uv) or
@@ -488,6 +488,40 @@ filter = "all()"
 threads-required = "num-test-threads"
 
 [profile.ci_os_mass_reference.junit]
+path = "junit.xml"
+store-success-output = true
+
+# Scheduled long validation: the two integration cases that exceed a long
+# partition's two-hour deadline. Each runs as its own job with the deadline
+# below; `just test-validation` runs them locally. Keep this list, the
+# overrides, the Nix checks and the workflow matrix in step. See
+# docs/architecture/ci.typ.
+[profile.ci_validation]
+inherits = "ci_full"
+default-filter = '''
+package(=gammaloop-integration-tests) and (
+    (binary(=uv) and test(=slow::aa_aa_3l_gl262_matches_across_local_uv_routes)) or
+    (binary(=test_runs) and test(=integrations::slow::scalar_mercedes_with_extra_loop))
+)
+'''
+
+# GL262 compares three local-UV routes of a three-loop graph (#334). Its first
+# route took 5,627 s on main's CI. On the shared development host the fixed tree's routes took
+# 11,688-14,993 s, 15,205 s and 4,463 s, so all three cost about 2.4 first
+# routes: about 14,000 s on CI. The 330-minute deadline adds about 40 %
+# headroom and still fits a hosted job. Slower hosts, the development host included,
+# exceed it.
+[[profile.ci_validation.overrides]]
+filter = "package(=gammaloop-integration-tests) and binary(=uv) and test(=slow::aa_aa_3l_gl262_matches_across_local_uv_routes)"
+slow-timeout = { period = "30m", terminate-after = 11, on-timeout = "fail" }
+
+# The Mercedes graph with one extra loop integrates three masses (#328).
+# PLACEHOLDER deadline until its routed tropical sampling is measured.
+[[profile.ci_validation.overrides]]
+filter = "package(=gammaloop-integration-tests) and binary(=test_runs) and test(=integrations::slow::scalar_mercedes_with_extra_loop)"
+slow-timeout = { period = "60m", terminate-after = 5, on-timeout = "fail" }
+
+[profile.ci_validation.junit]
 path = "junit.xml"
 store-success-output = true
 

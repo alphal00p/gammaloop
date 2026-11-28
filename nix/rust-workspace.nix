@@ -3696,8 +3696,9 @@
           echo "Nextest worker budget: $NEXTEST_TEST_THREADS" >&2
         ''
         + ''
-          if [ "$selected_profile" = ci_slow ]; then
-          # These archive runners replace the separate soft-CT acceptance jobs.
+          if [ "$selected_profile" = ci_slow ] || [ "$selected_profile" = ci_validation ]; then
+          # These archive runners replace the separate soft-CT acceptance jobs;
+          # the scheduled long validation runs cases moved out of that selection.
           # Preserve their stack allowance and retain failed generated states in
           # the build tree, while keeping internal Rayon work within this budget.
           export RUST_MIN_STACK=134217728
@@ -4037,8 +4038,9 @@
     ++ lib.optional useStaticCargoDyndrv "gammaloop-check"
   );
   # Main includes unmeasured slow tests in every package. Integration's fast
-  # check and four long-test partitions cover the same full selection while
-  # reusing its archives. Keep these results outside NixCI's fast scheduling.
+  # check and four long-test partitions cover the same full selection, apart
+  # from the long validation cases below, while reusing its archives. Keep these
+  # results outside NixCI's fast scheduling.
   mainTestChecks =
     hestiaChecks
     // lib.listToAttrs (map (target: {
@@ -4077,6 +4079,25 @@
         noTests = "fail";
       });
     };
+  # Cases that exceed a long partition's deadline (#334, #328) reuse the
+  # integration archive in the scheduled long validation, one runner per case so
+  # each job keeps its own budget. Keep these in step with ci_validation.
+  validationTestChecks = lib.mapAttrs' (case: filter: let
+    name = "gammaloop-nextest-validation-${case}";
+  in
+    lib.nameValuePair name (runtimeCheckRunnerFor name (nextestCheckFor {
+      inherit name;
+      target =
+        lib.findFirst (target: target.name == "integration")
+        (throw "the long validation requires the integration group")
+        checkedNextestPackageGroups;
+      profile = "ci_validation";
+      args = ["-E" filter];
+      noTests = "fail";
+    }))) {
+    gl262 = "binary(=uv) and test(=slow::aa_aa_3l_gl262_matches_across_local_uv_routes)";
+    mercedes-extra-loop = "binary(=test_runs) and test(=integrations::slow::scalar_mercedes_with_extra_loop)";
+  };
 in {
   inherit (documentation) docsSvgAssets docsTypst docsFontPath linnetPython alphal00pDocsCargoArtifacts
     alphal00pDocsPages alphal00pDocsSnapshotFixture alphal00pDocsNotebooks alphal00pDocsCells alphal00pDocsCellsTest alphal00pDocsNotebookProfile alphal00pDocsPublication notebookUfoWheel alphal00pDocsNativeNotebooks notebookPerformancePython;
@@ -4098,6 +4119,7 @@ in {
     licensedCheckNames
     hestiaChecks
     mainTestChecks
+    validationTestChecks
     gammaloop-cli
     clinnet-cli
     gammaloop-python-module

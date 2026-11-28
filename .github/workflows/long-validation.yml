@@ -1,0 +1,132 @@
+name: Long validation
+
+# Integration cases whose budgets exceed a long partition's two-hour deadline
+# run here instead of in main's four long partitions: GL262's three-route
+# comparison (#334) and the Mercedes graph with one extra loop (#328). Each case
+# is a separate job with its own budget. The runners reuse the integration
+# archive that main's Nix workflow publishes; see docs/architecture/ci.typ.
+on:
+  schedule:
+    - cron: '47 2 * * 6'
+  workflow_dispatch:
+    inputs:
+      case:
+        description: Validation case to run, or all
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - gl262
+          - mercedes-extra-loop
+
+permissions:
+  contents: read
+
+concurrency:
+  group: long-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+# Match the Nix workflow so these jobs read the archives it published.
+env:
+  CARGO_TERM_COLOR: always
+  HESTIA_CACHE_WRITABLE: true
+  HESTIA_DRAIN_TIMEOUT: 7200
+  HESTIA_CACHE_VERSION_SALT: gammaloop-no-closure-v1
+  RUST_BACKTRACE: "1"
+
+jobs:
+  # One row per ci_validation case. Each job's timeout covers that case's
+  # Nextest deadline plus 25 minutes of runner setup and archive
+  # extraction. Hosted runners stop every job after 360 minutes.
+  plan:
+    name: Select validation cases
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - id: select
+        env:
+          CASE: ${{ inputs.case || 'all' }}
+        run: |
+          set -euo pipefail
+          # The Mercedes timeout is a PLACEHOLDER until #328's sampling is measured.
+          cases='[
+            {"case": "gl262", "timeout-minutes": 355},
+            {"case": "mercedes-extra-loop", "timeout-minutes": 325}
+          ]'
+          if [ "$CASE" != all ]; then
+            cases=$(jq -c --arg case "$CASE" 'map(select(.case == $case))' <<< "$cases")
+          fi
+          echo "matrix=$(jq -c '{include: .}' <<< "$cases")" >> "$GITHUB_OUTPUT"
+
+  validate:
+    name: ${{ matrix.case }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.timeout-minutes }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      CHECK_ATTR: hydraJobsValidation.x86_64-linux.gammaloop-nextest-validation-${{ matrix.case }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require the test license
+        env:
+          LICENSE: ${{ secrets.SYMBOLICA_LICENSE_SIGNED }}
+        run: |
+          if [ -z "$LICENSE" ]; then
+            echo "::error::The long validation requires the Symbolica license secret"
+            exit 1
+          fi
+      - uses: ./.github/actions/nix-ci-cache
+        with:
+          netrc: ${{ secrets.NIXCI_NETRC }}
+      - uses: Mic92/hestia@v3.1.0
+        with:
+          version: v3.1.0
+          drain-timeout: ${{ env.HESTIA_DRAIN_TIMEOUT }}
+          no-closure: true
+          upstream-cache-filter: true
+      # Compiling the integration archive on this runner would consume most of
+      # the job's budget. Fail early when main has not published it for this
+      # commit; rerun after main's Nix workflow succeeds.
+      - name: Require the published integration archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset SYMBOLICA_LICENSE SYMBOLICA_LICENSE_PATH SYMBOLICA_LICENSE_SIGNED SYMBOLICA_LICENSE_FILE
+          plan=$(nix build --impure --dry-run ".#$CHECK_ATTR" 2>&1)
+          printf '%s\n' "$plan"
+          if sed -n '/will be built:/,/will be fetched/p' <<< "$plan" |
+            grep -q 'gammaloop-nextest-binaries-integration'; then
+            echo "::error::The integration test archive for this commit is not cached; run main's Nix workflow first"
+            exit 1
+          fi
+      - id: build-check
+        name: Build the runner and execute the case
+        env:
+          SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE_SIGNED }}
+        run: |
+          set -euo pipefail
+          df -h /nix/store "$RUNNER_TEMP"
+          bash .github/scripts/run-nix-ci-check.sh
+      - name: Upload test timing metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.build-check.outputs.artifact-name }}
+          path: target/ci-results/metrics.csv
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Record final disk use and release job resources
+        if: always()
+        shell: bash
+        run: |
+          trap 'rm -f "$RUNNER_TEMP/nixci.netrc"' EXIT
+          if [ -n "${HESTIA_BIN:-}" ]; then
+            "$HESTIA_BIN" drain --socket "$HESTIA_SOCKET" --timeout "$HESTIA_DRAIN_TIMEOUT"
+          fi
+          df -h /nix/store "$RUNNER_TEMP" || true
+          rm -f "$RUNNER_TEMP"/nix-check-result*
