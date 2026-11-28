@@ -280,6 +280,7 @@ pub(super) fn execute<T: Send>(
                     let labels = first.labels().iter().map(|label| match *label {
                         ExternalLabel::Exact { state, index } => (state.as_str(), Some(index)),
                         ExternalLabel::WithinState(state) => (state.as_str(), None),
+                        ExternalLabel::AcrossStates => ("crossed", None),
                     });
                     *keys = Some((
                         first.fields().to_vec(),

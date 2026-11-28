@@ -75,7 +75,10 @@ anchor = "load_state_manifest(&save_path)?"
 # No-impact attestation 2026-11-28 (rebase onto the published stack; pending owner
 # confirmation): State::load carries the stack's partial-failure generation record next to
 # the port's version-24 manifest. Persistence ownership and load order are unchanged.
-digest = "b21c87f499f0032fc744bc4532774878c7df7c14"
+# Reviewed 2026-11-28 (pending owner confirmation): state version 25 adds amplitude
+# left/right symmetrization to the stored generation request and process definitions move
+# to their version 5 layout; architecture-current records regeneration of version-24 states.
+digest = "bd9d1ec7fd344eb54b7c5a643d06781f3e794226"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/integrate.rs"
@@ -278,7 +281,10 @@ anchor = "impl Request {"
 # confirmation): numerator options validate the sample count through the grouping's own
 # check, so one-sample scalar rescaling is refused, and Q3 projectors move and change sign
 # with Q. Stage ownership, order and persistence are unchanged.
-digest = "74d23f213b18cab8f5764cfd0fa7f061057dcf18"
+# No-impact attestation 2026-11-28 (amplitude left/right symmetrization; pending
+# owner confirmation): test requests spell out the new left_right field of Symmetrize.
+# Stage ownership, order and persistence are unchanged.
+digest = "a62cebcccb8a3fbf2d2851cee01271beda83df32"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"

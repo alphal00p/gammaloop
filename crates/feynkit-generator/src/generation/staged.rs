@@ -1544,6 +1544,7 @@ mod tests {
                     initial: true,
                     final_state: false,
                     external_fermions: false,
+                    left_right: false,
                 })
                 .with_cuts(
                     Cuts::new()
@@ -1774,6 +1775,7 @@ mod tests {
                         initial: beam,
                         final_state: false,
                         external_fermions: false,
+                        left_right: false,
                     })
                     .with_cuts(
                         Cuts::new()

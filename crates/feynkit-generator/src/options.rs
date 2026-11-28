@@ -652,22 +652,40 @@ pub struct Symmetrize {
     /// Include amplitude fermions and ghosts, the anticommuting legs, in the enabled
     /// external-state symmetry classes. Cross-section symmetry does not use it.
     pub external_fermions: bool,
+    /// Amplitudes only, as on main: identify the symmetrized legs across the two states.
+    /// External legs enter the graph as their incoming particle, so each symmetrized leg is
+    /// interchangeable with every symmetrized leg entering as the same particle on either
+    /// side: an outgoing gluon with an incoming one, an outgoing W- with an incoming W+. This
+    /// is a crossing identification, not a symmetry of the amplitude at fixed kinematics; it
+    /// keeps the sum of combinatorial graph weights. Generation requires both states to be
+    /// symmetrized. Cross sections use [`Cuts::symmetrize_left_right`] instead.
+    #[serde(default)]
+    pub left_right: bool,
 }
 impl Symmetrize {
     pub const INITIAL: Self = Self {
         initial: true,
         final_state: false,
         external_fermions: false,
+        left_right: false,
     };
     pub const FINAL: Self = Self {
         initial: false,
         final_state: true,
         external_fermions: false,
+        left_right: false,
     };
     pub const EXTERNAL_FERMIONS: Self = Self {
         initial: false,
         final_state: false,
         external_fermions: true,
+        left_right: false,
+    };
+    pub const LEFT_RIGHT: Self = Self {
+        initial: false,
+        final_state: false,
+        external_fermions: false,
+        left_right: true,
     };
 }
 impl BitOr for Symmetrize {
@@ -677,6 +695,7 @@ impl BitOr for Symmetrize {
             initial: self.initial || rhs.initial,
             final_state: self.final_state || rhs.final_state,
             external_fermions: self.external_fermions || rhs.external_fermions,
+            left_right: self.left_right || rhs.left_right,
         }
     }
 }
@@ -950,6 +969,25 @@ impl Request {
         }
         Ok(())
     }
+    /// Reject amplitude left/right symmetrization unless both external states are
+    /// symmetrized: it permutes legs across the two states, as on main. Like
+    /// [`Self::validate_cross_section_states`], generation checks this, not request
+    /// validation, so a one-sided request can still be parsed, named and stored.
+    pub(crate) fn validate_amplitude_symmetrization(&self) -> Result<(), GenerationError> {
+        let Symmetrize {
+            initial,
+            final_state,
+            left_right,
+            ..
+        } = self.symmetrization;
+        if self.kind == GenerationType::Amplitude && left_right && !(initial && final_state) {
+            return Err(GenerationError::OneSidedLeftRightAmplitudeSymmetrization {
+                initial,
+                final_state,
+            });
+        }
+        Ok(())
+    }
     pub(crate) fn validate(&self) -> Result<(), GenerationError> {
         self.process.validate()?;
         let correct = matches!(
@@ -969,6 +1007,13 @@ impl Request {
         }
         if self.kind == GenerationType::CrossSection && self.symmetrization.final_state {
             return Err(GenerationError::CrossSectionFinalStateSymmetrization);
+        }
+        if self.kind == GenerationType::CrossSection && self.symmetrization.left_right {
+            return Err(GenerationError::InvalidRequest(
+                "the amplitude left/right symmetrization requires an amplitude; cross sections \
+                 use the left/right cut option"
+                    .into(),
+            ));
         }
         if self.kind == GenerationType::Amplitude && self.process.outgoing_alternatives().len() != 1
         {
