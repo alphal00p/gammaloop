@@ -2877,16 +2877,16 @@ fn symbols(names: &[&str]) -> Vec<Symbol> {
 }
 
 /// The summands of the expanded `value` by their monomial in `symbols`.
-fn by_monomial(value: &Atom, symbols: &[Symbol]) -> BTreeMap<Vec<u32>, Atom> {
+fn by_monomial(value: &Atom, symbols: &[Symbol]) -> BTreeMap<Vec<i32>, Atom> {
     let value = value.expand();
-    let mut parts = BTreeMap::<Vec<u32>, Atom>::new();
+    let mut parts = BTreeMap::<Vec<i32>, Atom>::new();
     let summands = match value.as_view() {
         AtomView::Add(sum) => sum.iter().map(|term| term.to_owned()).collect(),
         _ if value.is_zero() => Vec::new(),
         _ => vec![value.clone()],
     };
     for summand in summands {
-        let (exponents, rest) = split_monomial(&summand, symbols).unwrap();
+        let (exponents, rest) = split_monomial(&summand, symbols, &[]).unwrap();
         *parts.entry(exponents).or_insert(Atom::Zero) += rest;
     }
     parts
@@ -2919,7 +2919,7 @@ fn partition_spectators_is_exact_for_polynomial_colour() {
         ),
         (closure(2, "1"), parse("n_f^2*T_F^2*dot(p(1),p(1))^2")),
     ];
-    let mut merged_parts = BTreeMap::<Vec<u32>, LoweredCapture>::new();
+    let mut merged_parts = BTreeMap::<Vec<i32>, LoweredCapture>::new();
     let mut controls = Atom::Zero;
     for (graph, inputs) in [("one", &graph_one), ("two", &graph_two)] {
         let control = sum(MassiveClosure::evaluate_batch(&VAKINT, &settings, inputs).unwrap());
@@ -3053,6 +3053,24 @@ fn partition_refuses_non_polynomial_symbols() {
             .partition_spectators(&sigma)
             .is_ok()
     );
+    // lane-five2 (five-loop B, four-loop holes: d44/N_A): a DECLARED denominator symbol may carry a negative
+    // integer exponent, which is part of the part's monomial; undeclared it is still refused (above), and a
+    // non-integer power of a declared one is refused too.
+    let c_a = sigma[0];
+    for (factor, monomial) in [("n_f/C_A", "n_f*C_A^-1"), ("C_A^-2*T_F", "C_A^-2*T_F"), ("C_A^2*n_f", "C_A^2*n_f")] {
+        let parts = with_spectator(factor).partition_spectators_with_denominators(&sigma, &[c_a]).unwrap();
+        assert_eq!(parts.len(), 1, "{factor}");
+        assert_eq!(parts[0].monomial, parse(monomial), "{factor}");
+        assert!(parts[0].exponents.iter().zip(&sigma).all(|(e, s)| *e >= 0 || *s == c_a), "{factor}");
+    }
+    assert!(matches!(
+        with_spectator("C_A^(-1/2)").partition_spectators_with_denominators(&sigma, &[c_a]),
+        Err(StageError::Invalid(message)) if message.contains("C_A")
+    ));
+    assert!(matches!(
+        with_spectator("1/T_F").partition_spectators_with_denominators(&sigma, &[c_a]),
+        Err(StageError::Invalid(message)) if message.contains("T_F")
+    ));
 }
 
 #[test]
@@ -3778,7 +3796,7 @@ fn local_remnant_partition_scale_merge_finalize_equals_inline() {
         ..LowerOptions::default()
     };
     let mut control = Atom::Zero;
-    let mut buckets = BTreeMap::<Vec<u32>, LoweredCapture>::new();
+    let mut buckets = BTreeMap::<Vec<i32>, LoweredCapture>::new();
     for (origin, input, weight) in &graphs {
         let input = vec![input.clone()];
         let inline = sum(MassiveClosure::evaluate_batch(&VAKINT, &settings, &input).unwrap());

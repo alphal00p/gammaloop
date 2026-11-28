@@ -1856,8 +1856,9 @@ pub struct MergeReport {
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct SpectatorPart {
-    /// Aligned with the partition's symbols.
-    pub exponents: Vec<u32>,
+    /// Aligned with the partition's symbols; negative only for a declared
+    /// denominator symbol ([`LoweredCapture::partition_spectators_with_denominators`]).
+    pub exponents: Vec<i32>,
     /// `Π symbols[i]^exponents[i]` (`1` for the all-zero exponents).
     pub monomial: Atom,
     pub capture: LoweredCapture,
@@ -2015,11 +2016,14 @@ impl Remnant {
 }
 
 /// `atom = Π symbols[i]^e_i · rest` with integer `e_i ≥ 0` and `rest` free
-/// of every symbol, for a monomial `atom` (a product or a single factor).
-/// `Invalid` (naming the atom) when a symbol has a negative or non-integer
-/// exponent or occurs inside a function argument, a sum or another power.
-fn split_monomial(atom: &Atom, symbols: &[Symbol]) -> Result<(Vec<u32>, Atom), StageError> {
-    let mut exponents = vec![0u32; symbols.len()];
+/// of every symbol, for a monomial `atom` (a product or a single factor); a
+/// symbol listed in `denominators` (a declared denominator symbol of the
+/// caller's colour basis, e.g. N_A in d44/N_A) may also carry a negative
+/// integer exponent. `Invalid` (naming the atom) when a symbol has a
+/// non-integer exponent, a negative one outside `denominators`, or occurs
+/// inside a function argument, a sum or another power.
+fn split_monomial(atom: &Atom, symbols: &[Symbol], denominators: &[Symbol]) -> Result<(Vec<i32>, Atom), StageError> {
+    let mut exponents = vec![0i32; symbols.len()];
     let mut rest = Atom::num(1);
     let factors = match atom.as_view() {
         AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
@@ -2039,9 +2043,10 @@ fn split_monomial(atom: &Atom, symbols: &[Symbol]) -> Result<(Vec<u32>, Atom), S
         if let AtomView::Pow(power) = factor {
             let (base, exponent) = power.get_base_exp();
             if let Some(index) = index_of(base) {
+                let signed = denominators.contains(&symbols[index]);
                 let exponent = crate::get_integer_from_atom(exponent)
-                    .filter(|exponent| *exponent >= 1)
-                    .and_then(|exponent| u32::try_from(exponent).ok())
+                    .filter(|exponent| *exponent >= 1 || (signed && *exponent <= -1))
+                    .and_then(|exponent| i32::try_from(exponent).ok())
                     .ok_or_else(|| {
                         StageError::Invalid(format!(
                             "the partition symbol {base} has a negative or non-integer exponent in {factor} (spectator {atom})"
@@ -2245,6 +2250,26 @@ impl LoweredCapture {
         self,
         symbols: &[Symbol],
     ) -> Result<Vec<SpectatorPart>, StageError> {
+        self.partition_spectators_with_denominators(symbols, &[])
+    }
+
+    /// [`Self::partition_spectators`] where the symbols in `denominators`
+    /// (each also in `symbols`: declared denominator symbols of the caller's
+    /// colour basis, e.g. N_A of the quartic invariants d44/N_A of a
+    /// four-loop two-point row) may carry negative integer exponents: their
+    /// power, of either sign, is part of the part's monomial (the bucket key)
+    /// exactly like a positive power. Exact in the same sense.
+    pub fn partition_spectators_with_denominators(
+        self,
+        symbols: &[Symbol],
+        denominators: &[Symbol],
+    ) -> Result<Vec<SpectatorPart>, StageError> {
+        if let Some(stray) = denominators.iter().find(|d| !symbols.contains(d)) {
+            return Err(StageError::Invalid(format!(
+                "the denominator symbol {} is not a partition symbol",
+                Atom::var(*stray)
+            )));
+        }
         for context in self.groups.keys() {
             for atom in context_atoms(context) {
                 if symbols.iter().any(|symbol| atom.contains_symbol(*symbol)) {
@@ -2259,7 +2284,7 @@ impl LoweredCapture {
             groups: BTreeMap<TerminalContext, LoweredGroup>,
             remnant: Atom,
         }
-        let mut parts = BTreeMap::<Vec<u32>, Part>::new();
+        let mut parts = BTreeMap::<Vec<i32>, Part>::new();
         // Every part keeps the depth and precision witnesses of every
         // context of the whole (external review 3, finding 1): rows that
         // cancelled carried no monomial, so their witnesses bound every part.
@@ -2288,7 +2313,7 @@ impl LoweredCapture {
             // four-loop record finalised one order short).
             let whole = group.effective_witnesses();
             for (channel, inputs) in group.folded {
-                let (exponents, rest) = split_monomial(&channel.coefficient, symbols)?;
+                let (exponents, rest) = split_monomial(&channel.coefficient, symbols, denominators)?;
                 let witnesses = Witnesses::from([(
                     channel.loops,
                     whole.get(&channel.loops).copied().flatten(),
@@ -2316,7 +2341,7 @@ impl LoweredCapture {
             _ => vec![value.clone()],
         };
         for summand in summands {
-            let (exponents, rest) = split_monomial(&summand, symbols)?;
+            let (exponents, rest) = split_monomial(&summand, symbols, denominators)?;
             parts.entry(exponents).or_default().remnant += rest;
         }
         if parts.is_empty() {
@@ -2333,7 +2358,7 @@ impl LoweredCapture {
                 let monomial = symbols
                     .iter()
                     .zip(&exponents)
-                    .filter(|(_, exponent)| **exponent > 0)
+                    .filter(|(_, exponent)| **exponent != 0)
                     .fold(Atom::num(1), |monomial, (symbol, exponent)| {
                         monomial * Atom::var(*symbol).pow(Atom::num(i64::from(*exponent)))
                     });

@@ -446,7 +446,7 @@ fn m1_fields(
         inputs.spectator,
         inputs.inputs,
     );
-    let _: (Vec<u32>, Atom, LoweredCapture) = (part.exponents, part.monomial, part.capture);
+    let _: (Vec<i32>, Atom, LoweredCapture) = (part.exponents, part.monomial, part.capture);
     let _: [usize; 6] = [
         merge.rows_in,
         merge.rows_out,
