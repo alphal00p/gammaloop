@@ -560,6 +560,40 @@ pub(crate) fn group_diagrams(
     filter_zero_color: bool,
     labels: DiagramLabels<'_>,
 ) -> Result<GroupingOutcome, GenerationError> {
+    group_diagrams_with_beam_images(
+        diagrams.into_iter().map(|pair| (pair, None)).collect(),
+        model,
+        grouping,
+        symmetrize_left_right,
+        generation_options,
+        filter_zero_color,
+        labels,
+    )
+}
+
+/// The prepared bucket of a comparison diagram: its interference class, canonical topology
+/// and routed propagators. Only diagrams of one bucket are compared.
+type BucketKey = (Option<usize>, TopologyKey, RoutedDenominators);
+
+/// [`group_diagrams`] where each input diagram of a cross section with two identical beams can
+/// carry its beam-exchanged image: the same source prepared in the other frame of its beam
+/// orbit.
+///
+/// Exchanging the beams is a rotation of a `2 -> X` cross section, which already lets
+/// preparation merge each beam orbit into one source. A diagram that matches no group in its
+/// own frame is therefore compared through its image with the masters of the image's bucket,
+/// and joins a matching group with the ratio of its image. Its cut partitions are then
+/// transported through the image frame. Without images the grouping is unchanged.
+pub(crate) fn group_diagrams_with_beam_images(
+    diagrams: Vec<(DiagramPair, Option<DiagramPair>)>,
+    model: &Model,
+    grouping: &Grouping,
+    symmetrize_left_right: bool,
+    generation_options: &Run,
+    filter_zero_color: bool,
+    labels: DiagramLabels<'_>,
+) -> Result<GroupingOutcome, GenerationError> {
+    let (diagrams, mut beam_images): (Vec<_>, Vec<_>) = diagrams.into_iter().unzip();
     let DiagramLabels {
         classes,
         source_indices,
@@ -844,6 +878,23 @@ pub(crate) fn group_diagrams(
         }
     };
     let scalar_names = scalar_names(model);
+    // Beam images of the retained diagrams, prepared exactly like their sources.
+    let mut images = generation_options
+        .map_ordered(
+            source_diagrams
+                .iter()
+                .map(|&input| (input, beam_images.get_mut(input).and_then(Option::take)))
+                .collect(),
+            |(input, image)| {
+                image
+                    .map(|pair| prepare((input, pair)))
+                    .transpose()
+                    .map(Option::flatten)
+            },
+        )
+        .into_iter()
+        .map(|image| image.map(|image| image.map(|(pair, _, numerator)| (pair, numerator))))
+        .collect::<Result<Vec<_>, GroupingError>>()?;
     let total = retained.len();
     generation_options.report_progress_with_zero_count(
         crate::Stage::GroupingSamples,
@@ -859,7 +910,8 @@ pub(crate) fn group_diagrams(
         retained.iter().zip(&mut prepared).enumerate().collect(),
         |(index, (pair, numerator))| {
             let diagram = pair.comparison();
-            let canonical = canonical_topology(diagram, model, options, symmetrize_left_right)?;
+            let (canonical, denominators, zero_samples) =
+                comparison_frame(diagram, numerator, model, options, symmetrize_left_right)?;
             #[cfg(test)]
             cp_merge_diagnostic::record(|| {
                 json!({
@@ -868,31 +920,25 @@ pub(crate) fn group_diagrams(
                     "swapped": canonical.left_right_swapped,
                 })
             });
-            numerator.samples =
-                numerical_tensor_samples(&numerator.sample_source, diagram, options)?;
-            let mut zero_samples = !numerator.samples.is_empty();
-            for (sample, value) in numerator.samples.iter().enumerate() {
-                if !PreparedNumerator::finite_samples_equal(value.expression(), &Atom::Zero)
-                    && !value
-                        .coefficients_are_zero(TensorCollectFilter::Reps([
-                            ColorAdjoint {}.into(),
-                            ColorFundamental {}.into(),
-                            ColorSextet {}.into(),
-                        ]))
-                        .map(|proof| proof.is_true())
-                        .map_err(|error| tensor_evaluation_error(diagram, sample, error))?
-                {
-                    zero_samples = false;
-                    break;
-                }
-            }
             sampling_progress.complete(index, zero_samples, generation_options);
-            let denominators = routed_denominators(diagram, model, options, symmetrize_left_right)?;
             Ok::<_, GroupingError>((canonical, denominators, zero_samples))
         },
     );
-    let mut buckets =
-        BTreeMap::<(Option<usize>, TopologyKey, RoutedDenominators), Vec<usize>>::new();
+    let image_samples = generation_options.map_ordered(images.iter_mut().collect(), |image| {
+        image
+            .as_mut()
+            .map(|(pair, numerator)| {
+                comparison_frame(
+                    pair.comparison(),
+                    numerator,
+                    model,
+                    options,
+                    symmetrize_left_right,
+                )
+            })
+            .transpose()
+    });
+    let mut buckets = BTreeMap::<BucketKey, Vec<usize>>::new();
     let mut canonical_frames = Vec::with_capacity(retained.len());
     for (index, sample) in samples.into_iter().enumerate() {
         let (canonical, denominators, zero_samples) = sample?;
@@ -910,6 +956,21 @@ pub(crate) fn group_diagrams(
         }
         canonical_frames.push(canonical);
     }
+    // An image with vanishing samples cannot join a group of nonzero numerators.
+    let mut image_frames = Vec::with_capacity(images.len());
+    for (index, sample) in image_samples.into_iter().enumerate() {
+        image_frames.push(match sample? {
+            Some((canonical, denominators, false)) => {
+                let key = (
+                    classes.map(|classes| classes[source_diagrams[index]]),
+                    canonical.key.clone(),
+                    denominators,
+                );
+                Some((key, canonical))
+            }
+            Some((_, _, true)) | None => None,
+        });
+    }
     let total = buckets.values().map(Vec::len).sum();
     let mut completed = 0usize;
     generation_options.report_progress_with_zero_count(
@@ -918,50 +979,66 @@ pub(crate) fn group_diagrams(
         Some(total),
         zero_numerator_count,
     );
-    let mut groups = Vec::new();
-    for indices in buckets.into_values() {
-        let mut bucket_groups: Vec<DiagramGroup> = Vec::new();
-        for diagram in indices {
-            let mut matching_group = None;
-            for (group_index, group) in bucket_groups.iter().enumerate() {
-                if let Some(ratio) = compare(
-                    &prepared[diagram],
-                    &prepared[group.master],
-                    mode,
-                    options,
-                    &scalar_names,
-                )
-                .map_err(|source| GroupingError::NumeratorComparison {
-                    candidate: retained[diagram].comparison().name().map(str::to_owned),
-                    master: retained[group.master]
-                        .comparison()
-                        .name()
-                        .map(str::to_owned),
-                    source: Box::new(source),
-                })? {
-                    matching_group = Some((group_index, ratio));
-                    break;
-                }
+    // The first group in `groups` whose master `numerator` matches, with its ratio.
+    let find = |groups: &[DiagramGroup], numerator: &PreparedNumerator, diagram: usize| {
+        for (group_index, group) in groups.iter().enumerate() {
+            if let Some(ratio) = compare(
+                numerator,
+                &prepared[group.master],
+                mode,
+                options,
+                &scalar_names,
+            )
+            .map_err(|source| GroupingError::NumeratorComparison {
+                candidate: retained[diagram].comparison().name().map(str::to_owned),
+                master: retained[group.master]
+                    .comparison()
+                    .name()
+                    .map(str::to_owned),
+                source: Box::new(source),
+            })? {
+                return Ok::<_, GroupingError>(Some((group_index, ratio)));
             }
-            if let Some((group_index, ratio)) = matching_group {
-                bucket_groups[group_index].members.push(GroupMember {
-                    source_diagram: source_index(source_diagrams[diagram]),
-                    source_identity: None,
-                    diagram,
-                    ratio,
-                    overall_factor: retained[diagram].comparison().overall_factor().clone(),
-                });
+        }
+        Ok(None)
+    };
+    let mut formed = BTreeMap::<BucketKey, Vec<DiagramGroup>>::new();
+    let mut through_image = BTreeSet::new();
+    for (key, indices) in buckets {
+        formed.entry(key.clone()).or_default();
+        for diagram in indices {
+            let mut matching_group = find(&formed[&key], &prepared[diagram], diagram)?
+                .map(|(group_index, ratio)| (key.clone(), group_index, ratio));
+            if matching_group.is_none()
+                && let (Some((_, image)), Some((image_key, _))) =
+                    (&images[diagram], &image_frames[diagram])
+                && let Some(groups) = formed.get(image_key)
+                && let Some((group_index, ratio)) = find(groups, image, diagram)?
+            {
+                through_image.insert(diagram);
+                matching_group = Some((image_key.clone(), group_index, ratio));
+            }
+            let member = |ratio| GroupMember {
+                source_diagram: source_index(source_diagrams[diagram]),
+                source_identity: None,
+                diagram,
+                ratio,
+                overall_factor: retained[diagram].comparison().overall_factor().clone(),
+            };
+            if let Some((group_key, group_index, ratio)) = matching_group {
+                formed
+                    .get_mut(&group_key)
+                    .expect("a matched bucket is formed")[group_index]
+                    .members
+                    .push(member(ratio));
             } else {
-                bucket_groups.push(DiagramGroup {
-                    master: diagram,
-                    members: vec![GroupMember {
-                        source_diagram: source_index(source_diagrams[diagram]),
-                        source_identity: None,
-                        diagram,
-                        ratio: Atom::one(),
-                        overall_factor: retained[diagram].comparison().overall_factor().clone(),
-                    }],
-                });
+                formed
+                    .get_mut(&key)
+                    .expect("the current bucket is formed")
+                    .push(DiagramGroup {
+                        master: diagram,
+                        members: vec![member(Atom::one())],
+                    });
             }
             completed += 1;
             generation_options.report_progress_with_zero_count(
@@ -971,8 +1048,8 @@ pub(crate) fn group_diagrams(
                 zero_numerator_count,
             );
         }
-        groups.extend(bucket_groups);
     }
+    let mut groups = formed.into_values().flatten().collect::<Vec<_>>();
     // Compare complete scalar weights after numerator ratios have been proved.
     // Opposite members can cancel even though neither numerator is zero. Keep
     // the graph numerators and retained provenance of surviving groups intact.
@@ -1013,12 +1090,55 @@ pub(crate) fn group_diagrams(
         None,
         zero_numerator_count,
     );
-    let (diagrams, groups) = collapse_groups(retained, &canonical_frames, groups)?;
+    let image_comparisons = through_image
+        .into_iter()
+        .map(|diagram| {
+            let (Some((pair, _)), Some((_, frame))) = (&images[diagram], &image_frames[diagram])
+            else {
+                unreachable!("a member matched through its image has a prepared image")
+            };
+            (diagram, (pair.comparison(), frame))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let (diagrams, groups) =
+        collapse_groups(retained, &canonical_frames, &image_comparisons, groups)?;
     Ok(GroupingOutcome {
         diagrams,
         groups,
         zero_numerator_count,
     })
+}
+
+/// The bucketing frame of one prepared comparison diagram: its canonical topology, whether
+/// every numerical sample vanishes, and its routed propagators. The samples are stored in
+/// `numerator`.
+fn comparison_frame(
+    diagram: &FeynmanDiagram,
+    numerator: &mut PreparedNumerator,
+    model: &Model,
+    options: &GraphGroupingOptions,
+    symmetrize_left_right: bool,
+) -> Result<(CanonicalTopology, RoutedDenominators, bool), GroupingError> {
+    let canonical = canonical_topology(diagram, model, options, symmetrize_left_right)?;
+    numerator.samples = numerical_tensor_samples(&numerator.sample_source, diagram, options)?;
+    let mut zero_samples = !numerator.samples.is_empty();
+    for (sample, value) in numerator.samples.iter().enumerate() {
+        if !PreparedNumerator::finite_samples_equal(value.expression(), &Atom::Zero)
+            && !value
+                .coefficients_are_zero(TensorCollectFilter::Reps([
+                    ColorAdjoint {}.into(),
+                    ColorFundamental {}.into(),
+                    ColorSextet {}.into(),
+                ]))
+                .map(|proof| proof.is_true())
+                .map_err(|error| tensor_evaluation_error(diagram, sample, error))?
+        {
+            zero_samples = false;
+            break;
+        }
+    }
+    let denominators = routed_denominators(diagram, model, options, symmetrize_left_right)?;
+    Ok((canonical, denominators, zero_samples))
 }
 
 /// Express every edge momentum in a diagram-independent loop/external basis.
@@ -1327,9 +1447,12 @@ fn remap_partitions(
     Ok((left, right))
 }
 
+/// `image_comparisons` holds the comparison diagram and frame of every member that joined
+/// its group through its beam image; its cut partitions are transported from that frame.
 fn collapse_groups(
     diagrams: Vec<DiagramPair>,
     canonical_frames: &[CanonicalTopology],
+    image_comparisons: &BTreeMap<usize, (&FeynmanDiagram, &CanonicalTopology)>,
     groups: Vec<DiagramGroup>,
 ) -> Result<(Vec<FeynmanDiagram>, Vec<DiagramGroup>), GenerationError> {
     // Compute merged partitions while all inputs are borrowed. Afterwards each sorted master
@@ -1343,8 +1466,15 @@ fn collapse_groups(
             let mut threshold_partitions = Vec::new();
             let mut members = Vec::with_capacity(group.members.len());
             for member in &group.members {
-                let source = diagrams[member.diagram].comparison();
-                let source_frame = &canonical_frames[member.diagram];
+                let (source, source_frame) = image_comparisons
+                    .get(&member.diagram)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        (
+                            diagrams[member.diagram].comparison(),
+                            &canonical_frames[member.diagram],
+                        )
+                    });
                 members.push(source.name().map(str::to_owned));
                 for cut in source.cuts() {
                     cut_partitions.push(remap_partitions(

@@ -8,12 +8,13 @@ pub use routing::RoutedSet;
 
 use self::selection::Selectors;
 use super::{
-    Arc, BTreeMap, BTreeSet, BigInt, BigRational, BigUint, CompactDiagram, ControlFlow, DiagramCut,
-    DiagramGroup, DiagramInput, DiagramPair, DiagramThresholdCandidate, EdgeId, EngineRun,
-    ExternalLabel, ExternalNode, FermionSigns, FeynmanDiagram, GeneratedEdge, GenerationError,
-    GenerationReport, GenerationType, Generator, Grouping, Hash, HashMap, HedgeGraph, Model, Mutex,
-    Naming, NumeratorOptions, ParticleId, PreparedEdge, PreparedSearch, Request, Run, Selection,
-    SkeletonSnapshot, SourceIdentity, Stage, VertexRuleId, unresolved_cut_content,
+    Arc, BTreeMap, BTreeSet, BeamFrame, BigInt, BigRational, BigUint, CompactDiagram, ControlFlow,
+    DiagramCut, DiagramGroup, DiagramInput, DiagramPair, DiagramThresholdCandidate, EdgeId,
+    EngineRun, ExternalLabel, ExternalNode, FermionSigns, FeynmanDiagram, GeneratedEdge,
+    GenerationError, GenerationReport, GenerationType, Generator, Grouping, Hash, HashMap,
+    HedgeGraph, Model, Mutex, Naming, NumeratorOptions, ParticleId, PreparedEdge, PreparedSearch,
+    Request, Run, Selection, SkeletonSnapshot, SourceIdentity, Stage, VertexRuleId,
+    unresolved_cut_content,
 };
 use crate::grouping;
 use crate::grouping::DiagramLabels;
@@ -1138,7 +1139,10 @@ impl BuiltDiagramSet {
                 .canonical_form()
                 .cmp(prepared.diagrams[self.sources[b]].compact.canonical_form())
         });
-        let prepare = |&index: &usize| -> Result<Option<DiagramPair>, GenerationError> {
+        let prepare = |&index: &usize| -> Result<
+            Option<(DiagramPair, Option<DiagramPair>)>,
+            GenerationError,
+        > {
             if run.cancellation_requested() {
                 return Ok(None);
             }
@@ -1147,6 +1151,10 @@ impl BuiltDiagramSet {
                 .search
                 .externals
                 .graph(&source.compact, &context.search.signatures);
+            // A cross section with exchangeable beams also compares each source in the
+            // beam-exchanged frame of its orbit, prepared like any other source.
+            let has_beam_image = context.search.externals.sewn_pair_images(&raw).next().is_some();
+            let image_raw = has_beam_image.then(|| raw.clone());
             let input = context
                 .generator
                 .diagram_input(
@@ -1241,10 +1249,12 @@ impl BuiltDiagramSet {
                     "canonical frame lost a selected physical cut".into(),
                 ));
             }
-            if cuts != pair.representative().cuts() {
+            let complete_cuts = cuts == pair.representative().cuts();
+            if !complete_cuts {
                 pair = pair.with_cuts(cuts)?;
             }
-            if self.explicit_bases.contains(&self.sources[index]) {
+            let explicit_basis = self.explicit_bases.contains(&self.sources[index]);
+            if explicit_basis {
                 let basis = self.diagrams[index]
                     .loop_momentum_basis()
                     .loop_edges
@@ -1253,7 +1263,38 @@ impl BuiltDiagramSet {
                     .collect::<Result<Vec<_>, _>>()?;
                 pair = pair.with_loop_momentum_edges(&basis)?;
             }
-            Ok(Some(pair))
+            // Selected cuts and explicit loop edges are not transported to the image, so such
+            // sources are compared in their own frame only.
+            let beam_image = match image_raw {
+                Some(image) if complete_cuts && !explicit_basis => context
+                    .generator
+                    .diagram_input_in(
+                        &context.search.resolved,
+                        image,
+                        source.aut(),
+                        source.input.multiplicity,
+                        &context.search.request,
+                        grouping,
+                        BeamFrame::Exchanged,
+                    )?
+                    .map(|input| {
+                        let comparison = ungrouped
+                            .frame_map(&input.comparison.graph)
+                            .options(&self.options)?;
+                        let representative = ungrouped
+                            .frame_map(&input.representative.graph)
+                            .options(&self.options)?;
+                        context.generator.diagram_pair(
+                            self.diagrams[index].name().map(str::to_owned),
+                            context.search.request.kind,
+                            input,
+                            (&comparison, &representative),
+                        )
+                    })
+                    .transpose()?,
+                _ => None,
+            };
+            Ok(Some((pair, beam_image)))
         };
         let pairs = run
             .in_pool(|| run.map_ordered(order.iter().collect(), prepare))?
@@ -1292,7 +1333,7 @@ impl BuiltDiagramSet {
             })
             .collect::<Vec<_>>();
         let grouped = run.in_pool(|| {
-            grouping::group_diagrams(
+            grouping::group_diagrams_with_beam_images(
                 pairs,
                 &context.generator.model,
                 grouping,
@@ -1383,7 +1424,7 @@ mod tests {
     use crate::Classes;
     use crate::generation::graph::{Endpoint, GeneratedGraph};
     use crate::{Cuts, GenerationControl, GraphGroupingOptions};
-    use crate::{Loops, Orders, Process, Restrict, TopologyRules};
+    use crate::{Loops, Orders, Process, Restrict, TopologyRules, Veto};
     use feynkit_graph::symbols;
     use feynkit_graph::{DiagramEndpoint, DiagramId, ExternalState};
     use feynkit_kinematics::symbols as kinematics_symbols;
@@ -1395,6 +1436,7 @@ mod tests {
     use std::mem;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+    use symbolica::atom::Atom;
     use symbolica::atom::AtomCore;
 
     /// Four independently sewn tree/one-loop QED sources (domain 0, 78, 132, 155).
@@ -2319,6 +2361,68 @@ mod tests {
                 assert!(!choices.is_empty());
                 assert!(choices.iter().all(|event| event["tie"] == true));
             }
+        }
+    }
+
+    /// Classes of a symmetrized `2 -> X` cross section whose numerators agree only after the
+    /// beam exchange form one group, like the beam orbits merged during preparation, with and
+    /// without the left/right mirror identification.
+    #[test]
+    fn beam_exchanged_classes_group_in_symmetrized_cross_sections() {
+        let model = Arc::new(Model::standard_model());
+        let run = Run::default().threads(1);
+        // Twenty nonzero beam orbits: four pairs share numerators in a common frame and two
+        // further pairs only after one member's beams are exchanged. With the mirror, fourteen
+        // nonzero orbits leave ten classes, one of them joined only through the exchange.
+        for (left_right, groups, members) in [(false, 14, 20), (true, 10, 14)] {
+            let request = Request::parse(
+                &model,
+                GenerationType::CrossSection,
+                "a a > t t~ | a t g b ghG QED^2==4 [{{2}} QCD=1]",
+                None,
+            )
+            .unwrap();
+            let cuts = request
+                .cuts()
+                .clone()
+                .with_blobs(1..=1)
+                .with_spectators(0..=0)
+                .with_symmetrize_left_right(left_right);
+            let grouped = request
+                .with_topology(TopologyRules {
+                    self_energies: Veto::all(),
+                    tadpoles: Veto::all(),
+                    snails: Veto::massless(),
+                    ..TopologyRules::default()
+                })
+                .with_cuts(cuts)
+                .with_symmetrize(Symmetrize::INITIAL)
+                .generate(Arc::clone(&model), &run)
+                .unwrap()
+                .build(
+                    &NumeratorOptions::default().with_naming(Naming::prefix("GL")),
+                    &run,
+                )
+                .unwrap()
+                .group(&Grouping::UpToScalar(GraphGroupingOptions::default()), &run)
+                .unwrap();
+            assert_eq!(grouped.diagrams().len(), groups, "left/right {left_right}");
+            assert_eq!(
+                grouped
+                    .groups()
+                    .iter()
+                    .map(|group| group.members.len())
+                    .sum::<usize>(),
+                members
+            );
+            assert_eq!(
+                Atom::add_many(grouped.diagrams().iter().map(|diagram| {
+                    feynkit_graph::expressions::evaluate_overall_factor(
+                        diagram.overall_factor().as_view(),
+                    )
+                })),
+                Atom::num(-40)
+            );
         }
     }
 

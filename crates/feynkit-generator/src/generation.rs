@@ -1956,6 +1956,32 @@ impl Generator {
         options: &Request,
         grouping: &Grouping,
     ) -> Result<Option<DiagramInput>, GenerationError> {
+        self.diagram_input_in(
+            resolved,
+            graph,
+            symmetry,
+            multiplicity,
+            options,
+            grouping,
+            BeamFrame::Canonical,
+        )
+    }
+
+    /// [`Self::diagram_input`] with its canonical frame chosen in `frame` of the
+    /// beam-exchange orbit.
+    // The frame choice is one more input of the same preparation call as `diagram_input`;
+    // a parameter struct for this single extension would only rename those arguments.
+    #[allow(clippy::too_many_arguments)]
+    fn diagram_input_in(
+        &self,
+        resolved: &ResolvedProcess,
+        graph: GeneratedGraph,
+        symmetry: u128,
+        multiplicity: u64,
+        options: &Request,
+        grouping: &Grouping,
+        frame: BeamFrame,
+    ) -> Result<Option<DiagramInput>, GenerationError> {
         #[cfg(test)]
         cp_merge_diagnostic::record(|| {
             json!({
@@ -1976,11 +2002,12 @@ impl Generator {
             return Ok(None);
         }
         let mut topology = ColoredTopology {
-            graph: resolved.canonicalize_numerator_graph(
+            graph: resolved.canonicalize_numerator_graph_in(
                 &graph,
                 &self.model,
                 &self.cache.stars,
                 grouping,
+                frame,
             )?,
             symmetry,
             cut_partitions: Vec::new(),
@@ -3452,6 +3479,15 @@ impl NumeratorColors {
     }
 }
 
+/// The frame of a beam-exchange orbit in which a symmetrized cross section is canonicalized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BeamFrame {
+    /// The canonical frame of the orbit.
+    Canonical,
+    /// The beam-exchanged frame that the canonical choice does not select.
+    Exchanged,
+}
+
 struct ResolvedProcess {
     numerator_colors: NumeratorColors,
     generation_type: GenerationType,
@@ -3600,12 +3636,27 @@ impl ResolvedProcess {
     /// smallest skeleton is selected, the colored graph adopts
     /// that canonical vertex/edge frame so UFO slot matching and propagator
     /// momenta are instantiated identically for isomorphic diagrams.
+    #[cfg(test)]
     fn canonicalize_numerator_graph(
         &self,
         graph: &GeneratedGraph,
         model: &Model,
         stars: &InteractionStars,
         grouping: &Grouping,
+    ) -> Result<GeneratedGraph, GenerationError> {
+        self.canonicalize_numerator_graph_in(graph, model, stars, grouping, BeamFrame::Canonical)
+    }
+
+    /// [`Self::canonicalize_numerator_graph`] in the requested frame of the beam-exchange
+    /// orbit. [`BeamFrame::Exchanged`] is the orbit frame that the canonical choice does not
+    /// select; without exchangeable beams it is the canonical frame.
+    fn canonicalize_numerator_graph_in(
+        &self,
+        graph: &GeneratedGraph,
+        model: &Model,
+        stars: &InteractionStars,
+        grouping: &Grouping,
+        frame: BeamFrame,
     ) -> Result<GeneratedGraph, GenerationError> {
         let grouping_options = match grouping {
             Grouping::Identical(options)
@@ -3647,6 +3698,7 @@ impl ResolvedProcess {
             // rule/flow normalization and their ordered metadata are constructed.
             // No physical key field is discarded, and admission alone owns multiplicity.
             let externals = self.externals(model)?;
+            let mut unselected = None;
             for image in externals.sewn_pair_images(graph) {
                 let candidate = canonicalize(&image)?;
                 if candidate
@@ -3655,9 +3707,20 @@ impl ResolvedProcess {
                     .then_with(|| candidate.edges().cmp(selected.edges()))
                     .is_lt()
                 {
-                    selected = candidate;
+                    unselected = Some(std::mem::replace(&mut selected, candidate));
+                } else {
+                    unselected = Some(candidate);
                 }
             }
+            if frame == BeamFrame::Exchanged {
+                return Ok(unselected.unwrap_or(selected));
+            }
+        } else if frame == BeamFrame::Exchanged
+            && let Some(image) = self.externals(model)?.sewn_pair_images(graph).next()
+        {
+            // Without the mirror the beam orbit is not completed: the image keeps its own
+            // canonical frame.
+            return canonicalize(&image);
         }
         Ok(selected)
     }
