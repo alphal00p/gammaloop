@@ -51,7 +51,7 @@ from .exact import PrimeField
 from .fingerprint import Fingerprinter, Samples
 from .functional import LocalFunctional
 from .matching import BREAKING, AnomalyReport, ClassData, OrderContext, _data_rows, match_breaking
-from .parametric import ParametricMatrix, Polynomial, reconstruct
+from .parametric import ParametricMatrix, Polynomial
 from .spec import Model
 
 __all__ = [
@@ -411,7 +411,7 @@ def solve_restoring(ctx: OrderContext, data: ClassData, normalisation: Normalisa
         return evaluate
 
     supports = [ctx.support(e.functional) for e in basis.elements]
-    polys = reconstruct(prepare, supports, space, max_primes=max_primes, seed=ctx.seed)
+    polys = ctx.reconstruct(prepare, supports, max_primes=max_primes)
     reports = []
     for cond, idx, total, dropped, fixed in zip(norm.conditions, plan["selection"], plan["sizes"], plan["dropped"],
                                                 plan["fixed"]):
