@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use feynkit_generator::FeynmanDiagramRulesExt;
 use feynkit_graph::expressions::{GraphExpressions, PropagatorSymbols};
+use feynkit_graph::symbols;
 use feynkit_graph::{
     DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramHalfEdge,
     DiagramThresholdCandidate, DiagramVertex, FeynmanDiagram, LoopMomentumBasis, MomentumSignature,
@@ -2668,16 +2669,16 @@ impl PyFeynmanDiagram {
                         && (!isolated.contains(&node.0)
                             || without.is_some_and(|region| region.isolated.contains(&node.0)))
                     {
-                        one.clone()
+                        Ok(one.clone())
                     } else {
-                        vertex.numerator.clone()
+                        vertex.scoped_numerator(node)
                     }
                 },
-                |edge| edge.numerator.clone(),
+                |edge_id, edge| edge.scoped_numerator(edge_id),
                 |edge| edge.is_dummy,
-                |left, right| left.multiply(&right),
+                |left, right| Ok(left.multiply(&right)?),
             )
-            .map_err(|error| crate::error::DiagramError::new_err(error.to_string()))
+            .map_err(error::diagram)
     }
 
     fn is_complete(&self) -> bool {
@@ -3810,10 +3811,15 @@ impl PyFeynmanDiagram {
         };
         let expression = match expression {
             Some(expression) => expression,
-            None => self
-                .local_numerator(None)?
-                .multiply(&projector)
-                .map_err(|error| crate::error::DiagramError::new_err(error.to_string()))?,
+            None => {
+                // The projector is written independently of the fragments.
+                let projector = projector
+                    .wrap_indices(symbols::projector_scope(), true)
+                    .map_err(|error| crate::error::DiagramError::new_err(error.to_string()))?;
+                self.local_numerator(None)?
+                    .multiply(&projector)
+                    .map_err(|error| crate::error::DiagramError::new_err(error.to_string()))?
+            }
         };
         let reduction = self
             .inner

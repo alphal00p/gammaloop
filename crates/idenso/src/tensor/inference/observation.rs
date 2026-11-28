@@ -94,19 +94,60 @@ impl InterfaceInference {
     /// This is the syntax-only boundary shared by construction observation and
     /// targeted index relabelling. Metadata stays opaque as a whole,
     /// including arithmetic whose tensor syntax is confined to a scalar exponent.
-    pub(in crate::tensor) fn explicit_index_argument(
+    ///
+    /// ```
+    /// use idenso::tensor::inference::InterfaceInference;
+    /// use spenso::network::library::symbolic::ETS;
+    /// use spenso::network::tags::SPENSO_TAG;
+    /// use spenso::structure::representation::{Minkowski, RepName};
+    /// use spenso::structure::slot::SlotMatcher;
+    /// use spenso::tensor_symbol;
+    /// use symbolica::atom::Atom;
+    /// use symbolica::{function, symbol};
+    ///
+    /// let slot = Minkowski {}.new_rep(4).to_symbolic([Atom::num(0)]);
+    /// let vector = function!(tensor_symbol!("example::v"), &slot);
+    /// let mut slots = SlotMatcher::default();
+    /// assert!(InterfaceInference::explicit_index_argument(
+    ///     ETS.metric,
+    ///     slot.as_view(),
+    ///     &mut slots,
+    /// ));
+    /// assert!(InterfaceInference::explicit_index_argument(
+    ///     SPENSO_TAG.dot,
+    ///     vector.as_view(),
+    ///     &mut slots,
+    /// ));
+    /// assert!(!InterfaceInference::explicit_index_argument(
+    ///     symbol!("example::weight"),
+    ///     slot.as_view(),
+    ///     &mut slots,
+    /// ));
+    /// ```
+    pub fn explicit_index_argument(
         parent: Symbol,
         argument: AtomView<'_>,
         slots: &mut SlotMatcher,
     ) -> bool {
+        if SPENSO_TAG.is_scalar_metadata(parent) {
+            return false;
+        }
+        if parent == SPENSO_TAG.dot {
+            // An inner product's operands write its explicit contraction.
+            return Self::tensor_argument(argument);
+        }
         (parent.has_tag(&SPENSO_TAG.tensor) || composition::is_composite_head(parent, &SPENSO_TAG))
             && (slots.parse::<LibraryRep, AbstractIndex>(argument).is_ok()
                 || Self::nested_index_argument(argument))
     }
 
     fn nested_index_argument(argument: AtomView<'_>) -> bool {
-        Representation::<LibraryRep>::try_from(argument).is_ok()
-            || argument.is_tensorial(StrictTensorFilter::Tagged)
+        Representation::<LibraryRep>::try_from(argument).is_ok() || Self::tensor_argument(argument)
+    }
+
+    /// A tagged tensor expression, or a symmetry projector of tensors.
+    fn tensor_argument(argument: AtomView<'_>) -> bool {
+        argument.is_tensorial(StrictTensorFilter::Tagged)
             || matches!(argument, AtomView::Fun(nested)
                 if nested.get_symbol() == *SYM
                     || nested.get_symbol() == *ANTISYM
@@ -779,8 +820,12 @@ impl InterfaceInference {
                         .map_err(|error| TensorInferenceError::invalid(error.to_string()))?;
                 }
                 let tensor_leaf = symbol.has_tag(&tags.tensor);
+                // The tensor operands of `spenso::dot` write its explicit
+                // contraction, as `explicit_index_argument` reads them.
                 let count_arguments = scope.count_indices
-                    && (tensor_leaf || composition::is_composite_head(symbol, tags))
+                    && (tensor_leaf
+                        || symbol == tags.dot
+                        || composition::is_composite_head(symbol, tags))
                     && !(composition::is_tensor_leaf_head(symbol) && exclude_tensor_leaf(value));
                 let mut inputs = 0;
                 let mut outputs = 0;

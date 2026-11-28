@@ -43,9 +43,7 @@ use spenso::structure::slot::{
 use spenso::structure::{
     Canonicalized, IndexedStructure, OrderedStructure, StructureError, TensorStructure,
 };
-#[cfg(all(test, debug_assertions))]
-use std::cell::Cell;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::ptr;
@@ -2436,25 +2434,33 @@ impl SymbolicTensor<PartialStructure> {
     /// Change four-dimensional Lorentz ports in the expression and its logical interface.
     /// The same map transports retained index history, including identities hidden
     /// by cancellation. Rebuilding callbacks must preserve the admitted tensor meaning.
+    /// The ports take `dimension` itself, so a native composite dimension matches
+    /// representations constructed from it directly.
     /// See the [metadata transport example](Self::with_renamed_indices).
     ///
     /// # Errors
     ///
-    /// Returns the dimension-encoding, admission, and multiplicity errors from
-    /// [`Self::map_representation_dimensions`].
+    /// Rejects invalid source metadata or newly incompatible index multiplicities,
+    /// as [`Self::map_representation_dimensions`] does.
     pub fn with_lorentz_dimension(&self, dimension: Dimension) -> InferenceResult<Self> {
-        self.map_representation_dimensions(|representation, current| {
-            if representation == (Minkowski {}).into() && current == Atom::num(4).as_view() {
-                dimension.to_symbolic()
+        let lorentz = Representation::<LibraryRep> {
+            rep: (Minkowski {}).into(),
+            dim: Dimension::Concrete(4),
+        };
+        self.map_dimensions(|representation| {
+            Ok(if representation == lorentz {
+                dimension
             } else {
-                current.to_owned()
-            }
+                representation.dim
+            })
         })
     }
 
     /// Map representation dimensions in both the payload and its logical ports.
-    /// Portable encoded dimensions are presented to the mapper in source notation;
-    /// only the resulting dimension is encoded again. Index identities are untouched.
+    /// Portable encoded dimensions are presented to the mapper in source notation,
+    /// and a composite result is encoded again unless its source is a native
+    /// [`Dimension::Expr`]: native composite dimensions are presented and read
+    /// natively, so an identity map leaves them unchanged. Index identities are untouched.
     /// Each distinct representation/dimension pair is mapped once, including ports
     /// carried only by a ranked zero. Scalar coefficients outside representations
     /// are not substituted by this operation.
@@ -2468,31 +2474,47 @@ impl SymbolicTensor<PartialStructure> {
         &self,
         mut map: impl FnMut(LibraryRep, AtomView<'_>) -> Atom,
     ) -> InferenceResult<Self> {
-        self.explicit_index_occurrences()?;
         let cooking = CookSettings::indices()
             .with_mode(CookMode::ReversibleEncoding)
             .with_representation_payloads(false, true);
+        self.map_dimensions(|representation| {
+            let encoded = representation.dim.to_symbolic();
+            let source = encoded
+                .get_symbol()
+                .and_then(CookSettings::dimension_payload)
+                .unwrap_or(encoded);
+            let mapped = representation
+                .rep
+                .to_symbolic([map(representation.rep, source.as_view())]);
+            let mapped = if matches!(representation.dim, Dimension::Expr(_)) {
+                mapped
+            } else {
+                cooking
+                    .try_cook(mapped.as_view())
+                    .map_err(TensorInferenceError::MappedDimensionEncoding)?
+            };
+            Ok(Representation::<LibraryRep>::try_from(mapped.as_view())
+                .map_err(|error| TensorInferenceError::Slot {
+                    operation: "invalid mapped dimension",
+                    source: error,
+                })?
+                .dim)
+        })
+    }
+
+    /// Map each distinct representation's dimension once, through the payload,
+    /// the logical ports and the retained index history alike.
+    fn map_dimensions(
+        &self,
+        mut map: impl FnMut(Representation<LibraryRep>) -> InferenceResult<Dimension>,
+    ) -> InferenceResult<Self> {
+        self.explicit_index_occurrences()?;
         let mut dimensions = HashMap::<Representation<LibraryRep>, Dimension>::new();
         let mapped_representation = RefCell::new(|representation: Representation<LibraryRep>| {
             let dimension = if let Some(dimension) = dimensions.get(&representation) {
                 *dimension
             } else {
-                let encoded = representation.dim.to_symbolic();
-                let source = encoded
-                    .get_symbol()
-                    .and_then(CookSettings::dimension_payload)
-                    .unwrap_or(encoded);
-                let mapped = map(representation.rep, source.as_view());
-                let compact = representation.rep.to_symbolic([mapped]);
-                let compact = cooking
-                    .try_cook(compact.as_view())
-                    .map_err(TensorInferenceError::MappedDimensionEncoding)?;
-                let dimension = Representation::<LibraryRep>::try_from(compact.as_view())
-                    .map_err(|error| TensorInferenceError::Slot {
-                        operation: "invalid mapped dimension",
-                        source: error,
-                    })?
-                    .dim;
+                let dimension = map(representation)?;
                 dimensions.insert(representation, dimension);
                 dimension
             };
@@ -2501,7 +2523,7 @@ impl SymbolicTensor<PartialStructure> {
                 dim: dimension,
             })
         });
-        let mapped_structure = |structure: &PartialStructure| {
+        let mapped_raw_structure = |structure: &PartialStructure| {
             structure
                 .logical_slots()
                 .into_iter()
@@ -2509,9 +2531,19 @@ impl SymbolicTensor<PartialStructure> {
                 .collect::<InferenceResult<Vec<_>>>()
                 .map(PartialStructure::from_logical_slots)
         };
-        let structure = mapped_structure(&self.structure)?;
+        let mapped_region_structure = |structure: &PartialStructure| {
+            let raw = mapped_raw_structure(structure)?;
+            if self.expression.is_zero() {
+                return Ok(raw.canonicalize_open_ports());
+            }
+            Ok(
+                InterfaceInference::merge_explicit_interface_sequence(&[raw])?
+                    .canonicalize_open_ports(),
+            )
+        };
+        let raw_structure = mapped_raw_structure(&self.structure)?;
         let mut slots = SlotMatcher::default();
-        let (expression, mapped) = self.map_admitted_expression(
+        let (expression, mut mapped) = self.map_admitted_expression(
             |view| {
                 let (representation, index) = if let SlotMatch::Explicit(slot) =
                     slots.classify(view)
@@ -2536,31 +2568,1241 @@ impl SymbolicTensor<PartialStructure> {
                     view.to_owned()
                 }))
             },
-            mapped_structure,
+            mapped_region_structure,
         )?;
         let source_occurrences = self.explicit_index_occurrences()?;
-        let occurrences = source_occurrences.mapped(|slot| {
+        let mut occurrences = source_occurrences.mapped(|slot| {
             Ok::<_, TensorInferenceError>(
                 (mapped_representation.borrow_mut())(slot.rep())?.slot(slot.aind()),
             )
         })?;
+        let has_asymmetric_dual_split = dimensions.iter().any(|(&rep, &mapped_dim)| {
+            !rep.rep.is_self_dual()
+                && dimensions
+                    .get(&rep.dual())
+                    .is_some_and(|&dual_dim| dual_dim != mapped_dim)
+        });
+        let bispinor_four = Representation::<LibraryRep> {
+            rep: (Bispinor {}).into(),
+            dim: Dimension::Concrete(4),
+        };
+        let needs_interface_rebuild = !expression.is_zero()
+            && (has_asymmetric_dual_split
+                || (dimensions
+                    .get(&bispinor_four)
+                    .is_some_and(|&dim| dim != Dimension::Concrete(4))
+                    && (expression.contains_symbol(AGS.gamma)
+                        || expression.contains_symbol(AGS.sigma))));
+        let mut rebuilt_root = None;
+        if needs_interface_rebuild {
+            let mapped_root = InterfaceInference::merge_explicit_interface_sequence(
+                slice::from_ref(&raw_structure),
+            )?
+            .canonicalize_open_ports();
+            let (rebuilt_structure, rebuilt_proofs) = Self::recompute_split_dual_interfaces(
+                &expression,
+                &mapped,
+                &mapped_root,
+                &self.structure,
+            )?;
+            mapped = rebuilt_proofs;
+            occurrences.branch_max(&ExplicitIndexOccurrences::from_interface(
+                &rebuilt_structure,
+            ));
+            rebuilt_root = Some(rebuilt_structure);
+        }
         occurrences.validate()?;
-        let metadata_unchanged = occurrences
-            .oriented_entries()
-            .eq(source_occurrences.oriented_entries());
-        if expression == self.expression && structure == self.structure && metadata_unchanged {
+        let structure_for_unchanged = rebuilt_root.as_ref().unwrap_or(&raw_structure);
+        let metadata_unchanged = occurrences.same_summary(source_occurrences)
+            && occurrences.has_same_expr(source_occurrences);
+        if expression == self.expression
+            && *structure_for_unchanged == self.structure
+            && metadata_unchanged
+        {
             // An unchanged carrier retains its established proofs while
             // still validating unchecked inputs and normalizing unfinished parts.
             return self.clone().finish_parts();
         }
-        let structure = InterfaceInference::merge_explicit_interface_sequence(&[structure])?
-            .canonicalize_open_ports();
+        let structure = if let Some(rebuilt_structure) = rebuilt_root {
+            rebuilt_structure
+        } else if self.expression.is_zero() {
+            raw_structure.canonicalize_open_ports()
+        } else {
+            InterfaceInference::merge_explicit_interface_sequence(&[raw_structure])?
+                .canonicalize_open_ports()
+        };
         let mut value = Self::from_validated_parts(expression, structure, Arc::new(occurrences));
-        if value.expression == self.expression {
+        if value.expression == self.expression && value.structure == self.structure {
             value.is_metric = self.is_metric;
             value.is_composite = self.is_composite;
         }
         self.finish_mapped_result("map_representation_dimensions", value, mapped)
+    }
+
+    fn recompute_split_dual_interfaces(
+        expression: &Atom,
+        mapped: &TensorProofs,
+        mapped_root: &PartialStructure,
+        source_structure: &PartialStructure,
+    ) -> InferenceResult<(PartialStructure, TensorProofs)> {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        enum NodeSpan<'a> {
+            InRoot { offset: usize, len: usize },
+            External(&'a [u8]),
+        }
+
+        struct NodeEval {
+            has_tensor_symbol: bool,
+            has_structured_syntax: bool,
+            interface: PartialStructure,
+        }
+
+        fn node_span<'a>(root_bytes: &[u8], node: AtomView<'a>) -> NodeSpan<'a> {
+            let bytes = node.get_data();
+            if let Some(offset) =
+                (bytes.as_ptr() as usize).checked_sub(root_bytes.as_ptr() as usize)
+                && offset
+                    .checked_add(bytes.len())
+                    .is_some_and(|end| end <= root_bytes.len())
+            {
+                #[cfg(test)]
+                tests::SPLIT_REBUILD_BYTES_PROCESSED
+                    .with(|c| c.set(c.get() + mem::size_of::<(usize, usize)>()));
+                NodeSpan::InRoot {
+                    offset,
+                    len: bytes.len(),
+                }
+            } else {
+                #[cfg(test)]
+                tests::SPLIT_REBUILD_BYTES_PROCESSED.with(|c| c.set(c.get() + bytes.len()));
+                NodeSpan::External(bytes)
+            }
+        }
+
+        let mut leaf_lengths = AHashSet::new();
+        let filtered_leaves = mapped
+            .leaf_interfaces
+            .read_cache()
+            .map(|cache| {
+                let filtered = cache
+                    .lock()
+                    .expect("leaf interface cache is not poisoned")
+                    .iter()
+                    .filter(|(atom, _)| {
+                        !matches!(
+                            atom.as_view(),
+                            AtomView::Fun(function)
+                                if composition::is_composite_head(
+                                    function.get_symbol(),
+                                    &SPENSO_TAG,
+                                ) || [
+                                    ETS.metric,
+                                    SPENSO_TAG.dot,
+                                    SPENSO_TAG.chain,
+                                    SPENSO_TAG.trace,
+                                ]
+                                .contains(&function.get_symbol())
+                        )
+                    })
+                    .map(|(atom, facts)| {
+                        leaf_lengths.insert(atom.as_view().get_data().len());
+                        (atom.clone(), facts.clone())
+                    })
+                    .collect::<HashMap<_, _>>();
+                RawLeafInterfaces::from(Arc::new(Mutex::new(filtered)))
+            })
+            .unwrap_or_default();
+
+        #[derive(Clone, PartialEq, Eq, Hash)]
+        enum KeyPart<'a> {
+            Bytes(&'a [u8]),
+            Child(u32),
+        }
+
+        type CidEntry = (Option<(u32, u32)>, Option<u32>, Arc<PartialStructure>);
+
+        let root_view = expression.as_view();
+        let root_bytes = root_view.get_data();
+        let (retained_index, index_bytes) = mapped.retained_span_index(root_bytes);
+        #[cfg(test)]
+        tests::SPLIT_REBUILD_BYTES_PROCESSED.with(|c| c.set(c.get() + index_bytes));
+        #[cfg(not(test))]
+        let _ = index_bytes;
+
+        let mut matcher = SlotMatcher::default();
+        let mut postorder = Vec::new();
+        let mut stack = vec![(root_view, node_span(root_bytes, root_view), true, false)];
+        let mut entered = AHashSet::new();
+        let mut should_eval = AHashSet::new();
+        while let Some((node, span, eval_here, children_done)) = stack.pop() {
+            if children_done {
+                postorder.push((node, span, false));
+                continue;
+            }
+            if eval_here {
+                should_eval.insert(span);
+            }
+            if !entered.insert(span) {
+                continue;
+            }
+            if matches!(node, AtomView::Num(_) | AtomView::Var(_)) {
+                postorder.push((node, span, true));
+                continue;
+            }
+            let is_opaque_for_eval = eval_here
+                && matches!(
+                    node,
+                    AtomView::Fun(function)
+                        if SPENSO_TAG.is_scalar_metadata(function.get_symbol())
+                            || matcher.parse::<LibraryRep, AbstractIndex>(node).is_ok()
+                            || matcher.parse_representation::<LibraryRep>(node).is_ok()
+                );
+            let child_eval = eval_here && !is_opaque_for_eval;
+            stack.push((node, span, eval_here, true));
+            match node {
+                AtomView::Fun(function) => {
+                    for arg in function.iter() {
+                        stack.push((arg, node_span(root_bytes, arg), child_eval, false));
+                    }
+                }
+                AtomView::Add(sum) => {
+                    for term in sum.iter() {
+                        stack.push((term, node_span(root_bytes, term), child_eval, false));
+                    }
+                }
+                AtomView::Mul(product) => {
+                    for factor in product.iter() {
+                        stack.push((factor, node_span(root_bytes, factor), child_eval, false));
+                    }
+                }
+                AtomView::Pow(power) => {
+                    let (base, exponent) = power.get_base_exp();
+                    stack.push((exponent, node_span(root_bytes, exponent), child_eval, false));
+                    stack.push((base, node_span(root_bytes, base), child_eval, false));
+                }
+                AtomView::Num(_) | AtomView::Var(_) => {}
+            }
+        }
+
+        // Assign each distinct serialized subexpression across the full AST (including inside
+        // opaque scalar metadata and slots) a canonical equivalence ID bottom-up from its own
+        // framing bytes and child IDs (O(|root_bytes|) total bytes), while keeping interface
+        // evaluation restricted to `should_eval`.
+        let mut span_to_cid = AHashMap::<NodeSpan<'_>, u32>::with_capacity(postorder.len());
+        let mut cid_table = AHashMap::<Vec<KeyPart<'_>>, u32>::with_capacity(postorder.len());
+        let mut cid_has_tensor = Vec::<bool>::with_capacity(postorder.len());
+        let cid_retained = RefCell::new(AHashMap::<u32, Option<CidEntry>>::new());
+        for &(node, span, is_leaf) in &postorder {
+            let bytes = node.get_data();
+            let mut has_any_tensor_sym = match node {
+                AtomView::Var(var) => var.get_symbol().has_tag(&SPENSO_TAG.tensor),
+                AtomView::Fun(function) => {
+                    let sym = function.get_symbol();
+                    sym.has_tag(&SPENSO_TAG.tensor)
+                        || sym == SPENSO_TAG.chain
+                        || sym == SPENSO_TAG.trace
+                }
+                AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_) | AtomView::Num(_) => false,
+            };
+            let key = if is_leaf {
+                #[cfg(test)]
+                tests::SPLIT_REBUILD_BYTES_PROCESSED.with(|c| c.set(c.get() + bytes.len()));
+                vec![KeyPart::Bytes(bytes)]
+            } else {
+                let mut children_info = Vec::new();
+                let mut record_child = |child: AtomView<'_>| {
+                    let cspan = node_span(root_bytes, child);
+                    let ccid = span_to_cid[&cspan];
+                    has_any_tensor_sym |= cid_has_tensor[ccid as usize];
+                    let cbytes = child.get_data();
+                    let rel = (cbytes.as_ptr() as usize)
+                        .checked_sub(bytes.as_ptr() as usize)
+                        .and_then(|start| {
+                            let end = start.checked_add(cbytes.len())?;
+                            (end <= bytes.len()).then_some((start, end))
+                        });
+                    children_info.push((ccid, rel));
+                };
+                match node {
+                    AtomView::Fun(function) => function.iter().for_each(&mut record_child),
+                    AtomView::Add(sum) => sum.iter().for_each(&mut record_child),
+                    AtomView::Mul(product) => product.iter().for_each(&mut record_child),
+                    AtomView::Pow(power) => {
+                        let (base, exponent) = power.get_base_exp();
+                        record_child(base);
+                        record_child(exponent);
+                    }
+                    AtomView::Num(_) | AtomView::Var(_) => {}
+                }
+                let mut cursor = 0usize;
+                let mut ordered = true;
+                for &(_, rel) in &children_info {
+                    if let Some((start, end)) = rel {
+                        if start < cursor {
+                            ordered = false;
+                            break;
+                        }
+                        cursor = end;
+                    }
+                }
+                if ordered {
+                    let mut parts = Vec::with_capacity(children_info.len() * 2 + 1);
+                    let mut pos = 0usize;
+                    for (ccid, rel) in children_info {
+                        if let Some((start, end)) = rel {
+                            if start > pos {
+                                #[cfg(test)]
+                                tests::SPLIT_REBUILD_BYTES_PROCESSED
+                                    .with(|c| c.set(c.get() + (start - pos)));
+                                parts.push(KeyPart::Bytes(&bytes[pos..start]));
+                            }
+                            pos = end;
+                        }
+                        #[cfg(test)]
+                        tests::SPLIT_REBUILD_BYTES_PROCESSED
+                            .with(|c| c.set(c.get() + mem::size_of::<u32>()));
+                        parts.push(KeyPart::Child(ccid));
+                    }
+                    if pos < bytes.len() {
+                        #[cfg(test)]
+                        tests::SPLIT_REBUILD_BYTES_PROCESSED
+                            .with(|c| c.set(c.get() + (bytes.len() - pos)));
+                        parts.push(KeyPart::Bytes(&bytes[pos..]));
+                    }
+                    parts
+                } else {
+                    #[cfg(test)]
+                    tests::SPLIT_REBUILD_BYTES_PROCESSED.with(|c| c.set(c.get() + bytes.len()));
+                    vec![KeyPart::Bytes(bytes)]
+                }
+            };
+            let next_id = u32::try_from(cid_table.len()).expect("expression node count fits u32");
+            let cid = *cid_table.entry(key).or_insert_with(|| {
+                cid_has_tensor.push(has_any_tensor_sym);
+                next_id
+            });
+            span_to_cid.insert(span, cid);
+            if let NodeSpan::InRoot { offset, len } = span
+                && let Some((boundary, proj_rank)) = retained_index.get_span(offset, len)
+            {
+                let rep_span = u32::try_from(offset).ok().zip(u32::try_from(len).ok());
+                cid_retained
+                    .borrow_mut()
+                    .entry(cid)
+                    .or_insert_with(|| Some((rep_span, *proj_rank, Arc::clone(boundary))));
+            }
+        }
+
+        let retained_at = |node: AtomView<'_>, span: NodeSpan<'_>| -> Option<CidEntry> {
+            let cid = span_to_cid[&span];
+            if let Some(cached) = cid_retained.borrow().get(&cid) {
+                return cached.clone();
+            }
+            let check_proj = matches!(span, NodeSpan::External(_));
+            if !retained_index.has_fallback_length(node.get_data().len(), check_proj) {
+                return None;
+            }
+            let (found, touched) = retained_index.lookup_fallback(node, check_proj);
+            #[cfg(test)]
+            tests::SPLIT_REBUILD_BYTES_PROCESSED.with(|c| c.set(c.get() + touched));
+            #[cfg(not(test))]
+            let _ = touched;
+            let resolved = found.map(|(proj_rank, boundary)| {
+                let rep_span = match span {
+                    NodeSpan::InRoot { offset, len } => {
+                        u32::try_from(offset).ok().zip(u32::try_from(len).ok())
+                    }
+                    NodeSpan::External(_) => None,
+                };
+                (rep_span, proj_rank, boundary)
+            });
+            cid_retained.borrow_mut().insert(cid, resolved.clone());
+            resolved
+        };
+
+        let mut published_in_root = Vec::<(u32, u32, Option<u32>, Arc<PartialStructure>)>::new();
+        let mut published_cids = AHashSet::<u32>::new();
+        let mut published_external = Vec::<(Atom, Arc<PartialStructure>)>::new();
+        let mut publish_retained = |node: AtomView<'_>, span: NodeSpan<'_>, entry: CidEntry| {
+            if node.is_zero() {
+                return;
+            }
+            let cid = span_to_cid[&span];
+            if !published_cids.insert(cid) {
+                return;
+            }
+            let (rep_span, proj_rank, boundary) = entry;
+            let resolved_span = rep_span.or_else(|| match span {
+                NodeSpan::InRoot { offset, len } => {
+                    u32::try_from(offset).ok().zip(u32::try_from(len).ok())
+                }
+                NodeSpan::External(_) => None,
+            });
+            if let Some((start, length)) = resolved_span {
+                if start == 0 && length as usize == root_bytes.len() {
+                    return;
+                }
+                #[cfg(test)]
+                tests::SPLIT_REBUILD_BYTES_PROCESSED
+                    .with(|c| c.set(c.get() + mem::size_of::<(u32, u32, Option<u32>)>()));
+                published_in_root.push((start, length, proj_rank, boundary));
+            } else {
+                published_external.push((node.to_owned(), boundary));
+            }
+        };
+
+        let policy = LeafInference::for_declaration(source_structure);
+        let mut evals = AHashMap::<NodeSpan<'_>, NodeEval>::with_capacity(postorder.len());
+        let mut extra_leaves = Vec::<(Atom, Vec<Atom>)>::new();
+
+        fn check_eval_scalar(
+            ev: &NodeEval,
+            message: impl FnOnce() -> String,
+        ) -> InferenceResult<()> {
+            if (ev.has_structured_syntax || ev.has_tensor_symbol)
+                && !ev.interface.canonical().is_scalar()
+            {
+                return Err(TensorInferenceError::invalid(message()));
+            }
+            Ok(())
+        }
+
+        fn parse_compact_vector<'a>(
+            arg: AtomView<'a>,
+            matcher: &mut SlotMatcher,
+        ) -> Option<(
+            symbolica::atom::representation::FunView<'a>,
+            Representation<LibraryRep>,
+        )> {
+            let AtomView::Fun(vec_fn) = arg else {
+                return None;
+            };
+            if !vec_fn.get_symbol().has_tag(&SPENSO_TAG.rank1) {
+                return None;
+            }
+            let port = matcher.vector_argument(vec_fn)?;
+            let rep = matcher.parse_representation::<LibraryRep>(port).ok()?;
+            Some((vec_fn, rep))
+        }
+
+        fn check_vector_metadata(
+            vec_fn: symbolica::atom::representation::FunView<'_>,
+            matcher: &mut SlotMatcher,
+            root_bytes: &[u8],
+            evals: &AHashMap<NodeSpan<'_>, NodeEval>,
+        ) -> InferenceResult<()> {
+            let head = vec_fn.get_symbol();
+            for arg in vec_fn.iter().take(vec_fn.get_nargs().saturating_sub(1)) {
+                if matcher.concrete_component(arg).is_some() {
+                    continue;
+                }
+                let ev = &evals[&node_span(root_bytes, arg)];
+                check_eval_scalar(ev, || {
+                    format!("tensor metadata for `{head}` must be scalar")
+                })?;
+            }
+            Ok(())
+        }
+
+        fn resolve_builtin_args<'a>(
+            arguments: &[AtomView<'a>],
+            matcher: &mut SlotMatcher,
+            root_bytes: &[u8],
+            evals: &AHashMap<NodeSpan<'_>, NodeEval>,
+        ) -> InferenceResult<Vec<AtomOrView<'a>>> {
+            let mut resolved = Vec::with_capacity(arguments.len());
+            for &arg in arguments {
+                if InterfaceInference::is_chain_placeholder(arg)
+                    || matcher.parse::<LibraryRep, AbstractIndex>(arg).is_ok()
+                    || matcher.parse_representation::<LibraryRep>(arg).is_ok()
+                {
+                    resolved.push(AtomOrView::View(arg));
+                } else if let Some((vec_fn, _)) = parse_compact_vector(arg, matcher) {
+                    check_vector_metadata(vec_fn, matcher, root_bytes, evals)?;
+                    resolved.push(AtomOrView::View(arg));
+                } else {
+                    let ev = evals.get(&node_span(root_bytes, arg)).ok_or_else(|| {
+                        TensorInferenceError::invalid(
+                            "dimension mapping produced incompatible regional interfaces",
+                        )
+                    })?;
+                    let slots = ev.interface.logical_slots();
+                    let [slot] = slots.as_slice() else {
+                        return Err(TensorInferenceError::invalid(
+                            "dimension mapping broke a consumed builtin tensor operand",
+                        ));
+                    };
+                    if !matches!(slot.aind, PartialIndex::Open(_)) {
+                        return Err(TensorInferenceError::invalid(
+                            "dimension mapping broke a consumed builtin tensor operand",
+                        ));
+                    }
+                    resolved.push(AtomOrView::Atom(slot.rep().to_symbolic([])));
+                }
+            }
+            Ok(resolved)
+        }
+
+        fn validate_placeholder_channels(
+            value: AtomView<'_>,
+            input: Representation<LibraryRep>,
+            output: Representation<LibraryRep>,
+            matcher: &mut SlotMatcher,
+            root_bytes: &[u8],
+            evals: &AHashMap<NodeSpan<'_>, NodeEval>,
+        ) -> InferenceResult<()> {
+            match value {
+                AtomView::Add(add) => {
+                    for term in add.iter() {
+                        validate_placeholder_channels(
+                            term, input, output, matcher, root_bytes, evals,
+                        )?;
+                    }
+                }
+                AtomView::Mul(mul) => {
+                    for factor in mul.iter() {
+                        validate_placeholder_channels(
+                            factor, input, output, matcher, root_bytes, evals,
+                        )?;
+                    }
+                }
+                AtomView::Pow(power) => {
+                    let (base, exponent) = power.get_base_exp();
+                    validate_placeholder_channels(base, input, output, matcher, root_bytes, evals)?;
+                    validate_placeholder_channels(
+                        exponent, input, output, matcher, root_bytes, evals,
+                    )?;
+                }
+                AtomView::Fun(function) => {
+                    let symbol = function.get_symbol();
+                    if SPENSO_TAG.is_scalar_metadata(symbol)
+                        || matcher.parse::<LibraryRep, AbstractIndex>(value).is_ok()
+                        || matcher.parse_representation::<LibraryRep>(value).is_ok()
+                    {
+                        return Ok(());
+                    }
+                    let arguments = function.iter().collect::<Vec<_>>();
+                    if InterfaceInference::is_builtin_tensor(symbol)
+                        && arguments
+                            .iter()
+                            .copied()
+                            .any(InterfaceInference::is_chain_placeholder)
+                    {
+                        let substituted = arguments
+                            .iter()
+                            .map(|&arg| match arg {
+                                AtomView::Var(var) if var.get_symbol() == SPENSO_TAG.chain_in => {
+                                    AtomOrView::Atom(input.to_symbolic([]))
+                                }
+                                AtomView::Var(var) if var.get_symbol() == SPENSO_TAG.chain_out => {
+                                    AtomOrView::Atom(output.to_symbolic([]))
+                                }
+                                other => AtomOrView::View(other),
+                            })
+                            .collect::<Vec<_>>();
+                        let sub_views = substituted
+                            .iter()
+                            .map(AtomCore::as_atom_view)
+                            .collect::<Vec<_>>();
+                        let resolved =
+                            resolve_builtin_args(&sub_views, matcher, root_bytes, evals)?;
+                        let resolved_views = resolved
+                            .iter()
+                            .map(AtomCore::as_atom_view)
+                            .collect::<Vec<_>>();
+                        InterfaceInference::default().builtin_tensor_structure(
+                            symbol,
+                            &resolved_views,
+                            true,
+                        )?;
+                    }
+                    for argument in arguments {
+                        if !InterfaceInference::is_chain_placeholder(argument) {
+                            validate_placeholder_channels(
+                                argument, input, output, matcher, root_bytes, evals,
+                            )?;
+                        }
+                    }
+                }
+                AtomView::Num(_) | AtomView::Var(_) => {}
+            }
+            Ok(())
+        }
+
+        let lookup_leaf_boundary = |node: AtomView<'_>,
+                                    function: symbolica::atom::representation::FunView<'_>,
+                                    matcher: &mut SlotMatcher,
+                                    extra_leaves: &mut Vec<(Atom, Vec<Atom>)>|
+         -> Option<PartialStructure> {
+            if leaf_lengths.contains(&node.get_data().len()) {
+                #[cfg(test)]
+                tests::SPLIT_REBUILD_BYTES_PROCESSED
+                    .with(|c| c.set(c.get() + node.get_data().len()));
+                let from_cache = filtered_leaves.with_fact(node, |tensorial, ports| {
+                    if tensorial {
+                        TensorProofs::boundary_from_leaf_ports(ports)
+                    } else {
+                        Ok(PartialStructure::from_logical_slots([]))
+                    }
+                });
+                if let Some(boundary) = from_cache {
+                    return boundary.ok();
+                }
+            }
+            if let Some(ports) =
+                InterfaceInference::unretained_constructor_ports::<AbstractIndex>(function, matcher)
+            {
+                let boundary =
+                    TensorProofs::boundary_from_leaf_ports(ports.iter().map(Atom::as_view)).ok()?;
+                extra_leaves.push((node.to_owned(), ports));
+                Some(boundary)
+            } else if InterfaceInference::has_special_port_signature(function.get_symbol()) {
+                None
+            } else if let Some(ports) = matcher.direct_constructor_ports::<AbstractIndex>(function)
+            {
+                TensorProofs::boundary_from_leaf_ports(ports).ok()
+            } else if function.get_symbol().has_tag(&SPENSO_TAG.tensor) {
+                InterfaceInference::default().direct_leaf_interface(function, policy)
+            } else {
+                crate::color::simplify::ColorAlgebraSimplifier::produced_interface(node)
+            }
+        };
+
+        for (node, span, _) in postorder {
+            if !should_eval.contains(&span) {
+                let cid = span_to_cid[&span];
+                if !cid_has_tensor[cid as usize]
+                    && let Some(entry) = retained_at(node, span)
+                    && entry.2.canonical().is_scalar()
+                {
+                    publish_retained(node, span, entry);
+                }
+                continue;
+            }
+            let eval = match node {
+                AtomView::Num(_) => NodeEval {
+                    has_tensor_symbol: false,
+                    has_structured_syntax: false,
+                    interface: PartialStructure::from_logical_slots([]),
+                },
+                AtomView::Var(var) => {
+                    let sym = var.get_symbol();
+                    NodeEval {
+                        has_tensor_symbol: sym.has_tag(&SPENSO_TAG.tensor),
+                        has_structured_syntax: sym.has_attributes_of(SPENSO_TAG.rep_),
+                        interface: PartialStructure::from_logical_slots([]),
+                    }
+                }
+                AtomView::Add(sum) => {
+                    let mut has_tensor_symbol = false;
+                    let mut has_structured_syntax = false;
+                    let mut first_iface: Option<PartialStructure> = None;
+                    for term in sum.iter() {
+                        let ev = &evals[&node_span(root_bytes, term)];
+                        has_tensor_symbol |= ev.has_tensor_symbol;
+                        has_structured_syntax |= ev.has_structured_syntax;
+                    }
+                    let interface = if !has_tensor_symbol {
+                        PartialStructure::from_logical_slots([])
+                    } else {
+                        for term in sum.iter() {
+                            let ev = &evals[&node_span(root_bytes, term)];
+                            if let Some(expected) = &first_iface {
+                                if !InterfaceInference::additive_interfaces_match(
+                                    expected,
+                                    &ev.interface,
+                                ) || (policy == LeafInference::ObserveEncoded
+                                    && ev.has_structured_syntax
+                                    && !InterfaceInference::encoded_open_orders_match(
+                                        expected,
+                                        &ev.interface,
+                                    ))
+                                {
+                                    return Err(TensorInferenceError::invalid(
+                                        "tensor summands do not have compatible tensor interfaces",
+                                    ));
+                                }
+                            } else {
+                                first_iface = Some(ev.interface.clone());
+                            }
+                        }
+                        first_iface.unwrap_or_else(|| PartialStructure::from_logical_slots([]))
+                    };
+                    NodeEval {
+                        has_tensor_symbol,
+                        has_structured_syntax,
+                        interface,
+                    }
+                }
+                AtomView::Mul(product) => {
+                    let mut has_tensor_symbol = false;
+                    let mut has_structured_syntax = false;
+                    for factor in product.iter() {
+                        let ev = &evals[&node_span(root_bytes, factor)];
+                        has_tensor_symbol |= ev.has_tensor_symbol;
+                        has_structured_syntax |= ev.has_structured_syntax;
+                    }
+                    let interface = if !has_tensor_symbol {
+                        PartialStructure::from_logical_slots([])
+                    } else {
+                        let interfaces = product
+                            .iter()
+                            .map(|factor| evals[&node_span(root_bytes, factor)].interface.clone())
+                            .collect::<Vec<_>>();
+                        InterfaceInference::merge_explicit_interface_sequence(&interfaces)?
+                    };
+                    NodeEval {
+                        has_tensor_symbol,
+                        has_structured_syntax,
+                        interface,
+                    }
+                }
+                AtomView::Pow(power) => {
+                    let (base, exponent) = power.get_base_exp();
+                    let base_ev = &evals[&node_span(root_bytes, base)];
+                    let exp_ev = &evals[&node_span(root_bytes, exponent)];
+                    let has_tensor_symbol = base_ev.has_tensor_symbol || exp_ev.has_tensor_symbol;
+                    let has_structured_syntax = base_ev.has_structured_syntax;
+                    let interface = if !has_tensor_symbol {
+                        PartialStructure::from_logical_slots([])
+                    } else {
+                        check_eval_scalar(exp_ev, || {
+                            "a tensor exponent must be scalar".to_owned()
+                        })?;
+                        if base_ev.has_structured_syntax || base_ev.has_tensor_symbol {
+                            let oriented_square = if exponent == Atom::num(2).as_view()
+                                && !base_ev
+                                    .interface
+                                    .logical_slots()
+                                    .iter()
+                                    .all(|s| s.rep().rep.is_self_dual())
+                                && base_ev.interface.open_positions().is_empty()
+                                && let Some((_, _, prior)) = retained_at(node, span)
+                            {
+                                InterfaceInference::merge_explicit_interface_sequence(&[
+                                    base_ev.interface.clone(),
+                                    base_ev.interface.clone(),
+                                ])
+                                .ok()
+                                .filter(|copies| {
+                                    InterfaceInference::additive_interfaces_match(&prior, copies)
+                                })
+                                .map(|_| prior.as_ref().clone())
+                            } else {
+                                None
+                            };
+                            if let Some(square_iface) = oriented_square {
+                                square_iface
+                            } else {
+                                InterfaceInference::power_interface(
+                                    &base_ev.interface,
+                                    exponent,
+                                    || node.to_string(),
+                                )?
+                            }
+                        } else {
+                            PartialStructure::from_logical_slots([])
+                        }
+                    };
+                    NodeEval {
+                        has_tensor_symbol,
+                        has_structured_syntax,
+                        interface,
+                    }
+                }
+                AtomView::Fun(function) => {
+                    let symbol = function.get_symbol();
+                    if SPENSO_TAG.is_scalar_metadata(symbol) {
+                        NodeEval {
+                            has_tensor_symbol: false,
+                            has_structured_syntax: false,
+                            interface: PartialStructure::from_logical_slots([]),
+                        }
+                    } else if matcher.parse::<LibraryRep, AbstractIndex>(node).is_ok()
+                        || matcher.parse_representation::<LibraryRep>(node).is_ok()
+                    {
+                        NodeEval {
+                            has_tensor_symbol: false,
+                            has_structured_syntax: true,
+                            interface: PartialStructure::from_logical_slots([]),
+                        }
+                    } else {
+                        let arguments = function.iter().collect::<Vec<_>>();
+                        let arg_evals = arguments
+                            .iter()
+                            .map(|&arg| &evals[&node_span(root_bytes, arg)])
+                            .collect::<Vec<_>>();
+                        let is_unmat_leaf = symbol.has_tag(&SPENSO_TAG.tensor)
+                            && arguments
+                                .iter()
+                                .copied()
+                                .any(InterfaceInference::is_chain_placeholder)
+                            && arguments.iter().all(|&arg| {
+                                matcher.parse::<LibraryRep, AbstractIndex>(arg).is_err()
+                                    && matcher.parse_representation::<LibraryRep>(arg).is_err()
+                            });
+                        let has_tensor_symbol = symbol.has_tag(&SPENSO_TAG.tensor)
+                            || symbol == SPENSO_TAG.chain
+                            || symbol == SPENSO_TAG.trace
+                            || arg_evals.iter().any(|ev| ev.has_tensor_symbol);
+                        let has_structured_syntax = if symbol == SPENSO_TAG.bracket
+                            || symbol == *SYM
+                            || symbol == *ANTISYM
+                            || symbol == *CYCLIC
+                        {
+                            arg_evals.iter().any(|ev| ev.has_structured_syntax)
+                        } else if symbol == SPENSO_TAG.chain
+                            || symbol == SPENSO_TAG.trace
+                            || symbol == SPENSO_TAG.dot
+                        {
+                            true
+                        } else if symbol == ETS.metric {
+                            arguments.len() == 2
+                                && arg_evals.iter().all(|ev| ev.has_structured_syntax)
+                        } else if symbol.has_tag(&SPENSO_TAG.broadcast) {
+                            arguments.len() == 1 && arg_evals[0].has_structured_syntax
+                        } else {
+                            is_unmat_leaf || symbol.has_tag(&SPENSO_TAG.tensor)
+                        };
+
+                        let interface = if !has_tensor_symbol {
+                            PartialStructure::from_logical_slots([])
+                        } else if let Some((vec_fn, rep)) = parse_compact_vector(node, &mut matcher)
+                        {
+                            check_vector_metadata(vec_fn, &mut matcher, root_bytes, &evals)?;
+                            PartialStructure::from_logical_slots([rep.slot(PartialIndex::open(0))])
+                        } else {
+                            let compact_metric = symbol == ETS.metric
+                                && arguments.len() == 2
+                                && arguments.iter().zip(&arg_evals).all(|(&arg, ev)| {
+                                    matcher.parse::<LibraryRep, AbstractIndex>(arg).is_err()
+                                        && matcher.parse_representation::<LibraryRep>(arg).is_err()
+                                        && !InterfaceInference::is_chain_placeholder(arg)
+                                        && ev.has_structured_syntax
+                                });
+                            if symbol == SPENSO_TAG.dot || compact_metric {
+                                let [left, right] = arguments.as_slice() else {
+                                    return Err(TensorInferenceError::invalid(
+                                        "inner products require exactly two operands",
+                                    ));
+                                };
+                                let mut operand_iface = |arg: AtomView<'_>,
+                                                         ev: &NodeEval|
+                                 -> InferenceResult<PartialStructure> {
+                                    if let Some((vec_fn, rep)) =
+                                        parse_compact_vector(arg, &mut matcher)
+                                    {
+                                        check_vector_metadata(
+                                            vec_fn, &mut matcher, root_bytes, &evals,
+                                        )?;
+                                        Ok(PartialStructure::from_logical_slots([
+                                            rep.slot(PartialIndex::open(0))
+                                        ]))
+                                    } else if ev.has_structured_syntax {
+                                        Ok(ev.interface.clone())
+                                    } else {
+                                        Err(TensorInferenceError::invalid(
+                                            "inner products require rank-one tensor operands",
+                                        ))
+                                    }
+                                };
+                                let left_iface = operand_iface(*left, arg_evals[0])?;
+                                let right_iface = operand_iface(*right, arg_evals[1])?;
+                                if symbol == SPENSO_TAG.dot
+                                    && (left_iface.logical_slots().len() != 1
+                                        || right_iface.logical_slots().len() != 1)
+                                {
+                                    return Err(TensorInferenceError::invalid(
+                                        "dot requires rank-one operands; use a metric or explicit contraction for partial contractions",
+                                    ));
+                                }
+                                let compact_reps = matcher
+                                    .compact_inner_product_parts::<AbstractIndex>(function)
+                                    .map(|(_, _, l, r)| [l, r]);
+                                let (l_axis, l_spec) =
+                                    InterfaceInference::consume_inner_product_axis(
+                                        &left_iface,
+                                        compact_reps.map(|r| r[0]),
+                                    )?;
+                                let (r_axis, r_spec) =
+                                    InterfaceInference::consume_inner_product_axis(
+                                        &right_iface,
+                                        compact_reps.map(|r| r[1]),
+                                    )?;
+                                if !l_axis.rep().matches(&r_axis.rep()) {
+                                    return Err(TensorInferenceError::invalid(
+                                        "inner-product operands carry incompatible representations",
+                                    ));
+                                }
+                                if matches!(
+                                    (l_axis.aind, r_axis.aind),
+                                    (PartialIndex::Explicit(l), PartialIndex::Explicit(r)) if l != r
+                                ) {
+                                    return Err(TensorInferenceError::invalid(
+                                        "inner-product operands carry unequal explicit indices",
+                                    ));
+                                }
+                                InterfaceInference::merge_explicit_interface_sequence(&[
+                                    l_spec, r_spec,
+                                ])?
+                            } else if symbol == SPENSO_TAG.chain {
+                                if arguments.len() < 2 {
+                                    return Err(TensorInferenceError::invalid(
+                                        "chain requires explicit start and end ports",
+                                    ));
+                                }
+                                let mut exposed = Vec::new();
+                                let mut endpoint_reps = Vec::with_capacity(2);
+                                for &arg in &arguments[..2] {
+                                    if let Ok(slot) =
+                                        matcher.parse::<LibraryRep, AbstractIndex>(arg)
+                                    {
+                                        let pslot = slot.rep().slot(
+                                            InterfaceInference::partial_index(slot.aind(), policy),
+                                        );
+                                        exposed.push(pslot);
+                                        endpoint_reps.push(slot.rep());
+                                    } else if let Ok(rep) =
+                                        matcher.parse_representation::<LibraryRep>(arg)
+                                    {
+                                        exposed.push(rep.slot(PartialIndex::open(exposed.len())));
+                                        endpoint_reps.push(rep);
+                                    } else if let Some((vec_fn, rep)) =
+                                        parse_compact_vector(arg, &mut matcher)
+                                    {
+                                        check_vector_metadata(
+                                            vec_fn,
+                                            &mut matcher,
+                                            root_bytes,
+                                            &evals,
+                                        )?;
+                                        endpoint_reps.push(rep);
+                                    } else {
+                                        return Err(TensorInferenceError::invalid(
+                                            "chain endpoints must be Spenso slots, representations, or compact rank-one tensors",
+                                        ));
+                                    }
+                                }
+                                let input = endpoint_reps[0];
+                                let output = endpoint_reps[1];
+                                if !input.matches(&output)
+                                    || !(input.rep.is_self_dual()
+                                        || (input.rep.is_base() && output.rep.is_dual()))
+                                {
+                                    return Err(TensorInferenceError::invalid(
+                                        "chain endpoints do not form a compatible input-to-output channel",
+                                    ));
+                                }
+                                let mut interfaces = Vec::with_capacity(arguments.len() - 2);
+                                for (&factor, ev) in arguments[2..].iter().zip(&arg_evals[2..]) {
+                                    if !ev.has_structured_syntax {
+                                        return Err(TensorInferenceError::invalid(
+                                            "chain factors must contain structured tensors",
+                                        ));
+                                    }
+                                    validate_placeholder_channels(
+                                        factor,
+                                        input,
+                                        output,
+                                        &mut matcher,
+                                        root_bytes,
+                                        &evals,
+                                    )?;
+                                    interfaces.push(ev.interface.clone());
+                                }
+                                let spectators =
+                                    InterfaceInference::merge_explicit_interface_sequence(
+                                        &interfaces,
+                                    )?;
+                                let boundary = SymbolicTensor::composite_interface(
+                                    exposed.into_iter().chain(spectators.logical_slots()),
+                                );
+                                InterfaceInference::merge_explicit_interface_sequence(&[boundary])?
+                            } else if symbol == SPENSO_TAG.trace {
+                                let Some(&first) = arguments.first() else {
+                                    return Err(TensorInferenceError::invalid(
+                                        "trace requires a representation",
+                                    ));
+                                };
+                                let representation = matcher
+                                    .parse_representation::<LibraryRep>(first)
+                                    .map_err(|_| {
+                                        TensorInferenceError::invalid(
+                                            "trace metadata is not a Spenso representation",
+                                        )
+                                    })?;
+                                let dual = representation.dual();
+                                let mut interfaces = Vec::new();
+                                for factor in shadowing::trace_factor_views(&arguments[1..]) {
+                                    let ev = evals.get(&node_span(root_bytes, factor)).ok_or_else(
+                                        || {
+                                            TensorInferenceError::invalid(
+                                                "dimension mapping produced incompatible trace factor interfaces",
+                                            )
+                                        },
+                                    )?;
+                                    if !ev.has_structured_syntax {
+                                        return Err(TensorInferenceError::invalid(
+                                            "trace factors must contain structured tensors",
+                                        ));
+                                    }
+                                    validate_placeholder_channels(
+                                        factor,
+                                        representation,
+                                        dual,
+                                        &mut matcher,
+                                        root_bytes,
+                                        &evals,
+                                    )?;
+                                    interfaces.push(ev.interface.clone());
+                                }
+                                InterfaceInference::merge_explicit_interface_sequence(&interfaces)?
+                            } else if composition::is_composite_head(symbol, &SPENSO_TAG) {
+                                if symbol.has_tag(&SPENSO_TAG.broadcast) {
+                                    if arguments.len() != 1 || !arg_evals[0].has_structured_syntax {
+                                        return Err(TensorInferenceError::invalid(format!(
+                                            "broadcast function `{symbol}` does not contain a structured tensor argument"
+                                        )));
+                                    }
+                                    InterfaceInference::merge_explicit_interface_sequence(
+                                        slice::from_ref(&arg_evals[0].interface),
+                                    )?
+                                } else {
+                                    if (symbol == *SYM || symbol == *ANTISYM || symbol == *CYCLIC)
+                                        && !arg_evals.iter().any(|ev| ev.has_structured_syntax)
+                                    {
+                                        return Err(TensorInferenceError::invalid(
+                                            "tensor projectors require at least one tensor operand",
+                                        ));
+                                    }
+                                    let ops = arg_evals
+                                        .iter()
+                                        .map(|ev| ev.interface.clone())
+                                        .collect::<Vec<_>>();
+                                    InterfaceInference::merge_explicit_interface_sequence(&ops)?
+                                }
+                            } else if InterfaceInference::is_builtin_tensor(symbol) {
+                                let has_placeholders = arguments
+                                    .iter()
+                                    .copied()
+                                    .any(InterfaceInference::is_chain_placeholder);
+                                if !has_placeholders {
+                                    let resolved = resolve_builtin_args(
+                                        &arguments,
+                                        &mut matcher,
+                                        root_bytes,
+                                        &evals,
+                                    )?;
+                                    let resolved_views = resolved
+                                        .iter()
+                                        .map(AtomCore::as_atom_view)
+                                        .collect::<Vec<_>>();
+                                    InterfaceInference::default().builtin_tensor_structure(
+                                        symbol,
+                                        &resolved_views,
+                                        false,
+                                    )?;
+                                }
+                                if is_unmat_leaf {
+                                    PartialStructure::from_logical_slots([])
+                                } else if symbol == ETS.metric && arguments.len() == 2 {
+                                    let mut logical = Vec::new();
+                                    for (&arg, ev) in arguments.iter().zip(&arg_evals) {
+                                        if let Ok(slot) =
+                                            matcher.parse::<LibraryRep, AbstractIndex>(arg)
+                                        {
+                                            logical.push(
+                                                slot.rep()
+                                                    .slot(PartialIndex::Explicit(slot.aind())),
+                                            );
+                                        } else if let Ok(rep) =
+                                            matcher.parse_representation::<LibraryRep>(arg)
+                                        {
+                                            logical
+                                                .push(rep.slot(PartialIndex::open(logical.len())));
+                                        } else if !matches!(
+                                            arg,
+                                            AtomView::Num(_) | AtomView::Var(_)
+                                        ) && matcher.concrete_component(arg).is_none()
+                                            && !matches!(arg, AtomView::Fun(op) if op.get_symbol().has_tag(&SPENSO_TAG.rank1))
+                                        {
+                                            if let AtomView::Fun(op) = arg
+                                                && composition::is_tensor_leaf_head(op.get_symbol())
+                                                && op.get_nargs() == 1
+                                                && let Some(port) = op.iter().next()
+                                                && matcher
+                                                    .parse_representation::<LibraryRep>(port)
+                                                    .is_ok()
+                                            {
+                                                extra_leaves
+                                                    .push((arg.to_owned(), vec![port.to_owned()]));
+                                                continue;
+                                            }
+                                            let (_, spectators) =
+                                                InterfaceInference::consume_inner_product_axis(
+                                                    &ev.interface,
+                                                    None,
+                                                )?;
+                                            logical.extend(spectators.logical_slots());
+                                        }
+                                    }
+                                    InterfaceInference::merge_explicit_interface_sequence(&[
+                                        PartialStructure::from_logical_slots(logical),
+                                    ])?
+                                } else {
+                                    lookup_leaf_boundary(
+                                        node,
+                                        function,
+                                        &mut matcher,
+                                        &mut extra_leaves,
+                                    )
+                                    .ok_or_else(|| {
+                                        TensorInferenceError::invalid(
+                                            "dimension mapping produced incompatible regional interfaces",
+                                        )
+                                    })?
+                                }
+                            } else if symbol.has_tag(&SPENSO_TAG.tensor) {
+                                for (&arg, ev) in arguments.iter().zip(&arg_evals) {
+                                    if matcher.parse::<LibraryRep, AbstractIndex>(arg).is_ok()
+                                        || matcher.parse_representation::<LibraryRep>(arg).is_ok()
+                                        || InterfaceInference::is_chain_placeholder(arg)
+                                        || matcher.concrete_component(arg).is_some()
+                                    {
+                                        continue;
+                                    }
+                                    if !symbol.has_tag(&SPENSO_TAG.rank1)
+                                        && let Some((vec_fn, _)) =
+                                            parse_compact_vector(arg, &mut matcher)
+                                    {
+                                        check_vector_metadata(
+                                            vec_fn,
+                                            &mut matcher,
+                                            root_bytes,
+                                            &evals,
+                                        )?;
+                                    } else {
+                                        check_eval_scalar(ev, || {
+                                            format!("tensor metadata for `{symbol}` must be scalar")
+                                        })?;
+                                    }
+                                }
+                                if is_unmat_leaf {
+                                    PartialStructure::from_logical_slots([])
+                                } else {
+                                    lookup_leaf_boundary(
+                                        node,
+                                        function,
+                                        &mut matcher,
+                                        &mut extra_leaves,
+                                    )
+                                    .ok_or_else(|| {
+                                        TensorInferenceError::invalid(
+                                            "dimension mapping produced incompatible regional interfaces",
+                                        )
+                                    })?
+                                }
+                            } else if arguments.len() == 1
+                                && [
+                                    Symbol::LOG,
+                                    Symbol::EXP,
+                                    Symbol::SIN,
+                                    Symbol::COS,
+                                    Symbol::SQRT,
+                                ]
+                                .contains(&symbol)
+                            {
+                                if !arg_evals[0].interface.canonical().is_scalar() {
+                                    return Err(TensorInferenceError::invalid(
+                                        "dimension mapping produced incompatible regional interfaces",
+                                    ));
+                                }
+                                PartialStructure::from_logical_slots([])
+                            } else {
+                                lookup_leaf_boundary(
+                                    node,
+                                    function,
+                                    &mut matcher,
+                                    &mut extra_leaves,
+                                )
+                                .ok_or_else(|| {
+                                    TensorInferenceError::invalid(
+                                        "dimension mapping produced incompatible regional interfaces",
+                                    )
+                                })?
+                            }
+                        };
+
+                        NodeEval {
+                            has_tensor_symbol,
+                            has_structured_syntax,
+                            interface,
+                        }
+                    }
+                }
+            };
+            if let Some(entry) = retained_at(node, span) {
+                let prior = &entry.2;
+                let matches_eval =
+                    (InterfaceInference::additive_interfaces_match(prior, &eval.interface)
+                        && (policy != LeafInference::ObserveEncoded
+                            || !eval.has_structured_syntax
+                            || InterfaceInference::encoded_open_orders_match(
+                                prior,
+                                &eval.interface,
+                            )))
+                        || (InterfaceInference::unambiguous_anonymous_ports(prior)
+                            && InterfaceInference::unambiguous_anonymous_ports(&eval.interface)
+                            && prior.canonical() == eval.interface.canonical());
+                if matches_eval {
+                    publish_retained(node, span, entry);
+                }
+            }
+            evals.insert(span, eval);
+        }
+
+        let root_span = node_span(root_bytes, root_view);
+        let inferred_root = evals
+            .remove(&root_span)
+            .ok_or_else(|| {
+                TensorInferenceError::invalid(
+                    "dimension mapping produced incompatible regional interfaces",
+                )
+            })?
+            .interface
+            .canonicalize_open_ports();
+        let structure =
+            if (InterfaceInference::additive_interfaces_match(mapped_root, &inferred_root)
+                && (policy != LeafInference::ObserveEncoded
+                    || InterfaceInference::encoded_open_orders_match(mapped_root, &inferred_root)))
+                || (InterfaceInference::unambiguous_anonymous_ports(mapped_root)
+                    && InterfaceInference::unambiguous_anonymous_ports(&inferred_root)
+                    && mapped_root.canonical() == inferred_root.canonical())
+            {
+                mapped_root.clone()
+            } else {
+                inferred_root
+            };
+
+        let (fresh_proofs, pub_bytes) = TensorProofs::from_rebuilt_spans(
+            root_view,
+            retained_index.shared_root_atom(),
+            structure.clone(),
+            published_in_root,
+            published_external,
+            filtered_leaves,
+        );
+        #[cfg(test)]
+        tests::SPLIT_REBUILD_BYTES_PROCESSED.with(|c| c.set(c.get() + pub_bytes));
+        #[cfg(not(test))]
+        let _ = pub_bytes;
+        for (leaf_atom, ports) in extra_leaves {
+            #[cfg(test)]
+            tests::SPLIT_REBUILD_BYTES_PROCESSED
+                .with(|c| c.set(c.get() + leaf_atom.as_view().get_data().len()));
+            fresh_proofs.retain_leaf_ports(leaf_atom.as_view(), ports)?;
+        }
+        Ok((structure, fresh_proofs))
     }
 
     /// Scope explicit indices and their logical ports; AUTO identities are unchanged.
@@ -2572,24 +3814,90 @@ impl SymbolicTensor<PartialStructure> {
     ///
     /// Rejects invalid source metadata or invalid resulting explicit-index multiplicities.
     pub fn wrap_indices(&self, scope: Symbol, dummies_only: bool) -> InferenceResult<Self> {
-        self.explicit_index_occurrences()?;
+        let source_occurrences = self.explicit_index_occurrences()?;
+        if dummies_only
+            && source_occurrences.is_empty()
+            && matches!(
+                self.expression.as_view(),
+                AtomView::Num(_) | AtomView::Var(_)
+            )
+        {
+            return self.clone().finish_parts();
+        }
         let mut structure = self.structure.logical_slots();
-        let external = structure
-            .iter()
-            .filter_map(|slot| match slot.aind {
-                PartialIndex::Explicit(index) => Some(slot.rep().slot(index)),
-                PartialIndex::Open(_) => None,
-            })
-            .collect::<HashSet<_>>();
-        // Each visited node may open a region with its own protected set: a sum
-        // or closed scalar power keeps protecting only the labels it still
-        // exports, so a pair it closes internally is scoped together, even
-        // under a protected name. Nodes without a region push `None`.
-        let regions = RefCell::new(Vec::<Option<HashSet<Slot<LibraryRep, AbstractIndex>>>>::new());
-        let root = if dummies_only {
-            external.clone()
+        let mut external_counts =
+            AHashMap::<Slot<LibraryRep, AbstractIndex>, usize>::with_capacity(structure.len());
+        for slot in &structure {
+            if let PartialIndex::Explicit(index) = slot.aind {
+                *external_counts.entry(slot.rep().slot(index)).or_default() += 1;
+            }
+        }
+        // The retained history scopes every identity the root does not protect.
+        let scoped_identity = |slot: Slot<LibraryRep, AbstractIndex>| {
+            if matches!(slot.aind(), AbstractIndex::Open { .. })
+                || (dummies_only && external_counts.contains_key(&slot))
+            {
+                slot
+            } else {
+                slot.rep().slot(slot.aind().scoped(scope))
+            }
+        };
+        let structure_unchanged = dummies_only
+            || structure.iter().all(|slot| {
+                !matches!(
+                    slot.aind,
+                    PartialIndex::Explicit(index)
+                        if !matches!(index, AbstractIndex::Open { .. })
+                            && index.scoped(scope) != index
+                )
+            });
+        let mut matcher = SlotMatcher::default();
+        if structure_unchanged
+            && source_occurrences
+                .oriented_entries()
+                .all(|(slot, _, base, dual)| {
+                    let representation = slot.rep().base();
+                    [(base, representation), (dual, representation.dual())]
+                        .into_iter()
+                        .all(|(uses, representation)| {
+                            let slot = representation.slot(slot.aind());
+                            let protected_uses = if dummies_only {
+                                external_counts.get(&slot).copied().unwrap_or(0)
+                            } else {
+                                0
+                            };
+                            uses == 0
+                                || (uses <= protected_uses && scoped_identity(slot) == slot)
+                                || matches!(slot.aind(), AbstractIndex::Open { .. })
+                                || slot.aind().scoped(scope) == slot.aind()
+                        })
+                })
+            && (!Self::has_scoped_index_region(self.expression.as_view(), &mut matcher)
+                || Self::unstripped_occurrences_within_protection(
+                    self.expression.as_view(),
+                    scope,
+                    dummies_only,
+                    &external_counts,
+                    &mut matcher,
+                ))
+        {
+            // Without an unprotected written slot or a region that narrows the
+            // protection of a written slot, every written and retained slot is
+            // already protected or scoped. Share the established proofs.
+            return self.clone().finish_parts();
+        }
+        // Each visited node may open a region with its own protected set: a sum,
+        // closed scalar power, or vector-consuming inner product keeps protecting
+        // only the labels it still exports, so an occurrence it closes internally
+        // is scoped even under a protected name. Nodes without a region push `None`.
+        let regions = RefCell::new(Vec::<Option<AHashSet<Slot<LibraryRep, AbstractIndex>>>>::new());
+        let pending_operands =
+            RefCell::new(Vec::<(usize, AHashSet<Slot<LibraryRep, AbstractIndex>>)>::new());
+        let split_protected = Cell::new(false);
+        let root: AHashSet<Slot<LibraryRep, AbstractIndex>> = if dummies_only {
+            external_counts.keys().copied().collect()
         } else {
-            HashSet::new()
+            AHashSet::new()
         };
         let scoped = |slot: Slot<LibraryRep, AbstractIndex>| {
             let regions = regions.borrow();
@@ -2600,38 +3908,116 @@ impl SymbolicTensor<PartialStructure> {
                 slot
             }
         };
-        let mut matcher = SlotMatcher::default();
+        let keep_exported =
+            |interface: PartialStructure, protected: &AHashSet<Slot<LibraryRep, AbstractIndex>>| {
+                interface
+                    .logical_slots()
+                    .into_iter()
+                    .filter_map(|slot| match slot.aind {
+                        PartialIndex::Explicit(index) => Some(slot.rep().slot(index)),
+                        PartialIndex::Open(_) => None,
+                    })
+                    .filter(|slot| protected.contains(slot))
+                    .collect::<AHashSet<_>>()
+            };
         let (expression, mapped) = self.map_admitted_indices_in_regions(
             |view| {
-                let region = {
+                let depth = regions.borrow().len();
+                let pending = pending_operands
+                    .borrow()
+                    .last()
+                    .is_some_and(|(child_depth, _)| *child_depth == depth);
+                let region = if pending {
+                    pending_operands.borrow_mut().pop().map(|(_, region)| region)
+                } else {
                     let regions = regions.borrow();
                     let protected = regions.iter().rev().flatten().next().unwrap_or(&root);
-                    (!protected.is_empty()
-                        && (matches!(view, AtomView::Add(_))
-                            || Self::is_closed_scalar_power(view, &mut matcher)))
-                    .then(|| {
-                        let exported = ExplicitIndexOccurrences::from_atom(view, &mut matcher);
-                        protected
+                    if protected.is_empty() {
+                        None
+                    } else if matches!(view, AtomView::Fun(fun) if fun.get_symbol() == SPENSO_TAG.dot)
+                    {
+                        // `spenso::dot` consumes both rank-one operand axes, so
+                        // any explicit slot written on an operand (including one
+                        // paired with a compact partner) is closed inside the dot.
+                        Some(AHashSet::new())
+                    } else if let AtomView::Fun(fun) = view
+                        && InterfaceInference::is_compound_metric(fun, &mut matcher)
+                    {
+                        let child_depth = depth + 1;
+                        let visited = fun
                             .iter()
-                            .filter(|slot| exported.count(**slot) != 0)
-                            .copied()
-                            .collect::<HashSet<_>>()
-                    })
+                            .filter(|argument| {
+                                InterfaceInference::explicit_index_argument(
+                                    ETS.metric,
+                                    *argument,
+                                    &mut matcher,
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        let mut pending = pending_operands.borrow_mut();
+                        for argument in visited.into_iter().rev() {
+                            let operand_protected = if matches!(
+                                argument,
+                                AtomView::Fun(operand) if operand.get_symbol().has_tag(&SPENSO_TAG.rank1)
+                            ) {
+                                AHashSet::new()
+                            } else {
+                                self.admitted_interface(argument)
+                                    .and_then(|interface| {
+                                        InterfaceInference::consume_inner_product_axis(
+                                            &interface, None,
+                                        )
+                                        .ok()
+                                    })
+                                    .map_or_else(AHashSet::new, |(_, spectators)| {
+                                        keep_exported(spectators, protected)
+                                    })
+                            };
+                            pending.push((child_depth, operand_protected));
+                        }
+                        None
+                    } else if let AtomView::Pow(power) = view
+                        && (self
+                            .admitted_interface(power.get_base())
+                            .is_some_and(|interface| interface.canonical().is_scalar())
+                            || Self::is_closed_scalar_power(view, &mut matcher))
+                    {
+                        Some(AHashSet::new())
+                    } else if depth > 0 && matches!(view, AtomView::Add(_)) {
+                        Some(if let Some(interface) = self.admitted_interface(view) {
+                            keep_exported(interface, protected)
+                        } else {
+                            let exported = ExplicitIndexOccurrences::from_atom(view, &mut matcher);
+                            protected
+                                .iter()
+                                .filter(|slot| exported.count(**slot) != 0)
+                                .copied()
+                                .collect::<AHashSet<_>>()
+                        })
+                    } else {
+                        None
+                    }
                 };
                 regions.borrow_mut().push(region);
-                if view.get_symbol().is_some_and(|symbol| symbol.is_scalar()) {
-                    return Ok(Some(view.to_owned()));
+                // Scalar metadata is opaque, while explicit contractions closed
+                // inside `spenso::dot` belong to this scope like any other pair.
+                if view
+                    .get_symbol()
+                    .is_some_and(|symbol| SPENSO_TAG.is_scalar_metadata(symbol))
+                {
+                    return Ok(None);
                 }
                 Ok(matcher
                     .parse::<LibraryRep, AbstractIndex>(view)
                     .ok()
-                    .map(|slot| {
+                    .and_then(|slot| {
                         let mapped = scoped(slot);
-                        if mapped == slot {
-                            view.to_owned()
-                        } else {
+                        (mapped != slot).then(|| {
+                            if dummies_only && external_counts.contains_key(&slot) {
+                                split_protected.set(true);
+                            }
                             mapped.to_atom()
-                        }
+                        })
                     }))
             },
             |_| {
@@ -2652,26 +4038,221 @@ impl SymbolicTensor<PartialStructure> {
                 ))
             },
         )?;
+        debug_assert!(pending_operands.borrow().is_empty());
         if !dummies_only {
             for slot in &mut structure {
                 if let PartialIndex::Explicit(index) = slot.aind {
-                    slot.aind = PartialIndex::Explicit(index.scoped(scope));
+                    let mapped = scoped_identity(slot.rep().slot(index));
+                    slot.aind = PartialIndex::Explicit(mapped.aind());
                 }
             }
         }
         let structure = PartialStructure::from_logical_slots(structure);
-        let occurrences = self.explicit_index_occurrences()?.mapped(|slot| {
-            let protected = external.contains(&slot);
-            Ok::<_, TensorInferenceError>(if !dummies_only || !protected {
-                slot.rep().slot(slot.aind().scoped(scope))
-            } else {
-                slot
-            })
-        })?;
+        if split_protected.get() {
+            let written_source = InterfaceInference::produced_occurrences(
+                self.expression.as_view(),
+                &mut SlotMatcher::default(),
+                &self.proofs,
+            )?;
+            let mut result = Self::from_mapped_parts(
+                expression,
+                structure,
+                Arc::new(ExplicitIndexOccurrences::default()),
+                mapped,
+            );
+            let mut occurrences = InterfaceInference::produced_occurrences(
+                result.expression.as_view(),
+                &mut SlotMatcher::default(),
+                &result.proofs,
+            )?;
+            occurrences.selected_pair |= source_occurrences.selected_pair;
+            let exact_written = source_occurrences.has_same_expr(&written_source)
+                && source_occurrences.same_summary(&written_source);
+            if !exact_written {
+                if !source_occurrences.has_branch_expr()
+                    && !written_source.has_branch_expr()
+                    && written_source.is_bounded_by(source_occurrences)
+                {
+                    let (erased_product, erased_alternatives) =
+                        source_occurrences.excess_over(&written_source, scope);
+                    occurrences.append(&erased_product);
+                    occurrences.branch_max(&erased_alternatives);
+                } else {
+                    occurrences
+                        .branch_max(&source_occurrences.scoped_dummies(&external_counts, scope));
+                }
+            }
+            occurrences.validate()?;
+            result.proofs.occurrences = OnceLock::from(Arc::new(occurrences));
+            result.proofs.normalized_product = self.proofs.normalized_product.clone();
+            return self.finish_mapped_normalized("wrap_indices", result);
+        }
+        let occurrences = if dummies_only {
+            source_occurrences.scoped_dummies(&external_counts, scope)
+        } else {
+            source_occurrences
+                .mapped(|slot| Ok::<_, TensorInferenceError>(scoped_identity(slot)))?
+        };
         occurrences.validate()?;
+        if expression == self.expression
+            && structure == self.structure
+            && occurrences.same_summary(source_occurrences)
+            && occurrences.has_same_expr(source_occurrences)
+        {
+            // An unchanged carrier retains its established proofs.
+            return self.clone().finish_parts();
+        }
         let mut result = Self::from_validated_parts(expression, structure, Arc::new(occurrences));
         result.proofs.normalized_product = self.proofs.normalized_product.clone();
         self.finish_mapped_result("wrap_indices", result, mapped)
+    }
+
+    /// Whether `value` contains a sum, power, or vector-consuming inner product
+    /// that can hide a closed contraction from the root's index history or open a
+    /// region which narrows external protection. Coefficients such as `g^2`,
+    /// native dimensions such as `4 - 2*eps`, and plain slot metrics cannot.
+    fn has_scoped_index_region(value: AtomView<'_>, slots: &mut SlotMatcher) -> bool {
+        match value {
+            AtomView::Add(_) | AtomView::Pow(_) => {
+                let mut function = false;
+                value.visitor(&mut |node| {
+                    function |= matches!(node, AtomView::Fun(_));
+                    !function
+                });
+                function
+            }
+            AtomView::Mul(product) => product
+                .iter()
+                .any(|factor| Self::has_scoped_index_region(factor, slots)),
+            AtomView::Fun(function) => {
+                let sym = function.get_symbol();
+                !SPENSO_TAG.is_scalar_metadata(sym)
+                    && (sym == SPENSO_TAG.dot
+                        || InterfaceInference::is_compound_metric(function, slots)
+                        || function.iter().any(|argument| {
+                            InterfaceInference::explicit_index_argument(sym, argument, slots)
+                                && Self::has_scoped_index_region(argument, slots)
+                        }))
+            }
+            AtomView::Num(_) | AtomView::Var(_) => false,
+        }
+    }
+
+    /// Whether `value` contains only sum, product, and tensor-leaf syntax whose
+    /// explicit index occurrences stay within `external_counts` even before sum
+    /// scoping. When true alongside bounded `source_occurrences`, no summand
+    /// closes an internal contraction or narrows protection of a written slot.
+    fn unstripped_occurrences_within_protection(
+        value: AtomView<'_>,
+        scope: Symbol,
+        dummies_only: bool,
+        external_counts: &AHashMap<Slot<LibraryRep, AbstractIndex>, usize>,
+        slots: &mut SlotMatcher,
+    ) -> bool {
+        const MAX_INLINE_EXTERNAL_SLOTS: usize = 16;
+        if external_counts.len() > MAX_INLINE_EXTERNAL_SLOTS {
+            return false;
+        }
+        let mut allowed = [None; MAX_INLINE_EXTERNAL_SLOTS];
+        let len = if dummies_only {
+            for (idx, (&slot, &count)) in external_counts.iter().enumerate() {
+                allowed[idx] = Some((slot, count));
+            }
+            external_counts.len()
+        } else {
+            0
+        };
+        let allowed = &allowed[..len];
+
+        fn scan(
+            node: AtomView<'_>,
+            scope: Symbol,
+            allowed: &[Option<(Slot<LibraryRep, AbstractIndex>, usize)>],
+            slots: &mut SlotMatcher,
+        ) -> Option<[usize; MAX_INLINE_EXTERNAL_SLOTS]> {
+            let len = allowed.len();
+            match node {
+                AtomView::Num(_) | AtomView::Var(_) => Some([0; MAX_INLINE_EXTERNAL_SLOTS]),
+                AtomView::Pow(_) => {
+                    let mut has_fun = false;
+                    node.visitor(&mut |inner| {
+                        has_fun |= matches!(inner, AtomView::Fun(_));
+                        !has_fun
+                    });
+                    (!has_fun).then_some([0; MAX_INLINE_EXTERNAL_SLOTS])
+                }
+                AtomView::Add(sum) => {
+                    let mut acc = [0; MAX_INLINE_EXTERNAL_SLOTS];
+                    for term in sum.iter() {
+                        let branch = scan(term, scope, allowed, slots)?;
+                        for (dst, &src) in acc[..len].iter_mut().zip(&branch[..len]) {
+                            *dst = (*dst).max(src);
+                        }
+                    }
+                    Some(acc)
+                }
+                AtomView::Mul(product) => {
+                    let mut acc = [0; MAX_INLINE_EXTERNAL_SLOTS];
+                    for factor in product.iter() {
+                        let part = scan(factor, scope, allowed, slots)?;
+                        for ((dst, &src), entry) in
+                            acc[..len].iter_mut().zip(&part[..len]).zip(allowed)
+                        {
+                            *dst += src;
+                            if *dst > entry.expect("populated allowed slot").1 {
+                                return None;
+                            }
+                        }
+                    }
+                    Some(acc)
+                }
+                AtomView::Fun(function) => {
+                    let sym = function.get_symbol();
+                    if SPENSO_TAG.is_scalar_metadata(sym) {
+                        return Some([0; MAX_INLINE_EXTERNAL_SLOTS]);
+                    }
+                    if sym == SPENSO_TAG.dot
+                        || InterfaceInference::is_compound_metric(function, slots)
+                    {
+                        return None;
+                    }
+                    if let Ok(slot) = slots.parse::<LibraryRep, AbstractIndex>(node) {
+                        let mut acc = [0; MAX_INLINE_EXTERNAL_SLOTS];
+                        if matches!(slot.aind(), AbstractIndex::Open { .. })
+                            || slot.aind().scoped(scope) == slot.aind()
+                        {
+                            return Some(acc);
+                        }
+                        let pos = allowed
+                            .iter()
+                            .position(|entry| entry.is_some_and(|(cand, _)| cand == slot))?;
+                        if allowed[pos].expect("populated allowed slot").1 == 0 {
+                            return None;
+                        }
+                        acc[pos] = 1;
+                        return Some(acc);
+                    }
+                    let mut acc = [0; MAX_INLINE_EXTERNAL_SLOTS];
+                    for argument in function.iter() {
+                        if !InterfaceInference::explicit_index_argument(sym, argument, slots) {
+                            continue;
+                        }
+                        let part = scan(argument, scope, allowed, slots)?;
+                        for ((dst, &src), entry) in
+                            acc[..len].iter_mut().zip(&part[..len]).zip(allowed)
+                        {
+                            *dst += src;
+                            if *dst > entry.expect("populated allowed slot").1 {
+                                return None;
+                            }
+                        }
+                    }
+                    Some(acc)
+                }
+            }
+        }
+
+        scan(value, scope, allowed, slots).is_some()
     }
 
     /// Whether index observation closes this power's base, as it does for a
@@ -2738,7 +4319,7 @@ impl SymbolicTensor<PartialStructure> {
                 let AtomView::Fun(function) = view else {
                     return Ok(None);
                 };
-                if function.get_symbol().is_scalar() {
+                if SPENSO_TAG.is_scalar_metadata(function.get_symbol()) {
                     return Ok(Some(view.to_owned()));
                 }
                 if !function.get_symbol().has_tag(&SPENSO_TAG.representation)
@@ -2917,7 +4498,10 @@ impl SymbolicTensor<PartialStructure> {
         let structure = Self::renamed_interface(&self.structure, renaming);
         let (expression, mapped) = self.map_admitted_indices(
             |view| {
-                if view.get_symbol().is_some_and(|head| head.is_scalar()) {
+                if view
+                    .get_symbol()
+                    .is_some_and(|head| SPENSO_TAG.is_scalar_metadata(head))
+                {
                     return Ok(Some(view.to_owned()));
                 }
                 Ok(Slot::<LibraryRep, AbstractIndex>::try_from(view)
@@ -3896,6 +5480,9 @@ impl InterfaceInference {
                 self.validate_builtin_placeholder_channels(exponent, input, output)?;
             }
             AtomView::Fun(function) => {
+                if SPENSO_TAG.is_scalar_metadata(function.get_symbol()) {
+                    return Ok(());
+                }
                 let arguments = function.iter().collect::<Vec<_>>();
                 if arguments
                     .iter()
@@ -4022,10 +5609,7 @@ impl InterfaceInference {
                 let symbol = function.get_symbol();
                 // Explicit scalar functions own their metadata, which may itself
                 // contain tensor syntax without exposing any tensor ports.
-                if SPENSO_TAG.is_scalar_metadata(symbol)
-                    || symbol == SPENSO_TAG.scalar
-                    || symbol == SPENSO_TAG.pure_scalar
-                {
+                if SPENSO_TAG.is_scalar_metadata(symbol) {
                     return false;
                 }
                 let arguments = function.iter().collect::<Vec<_>>();
@@ -5594,7 +7178,7 @@ pub(crate) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use symbolica::coefficient::CoefficientView;
-    use symbolica::symbol;
+    use symbolica::{function, symbol};
 
     mod authoritative_metadata;
     mod auto_axis;
@@ -5605,6 +7189,7 @@ pub(crate) mod tests {
 
     thread_local! {
         pub(in crate::tensor) static OCCURRENCE_FUNCTION_VISITS: Cell<usize> = const { Cell::new(0) };
+        pub(in crate::tensor) static SPLIT_REBUILD_BYTES_PROCESSED: Cell<usize> = const { Cell::new(0) };
         pub(super) static INTRINSIC_HEAD_CHECKS: Cell<usize> = const { Cell::new(0) };
         pub(crate) static INFERENCE_CALLS: Cell<usize> = const { Cell::new(0) };
         pub(crate) static INFERENCE_VISITS: Cell<usize> = const { Cell::new(0) };
@@ -6656,6 +8241,615 @@ pub(crate) mod tests {
                 );
                 assert_eq!(wrapped.structure, typed.structure);
                 SymbolicTensor::infer(wrapped.expression.clone()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn wrap_indices_scopes_dot_contractions_and_shares_unchanged_proofs() {
+        test_support::test_initialize();
+        let rep = ExtendibleReps::EUCLIDEAN.new_rep(Dimension::Concrete(3));
+        let [i, j, k] = [99_991, 99_992, 99_993].map(|index| {
+            rep.slot::<AbstractIndex, _>(AbstractIndex::Normal(index))
+                .to_atom()
+        });
+        let scope = symbol!("shared_wrap_scope");
+        let scoped = |slot: &Atom| AbstractIndex::wrap_expression(slot.as_view(), scope, |_| true);
+        let t = tensor_symbol!("shared_wrap_t");
+        let [a, b, q] = ["a", "b", "q"]
+            .map(|name| SPENSO_TAG.rank_one_tensor_symbol(&format!("shared_wrap_{name}")));
+        let weight = symbol!("shared_wrap_weight"; Scalar);
+        let coupling = Atom::var(symbol!("shared_wrap_g")).pow(2);
+
+        // The operands of `spenso::dot` write its explicit contraction, which
+        // belongs to the scope; scalar metadata keeps its index-shaped data.
+        let dot = |slot: &Atom| {
+            function!(
+                SPENSO_TAG.dot,
+                function!(q, 0i64, slot),
+                function!(q, 1i64, slot)
+            )
+        };
+        let source = SymbolicTensor::infer(function!(weight, &j) * dot(&j)).unwrap();
+        let wrapped = source.wrap_indices(scope, true).unwrap();
+        assert_eq!(wrapped.expression, function!(weight, &j) * dot(&scoped(&j)));
+        let occurrences = wrapped.explicit_index_occurrences().unwrap();
+        let slot =
+            |atom: &Atom| Slot::<LibraryRep, AbstractIndex>::try_from(atom.as_view()).unwrap();
+        assert_eq!(occurrences.count(slot(&scoped(&j))), 2);
+        assert_eq!(occurrences.count(slot(&j)), 0);
+
+        // An explicit operand paired with a compact partner inside `dot` or a
+        // compound `ETS.metric` is still consumed locally, even when an outer
+        // factor or spectator exports the same label `i`.
+        let compact = rep.to_symbolic([]);
+        let [s, p, u] = ["s", "p", "u"]
+            .map(|name| SPENSO_TAG.rank_one_tensor_symbol(&format!("shared_wrap_{name}")));
+        let outer = function!(s, &i);
+        let closer = SymbolicTensor::infer(function!(u, &i)).unwrap();
+        for (inner, scoped_inner) in [
+            (
+                function!(
+                    SPENSO_TAG.dot,
+                    function!(q, 0i64, &i),
+                    function!(p, &compact)
+                ),
+                function!(
+                    SPENSO_TAG.dot,
+                    function!(q, 0i64, &scoped(&i)),
+                    function!(p, &compact)
+                ),
+            ),
+            (
+                function!(ETS.metric, function!(q, 0i64, &i), function!(p, &compact)),
+                function!(
+                    ETS.metric,
+                    function!(q, 0i64, &scoped(&i)),
+                    function!(p, &compact)
+                ),
+            ),
+        ] {
+            let source = SymbolicTensor::infer(&outer * &inner).unwrap();
+            let wrapped = source.wrap_indices(scope, true).unwrap();
+            assert_eq!(wrapped.expression, &outer * &scoped_inner);
+            assert_eq!(wrapped.structure, source.structure);
+            let occurrences = wrapped.explicit_index_occurrences().unwrap();
+            assert_eq!(occurrences.count(slot(&i)), 1);
+            assert_eq!(occurrences.count(slot(&scoped(&i))), 1);
+            let closed = wrapped.multiply(&closer).unwrap();
+            assert!(closed.is_scalar());
+        }
+        let partial = SymbolicTensor::infer(function!(
+            ETS.metric,
+            function!(t, &i, &compact),
+            function!(q, 0i64, &i)
+        ))
+        .unwrap();
+        let wrapped_partial = partial.wrap_indices(scope, true).unwrap();
+        assert_eq!(
+            wrapped_partial.expression,
+            function!(
+                ETS.metric,
+                function!(t, &i, &compact),
+                function!(q, 0i64, &scoped(&i))
+            )
+        );
+        assert_eq!(wrapped_partial.structure, partial.structure);
+        let occurrences = wrapped_partial.explicit_index_occurrences().unwrap();
+        assert_eq!(occurrences.count(slot(&i)), 1);
+        assert_eq!(occurrences.count(slot(&scoped(&i))), 1);
+        assert!(wrapped_partial.multiply(&closer).unwrap().is_scalar());
+
+        // When a compound-metric operand also appears inside its sibling
+        // product `g(Q(R(i)) * P(R), Q(R(i)))`, only the direct consumed child
+        // is scoped; the nested `Q(R(i))` inside the sibling keeps public `i`.
+        let nested_sibling = SymbolicTensor::infer(function!(
+            ETS.metric,
+            function!(q, 0i64, &i) * function!(p, &compact),
+            function!(q, 0i64, &i)
+        ))
+        .unwrap();
+        let wrapped_sibling = nested_sibling.wrap_indices(scope, true).unwrap();
+        assert_eq!(
+            wrapped_sibling.expression,
+            function!(
+                ETS.metric,
+                function!(q, 0i64, &i) * function!(p, &compact),
+                function!(q, 0i64, &scoped(&i))
+            )
+        );
+        assert_eq!(wrapped_sibling.structure, nested_sibling.structure);
+        assert_eq!(
+            SymbolicTensor::infer(wrapped_sibling.expression.clone())
+                .unwrap()
+                .structure,
+            nested_sibling.structure
+        );
+        assert!(wrapped_sibling.multiply(&closer).unwrap().is_scalar());
+
+        // Splitting a protected base slot in a non-self-dual representation
+        // still scopes and retains any erased opposite-orientation history.
+        let fundamental = ColorFundamental {}.new_rep(3);
+        let cof_compact = fundamental.to_symbolic([]);
+        let cofu_compact = fundamental.dual().to_symbolic([]);
+        let cof_i = fundamental
+            .slot::<AbstractIndex, _>(AbstractIndex::Normal(99_994))
+            .to_atom();
+        let cofu_i = fundamental
+            .dual()
+            .slot::<AbstractIndex, _>(AbstractIndex::Normal(99_994))
+            .to_atom();
+        let active = SymbolicTensor::infer(
+            function!(s, &cof_i)
+                * function!(
+                    ETS.metric,
+                    function!(q, 0i64, &cof_i),
+                    function!(p, &cofu_compact)
+                ),
+        )
+        .unwrap();
+        let erased = SymbolicTensor::infer(
+            function!(s, &cof_i)
+                * function!(
+                    ETS.metric,
+                    function!(b, &cofu_i),
+                    function!(p, &cof_compact)
+                ),
+        )
+        .unwrap()
+        .multiply(&SymbolicTensor::infer(Atom::Zero).unwrap())
+        .unwrap();
+        let with_erased_dual = active.try_add(&erased).unwrap();
+        assert_eq!(with_erased_dual.expression, active.expression);
+        let wrapped_erased = with_erased_dual.wrap_indices(scope, true).unwrap();
+        assert_eq!(
+            wrapped_erased.expression,
+            function!(s, &cof_i)
+                * function!(
+                    ETS.metric,
+                    function!(q, 0i64, &scoped(&cof_i)),
+                    function!(p, &cofu_compact)
+                )
+        );
+        let oriented = wrapped_erased
+            .explicit_index_occurrences()
+            .unwrap()
+            .oriented_entries()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            oriented,
+            vec![(slot(&cof_i), 1, 1, 0), (slot(&scoped(&cof_i)), 1, 1, 1),]
+        );
+        assert!(
+            wrapped_erased
+                .multiply(&SymbolicTensor::infer(function!(u, &cofu_i)).unwrap())
+                .unwrap()
+                .is_scalar()
+        );
+
+        // Multiplicative scalar units carrying hidden uses of `scope(i)` add to
+        // a newly scoped inner occurrence in the same product rather than taking
+        // `branch_max`, rejecting a third use of `scope(i)` and retaining two.
+        let scoped_i = scoped(&i);
+        let split_product = SymbolicTensor::infer(
+            &outer * function!(ETS.metric, function!(q, 0i64, &i), function!(p, &compact)),
+        )
+        .unwrap();
+        let hidden_pair = SymbolicTensor::infer(function!(a, &scoped_i) * function!(b, &scoped_i))
+            .unwrap()
+            .with_rewritten_expression(Atom::one())
+            .unwrap();
+        let colliding = split_product.multiply(&hidden_pair).unwrap();
+        assert!(matches!(
+            colliding.wrap_indices(scope, true),
+            Err(TensorInferenceError::Composition(
+                TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. }
+            ))
+        ));
+        let hidden_single = SymbolicTensor::infer(function!(
+            ETS.metric,
+            function!(a, &scoped_i),
+            function!(p, &compact)
+        ))
+        .unwrap()
+        .with_rewritten_expression(Atom::one())
+        .unwrap();
+        let with_hidden_single = split_product
+            .multiply(&hidden_single)
+            .unwrap()
+            .wrap_indices(scope, true)
+            .unwrap();
+        assert_eq!(
+            with_hidden_single
+                .explicit_index_occurrences()
+                .unwrap()
+                .count(slot(&scoped_i)),
+            2
+        );
+        assert!(matches!(
+            with_hidden_single.multiply(&SymbolicTensor::infer(function!(b, &scoped_i)).unwrap()),
+            Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
+        ));
+
+        // Canceled or rewritten additive branches keep their public-index
+        // maxima separated per branch (`max(2, 2) = 2`) rather than adding
+        // another branch's public `scope(i)` count onto a split `i -> scope(i)`,
+        // while multiplicative hidden factors in the same branch still reject 3.
+        let scalar_zero = SymbolicTensor::infer(Atom::Zero).unwrap();
+        let metric_with = |index: &Atom| {
+            function!(
+                ETS.metric,
+                function!(q, 0i64, index),
+                function!(p, &compact)
+            )
+        };
+        let branch_a =
+            SymbolicTensor::infer(function!(s, &i) * function!(a, &scoped_i) * metric_with(&i))
+                .unwrap();
+        let branch_b = SymbolicTensor::infer(
+            function!(s, &i) * function!(a, &scoped_i) * metric_with(&scoped_i),
+        )
+        .unwrap();
+        for canceled_sum in [
+            branch_a
+                .try_add(&branch_b.multiply(&scalar_zero).unwrap())
+                .unwrap(),
+            branch_a
+                .try_add(&branch_b)
+                .unwrap()
+                .try_sub(&branch_b)
+                .unwrap(),
+        ] {
+            let wrapped_sum = canceled_sum.wrap_indices(scope, true).unwrap();
+            assert_eq!(
+                wrapped_sum.expression,
+                function!(s, &i) * function!(a, &scoped_i) * metric_with(&scoped_i)
+            );
+            let occurrences = wrapped_sum.explicit_index_occurrences().unwrap();
+            assert_eq!(occurrences.count(slot(&i)), 1);
+            assert_eq!(occurrences.count(slot(&scoped_i)), 2);
+            assert_eq!(wrapped_sum.multiply(&closer).unwrap().rank(), 1);
+            #[cfg(feature = "bincode")]
+            {
+                let bytes =
+                    bincode::encode_to_vec(&canceled_sum, bincode::config::standard()).unwrap();
+                let (restored, used): (SymbolicTensor<PartialStructure>, _) =
+                    bincode::decode_from_slice_with_context(
+                        &bytes,
+                        bincode::config::standard(),
+                        symbolica::state::StateMap::default(),
+                    )
+                    .unwrap();
+                assert_eq!(used, bytes.len());
+                let wrapped_restored = restored.wrap_indices(scope, true).unwrap();
+                assert_eq!(wrapped_restored.expression, wrapped_sum.expression);
+                let restored_occurrences = wrapped_restored.explicit_index_occurrences().unwrap();
+                assert_eq!(restored_occurrences.count(slot(&i)), 1);
+                assert_eq!(restored_occurrences.count(slot(&scoped_i)), 2);
+                assert_eq!(wrapped_restored.multiply(&closer).unwrap().rank(), 1);
+            }
+        }
+        let colliding_hidden = branch_a.multiply(&hidden_single).unwrap();
+        assert!(matches!(
+            colliding_hidden.wrap_indices(scope, true),
+            Err(TensorInferenceError::Composition(
+                TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. }
+            ))
+        ));
+        #[cfg(feature = "bincode")]
+        {
+            let bytes =
+                bincode::encode_to_vec(&colliding_hidden, bincode::config::standard()).unwrap();
+            let (restored_hidden, used): (SymbolicTensor<PartialStructure>, _) =
+                bincode::decode_from_slice_with_context(
+                    &bytes,
+                    bincode::config::standard(),
+                    symbolica::state::StateMap::default(),
+                )
+                .unwrap();
+            assert_eq!(used, bytes.len());
+            assert!(matches!(
+                restored_hidden.wrap_indices(scope, true),
+                Err(TensorInferenceError::Composition(
+                    TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. }
+                ))
+            ));
+        }
+        let plain_ij = SymbolicTensor::infer(function!(u, &i) * function!(a, &scoped_i)).unwrap();
+        assert!(matches!(
+            plain_ij
+                .try_add(&branch_b)
+                .unwrap()
+                .try_sub(&branch_b)
+                .unwrap()
+                .multiply(&SymbolicTensor::infer(metric_with(&i)).unwrap())
+                .unwrap()
+                .wrap_indices(scope, true),
+            Err(TensorInferenceError::Composition(
+                TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. }
+            ))
+        ));
+        let split_sum_ok = branch_a
+            .try_add(
+                &branch_b
+                    .with_rewritten_expression(function!(u, &i) * function!(a, &scoped_i))
+                    .unwrap(),
+            )
+            .unwrap()
+            .wrap_indices(scope, true)
+            .unwrap();
+        assert_eq!(
+            split_sum_ok
+                .explicit_index_occurrences()
+                .unwrap()
+                .count(slot(&scoped_i)),
+            2
+        );
+        assert!(matches!(
+            plain_ij
+                .try_add(&branch_a.multiply(&hidden_single).unwrap())
+                .unwrap()
+                .wrap_indices(scope, true),
+            Err(TensorInferenceError::Composition(
+                TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. }
+            ))
+        ));
+        let closed_add_with_hidden_pair =
+            SymbolicTensor::infer(function!(s, &i) * metric_with(&i) + function!(u, &i))
+                .unwrap()
+                .multiply(&hidden_pair)
+                .unwrap()
+                .wrap_indices(scope, true)
+                .unwrap();
+        assert_eq!(
+            closed_add_with_hidden_pair
+                .explicit_index_occurrences()
+                .unwrap()
+                .count(slot(&scoped_i)),
+            2
+        );
+        let canceled_split_branch = plain_ij
+            .try_add(&branch_a.multiply(&scalar_zero).unwrap())
+            .unwrap()
+            .wrap_indices(scope, true)
+            .unwrap();
+        assert_eq!(
+            canceled_split_branch
+                .explicit_index_occurrences()
+                .unwrap()
+                .count(slot(&i)),
+            1
+        );
+        assert_eq!(
+            canceled_split_branch
+                .explicit_index_occurrences()
+                .unwrap()
+                .count(slot(&scoped_i)),
+            2
+        );
+        assert_eq!(canceled_split_branch.multiply(&closer).unwrap().rank(), 1);
+
+        // Wrapping `branch_a + 0 * branch_b` with a fresh scope `T != S` must
+        // preserve the additive alternative between `T(i)` and `T(S(i))` across
+        // fibres rather than recording both internal uses simultaneously in one
+        // product: injectively renaming `T(i) -> k` and `T(S(i)) -> U(k)` and
+        // calling `wrap_indices(U, false)` leaves `U(k)` with multiplicity 1 per
+        // branch so multiplying by a factor carrying one more `U(k)` succeeds.
+        let fresh_t = symbol!("shared_wrap_scope_t");
+        let fresh_u = symbol!("shared_wrap_scope_u");
+        let fresh_k_aind = AbstractIndex::Normal(119_999);
+        let i_aind = slot(&i).aind();
+        let s_i_aind = slot(&scoped_i).aind();
+        let u_k_aind = fresh_k_aind.scoped(fresh_u);
+        let u_k_slot = rep.slot::<AbstractIndex, _>(u_k_aind);
+        let wrapped_fresh_t = branch_a
+            .try_add(&branch_b.multiply(&scalar_zero).unwrap())
+            .unwrap()
+            .wrap_indices(fresh_t, true)
+            .unwrap();
+        let renamed_cross_fibre = wrapped_fresh_t
+            .renamed_indices(&HashMap::from([
+                (i_aind.scoped(fresh_t), fresh_k_aind),
+                (s_i_aind.scoped(fresh_t), u_k_aind),
+            ]))
+            .unwrap();
+        let collapsed_u = renamed_cross_fibre.wrap_indices(fresh_u, false).unwrap();
+        assert_eq!(
+            collapsed_u
+                .explicit_index_occurrences()
+                .unwrap()
+                .count(u_k_slot),
+            1
+        );
+        let extra_uk = SymbolicTensor::infer(function!(b, u_k_slot.to_atom())).unwrap();
+        assert_eq!(collapsed_u.multiply(&extra_uk).unwrap().rank(), 3);
+
+        // Factored products of `n` independent canceled-branch sums stay linear
+        // (no 2^n Cartesian expansion in `multiply`, `multiply_many`, archive
+        // round-trips, or `wrap_indices`), including when callers retain every
+        // intermediate prefix along a nested product spine.
+        let disjoint_factors = (0..32usize)
+            .map(|offset| {
+                let free = rep
+                    .slot::<AbstractIndex, _>(AbstractIndex::Normal(120_000 + offset))
+                    .to_atom();
+                let scoped_free = scoped(&free);
+                let left = SymbolicTensor::infer(
+                    function!(s, &free) * function!(a, &scoped_free) * metric_with(&free),
+                )
+                .unwrap();
+                let right = SymbolicTensor::infer(
+                    function!(s, &free) * function!(a, &scoped_free) * metric_with(&scoped_free),
+                )
+                .unwrap();
+                left.try_add(&right.multiply(&scalar_zero).unwrap())
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let mut retained_prefixes = Vec::with_capacity(disjoint_factors.len());
+        retained_prefixes.push(disjoint_factors[0].clone());
+        for factor in &disjoint_factors[1..] {
+            let next = retained_prefixes.last().unwrap().multiply(factor).unwrap();
+            retained_prefixes.push(next);
+        }
+        let spine_product = retained_prefixes.last().unwrap();
+        let folded_product = disjoint_factors
+            .iter()
+            .skip(1)
+            .fold(disjoint_factors[0].clone(), |acc, factor| {
+                acc.multiply(factor).unwrap()
+            });
+        let many_product = SymbolicTensor::multiply_many(&disjoint_factors).unwrap();
+        for candidate in [spine_product, &folded_product, &many_product] {
+            let wrapped_many = candidate.wrap_indices(scope, true).unwrap();
+            assert_eq!(wrapped_many.rank(), 64);
+            let occ = wrapped_many.explicit_index_occurrences().unwrap();
+            for offset in [0usize, 15, 31] {
+                let free_slot =
+                    rep.slot::<AbstractIndex, _>(AbstractIndex::Normal(120_000 + offset));
+                let scoped_slot = rep.slot::<AbstractIndex, _>(
+                    AbstractIndex::Normal(120_000 + offset).scoped(scope),
+                );
+                assert_eq!(occ.count(free_slot), 1);
+                assert_eq!(occ.count(scoped_slot), 2);
+            }
+        }
+        #[cfg(feature = "bincode")]
+        for candidate in [spine_product, &many_product] {
+            let bytes = bincode::encode_to_vec(candidate, bincode::config::standard()).unwrap();
+            let (restored_many, used): (SymbolicTensor<PartialStructure>, _) =
+                bincode::decode_from_slice_with_context(
+                    &bytes,
+                    bincode::config::standard(),
+                    symbolica::state::StateMap::default(),
+                )
+                .unwrap();
+            assert_eq!(used, bytes.len());
+            assert_eq!(restored_many.wrap_indices(scope, true).unwrap().rank(), 64);
+        }
+
+        // Wide `Alternatives(P_1, ..., P_n)` of distinct complex `Product`
+        // branches preserves all branch bounds across `renamed_indices` and
+        // `wrap_indices` without quadratic pointer scans.
+        let wide_ports = (0..16usize)
+            .map(|idx| {
+                rep.slot::<AbstractIndex, _>(AbstractIndex::Normal(130_000 + idx))
+                    .to_atom()
+            })
+            .collect::<Vec<_>>();
+        let wide_products = (0..16usize)
+            .map(|offset| {
+                let u = &wide_ports[offset];
+                let v = &wide_ports[(offset + 1) % 16];
+                let w = &wide_ports[(offset + 2) % 16];
+                let left =
+                    SymbolicTensor::infer(function!(s, u) * function!(a, v) * metric_with(u))
+                        .unwrap();
+                let right =
+                    SymbolicTensor::infer(function!(s, u) * function!(a, v) * metric_with(v))
+                        .unwrap();
+                let alt_pair = left
+                    .try_add(&right.multiply(&scalar_zero).unwrap())
+                    .unwrap();
+                let mut rest_atom = function!(s, w) * metric_with(w);
+                for (idx, port) in wide_ports.iter().enumerate() {
+                    if idx != offset && idx != (offset + 1) % 16 && idx != (offset + 2) % 16 {
+                        rest_atom *= function!(s, port);
+                    }
+                }
+                let rest = SymbolicTensor::infer(rest_atom).unwrap();
+                alt_pair.multiply(&rest).unwrap()
+            })
+            .collect::<Vec<_>>();
+        let wide_alternatives =
+            wide_products
+                .iter()
+                .skip(1)
+                .fold(wide_products[0].clone(), |acc, branch| {
+                    acc.try_add(&branch.multiply(&scalar_zero).unwrap())
+                        .unwrap()
+                });
+        let renamed_wide = wide_alternatives
+            .renamed_indices(&HashMap::from([(
+                AbstractIndex::Normal(130_000),
+                AbstractIndex::Normal(132_000),
+            )]))
+            .unwrap();
+        let wrapped_wide = renamed_wide.wrap_indices(fresh_t, true).unwrap();
+        assert_eq!(wrapped_wide.rank(), 16);
+        let wide_occ = wrapped_wide.explicit_index_occurrences().unwrap();
+        assert_eq!(
+            wide_occ.count(
+                rep.slot::<AbstractIndex, _>(AbstractIndex::Normal(132_000).scoped(fresh_t))
+            ),
+            1
+        );
+        assert_eq!(
+            wide_occ.count(
+                rep.slot::<AbstractIndex, _>(AbstractIndex::Normal(130_015).scoped(fresh_t))
+            ),
+            1
+        );
+
+        // A materialized AUTO port (`PartialIndex::Explicit(AbstractIndex::Open)`)
+        // stays unscoped in `structure`, `expression`, and `occurrences` under
+        // both `dummies_only = true` and `dummies_only = false`.
+        let open_source = SymbolicTensor::infer(function!(p, &compact)).unwrap();
+        let open_assignments = open_source.graph_port_indices(&HashMap::new()).unwrap();
+        let open_index = open_assignments[&0];
+        assert!(matches!(open_index, AbstractIndex::Open { .. }));
+        let open_slot = rep.slot::<AbstractIndex, _>(open_index);
+        let open_partial = rep.slot(PartialIndex::Explicit(open_index));
+        let open_rank1 = open_source
+            .reindex_interface_ports(&open_assignments)
+            .unwrap();
+        assert_eq!(open_rank1.structure.logical_slots(), [open_partial]);
+        let open_with_dummy = open_rank1
+            .multiply(&SymbolicTensor::infer(function!(a, &j) * function!(b, &j)).unwrap())
+            .unwrap();
+        for dummies_only in [false, true] {
+            for (carrier, has_dummy) in [(&open_rank1, false), (&open_with_dummy, true)] {
+                let wrapped_open = carrier.wrap_indices(scope, dummies_only).unwrap();
+                assert_eq!(wrapped_open.structure.logical_slots(), [open_partial]);
+                let occ = wrapped_open.explicit_index_occurrences().unwrap();
+                assert_eq!(occ.count(open_slot), 1);
+                if has_dummy {
+                    assert_eq!(
+                        wrapped_open.expression,
+                        function!(p, open_slot.to_atom())
+                            * function!(a, &scoped(&j))
+                            * function!(b, &scoped(&j))
+                    );
+                    assert_eq!(occ.count(slot(&scoped(&j))), 2);
+                    assert_eq!(occ.count(slot(&j)), 0);
+                } else {
+                    assert_eq!(wrapped_open.expression, open_rank1.expression);
+                }
+            }
+        }
+
+        // Rescoping changes nothing, so the established proofs are shared,
+        // without an indexed sum and with one.
+        let shares = |left: &SymbolicTensor<PartialStructure>,
+                      right: &SymbolicTensor<PartialStructure>| {
+            Arc::ptr_eq(
+                left.proofs.admitted_interfaces.get().unwrap(),
+                right.proofs.admitted_interfaces.get().unwrap(),
+            )
+        };
+        for source in [
+            &coupling * function!(t, &i, &j) * function!(a, &j),
+            (function!(a, &j) * function!(b, &j) + Atom::one())
+                * function!(t, &i, &k)
+                * function!(a, &k),
+        ] {
+            let typed = SymbolicTensor::infer(source).unwrap();
+            for dummies_only in [true, false] {
+                let once = typed.wrap_indices(scope, dummies_only).unwrap();
+                assert_ne!(once.expression, typed.expression);
+                let twice = once.wrap_indices(scope, dummies_only).unwrap();
+                assert!(twice.same_value(&once), "dummies_only={dummies_only}");
+                assert!(shares(&twice, &once), "dummies_only={dummies_only}");
             }
         }
     }
@@ -9369,6 +11563,59 @@ pub(crate) mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[test]
+    fn native_composite_dimensions_rename_and_map_without_encoding() {
+        test_support::test_initialize();
+        let epsilon = symbol!("native_dimension_epsilon");
+        let renamed_epsilon = symbol!("native_dimension_renamed_epsilon");
+        let dimension = |epsilon| {
+            Dimension::try_from((Atom::num(4) - Atom::num(2) * Atom::var(epsilon)).as_view())
+                .unwrap()
+        };
+        let tensor = |dimension: Dimension| {
+            let rep = ExtendibleReps::MINKOWSKI.new_rep(dimension);
+            SymbolicTensor::infer(
+                FunctionBuilder::new(tensor_symbol!("native_dimension_tensor"))
+                    .add_arg(rep.to_symbolic([Atom::var(symbol!("native_dimension_mu"))]))
+                    .add_arg(rep.to_symbolic([Atom::var(symbol!("native_dimension_nu"))]))
+                    .finish(),
+            )
+            .unwrap()
+        };
+        let dimensions = |value: &SymbolicTensor<PartialStructure>| {
+            value
+                .structure
+                .logical_slots()
+                .iter()
+                .map(|slot| slot.rep().dim)
+                .collect::<Vec<_>>()
+        };
+        let source = tensor(dimension(epsilon));
+        assert!(matches!(dimension(epsilon), Dimension::Expr(_)));
+        assert_eq!(dimensions(&source), [dimension(epsilon); 2]);
+
+        // Renaming reaches the symbols inside composite dimensions.
+        let renamed = source
+            .rename_symbols(&HashMap::from([(epsilon, renamed_epsilon)]))
+            .unwrap();
+        assert!(renamed.same_value(&tensor(dimension(renamed_epsilon))));
+        // Native dimensions stay unencoded under an identity map, and mapped
+        // results are read back natively.
+        let identity = source
+            .map_representation_dimensions(|_, current| current.to_owned())
+            .unwrap();
+        assert!(identity.same_value(&source));
+        let physical = source
+            .map_representation_dimensions(|_, current| current.replace(epsilon).with(Atom::Zero))
+            .unwrap();
+        assert!(physical.same_value(&tensor(Dimension::Concrete(4))));
+        // Lorentz ports take a native composite dimension itself.
+        let promoted = tensor(Dimension::Concrete(4))
+            .with_lorentz_dimension(dimension(epsilon))
+            .unwrap();
+        assert!(promoted.same_value(&source));
     }
 
     #[test]

@@ -1,32 +1,33 @@
 use crate::numerator::aind::Aind;
 use feynkit_amplitude::ColorSum;
-use idenso::representations::Bispinor;
+use idenso::representations::{Bispinor, ColorAdjoint};
 use linnet::half_edge::involution::Flow;
 use std::collections::{BTreeMap, BTreeSet};
 use symbolica::function;
 
-use feynkit_graph::{DiagramEdge, EdgeEndpoints, EdgeId, VertexId};
+use feynkit_graph::{
+    DiagramEdge, EdgeEndpoints, EdgeId, FeynmanDiagram, NumeratorInterface, VertexId, symbols,
+};
+use idenso::tensor::SymbolicTensor;
 use linnet::half_edge::NodeIndex;
-use linnet::half_edge::{
-    involution::{EdgeIndex, HedgePair},
-    subgraph::SubSetLike,
-};
+use linnet::half_edge::involution::{EdgeIndex, HedgePair};
+use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph, SubSetLike};
 use linnet::parser::DotGraph;
-use spenso::{
-    network::tags::SPENSO_TAG,
-    structure::{
-        abstract_index::AIND_SYMBOLS,
-        representation::{Minkowski, RepName},
-    },
-};
+use spenso::network::tags::SPENSO_TAG;
+use spenso::structure::IndexedStructure;
+use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
+use spenso::structure::dimension::Dimension;
+use spenso::structure::representation::{LibrarySlot, Minkowski, RepName};
+use spenso::structure::slot::IsAbstractSlot;
 use std::sync::Arc;
 use symbolica::{
-    atom::{Atom, AtomCore, FunctionBuilder},
+    atom::{Atom, AtomCore, FunctionBuilder, Symbol},
     symbol,
 };
 use typed_index_collections::ti_vec;
 
 use super::Graph;
+use crate::initialisation;
 use crate::utils;
 use crate::{
     finalized_runtime_dot,
@@ -37,6 +38,7 @@ use crate::{
     initialisation::test_initialise,
     model::{InputParamCard, Model, ModelGammaLoopExt},
     momentum::sample::LoopIndex,
+    numerator::GlobalPrefactor,
     processes::DotExportSettings,
     utils::{GS, load_generic_model},
     uv::{UltravioletGraph, uv_graph::UVE},
@@ -380,6 +382,336 @@ fn runtime_and_canonical_dot_preserve_ranked_zero_fragments() {
             "the zero fragment must still close its paired ports"
         );
     }
+}
+
+#[test]
+fn graph_pieces_keep_their_private_contractions_apart() {
+    initialisation::test_initialise().unwrap();
+    let mink = |index: &Atom| Minkowski {}.new_rep(4).to_symbolic([index.clone()]);
+    let dot = |head: Symbol, left: i64, right: i64, index: &Atom| {
+        function!(head, left, mink(index)) * function!(head, right, mink(index))
+    };
+    let admit = |atom: Atom| SymbolicTensor::infer_indexed(atom).unwrap();
+    // Every vertex, edge and prefactor piece closes a contraction on the same
+    // private name, as independently written numerators do.
+    let private = Atom::from(Aind::Dummy(0));
+    let owned =
+        |owner: Symbol| function!(AbstractIndex::scope_symbol(), Atom::var(owner), &private);
+    let prefactor_scope = symbols::numerator_prefactor_scope();
+    let projector_scope = symbols::projector_scope();
+    let global = dot(GS.emr_mom, 4, 4, &owned(prefactor_scope))
+        * dot(GS.emr_mom, 5, 5, &owned(projector_scope));
+    let edge = EdgeIndex(3);
+    let cross_section = Graph::import_dot(
+        include_str!(
+            "../../../../../tests/resources/graphs/ir_safe_thresholds/no_directive_cross_section.dot"
+        ),
+        &utils::load_generic_model("scalars"),
+    )
+    .unwrap()
+    .remove(0);
+    // The triangle amplitude keeps its runtime export. The cross section has
+    // finalized cuts, so its export is a canonical FeynKit diagram.
+    for mut graph in [parse_triangle_fixture(3, None), cross_section] {
+        let nodes = graph
+            .underlying
+            .iter_nodes()
+            .map(|(node, _, _)| node)
+            .collect::<Vec<_>>();
+        // The remaining fragments close no contraction.
+        let spectators = graph
+            .underlying
+            .iter_nodes()
+            .filter(|(node, _, _)| !nodes[..2].contains(node))
+            .map(|(_, _, vertex)| vertex.num.value.expression().clone())
+            .chain(
+                graph
+                    .underlying
+                    .iter_edges()
+                    .filter(|(_, id, _)| *id != edge)
+                    .map(|(_, _, data)| data.data.num.value.expression().clone()),
+            )
+            .fold(Atom::one(), |product, factor| product * factor);
+        graph.underlying[nodes[0]].num.value = admit(dot(GS.emr_mom, 3, 4, &private));
+        // Scoped Q3 slots must remain indexed tensor images for validation.
+        graph.underlying[nodes[1]].num.value = admit(dot(GS.emr_vec, 4, 5, &private));
+        graph.underlying[edge].num.value = admit(dot(GS.emr_mom, 3, 5, &private));
+        graph.global_prefactor.num = admit(dot(GS.emr_mom, 4, 4, &private));
+        graph.global_prefactor.projector = admit(dot(GS.emr_mom, 5, 5, &private));
+        assert!(
+            graph.underlying[nodes[0]]
+                .num
+                .value
+                .clone()
+                .multiply(graph.underlying[edge].num.value.clone())
+                .is_err(),
+            "unscoped pieces would contract unrelated slots"
+        );
+
+        let first_vertex = dot(
+            GS.emr_mom,
+            3,
+            4,
+            &owned(symbols::vertex_numerator_scope(nodes[0])),
+        );
+        let edge_piece = dot(
+            GS.emr_mom,
+            3,
+            5,
+            &owned(symbols::edge_numerator_scope(edge)),
+        );
+        let local = &first_vertex
+            * dot(
+                GS.emr_vec,
+                4,
+                5,
+                &owned(symbols::vertex_numerator_scope(nodes[1])),
+            )
+            * &edge_piece
+            * spectators;
+        let numerator = graph
+            .numerator(&graph.full_filter(), &graph.empty_subgraph())
+            .unwrap()
+            .state
+            .expr;
+        assert!(numerator.is_scalar());
+        assert_eq!(numerator.expression(), &local);
+        assert_eq!(graph.global_numerator().unwrap().expression(), &global);
+        assert_eq!(
+            graph.production_numerator_atom_for_full_3d_expression(),
+            &local * &global * &graph.overall_factor
+        );
+        assert_eq!(
+            graph.full_numerator_atom(),
+            &local * &global * &graph.overall_factor
+        );
+        graph.validate_full_numerator_tensor_network().unwrap();
+        let exported = graph
+            .to_dot_graph_with_settings(&DotExportSettings {
+                output_full_numerator: true,
+                ..DotExportSettings::default()
+            })
+            .unwrap()
+            .debug_dot();
+        // The retained pieces keep their contractions as written.
+        assert_eq!(
+            graph.underlying[edge].num.value.expression(),
+            &dot(GS.emr_mom, 3, 5, &private)
+        );
+        if graph.finalized_cuts.is_empty() {
+            continue;
+        }
+
+        // FeynKit owns the same scopes. The canonical diagram stores the
+        // product of its scoped fragments, and its runtime conversion and
+        // subgraph selections agree with the exported graph.
+        let diagram = FeynmanDiagram::from_dot(Arc::clone(&graph.model), &exported).unwrap();
+        assert_eq!(diagram.numerator().expression(), &local);
+        assert_native_runtime_parity(&diagram);
+        let restored = Graph::from_feynkit(&diagram, None, true).unwrap();
+        assert_eq!(
+            restored
+                .numerator(&restored.full_filter(), &restored.empty_subgraph())
+                .unwrap()
+                .state
+                .expr
+                .expression(),
+            &local
+        );
+        assert_eq!(restored.global_numerator().unwrap().expression(), &global);
+        // The selected edge joins the first vertex to a unit vertex, so its
+        // selection multiplies two pieces that close the same private name.
+        let source = diagram.underlying();
+        let HedgePair::Paired { source: tail, sink } = source[&edge].1 else {
+            panic!("the selected edge is internal");
+        };
+        assert_eq!(source.node_id(tail), nodes[0]);
+        assert!(source[source.node_id(sink)].numerator.expression().is_one());
+        let mut selected: SuBitGraph = source.empty_subgraph();
+        selected.add(source[&edge].1);
+        let selection = diagram
+            .numerator_of(&selected, &source.empty_subgraph())
+            .unwrap();
+        assert!(selection.is_scalar());
+        assert_eq!(selection.expression(), &(&first_vertex * &edge_piece));
+    }
+
+    // Polarization discovery reads the same scoped prefactor.
+    let polarization = |head: Symbol, edge: i64, index: &Atom| function!(head, edge, mink(index));
+    let prefactor = GlobalPrefactor {
+        projector: admit(
+            polarization(GS.epsilon, 0, &private) * function!(GS.emr_mom, 0, mink(&private)),
+        ),
+        num: admit(
+            polarization(GS.epsilonbar, 1, &private) * function!(GS.emr_mom, 1, mink(&private)),
+        ),
+    };
+    let discovered = prefactor
+        .polarizations()
+        .unwrap()
+        .into_iter()
+        .map(|(_, atom)| atom)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        discovered,
+        [
+            polarization(GS.epsilon, 0, &owned(projector_scope)),
+            polarization(GS.epsilonbar, 1, &owned(prefactor_scope)),
+        ]
+    );
+}
+
+#[test]
+fn compact_short_names_keep_composite_slots_and_private_contractions_apart() {
+    initialisation::test_initialise().unwrap();
+    let model = Arc::new(utils::load_generic_model("scalars"));
+    let scalar_weight = symbol!("gammalooprs::compact_scalar_weight"; Scalar);
+    // `params` shadows the color count. Vertex `a`, the internal edge, the
+    // prefactor and the projector each close `dummy(0)` in composite
+    // dimensions; vertex `a` and the projector share the composite port of the
+    // incoming half-edge 0, while `compact_scalar_weight(...)` carries that
+    // same composite slot expression as opaque scalar data.
+    let closed = |slot: &str| format!("P(0, {slot}) * P(1, {slot})");
+    let lorentz_source = closed("mink(dim - 1, dummy(0))");
+    let adjoint_source = closed("coad(Nc^2 - 1, dummy(0))");
+    let port_source = "mink(dim - 1, hedge(0))";
+    let source = format!(
+        r#"digraph composite_private_compact {{
+        params="Nc"
+        num="{lorentz_source} * {adjoint_source}"
+        projector="compact_scalar_weight({port_source}) * P(1, {port_source}) * {lorentz_source}"
+        projector_interface="[\"{port_source}\"]"
+        ext [style=invis]
+        a [num="P(0, {port_source}) * {lorentz_source}"]
+        ext -> a:0 [id=0 particle=scalar_1]
+        a:1 -> b:2 [id=1 particle=scalar_1 lmb_id=0 num="{lorentz_source} * {adjoint_source}"]
+        b:3 -> ext [id=2 particle=scalar_1]
+        a:4 -> b:5 [id=3 particle=scalar_1]
+    }}"#
+    );
+    let parsed = DotGraph::from_string(&source).unwrap();
+    assert!(parsed.iter_edges().any(|(hedges, _, _)| matches!(
+        hedges,
+        HedgePair::Unpaired { hedge, flow: Flow::Sink } if hedge.0 == 0
+    )));
+    let graph = Graph::from_compact_model_dot(parsed, &model).unwrap();
+
+    let dimension = |atom: Atom| Dimension::try_from(atom.as_view()).unwrap();
+    let lorentz = Minkowski {}.new_rep(dimension(Atom::var(symbols::dimension()) - Atom::num(1)));
+    let local_nc = Atom::var(symbol!("gammalooprs::Nc"));
+    let adjoint = ColorAdjoint {}.new_rep(dimension(local_nc.pow(Atom::num(2)) - Atom::num(1)));
+    let private = Atom::from(Aind::Dummy(0));
+    let owned =
+        |owner: Symbol| function!(AbstractIndex::scope_symbol(), Atom::var(owner), &private);
+    let pair = |slot: Atom| {
+        function!(symbols::external_momentum(), 0, &slot)
+            * function!(symbols::external_momentum(), 1, &slot)
+    };
+    let lorentz_pair = |index: &Atom| pair(lorentz.to_symbolic([index.clone()]));
+    let adjoint_pair = |index: &Atom| pair(adjoint.to_symbolic([index.clone()]));
+    let (incoming, a) = graph
+        .underlying
+        .iter_edges()
+        .find_map(|(hedges, _, _)| match hedges {
+            HedgePair::Unpaired {
+                hedge,
+                flow: Flow::Sink,
+            } => Some((hedge, graph.underlying.node_id(hedge))),
+            _ => None,
+        })
+        .unwrap();
+    // Only the momentum port shifted to the one-based frame; the scalar
+    // function argument kept its zero-based local index.
+    let opaque_weight = function!(
+        scalar_weight,
+        lorentz.to_symbolic([Atom::from(Aind::Hedge(incoming.0 as u16, 0))])
+    );
+    let port = lorentz.to_symbolic([Atom::from(Aind::Hedge(incoming.0 as u16, 1))]);
+    let native = LibrarySlot::<Aind>::try_from(port.as_view()).unwrap();
+    assert!(matches!(native.rep().dim, Dimension::Expr(_)));
+    let ported = |edge: i64| function!(symbols::external_momentum(), edge, &port);
+
+    // Every piece is retained as written. Admission encodes composite
+    // dimensions portably, so compare source notation.
+    let source_of =
+        |tensor: &SymbolicTensor<IndexedStructure>| NumeratorInterface::export(tensor).0;
+    let (edge, edge_num) = graph
+        .underlying
+        .iter_edges()
+        .find(|(_, _, data)| !data.data.num.value.expression().is_one())
+        .map(|(_, edge, data)| (edge, data.data.num.value.clone()))
+        .unwrap();
+    let vertex_num = &graph.underlying[a].num.value;
+    let prefactor = &graph.global_prefactor;
+    assert_eq!(source_of(vertex_num), ported(0) * lorentz_pair(&private));
+    let both_pairs = lorentz_pair(&private) * adjoint_pair(&private);
+    assert_eq!(source_of(&edge_num), both_pairs);
+    assert_eq!(source_of(&prefactor.num), both_pairs);
+    assert_eq!(
+        source_of(&prefactor.projector),
+        &opaque_weight * ported(1) * lorentz_pair(&private)
+    );
+    assert!(vertex_num.clone().multiply(edge_num.clone()).is_err());
+    assert!(
+        prefactor
+            .num
+            .clone()
+            .multiply(prefactor.projector.clone())
+            .is_err()
+    );
+
+    // Each producer owns its contractions; only the shared port closes across
+    // pieces.
+    let [scope_a, scope_edge] = [
+        symbols::vertex_numerator_scope(a),
+        symbols::edge_numerator_scope(edge),
+    ];
+    let spectators = graph
+        .underlying
+        .iter_nodes()
+        .filter(|(node, _, _)| *node != a)
+        .map(|(_, _, vertex)| source_of(&vertex.num.value))
+        .chain(
+            graph
+                .underlying
+                .iter_edges()
+                .filter(|(_, id, _)| *id != edge)
+                .map(|(_, _, data)| source_of(&data.data.num.value)),
+        )
+        .fold(Atom::one(), |product, factor| product * factor);
+    let local = ported(0)
+        * lorentz_pair(&owned(scope_a))
+        * lorentz_pair(&owned(scope_edge))
+        * adjoint_pair(&owned(scope_edge))
+        * spectators;
+    let global = lorentz_pair(&owned(symbols::numerator_prefactor_scope()))
+        * adjoint_pair(&owned(symbols::numerator_prefactor_scope()))
+        * &opaque_weight
+        * ported(1)
+        * lorentz_pair(&owned(symbols::projector_scope()));
+    let numerator = |graph: &Graph| {
+        graph
+            .numerator(&graph.full_filter(), &graph.empty_subgraph())
+            .unwrap()
+            .state
+            .expr
+    };
+    assert_eq!(source_of(&numerator(&graph)), local);
+    assert_eq!(source_of(&prefactor.scoped_product().unwrap()), global);
+    graph.validate_full_numerator_tensor_network().unwrap();
+
+    // Runtime DOT keeps the composite slots, shadowed names and owners.
+    let exported = graph.dot_serialize(&DotExportSettings::default());
+    let restored = Graph::import_dot(&exported, &model).unwrap().remove(0);
+    assert!(restored.global_prefactor.num.same_value(&prefactor.num));
+    assert!(
+        restored
+            .global_prefactor
+            .projector
+            .same_value(&prefactor.projector)
+    );
+    assert_eq!(source_of(&numerator(&restored)), local);
+    restored.validate_full_numerator_tensor_network().unwrap();
 }
 
 #[test]
@@ -857,7 +1189,7 @@ fn explicit_hedge_payload_round_trips_in_dot_export() {
     assert!(serialized.contains("source=") || serialized.contains("sink="));
 }
 
-fn assert_native_runtime_parity(diagram: &feynkit_graph::FeynmanDiagram) {
+fn assert_native_runtime_parity(diagram: &FeynmanDiagram) {
     use crate::uv::UltravioletGraph;
     use linnet::half_edge::{
         EdgeAccessors,
@@ -918,8 +1250,7 @@ fn assert_native_runtime_parity(diagram: &feynkit_graph::FeynmanDiagram) {
             .expand()
     );
     for (_, edge, _) in source.iter_edges() {
-        let mut selected: linnet::half_edge::subgraph::SuBitGraph = source.empty_subgraph();
-        use linnet::half_edge::subgraph::ModifySubSet;
+        let mut selected: SuBitGraph = source.empty_subgraph();
         selected.add(source[&edge].1);
         assert_eq!(
             runtime
@@ -939,7 +1270,7 @@ fn assert_native_runtime_parity(diagram: &feynkit_graph::FeynmanDiagram) {
                 .unwrap()
         );
     }
-    let half_edges = |filter: &linnet::half_edge::subgraph::SuBitGraph| {
+    let half_edges = |filter: &SuBitGraph| {
         filter
             .included_iter()
             .map(|hedge| feynkit_graph::DiagramHalfEdge {

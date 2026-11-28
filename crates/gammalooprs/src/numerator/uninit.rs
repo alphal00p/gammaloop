@@ -50,10 +50,10 @@ impl Numerator<UnInit> {
             &selected,
             &graph.underlying.empty_subgraph(),
             SymbolicTensor::infer_indexed(Atom::one())?,
-            |_, vertex| vertex.get_num(),
-            |edge| edge.num.value.clone(),
+            |node, vertex| vertex.scoped_num(node),
+            |edge_id, edge| edge.scoped_num(edge_id),
             |edge| edge.is_dummy,
-            |left, right| left.multiply(right),
+            |left, right| Ok(left.multiply(right)?),
         )?;
 
         debug!( numerator = %num.expression().to_bare_ordered_string(),"Numerator constructed",);
@@ -75,10 +75,10 @@ impl Numerator<UnInit> {
             subgraph,
             ignore,
             SymbolicTensor::infer_indexed(Atom::one())?,
-            |_, vertex| vertex.get_num(),
-            |edge| edge.num.value.clone(),
+            |node, vertex| vertex.scoped_num(node),
+            |edge_id, edge| edge.scoped_num(edge_id),
             |edge| edge.is_dummy,
-            |left, right| left.multiply(right),
+            |left, right| Ok(left.multiply(right)?),
         )?;
 
         debug!( numerator = %num.expression().to_bare_ordered_string(),"Numerator constructed",);

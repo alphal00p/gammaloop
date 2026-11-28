@@ -195,6 +195,7 @@ impl ProductPlan {
         let mut offsets = Vec::with_capacity(sources.len());
         let mut source_ports = 0;
         let mut occurrences = ExplicitIndexOccurrences::default();
+        let mut has_branches = false;
         for (factor, source) in sources.iter().enumerate() {
             offsets.push(source_ports);
             source_ports += source.rank();
@@ -222,6 +223,7 @@ impl ProductPlan {
             }
             let history = source.explicit_index_occurrences()?;
             occurrences.selected_pair |= history.selected_pair;
+            has_branches |= history.has_branch_expr();
             let stream = NamedStream::History(history);
             if let Some(key) = stream.key(0) {
                 cursors.push(Reverse(NamedCursor {
@@ -278,6 +280,13 @@ impl ProductPlan {
             }
             Self::named_group_survivors(&ports, &mut steps, &mut survivors, &mut dual_survivors);
             occurrences.push_product_occurrence(occurrence);
+        }
+        if has_branches {
+            occurrences.set_product_expr(
+                sources
+                    .iter()
+                    .map(|source| source.explicit_index_occurrences().expect("checked above")),
+            );
         }
         let interface = Canonicalized::identity(OrderedStructure::from_sorted_slots(
             survivors.into_iter().chain(dual_survivors),

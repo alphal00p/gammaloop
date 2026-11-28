@@ -841,12 +841,20 @@ abstract index, and dual orientation. Products contract matching dual slots; add
 expose compatible external structure. `chain`, `trace`, `dot`, metrics, and bracket-like syntax
 are parser-owned shorthands rather than arbitrary opaque functions.
 
-Index canonicalization temporarily gives composite dimensions such as `Nc^2-1`
-reversible symbols so the tensor parser can recognize their slots. Each symbol
-stores its defining expression inside an `idenso::representation_dimension`
-wrapper in Symbolica user data. Canonicalization restores only those dimension
-payloads afterward; separately cooked spectator functions remain cooked. This
-preserves formal dimensions without expanding the graph numerator.
+Spenso parses composite dimensions such as `Nc^2-1` natively: `Dimension::Expr`
+holds a `CompositeDimension`, which interns a sum, product or exact integer
+power of real rational numbers and plain symbols. Its conversion and its serde
+and bincode decoding enforce that form, so a bare number or symbol is always a
+concrete or symbolic dimension. Inference, canonicalization, antisymmetric pruning and color
+simplification therefore recognize these slots without encoding them, and
+canonicalization relabels their contractions while preserving the formal
+dimension and the factorized graph numerator. Within a composite dimension,
+functions, tagged or user-data symbols, normalization callbacks and non-integer
+powers are rejected; a bare symbol is a symbolic dimension whatever its tags,
+which preserves encoded atomic dimension symbols.
+Explicit reversible dimension cooking remains available to callers that need
+portable atomic dimension symbols; dimension mapping keeps a native source
+dimension native.
 
 `UndoShorthands` selects Spenso `ShorthandParsing::Expand` modes, parses a symbolic network, and
 executes it to reconstruct explicit tensor products with fresh parse-local dummies. The
@@ -865,7 +873,11 @@ remain opaque.
 Index wrapping is an ownership operation. `list_dangling` discovers external slots through the
 shared parser's structure-only construction; `wrap_indices(scope, dummies_only=True)` scopes non-external explicit indices; its default scopes all explicit indices while leaving unresolved
 open-port markers intact. Independently created expressions should be wrapped before multiplication when
-same-spelled dummy names must not contract.
+same-spelled dummy names must not contract. The tensor operands of `spenso::dot` write an
+explicit contraction: index history counts it, and wrapping, renaming and scalar multiplication
+scope or rename it like any other pair, while Scalar metadata keeps its index-shaped data.
+Wrapping that would change no index, interface or history entry returns the tensor with its
+established regional and raw-port proofs shared rather than projected again.
 Unbound chain endpoints do not yet have named indices, so `list_dangling`
 rejects them. Scalar metadata stays opaque to that check.
 
@@ -947,8 +959,12 @@ pairs survive cloning and archive round trips even when the payload is `0` or
 serialized. These are trusted GammaLoop state files: decode trusts the stored
 metadata without observing the payload again, consistently with Symbolica's Atom
 decoder, which is not safe for untrusted bytes. A fixed eight-byte magic
-(`d9 49 44 45 4e 53 4f 00`) precedes version `1`. Legacy or unknown formats are
-rejected before their bytes can become an Atom allocation length. Explicit indexed
+(`d9 49 44 45 4e 53 4f 00`) precedes the format version. Version 2 added the
+retained regional interfaces and raw leaf ports. Version 3, the current format,
+keeps that layout and adds native composite slot dimensions (`Dimension::Expr`),
+producer-scoped private indices, and factored branch occurrence histories. Legacy or unknown formats, including
+versions 1 and 2, are rejected before their bytes can become an Atom allocation
+length. Explicit indexed
 slots were introduced in GammaLoop full-state version 21. Other runtime fields
 can require later state versions;
 #link("architecture-current.typ#persistence-compatibility-contract")[GammaLoop's persistence contract]

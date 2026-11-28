@@ -54,7 +54,7 @@ impl TensorProofs {
                 AtomView::Add(_) | AtomView::Mul(_) | AtomView::Pow(_) => true,
                 AtomView::Fun(function) => {
                     let head = function.get_symbol();
-                    if head.is_scalar() {
+                    if SPENSO_TAG.is_scalar_metadata(head) {
                         continue;
                     }
                     composition::is_composite_head(head, &SPENSO_TAG)
@@ -351,7 +351,7 @@ impl SymbolicTensor<PartialStructure> {
                 .map_admitted_expression(
                     |value| {
                         if matches!(value, AtomView::Fun(function)
-                            if function.get_symbol().is_scalar())
+                            if SPENSO_TAG.is_scalar_metadata(function.get_symbol()))
                         {
                             return Ok(Some(value.to_owned()));
                         }

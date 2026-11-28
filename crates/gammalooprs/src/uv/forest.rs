@@ -395,14 +395,8 @@ impl Forest {
 
             if retained_prefactor.is_none() {
                 let overall = SymbolicTensor::infer_indexed(graph.overall_factor.clone())?;
-                retained_prefactor = Some(
-                    graph
-                        .global_prefactor
-                        .projector
-                        .clone()
-                        .multiply(graph.global_prefactor.num.clone())?
-                        .multiply(overall)?,
-                );
+                retained_prefactor =
+                    Some(graph.global_prefactor.scoped_product()?.multiply(overall)?);
             }
             let prefactor = retained_prefactor
                 .as_ref()

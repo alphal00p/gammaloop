@@ -21,7 +21,7 @@ use idenso::tensor::SymbolicTensor;
 use idenso::tensor::composition;
 use idenso::tensor::inference::{InterfaceInference, TensorInferenceError};
 use idenso::{CookMode, CookSettings};
-use linnet::half_edge::involution::Flow;
+use linnet::half_edge::involution::{EdgeIndex, Flow};
 use linnet::half_edge::subgraph::{InternalSubGraph, SuBitGraph, SubSetLike};
 use linnet::half_edge::{HedgeGraph, NodeIndex};
 use linnet::permutation::Permutation;
@@ -38,6 +38,7 @@ use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
 use spenso::structure::partial::{PartialIndex, PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
 use spenso::structure::slot::{IsAbstractSlot, ParseableAind, SlotMatch, SlotMatcher};
+use spenso::symbolica_init::SymbolicaInitLazy;
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol, UserData};
 use symbolica::graph::{GenerationSettings, Graph, HalfEdge};
 use symbolica::symbol;
@@ -1477,12 +1478,18 @@ pub(crate) struct Generator {
     numerators: Arc<NumeratorCache>,
 }
 
+type ScopedNumeratorPair = (
+    SymbolicTensor<PartialStructure>,
+    SymbolicTensor<PartialStructure>,
+);
+
 /// Localized factors depend on the immutable model and their index assignment,
-/// not on the rest of the diagram. Keep them for this generator's lifetime.
+/// not on the rest of the diagram. Keep them and their owner-scoped counterparts
+/// for this generator's lifetime.
 #[derive(Default)]
 struct NumeratorCache {
-    interactions: RwLock<HashMap<InteractionNumeratorKey, SymbolicTensor<PartialStructure>>>,
-    propagators: RwLock<HashMap<PropagatorNumeratorKey, SymbolicTensor<PartialStructure>>>,
+    interactions: RwLock<HashMap<InteractionNumeratorKey, ScopedNumeratorPair>>,
+    propagators: RwLock<HashMap<PropagatorNumeratorKey, ScopedNumeratorPair>>,
     projectors: RwLock<HashMap<ProjectorNumeratorKey, SymbolicTensor<PartialStructure>>>,
     interaction_templates: RwLock<HashMap<InteractionNumeratorKey, Arc<NumeratorTemplate>>>,
     propagator_templates: RwLock<HashMap<ParticleId, Arc<NumeratorTemplate>>>,
@@ -1495,10 +1502,28 @@ enum NumeratorTemplate {
     Admitted {
         tensor: Box<SymbolicTensor<PartialStructure>>,
         labels: NumeratorSourceLabels,
+        unchanged_when_scoped: bool,
     },
 }
 
 impl NumeratorTemplate {
+    fn probe_scope() -> Symbol {
+        static SYMBOL: LazyLock<Symbol> =
+            LazyLock::new(|| symbol!("feynkit_generator::template_probe_scope"));
+        *SymbolicaInitLazy::new(&SYMBOL)
+    }
+
+    pub(super) fn is_unchanged_when_scoped(
+        tensor: &SymbolicTensor<PartialStructure>,
+    ) -> Result<bool, DiagramError> {
+        let probe_scope = Self::probe_scope();
+        let probe = tensor.wrap_indices(probe_scope, true)?;
+        Ok(probe == *tensor
+            && probe.explicit_indices()?.all(|index| {
+                !matches!(index, AbstractIndex::Scoped(scoped) if scoped.scope() == probe_scope)
+            }))
+    }
+
     fn supports(expression: &Atom) -> bool {
         if !InterfaceInference::normalization_is_intrinsic(expression.as_view()) {
             return false;
@@ -1654,9 +1679,11 @@ impl NumeratorTemplate {
             .renamed_indices(&HashMap::new())
             .map_err(DiagramError::from)?;
         let source_labels = NumeratorInterface::source_labels(&tensor)?;
+        let unchanged_when_scoped = Self::is_unchanged_when_scoped(&tensor)?;
         Ok(Self::Admitted {
             tensor: Box::new(tensor),
             labels: source_labels,
+            unchanged_when_scoped,
         })
     }
 
@@ -1664,7 +1691,7 @@ impl NumeratorTemplate {
         &self,
         instantiation: &NumeratorInstantiation<'_>,
     ) -> Result<SymbolicTensor<PartialStructure>, GenerationError> {
-        let Self::Admitted { tensor, labels } = self else {
+        let Self::Admitted { tensor, labels, .. } = self else {
             unreachable!("dynamic rules are constructed at their actual owner")
         };
         instantiation.bind_tensor_with_labels(tensor, labels)
@@ -3615,7 +3642,8 @@ impl Generator {
                 owner: NumeratorOwner::Vertex(vertex.0),
                 legs: &legs,
             };
-            vertices.push((vertex, self.interaction_numerator(rule_id, &instantiation)?));
+            let (numerator, scoped) = self.interaction_numerator_pair(rule_id, &instantiation)?;
+            vertices.push((vertex, numerator, scoped));
         }
         let mut edges = Vec::new();
         for (edge, _, data) in diagram
@@ -3628,9 +3656,10 @@ impl Generator {
                     .expect("internal edge endpoint")
                     .0
             });
-            edges.push((edge, self.edge_numerator(data.particle, edge.0, hedges)?));
+            let (numerator, scoped) = self.edge_numerator_pair(data.particle, edge.0, hedges)?;
+            edges.push((edge, numerator, scoped));
         }
-        Ok(diagram.with_numerator_fragments(vertices, edges)?)
+        Ok(diagram.with_prescoped_numerator_fragments(vertices, edges)?)
     }
 
     fn external_state_projector(
@@ -3898,24 +3927,33 @@ impl Generator {
         }
     }
 
+    #[cfg(test)]
     fn interaction_numerator(
         &self,
         rule_id: VertexRuleId,
         instantiation: &NumeratorInstantiation<'_>,
     ) -> Result<SymbolicTensor<PartialStructure>, GenerationError> {
+        Ok(self.interaction_numerator_pair(rule_id, instantiation)?.0)
+    }
+
+    fn interaction_numerator_pair(
+        &self,
+        rule_id: VertexRuleId,
+        instantiation: &NumeratorInstantiation<'_>,
+    ) -> Result<ScopedNumeratorPair, GenerationError> {
         let key = InteractionNumeratorKey {
             rule: rule_id,
             owner: instantiation.owner,
             legs: instantiation.legs.to_vec(),
         };
-        if let Some(numerator) = self
+        if let Some(pair) = self
             .numerators
             .interactions
             .read()
             .expect("numerator cache was poisoned; its retained tensors cannot be reused")
             .get(&key)
         {
-            return Ok(numerator.clone());
+            return Ok(pair.clone());
         }
         let legs = instantiation
             .legs
@@ -3931,23 +3969,43 @@ impl Generator {
             })
             .collect::<Vec<_>>();
         let template = self.interaction_template(rule_id, legs)?;
-        let numerator = match &*template {
-            NumeratorTemplate::Dynamic => NumeratorInterface::admit(
-                self.interaction_expression(rule_id, instantiation)?,
-                None,
-            )?,
-            NumeratorTemplate::Admitted { .. } => template.instantiate(instantiation)?,
-        }
+        let (numerator, unchanged_when_scoped) = match &*template {
+            NumeratorTemplate::Dynamic => (
+                NumeratorInterface::admit(
+                    self.interaction_expression(rule_id, instantiation)?,
+                    None,
+                )?,
+                false,
+            ),
+            NumeratorTemplate::Admitted {
+                unchanged_when_scoped,
+                ..
+            } => (template.instantiate(instantiation)?, *unchanged_when_scoped),
+        };
         // Raw rules declare no axis order. Named interfaces use the same
         // canonical convention after actual-owner admission and template
         // transport; leaf argument order continues to specify the tensor.
-        .canonicalize_named_interface();
+        let numerator = numerator.canonicalize_named_interface();
+        let scoped = if unchanged_when_scoped {
+            numerator.clone()
+        } else {
+            let scope = match instantiation.owner {
+                NumeratorOwner::Vertex(vertex) => {
+                    symbols::vertex_numerator_scope(NodeIndex(vertex))
+                }
+                NumeratorOwner::Edge(edge) => symbols::edge_numerator_scope(EdgeIndex(edge)),
+            };
+            numerator
+                .wrap_indices(scope, true)
+                .map_err(DiagramError::from)?
+        };
+        let pair = (numerator, scoped);
         self.numerators
             .interactions
             .write()
             .expect("numerator cache was poisoned; its retained tensors cannot be reused")
-            .insert(key, numerator.clone());
-        Ok(numerator)
+            .insert(key, pair.clone());
+        Ok(pair)
     }
 
     fn interaction_template(
@@ -3992,13 +4050,16 @@ impl Generator {
         let template = if let Some(base) = base {
             match &*base {
                 NumeratorTemplate::Dynamic => NumeratorTemplate::Dynamic,
-                NumeratorTemplate::Admitted { tensor, labels } => {
+                NumeratorTemplate::Admitted { tensor, labels, .. } => {
                     let specialized = instantiation.bind_tensor_with_labels(tensor, labels)?;
+                    let unchanged_when_scoped =
+                        NumeratorTemplate::is_unchanged_when_scoped(&specialized)?;
                     // Momentum aliases can erase the payload. Keep the admitted
                     // rule's complete label universe for its retained metadata.
                     NumeratorTemplate::Admitted {
                         tensor: Box::new(specialized),
                         labels: labels.clone(),
+                        unchanged_when_scoped,
                     }
                 }
             }
@@ -4064,25 +4125,35 @@ impl Generator {
         })
     }
 
+    #[cfg(test)]
     fn edge_numerator(
         &self,
         particle_id: ParticleId,
         edge: usize,
         hedges: [usize; 2],
     ) -> Result<SymbolicTensor<PartialStructure>, GenerationError> {
+        Ok(self.edge_numerator_pair(particle_id, edge, hedges)?.0)
+    }
+
+    fn edge_numerator_pair(
+        &self,
+        particle_id: ParticleId,
+        edge: usize,
+        hedges: [usize; 2],
+    ) -> Result<ScopedNumeratorPair, GenerationError> {
         let key = PropagatorNumeratorKey {
             particle: particle_id,
             edge,
             hedges,
         };
-        if let Some(numerator) = self
+        if let Some(pair) = self
             .numerators
             .propagators
             .read()
             .expect("numerator cache was poisoned; its retained tensors cannot be reused")
             .get(&key)
         {
-            return Ok(numerator.clone());
+            return Ok(pair.clone());
         }
         let particle = self.model.particle_by_id(particle_id)?;
         let (propagator, reversed) = self.propagator_numerator(particle)?;
@@ -4145,20 +4216,37 @@ impl Generator {
                     .or_insert_with(|| Arc::new(template)),
             )
         };
-        let numerator = match &*template {
-            NumeratorTemplate::Dynamic => NumeratorInterface::admit(
-                instantiation.propagator_expression(&propagator, particle.color)?,
-                None,
-            )?,
-            NumeratorTemplate::Admitted { .. } => template.instantiate(&instantiation)?,
-        }
-        .canonicalize_named_interface();
+        let (numerator, unchanged_when_scoped) = match &*template {
+            NumeratorTemplate::Dynamic => (
+                NumeratorInterface::admit(
+                    instantiation.propagator_expression(&propagator, particle.color)?,
+                    None,
+                )?,
+                false,
+            ),
+            NumeratorTemplate::Admitted {
+                unchanged_when_scoped,
+                ..
+            } => (
+                template.instantiate(&instantiation)?,
+                *unchanged_when_scoped,
+            ),
+        };
+        let numerator = numerator.canonicalize_named_interface();
+        let scoped = if unchanged_when_scoped {
+            numerator.clone()
+        } else {
+            numerator
+                .wrap_indices(symbols::edge_numerator_scope(EdgeIndex(edge)), true)
+                .map_err(DiagramError::from)?
+        };
+        let pair = (numerator, scoped);
         self.numerators
             .propagators
             .write()
             .expect("numerator cache was poisoned; its retained tensors cannot be reused")
-            .insert(key, numerator.clone());
-        Ok(numerator)
+            .insert(key, pair.clone());
+        Ok(pair)
     }
 }
 

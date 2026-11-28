@@ -16,6 +16,7 @@ use spenso::structure::{
     dimension::Dimension,
     representation::{Minkowski, RepName},
 };
+use std::convert::Infallible;
 use symbolica::{
     atom::{Atom, AtomCore, AtomView, Symbol},
     function, symbol,
@@ -66,22 +67,24 @@ pub fn evaluate_overall_factor(factor: AtomView<'_>) -> Atom {
 
 /// Application data access is supplied by callers; the selection rules are shared.
 pub trait GraphExpressions<E, V> {
+    /// The product of the selected fragments as an [`Atom`]; see
+    /// [`Self::try_fold_numerator`] for the selection rules and an example.
     fn numerator_of<S: SubGraphLike + SubSetOps>(
         &self,
         subgraph: &S,
         without: &S,
         vertex_numerator: impl Fn(NodeIndex, &V) -> Atom,
-        edge_numerator: impl Fn(&E) -> Atom,
+        edge_numerator: impl Fn(EdgeIndex, &E) -> Atom,
         is_dummy: impl Fn(&E) -> bool,
     ) -> Atom {
         match self.try_fold_numerator(
             subgraph,
             without,
             Atom::one(),
-            vertex_numerator,
-            edge_numerator,
+            |node, vertex| Ok(vertex_numerator(node, vertex)),
+            |edge_id, edge| Ok(edge_numerator(edge_id, edge)),
             is_dummy,
-            |left, right| Ok::<_, std::convert::Infallible>(left * right),
+            |left, right| Ok::<_, Infallible>(left * right),
         ) {
             Ok(numerator) => numerator,
             Err(never) => match never {},
@@ -90,14 +93,52 @@ pub trait GraphExpressions<E, V> {
 
     /// Compose selected local fragments without erasing their owning value type.
     /// Selection and dummy-edge rules are identical for source atoms and retained tensors.
+    /// Each fragment is produced from its graph element and identifier, so a caller
+    /// can keep the private contractions of separately written fragments apart.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error of a fragment callback or of `product`.
+    ///
+    /// ```
+    /// use feynkit_graph::expressions::GraphExpressions;
+    /// use linnet::half_edge::HedgeGraph;
+    /// use linnet::half_edge::builder::HedgeGraphBuilder;
+    /// use linnet::half_edge::involution::Orientation;
+    /// use linnet::half_edge::subgraph::SuBitGraph;
+    ///
+    /// let mut builder = HedgeGraphBuilder::new();
+    /// let [a, b] = [2, 3].map(|factor| builder.add_node(factor));
+    /// builder.add_edge(a, b, 5, Orientation::Default);
+    /// let graph: HedgeGraph<i64, i64> = builder.build();
+    /// let full: SuBitGraph = graph.full_filter();
+    /// // Every fragment keeps its owner, here as a labelled list entry.
+    /// let fragments = graph.try_fold_numerator(
+    ///     &full,
+    ///     &graph.empty_subgraph(),
+    ///     Vec::new(),
+    ///     |node, factor| Ok::<_, String>(vec![("vertex", node.0, *factor)]),
+    ///     |edge, factor| Ok(vec![("edge", edge.0, *factor)]),
+    ///     |_| false,
+    ///     |mut left, right| {
+    ///         left.extend(right);
+    ///         Ok(left)
+    ///     },
+    /// )?;
+    /// assert_eq!(
+    ///     fragments,
+    ///     [("vertex", a.0, 2), ("vertex", b.0, 3), ("edge", 0, 5)]
+    /// );
+    /// # Ok::<(), String>(())
+    /// ```
     #[allow(clippy::too_many_arguments)]
     fn try_fold_numerator<S: SubGraphLike + SubSetOps, N, Error>(
         &self,
         subgraph: &S,
         without: &S,
         unit: N,
-        vertex_numerator: impl Fn(NodeIndex, &V) -> N,
-        edge_numerator: impl Fn(&E) -> N,
+        vertex_numerator: impl Fn(NodeIndex, &V) -> Result<N, Error>,
+        edge_numerator: impl Fn(EdgeIndex, &E) -> Result<N, Error>,
         is_dummy: impl Fn(&E) -> bool,
         product: impl FnMut(N, N) -> Result<N, Error>,
     ) -> Result<N, Error>;
@@ -119,8 +160,8 @@ impl<E, V, H> GraphExpressions<E, V> for HedgeGraph<E, V, H> {
         subgraph: &S,
         without: &S,
         unit: N,
-        vertex_numerator: impl Fn(NodeIndex, &V) -> N,
-        edge_numerator: impl Fn(&E) -> N,
+        vertex_numerator: impl Fn(NodeIndex, &V) -> Result<N, Error>,
+        edge_numerator: impl Fn(EdgeIndex, &E) -> Result<N, Error>,
         is_dummy: impl Fn(&E) -> bool,
         mut product: impl FnMut(N, N) -> Result<N, Error>,
     ) -> Result<N, Error> {
@@ -130,15 +171,15 @@ impl<E, V, H> GraphExpressions<E, V> for HedgeGraph<E, V, H> {
             seen.add(node);
         }
         let selected = subgraph.subtract(without);
-        for (pair, _, edge) in self.iter_edges_of(&selected) {
+        for (pair, edge_id, edge) in self.iter_edges_of(&selected) {
             if let HedgePair::Paired { source, sink } = pair {
                 for node in [self.node_id(source), self.node_id(sink)] {
                     if !seen[node] {
                         seen.add(node);
-                        numerator = product(numerator, vertex_numerator(node, &self[node]))?;
+                        numerator = product(numerator, vertex_numerator(node, &self[node])?)?;
                     }
                 }
-                numerator = product(numerator, edge_numerator(edge.data))?;
+                numerator = product(numerator, edge_numerator(edge_id, edge.data)?)?;
             }
         }
         let unseen = !seen;
@@ -149,7 +190,7 @@ impl<E, V, H> GraphExpressions<E, V> for HedgeGraph<E, V, H> {
                 .iter_crown(node)
                 .all(|hedge| subgraph.includes(&hedge) || is_dummy(&self[self[&hedge]]))
             {
-                numerator = product(numerator, vertex_numerator(node, &self[node]))?;
+                numerator = product(numerator, vertex_numerator(node, &self[node])?)?;
             }
         }
         Ok(numerator)
@@ -214,7 +255,8 @@ impl PropagatorSymbols {
 
 impl crate::FeynmanDiagram {
     /// Construct the selected local numerator using the same boundary and
-    /// exclusion rules as GammaLoop. Diagram-wide factors remain separate.
+    /// exclusion rules as GammaLoop. Each fragment owns the contractions it
+    /// closes, as in [`Self::numerator`]. Diagram-wide factors remain separate.
     pub fn numerator_of<S: SubGraphLike + SubSetOps>(
         &self,
         subgraph: &S,
@@ -223,18 +265,18 @@ impl crate::FeynmanDiagram {
         idenso::tensor::SymbolicTensor<spenso::structure::partial::PartialStructure>,
         crate::DiagramError,
     > {
-        Ok(self.graph.try_fold_numerator(
+        self.graph.try_fold_numerator(
             subgraph,
             without,
             SymbolicTensor::from_produced_parts(
                 Atom::one(),
                 PartialStructure::from_logical_slots([]),
             )?,
-            |_, vertex| vertex.numerator.clone(),
-            |edge| edge.numerator.clone(),
+            |node, vertex| vertex.scoped_numerator(node),
+            |edge_id, edge| edge.scoped_numerator(edge_id),
             |edge| edge.is_dummy,
-            |left, right| left.multiply(&right),
-        )?)
+            |left, right| Ok(left.multiply(&right)?),
+        )
     }
 
     pub fn denominator_of<S: SubGraphLike>(
@@ -376,9 +418,42 @@ mod tests {
             selected,
             without,
             |_, n| Atom::num(*n),
-            |e| Atom::num(e.0),
+            |_, e| Atom::num(e.0),
             |e| e.1,
         )
+    }
+
+    #[test]
+    fn fragment_callbacks_receive_their_element_identifiers() {
+        let graph = graph();
+        let owner = |kind: &str, id: usize| Atom::var(symbol!(&format!("fragment_{kind}_{id}")));
+        let mut first: SuBitGraph = graph.empty_subgraph();
+        first.add(graph[&EdgeIndex(1)].1);
+        let numerator = graph.numerator_of(
+            &first,
+            &graph.empty_subgraph(),
+            |node, _| owner("vertex", node.0),
+            |edge, _| owner("edge", edge.0),
+            |e| e.1,
+        );
+        let nodes = [Hedge(2), Hedge(3)].map(|hedge| graph.node_id(hedge).0);
+        assert_eq!(
+            numerator,
+            owner("vertex", nodes[0]) * owner("vertex", nodes[1]) * owner("edge", 1)
+        );
+        // The fallible fold stops at the first failing fragment.
+        assert_eq!(
+            graph.try_fold_numerator(
+                &graph.full_filter(),
+                &graph.empty_subgraph(),
+                Atom::one(),
+                |_, n| Ok(Atom::num(*n)),
+                |edge, _| Err(edge),
+                |e| e.1,
+                |left, right| Ok(left * right),
+            ),
+            Err(EdgeIndex(0))
+        );
     }
 
     #[test]
@@ -431,7 +506,7 @@ mod tests {
                         Atom::one()
                     }
                 },
-                |edge| Atom::num(edge.0),
+                |_, edge| Atom::num(edge.0),
                 |edge| edge.1,
             )
         };

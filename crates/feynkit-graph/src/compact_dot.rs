@@ -600,12 +600,16 @@ fn parse_blob_range(value: &str) -> Option<RangeInclusive<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use idenso::color::CS;
+    use idenso::representations::ColorAdjoint;
     use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
+    use spenso::structure::dimension::Dimension;
     use spenso::structure::partial::PartialIndex;
     use spenso::structure::representation::LibraryRep;
     use spenso::structure::slot::IsAbstractSlot;
     use spenso::tensor_symbol;
-    use symbolica::{function, parse};
+    use symbolica::atom::Symbol;
+    use symbolica::{function, parse, symbol};
 
     #[test]
     fn compact_dot_resolves_short_names_in_numerators() {
@@ -646,6 +650,171 @@ mod tests {
         )
         .unwrap();
         assert!(restored.projector().same_value(&expected));
+    }
+
+    #[test]
+    fn compact_short_names_keep_composite_private_contractions_apart() {
+        let model = Arc::new(
+            Model::from_json(include_str!(
+                "../../feynkit-model/tests/fixtures/scalars_2p_3p.json"
+            ))
+            .unwrap(),
+        );
+        // Short names resolve model scalars, `dim`, `Nc` and tensor heads. Each
+        // independently written piece closes the label 7 in composite
+        // dimensions, so every piece overlaps another one.
+        let closed = |slot: &str| format!("P(0, {slot}) * P(1, {slot})");
+        let lorentz_source = closed("mink(dim - 2*eps, 7)");
+        let adjoint_source = closed("coad(Nc^2 - 1, 7)");
+        let prefactor_source = format!("SCALAR_COUPLING * {lorentz_source} * {adjoint_source}");
+        let projector_source =
+            format!("{lorentz_source} * {adjoint_source} * P(2, coad(Nc^2 - 1, 8))");
+        let port_source = r#"[\"coad(Nc^2 - 1, 8)\"]"#;
+        let input = format!(
+            r#"digraph composite_private {{
+            graph [num="{prefactor_source}" projector="{projector_source}" projector_interface="{port_source}"];
+            ext [style=invis];
+            a [num="{lorentz_source}"];
+            b [num="{adjoint_source}"];
+            ext -> a [id=0 particle=scalar_1];
+            a -> b [id=1 particle=scalar_1 num="lam * {lorentz_source} * {adjoint_source}"];
+            b -> ext [id=2 particle=scalar_1];
+        }}"#
+        );
+        let (diagram, source) = FeynmanDiagram::from_compact_dot(
+            Arc::clone(&model),
+            DotGraph::from_string(&input).unwrap(),
+        )
+        .unwrap();
+
+        let eps = Atom::var(symbol!("feynkit_graph::eps"));
+        let lorentz = Minkowski {}.new_rep(
+            Dimension::try_from((Atom::var(symbols::dimension()) - Atom::num(2) * &eps).as_view())
+                .unwrap(),
+        );
+        let adjoint = ColorAdjoint {}.new_rep(
+            Dimension::try_from((Atom::var(CS.nc).pow(Atom::num(2)) - Atom::num(1)).as_view())
+                .unwrap(),
+        );
+        assert!(matches!(lorentz.dim, Dimension::Expr(_)));
+        assert!(matches!(adjoint.dim, Dimension::Expr(_)));
+        let private = |owner: Option<Symbol>| {
+            owner.map_or_else(
+                || Atom::num(7),
+                |scope| function!(AbstractIndex::scope_symbol(), Atom::var(scope), 7),
+            )
+        };
+        let pair = |slot: Atom| {
+            function!(symbols::external_momentum(), 0, &slot)
+                * function!(symbols::external_momentum(), 1, &slot)
+        };
+        let lorentz_pair = |owner| pair(lorentz.to_symbolic([private(owner)]));
+        let adjoint_pair = |owner| pair(adjoint.to_symbolic([private(owner)]));
+        let lam = Atom::var(symbol!("UFO::lam"));
+        let coupling = Atom::var(symbol!("UFO::SCALAR_COUPLING"));
+        let port = function!(
+            symbols::external_momentum(),
+            2,
+            adjoint.to_symbolic([Atom::num(8)])
+        );
+
+        // Every piece is retained as written. Admission encodes composite
+        // dimensions portably, so compare source notation and admitted ports.
+        let source_of =
+            |tensor: &SymbolicTensor<PartialStructure>| NumeratorInterface::export(tensor).0;
+        let vertex = |name: &str| {
+            let (id, vertex) = diagram
+                .vertices()
+                .find(|(_, vertex)| vertex.name == name)
+                .unwrap();
+            (NodeIndex(id.0), vertex)
+        };
+        let (a, vertex_a) = vertex("a");
+        let (b, vertex_b) = vertex("b");
+        let edge = EdgeIndex(source.edges()[1].0);
+        let edge_ab = &diagram.underlying()[edge].numerator;
+        assert_eq!(source_of(&vertex_a.numerator), lorentz_pair(None));
+        assert_eq!(source_of(&vertex_b.numerator), adjoint_pair(None));
+        assert_eq!(
+            source_of(edge_ab),
+            &lam * lorentz_pair(None) * adjoint_pair(None)
+        );
+        assert_eq!(
+            source_of(diagram.numerator_prefactor()),
+            &coupling * lorentz_pair(None) * adjoint_pair(None)
+        );
+        assert_eq!(
+            source_of(diagram.projector()),
+            lorentz_pair(None) * adjoint_pair(None) * &port
+        );
+        let ports = NumeratorInterface::admit(port.clone(), None)
+            .unwrap()
+            .structure()
+            .logical_slots();
+        assert_eq!(diagram.projector().structure().logical_slots(), ports);
+        assert!(vertex_a.numerator.multiply(edge_ab).is_err());
+        assert!(
+            diagram
+                .numerator_prefactor()
+                .multiply(diagram.projector())
+                .is_err()
+        );
+
+        // Each producer owns the contractions it closes.
+        let [scope_a, scope_b, scope_edge] = [
+            symbols::vertex_numerator_scope(a),
+            symbols::vertex_numerator_scope(b),
+            symbols::edge_numerator_scope(edge),
+        ];
+        let aggregate = lorentz_pair(Some(scope_a))
+            * adjoint_pair(Some(scope_b))
+            * &lam
+            * lorentz_pair(Some(scope_edge))
+            * adjoint_pair(Some(scope_edge));
+        assert!(diagram.numerator().is_scalar());
+        assert_eq!(source_of(diagram.numerator()), aggregate);
+        let [prefactor, projector] = [
+            (
+                diagram.numerator_prefactor(),
+                symbols::numerator_prefactor_scope(),
+            ),
+            (diagram.projector(), symbols::projector_scope()),
+        ]
+        .map(|(tensor, scope)| tensor.wrap_indices(scope, true).unwrap());
+        let complete = diagram
+            .numerator()
+            .multiply(&prefactor)
+            .unwrap()
+            .multiply(&projector)
+            .unwrap();
+        assert_eq!(complete.structure().logical_slots(), ports);
+        assert_eq!(
+            source_of(&complete),
+            &aggregate
+                * &coupling
+                * lorentz_pair(Some(symbols::numerator_prefactor_scope()))
+                * adjoint_pair(Some(symbols::numerator_prefactor_scope()))
+                * lorentz_pair(Some(symbols::projector_scope()))
+                * adjoint_pair(Some(symbols::projector_scope()))
+                * &port
+        );
+
+        // DOT and JSON exports, and short-name JSON input, restore the diagram.
+        let json = diagram.to_json().unwrap();
+        let mut snapshot = diagram.serde_view();
+        snapshot.numerator_prefactor = prefactor_source;
+        snapshot.projector = projector_source;
+        snapshot.projector_interface = Some(vec!["coad(Nc^2 - 1, 8)".into()]);
+        for restored in [
+            FeynmanDiagram::from_dot(Arc::clone(&model), &diagram.to_dot().unwrap()),
+            FeynmanDiagram::from_json(Arc::clone(&model), &json),
+            FeynmanDiagram::from_json(model, &serde_json::to_string(&snapshot).unwrap()),
+        ] {
+            let restored = restored.unwrap();
+            assert_eq!(restored.to_json().unwrap(), json);
+            assert_eq!(source_of(restored.numerator()), aggregate);
+            assert_eq!(restored.projector().structure().logical_slots(), ports);
+        }
     }
 
     #[test]
