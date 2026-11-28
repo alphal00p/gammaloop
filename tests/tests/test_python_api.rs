@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 
 use color_eyre::Result;
 use color_eyre::eyre::eyre;
-use gammaloop_integration_tests::new_test_artifact_dir;
+use gammaloop_integration_tests::{new_test_artifact_dir, workspace_root};
 use serde_json::Value as JsonValue;
 
 const JSON_SENTINEL: &str = "__GL_JSON__";
