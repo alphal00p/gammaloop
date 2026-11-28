@@ -506,13 +506,18 @@ impl PreparedSearch {
     ) -> Result<Option<PreparedDiagram>, GenerationError> {
         // Hooks have already accepted this member. Its transformed images may have been
         // rejected, so only the later fold over accepted members may assign multiplicity.
-        let multiplicity = if self.request.has_pruning_hooks() {
+        let sewn_pair_orbit = if self.request.has_pruning_hooks() {
             1
         } else if let Some(multiplicity) = self.externals.sewn_pair_orbit(&compact) {
             multiplicity
         } else {
             return Ok(None);
         };
+        // Symmetrized amplitude legs are interchangeable in the query and in the views that
+        // hooks see, so this one member stands for every labelling of its orbit.
+        let multiplicity = sewn_pair_orbit
+            .checked_mul(self.externals.interchangeable_leg_permutations()?)
+            .ok_or(GenerationError::ArithmeticOverflow("orbit multiplicity"))?;
         let aut = compact.symmetry_factor()?;
         let graph = self.externals.graph(&compact, &self.signatures);
         let Some(input) = generator.diagram_input(
