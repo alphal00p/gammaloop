@@ -1,0 +1,349 @@
+//! Pruning of the topology search: external-only particles and the automatic
+//! vertex bound.
+//!
+//! A particle with `propagating: false` (UFO's "not a propagator", the BRST
+//! sources of a renormalisation model) may appear only on external legs.
+//! Every vertex leg of such a particle must therefore be an external leg of
+//! the process: vertex signatures that need more of them than the process
+//! has are removed before enumeration, and partial graphs with an internal
+//! line of such a particle are rejected during it.
+//!
+//! The vertex bound follows from Euler's formula. A connected graph with `E`
+//! external legs, `L` loops and interaction vertices of degrees `d_v` has
+//! `Σ_v (d_v − 2) = 2L − 2 + E`, so the number of vertices of degree at least
+//! three is at most `2L − 2 + E + N_1`, and the number of all vertices is at
+//! most `2L − 2 + E + 2 N_1 + N_2`, with `N_k` the number of `k`-point
+//! vertices. One- and two-point vertices are bounded by the external-only legs
+//! they must carry, or by the upper coupling-order bounds of their rules.
+//! Without one- or two-point vertices nothing is bounded here: the loop bound
+//! of the enumeration already terminates the search.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use feynkit_model::{Model, ParticleId};
+use symbolica::graph::{Graph, HalfEdge};
+
+use super::{EdgeColor, GenerationError, InteractionSignatures, NodeColor};
+use crate::{GenerationFilter, GenerationOptions};
+
+/// The external legs of the process whose particles are external-only,
+/// counted per base particle (the particle entry that represents a species
+/// and its antiparticle in the topology search).
+pub(super) struct ExternalOnlyLegs(BTreeMap<ParticleId, usize>);
+
+impl ExternalOnlyLegs {
+    pub(super) fn new(
+        model: &Model,
+        external_edges: &[(NodeColor, HalfEdge<EdgeColor>)],
+    ) -> Result<Self, GenerationError> {
+        let mut counts = BTreeMap::new();
+        for (_, half_edge) in external_edges {
+            if model
+                .particle_by_id(half_edge.data.particle)?
+                .is_external_only()
+            {
+                *counts.entry(half_edge.data.particle).or_insert(0) += 1;
+            }
+        }
+        Ok(Self(counts))
+    }
+
+    fn total(&self) -> usize {
+        self.0.values().sum()
+    }
+}
+
+impl InteractionSignatures {
+    /// Remove the signatures whose external-only legs cannot all be external
+    /// legs of the process. With `irreducible_loops` (one-particle
+    /// irreducible diagrams with at least one loop) also remove two-point
+    /// signatures with an external-only leg: their other leg would be an
+    /// internal bridge.
+    pub(super) fn retain_external_only_matches(
+        &mut self,
+        model: &Model,
+        available: &ExternalOnlyLegs,
+        irreducible_loops: bool,
+    ) -> Result<(), GenerationError> {
+        let mut rejected = Vec::new();
+        for signature in self.0.keys() {
+            let needed = external_only_legs(model, signature)?;
+            let fits = needed
+                .iter()
+                .all(|(particle, count)| available.0.get(particle).is_some_and(|n| n >= count));
+            if !fits || irreducible_loops && signature.len() == 2 && !needed.is_empty() {
+                rejected.push(signature.clone());
+            }
+        }
+        for signature in rejected {
+            self.0.remove(&signature);
+        }
+        Ok(())
+    }
+
+    /// The base particles of the remaining signatures that are external-only.
+    pub(super) fn external_only_particles(
+        &self,
+        model: &Model,
+    ) -> Result<BTreeSet<ParticleId>, GenerationError> {
+        let mut particles = BTreeSet::new();
+        for signature in self.0.keys() {
+            particles.extend(external_only_legs(model, signature)?.into_keys());
+        }
+        Ok(particles)
+    }
+}
+
+fn external_only_legs(
+    model: &Model,
+    signature: &[HalfEdge<EdgeColor>],
+) -> Result<BTreeMap<ParticleId, usize>, GenerationError> {
+    let mut legs = BTreeMap::new();
+    for half_edge in signature {
+        if model
+            .particle_by_id(half_edge.data.particle)?
+            .is_external_only()
+        {
+            *legs.entry(half_edge.data.particle).or_insert(0) += 1;
+        }
+    }
+    Ok(legs)
+}
+
+/// The particle of a line of an external-only particle between two
+/// interaction vertices of a (partial) topology, if there is one. The search
+/// graph stores base particles on its edges and marks external nodes by their
+/// external data.
+pub(super) fn internal_external_only_line(
+    graph: &Graph<NodeColor, EdgeColor>,
+    external_only: &BTreeSet<ParticleId>,
+) -> Option<ParticleId> {
+    graph
+        .edges()
+        .iter()
+        .find(|edge| {
+            external_only.contains(&edge.data.particle)
+                && graph.nodes()[edge.vertices.0].data.external.is_none()
+                && graph.nodes()[edge.vertices.1].data.external.is_none()
+        })
+        .map(|edge| edge.data.particle)
+}
+
+/// An upper bound on the number of interaction vertices of every graph that
+/// can pass the filters, when the signatures contain one- or two-point
+/// vertices and no explicit bound is given (module documentation). `None`
+/// when no such vertex is present or one of them is unbounded.
+pub(super) fn automatic_vertex_bound(
+    model: &Model,
+    signatures: &InteractionSignatures,
+    options: &GenerationOptions,
+    external_legs: usize,
+    external_only: &ExternalOnlyLegs,
+) -> Result<Option<usize>, GenerationError> {
+    let maxima = coupling_order_maxima(options);
+    // Weighted counts of the low-valent vertices: a one-point vertex counts
+    // twice in the Euler bound.
+    let mut sourced_weight = 0;
+    let mut ordered_weight = 0;
+    // For each bounded order, the smallest positive power of a low-valent rule
+    // counted against it.
+    let mut minimal_powers: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut low_valent = false;
+    for (signature, rules) in &signatures.0 {
+        if signature.len() > 2 {
+            continue;
+        }
+        low_valent = true;
+        let weight = 3 - signature.len();
+        if !external_only_legs(model, signature)?.is_empty() {
+            sourced_weight = sourced_weight.max(weight);
+            continue;
+        }
+        ordered_weight = ordered_weight.max(weight);
+        for rule in rules {
+            let orders = model.vertex_rule_by_id(*rule)?.coupling_orders(model);
+            // Count the rule against the bounded order that allows the
+            // fewest of its vertices.
+            let Some((name, power)) = orders
+                .iter()
+                .filter(|(_, power)| **power > 0)
+                .filter_map(|(name, power)| {
+                    maxima
+                        .get(name.as_str())
+                        .map(|maximum| (name.as_str(), *power, maximum / power))
+                })
+                .min_by_key(|(_, _, count)| *count)
+                .map(|(name, power, _)| (name, power))
+            else {
+                return Ok(None);
+            };
+            let (name, _) = maxima
+                .get_key_value(name)
+                .expect("the order was found among the bounded orders");
+            minimal_powers
+                .entry(name)
+                .and_modify(|minimum| *minimum = (*minimum).min(power))
+                .or_insert(power);
+        }
+    }
+    if !low_valent {
+        return Ok(None);
+    }
+    let ordered_vertices = minimal_powers
+        .iter()
+        .map(|(name, power)| maxima[name] / power)
+        .sum::<usize>();
+    let loops = *options.loop_count().end();
+    let base = (2 * loops + external_legs).saturating_sub(2);
+    Ok(Some(
+        base + sourced_weight * external_only.total() + ordered_weight * ordered_vertices,
+    ))
+}
+
+/// The tightest upper bound of every coupling order over the graph filters.
+fn coupling_order_maxima(options: &GenerationOptions) -> BTreeMap<&str, usize> {
+    let mut maxima: BTreeMap<&str, usize> = BTreeMap::new();
+    for filter in &options.graph_filters {
+        let GenerationFilter::CouplingOrders(required) = filter else {
+            continue;
+        };
+        for (name, (_, maximum)) in required {
+            if let Some(maximum) = maximum {
+                maxima
+                    .entry(name.as_str())
+                    .and_modify(|current| *current = (*current).min(*maximum))
+                    .or_insert(*maximum);
+            }
+        }
+    }
+    maxima
+}
+
+#[cfg(test)]
+mod tests {
+    use feynkit_model::Model;
+    use serde_json::{Value, json};
+
+    use super::super::{InteractionSignatures, ResolvedProcess};
+    use super::{ExternalOnlyLegs, automatic_vertex_bound};
+    use crate::{GenerationFilter, GenerationOptions, GenerationType, Process};
+
+    /// A cubic scalar theory with a one-point and a two-point vertex of
+    /// order `CT`.
+    fn scalar_counterterm_model() -> Model {
+        let definition: Value = json!({
+            "name": "phi3_ct", "restriction": null,
+            "orders": [
+                {"name": "G", "expansion_order": 99, "hierarchy": 1},
+                {"name": "CT", "expansion_order": 99, "hierarchy": 2}
+            ],
+            "parameters": [
+                {"name": "ZERO", "lhablock": null, "lhacode": null, "nature": "internal",
+                 "parameter_type": "real", "value": [0.0, 0.0], "expression": null}
+            ],
+            "particles": [
+                {"pdg_code": 25, "name": "phi", "antiname": "phi", "spin": 1, "color": 1,
+                 "mass": "ZERO", "width": "ZERO", "texname": "phi", "antitexname": "phi",
+                 "charge": 0.0, "ghost_number": 0, "lepton_number": 0, "y_charge": 0}
+            ],
+            "propagators": [
+                {"name": "phi_prop", "particle": "phi", "numerator": "1", "denominator": "P^2"}
+            ],
+            "lorentz_structures": [
+                {"name": "S1", "spins": [1], "structure": "1"},
+                {"name": "S2", "spins": [1, 1], "structure": "1"},
+                {"name": "S3", "spins": [1, 1, 1], "structure": "1"}
+            ],
+            "couplings": [
+                {"name": "GC_G", "expression": "g", "orders": [["G", 1]], "value": null},
+                {"name": "GC_CT2", "expression": "dz", "orders": [["CT", 2]], "value": null},
+                {"name": "GC_CT1", "expression": "dt", "orders": [["CT", 1]], "value": null}
+            ],
+            "vertex_rules": [
+                {"name": "V3", "particles": ["phi", "phi", "phi"], "color_structures": ["1"],
+                 "lorentz_structures": ["S3"], "couplings": [["GC_G"]]},
+                {"name": "V2", "particles": ["phi", "phi"], "color_structures": ["1"],
+                 "lorentz_structures": ["S2"], "couplings": [["GC_CT2"]]}
+            ]
+        });
+        Model::from_json(&definition.to_string()).unwrap()
+    }
+
+    fn bound(model: &Model, options: &GenerationOptions) -> Option<usize> {
+        let process = Process::new(["phi"], ["phi"]);
+        let resolved =
+            ResolvedProcess::new(model, &process, GenerationType::Amplitude, options).unwrap();
+        let external_edges = resolved.external_edges(model).unwrap();
+        let signatures = InteractionSignatures::new(model, options).unwrap();
+        let external_only = ExternalOnlyLegs::new(model, &external_edges).unwrap();
+        automatic_vertex_bound(
+            model,
+            &signatures,
+            options,
+            external_edges.len(),
+            &external_only,
+        )
+        .unwrap()
+    }
+
+    fn ct_at_most(maximum: usize) -> GenerationFilter {
+        GenerationFilter::CouplingOrders([("CT".to_owned(), (0, Some(maximum)))].into())
+    }
+
+    #[test]
+    fn euler_bound_counts_low_valent_vertices_by_their_orders() {
+        let model = scalar_counterterm_model();
+        let one_loop = GenerationOptions::default().with_loop_count(1, 1).unwrap();
+        // Unbounded CT: the two-point vertices cannot be counted.
+        assert_eq!(bound(&model, &one_loop), None);
+        // CT <= 1 removes the CT^2 vertex before enumeration: nothing to bound.
+        assert_eq!(
+            bound(&model, &one_loop.clone().with_graph_filter(ct_at_most(1))),
+            None
+        );
+        // 2 L - 2 + E = 2, plus floor(CT_max / 2) two-point vertices.
+        assert_eq!(
+            bound(&model, &one_loop.clone().with_graph_filter(ct_at_most(3))),
+            Some(3)
+        );
+        assert_eq!(
+            bound(&model, &one_loop.clone().with_graph_filter(ct_at_most(5))),
+            Some(4)
+        );
+
+        // A one-point vertex of power 1 counts twice in the Euler bound.
+        let mut definition: Value = serde_json::to_value(&model).unwrap();
+        definition["vertex_rules"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "V1", "particles": ["phi"], "color_structures": ["1"],
+                "lorentz_structures": ["S1"], "couplings": [["GC_CT1"]]
+            }));
+        let model = Model::from_json(&definition.to_string()).unwrap();
+        // CT power 1 is the smallest: floor(4 / 1) = 4 vertices, weight 2.
+        assert_eq!(
+            bound(&model, &one_loop.with_graph_filter(ct_at_most(4))),
+            Some(2 + 8)
+        );
+    }
+
+    #[test]
+    fn no_bound_without_low_valent_vertices() {
+        let model = Model::from_json(include_str!(
+            "../../../feynkit-model/tests/fixtures/sm.json"
+        ))
+        .unwrap();
+        let options = GenerationOptions::default().with_loop_count(2, 2).unwrap();
+        let process = Process::new(["g"], ["g"]);
+        let resolved =
+            ResolvedProcess::new(&model, &process, GenerationType::Amplitude, &options).unwrap();
+        let external_edges = resolved.external_edges(&model).unwrap();
+        let signatures = InteractionSignatures::new(&model, &options).unwrap();
+        let external_only = ExternalOnlyLegs::new(&model, &external_edges).unwrap();
+        assert_eq!(
+            automatic_vertex_bound(&model, &signatures, &options, 2, &external_only).unwrap(),
+            None
+        );
+    }
+}

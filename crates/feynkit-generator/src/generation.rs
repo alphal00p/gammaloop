@@ -49,9 +49,14 @@ use crate::{
     VertexSelector, grouping, momentum_symbol,
 };
 
+mod grassmann;
 #[cfg(test)]
 #[path = "main_generation_regressions.rs"]
 mod main_generation_regressions;
+mod topology_bounds;
+
+use grassmann::GrassmannContext;
+use topology_bounds::ExternalOnlyLegs;
 
 #[derive(Debug, Error)]
 pub enum GenerationError {
@@ -112,9 +117,37 @@ pub enum GenerationError {
     #[error("invalid generation grouping provenance: {0}")]
     InvalidGroups(String),
     #[error(
-        "fermion flow branches at vertex {vertex} with degree {degree}; branching fermion chains are not supported"
+        "fermion flow branches at vertex {vertex}: it has {degree} spinor legs; a fermion line cannot pass through it, so vertices with more than two spinor legs (four-fermion operators) are not supported"
     )]
     UnsupportedFermionBranching { vertex: usize, degree: usize },
+    #[error(
+        "the Grassmann-odd lines branch at vertex {vertex} (degree {degree}), so the chain sign convention is undefined; use the global Wick sign (grassmann_signs 'auto' or 'wick')"
+    )]
+    GrassmannChainBranching { vertex: usize, degree: usize },
+    #[error(
+        "the Grassmann-odd line through vertex {vertex} does not keep its flow (two fields or two conjugate fields meet there), so the chain sign convention is undefined; use the global Wick sign (grassmann_signs 'auto' or 'wick')"
+    )]
+    GrassmannChainFlow { vertex: usize },
+    #[error(
+        "vertices {vertices:?} are Grassmann odd (odd numbers of odd legs); the sign of a diagram with several odd insertions depends on their order, and two equal ones exchanged by a symmetry make it vanish: generate with at most one odd insertion"
+    )]
+    GrassmannOddInsertions { vertices: Vec<usize> },
+    #[error(
+        "the Grassmann-odd particle '{particle}' is its own antiparticle on an internal line; the Wick sign needs a Majorana convention, which is not implemented"
+    )]
+    SelfConjugateGrassmannLine { particle: String },
+    #[error("the Grassmann leg order {order:?} is not a permutation of the {legs} external legs")]
+    InvalidGrassmannLegOrder { order: Vec<usize>, legs: usize },
+    #[error("the Wick sign is not available here: {reason}")]
+    UnsupportedWickSign { reason: &'static str },
+    #[error(
+        "internal error: the odd fields of the vertices do not match the odd lines and legs of the diagram"
+    )]
+    InconsistentWickContraction,
+    #[error(
+        "internal error: the external-only particle '{particle}' was generated on an internal line"
+    )]
+    InternalExternalOnlyLine { particle: String },
     #[error("spanning-tree edge between nodes {node} and {parent} is missing")]
     MissingSpanningTreeEdge { node: usize, parent: usize },
     #[error("external node {node} has no incident edge")]
@@ -1690,8 +1723,17 @@ impl Generator {
         )?;
         let process = &expanded_process;
         let resolved = ResolvedProcess::new(&self.model, process, generation_type, options)?;
-        let signatures = InteractionSignatures::new(&self.model, options)?;
+        let grassmann_context: GrassmannContext = resolved.grassmann_context(options)?;
+        let mut signatures = InteractionSignatures::new(&self.model, options)?;
         let external_edges = resolved.external_edges(&self.model)?;
+        let external_only = ExternalOnlyLegs::new(&self.model, &external_edges)?;
+        let minimum_loops = *options.loop_count().start();
+        signatures.retain_external_only_matches(
+            &self.model,
+            &external_only,
+            minimum_loops > 0 && options.max_bridges(minimum_loops) == Some(0),
+        )?;
+        let external_only_particles = signatures.external_only_particles(&self.model)?;
         let generation_signatures: Vec<_> = signatures.keys().cloned().collect();
 
         let progress_count = Arc::new(Mutex::new(0));
@@ -1709,13 +1751,32 @@ impl Generator {
                 progress_options.report_progress("topologies", *count, None);
                 !progress_options.cancellation_requested()
             }));
-        if let Some(filter) = options.filter.clone() {
+        let user_filter = options.filter.clone();
+        if user_filter.is_some() || !external_only_particles.is_empty() {
             let filter_options = options.clone();
+            let external_only = external_only_particles.clone();
             settings = settings.filter_fn(Box::new(move |graph, completed_vertices| {
-                !filter_options.cancellation_requested() && filter(graph, completed_vertices)
+                !filter_options.cancellation_requested()
+                    && topology_bounds::internal_external_only_line(graph, &external_only)
+                        .is_none()
+                    && user_filter
+                        .as_ref()
+                        .is_none_or(|filter| filter(graph, completed_vertices))
             }));
         }
-        if let Some(maximum) = options.max_vertices {
+        // An explicit bound wins; otherwise one- and two-point vertices get
+        // the exact Euler bound, without which their chains never terminate.
+        let max_vertices = match options.max_vertices {
+            Some(maximum) => Some(maximum),
+            None => topology_bounds::automatic_vertex_bound(
+                &self.model,
+                &signatures,
+                options,
+                external_edges.len(),
+                &external_only,
+            )?,
+        };
+        if let Some(maximum) = max_vertices {
             // Symbolica counts the degree-one external nodes as vertices. The
             // public FeynKit option counts interaction vertices instead.
             settings = settings.max_vertices(maximum.checked_add(external_edges.len()).ok_or(
@@ -1738,6 +1799,14 @@ impl Generator {
         }
 
         let mut raw_graphs: Vec<_> = raw_graphs.into_iter().collect();
+        // The search filter already rejects these lines; a survivor is a bug.
+        if let Some(particle) = raw_graphs.iter().find_map(|(graph, _)| {
+            topology_bounds::internal_external_only_line(graph, &external_only_particles)
+        }) {
+            return Err(GenerationError::InternalExternalOnlyLine {
+                particle: self.model.particle_by_id(particle)?.name.clone(),
+            });
+        }
         // Sort for reproducible generated IDs, then discard contributions below
         // the requested loop range before more expensive processing.
         raw_graphs.sort_by(|left, right| left.0.cmp(&right.0));
@@ -1868,7 +1937,7 @@ impl Generator {
             if !self.passes_interaction_filters(&topology.graph, fermion_loop_count, options)? {
                 continue;
             }
-            let grassmann_loop_count = self.closed_fermion_loop_count(&topology.graph, true)?;
+            let grassmann_loop_count = self.closed_fermion_loop_count(&topology.graph, true);
             // Canonicalization fixes the stable vertex/edge-ID frame used by
             // cuts and routing.  The physical representative must still have
             // each fermion chain oriented consistently before its numerator
@@ -1876,6 +1945,20 @@ impl Generator {
             // only cut metadata that needs transport is the source/target
             // endpoint attached to each half-edge.
             let normalized = resolved.normalize_fermion_flows(&topology.graph, &self.model)?;
+            let chain_signs = match (grassmann_loop_count, normalized.chain_error) {
+                (Ok(loops), None) => Ok(FermionSigns {
+                    internal_loop_negative: loops % 2 == 1,
+                    ..normalized.signs
+                }),
+                (Err(error), _) | (Ok(_), Some(error)) => Err(error),
+            };
+            let sign = self.diagram_sign(
+                &normalized.graph,
+                chain_signs,
+                generation_type,
+                options,
+                &grassmann_context,
+            )?;
             let representative = ColoredTopology {
                 graph: normalized.graph,
                 symmetry: topology.symmetry,
@@ -1898,13 +1981,7 @@ impl Generator {
                 } else {
                     (topology, normalized.reversed_edges)
                 };
-            diagram_inputs.push((
-                topology,
-                representative,
-                grassmann_loop_count,
-                normalized.signs,
-                reversed_edges,
-            ));
+            diagram_inputs.push((topology, representative, sign, reversed_edges));
         }
         if !options.cancellation_requested() {
             options.report_progress(
@@ -1917,16 +1994,12 @@ impl Generator {
         options.report_progress("numerators", 0, Some(total));
         let width = diagram_inputs.len().saturating_sub(1).to_string().len();
         let constructed = Mutex::new(0);
-        let construct = |(
-            index,
-            (comparison, representative, grassmann_loop_count, signs, reversed_edges),
-        ): (
+        let construct = |(index, (comparison, representative, sign, reversed_edges)): (
             usize,
             (
                 ColoredTopology,
                 ColoredTopology,
-                usize,
-                FermionSigns,
+                DiagramSign,
                 BTreeSet<EdgeId>,
             ),
         )| {
@@ -1935,10 +2008,6 @@ impl Generator {
             }
             let name = format!("{}{index:0width$}", options.graph_prefix);
             let identical = comparison == representative;
-            let signs = FermionSigns {
-                internal_loop_negative: grassmann_loop_count % 2 == 1,
-                ..signs
-            };
             let internal_reversals = comparison
                 .graph
                 .edges()
@@ -1954,12 +2023,14 @@ impl Generator {
                 })
                 .map(|(edge, _)| reversed_edges.contains(&EdgeId(edge)))
                 .collect::<Vec<_>>();
+            // Both frames carry the sign computed on the normalized
+            // representative, whose slot assignment its numerator uses.
             let comparison =
-                self.to_diagram(name.clone(), generation_type, comparison, signs, options)?;
+                self.build_diagram(name.clone(), generation_type, comparison, sign, options)?;
             let representative = if identical {
                 comparison.clone()
             } else {
-                self.to_diagram(name, generation_type, representative, signs, options)?
+                self.build_diagram(name, generation_type, representative, sign, options)?
             };
             // Finalization orders external carriers before the internal edges.
             // Transport the comparison-to-representative reversals into that
@@ -3064,9 +3135,12 @@ impl Generator {
         Ok(result)
     }
 
-    // Count closed, non-branching fermion components, optionally including ghosts
-    // for the Grassmann sign. The fermion-loop filter excludes ghosts. Branching
-    // components are rejected explicitly below.
+    // Count closed, non-branching components of the spinor lines or, for the
+    // chain Grassmann sign, of all Grassmann-odd lines (fermions and ghosts
+    // by default). The fermion-loop filter excludes ghosts. More than two
+    // spinor legs at a vertex is a genuine fermion branching; odd lines that
+    // branch only through odd non-spinor legs (a ghost-fermion-antifermion
+    // vertex) leave the chain sign undefined.
     fn closed_fermion_loop_count(
         &self,
         graph: &Graph<ColoredNode, EdgeColor>,
@@ -3074,30 +3148,34 @@ impl Generator {
     ) -> Result<usize, GenerationError> {
         let mut adjacency = vec![Vec::new(); graph.nodes().len()];
         let mut degrees = vec![0; graph.nodes().len()];
+        let mut spinor_degrees = vec![0; graph.nodes().len()];
         // Build adjacency using only the selected Grassmann edges. A self-loop
         // contributes degree two.
         for edge in graph.edges() {
             let particle = self.model.particle_by_id(edge.data.particle)?;
-            if !(particle.is_fermion() && !particle.is_ghost()
-                || include_ghosts && particle.is_ghost())
-            {
+            let spinor_line = is_spinor_line(particle);
+            if !(spinor_line || include_ghosts && particle.is_grassmann_odd()) {
                 continue;
             }
             let (left, right) = edge.vertices;
-            if left == right {
-                degrees[left] += 2;
-                adjacency[left].push(right);
-            } else {
-                degrees[left] += 1;
-                degrees[right] += 1;
-                adjacency[left].push(right);
+            for vertex in [left, right] {
+                degrees[vertex] += 1;
+                spinor_degrees[vertex] += usize::from(spinor_line);
+            }
+            adjacency[left].push(right);
+            if left != right {
                 adjacency[right].push(left);
             }
         }
 
-        for (vertex, degree) in degrees.iter().copied().enumerate() {
+        for (vertex, degree) in spinor_degrees.iter().copied().enumerate() {
             if degree > 2 {
                 return Err(GenerationError::UnsupportedFermionBranching { vertex, degree });
+            }
+        }
+        for (vertex, degree) in degrees.iter().copied().enumerate() {
+            if degree > 2 {
+                return Err(GenerationError::GrassmannChainBranching { vertex, degree });
             }
         }
 
@@ -3127,12 +3205,30 @@ impl Generator {
         Ok(closed_loops)
     }
 
+    #[cfg(test)]
     fn to_diagram(
         &self,
         name: String,
         generation_type: GenerationType,
         topology: ColoredTopology,
         fermion_signs: FermionSigns,
+        options: &GenerationOptions,
+    ) -> Result<FeynmanDiagram, GenerationError> {
+        self.build_diagram(
+            name,
+            generation_type,
+            topology,
+            DiagramSign::Chain(fermion_signs),
+            options,
+        )
+    }
+
+    fn build_diagram(
+        &self,
+        name: String,
+        generation_type: GenerationType,
+        topology: ColoredTopology,
+        sign: DiagramSign,
         options: &GenerationOptions,
     ) -> Result<FeynmanDiagram, GenerationError> {
         // Symbolica's automorphism factor is a denominator in the overall
@@ -3145,6 +3241,17 @@ impl Generator {
                     .call(topology.multiplicity),
             );
         }
+        let fermion_signs = match sign {
+            DiagramSign::Chain(signs) => signs,
+            DiagramSign::Wick { negative } => {
+                factors.push(
+                    FACTOR_HEADS
+                        .grassmann_sign
+                        .call(if negative { -1 } else { 1 }),
+                );
+                FermionSigns::default()
+            }
+        };
         if fermion_signs.internal_loop_negative {
             factors.push(FACTOR_HEADS.internal_fermion_loop_sign.call(-1));
         }
@@ -3414,6 +3521,11 @@ impl Generator {
     ) -> Result<Atom, GenerationError> {
         let index = symbols::hedge_index().call((hedge, 1_i64));
         let particle = self.model.particle_by_id(particle)?;
+        // An external-only particle (a BRST source) is a classical source:
+        // its leg keeps the open vertex slot and has no wavefunction.
+        if particle.is_external_only() {
+            return Ok(Atom::one());
+        }
         let (head, index) = match particle.spin {
             2 => {
                 let head = match (state, particle.is_antiparticle()) {
@@ -4027,6 +4139,23 @@ struct FermionSigns {
     antifermion_spin_sum_negative: bool,
 }
 
+impl FermionSigns {
+    /// The amplitude sign that the chain factors multiply to.
+    fn amplitude_negative(&self) -> bool {
+        self.internal_loop_negative
+            ^ (self.include_external_ordering && self.external_ordering_negative)
+    }
+}
+
+/// The Grassmann bookkeeping written into one diagram's overall factor.
+#[derive(Debug, Clone, Copy)]
+enum DiagramSign {
+    /// The chain factors of [`FermionSigns`].
+    Chain(FermionSigns),
+    /// One global `GrassmannSign(±1)`.
+    Wick { negative: bool },
+}
+
 /// The bookkeeping heads of the overall factors, created together in this
 /// order on first use. Symbolica orders the factors of a product by symbol
 /// creation, so a head first created by whichever generation worker needs it
@@ -4038,6 +4167,9 @@ pub(crate) struct FactorHeads {
     external_fermion_ordering_sign: Symbol,
     antifermion_spin_sum_sign: Symbol,
     pub(crate) numerator_dependent_grouping: Symbol,
+    /// The global Wick sign (version-2 Grassmann bookkeeping); created last,
+    /// so the printed order of the earlier heads is unchanged.
+    grassmann_sign: Symbol,
 }
 
 pub(crate) static FACTOR_HEADS: LazyLock<FactorHeads> = LazyLock::new(|| FactorHeads {
@@ -4049,6 +4181,7 @@ pub(crate) static FACTOR_HEADS: LazyLock<FactorHeads> = LazyLock::new(|| FactorH
     ),
     antifermion_spin_sum_sign: symbol!("feynkit_generator_factor::AntiFermionSpinSumSign"),
     numerator_dependent_grouping: symbol!("feynkit_generator_factor::NumeratorDependentGrouping"),
+    grassmann_sign: symbol!("feynkit_generator_factor::GrassmannSign"),
 });
 
 struct NormalizedFermionFlow {
@@ -4056,6 +4189,9 @@ struct NormalizedFermionFlow {
     graph: Graph<ColoredNode, EdgeColor>,
     reversed_edges: BTreeSet<EdgeId>,
     signs: FermionSigns,
+    /// Why the chain sign convention is undefined for this graph, if it is;
+    /// `signs` then carries no external-ordering information.
+    chain_error: Option<GenerationError>,
 }
 
 struct FermionNormalizationState<'a> {
@@ -4142,6 +4278,138 @@ fn all_incoming_particle<'model>(
         ExternalState::Incoming => Ok(particle),
         ExternalState::Outgoing => Ok(model.antiparticle(particle)?),
     }
+}
+
+/// The ends of one external Grassmann chain in the all-incoming convention.
+struct ExternalChainPair {
+    /// `(antiparticle PDG, particle PDG)`, the grouping key of the pairing.
+    pdgs: (i64, i64),
+    /// `(antiparticle leg, particle leg)`.
+    legs: (usize, usize),
+}
+
+/// The pairing of one external Grassmann chain, or why the chain has none.
+/// `legs` is sorted.
+fn external_chain_pair(
+    legs: &[usize],
+    external_nodes: &BTreeMap<usize, (usize, ExternalNode)>,
+    model: &Model,
+) -> Result<ExternalChainPair, GenerationError> {
+    let [first_leg, second_leg] = legs else {
+        return Err(GenerationError::InvalidExternalFermionLegCount {
+            legs: legs.to_vec(),
+        });
+    };
+    let first = external_nodes
+        .get(first_leg)
+        .ok_or(GenerationError::MissingExternalParticle { index: *first_leg })?;
+    let second = external_nodes
+        .get(second_leg)
+        .ok_or(GenerationError::MissingExternalParticle { index: *second_leg })?;
+    let first_particle = all_incoming_particle(&first.1, model)?;
+    let second_particle = all_incoming_particle(&second.1, model)?;
+    let (anti_leg, anti, particle_leg, particle) = match (
+        first_particle.is_grassmann_odd(),
+        first_particle.is_antiparticle(),
+        second_particle.is_grassmann_odd(),
+        second_particle.is_antiparticle(),
+    ) {
+        (true, true, true, false) => (*first_leg, first_particle, *second_leg, second_particle),
+        (true, false, true, true) => (*second_leg, second_particle, *first_leg, first_particle),
+        _ => {
+            return Err(GenerationError::InvalidExternalFermionPair {
+                legs: [*first_leg, *second_leg],
+                particles: [first_particle.pdg_code, second_particle.pdg_code],
+            });
+        }
+    };
+    Ok(ExternalChainPair {
+        pdgs: (anti.pdg_code, particle.pdg_code),
+        legs: (anti_leg, particle_leg),
+    })
+}
+
+/// The interaction vertices at which the lines of the `selected` legs do not
+/// form one chain, with the reason: more than two selected legs, or two that
+/// are both fields or both conjugate fields, so the line cannot keep its flow
+/// (as at a `zeta omega omega` source vertex). The legs are read from the
+/// vertex rule, so a graph whose stored edge orientations still need
+/// normalization is judged by its physics.
+fn chain_breaking_vertices(
+    graph: &Graph<ColoredNode, EdgeColor>,
+    model: &Model,
+    selected: impl Fn(&Particle) -> bool,
+) -> Result<BTreeMap<usize, GenerationError>, GenerationError> {
+    let mut broken = BTreeMap::new();
+    for (vertex, node) in graph.nodes().iter().enumerate() {
+        let ColoredNode::Interaction(rule) = &node.data else {
+            continue;
+        };
+        let mut legs = Vec::new();
+        for id in &model.vertex_rule_by_id(*rule)?.particles {
+            let particle = model.particle_by_id(*id)?;
+            if selected(particle) {
+                legs.push((
+                    model.particle_is_self_conjugate(*id),
+                    particle.is_antiparticle(),
+                ));
+            }
+        }
+        match legs[..] {
+            [(false, first), (false, second)] if first == second => {
+                broken.insert(vertex, GenerationError::GrassmannChainFlow { vertex });
+            }
+            _ if legs.len() > 2 => {
+                broken.insert(
+                    vertex,
+                    GenerationError::GrassmannChainBranching {
+                        vertex,
+                        degree: legs.len(),
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok(broken)
+}
+
+/// Component labels of the selected edges, which are joined through shared
+/// vertices; unselected edges get `usize::MAX`.
+fn chain_components(graph: &Graph<ColoredNode, EdgeColor>, selected: &[bool]) -> Vec<usize> {
+    fn root(parent: &mut [usize], mut node: usize) -> usize {
+        while parent[node] != node {
+            parent[node] = parent[parent[node]];
+            node = parent[node];
+        }
+        node
+    }
+    let mut parent = (0..graph.nodes().len()).collect::<Vec<_>>();
+    for (edge, data) in graph.edges().iter().enumerate() {
+        if selected[edge] {
+            let left = root(&mut parent, data.vertices.0);
+            let right = root(&mut parent, data.vertices.1);
+            parent[left] = right;
+        }
+    }
+    graph
+        .edges()
+        .iter()
+        .enumerate()
+        .map(|(edge, data)| {
+            if selected[edge] {
+                root(&mut parent, data.vertices.0)
+            } else {
+                usize::MAX
+            }
+        })
+        .collect()
+}
+
+/// A line with fermion flow: an even-UFO-spin field that is not a ghost. This
+/// includes commuting spinor sources, which still need u/v-type chains.
+fn is_spinor_line(particle: &Particle) -> bool {
+    particle.is_fermion() && !particle.is_ghost()
 }
 
 fn permutation_is_odd(values: &[usize]) -> bool {
@@ -4789,31 +5057,92 @@ impl ResolvedProcess {
     // the orientation of its first external edge and all following edges are
     // oriented consistently with it. Purely virtual loops start from their
     // first edge in canonical edge order.
+    //
+    // Chains are the components of the fermion, ghost and Grassmann-odd
+    // lines. A component in which a vertex has more than two such legs (a
+    // ghost-fermion-antifermion insertion, a BRST-source vertex) is followed
+    // on its spinor lines only: those still form non-branching chains, while
+    // its other lines keep their canonical orientation. The chain sign
+    // (external pairing) is then undefined and reported in `chain_error`;
+    // more than two spinor legs at one vertex remains an error.
     fn normalize_fermion_flows(
         &self,
         graph: &Graph<ColoredNode, EdgeColor>,
         model: &Model,
     ) -> Result<NormalizedFermionFlow, GenerationError> {
-        let mut adjacency = vec![Vec::new(); graph.nodes().len()];
-        let mut degrees = vec![0; graph.nodes().len()];
+        let node_count = graph.nodes().len();
+        let mut chain_edge = vec![false; graph.edges().len()];
+        let mut spinor_edge = vec![false; graph.edges().len()];
+        let mut spinor_degrees = vec![0; node_count];
         for (edge_id, edge) in graph.edges().iter().enumerate() {
             let particle = model.particle_by_id(edge.data.particle)?;
-            if !(particle.is_fermion() || particle.is_ghost()) {
+            spinor_edge[edge_id] = is_spinor_line(particle);
+            chain_edge[edge_id] =
+                particle.is_fermion() || particle.is_ghost() || particle.is_grassmann_odd();
+            if !chain_edge[edge_id] {
+                continue;
+            }
+            // A self-loop contributes degree two.
+            for vertex in [edge.vertices.0, edge.vertices.1] {
+                spinor_degrees[vertex] += usize::from(spinor_edge[edge_id]);
+            }
+        }
+        for (vertex, degree) in spinor_degrees.iter().copied().enumerate() {
+            if degree > 2 {
+                return Err(GenerationError::UnsupportedFermionBranching { vertex, degree });
+            }
+        }
+        // A component is one chain only if no vertex has more than two of
+        // its legs and the line keeps its flow through every vertex (a field
+        // and a conjugate field, as in psibar psi). Otherwise follow only its
+        // spinor lines; a spinor line that breaks its flow is not followed.
+        let chain_leg = |particle: &Particle| {
+            particle.is_fermion() || particle.is_ghost() || particle.is_grassmann_odd()
+        };
+        let broken = chain_breaking_vertices(graph, model, chain_leg)?;
+        let mut broken_vertices = broken.keys().copied().collect::<Vec<_>>();
+        let mut chain_error = broken.into_values().next();
+        let no_edge = vec![false; chain_edge.len()];
+        for candidate in [&spinor_edge, &no_edge] {
+            if broken_vertices.is_empty() {
+                break;
+            }
+            let component = chain_components(graph, &chain_edge);
+            let affected = broken_vertices
+                .iter()
+                .filter_map(|vertex| {
+                    graph.nodes()[*vertex]
+                        .edges
+                        .iter()
+                        .find(|edge| chain_edge[**edge])
+                        .map(|edge| component[*edge])
+                })
+                .collect::<BTreeSet<_>>();
+            for (edge_id, chain) in chain_edge.iter_mut().enumerate() {
+                if *chain && affected.contains(&component[edge_id]) {
+                    *chain = candidate[edge_id];
+                }
+            }
+            broken_vertices = chain_breaking_vertices(graph, model, is_spinor_line)?
+                .into_keys()
+                .filter(|vertex| {
+                    graph.nodes()[*vertex]
+                        .edges
+                        .iter()
+                        .any(|edge| chain_edge[*edge])
+                })
+                .collect();
+        }
+
+        let mut adjacency = vec![Vec::new(); node_count];
+        for (edge_id, edge) in graph.edges().iter().enumerate() {
+            if !chain_edge[edge_id] {
                 continue;
             }
             let (left, right) = edge.vertices;
             adjacency[left].push((edge_id, right));
-            if left == right {
-                degrees[left] += 2;
-            } else {
+            if left != right {
                 adjacency[right].push((edge_id, left));
-                degrees[left] += 1;
-                degrees[right] += 1;
-            }
-        }
-        for (vertex, degree) in degrees.iter().copied().enumerate() {
-            if degree > 2 {
-                return Err(GenerationError::UnsupportedFermionBranching { vertex, degree });
             }
         }
 
@@ -4858,54 +5187,30 @@ impl ResolvedProcess {
                 model,
                 false,
             )?;
-            let legs = legs.into_iter().collect::<Vec<_>>();
             // Both spinor and ghost chains anticommute. Ghosts therefore
             // enter external permutation signs even though their scalar
             // propagators do not contribute antifermion spin sums.
-            if !model.particle_by_id(external.particle)?.is_grassmann_odd() {
+            if chain_error.is_some() || !model.particle_by_id(external.particle)?.is_grassmann_odd()
+            {
                 continue;
             }
-            let [first_leg, second_leg] = legs.as_slice() else {
-                return Err(GenerationError::InvalidExternalFermionLegCount { legs });
-            };
-            let first = external_nodes
-                .get(first_leg)
-                .ok_or(GenerationError::MissingExternalParticle { index: *first_leg })?;
-            let second = external_nodes
-                .get(second_leg)
-                .ok_or(GenerationError::MissingExternalParticle { index: *second_leg })?;
-            let first_particle = all_incoming_particle(&first.1, model)?;
-            let second_particle = all_incoming_particle(&second.1, model)?;
-            let (anti_leg, anti, particle_leg, particle) = match (
-                first_particle.is_grassmann_odd(),
-                first_particle.is_antiparticle(),
-                second_particle.is_grassmann_odd(),
-                second_particle.is_antiparticle(),
-            ) {
-                (true, true, true, false) => {
-                    (*first_leg, first_particle, *second_leg, second_particle)
+            let legs = legs.into_iter().collect::<Vec<_>>();
+            match external_chain_pair(&legs, &external_nodes, model) {
+                Ok(pair) => {
+                    pairings.entry(pair.pdgs).or_default().push(pair.legs);
+                    line_pairings.push((legs[0], legs[1]));
                 }
-                (true, false, true, true) => {
-                    (*second_leg, second_particle, *first_leg, first_particle)
-                }
-                _ => {
-                    return Err(GenerationError::InvalidExternalFermionPair {
-                        legs: [*first_leg, *second_leg],
-                        particles: [first_particle.pdg_code, second_particle.pdg_code],
-                    });
-                }
-            };
-            pairings
-                .entry((anti.pdg_code, particle.pdg_code))
-                .or_default()
-                .push((anti_leg, particle_leg));
-            line_pairings.push((*first_leg, *second_leg));
+                Err(error) => chain_error = Some(error),
+            }
         }
-        for edge_id in 0..graph.edges().len() {
-            let particle = model.particle_by_id(graph.edges()[edge_id].data.particle)?;
-            if (particle.is_fermion() || particle.is_ghost())
-                && !normalization.visited_edges[edge_id]
-            {
+        if self.generation_type == GenerationType::CrossSection
+            && let Some(error) = chain_error
+        {
+            // Sewing forward graphs relies on the chain pairing.
+            return Err(error);
+        }
+        for (edge_id, chain) in chain_edge.iter().enumerate() {
+            if *chain && !normalization.visited_edges[edge_id] {
                 normalize_fermion_component(
                     graph,
                     edge_id,
@@ -4933,7 +5238,7 @@ impl ResolvedProcess {
                     (ColoredNode::Interaction(_), ColoredNode::Interaction(_))
                 )
                 && particle.is_antiparticle()
-                && !(particle.is_fermion() || particle.is_ghost());
+                && !chain_edge[edge_id];
             let (left, right) = normalized_vertices[edge_id].unwrap_or({
                 if canonicalize_virtual_antiparticle {
                     (edge.vertices.1, edge.vertices.0)
@@ -4996,6 +5301,7 @@ impl ResolvedProcess {
                 include_antifermion_spin_sum: self.generation_type == GenerationType::CrossSection,
                 antifermion_spin_sum_negative,
             },
+            chain_error,
         })
     }
 
