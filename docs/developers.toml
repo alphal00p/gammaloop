@@ -216,11 +216,8 @@ digest = "edec06f9908cb2a95b833efe44c546282f2331b4"
 # the documented filtering pipeline are unchanged.
 path = "crates/feynkit-generator/src/generation/staged.rs"
 symbol = "feynkit_generator::Request staged generation"
-# Reviewed 2026-11-24: automatic XS projectors close paired initial colors without averaging; equal post-flow payloads combine complete signed weights before naming and optional grouping.
-# Reviewed 2026-11-23: symmetrized amplitude weights include permutations of identical external particles within each requested side.
 # Reviewed 2026-11-23: explicit-leg PSlash uses the same all-incoming momentum as P on that leg.
 # Reviewed 2026-11-23: implicit edge momentum reverses when a particle uses its conjugate’s propagator in the opposite orientation.
-# Reviewed 2026-11-23: forced cuts retain canonical unfiltered diagram names. ID selectors and loop-basis requests accept original and cut-restricted IDs.
 anchor = "impl Request {"
 # Reviewed 2026-09-14: Symbolica's graph/canonicalization API migration
 # preserves generation, filtering, and persistence ownership.
@@ -267,7 +264,7 @@ anchor = "impl Request {"
 # registration. The architecture limits reproducibility to controlled fresh
 # initialization histories; numerator admission and transport are unchanged.
 # Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
-digest = "834ca8ec59c10f036e1828edcc8c8d7a588d09c7"
+digest = "31e25177796ba72a013a14efedb78180d87712f7"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
