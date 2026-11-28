@@ -787,6 +787,249 @@ fn truncate(value: &Atom, top: i64) -> Result<Atom> {
         .expand())
 }
 
+/// A Laurent series in ε on its coefficient list (lane-qrow, the row
+/// algebra of [`PropagatorInsertionEvaluator::record_row_body`]): `c[i]`
+/// is the ε-free coefficient of `ε^(low + i)`, and the series is EXACT
+/// through `ε^top` (`top` may exceed the last stored power: the missing
+/// coefficients are exact zeros, e.g. for a pole part). Products,
+/// inverses and truncations are arithmetic on the lists: each coefficient is
+/// a sum of products of the inputs' coefficients, expanded once; nothing
+/// is re-expanded as a whole series, and nothing beyond the exact range is
+/// ever produced (an operation that would need more is a hard error).
+#[derive(Clone, Debug)]
+struct EpsSeries {
+    low: i64,
+    top: i64,
+    c: Vec<Atom>,
+}
+
+impl EpsSeries {
+    /// An exact zero (exact at every order).
+    fn zero() -> Self {
+        Self { low: 0, top: i64::MAX / 4, c: Vec::new() }
+    }
+
+    /// The coefficient of ε^k (zero outside the stored range; `k` must be
+    /// inside the exact range).
+    fn at(&self, k: i64) -> Atom {
+        debug_assert!(k <= self.top, "coefficient ε^{k} beyond the exact order ε^{}", self.top);
+        if k < self.low || k >= self.low + self.c.len() as i64 {
+            Atom::Zero
+        } else {
+            self.c[(k - self.low) as usize].clone()
+        }
+    }
+
+    /// The lowest power with a nonzero coefficient (`None` for zero).
+    fn valuation(&self) -> Option<i64> {
+        self.c.iter().position(|x| !x.is_zero()).map(|i| self.low + i as i64)
+    }
+
+    /// `value` expanded in ε through ε^top by ONE series call; every
+    /// coefficient ε-free (an ε left inside a coefficient is a hard error).
+    fn of(value: &Atom, top: i64) -> Result<Self> {
+        if value.is_zero() {
+            return Ok(Self::zero());
+        }
+        let expanded = value.series(GS.dim_epsilon, 0, top)?.to_atom().expand();
+        Self::of_polynomial(&expanded, top)
+    }
+
+    /// A Laurent polynomial in ε (expanded; integer powers, ε-free
+    /// coefficients), exact through `top`; powers above `top` are dropped.
+    fn of_polynomial(expanded: &Atom, top: i64) -> Result<Self> {
+        let summands = match expanded.as_view() {
+            AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
+            _ if expanded.is_zero() => Vec::new(),
+            _ => vec![expanded.clone()],
+        };
+        let mut by_power = std::collections::BTreeMap::<i64, Vec<Atom>>::new();
+        for summand in summands {
+            let factors = match summand.as_view() {
+                AtomView::Mul(m) => m.iter().map(|f| f.to_owned()).collect::<Vec<_>>(),
+                _ => vec![summand.clone()],
+            };
+            let mut power = 0_i64;
+            let mut rest = Vec::with_capacity(factors.len());
+            for factor in factors {
+                match factor.as_view() {
+                    AtomView::Var(v) if v.get_symbol() == GS.dim_epsilon => power += 1,
+                    AtomView::Pow(p) if matches!(p.get_base_exp().0, AtomView::Var(v) if v.get_symbol() == GS.dim_epsilon) => {
+                        power += i64::try_from(p.get_base_exp().1)
+                            .map_err(|_| eyre!("a non-integer power of ε in {summand}"))?;
+                    }
+                    _ => {
+                        ensure!(!factor.contains_symbol(GS.dim_epsilon), "ε inside a coefficient factor {factor} of {summand}");
+                        rest.push(factor);
+                    }
+                }
+            }
+            if power <= top {
+                by_power.entry(power).or_default().push(Atom::mul_many(rest.iter()));
+            }
+        }
+        let Some((&low, _)) = by_power.iter().next() else {
+            return Ok(Self { low: 0, top, c: Vec::new() });
+        };
+        let high = *by_power.keys().last().unwrap();
+        let mut c = vec![Atom::Zero; (high - low + 1) as usize];
+        for (k, terms) in by_power {
+            c[(k - low) as usize] = Atom::add_many(terms.iter());
+        }
+        Ok(Self { low, top, c })
+    }
+
+    /// The same series known through `top` only (`top` <= its exact order).
+    fn truncated(&self, top: i64) -> Result<Self> {
+        ensure!(top <= self.top, "row algebra: ε^{top} asked of a series exact through ε^{}", self.top);
+        let keep = (top - self.low + 1).clamp(0, self.c.len() as i64) as usize;
+        Ok(Self { low: self.low, top, c: self.c[..keep].to_vec() })
+    }
+
+    /// The pole part (negative powers), exact at every order.
+    fn pole(&self) -> Self {
+        let keep = (-self.low).clamp(0, self.c.len() as i64) as usize;
+        Self { low: self.low, top: i64::MAX / 4, c: self.c[..keep].to_vec() }
+    }
+
+    fn combine(&self, other: &Self, sign: i64) -> Self {
+        if self.c.is_empty() && other.c.is_empty() {
+            return Self { low: 0, top: self.top.min(other.top), c: Vec::new() };
+        }
+        let top = self.top.min(other.top);
+        let low = match (self.c.is_empty(), other.c.is_empty()) {
+            (true, _) => other.low,
+            (_, true) => self.low,
+            _ => self.low.min(other.low),
+        };
+        let high = (self.low + self.c.len() as i64).max(other.low + other.c.len() as i64).min(top + 1);
+        let c = (low..high.max(low))
+            .map(|k| {
+                let (a, b) = (self.at_unchecked(k), other.at_unchecked(k));
+                if sign > 0 { (&a + &b).expand() } else { (&a - &b).expand() }
+            })
+            .collect();
+        Self { low, top, c }
+    }
+
+    fn at_unchecked(&self, k: i64) -> Atom {
+        if k < self.low || k >= self.low + self.c.len() as i64 { Atom::Zero } else { self.c[(k - self.low) as usize].clone() }
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        self.combine(other, 1)
+    }
+
+    fn sub(&self, other: &Self) -> Self {
+        self.combine(other, -1)
+    }
+
+    /// `factor` (ε-free) times the series.
+    fn scaled(&self, factor: &Atom) -> Self {
+        Self { low: self.low, top: self.top, c: self.c.iter().map(|x| (factor * x).expand()).collect() }
+    }
+
+    /// The product, exact through min(top, its exact order
+    /// min(top_a + v_b, top_b + v_a)); coefficients only up to the last
+    /// power the two stored lists can reach.
+    fn mul(&self, other: &Self, top: i64) -> Self {
+        let (va, vb) = (self.valuation(), other.valuation());
+        let (Some(va), Some(vb)) = (va, vb) else {
+            // a zero factor: the product is zero as far as that factor is known
+            let exact = match (va, vb) {
+                (None, Some(vb)) => self.top.saturating_add(vb),
+                (Some(va), None) => other.top.saturating_add(va),
+                _ => self.top.min(other.top),
+            };
+            return Self { low: 0, top: top.min(exact), c: Vec::new() };
+        };
+        let exact = self.top.saturating_add(vb).min(other.top.saturating_add(va));
+        let top = top.min(exact);
+        let low = va + vb;
+        let high = top.min(self.low + self.c.len() as i64 - 1 + other.low + other.c.len() as i64 - 1);
+        let c = (low..=high)
+            .map(|k| {
+                let terms = (va..=(k - vb))
+                    .filter_map(|i| {
+                        let (a, b) = (self.at_unchecked(i), other.at_unchecked(k - i));
+                        (!a.is_zero() && !b.is_zero()).then(|| a * b)
+                    })
+                    .collect::<Vec<_>>();
+                Atom::add_many(terms.iter()).expand()
+            })
+            .collect();
+        Self { low, top, c }
+    }
+
+    /// The exact constant 1.
+    fn one() -> Self {
+        Self { low: 0, top: i64::MAX / 4, c: vec![Atom::num(1)] }
+    }
+
+    /// 1/self through ε^top: the leading coefficient must be a nonzero
+    /// MONOMIAL (a number times integer powers of symbols: the unit bubble's
+    /// 1/ε coefficient, e.g. 𝑖/(16 𝜋²)), so its inverse is a monomial and
+    /// every coefficient of the inverse a polynomial in the others' coefficients.
+    fn inverse(&self, top: i64) -> Result<Self> {
+        let v = self.valuation().ok_or_else(|| eyre!("row algebra: the inverse of a zero series"))?;
+        let lead = self.at(v);
+        let factor_ok = |f: AtomView<'_>| match f {
+            AtomView::Num(_) | AtomView::Var(_) => true,
+            AtomView::Pow(p) => matches!(p.get_base_exp(), (AtomView::Var(_), AtomView::Num(_))),
+            _ => false,
+        };
+        let monomial = match lead.as_view() {
+            AtomView::Mul(m) => m.iter().all(factor_ok),
+            other => factor_ok(other),
+        };
+        ensure!(
+            monomial && !lead.is_zero(),
+            "row algebra: the leading coefficient {lead} of the series to invert is not a nonzero monomial"
+        );
+        // self = ε^v (a_0 + a_1 ε + ...), 1/self = ε^(-v) (b_0 + b_1 ε + ...),
+        // b_0 = 1/a_0, b_n = −(Σ_{i=1..n} a_i b_{n−i}) / a_0; exact through
+        // ε^(top_self − 2v) at most
+        let top = top.min(self.top - 2 * v);
+        let inv_lead = (Atom::num(1) / &lead).expand();
+        let n_max = (top + v).max(-1);
+        let mut b: Vec<Atom> = Vec::with_capacity((n_max + 1).max(0) as usize);
+        for n in 0..=n_max {
+            if n == 0 {
+                b.push(inv_lead.clone());
+                continue;
+            }
+            let terms = (1..=n)
+                .filter_map(|i| {
+                    let a = self.at_unchecked(v + i);
+                    (!a.is_zero()).then(|| a * &b[(n - i) as usize])
+                })
+                .collect::<Vec<_>>();
+            b.push((-(&inv_lead) * Atom::add_many(terms.iter())).expand());
+        }
+        Ok(Self { low: -v, top, c: b })
+    }
+
+    /// Σ c_i ε^(low+i), expanded (the form the row stores).
+    fn to_atom(&self) -> Atom {
+        let eps = Atom::var(GS.dim_epsilon);
+        Atom::add_many(
+            self.c
+                .iter()
+                .enumerate()
+                .filter(|(_, x)| !x.is_zero())
+                .map(|(i, x)| x * eps.pow(Atom::num(self.low + i as i64)))
+                .collect::<Vec<_>>()
+                .iter(),
+        )
+        .expand()
+    }
+
+    /// Whether every negative power has a zero coefficient.
+    fn is_pole_free(&self) -> bool {
+        self.c.iter().enumerate().all(|(i, x)| self.low + i as i64 >= 0 || x.expand().is_zero())
+    }
+}
+
 fn momentum(edge: usize) -> Atom {
     function!(
         GS.emr_mom,
@@ -1406,17 +1649,6 @@ impl PropagatorInsertionEvaluator {
             .replace(function!(GS.emr_mom, 0, W_.x___))
             .with(function!(GS.emr_mom, external, W_.x___));
         let bubble_integral = continued(&bubble_integral)?;
-        let pole = |value: &Atom| -> Result<Atom> {
-            Ok(value.series(GS.dim_epsilon, 0, -1)?.to_atom().expand())
-        };
-        let kb = pole(&bubble_integral)?;
-        let truncate_at = |value: Atom, j: usize| -> Result<Atom> {
-            Ok(value
-                .series(GS.dim_epsilon, 0, depth as i64 - order as i64 + j as i64 - 1)?
-                .to_atom()
-                .expand()
-                .together())
-        };
         let binomial = |n: usize, k: usize| -> i64 {
             (0..k).fold(1i64, |acc, i| acc * (n - i) as i64 / (i + 1) as i64)
         };
@@ -1479,47 +1711,98 @@ impl PropagatorInsertionEvaluator {
                 basis[f].insert(n, continued(&value.expand())?);
             }
         }
-        let mut form_factors = Vec::with_capacity(basis.len());
+        // lane-qrow (orchestrator 2026-11-28): the renormalisation algebra on
+        // COEFFICIENT LISTS ([`EpsSeries`]). Every input is expanded in ε once
+        // (the values through ε^t0, the unit bubble as deep as 1/B^n needs);
+        // 1/B, the powers 1/B^n and kb^m, the binomial combination d_j, the
+        // attached coefficients e_j and their truncations are list arithmetic,
+        // each coefficient expanded once. The same exact coefficients as the
+        // symbolic series of the whole expressions (e_j is kept through
+        // ε^(t0 + j), t0 = depth − order − 1), so the stored rows are the same
+        // bytes; no `together` on whole series.
+        let t0 = depth as i64 - order as i64 - 1;
+        let mut series_basis = Vec::with_capacity(basis.len());
+        let mut lowest = i64::MAX;
         for groups in &basis {
-            let total = Atom::add_many(groups.values());
-            let delta = -pole(&total)?;
-            let mut normalized = vec![Atom::Zero; order + 1];
+            let mut series = std::collections::BTreeMap::new();
             for (&n, value) in groups {
                 ensure!(n <= order, "a row term scales as X^(-{n} eps) beyond the order {order}");
-                normalized[n] = &normalized[n] + value / bubble_integral.pow(n as i64);
+                let s = EpsSeries::of(value, t0)?;
+                if n >= 1
+                    && let Some(v) = s.valuation()
+                {
+                    lowest = lowest.min(v);
+                }
+                series.insert(n, s);
             }
-            normalized[0] = &normalized[0] + &delta;
+            series_basis.push(series);
+        }
+        // 1/B through ε^(t0 + 1 − lowest) gives 1/B^n through ε^(t0 + n − lowest)
+        // (1/B starts at ε^1), so value × 1/B^n is exact through ε^(t0 + n)
+        let bubble_valuation = EpsSeries::of(&bubble_integral, 0)?
+            .valuation()
+            .ok_or_else(|| eyre!("two-point row of {}: the unit bubble is zero", graph.name()))?;
+        let inverse_top = if lowest == i64::MAX { 1 } else { t0 + 1 - lowest };
+        let bubble = EpsSeries::of(&bubble_integral, (inverse_top + 2 * bubble_valuation).max(-1))?;
+        let kb = bubble.pole();
+        let inverse = bubble.inverse(inverse_top)?;
+        let mut inverse_powers = vec![EpsSeries::one()];
+        for n in 1..=order {
+            let next = inverse_powers[n - 1].mul(&inverse, t0 + n as i64 - lowest.min(t0 + n as i64));
+            inverse_powers.push(next);
+        }
+        let mut kb_powers = vec![EpsSeries::one()];
+        for m in 1..=order {
+            let next = kb_powers[m - 1].mul(&kb, i64::MAX / 4);
+            kb_powers.push(next);
+        }
+        let scale_free = |s: &EpsSeries| s.c.iter().all(|x| !x.contains_symbol(Symbol::LOG) && !x.contains_symbol(GS.mu_r_sq));
+        let mut form_factors = Vec::with_capacity(series_basis.len());
+        for groups in &series_basis {
+            // δ = −K[total]: the pole part of the sum of every term
+            let mut total_pole = EpsSeries::zero();
+            for s in groups.values() {
+                total_pole = total_pole.add(&s.pole());
+            }
+            let mut normalized = vec![EpsSeries::zero(); order + 1];
+            for (&n, s) in groups {
+                let term = s.mul(&inverse_powers[n], t0 + n as i64);
+                ensure!(term.top >= t0 + n as i64, "two-point row of {}: X^(-{n} eps) term exact through ε^{} only, ε^{} needed", graph.name(), term.top, t0 + n as i64);
+                normalized[n] = normalized[n].add(&term);
+            }
+            normalized[0] = normalized[0].sub(&total_pole);
             let mut dj_all = Vec::with_capacity(order + 1);
             for j in 0..=order {
-                let mut dj = Atom::Zero;
+                let top = t0 + j as i64;
+                let mut dj = EpsSeries::zero();
                 for k in j..=order {
-                    dj = dj + Atom::num(binomial(k, j)) * kb.pow((k - j) as i64) * &normalized[k];
+                    let term = kb_powers[k - j].mul(&normalized[k], top).scaled(&Atom::num(binomial(k, j)));
+                    ensure!(term.top >= top, "two-point row of {}: d_{j} term exact through ε^{} only, ε^{top} needed", graph.name(), term.top);
+                    dj = dj.add(&term);
                 }
-                let dj = truncate_at(dj, j)?;
+                let dj = dj.truncated(top)?;
                 ensure!(
-                    pole(&dj)?.together().is_zero(),
-                    "summed two-point coefficient d_{j} of {} has epsilon poles: {dj}",
-                    graph.name()
+                    dj.is_pole_free(),
+                    "summed two-point coefficient d_{j} of {} has epsilon poles: {}",
+                    graph.name(),
+                    dj.to_atom()
                 );
-                ensure!(
-                    !dj.contains_symbol(Symbol::LOG) && !dj.contains_symbol(GS.mu_r_sq),
-                    "summed two-point coefficient d_{j} of {} retains a scale: {dj}",
-                    graph.name()
-                );
+                ensure!(scale_free(&dj), "summed two-point coefficient d_{j} of {} retains a scale: {}", graph.name(), dj.to_atom());
                 dj_all.push(dj);
             }
             // the attached basis: Σ_j e_j [y^j + δ(e_j) y^(j-1)] = Σ_j d_j y^j
-            let mut e = vec![Atom::Zero; order + 1];
+            let mut e = vec![EpsSeries::zero(); order + 1];
             e[order] = dj_all[order].clone();
             for j in (0..order).rev() {
+                let top = t0 + j as i64;
                 let next = &e[j + 1];
-                let correction = (next * &kb - pole(&(next * &bubble_integral))?).expand();
-                e[j] = truncate_at(&dj_all[j] - correction, j)?;
-                ensure!(
-                    pole(&e[j])?.together().is_zero(),
-                    "attached necklace coefficient e_{j} of {} has epsilon poles",
-                    graph.name()
-                );
+                let next_bubble = next.mul(&bubble, -1);
+                ensure!(next_bubble.top >= -1, "two-point row of {}: the pole of e_{} B exact through ε^{} only", graph.name(), j + 1, next_bubble.top);
+                let correction = next.mul(&kb, top).sub(&next_bubble.pole());
+                ensure!(correction.top >= top, "two-point row of {}: e_{j} correction exact through ε^{} only", graph.name(), correction.top);
+                let ej = dj_all[j].sub(&correction).truncated(top)?;
+                ensure!(ej.is_pole_free(), "attached necklace coefficient e_{j} of {} has epsilon poles", graph.name());
+                e[j] = ej;
             }
             form_factors.push(e);
         }
@@ -1557,20 +1840,28 @@ impl PropagatorInsertionEvaluator {
         let mut row = TwoPointRow::zero_projected(field, projection, order, depth);
         for j in 0..=order {
             let top = depth as i64 - order as i64 + j as i64 - 1;
+            // coefficient by coefficient (lane-qrow: the lists of [`EpsSeries`]):
+            // dot(p, p) -> p2 inside each ε-free coefficient, which must stay
+            // ε-free (no scalar D left in a coefficient), then Σ c_i ε^i
             row.coefficients[j] = form_factors
                 .iter()
-                .map(|e| {
-                    if e[j].is_zero() {
-                        return Ok(Atom::Zero);
+                .map(|e| -> Result<Atom> {
+                    let series = e[j].truncated(top)?;
+                    let eps = Atom::var(GS.dim_epsilon);
+                    let mut terms = Vec::with_capacity(series.c.len());
+                    for (i, c) in series.c.iter().enumerate() {
+                        if c.is_zero() {
+                            continue;
+                        }
+                        let c = scalar(c)?;
+                        ensure!(
+                            !c.contains_symbol(GS.dim_epsilon),
+                            "two-point row of {}: a coefficient of e_{j} carries the scalar dimension: {c}",
+                            graph.name()
+                        );
+                        terms.push(c * eps.pow(Atom::num(series.low + i as i64)));
                     }
-                    truncate(
-                        &crate::uv::approx::integrated::Integrated::regulated_for_expansion(
-                            &scalar(&e[j])?,
-                            "skeleton_projection",
-                        )?
-                        .into_owned(),
-                        top,
-                    )
+                    Ok(Atom::add_many(terms.iter()).expand())
                 })
                 .collect::<Result<Vec<_>>>()?;
         }
@@ -1702,6 +1993,64 @@ mod row_depth_tests {
         assert_eq!(at4.content_sha256(), twopoint_row_sha256(4, &at4.coefficients_json()));
         assert_eq!(at4.clone().with_origin("x").content_sha256(), at4.content_sha256());
         assert_eq!(at4.clone().with_origin("x"), at4);
+    }
+
+    /// lane-qrow, the row algebra on coefficient lists: every operation
+    /// record_row_body uses gives the coefficients of the symbolic series of
+    /// the whole expression, exactly (expanded atoms compared), for a
+    /// bubble-like series (a 1/ε pole and symbolic higher orders) and a
+    /// value with a double pole, a rational factor 1/(3 − 2ε) and symbols.
+    #[test]
+    fn eps_series_lists_reproduce_the_symbolic_series() {
+        let e = eps();
+        let (x, y) = (Atom::var(symbol!("rowalg_x")), Atom::var(symbol!("rowalg_y")));
+        let bubble = (Atom::num(1) / &e + Atom::num(2) + Atom::num(3) * &e + &x * e.pow(Atom::num(2)) + Atom::num(7) * e.pow(Atom::num(5))).expand();
+        let value = ((&x + &y * &e + Atom::num(5) / e.pow(Atom::num(2)) - &x * &y * e.pow(Atom::num(3))) / (Atom::num(3) - Atom::num(2) * &e)).expand();
+        let symbolic = |a: &Atom, top: i64| a.series(GS.dim_epsilon, 0, top).unwrap().to_atom().expand();
+        for t0 in [-1_i64, 0, 2, 4] {
+            let s = EpsSeries::of(&value, t0).unwrap();
+            assert_eq!(s.to_atom(), symbolic(&value, t0), "value through ε^{t0}");
+            let lowest = s.valuation().unwrap();
+            let inverse_top = t0 + 1 - lowest;
+            let b = EpsSeries::of(&bubble, inverse_top - 2).unwrap();
+            let inverse = b.inverse(inverse_top).unwrap();
+            let mut power = EpsSeries::one();
+            for n in 0..=3_i64 {
+                if n > 0 {
+                    power = power.mul(&inverse, t0 + n - lowest);
+                }
+                let product = s.mul(&power, t0 + n);
+                assert!(product.top >= t0 + n, "n {n}: exact through {} only", product.top);
+                let expected = symbolic(&(&value / bubble.pow(Atom::num(n))), t0 + n);
+                assert_eq!(product.truncated(t0 + n).unwrap().to_atom(), expected, "value / B^{n} through ε^{}", t0 + n);
+            }
+            // kb^m × series, pole parts, a difference, a scale
+            let kb = b.pole();
+            assert_eq!(kb.to_atom(), symbolic(&bubble, -1));
+            let kb2 = kb.mul(&kb, i64::MAX / 4);
+            // kb^2 starts at ε^-2: the value is needed two orders deeper (as normalized[k] in record_row_body)
+            let p = kb2.mul(&EpsSeries::of(&value, t0 + 2).unwrap(), t0).scaled(&Atom::num(3));
+            assert!(kb2.mul(&s, t0).top == t0 - 2, "a too shallow factor limits the exact order");
+            let expected = symbolic(&(Atom::num(3) * symbolic(&bubble, -1).pow(Atom::num(2)) * &value), t0);
+            assert_eq!(p.truncated(t0).unwrap().to_atom(), expected);
+            // a double-pole value: both factors deep enough for the pole part (record_row_body
+            // multiplies a pole-free e_(j+1), so B through ε^-1 suffices there)
+            let (deep, deep_b) = (EpsSeries::of(&value, 1).unwrap(), EpsSeries::of(&bubble, 2).unwrap());
+            assert!(deep.mul(&deep_b, -1).top >= -1 && deep.mul(&b.truncated(-1).unwrap(), -1).top < -1);
+            let pole_of_product = deep.mul(&deep_b, -1).pole();
+            assert_eq!(pole_of_product.to_atom(), symbolic(&(&value * &bubble), -1));
+            let difference = s.sub(&s.pole()).truncated(t0).unwrap();
+            assert!(difference.is_pole_free());
+            assert_eq!(difference.to_atom(), (symbolic(&value, t0) - symbolic(&value, -1)).expand());
+        }
+        // an inverse needs a nonzero monomial leading coefficient (𝑖/(16 𝜋²) x: fine,
+        // x + y: refused); a zero series is refused
+        let i_pi = Atom::i() / (Atom::num(16) * Atom::var(Symbol::PI).pow(Atom::num(2)));
+        let mono = (&i_pi * &x / &e + &y).expand();
+        let inv = EpsSeries::of(&mono, 3).unwrap().inverse(3).unwrap();
+        assert_eq!(inv.to_atom(), symbolic(&(Atom::num(1) / &mono), 3));
+        assert!(EpsSeries::of(&((&x + &y) / &e), 3).unwrap().inverse(2).is_err());
+        assert!(EpsSeries::zero().inverse(2).is_err());
     }
 
     /// Review 14 finding 6 (the reviewer's probe): a shallow series against its
