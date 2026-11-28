@@ -1137,63 +1137,61 @@ pub(crate) fn group_diagrams_with_beam_images(
             .transpose()
         })
         .collect::<Result<Vec<_>, GroupingError>>()?;
-    let find_relabelled = |formed: &BTreeMap<BucketKey, Vec<DiagramGroup>>,
-                           key: &BucketKey,
-                           diagram: usize| {
-        let Some(candidate) = &propagators[diagram] else {
-            return Ok(None);
-        };
-        let comparison_error = |master: usize, source| GroupingError::NumeratorComparison {
-            candidate: retained[diagram].comparison().name().map(str::to_owned),
-            master: retained[master].comparison().name().map(str::to_owned),
-            source: Box::new(source),
-        };
-        let topology = (key.0, key.1.clone(), RoutedDenominators::new());
-        for (group_key, groups) in formed
-            .range(topology..)
-            .take_while(|(group_key, _)| group_key.0 == key.0 && group_key.1 == key.1)
-        {
-            // All masters of a bucket route the same propagators, so the relabellings onto
-            // its first master, and the samples they give, serve every group in it.
-            let Some(target) = groups
-                .first()
-                .and_then(|group| propagators[group.master].as_ref())
-            else {
-                continue;
+    let find_relabelled =
+        |formed: &BTreeMap<BucketKey, Vec<DiagramGroup>>, key: &BucketKey, diagram: usize| {
+            let Some(candidate) = &propagators[diagram] else {
+                return Ok(None);
             };
-            for relabelling in candidate.relabellings_onto(target) {
-                // The frame-aligned comparison has already been made.
-                if group_key == key && relabelling.is_identity() {
+            let comparison_error = |master: usize, source| GroupingError::NumeratorComparison {
+                candidate: retained[diagram].comparison().name().map(str::to_owned),
+                master: retained[master].comparison().name().map(str::to_owned),
+                source: Box::new(source),
+            };
+            let topology = (key.0, key.1.clone(), RoutedDenominators::new());
+            for (group_key, groups) in formed
+                .range(topology..)
+                .take_while(|(group_key, _)| group_key.0 == key.0 && group_key.1 == key.1)
+            {
+                // All masters of a bucket route the same propagators, so the relabellings onto
+                // its first master, and the samples they give, serve every group in it.
+                let Some(target) = groups
+                    .first()
+                    .and_then(|group| propagators[group.master].as_ref())
+                else {
                     continue;
-                }
-                let relabelled = relabelling
-                    .apply(&prepared[diagram].sample_source, &candidate.connections)
-                    .map_err(|error| comparison_error(groups[0].master, error))?;
-                let samples =
-                    numerical_tensor_samples(&relabelled, retained[diagram].comparison(), options)?;
-                for (group_index, group) in groups.iter().enumerate() {
-                    if propagators[group.master].is_none() {
+                };
+                for relabelling in candidate.relabellings_onto(target) {
+                    // The frame-aligned comparison has already been made.
+                    if group_key == key && relabelling.is_identity() {
                         continue;
                     }
-                    if let Some(ratio) = compare_samples(
-                        &samples,
-                        &prepared[group.master].samples,
-                        mode,
-                        &scalar_names,
-                    )
-                    .map_err(|error| comparison_error(group.master, error))?
-                    {
-                        return Ok::<_, GroupingError>(Some((
-                            group_key.clone(),
-                            group_index,
-                            ratio,
-                        )));
+                    let relabelled = relabelling
+                        .apply(&prepared[diagram].sample_source, &candidate.connections)
+                        .map_err(|error| comparison_error(groups[0].master, error))?;
+                    let mut samples =
+                        LazySamples::new(relabelled, retained[diagram].comparison(), options);
+                    for (group_index, group) in groups.iter().enumerate() {
+                        if propagators[group.master].is_none() {
+                            continue;
+                        }
+                        if let Some(ratio) = samples.compare(
+                            &prepared[group.master].samples,
+                            mode,
+                            None,
+                            &scalar_names,
+                            |error| comparison_error(group.master, error),
+                        )? {
+                            return Ok::<_, GroupingError>(Some((
+                                group_key.clone(),
+                                group_index,
+                                ratio,
+                            )));
+                        }
                     }
                 }
             }
-        }
-        Ok(None)
-    };
+            Ok(None)
+        };
     let mut formed = BTreeMap::<BucketKey, Vec<DiagramGroup>>::new();
     let mut through_image = BTreeSet::new();
     for (key, indices) in buckets {
@@ -1272,19 +1270,16 @@ pub(crate) fn group_diagrams_with_beam_images(
                 let relabelled = relabelling
                     .apply(&prepared[group.master].sample_source, &own.connections)
                     .map_err(comparison_error)?;
-                let samples = numerical_tensor_samples(
-                    &relabelled,
-                    retained[group.master].comparison(),
-                    options,
-                )?;
-                if compare_samples(
-                    &samples,
-                    &prepared[group.master].samples,
-                    ComparisonMode::UpToSign,
-                    &scalar_names,
-                )
-                .map_err(comparison_error)?
-                .is_some_and(|ratio| ratio == -Atom::one())
+                let odd = -Atom::one();
+                if LazySamples::new(relabelled, retained[group.master].comparison(), options)
+                    .compare(
+                        &prepared[group.master].samples,
+                        ComparisonMode::UpToSign,
+                        Some(&odd),
+                        &scalar_names,
+                        comparison_error,
+                    )?
+                    .is_some_and(|ratio| ratio == odd)
                 {
                     return Ok(true);
                 }
@@ -2176,6 +2171,75 @@ fn numerical_tensor_samples(
     (0..options.number_of_numerical_samples)
         .map(|sample| evaluate_tensor_sample(numerator, diagram, options, sample))
         .collect()
+}
+
+/// The samples of a relabelled numerator, evaluated in order and only as far as a
+/// comparison reads them. [`compare_samples`] reads the samples in order and rejects at the
+/// first one that disagrees, so a master rejected by the leading samples is rejected by all
+/// of them; most candidates of a relabelling search are rejected this way.
+struct LazySamples<'a> {
+    numerator: SymbolicTensor<PartialStructure>,
+    diagram: &'a FeynmanDiagram,
+    options: &'a GraphGroupingOptions,
+    evaluated: Vec<SymbolicTensor<PartialStructure>>,
+}
+
+impl<'a> LazySamples<'a> {
+    fn new(
+        numerator: SymbolicTensor<PartialStructure>,
+        diagram: &'a FeynmanDiagram,
+        options: &'a GraphGroupingOptions,
+    ) -> Self {
+        Self {
+            numerator,
+            diagram,
+            options,
+            evaluated: Vec::new(),
+        }
+    }
+
+    /// The first `count` samples, or all of them if there are fewer.
+    fn first(
+        &mut self,
+        count: usize,
+    ) -> Result<&[SymbolicTensor<PartialStructure>], GroupingError> {
+        let count = count.min(self.options.number_of_numerical_samples);
+        for sample in self.evaluated.len()..count {
+            self.evaluated.push(evaluate_tensor_sample(
+                &self.numerator,
+                self.diagram,
+                self.options,
+                sample,
+            )?);
+        }
+        Ok(&self.evaluated[..count])
+    }
+
+    /// [`compare_samples`] against `master`, reading only the samples that decide it: the
+    /// first sample fixes the ratio, and a scalar ratio needs a second one to confirm it.
+    /// `fixed` is the ratio the caller accepts, if only one: a different first ratio is not
+    /// confirmed further.
+    fn compare(
+        &mut self,
+        master: &[SymbolicTensor<PartialStructure>],
+        mode: ComparisonMode,
+        fixed: Option<&Atom>,
+        scalar_names: &BTreeSet<String>,
+        comparison_error: impl Fn(TensorInferenceError) -> GroupingError,
+    ) -> Result<Option<Atom>, GroupingError> {
+        let deciding = if matches!(mode, ComparisonMode::UpToScalar) {
+            2
+        } else {
+            1
+        };
+        let leading = compare_samples(self.first(deciding)?, master, mode, scalar_names)
+            .map_err(&comparison_error)?;
+        if leading.is_none_or(|ratio| fixed.is_some_and(|fixed| ratio != *fixed)) {
+            return Ok(None);
+        }
+        compare_samples(self.first(usize::MAX)?, master, mode, scalar_names)
+            .map_err(comparison_error)
+    }
 }
 
 fn evaluate_tensor_sample(
@@ -3828,6 +3892,77 @@ mod tests {
         )
         .unwrap();
         assert_eq!(grouped.groups.len(), 1);
+    }
+
+    #[test]
+    fn lazy_samples_read_only_the_samples_that_decide_a_comparison() {
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        assert_eq!(options.number_of_numerical_samples, 5);
+        let names = scalar_names(&model);
+        let odd = odd_bubble(&model, "g0");
+        let even = mass_routed_bubble(&model, "g1", 25, 35);
+        // The projected numerator in loop momenta, as grouping prepares it for sampling.
+        let source = |diagram: &FeynmanDiagram| {
+            let projected = diagram
+                .numerator()
+                .unwrap()
+                .multiply(diagram.projector())
+                .unwrap();
+            super::normalize_momentum_routing(diagram, &projected).unwrap()
+        };
+        let samples = |diagram: &FeynmanDiagram| {
+            numerical_tensor_samples(&source(diagram), diagram, &options).unwrap()
+        };
+        let (odd_samples, even_samples) = (samples(&odd), samples(&even));
+        let error = |error| GroupingError::NumeratorComparison {
+            candidate: None,
+            master: None,
+            source: Box::new(error),
+        };
+        for (mode, deciding) in [
+            (ComparisonMode::Identical, 1),
+            (ComparisonMode::UpToSign, 1),
+            (ComparisonMode::UpToScalar, 2),
+        ] {
+            // The numerators (2k - p).e and k.e are not proportional: the deciding samples
+            // reject the master, as all samples do, without evaluating the others.
+            let mut lazy = LazySamples::new(source(&odd), &odd, &options);
+            assert_eq!(
+                lazy.compare(&even_samples, mode, None, &names, error)
+                    .unwrap(),
+                None
+            );
+            assert_eq!(
+                compare_samples(&odd_samples, &even_samples, mode, &names).unwrap(),
+                None
+            );
+            assert_eq!(lazy.evaluated.len(), deciding);
+            // A master they accept is confirmed at every sample.
+            assert_eq!(
+                lazy.compare(&odd_samples, mode, None, &names, error)
+                    .unwrap(),
+                Some(Atom::one())
+            );
+            assert_eq!(lazy.evaluated.len(), 5);
+        }
+        // A first ratio other than the one the caller accepts is not confirmed further.
+        let mut lazy = LazySamples::new(source(&odd), &odd, &options);
+        assert_eq!(
+            lazy.compare(
+                &odd_samples,
+                ComparisonMode::UpToSign,
+                Some(&-Atom::one()),
+                &names,
+                error
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(lazy.evaluated.len(), 1);
     }
 
     #[test]
