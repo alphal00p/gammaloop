@@ -827,6 +827,10 @@ class _Writer:
         for fac, q in info.charges.items():
             reps[fac] = str(q)
         ghost = info.ghost_number
+        components = {str(table[name].slots[s].factor or "flavour"): c + 1 for s, c in slotc}
+        # The FeynKit model format version 2 names a multiplet by its field; version 1 keeps the annotation.
+        multiplet = ({"name": name, "components": components} if self.v2 else
+                     {"field": name, "multiplet": info.multiplet or info.factor or name, "components": components})
         rec = {
             "pdg_code": code, "name": pname, "antiname": anti, "spin": _spin(info), "color": _colour(info, lay.native),
             "mass": "ZERO", "width": "ZERO", "texname": pname, "antitexname": anti, "charge": 0.0,
@@ -835,8 +839,7 @@ class _Writer:
             "statistics": "fermionic" if info.odd else "bosonic",
             "field_kind": _FIELD_KIND[info.kind],
             "representations": reps,
-            "multiplet": {"field": name, "multiplet": info.multiplet or info.factor or name,
-                          "components": {str(table[name].slots[s].factor or "flavour"): c + 1 for s, c in slotc}},
+            "multiplet": multiplet,
         }
         if info.is_source:
             rec["source_of"] = lay.particle_name(info.source_of, comps)
@@ -1094,6 +1097,16 @@ class _Writer:
                                                        tuple(particles), orders, entry.powers, evanescent)
 
     # ------------------------------------------------------------------ document
+    def regularization(self) -> dict:
+        """The regularisation block; format version 2 fixes ``d = 4 - 2 eps`` and has no ``dimension`` value."""
+        opt = self.options
+        block = {"scheme": self.model.regularisation.scheme, "epsilon": opt.regulator}
+        if not self.v2:
+            block["dimension"] = f"4-2*{opt.regulator}"
+        block.update({"evanescent_tag": opt.tag, "renormalization_scheme": "MSbar",
+                      "sterile_partners": self.model.regularisation.sterile_partners})
+        return block
+
     def document(self, particles: list[dict], props: list[dict]) -> dict:
         model, opt = self.model, self.options
         on = opt.orders
@@ -1102,7 +1115,10 @@ class _Writer:
         orders = []
         for k, name in enumerate(sorted(self.used_orders)):
             kind = kinds.get(name, "coupling")
-            orders.append({"name": name, "expansion_order": 99, "hierarchy": k + 1, "kind": kind})
+            order = {"name": name, "expansion_order": 99, "hierarchy": k + 1, "kind": kind}
+            if self.v2 and kind == "role":  # format version 2: a role order names the role it marks
+                order["role"] = Role.CT_SINGULAR.value if name == on.singular else Role.CT_FINITE.value
+            orders.append(order)
             self.reverse.orders[name] = {"kind": kind}
         params = [{"name": "ZERO", "lhablock": None, "lhacode": None, "nature": "internal", "parameter_type": "real",
                    "value": [0.0, 0.0], "expression": None}]
@@ -1123,10 +1139,7 @@ class _Writer:
             "name": opt.name or f"{model.name}_bmhv", "restriction": None, "orders": orders, "parameters": params,
             "particles": particles, "propagators": props, "lorentz_structures": list(self.lorentz.values()),
             "couplings": list(self.couplings.values()), "vertex_rules": self.vertices,
-            "regularization": {"scheme": model.regularisation.scheme, "epsilon": opt.regulator,
-                               "dimension": f"4-2*{opt.regulator}", "evanescent_tag": opt.tag,
-                               "renormalization_scheme": "MSbar", "sterile_partners":
-                                   model.regularisation.sterile_partners},
+            "regularization": self.regularization(),
             "gauge_groups": [{"name": n_, "kind": "U1" if fa.abelian else "SU", "n": fa.n, "coupling": fa.coupling,
                               "native": "color" if n_ == self.native else None} for n_, fa in model.factors.items()],
             "operators": operators,
