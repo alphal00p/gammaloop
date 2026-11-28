@@ -20,10 +20,12 @@ mod input;
 
 pub use input::{ExpressionParseError, parse_expression, parse_expression_in_scope};
 
+use feynkit_kinematics::symbols as kinematics_symbols;
 use spenso::network::tags;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
 use spenso::spenso_print_scripted_indexed;
+use spenso::structure::abstract_index::AIND_SYMBOLS;
 use symbolica_notation::{DisplayText, IndexDisplay, Notation, TextOverrides};
 
 use spenso::symbolica_init::SymbolicaInitLazy;
@@ -142,6 +144,69 @@ pub fn denominator() -> Symbol {
 
 pub fn dimension() -> Symbol {
     static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| symbol!("gammalooprs::dim"));
+    *SymbolicaInitLazy::new(&SYMBOL)
+}
+
+/// Spatial part `Q3(e, mink(4, μ)) = (0, q⃗_e)` of the edge momentum `Q(e, mink(4, μ))`.
+///
+/// `Q3` is a momentum carrier like `Q`: relabelling an expression between diagram frames
+/// renumbers it and negates it on a reversed edge, and `Q3(leg, …)` in a supplied projector
+/// names the external edge of that process leg. A concrete component normalizes to the edge
+/// momentum's spatial component, `Q(e, cind(i))` for `i = 1, 2, 3`, and to zero for `i = 0`,
+/// so components have one representation. In the mostly-minus metric a contraction
+/// `Q3(e)·P` is `−q⃗_e·p⃗`.
+///
+/// ```
+/// use feynkit_graph::symbols;
+/// use feynkit_kinematics::symbols as kinematics_symbols;
+/// use spenso::structure::abstract_index::AIND_SYMBOLS;
+/// use symbolica::atom::{Atom, Symbol};
+///
+/// let component = |head: Symbol, i: i64| head.call((4, AIND_SYMBOLS.cind.call((i,))));
+/// assert_eq!(component(symbols::spatial_momentum(), 0), Atom::Zero);
+/// assert_eq!(
+///     component(symbols::spatial_momentum(), 2),
+///     component(kinematics_symbols::momentum(), 2),
+/// );
+/// ```
+pub fn spatial_momentum() -> Symbol {
+    static SYMBOL: LazyLock<Symbol> = LazyLock::new(|| {
+        symbol!(
+            "gammalooprs::Q3",
+            norm = |f, out| {
+                if let AtomView::Fun(ff) = f
+                    && ff.get_nargs() == 2
+                {
+                    let mut iter = ff.iter();
+                    let eid = iter.next().unwrap();
+                    let structure = iter.next().unwrap();
+                    let component = if let AtomView::Fun(cind) = structure
+                        && cind.get_symbol() == AIND_SYMBOLS.cind
+                        && cind.get_nargs() == 1
+                    {
+                        cind.iter()
+                            .next()
+                            .and_then(|i| i64::try_from(i).ok())
+                            .and_then(|i| usize::try_from(i).ok())
+                    } else {
+                        None
+                    };
+                    if i64::try_from(eid).is_ok_and(|eid| eid >= 0)
+                        && let Some(i @ 0..=3) = component
+                    {
+                        if i == 0 {
+                            **out = Atom::Zero;
+                        } else {
+                            let cind = AIND_SYMBOLS.cind.call_args([i as i64]);
+                            **out = kinematics_symbols::momentum().call_args([eid, cind.as_view()])
+                        }
+                    }
+                }
+            },
+            print = |a, opt, _state| { spenso_print_scripted_indexed!(a, opt, "q⃗", "arrow(q)") },
+            tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
+        )
+    });
     *SymbolicaInitLazy::new(&SYMBOL)
 }
 

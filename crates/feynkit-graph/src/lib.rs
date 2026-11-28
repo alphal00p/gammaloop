@@ -62,6 +62,7 @@ symbolica::initialize!(|| spenso::symbolica_init::in_symbolica_initializer(|| {
     symbols::vertex_index();
     symbols::hedge_index();
     symbols::dimension();
+    symbols::spatial_momentum();
     symbols::denominator();
     symbols::u();
     symbols::ubar();

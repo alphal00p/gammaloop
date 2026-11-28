@@ -1,3 +1,4 @@
+use feynkit_graph::symbols as graph_symbols;
 use feynkit_kinematics::symbols as kinematics_symbols;
 use std::{
     cell::RefCell,
@@ -10,7 +11,6 @@ use linnet::half_edge::involution::{EdgeIndex, Orientation};
 
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
-    spenso_print_scripted_indexed,
     structure::{
         abstract_index::AIND_SYMBOLS,
         concrete_index::ExpandedIndex,
@@ -20,7 +20,7 @@ use spenso::{
 use symbolica::{
     atom::{Atom, AtomCore, AtomOrView, AtomView, FunctionBuilder, Symbol},
     domains::rational::Rational,
-    function, get_symbol,
+    function,
     id::Replacement,
     printer::{PrintState, PrintUserData},
     symbol,
@@ -814,45 +814,7 @@ pub static GS, GS_INNER: GammaloopSymbols = || GammaloopSymbols {
     ),
     uv_class: symbol!("gammalooprs::uv::class"),
     orientation_delta: symbol!("orientation_delta"),
-    emr_vec: symbol!(
-        "Q3",
-        norm = |f, out| {
-            if let AtomView::Fun(ff) = f
-                && ff.get_nargs() == 2
-            {
-                let mut iter = ff.iter();
-                let eid = iter.next().unwrap();
-                let structure = iter.next().unwrap();
-                let component = if let AtomView::Fun(cind) = structure
-                    && cind.get_symbol() == AIND_SYMBOLS.cind
-                    && cind.get_nargs() == 1
-                {
-                    cind.iter()
-                        .next()
-                        .and_then(|i| i64::try_from(i).ok())
-                        .and_then(|i| usize::try_from(i).ok())
-                } else {
-                    None
-                };
-                if i64::try_from(eid).is_ok_and(|eid| eid >= 0)
-                    && let Some(i @ 0..=3) = component
-                {
-                    if i == 0 {
-                        **out = Atom::Zero;
-                    } else {
-                        let cind = AIND_SYMBOLS.cind.call_args([i as i64]);
-                        **out = get_symbol!("Q")
-                            .unwrap()
-                            .call_args([eid, cind.as_view()])
-                    }
-                }
-            }
-        },
-        print = |a, opt, _state| {
-            spenso_print_scripted_indexed!(a, opt, "q⃗", "arrow(q)")
-        },
-        tags = [SPENSO_TAG.rank1.clone(), SPENSO_TAG.tensor.clone()]
-    ),
+    emr_vec: graph_symbols::spatial_momentum(),
     ose: feynkit_cff::symbols::on_shell(),
     on_shell_energy: symbol!(
         "OnShellEnergy"; Scalar;
@@ -1396,11 +1358,75 @@ pub(crate) fn sign_atom(eid: EdgeIndex) -> Atom {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Deref;
+
     use insta::assert_snapshot;
+    use spenso::network::{ExecutionResult, Sequential, SmallestDegree};
     use spenso::shadowing::symbolica_utils::LogPrint;
     use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
 
     use super::*;
+    use crate::initialisation::test_initialise;
+    use crate::numerator::symbolica_ext::NumeratorAtomExt;
+    use crate::utils::{FUN_LIB, TENSORLIB};
+
+    /// Execute a closed tensor expression with GammaLoop's tensor library.
+    fn contract(expression: &Atom) -> Atom {
+        let mut network = expression.parse_into_net().unwrap();
+        network
+            .execute::<Sequential, SmallestDegree, _, _, _>(
+                TENSORLIB.read().unwrap().deref(),
+                FUN_LIB.deref(),
+            )
+            .unwrap();
+        match network.result_scalar().unwrap() {
+            ExecutionResult::One => Atom::one(),
+            ExecutionResult::Zero => Atom::Zero,
+            ExecutionResult::Val(value) => value.into_owned(),
+        }
+    }
+
+    #[test]
+    fn spatial_momentum_components_are_the_spatial_edge_momentum_components() {
+        test_initialise().unwrap();
+        let edge = EdgeIndex(4);
+        let other = EdgeIndex(5);
+        assert_eq!(GS.emr_vec(edge, GS.cind(0)), Atom::Zero);
+        for i in 1..=3 {
+            assert_eq!(GS.emr_vec(edge, GS.cind(i)), GS.emr_mom(edge, GS.cind(i)));
+        }
+        // Q3 = (0, q) in the mostly-minus metric: Q3.P = -q.p and Q3.Q3 = -|q|^2,
+        // while the temporal selector sees no Q3 component.
+        let index = Minkowski {}.new_rep(4).to_symbolic([Atom::num(1)]);
+        let spatial_dot = |a: EdgeIndex, b: EdgeIndex| {
+            -Atom::add_many((1..=3).map(|i| GS.emr_mom(a, GS.cind(i)) * GS.emr_mom(b, GS.cind(i))))
+        };
+        let cases = [
+            (
+                GS.emr_vec(edge, &index) * GS.emr_mom(other, &index),
+                spatial_dot(edge, other),
+            ),
+            (
+                GS.emr_vec(edge, &index) * GS.emr_vec(edge, &index),
+                spatial_dot(edge, edge),
+            ),
+            (
+                (GS.emr_mom(edge, &index) - GS.emr_vec(edge, &index)) * GS.emr_mom(other, &index),
+                GS.emr_mom(edge, GS.cind(0)) * GS.emr_mom(other, GS.cind(0)),
+            ),
+            (
+                GS.emr_vec(edge, &index) * GS.energy_delta(&index),
+                Atom::Zero,
+            ),
+        ];
+        for (expression, expected) in cases {
+            assert_eq!(
+                (contract(&expression) - &expected).expand(),
+                Atom::Zero,
+                "{expression}"
+            );
+        }
+    }
 
     #[test]
     fn fixed_on_shell_point_scales_with_its_physical_mass_in_every_component() {
