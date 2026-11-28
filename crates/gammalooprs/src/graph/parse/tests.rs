@@ -2735,3 +2735,97 @@ fn legacy_dot_names_the_explicit_conversion() {
         .validate()
         .unwrap();
 }
+
+/// A Standard Model amplitude whose vertices each bind a different rule: QCD, electroweak
+/// gauge, Yukawa, Higgs-gauge, charged- and neutral-current.
+const MANY_RULE_AMPLITUDE: &str = r#"digraph many_rules {
+    ext [style=invis];
+    ext -> v1:0 [particle="u"];
+    ext -> v3:1 [particle="u~"];
+    v4:2 -> ext [particle="W-"];
+    v5:3 -> ext [particle="b~"];
+    v6:4 -> ext [particle="t"];
+    v7:5 -> ext [particle="Z"];
+    v8:6 -> ext [particle="g"];
+    v8:7 -> ext [particle="g"];
+    v9:8 -> ext [particle="W+"];
+    v9:9 -> ext [particle="W-"];
+    v10:10 -> ext [particle="e-"];
+    v10:11 -> ext [particle="e+"];
+    v1 -> v2 [particle="u"];
+    v1 -> v8 [particle="g"];
+    v2 -> v3 [particle="u"];
+    v2 -> v9 [particle="a"];
+    v3 -> v4 [particle="Z"];
+    v4 -> v5 [particle="W+"];
+    v5 -> v6 [particle="t"];
+    v6 -> v7 [particle="H"];
+    v7 -> v10 [particle="Z"];
+}"#;
+
+type ModelBindings = (
+    std::collections::BTreeMap<String, String>,
+    std::collections::BTreeMap<String, String>,
+);
+
+/// Vertex names with their rule names, and edge names with their particle names.
+fn many_rule_bindings(model: &crate::model::Model, graph: &Graph) -> ModelBindings {
+    let vertices = graph
+        .underlying
+        .iter_nodes()
+        .filter_map(|(_, _, vertex)| {
+            let rule = vertex.vertex_rule?;
+            Some((
+                vertex.name.value.clone(),
+                model.vertex_rule_by_id(rule).unwrap().name.clone(),
+            ))
+        })
+        .collect();
+    let edges = graph
+        .underlying
+        .iter_edges()
+        .map(|(_, _, edge)| {
+            (
+                edge.data.name.value.clone(),
+                model
+                    .particle_by_id(edge.data.particle.particle())
+                    .unwrap()
+                    .name
+                    .clone(),
+            )
+        })
+        .collect();
+    (vertices, edges)
+}
+
+/// The published stack's `runtime_dot_round_trip_keeps_many_distinct_standard_model_rules`,
+/// through the port's `from_dot` and runtime DOT export: model entities are written by name and
+/// bind to the same rules and particles in a model whose records are reordered.
+#[test]
+fn runtime_dot_round_trip_keeps_many_distinct_standard_model_rules() {
+    test_initialise().unwrap();
+    let model = crate::utils::load_generic_model("sm");
+    let graph = Graph::from_dot(MANY_RULE_AMPLITUDE, &model).unwrap().remove(0);
+    let expected = many_rule_bindings(&model, &graph);
+    let rules = expected
+        .0
+        .values()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(rules.len(), 10, "each vertex must bind a distinct rule: {rules:?}");
+    let exported = graph.dot_serialize(&crate::processes::DotExportSettings::default());
+    assert!(
+        !exported.contains("particle_id") && !exported.contains("vertex_rule_id"),
+        "runtime DOT must identify model entities by name"
+    );
+    let restored = Graph::from_dot(&exported, &model).unwrap().remove(0);
+    assert_eq!(many_rule_bindings(&model, &restored), expected);
+
+    let mut definition = serde_json::to_value(&model).unwrap();
+    definition["particles"].as_array_mut().unwrap().reverse();
+    definition["vertex_rules"].as_array_mut().unwrap().reverse();
+    let reordered = crate::model::Model::from_json(&definition.to_string()).unwrap();
+    assert_ne!(model.fingerprint(), reordered.fingerprint());
+    let restored = Graph::from_dot(&exported, &reordered).unwrap().remove(0);
+    assert_eq!(many_rule_bindings(&reordered, &restored), expected);
+}
