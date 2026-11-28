@@ -1213,18 +1213,23 @@ pub(crate) fn group_diagrams_with_beam_images(
             Ok(None)
         };
     // The diagrams that `find_relabelled` compares across routings are compared instead in the
-    // canonical frame of their topology: each at the shared canonical sample points, against
-    // every master at the points moved by a self-map g of the canonical routing, `M o g`. The
-    // maps tried between a candidate C and a master M are then `F_M g F_C^-1` for g in the
-    // self-maps, the maps the per-pair search enumerates; the samples of `M o g` are evaluated
-    // once for all candidates. Like the per-pair search, a comparison needs equal external
+    // canonical frame of their topology: each master at the shared canonical sample points,
+    // and the candidate at the points moved by every self-map g of the canonical routing,
+    // `C o g`. The maps tried between a candidate C and a master M are then `F_C g F_M^-1` for
+    // g in the self-maps, the maps the per-pair search enumerates; the candidate's samples are
+    // evaluated once for all masters, and each master's once for all candidates, so only
+    // the candidate is evaluated at moved points, as in that search. A new master's odd test
+    // reads the same relabelled samples. Like the per-pair search, a comparison needs equal external
     // charts (the connections of the external basis columns). A topology keeps the per-pair
     // search when one of its compared diagrams has no canonical frame, or when two diagrams
     // of one chart route their canonical frames differently, so the frames cover every map
     // that search would try. A diagram whose samples keep momentum components as symbols has
     // no frame: its samples are expressions, compared as they are written, and the per-pair
-    // search keeps writing them as it did. Zero detection, the comparison within a routing (with its exact
-    // path) and the odd test stay at the diagrams' own sample points.
+    // search keeps writing them as it did. Zero detection and admission and the comparison
+    // within a routing (with its exact path) stay at the diagrams' own sample points. In a
+    // topology with frames, a new master's odd test is read at the canonical points, from the
+    // relabelled samples of its own search; a topology that keeps the per-pair search tests at
+    // the own points.
     let frames = propagators
         .iter()
         .zip(&canonical_frames)
@@ -1286,11 +1291,13 @@ pub(crate) fn group_diagrams_with_beam_images(
             .filter(|&&framed| !framed)
             .count();
     });
-    // The self-maps and the orbit samples serve the candidates of one topology; buckets are
-    // formed in key order, so they are dropped when the next topology starts.
+    // The self-maps and the masters' canonical samples serve the candidates of one topology;
+    // buckets are formed in key order, so they are dropped when the next topology starts. A
+    // master's verdict of the odd test, read from its own relabelled samples, is kept.
     let mut self_maps =
         BTreeMap::<(RoutedDenominators, Vec<Option<usize>>), Vec<LoopRelabelling>>::new();
-    let mut orbits = BTreeMap::<(usize, usize), LazySamples<'_>>::new();
+    let mut canonical_samples = BTreeMap::<usize, LazySamples<'_>>::new();
+    let mut odd_masters = BTreeMap::<usize, bool>::new();
     let mut current_topology = None;
     let mut formed = BTreeMap::<BucketKey, Vec<DiagramGroup>>::new();
     let mut through_image = BTreeSet::new();
@@ -1300,7 +1307,7 @@ pub(crate) fn group_diagrams_with_beam_images(
             .is_none_or(|(class, topology)| *class != key.0 || *topology != key.1)
         {
             self_maps.clear();
-            orbits.clear();
+            canonical_samples.clear();
             current_topology = Some((key.0, key.1.clone()));
         }
         let framed = framed_topologies
@@ -1335,12 +1342,27 @@ pub(crate) fn group_diagrams_with_beam_images(
                 });
                 let connections = &frame.propagators.connections;
                 let externals = connections.len();
-                let mut candidate = LazySamples::new(
-                    &prepared[diagram].sample_source,
-                    retained[diagram].comparison(),
-                    options,
-                )
-                .relabelled(frame.to_own.clone(), connections.clone());
+                let comparison_error = |master: usize, source| GroupingError::NumeratorComparison {
+                    candidate: retained[diagram].comparison().name().map(str::to_owned),
+                    master: retained[master].comparison().name().map(str::to_owned),
+                    source: Box::new(source),
+                };
+                // The candidate's samples at the canonical points moved by each self-map g,
+                // `C o F_C o g`, shared by every master it is compared with; a master is
+                // compared at its canonical points, `M o F_M`. The maps between their own
+                // routings are `F_C g F_M^-1`, the maps of the per-pair search.
+                let relabelled = |to_candidate: LoopRelabelling| {
+                    LazySamples::new(
+                        &prepared[diagram].sample_source,
+                        retained[diagram].comparison(),
+                        options,
+                    )
+                    .relabelled(to_candidate, connections.clone())
+                };
+                let mut orbit = maps
+                    .iter()
+                    .map(|_| None)
+                    .collect::<Vec<Option<LazySamples>>>();
                 let topology = (key.0, key.1.clone(), RoutedDenominators::new());
                 'search: for (group_key, groups) in formed
                     .range(topology..)
@@ -1356,18 +1378,23 @@ pub(crate) fn group_diagrams_with_beam_images(
                             if master_key != canonical_key {
                                 continue;
                             }
-                            let to_master = master.to_own.compose(map, externals);
+                            let to_candidate = frame.to_own.compose(map, externals);
                             // Within its own routing the candidate was compared directly.
-                            if group_key == &key && to_master.same_map(&frame.to_own, externals) {
+                            if group_key == &key && to_candidate.same_map(&master.to_own, externals)
+                            {
                                 continue;
                             }
+                            let candidate = orbit[map_index].get_or_insert_with(|| {
+                                #[cfg(test)]
+                                search_trace::record(|trace| trace.orbits += 1);
+                                relabelled(to_candidate)
+                            });
                             #[cfg(test)]
-                            let held = orbits.len();
-                            let orbit =
-                                orbits.entry((group.master, map_index)).or_insert_with(|| {
+                            let held = canonical_samples.len();
+                            let master_samples =
+                                canonical_samples.entry(group.master).or_insert_with(|| {
                                     #[cfg(test)]
                                     search_trace::record(|trace| {
-                                        trace.orbits += 1;
                                         trace.largest_cache = trace.largest_cache.max(held + 1);
                                     });
                                     LazySamples::new(
@@ -1375,32 +1402,67 @@ pub(crate) fn group_diagrams_with_beam_images(
                                         retained[group.master].comparison(),
                                         options,
                                     )
-                                    .relabelled(to_master, connections.clone())
+                                    .relabelled(master.to_own.clone(), connections.clone())
                                 });
                             #[cfg(test)]
                             search_trace::record(|trace| trace.comparisons += 1);
                             if let Some(ratio) = compare_lazily(
-                                &mut candidate,
-                                orbit,
+                                candidate,
+                                master_samples,
                                 mode,
+                                None,
                                 &scalar_names,
-                                |source| GroupingError::NumeratorComparison {
-                                    candidate: retained[diagram]
-                                        .comparison()
-                                        .name()
-                                        .map(str::to_owned),
-                                    master: retained[group.master]
-                                        .comparison()
-                                        .name()
-                                        .map(str::to_owned),
-                                    source: Box::new(source),
-                                },
+                                |source| comparison_error(group.master, source),
                             )? {
                                 matching_group = Some((group_key.clone(), group_index, ratio));
                                 break 'search;
                             }
                         }
                     }
+                }
+                if matching_group.is_none() {
+                    // A new master. Its canonical samples are its own relabelling by the
+                    // identity, and it is odd when `M o F_M o g = -M o F_M` for a self-map
+                    // g other than the identity: the odd test of its own routing, whose
+                    // self-maps are `F_M g F_M^-1`, read at the canonical points from the
+                    // relabelled samples its search already evaluated.
+                    let identity = maps
+                        .iter()
+                        .position(LoopRelabelling::is_identity)
+                        .expect("the identity is a self-map");
+                    let mut own = orbit[identity]
+                        .take()
+                        .unwrap_or_else(|| relabelled(frame.to_own.clone()));
+                    let odd = -Atom::one();
+                    let mut is_odd = false;
+                    for (map_index, map) in maps.iter().enumerate() {
+                        if map_index == identity {
+                            continue;
+                        }
+                        let image = orbit[map_index].get_or_insert_with(|| {
+                            relabelled(frame.to_own.compose(map, externals))
+                        });
+                        if compare_lazily(
+                            image,
+                            &mut own,
+                            ComparisonMode::UpToSign,
+                            Some(&odd),
+                            &scalar_names,
+                            |source| comparison_error(diagram, source),
+                        )?
+                        .is_some_and(|ratio| ratio == odd)
+                        {
+                            is_odd = true;
+                            break;
+                        }
+                    }
+                    odd_masters.insert(diagram, is_odd);
+                    canonical_samples.insert(diagram, own);
+                    #[cfg(test)]
+                    search_trace::record(|trace| {
+                        trace.odd_tests += 1;
+                        trace.largest_cache = trace.largest_cache.max(canonical_samples.len());
+                    });
                 }
             } else if matching_group.is_none() {
                 matching_group = find_relabelled(&formed, &key, diagram)?;
@@ -1443,6 +1505,9 @@ pub(crate) fn group_diagrams_with_beam_images(
     let vanishing = groups
         .iter()
         .map(|group| {
+            if let Some(&odd) = odd_masters.get(&group.master) {
+                return Ok(odd);
+            }
             let Some(own) = &propagators[group.master] else {
                 return Ok(false);
             };
@@ -1586,12 +1651,14 @@ mod search_trace {
     pub(super) struct Trace {
         /// Topologies that kept the per-pair search.
         pub(super) per_pair_topologies: usize,
-        /// Orbit samples `M o g` created.
+        /// Relabelled candidate samples `C o g` created.
         pub(super) orbits: usize,
-        /// Candidate comparisons against an orbit.
+        /// Comparisons of relabelled candidate samples with a master's canonical samples.
         pub(super) comparisons: usize,
-        /// The largest number of orbit samples held at once.
+        /// The largest number of masters' canonical samples held at once.
         pub(super) largest_cache: usize,
+        /// Odd tests of new masters read in the canonical frame.
+        pub(super) odd_tests: usize,
     }
 
     thread_local! {
@@ -3093,6 +3160,7 @@ fn evaluate_tensor_sample_at(
     Ok(sum)
 }
 
+#[cfg(test)]
 fn tensor_sample_library(
     diagram: &FeynmanDiagram,
     options: &GraphGroupingOptions,
@@ -3101,9 +3169,9 @@ fn tensor_sample_library(
     tensor_sample_library_at(diagram, options, sample, None)
 }
 
-/// [`tensor_sample_library`] at the sample point moved by `moved`: the loop momenta of the
-/// library are the moved ones, every other vector (external momenta, wavefunctions, the time
-/// direction of `Q3`) is the sample's.
+/// The tensor library of a sample, at the sample point moved by `moved`: the loop momenta of
+/// the library are the moved ones, every other vector (external momenta, wavefunctions, the
+/// time direction of `Q3`) is the sample's.
 fn tensor_sample_library_at(
     diagram: &FeynmanDiagram,
     options: &GraphGroupingOptions,
@@ -3435,10 +3503,13 @@ fn compare(
 
 /// [`compare_samples`] of two lazily evaluated sample sets, reading only the samples that
 /// decide it: the first sample fixes the ratio, and a scalar ratio needs a second one.
+/// `fixed` is the ratio the caller accepts, if only one: a different first ratio is not
+/// confirmed further, as in [`LazySamples::compare`].
 fn compare_lazily(
     candidate: &mut LazySamples<'_>,
     master: &mut LazySamples<'_>,
     mode: ComparisonMode,
+    fixed: Option<&Atom>,
     scalar_names: &BTreeSet<String>,
     comparison_error: impl Fn(TensorInferenceError) -> GroupingError,
 ) -> Result<Option<Atom>, GroupingError> {
@@ -3447,15 +3518,14 @@ fn compare_lazily(
     } else {
         1
     };
-    if compare_samples(
+    let leading = compare_samples(
         candidate.first(deciding)?,
         master.first(deciding)?,
         mode,
         scalar_names,
     )
-    .map_err(&comparison_error)?
-    .is_none()
-    {
+    .map_err(&comparison_error)?;
+    if leading.is_none_or(|ratio| fixed.is_some_and(|fixed| ratio != *fixed)) {
         return Ok(None);
     }
     compare_samples(
@@ -3654,10 +3724,10 @@ fn canonical_ratio_content(ratio: &Atom) -> Atom {
         };
         match (exponent, normalize(base)) {
             (Some(exponent), Some((sum, scale))) => {
-                content = content * scale.pow(Atom::num(exponent));
-                rest = rest * sum.pow(Atom::num(exponent));
+                content *= scale.pow(Atom::num(exponent));
+                rest *= sum.pow(Atom::num(exponent));
             }
-            _ => rest = rest * factor.to_owned(),
+            _ => rest *= factor.to_owned(),
         }
     }
     content * rest
@@ -3729,11 +3799,11 @@ fn combine_rational_radicals(expression: &Atom) -> Atom {
             if let Some(primes) = radical(factor) {
                 combined = true;
                 for (prime, power) in primes {
-                    let entry = exponents.entry(prime).or_insert_with(Atom::new);
-                    *entry = &*entry + &power;
+                    let entry = exponents.entry(prime).or_default();
+                    *entry += &power;
                 }
             } else {
-                rest = rest * factor.to_owned();
+                rest *= factor.to_owned();
             }
         }
         combined.then(|| {
@@ -6934,14 +7004,16 @@ mod tests {
         });
         assert_eq!(grouped.groups.len(), 3);
         assert!(grouped.groups.iter().all(|group| group.members.len() == 4));
-        // A candidate that matches no master tries every self-map of the routing. The orbit
-        // samples are shared: at most one per master and self-map, however many candidates
-        // read them, and only one topology's are held.
+        // A candidate that matches no master tries every self-map of the routing. Its
+        // relabelled samples are shared by the masters it is compared with, each master's
+        // canonical samples by every candidate, and the three masters' odd tests read their
+        // own relabelled samples.
         assert_eq!(trace.per_pair_topologies, 0);
-        assert!(trace.orbits <= 3 * maps.len(), "{trace:?}");
         assert!(trace.orbits >= maps.len(), "{trace:?}");
+        assert!(trace.orbits <= 12 * maps.len(), "{trace:?}");
         assert!(trace.comparisons > trace.orbits, "{trace:?}");
-        assert!(trace.largest_cache <= trace.orbits, "{trace:?}");
+        assert_eq!(trace.largest_cache, 3, "{trace:?}");
+        assert_eq!(trace.odd_tests, 3, "{trace:?}");
     }
 
     /// The groups of `grouped` by source diagram, each with the ratios of its members.
@@ -7108,7 +7180,7 @@ mod tests {
             })
             .0
         };
-        let (_, frame, maps) = framed(
+        let (_, _, maps) = framed(
             &model,
             &options,
             &bubble("g", 0, |[a, _], index| edge_momentum(a, index)),
