@@ -322,6 +322,21 @@ class OrderContext:
         return self.cached(("counts", ghost_number), lambda: [(c.fields, self.n_structures(c) + self.margin)
                                                               for c in leg_classes(self.model, ghost_number)])
 
+    @property
+    def complex_parameters(self) -> bool:
+        """True if the model has a complex or matrix-valued parameter: coefficients are then reconstructed as complex
+        numbers (both embeddings of ``i``), and a real result is returned with real coefficients."""
+        return any(not p.real for p in self.model.parameters.values())
+
+    def reconstruct(self, prepare, supports: Sequence[Sequence[tuple[int, ...]]], *, max_primes: int = 6
+                    ) -> list[Polynomial]:
+        """:func:`~hepkit_renorm.parametric.reconstruct` with complex values for a model with complex parameters
+        (:attr:`complex_parameters`), each coefficient real (a ``Fraction``) where its imaginary part vanishes."""
+        if not self.complex_parameters:
+            return reconstruct(prepare, supports, self.space, max_primes=max_primes, seed=self.seed)
+        polys = reconstruct(prepare, supports, self.space, max_primes=max_primes, seed=self.seed, complex_values=True)
+        return [{e: (c if c[1] else c[0]) for e, c in poly.items()} for poly in polys]
+
     def directions(self) -> list[Direction]:
         """The derived field and parameter directions of the order (:func:`field_directions`,
         :func:`parameter_directions`), built once."""
@@ -760,7 +775,7 @@ def match_singular(ctx: OrderContext, data: ClassData, *, dimensions: Sequence[i
         return evaluate
 
     supports = [ctx.support(e.functional) for e in elements] + [ctx.support(d.functional) for d in directions]
-    polys = reconstruct(prepare, supports, space, max_primes=max_primes, seed=ctx.seed)
+    polys = ctx.reconstruct(prepare, supports, max_primes=max_primes)
     coeffs = {e.name: polys[k] for k, e in enumerate(elements)}
     constants = {d.name: polys[len(elements) + k] for k, d in enumerate(directions)}
     four = {e.name: coeffs[e.name] for e in Q.elements}
