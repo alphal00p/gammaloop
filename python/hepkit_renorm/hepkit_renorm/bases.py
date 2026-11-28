@@ -111,7 +111,7 @@ from .brst import BRST
 from .classes import EXCLUDED_KINDS, LegClass, conjugate_fields, dimension_bound, flavour_multiplets, leg_classes
 from .exact import PrimeField
 from .fingerprint import Fingerprinter, FingerprintMatrix, Samples
-from .flavour import FlavourAlgebra, Structure, flavour_role, structure_values
+from .flavour import FlavourAlgebra, Structure, flavour_role, split_flavour, structure_values
 from .functional import Density, Derivation, FieldImage, LocalFunctional, Monomial, Occurrence
 from .groups import GaugeFactor
 from .parametric import GradingError, ParameterSpace
@@ -127,6 +127,8 @@ __all__ = [
     "candidates",
     "continuation",
     "counterterm_basis",
+    "flavour_factorised_matrix",
+    "flavour_factorised_values",
     "operator_basis",
     "shift_gauge_sources",
     "singular_basis",
@@ -230,10 +232,11 @@ class OperatorBasis:
         """Fingerprints of the basis (or of other ``functionals``) on the rows of :attr:`layout` (the basis's own
         matrix is computed once per fingerprinter and salt)."""
         if functionals is not None:
-            return fingerprinter.matrix(list(functionals), layout=self.layout, salt=salt)
+            return flavour_factorised_matrix(fingerprinter, list(functionals), self.layout, salt)
         key = (id(fingerprinter), salt)
         if key not in self._matrices or self._matrices[key][0] is not fingerprinter:
-            self._matrices[key] = (fingerprinter, fingerprinter.matrix(self.functionals, layout=self.layout, salt=salt))
+            matrix = flavour_factorised_matrix(fingerprinter, self.functionals, self.layout, salt)
+            self._matrices[key] = (fingerprinter, matrix)
         return self._matrices[key][1]
 
     def coordinates(self, functionals: Sequence[LocalFunctional], fingerprinter: Fingerprinter | None = None,
@@ -260,6 +263,49 @@ class OperatorBasis:
         except linalg.InconsistentSystemError:
             return False
         return True
+
+
+def flavour_factorised_matrix(fp: Fingerprinter, functionals: Sequence[LocalFunctional],
+                              layout: Sequence[tuple[tuple[str, ...], int]], salt: int = 0) -> FingerprintMatrix:
+    """``fp.matrix(functionals, layout=layout, salt=salt)``, computed with :func:`flavour_factorised_values` (equal
+    rests fingerprinted once per class). Exactly equal to ``fp.matrix``; without flavour matrices it is
+    ``fp.matrix``."""
+    if not fp.model.flavour_matrices:
+        return fp.matrix(functionals, layout=layout, salt=salt)
+    blocks = []
+    for cls, n in layout:
+        smp, cache = fp.samples(cls, n, salt), {}
+        cols = [flavour_factorised_values(fp, f, smp, cache) for f in functionals]
+        blocks.append(np.stack(cols, axis=1) if cols else np.zeros((n, 0), dtype=np.int64))
+    values = np.concatenate(blocks, axis=0) if blocks else np.zeros((0, len(functionals)), dtype=np.int64)
+    return FingerprintMatrix(fp.field, tuple((tuple(c), int(n)) for c, n in layout), values)
+
+
+def flavour_factorised_values(fp: Fingerprinter, functional: LocalFunctional, samples: Samples,
+                              cache: dict[str, np.ndarray] | None = None) -> np.ndarray:
+    """``fp.functional(functional, samples)``, with flavour factored out where it is a number per sample: on a class
+    without flavour legs every term is ``(product of traces) x (flavour-free rest)``
+    (:func:`~hepkit_renorm.flavour.split_flavour`), its fingerprint the trace values
+    (:func:`~hepkit_renorm.flavour.structure_values`, ``N_f`` per identity loop) times the fingerprint of the rest.
+    ``cache`` (one per samples object) keeps the fingerprints of the rests, so that the trace copies of one operator
+    are evaluated once. Exactly equal to ``fp.functional`` (which is used on the other classes, and without
+    flavour matrices); much faster, because the engine contracts the flavour indices of a trace late."""
+    model = fp.model
+    cls = tuple(leg.field for leg in samples.legs)
+    if not model.flavour_matrices or flavour_multiplets(model, cls) != ((), ()):
+        return fp.functional(functional, samples)
+    cache = {} if cache is None else cache
+    algebra, p = FlavourAlgebra(model), fp.field.p
+    piece = _restrict(functional, cls)
+    total = np.zeros(samples.n, dtype=object)
+    for flav, rest in split_flavour(piece.expr) if not piece.is_zero() else ():
+        st, loops = algebra.structure(flav, [], [])
+        key = rest.to_canonical_string()
+        if key not in cache:
+            cache[key] = fp.functional(LocalFunctional(model.fields, rest), samples).astype(object)
+        trace = structure_values(algebra, fp, st, samples, [], []).astype(object) * pow(model.generations, loops, p)
+        total = (total + trace % p * cache[key]) % p
+    return total.astype(np.int64)
 
 
 def external_classes(model: Model, functional: LocalFunctional) -> list[tuple[str, ...]]:
@@ -664,13 +710,14 @@ class _Reducer:
         self.blocks = list(blocks)
         self.columns: list[np.ndarray] = []
         self.field = self.blocks[0][0].field
+        self._caches: list[dict[str, np.ndarray]] = [{} for _ in self.blocks]
 
     def vector(self, functional: LocalFunctional) -> np.ndarray:
-        return np.concatenate([fp.functional(functional, s) for fp, s in self.blocks])
+        return np.concatenate([flavour_factorised_values(fp, functional, s, c)
+                               for (fp, s), c in zip(self.blocks, self._caches)])
 
-    def offer(self, functional: LocalFunctional, vector: np.ndarray | None = None) -> bool:
-        """Keep ``functional`` if it raises the rank; ``vector``: its fingerprint on the rows, if already known."""
-        v = self.vector(functional) if vector is None else vector
+    def offer(self, functional: LocalFunctional) -> bool:
+        v = self.vector(functional)
         if not np.any(v):
             return False
         trial = np.stack(self.columns + [v], axis=1)
@@ -690,50 +737,18 @@ class _Selection:
     hermitian combinations behave as without flavour) on the stage A rows until ``count`` elements are found.
     Stage 2: the accepted candidates times every structure, which span the unit, are offered to the reducers of the
     flavour degrees; the remaining candidates are offered only if that does not complete every degree (a fallback,
-    never needed in the tested models). In a class without flavour legs a structure is a product of traces, a number
-    per sample: there all flavour degrees share the rows, and the fingerprint of ``M x T`` is that of ``M`` times the
-    values of ``T`` (:func:`~hepkit_renorm.flavour.structure_values`), exactly, so each candidate is fingerprinted
-    once."""
+    never needed in the tested models). Fingerprints are taken with :func:`flavour_factorised_values` (the trace
+    copies of a candidate share one evaluation)."""
 
     def __init__(self, model: Model, flavour: FlavourStructures, fp: Fingerprinter, unit: tuple[tuple[str, ...], ...],
                  degree: int, hermitian: bool, count: int, structures: dict[int, list[Structure]]) -> None:
         self.model, self.flavour, self.fp, self.unit, self.degree = model, flavour, fp, unit, degree
         self.hermitian, self.count, self.structures = hermitian, count, structures
         self.targets = {k: count * len(ws) for k, ws in structures.items()}
-        self.traces_only = flavour.active and flavour_multiplets(model, unit[0]) == ((), ())
-        if self.traces_only:
-            n = max(self.targets.values()) + _MARGIN
-            blocks = [(fp, fp.samples(c, n, salt=degree + _FLAVOUR_SALT)) for c in unit]
-            self.reducers = {k: _Reducer(blocks) for k in structures}
-        else:
-            self.reducers = {k: _Reducer([(fp, fp.samples(c, t + _MARGIN, salt=degree + _FLAVOUR_SALT * k))
-                                          for c in unit]) for k, t in self.targets.items()}
+        self.reducers = {k: _Reducer([(fp, fp.samples(c, t + _MARGIN, salt=degree + _FLAVOUR_SALT * k))
+                                      for c in unit]) for k, t in self.targets.items()}
         self.found: dict[int, list[BasisElement]] = {k: [] for k in structures}
         self.seen: set[str] = set()
-        self._bare: dict[int, tuple[np.ndarray, np.ndarray | None]] = {}
-        self._traces: dict[Structure, np.ndarray] = {}
-
-    def _vectors(self, mono: Monomial, w: Structure) -> dict[str, np.ndarray]:
-        """Fingerprints of the combinations of ``mono x w`` on the shared rows (``traces_only``)."""
-        blocks = self.reducers[next(iter(self.reducers))].blocks
-        rep = blocks[0][0].rep
-        p = rep.p
-        if id(mono) not in self._bare:
-            f0 = LocalFunctional.integrate(Density.from_monomials(self.model.fields, [mono]))
-            vec = lambda f: np.concatenate([fp.functional(f, smp) for fp, smp in blocks]).astype(object)
-            self._bare[id(mono)] = (vec(f0), vec(f0.conjugate()) if self.hermitian else None)
-        for st in (w, w.conjugate()):
-            if st not in self._traces:
-                self._traces[st] = np.concatenate([structure_values(self.flavour.algebra, fp, st, smp, [], [])
-                                                   for fp, smp in blocks]).astype(object)
-        v0, v0bar = self._bare[id(mono)]
-        v = v0 * self._traces[w] % p
-        if not self.hermitian:
-            return {"monomial": v.astype(np.int64)}
-        vbar = v0bar * self._traces[w.conjugate()] % p
-        half = pow(2, p - 2, p)
-        return {"hermitian+": ((v + vbar) * half % p).astype(np.int64),
-                "hermitian-": ((v - vbar) * rep.i * half % p).astype(np.int64)}
 
     def complete(self) -> bool:
         return all(len(self.found[k]) == self.targets[k] for k in self.structures)
@@ -747,10 +762,9 @@ class _Selection:
         if f.is_zero() or key in self.seen:
             return 0
         self.seen.update((key, (-f).expr.to_canonical_string()))
-        vectors = self._vectors(mono, w) if self.traces_only else {}
         kept = 0
         for kind, g in _hermitian_pair(f) if self.hermitian else [("monomial", f)]:
-            if not g.is_zero() and self.reducers[k].offer(g, vectors.get(kind)):
+            if not g.is_zero() and self.reducers[k].offer(g):
                 self.found[k].append(BasisElement("", g, self.unit[0], self.unit, self.degree, kind, str(f.expr),
                                                   self.flavour.element_flavour(w)))
                 kept += 1

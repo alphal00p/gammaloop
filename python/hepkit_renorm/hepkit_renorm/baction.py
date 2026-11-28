@@ -52,7 +52,15 @@ from symbolica import Expression, S
 
 from . import linalg
 from . import tensors as tn
-from .bases import BasisElement, FlavourStructures, OperatorBasis, SingularBasis, external_classes, operator_basis
+from .bases import (
+    BasisElement,
+    FlavourStructures,
+    OperatorBasis,
+    SingularBasis,
+    external_classes,
+    flavour_factorised_matrix,
+    operator_basis,
+)
 from .brst import BRST
 from .classes import conjugate_fields, leg_classes
 from .exact import PrimeField
@@ -194,7 +202,7 @@ def b_closure(basis: OperatorBasis, *, brst: BRST | None = None, fingerprinter: 
     flavour = FlavourStructures(model, basis.order, fp)
     layout = [(c.fields, samples_per_class or c.n_structures * flavour.count(c.fields, 2 - len(c.fields)) + 4)
               for c in rows]
-    return images, fp.matrix(images, layout=layout)
+    return images, flavour_factorised_matrix(fp, images, layout)
 
 
 # ---------------------------------------------------------------------------------------------- closed directions

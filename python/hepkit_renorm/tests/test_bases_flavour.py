@@ -31,7 +31,13 @@ from hepkit_renorm.baction import (
     spurion_charges,
     yukawa_direction,
 )
-from hepkit_renorm.bases import FlavourStructures, counterterm_basis, operator_basis, singular_basis
+from hepkit_renorm.bases import (
+    FlavourStructures,
+    counterterm_basis,
+    flavour_factorised_matrix,
+    operator_basis,
+    singular_basis,
+)
 from hepkit_renorm.brst import BRST
 from hepkit_renorm.fingerprint import Fingerprinter, is_zero
 from hepkit_renorm.flavour import Structure, rotated_samples
@@ -243,3 +249,12 @@ def test_source_pairs_of_a_neutral_fermion(toy, brst):
     for q in global_symmetries(toy):
         deform = charge_deformation(toy, "X", q, brst)
         assert is_zero(toy, LocalFunctional.integrate(brst.b(deform)), dimensions=(4,)), q
+
+
+def test_factorised_fingerprints_are_exact(toy, Q, N, table):
+    """flavour_factorised_matrix (traces as numbers per sample, shared rests) equals the direct fingerprints of
+    the basis and of the b-images, on every row."""
+    fp = Fingerprinter(toy, seed=2)
+    for funcs in (N.functionals, table.images):
+        direct = fp.matrix(funcs, layout=N.layout, salt=1).values
+        assert np.array_equal(flavour_factorised_matrix(fp, funcs, N.layout, 1).values, direct)
