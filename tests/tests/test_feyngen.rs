@@ -711,56 +711,61 @@ fn grouping_keeps_the_weight_of_massive_multi_loop_requests() -> Result<()> {
     // different loop-basis positions in equal topologies. Numerators compared
     // at those positions looked proportional or opposite, so groups were
     // formed with wrong ratios and "cancelling" pairs of nonzero graphs were
-    // removed. Every printed ratio of these requests is 1.
-    let total = |summary: String| summary.rsplit(" = ").next().unwrap_or_default().to_owned();
+    // removed. The counts below are the maximal groupings found by an
+    // independent check: every member maps onto its master by a propagator-
+    // preserving loop-momentum change with the stated ratio, and every omitted
+    // graph is zero, in a cancelling class, or odd under such a self-map.
+    // Sign grouping keeps ratios +-1, so its total is rational; scalar
+    // rescaling also merges lines of equal denominators across spins (W and
+    // its Goldstone boson) with coupling ratios.
+    let total = |summary: &str| summary.rsplit(" = ").next().unwrap_or_default().to_owned();
     let entries = |summary: &str| summary.split(" | ").next().unwrap_or_default().to_owned();
-    for (process, grouped_total, grouped_entries) in [
-        // The two orientations of a charged G+/W loop are equal integrands
-        // after the loop relabelling that maps their propagators onto each
-        // other; they merge, and nothing cancels. Before: 47 entries, 163/6.
+    for (process, sign_entries, sign_total, scalar_entries) in [
+        // The two orientations of a charged G+/W loop are equal after the
+        // relabelling that maps their propagators onto each other. Before: 47
+        // entries with total 163/6, two nonzero graphs dropped.
         (
             "{} > {} | H W+ W- G+ G- [{3}] --max-n-bridges 0 --number-of-factorized-loop-subtopologies 1 1",
+            "47",
             None,
-            Some("47"),
+            "33",
         ),
         // No graph is zero and no class cancels. Before: 12 nonzero graphs
         // dropped, total 2069/12.
-        ("H > H | H W+ W- G+ G- [{2}]", None, None),
-        // Beyond the ungrouped 1403/4: eight one-particle-reducible graphs of
-        // weight -1 are odd under the reversal of their G+ loop and integrate
-        // to zero, and three cancelling classes carry scalar weights 4, -4 and
-        // -4. Before: 32 nonzero graphs dropped.
+        ("H > H | H W+ W- G+ G- [{2}]", "139", None, "90"),
+        // Below the ungrouped 1403/4: graphs odd under the reversal of a G+ or
+        // ghost loop integrate to zero, and cancelling classes carry nonzero
+        // scalar weights. Before: 32 nonzero graphs dropped.
         (
             "Z > Z | a Z W+ W- H G0 G+ G- ghA ghA~ ghZ ghZ~ ghWp ghWp~ ghWm ghWm~ [{2}]",
-            Some("1451/4"),
-            None,
+            "514",
+            Some("1375/4"),
+            "419",
         ),
     ] {
-        let ungrouped = total(feyngen_str(
+        let ungrouped = feyngen_str(
             &mut cli,
             "amp",
             &format!("{process} --numerator-grouping no_grouping"),
             false,
-        )?);
-        for grouping in [
-            "group_identical_graphs_up_to_sign",
-            "group_identical_graphs_up_to_scalar_rescaling",
-        ] {
-            let grouped = feyngen_str(
-                &mut cli,
+        )?;
+        let grouped = |grouping: &str, cli: &mut CLIState| {
+            feyngen_str(
+                cli,
                 "amp",
                 &format!("{process} --numerator-grouping {grouping} --numerical-samples-seed 3"),
                 false,
-            )?;
-            if let Some(expected) = grouped_entries {
-                assert_eq!(entries(&grouped), expected, "{process} {grouping}");
-            }
-            assert_eq!(
-                total(grouped),
-                grouped_total.map_or_else(|| ungrouped.clone(), str::to_owned),
-                "{process} {grouping}"
-            );
-        }
+            )
+        };
+        let sign = grouped("group_identical_graphs_up_to_sign", &mut cli)?;
+        assert_eq!(entries(&sign), sign_entries, "{process} sign");
+        assert_eq!(
+            total(&sign),
+            sign_total.map_or_else(|| total(&ungrouped), str::to_owned),
+            "{process} sign"
+        );
+        let scalar = grouped("group_identical_graphs_up_to_scalar_rescaling", &mut cli)?;
+        assert_eq!(entries(&scalar), scalar_entries, "{process} scalar");
     }
     integration_tests::clean_test(&cli.cli_settings.state.folder);
     Ok(())
