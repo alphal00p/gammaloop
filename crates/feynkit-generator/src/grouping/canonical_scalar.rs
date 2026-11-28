@@ -41,8 +41,14 @@ use symbolica::symbol;
 
 use super::{cancels_polynomially, combine_rational_radicals};
 
-/// An integer polynomial with Symbolica's 16-bit exponents.
-type IntegerPolynomial = MultivariatePolynomial<IntegerRing, u16>;
+/// An integer polynomial with 32-bit exponents: rationalizing a denominator squares it, so its
+/// degrees may exceed the 16 bits that bound the input.
+type IntegerPolynomial = MultivariatePolynomial<IntegerRing, u32>;
+
+/// The largest degree that a product of [`IntegerPolynomial`]s may reach: Symbolica adds two
+/// `u32` exponents as `i32` and panics when the sum overflows, so half of the `u32` range is
+/// usable.
+const MAX_DEGREE: u32 = i32::MAX.unsigned_abs();
 
 /// The symbols that stand for the imaginary unit and the square roots while a scalar is a
 /// polynomial. Symbolica would merge a number with a numerical radical into another radical, so
@@ -100,8 +106,8 @@ impl Placeholders {
 /// The canonical form of `scalar` (see the module documentation), or `None` when `scalar` is
 /// outside the domain written canonically: a numerical coefficient that is not a complex
 /// rational, a power with a non-integer exponent other than a square root of a positive
-/// rational, or a degree beyond Symbolica's 16-bit exponents. Such a scalar is kept as it is
-/// written.
+/// rational, an input degree beyond 16 bits, or products whose degrees could exceed
+/// [`MAX_DEGREE`]. Such a scalar is kept as it is written.
 pub(super) fn canonical_scalar(scalar: &Atom) -> Option<Atom> {
     let scalar = combine_rational_radicals(scalar);
     if !cancels_polynomially(scalar.as_view()) {
@@ -152,8 +158,17 @@ pub(super) fn canonical_scalar(scalar: &Atom) -> Option<Atom> {
     }
     let scalar = with_root_variables(&scalar, &placeholders);
     let (variables, roots): (Vec<_>, Vec<_>) = ordered.into_values().unzip();
+    // Every product below is bounded before it is formed.
+    let (numerator_degree, denominator_degree) = degree_bounds(scalar.as_view())?;
+    if !products_fit(
+        numerator_degree,
+        denominator_degree,
+        roots.iter().flatten().count(),
+    ) {
+        return None;
+    }
     let variables = Arc::new(variables);
-    let rational: RationalPolynomial<IntegerRing, u16> =
+    let rational: RationalPolynomial<IntegerRing, u32> =
         scalar.try_to_rational_polynomial(&Q, &Z, &variables).ok()?;
     // Every variable was supplied in canonical order; a conversion that added or reordered
     // variables would not be canonical.
@@ -310,6 +325,74 @@ fn with_root_variables(scalar: &Atom, placeholders: &Placeholders) -> Atom {
     })
 }
 
+/// Bounds on the total degrees of the numerator and the denominator that converting `view`
+/// forms, intermediate products included: a product adds its factors' bounds, an integer power
+/// multiplies its base's (exchanging them for a negative one), and a sum puts its terms over a
+/// common denominator, which is at most the product of theirs. `None` for a part that is not a
+/// rational function of the variables or a bound beyond 64 bits.
+fn degree_bounds(view: AtomView<'_>) -> Option<(u64, u64)> {
+    match view {
+        AtomView::Num(_) => Some((0, 0)),
+        AtomView::Var(_) | AtomView::Fun(_) => Some((1, 0)),
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            let AtomView::Num(exponent) = exponent else {
+                return None;
+            };
+            let CoefficientView::Natural(exponent, 1, 0, _) = exponent.get_coeff_view() else {
+                return None;
+            };
+            let (numerator, denominator) = degree_bounds(base)?;
+            let power = exponent.unsigned_abs();
+            let (numerator, denominator) = (
+                numerator.checked_mul(power)?,
+                denominator.checked_mul(power)?,
+            );
+            Some(if exponent < 0 {
+                (denominator, numerator)
+            } else {
+                (numerator, denominator)
+            })
+        }
+        AtomView::Mul(product) => product.iter().try_fold((0u64, 0u64), |bounds, factor| {
+            let (numerator, denominator) = degree_bounds(factor)?;
+            Some((
+                bounds.0.checked_add(numerator)?,
+                bounds.1.checked_add(denominator)?,
+            ))
+        }),
+        AtomView::Add(sum) => {
+            let terms = sum.iter().map(degree_bounds).collect::<Option<Vec<_>>>()?;
+            let denominator = terms.iter().try_fold(0u64, |total, (_, denominator)| {
+                total.checked_add(*denominator)
+            })?;
+            let numerator = terms
+                .iter()
+                .map(|(numerator, _)| *numerator)
+                .max()
+                .unwrap_or(0)
+                .checked_add(denominator)?;
+            Some((numerator, denominator))
+        }
+    }
+}
+
+/// Whether every product that writing a scalar forms keeps its degrees within [`MAX_DEGREE`],
+/// given the bounds of [`degree_bounds`] on the degrees of the scalar's numerator and
+/// denominator and the number of square roots and `i` among its variables. The conversion forms
+/// products within those bounds; rationalizing over `roots` of them at most multiplies the
+/// denominator's degree by `2^roots` and adds `2^roots - 1` times it to the numerator's.
+fn products_fit(numerator_degree: u64, denominator_degree: u64, roots: usize) -> bool {
+    let rationalized = || {
+        let growth = 1u64.checked_shl(u32::try_from(roots).ok()?)?;
+        let denominator = denominator_degree.checked_mul(growth)?;
+        let numerator =
+            numerator_degree.checked_add(denominator_degree.checked_mul(growth - 1)?)?;
+        Some(denominator.max(numerator))
+    };
+    rationalized().is_some_and(|degree| degree <= u64::from(MAX_DEGREE))
+}
+
 /// `polynomial` with every power `r^k` of the square root `r` (variable `index`) of `radicand`
 /// written as `radicand^(k div 2) r^(k mod 2)`.
 fn reduce_square_root(
@@ -352,7 +435,7 @@ fn split_linear(
 
 /// The atom `c * m * P / Q` of a cancelled rational function with a positive leading
 /// denominator coefficient.
-fn written(rational: RationalPolynomial<IntegerRing, u16>) -> Atom {
+fn written(rational: RationalPolynomial<IntegerRing, u32>) -> Atom {
     let RationalPolynomial {
         numerator,
         denominator,
@@ -384,8 +467,8 @@ fn written(rational: RationalPolynomial<IntegerRing, u16>) -> Atom {
 /// its terms, and those powers.
 fn monic_without_common_powers(
     polynomial: &IntegerPolynomial,
-) -> (MultivariatePolynomial<RationalField, u16>, Vec<u16>) {
-    let mut common: Option<Vec<u16>> = None;
+) -> (MultivariatePolynomial<RationalField, u32>, Vec<u32>) {
+    let mut common: Option<Vec<u32>> = None;
     for term in polynomial {
         common = Some(match common {
             None => term.exponents.to_vec(),
@@ -413,4 +496,49 @@ fn monic_without_common_powers(
         reduced.append_monomial(Q.div(&Rational::from(term.coefficient), &lead), &exponents);
     }
     (reduced, common)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::catch_unwind;
+
+    use symbolica::atom::{Atom, AtomCore};
+    use symbolica::domains::integer::Z;
+    use symbolica::symbol;
+
+    use super::{IntegerPolynomial, products_fit};
+
+    #[test]
+    fn products_stay_within_the_exponents_that_symbolica_adds() {
+        // Symbolica adds two `u32` exponents as `i32`: a product
+        // of degree `i32::MAX` is formed, and one of degree `2^31` panics.
+        let product = |left: u32, right: u32| {
+            catch_unwind(|| {
+                let power = |degree: u32| -> IntegerPolynomial {
+                    Atom::var(symbol!("feynkit_generator::canonical_degree_probe"))
+                        .pow(Atom::num(i64::from(degree)))
+                        .to_polynomial(&Z, ())
+                };
+                (&power(left) * &power(right)).degree(0)
+            })
+            .ok()
+        };
+        assert_eq!(
+            product(1 << 30, (1 << 30) - 1),
+            Some(i32::MAX.unsigned_abs())
+        );
+        assert_eq!(product(1 << 30, 1 << 30), None);
+        // The writer forms products up to that degree only.
+        assert!(products_fit((1 << 31) - 1, 0, 0));
+        assert!(!products_fit(1 << 31, 0, 0));
+        assert!(!products_fit(0, 1 << 31, 0));
+        // The norm over 16 roots multiplies the denominator's degree by 2^16, and the numerator
+        // gains 2^16 - 1 times it: (M^40000*(2^(1/2)+3^(1/2)+...+53^(1/2)))^(-1) is refused.
+        assert!(products_fit(0, (1 << 15) - 1, 16));
+        assert!(!products_fit(0, 1 << 15, 16));
+        assert!(!products_fit(0, 40_001, 16));
+        // (2^15 - 1)(2^16 - 1) = 2^31 - 1 - 98_302.
+        assert!(products_fit(98_302, (1 << 15) - 1, 16));
+        assert!(!products_fit(98_303, (1 << 15) - 1, 16));
+    }
 }
