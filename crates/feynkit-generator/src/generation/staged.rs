@@ -3144,5 +3144,12 @@ mod tests {
             composed.options(&options).unwrap(),
             second.options(&first.options(&options).unwrap()).unwrap()
         );
+        // The spatial momentum `Q3` moves and changes sign with `Q`.
+        let spatial =
+            NumeratorOptions::default().with_projector(symbols::spatial_momentum().call(0));
+        assert_eq!(
+            first.options(&spatial).unwrap().projector.unwrap(),
+            -symbols::spatial_momentum().call(1)
+        );
     }
 }

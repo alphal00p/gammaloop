@@ -200,7 +200,8 @@ pub(super) enum IndexOwner {
     HalfEdge,
     Edge,
     Vertex,
-    /// The momentum `Q` of an edge, whose sign follows the edge's orientation.
+    /// The momentum `Q` of an edge or its spatial part `Q3`, whose sign follows the
+    /// edge's orientation.
     Momentum,
     /// A spinor or polarization vector of an external edge.
     ExternalState,
@@ -332,7 +333,8 @@ impl IndexOwners {
 impl FeynmanDiagram {
     /// Relabel an expression between explicit index frames without expanding its factors.
     /// Map entries are indexed by the old vertex, edge and half-edge; an edge's boolean
-    /// negates its momentum, but not its edge index or external-state carrier.
+    /// negates its momentum `Q` and spatial momentum `Q3`, but not its edge index or
+    /// external-state carrier.
     #[doc(hidden)]
     pub fn relabel_expression(
         atom: &Atom,

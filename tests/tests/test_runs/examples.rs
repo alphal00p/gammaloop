@@ -341,6 +341,261 @@ fn a_a_one_loop_projector_with_contracted_inverse_square_matches_components() ->
     Ok(())
 }
 
+/// Relation test for `Q3(e, mink(4, mu))`, the spatial part (0, q) of an edge momentum, in a
+/// supplied projector. The one-loop `ff_pi_0` card contracts r = q - 2*q3 = (q0, -q), with q the
+/// incoming photon momentum. In one build and at one point:
+/// - r written without `Q3`, as 2*q0*delta(cind(0), mu) - q, gives the same value;
+/// - r with the spatial part negated, 3*q - 2*q0*delta(cind(0), mu) = (q0, 3q), does not;
+/// - the incoming and outgoing photon energies `Q(0, cind(0))` and `Q(1, cind(0))` are equal.
+#[test]
+fn a_a_one_loop_spatial_momentum_projector_matches_components() -> Result<()> {
+    const PROJECTOR_FLAG: &str = "--global-prefactor-projector '";
+    let card = example_run_card("a_a/1L/a_a.toml")?;
+    let block = |name: &str| {
+        card.command_blocks
+            .iter()
+            .find(|block| block.name == name)
+            .unwrap_or_else(|| panic!("the a_a card has a {name} block"))
+            .commands
+            .iter()
+            .filter_map(|command| command.raw_string.clone())
+            .filter(|command| !command.starts_with("save "))
+            .collect_vec()
+    };
+    let generate = block("generate_diagrams");
+    let shipped = generate
+        .iter()
+        .find(|command| command.contains("-p ff_pi_0 -i 1L"))
+        .expect("the a_a card generates ff_pi_0");
+    let projector_start = shipped
+        .find(PROJECTOR_FLAG)
+        .expect("ff_pi_0 has a supplied projector")
+        + PROJECTOR_FLAG.len();
+    let projector_end = projector_start + shipped[projector_start..].find('\'').unwrap();
+    let projector = &shipped[projector_start..projector_end];
+    assert!(projector.contains("gammalooprs::Q3("));
+    // The photon Lorentz slots, in the spelling this card uses.
+    let slots = projector
+        .match_indices("spenso::mink(4,gammalooprs::hedge(")
+        .map(|(start, _)| {
+            let slot = &projector[start + "spenso::mink(4,".len()..];
+            &slot[..slot.find(')').unwrap() + 1]
+        })
+        .unique()
+        .collect_vec();
+    assert_eq!(slots.len(), 2, "two photon slots in {projector}");
+
+    let q0 = "gammalooprs::Q(0,spenso::cind(0))";
+    let q = |slot: &str| format!("gammalooprs::Q(0,spenso::mink(4,{slot}))");
+    let temporal = |slot: &str| format!("{q0}*spenso::δ(spenso::cind(0),spenso::mink(4,{slot}))");
+    let vector = |name: &str, slot: &str| match name {
+        "ff_pi_0_spatial" => format!(
+            "({} - 2*gammalooprs::Q3(0,spenso::mink(4,{slot})))",
+            q(slot)
+        ),
+        "ff_pi_0_temporal" => format!("(2*{} - {})", temporal(slot), q(slot)),
+        "ff_pi_0_negated" => format!("(3*{} - 2*{})", q(slot), temporal(slot)),
+        _ => unreachable!("unknown projector vector {name}"),
+    };
+    let mut processes = ["ff_pi_0_spatial", "ff_pi_0_temporal", "ff_pi_0_negated"]
+        .map(|name| {
+            let [a, b] = [slots[0], slots[1]].map(|slot| vector(name, slot));
+            (name, format!("(-1/(4*{q0}^4))*{a}*{b}"))
+        })
+        .to_vec();
+    let temporal_projector = processes[1].1.clone();
+    for (name, energy) in [
+        ("ff_pi_0_incoming_energy", q0.to_owned()),
+        (
+            "ff_pi_0_outgoing_energy",
+            "gammalooprs::Q(1,spenso::cind(0))".to_owned(),
+        ),
+    ] {
+        processes.push((name, format!("{energy}*{temporal_projector}")));
+    }
+
+    let state_path = get_tests_workspace_path().join("a_a_one_loop_spatial_momentum_projector");
+    // The card's own generation and runtime settings, without running its blocks.
+    let mut cli = get_example_cli("a_a/1L/a_a.toml", &[], Some(state_path.clone()), None, true)?;
+    let commands = generate
+        .iter()
+        .filter(|command| !command.contains("generate amp"))
+        .cloned()
+        .chain(processes.iter().map(|(name, projector)| {
+            format!(
+                "{}{projector}{}",
+                &shipped[..projector_start],
+                &shipped[projector_end..]
+            )
+            .replace("-p ff_pi_0 -i 1L", &format!("-p {name} -i 1L"))
+        }))
+        .chain(
+            processes
+                .iter()
+                .map(|(name, _)| format!("generate existing -p {name} -i 1L")),
+        )
+        .chain(block("set_model_parameters"))
+        .chain(block("set_kinematics_onshell"))
+        .collect_vec();
+    run_commands(&mut cli, &commands.iter().map(String::as_str).collect_vec())?;
+
+    for momentum_space in [true, false] {
+        let mut value = |process: &str| -> Result<(f64, f64)> {
+            let inspect = Inspect {
+                process: Some(ProcessRef::Unqualified(process.to_owned())),
+                integrand_name: Some("1L".to_owned()),
+                point: vec![0.31, 0.17, 0.43],
+                momentum_space,
+                graph_id: momentum_space.then_some(0),
+                discrete_dim: if momentum_space { vec![] } else { vec![0] },
+                ..Default::default()
+            };
+            let (_, value) = inspect.run(&mut cli.state)?;
+            Ok((value.re, value.im))
+        };
+        let distance = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+        let spatial = value("ff_pi_0_spatial")?;
+        let temporal = value("ff_pi_0_temporal")?;
+        let negated = value("ff_pi_0_negated")?;
+        let incoming = value("ff_pi_0_incoming_energy")?;
+        let outgoing = value("ff_pi_0_outgoing_energy")?;
+        let scale = temporal.0.hypot(temporal.1);
+        assert!(scale > 0.0, "momentum_space={momentum_space}");
+        assert!(
+            distance(spatial, temporal) <= 1e-12 * scale,
+            "momentum_space={momentum_space}: Q3 form {spatial:?} differs from {temporal:?}"
+        );
+        assert!(
+            distance(negated, temporal) >= 1e-2 * scale,
+            "momentum_space={momentum_space}: negated form {negated:?} matches {temporal:?}"
+        );
+        assert!(
+            outgoing.0.hypot(outgoing.1) > 0.0
+                && distance(incoming, outgoing) <= 1e-12 * outgoing.0.hypot(outgoing.1),
+            "momentum_space={momentum_space}: incoming energy {incoming:?} differs from outgoing \
+             {outgoing:?}"
+        );
+    }
+
+    clean_test(&state_path);
+    Ok(())
+}
+
+/// Relation test for `Q3` of a cross section's outgoing leg in a supplied projector. In the
+/// LO e+ e- > d d~ forward-scattering graph, leg 2 is the outgoing copy of the incoming
+/// positron, sewn onto its edge. Each projector multiplies the massless spin-sum projector by
+/// the z component of a spatial momentum. In one build and at one point:
+/// - `Q3(2, mu)` gives the same value as `Q(2, mu) - Q(2, cind(0))*delta(cind(0), mu)`;
+/// - the spatially negated form `Q(2, cind(0))*delta(cind(0), mu) - Q(2, mu)` does not;
+/// - `Q3(2, mu)` equals `Q3(0, mu)` of the incoming positron, which carries the same momentum.
+#[test]
+fn epem_a_ddx_cross_section_outgoing_leg_spatial_momentum_projector() -> Result<()> {
+    let card = example_run_card("epem_a_ddx/LO/epem_a_ddx.toml")?;
+    let shipped = card
+        .command_blocks
+        .iter()
+        .find(|block| block.name == "generate")
+        .expect("the epem_a_ddx card has a generate block")
+        .commands
+        .iter()
+        .filter_map(|command| command.raw_string.clone())
+        .find(|command| command.contains("-p epem_a_ddx -i LO"))
+        .expect("the epem_a_ddx card generates the LO cross section");
+
+    let hedge = |leg: usize| format!("spenso::bis(4,gammalooprs::hedge({leg},1))");
+    let spin_sum = format!(
+        "1/4*gammalooprs::Q(0,spenso::mink(4,101))*gammalooprs::Q(1,spenso::mink(4,102))\
+         *spenso::gamma({},{},spenso::mink(4,102))*spenso::gamma({},{},spenso::mink(4,101))",
+        hedge(1),
+        hedge(3),
+        hedge(2),
+        hedge(0)
+    );
+    let z = "spenso::δ(spenso::cind(3),spenso::mink(4,7))";
+    let q = |leg: usize| format!("gammalooprs::Q({leg},spenso::mink(4,7))");
+    let temporal = |leg: usize| {
+        format!(
+            "gammalooprs::Q({leg},spenso::cind(0))*spenso::δ(spenso::cind(0),spenso::mink(4,7))"
+        )
+    };
+    let processes = [
+        (
+            "epem_outgoing_spatial",
+            format!("gammalooprs::Q3(2,spenso::mink(4,7))*{z}"),
+        ),
+        (
+            "epem_outgoing_temporal",
+            format!("({} - {})*{z}", q(2), temporal(2)),
+        ),
+        (
+            "epem_outgoing_negated",
+            format!("({} - {})*{z}", temporal(2), q(2)),
+        ),
+        (
+            "epem_incoming_spatial",
+            format!("gammalooprs::Q3(0,spenso::mink(4,7))*{z}"),
+        ),
+    ];
+
+    let state_path = get_tests_workspace_path().join("epem_a_ddx_outgoing_leg_spatial_momentum");
+    // The card's own runtime settings, without running its blocks or compiling evaluators.
+    let mut cli = get_example_cli(
+        "epem_a_ddx/LO/epem_a_ddx.toml",
+        &[],
+        Some(state_path.clone()),
+        None,
+        true,
+    )?;
+    let commands = [
+        "import model sm-default.json".to_owned(),
+        "set global kv global.generation.evaluator.compile=false".to_owned(),
+    ]
+    .into_iter()
+    .chain(processes.iter().map(|(name, factor)| {
+        shipped.replace(
+            "-p epem_a_ddx -i LO",
+            &format!("--global-prefactor-projector '({factor})*{spin_sum}' -p {name} -i LO"),
+        )
+    }))
+    .collect_vec();
+    run_commands(&mut cli, &commands.iter().map(String::as_str).collect_vec())?;
+
+    let mut value = |process: &str| -> Result<(f64, f64)> {
+        let inspect = Inspect {
+            process: Some(ProcessRef::Unqualified(process.to_owned())),
+            integrand_name: Some("LO".to_owned()),
+            point: vec![130.0, -70.0, 210.0],
+            momentum_space: true,
+            graph_id: Some(0),
+            ..Default::default()
+        };
+        let (_, value) = inspect.run(&mut cli.state)?;
+        Ok((value.re, value.im))
+    };
+    let distance = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+    let spatial = value("epem_outgoing_spatial")?;
+    let temporal = value("epem_outgoing_temporal")?;
+    let negated = value("epem_outgoing_negated")?;
+    let incoming = value("epem_incoming_spatial")?;
+    let scale = temporal.0.hypot(temporal.1);
+    assert!(scale > 0.0);
+    assert!(
+        distance(spatial, temporal) <= 1e-12 * scale,
+        "outgoing Q3 form {spatial:?} differs from {temporal:?}"
+    );
+    assert!(
+        distance(negated, temporal) >= 1e-2 * scale,
+        "negated form {negated:?} matches {temporal:?}"
+    );
+    assert!(
+        distance(spatial, incoming) <= 1e-12 * scale,
+        "outgoing Q3 form {spatial:?} differs from the incoming leg's {incoming:?}"
+    );
+
+    clean_test(&state_path);
+    Ok(())
+}
+
 #[test]
 fn test_aa_aa_example_card() -> Result<()> {
     let run_history = example_run_card("aa_aa/1L/aa_aa.toml")?;
