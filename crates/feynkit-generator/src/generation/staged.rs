@@ -747,6 +747,7 @@ struct OrbitKey {
     edges: Vec<GeneratedEdge>,
     cuts: Vec<DiagramCut>,
     thresholds: Vec<DiagramThresholdCandidate>,
+    spectator_cuts: Vec<feynkit_graph::DiagramSpectatorCut>,
     aut: u128,
     signs: FermionSigns,
 }
@@ -758,6 +759,7 @@ impl OrbitKey {
             edges: graph.graph.edges().collect(),
             cuts: graph.cut_partitions.clone(),
             thresholds: graph.topology_threshold_candidates.clone(),
+            spectator_cuts: graph.spectator_cuts.clone(),
             aut: graph.symmetry,
             signs: input.signs,
         }

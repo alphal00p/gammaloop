@@ -455,7 +455,7 @@ fn spectator_ranges_do_not_filter_physical_cuts_as_on_main() {
 }
 
 #[test]
-fn spectator_ranges_count_spectator_only_graphs_beside_physical_ones() {
+fn spectator_ranges_list_selection_only_graphs_beside_physical_ones() {
     let model = Arc::new(scalar_model());
     let generate = |final_phis: usize, range: RangeInclusive<usize>| {
         let request = Process::new(["phi", "phi"], vec!["phi"; final_phis])
@@ -463,33 +463,75 @@ fn spectator_ranges_count_spectator_only_graphs_beside_physical_ones() {
             .with_topology(TopologyRules::new().with_max_vertices(4))
             .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(range));
         let built = build(&request, &model);
+        for diagram in built.diagrams() {
+            diagram.validate().unwrap();
+            // A diagram has physical cuts or spectator cuts, never both.
+            assert_eq!(diagram.is_selection_only(), diagram.cuts().is_empty());
+            assert_eq!(
+                diagram.is_selection_only(),
+                !diagram.spectator_cuts().is_empty()
+            );
+        }
         let spectator_only = built.report().spectator_only_count.clone();
-        let ids = built
+        // Selection-only diagrams, and the IDs of those with physical cuts.
+        let (selection_only, physical): (Vec<_>, Vec<_>) = built
             .diagrams()
             .iter()
-            .map(|diagram| {
-                assert!(!diagram.cuts().is_empty());
-                diagram.id().unwrap()
-            })
+            .cloned()
+            .partition(FeynmanDiagram::is_selection_only);
+        let physical = physical
+            .iter()
+            .map(|diagram| diagram.id().unwrap())
             .collect::<BTreeSet<_>>();
-        (ids, spectator_only)
+        (selection_only, physical, spectator_only)
     };
     let zero = num_bigint::BigUint::from(0_u32);
     // A spectator-free three-phi cut of a forward graph closes two loops, so one-loop graphs
-    // are selected only through a spectator. Main listed them without a physical cut, and the
-    // stack keeps them as selection-only diagrams. The port drops them and counts them.
-    let (ids, spectator_only) = generate(3, 0..=0);
-    assert!(ids.is_empty() && spectator_only == zero);
-    let (ids, up_to_one) = generate(3, 0..=1);
-    assert!(ids.is_empty() && up_to_one > zero);
-    let (ids, exactly_one) = generate(3, 1..=1);
-    assert!(ids.is_empty() && zero < exactly_one && exactly_one < up_to_one);
+    // are selected only through a spectator. As on main they are generated when the spectator
+    // range admits a spectator, and, as on the stack, they are marked selection-only: they
+    // carry the spectator cuts that selected them in place of physical cuts.
+    let (selection_only, physical, spectator_only) = generate(3, 0..=0);
+    assert!(selection_only.is_empty() && physical.is_empty() && spectator_only == zero);
+    let (up_to_one, physical, up_to_one_count) = generate(3, 0..=1);
+    assert!(physical.is_empty() && !up_to_one.is_empty() && up_to_one_count > zero);
+    assert!(
+        up_to_one
+            .iter()
+            .all(|diagram| { diagram.topology_threshold_candidates().is_empty() })
+    );
+    assert!(up_to_one.iter().any(|diagram| {
+        diagram
+            .spectator_cuts()
+            .iter()
+            .any(|cut| cut.right_spectators.is_empty())
+    }));
+    let (exactly_one, physical, exactly_one_count) = generate(3, 1..=1);
+    assert!(physical.is_empty());
+    assert!(!exactly_one.is_empty() && exactly_one.len() < up_to_one.len());
+    assert!(zero < exactly_one_count && exactly_one_count < up_to_one_count);
+    assert!(
+        exactly_one
+            .iter()
+            .flat_map(FeynmanDiagram::spectator_cuts)
+            .all(|cut| cut.left_spectators.len() == 1 && cut.right_spectators.len() == 1)
+    );
     // With physical cuts available, the diagrams that carry them are the same for every
     // range containing zero, and 1..=1 narrows them.
-    let (no_spectator, spectator_only) = generate(2, 0..=0);
-    assert!(!no_spectator.is_empty() && spectator_only == zero);
-    assert_eq!(generate(2, 0..=1).0, no_spectator);
-    assert!(generate(2, 1..=1).0.is_subset(&no_spectator));
+    let (selection_only, no_spectator, spectator_only) = generate(2, 0..=0);
+    assert!(selection_only.is_empty() && !no_spectator.is_empty() && spectator_only == zero);
+    assert_eq!(generate(2, 0..=1).1, no_spectator);
+    assert!(generate(2, 1..=1).1.is_subset(&no_spectator));
+
+    // Amplitude construction refuses a selection-only diagram.
+    let request = Process::new(["phi", "phi"], vec!["phi"; 3])
+        .cross_section(Loops::forward(1..=1))
+        .with_topology(TopologyRules::new().with_max_vertices(4))
+        .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(0..=1));
+    assert!(matches!(
+        build(&request, &model).into_amplitude(feynkit_amplitude::AmplitudeOptions::default()),
+        Err(GenerationError::Amplitude(error))
+            if matches!(*error, feynkit_amplitude::AmplitudeError::SelectionOnlyDiagram(_))
+    ));
 }
 
 #[test]
