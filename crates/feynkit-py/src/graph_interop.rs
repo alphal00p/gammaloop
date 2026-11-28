@@ -1,17 +1,16 @@
 //! Interoperate with the installed Linnet extension, not a second set of PyO3 classes.
 
-use std::{collections::BTreeSet, sync::Mutex};
+use std::collections::BTreeSet;
+use std::sync::Mutex;
 
-use linnet::half_edge::{
-    involution::{Flow, Hedge, HedgePair, Orientation},
-    subgraph::{ModifySubSet, SuBitGraph, SubSetLike},
+use linnet::half_edge::involution::{Flow, Hedge, HedgePair, Orientation};
+use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph, SubSetLike};
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::prelude::{
+    Bound, Py, PyAny, PyAnyMethods, PyDictMethods, PyRef, PyResult, Python, pyclass, pymethods,
 };
-use pyo3::{
-    PyTraverseError, PyVisit,
-    exceptions::{PyRuntimeError, PyValueError},
-    prelude::*,
-    types::{PyDict, PyTuple},
-};
+use pyo3::types::{PyDict, PyTuple};
+use pyo3::{PyTraverseError, PyVisit};
 
 use crate::graph::PyFeynmanDiagram;
 
@@ -240,13 +239,16 @@ impl LinnetExport {
         // Export the complete owner graph even when the caller is a view.
         let diagram = diagram.whole();
         let native = diagram.inner.underlying();
-        let mut items = Vec::new();
+        let node_type = module.getattr("node")?;
+        let edge_type = module.getattr("edge")?;
+        let mut nodes = Vec::new();
         for vertex in diagram.vertices() {
             let kwargs = PyDict::new(py);
             kwargs.set_item("data", Py::new(py, vertex)?)?;
-            items.push(module.getattr("node")?.call((), Some(&kwargs))?.unbind());
+            nodes.push(node_type.call((), Some(&kwargs))?.unbind());
         }
         let edges = diagram.edges();
+        let mut edge_specs = Vec::new();
         for (pair, edge, data) in native.iter_edges() {
             let endpoint = |hedge: Hedge, flow: Flow| -> PyResult<Py<PyAny>> {
                 let kwargs = PyDict::new(py);
@@ -264,7 +266,10 @@ impl LinnetExport {
                     endpoint(source, Flow::Source)?,
                     Some(endpoint(sink, Flow::Sink)?),
                 ),
-                HedgePair::Unpaired { hedge, flow } => (endpoint(hedge, flow)?, None),
+                HedgePair::Unpaired { hedge, flow } => match flow {
+                    Flow::Source => (endpoint(hedge, Flow::Source)?, None),
+                    Flow::Sink => (endpoint(hedge, Flow::Sink)?, None),
+                },
                 HedgePair::Split { .. } => unreachable!("whole diagrams have no split edges"),
             };
             let kwargs = PyDict::new(py);
@@ -279,18 +284,17 @@ impl LinnetExport {
                         Orientation::Undirected => "Undirected",
                     })?,
             )?;
-            items.push(
-                module
-                    .getattr("edge")?
+            edge_specs.push(
+                edge_type
                     .call((first, format!("e{}", edge.0), second), Some(&kwargs))?
                     .unbind(),
             );
         }
         let kwargs = PyDict::new(py);
         kwargs.set_item("name", diagram.inner.name())?;
-        let graph = module
-            .getattr("build")?
-            .call(PyTuple::new(py, items)?, Some(&kwargs))?;
+        nodes.extend(edge_specs);
+        let items = PyTuple::new(py, nodes)?;
+        let graph = module.getattr("build")?.call(items, Some(&kwargs))?;
         let mut native_hedges = vec![0; native.n_hedges()];
         let mut exported_hedges = vec![0; native.n_hedges()];
         for hedge in graph.call_method0("half_edges")?.try_iter()? {

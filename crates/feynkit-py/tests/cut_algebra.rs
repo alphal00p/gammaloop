@@ -106,5 +106,5 @@ fn installed_ltd_fixture_binds_to_the_builtin_phi3_model() {
     let expected = format!("model_fingerprint=\"{}\"", model.structure_fingerprint());
     assert!(dot.contains(&expected), "fixture header must be {expected}");
     let diagram = FeynmanDiagram::from_dot(model, dot).unwrap();
-    assert_eq!(diagram.name(), "triple_box");
+    assert_eq!(diagram.name(), Some("triple_box"));
 }

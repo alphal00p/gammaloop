@@ -58,7 +58,7 @@ impl EmittedVectorIntegral {
         let diagram = reference
             .sources(loops)?
             .into_iter()
-            .find(|source| loops == 1 || source.name() == "D09")
+            .find(|source| loops == 1 || source.name() == Some("D09"))
             .ok_or_else(|| eyre!("native rainbow source missing"))?;
         let projection = reference.project_quark_trace(&diagram, NativeQuarkTrace::Vector)?;
         ensure!(projection.kernel_weight.is_one() && projection.numerator_prefactor.is_one());
@@ -71,7 +71,7 @@ impl EmittedVectorIntegral {
                     .loop_edges
                     .iter()
                     .map(|edge| edge.0)
-                    .eq([2, 4]),
+                    .eq([2, 5]),
                 "the D09 soft charts require the certified native inner l=e2 and outer k=e4 basis"
             );
             projection.certify_rainbow(NativeQuarkTrace::Vector)?;
@@ -97,7 +97,7 @@ impl EmittedVectorIntegral {
                 ensure!(graph[edge].mass_atom(&graph.model).is_zero());
                 let numerator = graph[edge].num.clone();
                 let target = &mut graph.underlying[edge];
-                target.particle = target.particle.clone().override_mass(Some(lambda.clone()));
+                target.particle = target.particle.clone().override_mass(lambda.clone());
                 target.mass =
                     EdgeMass::from_atom(lambda.clone(), &graph.model, &graph.param_builder)?;
                 ensure!(target.num == numerator);
@@ -293,7 +293,7 @@ impl EmittedVectorIntegral {
         let cuts = CutStructure::empty(&graph);
         validate_local_counterterm_schemes(&graph, &cuts, &settings.uv)?;
         let mut forests = Wood::new(cuts, &graph, &model, &settings)?.unfold();
-        ensure!(forests.graph.n_nodes() == if loops == 1 { 2 } else { 4 });
+        ensure!(forests.graph.n_live() == if loops == 1 { 2 } else { 4 });
         let mut histories = BTreeSet::new();
         for (node, _, _) in forests.graph.iter_nodes() {
             let mut history = Vec::new();

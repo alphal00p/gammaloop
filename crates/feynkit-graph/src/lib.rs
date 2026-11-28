@@ -4,16 +4,35 @@
 //! physical cut partitions selected during canonical cross-section generation.
 //! Runtime cut evaluators, subtraction data, parametrizations, and caches belong
 //! to applications consuming these diagrams.
+//!
+//! JSON and annotated DOT carry `numerator_source = derived | explicit`.
+//! Missing provenance retains the legacy Explicit contract (including omitted
+//! DOT numerators, which mean one). Unknown modes are rejected. A Derived
+//! aggregate is reconstructed from checked local edges followed by vertices;
+//! its expression/interface is an independently checked value summary. Export
+//! certifies whole-product alias injectivity and exact collision history.
+//! Explicit aggregates and every local/global factor still require independent
+//! source reconstruction. No numerator expansion or trusted archive is used.
+//!
+//! New readers accept old artifacts unchanged. Derived artifacts require updated
+//! readers: old readers ignore unknown fields/attributes and can silently lose
+//! derived history, so reading new Derived artifacts with them is unsupported.
 
 #![forbid(unsafe_code)]
 
+use linnet::half_edge::subgraph::ModifySubSet;
+mod canonical_form;
 mod compact_dot;
 mod display;
+mod dot;
 pub mod expressions;
 mod finalization;
-mod forward_partition;
+pub use finalization::DiagramFinalizationMap;
 mod integrals;
+#[cfg(test)]
+mod lazy_tests;
 mod numerator_interface;
+mod partition_check;
 mod power_counting;
 pub mod routing;
 #[cfg(feature = "svg")]
@@ -23,26 +42,22 @@ pub mod symbols;
 pub mod thresholds;
 mod uv;
 
-pub use forward_partition::{ForwardGraph, ForwardGraphError, ForwardPartition, LegSeededCut};
+pub use dot::{DotAttributes, DotDiagram, ExplicitFactors};
 pub use integrals::{
     IntegralFamily, IntegralFamilyError, IntegralMapping, PropagatorMapping, QuadraticMomentum,
 };
-pub use numerator_interface::{NumeratorInterface, NumeratorSourceLabels};
+pub use numerator_interface::{NumeratorInterface, NumeratorSourceLabels, SourceNotationCache};
 pub use power_counting::DOD;
 #[cfg(feature = "svg")]
 pub use scene::SceneOptions;
 
 // Symbolica does not permit adding tags after a bare symbol with the same name
-// has been registered. Claim momentum, index and Lorentz heads during global state
+// has been registered. Claim graph index, wavefunction and Lorentz heads during global state
 // initialization so parsing and generation always agree on their tensor types.
 // Use Spenso's canonical tag names and shared printer so FeynKit interoperates
 // with the Spenso instance embedded by the host.
 symbolica::initialize!(|| spenso::symbolica_init::in_symbolica_initializer(|| {
     let _ = Minkowski {}.to_symbolic([Atom::Zero]);
-    symbols::momentum();
-    symbols::spatial_momentum();
-    symbols::loop_momentum();
-    symbols::external_momentum();
     symbols::edge_index();
     symbols::vertex_index();
     symbols::hedge_index();
@@ -56,15 +71,13 @@ symbolica::initialize!(|| spenso::symbolica_init::in_symbolica_initializer(|| {
     symbols::epsilonbar();
 }));
 
-pub fn momentum_symbol() -> symbolica::atom::Symbol {
-    symbols::momentum()
-}
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fmt::Write;
+use std::io::Write as IoWrite;
 use std::ptr;
 use std::str::FromStr;
+use std::sync::LazyLock;
 use std::sync::{Arc, OnceLock};
 
 pub use feynkit_kinematics::MomentumSignature;
@@ -80,7 +93,9 @@ use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike, SubSetOps};
 use linnet::half_edge::tree::SimpleTraversalTree;
 use linnet::half_edge::{HedgeGraph, NodeIndex};
 use linnet::parser::DotGraph;
+use linnet::parser::dot_value;
 use linnet::parser::set::DotGraphSet;
+use once_cell::sync::OnceCell;
 use serde::{Deserialize, Serialize};
 use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::abstract_index::AbstractIndexError;
@@ -90,9 +105,17 @@ use spenso::structure::partial::PartialStructureExt;
 use spenso::structure::representation::{Minkowski, RepName};
 use spenso::structure::slot::SlotError;
 use symbolica::atom::{Atom, AtomCore, ZeroTestSettings};
-use symbolica::graph::Graph as CanonicalGraph;
 use symbolica::id::ConditionResult;
 use thiserror::Error;
+
+/// The scalar one, built once for unset numerator fragments and products.
+pub(crate) static ONE: LazyLock<Arc<SymbolicTensor<PartialStructure>>> =
+    LazyLock::new(|| Arc::new(SymbolicTensor::infer(Atom::one()).expect("literal one is scalar")));
+
+/// Whether a numerator fragment is the scalar one, as unset fragments are.
+pub(crate) fn is_unit(fragment: &SymbolicTensor<PartialStructure>) -> bool {
+    fragment.is_scalar() && fragment.expression().is_one()
+}
 
 /// Stable vertex identifier in a [`FeynmanDiagram`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -110,23 +133,21 @@ pub struct EdgeId(pub usize);
 pub struct VertexSlot(pub usize);
 
 /// Stable content-derived identifier for a finalized diagram topology.
+///
+/// The id hashes the diagram's structural canonical form: the canonical form of its colored
+/// topology with particle orientations as stored (the [`CanonicalDiagramKey`] layout, without
+/// the normalization of [`FeynmanDiagram::canonical_key`]). It is the first 128 bits of the
+/// BLAKE3 hash of a prefix-free encoding of the form's words and key tables, in which particles
+/// and vertex rules appear as their model index and name. Distinct forms are encoded by distinct
+/// bytes, so structurally distinct diagrams get distinct ids barring a BLAKE3 collision.
+///
+/// Ids depend on nothing but the form and those model names: not on the model's parameters, on
+/// numerators or names, on the order in which Symbolica registered its symbols, or on the number
+/// of generation threads. Canonical forms, and therefore ids, are comparable only between
+/// diagrams canonized by the same version of Linnet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct DiagramId(pub u128);
-
-impl DiagramId {
-    fn from_key(model: ModelFingerprint, key: &CanonicalDiagramKey) -> Result<Self, DiagramError> {
-        let bytes = serde_json::to_vec(&(model, key))?;
-        fn fnv(bytes: &[u8], offset: u64) -> u64 {
-            bytes.iter().fold(offset, |hash, byte| {
-                (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
-            })
-        }
-        let high = fnv(&bytes, 0xcbf2_9ce4_8422_2325);
-        let low = fnv(&bytes, 0x8422_2325_cbf2_9ce4);
-        Ok(Self((u128::from(high) << 64) | u128::from(low)))
-    }
-}
 
 impl fmt::Display for DiagramId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -151,7 +172,7 @@ pub enum ExternalState {
 }
 
 impl ExternalState {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Incoming => "incoming",
             Self::Outgoing => "outgoing",
@@ -176,7 +197,9 @@ pub struct ExternalLeg {
 pub struct DiagramVertex {
     pub name: String,
     pub interaction: Option<VertexRuleId>,
-    pub numerator: SymbolicTensor<PartialStructure>,
+    /// Immutable local fragment. Clones share its storage; replace the whole
+    /// handle to edit it. See [`FeynmanDiagram::with_numerator_fragments`].
+    pub numerator: Arc<SymbolicTensor<PartialStructure>>,
 }
 
 impl DiagramVertex {
@@ -184,7 +207,7 @@ impl DiagramVertex {
         Self {
             name: name.into(),
             interaction: Some(rule),
-            numerator: SymbolicTensor::infer(Atom::one()).expect("literal one is scalar"),
+            numerator: Arc::clone(&ONE),
         }
     }
 
@@ -214,7 +237,9 @@ pub struct DiagramEdge {
     pub is_dummy: bool,
     pub particle: ParticleId,
     pub directed: bool,
-    pub numerator: SymbolicTensor<PartialStructure>,
+    /// Immutable local fragment. Clones share its storage; replace the whole
+    /// handle to edit it. See [`FeynmanDiagram::with_numerator_fragments`].
+    pub numerator: Arc<SymbolicTensor<PartialStructure>>,
     source_slot: VertexSlot,
     target_slot: VertexSlot,
 }
@@ -226,7 +251,7 @@ impl DiagramEdge {
             is_dummy: false,
             particle,
             directed,
-            numerator: SymbolicTensor::infer(Atom::one()).expect("literal one is scalar"),
+            numerator: Arc::clone(&ONE),
             source_slot: VertexSlot(0),
             target_slot: VertexSlot(0),
         }
@@ -306,44 +331,12 @@ pub struct DiagramCut {
     pub right: DiagramCutSide,
 }
 
-/// A cut that selected a sewn cross-section diagram for a spectator range.
-///
-/// Before sewing, a spectator is an initial-state leg crossed by the cut: the
-/// incoming leg of a connection is a spectator of the left amplitude, its
-/// outgoing copy one of the right amplitude. Sewing merges both legs into one
-/// paired external edge, so spectators are recorded by external connection and
-/// side. `cut` holds the left half-edge of every crossed edge that is not a
-/// paired external edge. Such a cut is not an s-t cut of the sewn graph, so it
-/// is never a [`DiagramCut`] or a threshold candidate, and it carries no
-/// physical-cut finalization.
-///
-/// Like any cut, it separates vertices: with the near vertices those holding
-/// the stored half-edges and the far vertices their opposite endpoints, the
-/// two sets are disjoint and `cut` crosses every edge, other than a paired
-/// external edge, that joins them. Crossing only one of two parallel edges
-/// would put their shared endpoints on both sides, so such a record is
-/// invalid. The vertex sets and the spectator connections therefore determine
-/// the record, which is what the canonical diagram key encodes.
-///
-/// See [`FeynmanDiagram::spectator_cuts`] for the diagram invariant.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct DiagramSpectatorCut {
-    pub cut: Vec<DiagramHalfEdge>,
-    /// External connections whose incoming leg crosses the cut.
-    pub left_spectators: Vec<usize>,
-    /// External connections whose outgoing leg crosses the cut.
-    pub right_spectators: Vec<usize>,
-}
-
-impl DiagramSpectatorCut {
-    fn normalize(&mut self) {
-        self.cut.sort();
-        self.cut.dedup();
-        self.left_spectators.sort();
-        self.left_spectators.dedup();
-        self.right_spectators.sort();
-        self.right_spectators.dedup();
-    }
+/// A checked partition of the half-edges into two sides, with the oriented
+/// endpoints of the internal edges crossing from left to right.
+struct Partition {
+    left: BTreeSet<DiagramHalfEdge>,
+    right: BTreeSet<DiagramHalfEdge>,
+    crossing: BTreeSet<DiagramHalfEdge>,
 }
 
 /// One topology-only threshold candidate retained during cross-section finalization.
@@ -377,7 +370,6 @@ pub enum CanonicalCutSide {
 pub enum CanonicalDiagramVertex {
     Diagram {
         interaction: Option<VertexRuleId>,
-        external: Option<ExternalLeg>,
     },
     CutSide {
         side: CanonicalCutSide,
@@ -387,31 +379,20 @@ pub enum CanonicalDiagramVertex {
     TopologyThresholdSide {
         side: CanonicalCutSide,
     },
-    SpectatorCutSide {
-        side: CanonicalCutSide,
-        spectators: Vec<usize>,
-    },
 }
 
-/// Canonically labeled edge retained by [`CanonicalDiagramKey`].
+/// Edge color retained by [`CanonicalDiagramKey`]. Diagram edges keep their orientation and
+/// interaction slots in the canonical structure.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CanonicalDiagramEdge {
     Diagram {
-        endpoints: EdgeEndpoints,
         particle: ParticleId,
         external: Option<ExternalLeg>,
         is_dummy: bool,
-        directed: bool,
-        source_slot: VertexSlot,
-        target_slot: VertexSlot,
     },
-    CutPair {
-        endpoints: EdgeEndpoints,
-    },
-    CutMembership {
-        endpoints: EdgeEndpoints,
-    },
+    CutPair,
+    CutMembership,
 }
 
 /// Deterministic colored-topology key for diagram grouping and parity checks.
@@ -420,21 +401,13 @@ pub enum CanonicalDiagramEdge {
 /// rather than graph colors and are intentionally excluded.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct CanonicalDiagramKey {
+    /// The canonically relabelled structure of Linnet's canonizer; its colors rank into the
+    /// sorted distinct keys below.
+    pub words: Vec<u32>,
     pub vertices: Vec<CanonicalDiagramVertex>,
     pub edges: Vec<CanonicalDiagramEdge>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum CanonicalEdgeColor {
-    Diagram {
-        particle: ParticleId,
-        external: Option<ExternalLeg>,
-        is_dummy: bool,
-        source_slot: VertexSlot,
-        target_slot: VertexSlot,
-    },
-    CutPair,
-    CutMembership,
+    /// Interaction slots of diagram half-edges; `None` on the auxiliary cut edges.
+    pub half_edges: Vec<Option<VertexSlot>>,
 }
 
 /// A spanning-forest-induced loop momentum basis.
@@ -515,6 +488,10 @@ impl LoopMomentumBasis {
 /// See [`NumeratorInterface`] for fallible source admission and a complete round trip.
 #[derive(Debug, Error)]
 pub enum DiagramError {
+    #[error(
+        "tensor source notation cannot preserve explicit-index collision history; use trusted native tensor persistence"
+    )]
+    LossyTensorSourceHistory,
     #[error(transparent)]
     IntegralFamily(#[from] IntegralFamilyError),
     #[error("cannot expand UV counterterm: {0}")]
@@ -537,6 +514,14 @@ pub enum DiagramError {
     InvalidExternalConnectionStates {
         connection: usize,
         state: &'static str,
+    },
+    #[error(
+        "external connection {connection} has incompatible normalized particles {incoming:?} and {outgoing:?}"
+    )]
+    ExternalConnectionParticleMismatch {
+        connection: usize,
+        incoming: ParticleId,
+        outgoing: ParticleId,
     },
     #[error("invalid external state '{0}'")]
     InvalidExternalState(String),
@@ -584,10 +569,6 @@ pub enum DiagramError {
         actual: Vec<(i64, Option<bool>)>,
         expected: Vec<(i64, Option<bool>)>,
     },
-    #[error("external vertex {vertex} has degree {degree}, expected one")]
-    InvalidExternalDegree { vertex: usize, degree: usize },
-    #[error("edge {edge} connects two external vertices")]
-    ExternalToExternalEdge { edge: usize },
     #[error("vertex {vertex} uses endpoint slot {slot} more than once")]
     DuplicateVertexSlot { vertex: usize, slot: usize },
     #[error("vertex {vertex} endpoint slots are {actual:?}, expected {expected:?}")]
@@ -596,16 +577,10 @@ pub enum DiagramError {
         actual: Vec<usize>,
         expected: Vec<usize>,
     },
-    #[error("external vertex {vertex} must have unit numerator")]
-    ExternalVertexNumerator { vertex: usize },
-    #[error("edge {edge} incident to an external vertex must have unit numerator")]
+    #[error("generated external edge {edge} must have unit numerator")]
     ExternalEdgeNumerator { edge: usize },
-    #[error(
-        "cross-section external connections require at least one finalized physical cut or, for a selection-only diagram, the spectator cuts that selected it"
-    )]
+    #[error("cross-section external connections require at least one finalized physical cut")]
     MissingCrossSectionCuts,
-    #[error("invalid spectator cut {cut}: {message}")]
-    InvalidSpectatorCut { cut: usize, message: String },
     #[error("invalid physical cut {cut}: {message}")]
     InvalidCut { cut: usize, message: String },
     #[error("invalid topology threshold candidate {candidate}: {message}")]
@@ -669,17 +644,30 @@ pub enum DiagramError {
     },
 }
 
+/// How a diagram obtains its aggregate numerator.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NumeratorSource {
+    /// The aggregate is the product of the diagram's local fragments.
+    Derived,
+    /// The aggregate was supplied independently of the local fragments.
+    #[default]
+    Explicit,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DiagramSerde {
     id: DiagramId,
     model: ModelFingerprint,
-    name: String,
+    name: Option<String>,
     vertices: Vec<DiagramVertexSerde>,
     edges: Vec<(EdgeEndpoints, DiagramEdgeSerde)>,
     half_edge_order: Vec<DiagramHalfEdge>,
-    symmetry_factor: u64,
+    symmetry_factor: u128,
     overall_factor: String,
     numerator: String,
+    #[serde(default)]
+    numerator_source: NumeratorSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     num_interface: Option<Vec<String>>,
     numerator_prefactor: String,
@@ -691,8 +679,6 @@ struct DiagramSerde {
     loop_momentum_basis: LoopMomentumBasis,
     cuts: Vec<DiagramCut>,
     topology_threshold_candidates: Vec<DiagramThresholdCandidate>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    spectator_cuts: Vec<DiagramSpectatorCut>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -719,22 +705,35 @@ struct DiagramEdgeSerde {
     target_slot: VertexSlot,
 }
 
+/// A derived aggregate is computed only at an explicit expression boundary.
+/// An imported or explicitly supplied aggregate remains independently checked.
+#[derive(Debug, Clone)]
+enum DiagramNumerator {
+    Derived(OnceCell<SymbolicTensor<PartialStructure>>),
+    Explicit(SymbolicTensor<PartialStructure>),
+}
+
+impl Default for DiagramNumerator {
+    fn default() -> Self {
+        Self::Derived(OnceCell::new())
+    }
+}
+
 /// Model-aware Feynman-diagram IR backed by Linnet's half-edge graph.
 #[derive(Debug, Clone)]
 pub struct FeynmanDiagram {
     model: Arc<Model>,
-    id: DiagramId,
-    name: String,
+    id: OnceCell<DiagramId>,
+    name: Option<String>,
     graph: HedgeGraph<DiagramEdge, DiagramVertex>,
-    symmetry_factor: u64,
+    symmetry_factor: u128,
     overall_factor: Atom,
-    numerator: SymbolicTensor<PartialStructure>,
+    numerator: DiagramNumerator,
     numerator_prefactor: SymbolicTensor<PartialStructure>,
     projector: SymbolicTensor<PartialStructure>,
-    loop_momentum_basis: LoopMomentumBasis,
+    loop_momentum_basis: Arc<LoopMomentumBasis>,
     cuts: Vec<DiagramCut>,
     topology_threshold_candidates: Vec<DiagramThresholdCandidate>,
-    spectator_cuts: Vec<DiagramSpectatorCut>,
     // Structural, routing, or numerator edits must invalidate this certificate.
     validation: OnceLock<()>,
     // Numerator and cut edits preserve the routing of the unchanged graph.
@@ -746,13 +745,15 @@ impl Serialize for FeynmanDiagram {
     where
         S: serde::Serializer,
     {
-        self.serde_view().serialize(serializer)
+        self.serde_view()
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
     }
 }
 
 impl FeynmanDiagram {
     pub fn builder(model: impl Into<Arc<Model>>, name: impl Into<String>) -> FeynmanDiagramBuilder {
-        FeynmanDiagramBuilder::new(model, name)
+        FeynmanDiagramBuilder::new(model, Some(name.into()))
     }
 
     pub fn model(&self) -> &Model {
@@ -763,12 +764,14 @@ impl FeynmanDiagram {
         Arc::clone(&self.model)
     }
 
-    pub fn id(&self) -> DiagramId {
-        self.id
+    /// Compute the structural identity on first successful demand.
+    pub fn id(&self) -> Result<DiagramId, DiagramError> {
+        self.id.get_or_try_init(|| self.structural_id()).copied()
     }
 
-    pub fn name(&self) -> &str {
-        &self.name
+    /// The requested display name, absent for minimal generated output.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     /// Return the raw automorphism order retained as generation provenance.
@@ -776,7 +779,7 @@ impl FeynmanDiagram {
     /// This value is diagnostic only. [`Self::overall_factor`] is the
     /// authoritative symbolic weight and may also include grouping or fermion
     /// signs, so runtime consumers must not apply the symmetry factor again.
-    pub fn symmetry_factor(&self) -> u64 {
+    pub fn symmetry_factor(&self) -> u128 {
         self.symmetry_factor
     }
 
@@ -784,10 +787,25 @@ impl FeynmanDiagram {
         &self.overall_factor
     }
 
-    /// The product of the local vertex and edge numerator fragments, each
-    /// owning the contractions it closes; see [`DiagramVertex::scoped_numerator`].
-    pub fn numerator(&self) -> &SymbolicTensor<PartialStructure> {
-        &self.numerator
+    /// Return the aggregate numerator's provenance without evaluating it.
+    pub fn numerator_source(&self) -> NumeratorSource {
+        match &self.numerator {
+            DiagramNumerator::Derived(_) => NumeratorSource::Derived,
+            DiagramNumerator::Explicit(_) => NumeratorSource::Explicit,
+        }
+    }
+
+    /// The aggregate numerator. A derived aggregate is the product of the local
+    /// vertex and edge numerator fragments, each owning the contractions it
+    /// closes (see [`DiagramVertex::scoped_numerator`]), formed on first demand;
+    /// the fragments may fail to compose.
+    pub fn numerator(&self) -> Result<&SymbolicTensor<PartialStructure>, DiagramError> {
+        match &self.numerator {
+            DiagramNumerator::Derived(value) => {
+                value.get_or_try_init(|| Self::fragment_numerator(&self.graph))
+            }
+            DiagramNumerator::Explicit(value) => Ok(value),
+        }
     }
 
     fn fragment_numerator(
@@ -802,7 +820,7 @@ impl FeynmanDiagram {
                     .map(|(node, _, vertex)| vertex.scoped_numerator(node)),
             )
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(SymbolicTensor::multiply_many(&fragments)?)
+        Self::compose_fragments(&fragments)
     }
 
     /// The product of the fragments as retained, in their shared source frame.
@@ -811,12 +829,22 @@ impl FeynmanDiagram {
     fn unscoped_fragment_numerator(
         graph: &HedgeGraph<DiagramEdge, DiagramVertex>,
     ) -> Result<SymbolicTensor<PartialStructure>, DiagramError> {
-        Ok(SymbolicTensor::multiply_many(
+        Self::compose_fragments(
             graph
                 .iter_edges()
-                .map(|(_, _, edge)| &edge.data.numerator)
-                .chain(graph.iter_nodes().map(|(_, _, vertex)| &vertex.numerator)),
-        )?)
+                .map(|(_, _, edge)| edge.data.numerator.as_ref())
+                .chain(
+                    graph
+                        .iter_nodes()
+                        .map(|(_, _, vertex)| vertex.numerator.as_ref()),
+                ),
+        )
+    }
+
+    fn compose_fragments<'a>(
+        factors: impl IntoIterator<Item = &'a SymbolicTensor<PartialStructure>>,
+    ) -> Result<SymbolicTensor<PartialStructure>, DiagramError> {
+        NumeratorInterface::canonical_ports(SymbolicTensor::multiply_many(factors)?)
     }
 
     /// The product with every fragment's private dummies eagerly wrapped,
@@ -886,21 +914,27 @@ impl FeynmanDiagram {
     }
 
     /// Replace local numerator fragments in the finalized index frame and
-    /// rebuild their product. Fragment edits preserve topology and routing.
+    /// derive their product on demand. Fragment edits preserve topology and routing.
+    /// Handles may be shared with other diagrams or a generator cache; replacing
+    /// them changes only this diagram and invalidates its validation and product.
+    /// Fragments must already use this diagram's actual indices and port order.
+    ///
+    /// ```ignore
+    /// let sibling = diagram.clone();
+    /// let edited = diagram.with_numerator_fragments(
+    ///     [(vertex, Arc::new(replacement))], [],
+    /// )?;
+    /// // `sibling` retains its original fragment and derived product.
+    /// ```
     pub fn with_numerator_fragments(
         mut self,
-        vertices: impl IntoIterator<Item = (VertexId, SymbolicTensor<PartialStructure>)>,
-        edges: impl IntoIterator<Item = (EdgeId, SymbolicTensor<PartialStructure>)>,
+        vertices: impl IntoIterator<Item = (VertexId, Arc<SymbolicTensor<PartialStructure>>)>,
+        edges: impl IntoIterator<Item = (EdgeId, Arc<SymbolicTensor<PartialStructure>>)>,
     ) -> Result<Self, DiagramError> {
         self.validation.take();
         for (vertex, numerator) in vertices {
-            if vertex.0 >= self.graph.n_nodes() {
-                return Err(DiagramError::UnknownVertex {
-                    vertex: vertex.0,
-                    vertices: self.graph.n_nodes(),
-                });
-            }
-            self.graph[NodeIndex(vertex.0)].numerator = numerator;
+            let node = self.vertex_node(vertex)?;
+            self.graph[node].numerator = numerator;
         }
         for (edge, numerator) in edges {
             if edge.0 >= self.graph.n_edges() {
@@ -911,8 +945,8 @@ impl FeynmanDiagram {
             }
             self.graph[EdgeIndex(edge.0)].numerator = numerator;
         }
-        self.numerator = Self::fragment_numerator(&self.graph)?;
-        self.validate_with_fragment_numerator(Some(&self.numerator))?;
+        self.numerator = DiagramNumerator::default();
+        self.validate()?;
         Ok(self)
     }
 
@@ -947,6 +981,14 @@ impl FeynmanDiagram {
         &self.cuts
     }
 
+    /// Internal edges crossed by any physical cut.
+    pub(crate) fn cut_edges(&self) -> BTreeSet<EdgeId> {
+        self.cuts
+            .iter()
+            .flat_map(|cut| cut.cut.iter().map(|half_edge| half_edge.edge))
+            .collect()
+    }
+
     /// Physical final-state particles in the stored order of a finalized cut.
     ///
     /// The native left side contains the incoming endpoint of each sewn initial
@@ -975,43 +1017,6 @@ impl FeynmanDiagram {
     /// Complete topology-only s-channel inventory used for threshold construction.
     pub fn topology_threshold_candidates(&self) -> &[DiagramThresholdCandidate] {
         &self.topology_threshold_candidates
-    }
-
-    /// Spectator cuts that selected a selection-only cross-section diagram.
-    ///
-    /// Invariant, enforced by [`Self::validate`]: a diagram with paired
-    /// external connections has either at least one physical cut, or is
-    /// selection-only, with a non-empty list of the spectator cuts that
-    /// selected it; never neither. A selection-only diagram has no physical
-    /// cuts and no threshold candidates, and a diagram without paired external
-    /// connections has no spectator cuts. Selection-only diagrams support
-    /// listing, display, export and re-import; amplitude and integrand
-    /// construction refuse them, since physical-cut finalization for spectators
-    /// does not exist.
-    pub fn spectator_cuts(&self) -> &[DiagramSpectatorCut] {
-        &self.spectator_cuts
-    }
-
-    /// Whether only spectator cuts selected this cross-section diagram.
-    pub fn is_selection_only(&self) -> bool {
-        !self.spectator_cuts.is_empty()
-    }
-
-    /// Replace the spectator cuts of a selection-only diagram and refresh its ID.
-    pub fn with_spectator_cuts(
-        mut self,
-        mut spectator_cuts: Vec<DiagramSpectatorCut>,
-    ) -> Result<Self, DiagramError> {
-        for cut in &mut spectator_cuts {
-            cut.normalize();
-        }
-        spectator_cuts.sort();
-        spectator_cuts.dedup();
-        self.spectator_cuts = spectator_cuts;
-        self.validation.take();
-        self.validate()?;
-        self.id = DiagramId::from_key(self.model.fingerprint(), &self.structural_key()?)?;
-        Ok(self)
     }
 
     pub fn underlying(&self) -> &HedgeGraph<DiagramEdge, DiagramVertex> {
@@ -1052,8 +1057,22 @@ impl FeynmanDiagram {
     }
 
     pub fn vertex(&self, id: impl Into<Option<VertexId>>) -> Option<&DiagramVertex> {
-        id.into()
-            .and_then(|id| (id.0 < self.graph.n_nodes()).then(|| &self.graph[NodeIndex(id.0)]))
+        let node = self.vertex_node(id.into()?).ok()?;
+        Some(&self.graph[node])
+    }
+
+    /// Resolve a stable vertex id to its native Linnet node. Nodes absorbed by
+    /// a pending identification are no vertices.
+    fn vertex_node(&self, vertex: VertexId) -> Result<NodeIndex, DiagramError> {
+        let node = NodeIndex(vertex.0);
+        if vertex.0 < self.graph.node_bound() && self.graph.node_store.is_live(node) {
+            Ok(node)
+        } else {
+            Err(DiagramError::UnknownVertex {
+                vertex: vertex.0,
+                vertices: self.graph.node_bound(),
+            })
+        }
     }
 
     /// Transform vertex and edge metadata without changing the diagram
@@ -1070,239 +1089,40 @@ impl FeynmanDiagram {
             .edges()
             .map(|(id, endpoints, _)| (id, endpoints))
             .collect::<BTreeMap<_, _>>();
-        diagram.graph = self.graph.clone().map(
-            |_, id, vertex| map_vertex(VertexId(id.0), &vertex),
-            |_, _, _, id, edge| {
-                edge.map(|edge| map_edge(EdgeId(id.0), endpoints[&EdgeId(id.0)], &edge))
+        let mut vertex_structure_changed = false;
+        let mut edge_structure_changed = false;
+        let mut vertex_numerator_changed = false;
+        let mut edge_numerator_changed = false;
+        diagram.graph = diagram.graph.map_result(
+            |_, id, vertex| {
+                let mapped = map_vertex(VertexId(id.0), &vertex);
+                if let Some(interaction) = mapped.interaction {
+                    self.model.vertex_rule_by_id(interaction)?;
+                }
+                vertex_structure_changed |= !vertex.same_structure(&mapped);
+                vertex_numerator_changed |= vertex.numerator != mapped.numerator;
+                Ok::<_, DiagramError>(mapped)
             },
-            |_, data| data,
-        );
-        diagram.id = DiagramId::from_key(diagram.model.fingerprint(), &diagram.structural_key()?)?;
+            |_, _, _, id, edge| {
+                let mapped = map_edge(EdgeId(id.0), endpoints[&EdgeId(id.0)], &edge.data);
+                self.model.particle_by_id(mapped.particle)?;
+                edge_structure_changed |= !edge.data.same_structure(&mapped);
+                edge_numerator_changed |= edge.data.numerator != mapped.numerator;
+                Ok(edge.map(|_| mapped))
+            },
+            |_, data| Ok(data),
+        )?;
+        if vertex_structure_changed || edge_structure_changed {
+            diagram.id.take();
+        }
+        if (vertex_numerator_changed || edge_numerator_changed)
+            && matches!(self.numerator, DiagramNumerator::Derived(_))
+        {
+            // Mapping is not an aggregate replacement: preserve the old value
+            // so validation still detects inconsistent fragment edits.
+            diagram.numerator = DiagramNumerator::Explicit(self.numerator()?.clone());
+        }
         Ok(diagram)
-    }
-
-    /// Build a deterministic key for the model-resolved colored topology.
-    ///
-    /// Canonical labeling is delegated to Symbolica's graph implementation.
-    /// Particle/antiparticle edge representations are normalized so reversing
-    /// a directed edge with [`Self::reverse_edge`] does not change the key.
-    pub fn canonical_key(&self) -> Result<CanonicalDiagramKey, DiagramError> {
-        self.validate()?;
-        self.canonical_key_impl(true)
-    }
-
-    fn structural_key(&self) -> Result<CanonicalDiagramKey, DiagramError> {
-        self.canonical_key_impl(false)
-    }
-
-    fn canonical_key_impl(
-        &self,
-        normalize_particle_orientation: bool,
-    ) -> Result<CanonicalDiagramKey, DiagramError> {
-        let mut graph = CanonicalGraph::new();
-        for (_, vertex) in self.vertices() {
-            graph.add_node(CanonicalDiagramVertex::Diagram {
-                interaction: vertex.interaction,
-                external: None,
-            });
-        }
-        let endpoints = self
-            .edges()
-            .map(|(edge, endpoints, _)| (edge, endpoints))
-            .collect::<BTreeMap<_, _>>();
-        for cut in &self.cuts {
-            let left = graph.add_node(CanonicalDiagramVertex::CutSide {
-                side: CanonicalCutSide::Left,
-                coupling_orders: cut.left.coupling_orders.clone(),
-                loop_count: cut.left.loop_count,
-            });
-            let right = graph.add_node(CanonicalDiagramVertex::CutSide {
-                side: CanonicalCutSide::Right,
-                coupling_orders: cut.right.coupling_orders.clone(),
-                loop_count: cut.right.loop_count,
-            });
-            graph
-                .add_edge(left, right, false, CanonicalEdgeColor::CutPair)
-                .map_err(|error| DiagramError::Invariant {
-                    operation: "deriving the diagram ID",
-                    message: error.to_string(),
-                })?;
-            for (side, half_edges) in [(left, &cut.left.half_edges), (right, &cut.right.half_edges)]
-            {
-                let vertices = half_edges
-                    .iter()
-                    .filter_map(|half_edge| {
-                        endpoints.get(&half_edge.edge).and_then(|endpoints| {
-                            match half_edge.endpoint {
-                                DiagramEndpoint::Source => endpoints.source,
-                                DiagramEndpoint::Target => endpoints.target,
-                            }
-                        })
-                    })
-                    .collect::<BTreeSet<_>>();
-                for vertex in vertices {
-                    graph
-                        .add_edge(side, vertex.0, false, CanonicalEdgeColor::CutMembership)
-                        .map_err(|error| DiagramError::Invariant {
-                            operation: "encoding canonical cut membership",
-                            message: error.to_string(),
-                        })?;
-                }
-            }
-        }
-        for candidate in &self.topology_threshold_candidates {
-            let left = graph.add_node(CanonicalDiagramVertex::TopologyThresholdSide {
-                side: CanonicalCutSide::Left,
-            });
-            let right = graph.add_node(CanonicalDiagramVertex::TopologyThresholdSide {
-                side: CanonicalCutSide::Right,
-            });
-            graph
-                .add_edge(left, right, false, CanonicalEdgeColor::CutPair)
-                .map_err(|error| DiagramError::Invariant {
-                    operation: "deriving the diagram ID",
-                    message: error.to_string(),
-                })?;
-            for (side, half_edges) in [(left, &candidate.left), (right, &candidate.right)] {
-                let vertices = half_edges
-                    .iter()
-                    .filter_map(|half_edge| {
-                        endpoints.get(&half_edge.edge).and_then(|endpoints| {
-                            match half_edge.endpoint {
-                                DiagramEndpoint::Source => endpoints.source,
-                                DiagramEndpoint::Target => endpoints.target,
-                            }
-                        })
-                    })
-                    .collect::<BTreeSet<_>>();
-                for vertex in vertices {
-                    graph
-                        .add_edge(side, vertex.0, false, CanonicalEdgeColor::CutMembership)
-                        .map_err(|error| DiagramError::Invariant {
-                            operation: "encoding canonical topology-threshold membership",
-                            message: error.to_string(),
-                        })?;
-                }
-            }
-        }
-        // Spectators are labelled by external connection, which edge colors
-        // already carry; crossed edges join each side to its endpoint vertex.
-        // Validation requires a record to cross every edge between its near
-        // and far vertices, so these memberships determine its crossed edges.
-        for spectator_cut in &self.spectator_cuts {
-            let left = graph.add_node(CanonicalDiagramVertex::SpectatorCutSide {
-                side: CanonicalCutSide::Left,
-                spectators: spectator_cut.left_spectators.clone(),
-            });
-            let right = graph.add_node(CanonicalDiagramVertex::SpectatorCutSide {
-                side: CanonicalCutSide::Right,
-                spectators: spectator_cut.right_spectators.clone(),
-            });
-            graph
-                .add_edge(left, right, false, CanonicalEdgeColor::CutPair)
-                .map_err(|error| DiagramError::Invariant {
-                    operation: "deriving the diagram ID",
-                    message: error.to_string(),
-                })?;
-            let mut memberships = BTreeSet::new();
-            for half_edge in &spectator_cut.cut {
-                let Some(endpoints) = endpoints.get(&half_edge.edge) else {
-                    continue;
-                };
-                let (near, far) = match half_edge.endpoint {
-                    DiagramEndpoint::Source => (endpoints.source, endpoints.target),
-                    DiagramEndpoint::Target => (endpoints.target, endpoints.source),
-                };
-                memberships.extend(near.map(|vertex| (left, vertex.0)));
-                memberships.extend(far.map(|vertex| (right, vertex.0)));
-            }
-            for (side, vertex) in memberships {
-                graph
-                    .add_edge(side, vertex, false, CanonicalEdgeColor::CutMembership)
-                    .map_err(|error| DiagramError::Invariant {
-                        operation: "encoding canonical spectator-cut membership",
-                        message: error.to_string(),
-                    })?;
-            }
-        }
-        for (edge_id, endpoints, edge) in self.edges() {
-            let mut particle = edge.particle;
-            let mut external = edge.external.clone();
-            if let Some(leg) = &mut external {
-                leg.name.clear();
-            }
-            let mut terminal = || {
-                graph.add_node(CanonicalDiagramVertex::Diagram {
-                    interaction: None,
-                    external: external.clone(),
-                })
-            };
-            let (mut source, mut target) = (
-                endpoints.source.map_or_else(&mut terminal, |v| v.0),
-                endpoints.target.map_or_else(&mut terminal, |v| v.0),
-            );
-            let (mut source_slot, mut target_slot) = (edge.source_slot, edge.target_slot);
-            if normalize_particle_orientation {
-                let (resolved, base) = self.resolve_particle(edge_id, edge)?;
-                particle = base;
-                if edge.directed && resolved.is_antiparticle() {
-                    std::mem::swap(&mut source, &mut target);
-                    std::mem::swap(&mut source_slot, &mut target_slot);
-                }
-            }
-            graph
-                .add_edge(
-                    source,
-                    target,
-                    edge.directed,
-                    CanonicalEdgeColor::Diagram {
-                        particle,
-                        external,
-                        is_dummy: edge.is_dummy,
-                        source_slot,
-                        target_slot,
-                    },
-                )
-                .map_err(|error| DiagramError::Invariant {
-                    operation: "canonicalizing the diagram",
-                    message: error.to_string(),
-                })?;
-        }
-        let graph = graph.canonize().graph;
-        Ok(CanonicalDiagramKey {
-            vertices: graph.nodes().iter().map(|node| node.data.clone()).collect(),
-            edges: graph
-                .edges()
-                .iter()
-                .map(|edge| {
-                    let endpoints = EdgeEndpoints {
-                        source: Some(VertexId(edge.vertices.0)),
-                        target: Some(VertexId(edge.vertices.1)),
-                    };
-                    match &edge.data {
-                        CanonicalEdgeColor::Diagram {
-                            particle,
-                            external,
-                            is_dummy,
-                            source_slot,
-                            target_slot,
-                        } => CanonicalDiagramEdge::Diagram {
-                            endpoints,
-                            particle: *particle,
-                            external: external.clone(),
-                            is_dummy: *is_dummy,
-                            directed: edge.directed,
-                            source_slot: *source_slot,
-                            target_slot: *target_slot,
-                        },
-                        CanonicalEdgeColor::CutPair => CanonicalDiagramEdge::CutPair { endpoints },
-                        CanonicalEdgeColor::CutMembership => {
-                            CanonicalDiagramEdge::CutMembership { endpoints }
-                        }
-                    }
-                })
-                .collect(),
-        })
     }
 
     /// Reverse a directed edge while preserving its physical particle flow.
@@ -1357,21 +1177,16 @@ impl FeynmanDiagram {
                 reverse_half_edge(half_edge);
             }
         }
-        let mut spectator_cuts = self.spectator_cuts.clone();
-        for spectator_cut in &mut spectator_cuts {
-            for half_edge in &mut spectator_cut.cut {
-                reverse_half_edge(half_edge);
-            }
-        }
-        let mut builder = Self::builder(Arc::clone(&self.model), &self.name)
+        let mut builder = FeynmanDiagramBuilder::new(Arc::clone(&self.model), self.name.clone())
             .symmetry_factor(self.symmetry_factor)
             .overall_factor(self.overall_factor.clone())
-            .numerator(self.numerator.clone())
             .numerator_prefactor(self.numerator_prefactor.clone())
             .projector(self.projector.clone())
             .cuts(cuts)
-            .topology_threshold_candidates(topology_threshold_candidates)
-            .spectator_cuts(spectator_cuts);
+            .topology_threshold_candidates(topology_threshold_candidates);
+        if let DiagramNumerator::Explicit(numerator) = &self.numerator {
+            builder = builder.numerator(numerator.clone());
+        }
         for (_, vertex) in self.vertices() {
             builder.add_vertex(vertex.clone());
         }
@@ -1437,7 +1252,7 @@ impl FeynmanDiagram {
 
     /// Return this diagram with a finalized deterministic name.
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
-        self.name = name.into();
+        self.name = Some(name.into());
         self
     }
 
@@ -1459,7 +1274,8 @@ impl FeynmanDiagram {
         self,
         numerator: SymbolicTensor<PartialStructure>,
     ) -> Result<Self, DiagramError> {
-        let one = SymbolicTensor::infer(Atom::one())?;
+        let one = Arc::new(SymbolicTensor::infer(Atom::one())?);
+        let numerator = Arc::new(numerator);
         let anchor = self
             .vertices()
             .map(|(id, _)| id)
@@ -1504,14 +1320,8 @@ impl FeynmanDiagram {
         self
     }
 
-    /// Replace the finalized physical cuts and refresh the content-derived ID.
-    ///
-    /// Installing physical cuts supersedes a selection-only state, so any
-    /// spectator cuts are dropped when `cuts` is non-empty.
+    /// Replace the finalized physical cuts and invalidate the cached structural ID.
     pub fn with_cuts(mut self, mut cuts: Vec<DiagramCut>) -> Result<Self, DiagramError> {
-        if !cuts.is_empty() {
-            self.spectator_cuts.clear();
-        }
         for cut in &mut cuts {
             cut.cut.sort();
             cut.cut.dedup();
@@ -1525,7 +1335,7 @@ impl FeynmanDiagram {
         self.cuts = cuts;
         self.validation.take();
         self.validate()?;
-        self.id = DiagramId::from_key(self.model.fingerprint(), &self.structural_key()?)?;
+        self.id.take();
         Ok(self)
     }
 
@@ -1558,7 +1368,7 @@ impl FeynmanDiagram {
         self.topology_threshold_candidates = candidates;
         self.validation.take();
         self.validate()?;
-        self.id = DiagramId::from_key(self.model.fingerprint(), &self.structural_key()?)?;
+        self.id.take();
         Ok(self)
     }
 
@@ -1579,17 +1389,17 @@ impl FeynmanDiagram {
             .map(|(candidate, (mut left, mut right))| {
                 left.retain(retained);
                 right.retain(retained);
-                self.cut_from_partitions(
+                self.partition_crossing(
                     candidate,
                     &left,
                     &right,
                     &vertex_half_edges,
                     Some(&ignored),
                 )
-                .map(|cut| DiagramThresholdCandidate {
-                    cut: cut.cut,
-                    left: cut.left.half_edges,
-                    right: cut.right.half_edges,
+                .map(|partition| DiagramThresholdCandidate {
+                    cut: partition.crossing.into_iter().collect(),
+                    left: partition.left.into_iter().collect(),
+                    right: partition.right.into_iter().collect(),
                 })
                 .map_err(|error| match error {
                     DiagramError::InvalidCut { message, .. } => {
@@ -1618,7 +1428,7 @@ impl FeynmanDiagram {
             .into_iter()
             .enumerate()
             .map(|(cut, (left, right))| {
-                self.cut_from_partitions(cut, &left, &right, &vertex_half_edges, None)
+                self.cut_from_partitions(cut, &left, &right, &vertex_half_edges)
             })
             .collect::<Result<Vec<_>, _>>()?;
         self.with_cuts(cuts)
@@ -1673,7 +1483,7 @@ impl FeynmanDiagram {
     }
 
     fn vertex_half_edges(&self) -> Vec<Vec<DiagramHalfEdge>> {
-        let mut result = vec![Vec::new(); self.graph.n_nodes()];
+        let mut result = vec![Vec::new(); self.graph.node_bound()];
         for half_edge in self.half_edges() {
             let hedge = self.half_edge_id(half_edge).expect("existing half-edge");
             result[self.graph.node_id(hedge).0].push(half_edge);
@@ -1686,7 +1496,6 @@ impl FeynmanDiagram {
         half_edges: &BTreeSet<DiagramHalfEdge>,
         vertex_half_edges: &[Vec<DiagramHalfEdge>],
     ) -> Result<DiagramCutSide, DiagramError> {
-        use linnet::half_edge::subgraph::ModifySubSet;
         let mut selected = self.graph.empty_subgraph::<SuBitGraph>();
         for half_edge in half_edges {
             if let Some(hedge) = self.half_edge_id(*half_edge) {
@@ -1720,8 +1529,31 @@ impl FeynmanDiagram {
         left_half_edges: &[DiagramHalfEdge],
         right_half_edges: &[DiagramHalfEdge],
         vertex_half_edges: &[Vec<DiagramHalfEdge>],
-        ignored: Option<&SuBitGraph>,
     ) -> Result<DiagramCut, DiagramError> {
+        let partition = self.partition_crossing(
+            cut,
+            left_half_edges,
+            right_half_edges,
+            vertex_half_edges,
+            None,
+        )?;
+        Ok(DiagramCut {
+            cut: partition.crossing.into_iter().collect(),
+            left: self.summarize_cut_side(&partition.left, vertex_half_edges)?,
+            right: self.summarize_cut_side(&partition.right, vertex_half_edges)?,
+        })
+    }
+
+    /// Check that the two sides partition the half-edges outside `ignored`
+    /// without splitting a vertex, and orient the internal edges crossing them.
+    fn partition_crossing(
+        &self,
+        cut: usize,
+        left_half_edges: &[DiagramHalfEdge],
+        right_half_edges: &[DiagramHalfEdge],
+        vertex_half_edges: &[Vec<DiagramHalfEdge>],
+        ignored: Option<&SuBitGraph>,
+    ) -> Result<Partition, DiagramError> {
         let left = left_half_edges.iter().copied().collect::<BTreeSet<_>>();
         let right = right_half_edges.iter().copied().collect::<BTreeSet<_>>();
         if left.len() != left_half_edges.len() || right.len() != right_half_edges.len() {
@@ -1883,17 +1715,15 @@ impl FeynmanDiagram {
             }
         }
 
-        Ok(DiagramCut {
-            cut: oriented.into_iter().collect(),
-            left: self.summarize_cut_side(&left, vertex_half_edges)?,
-            right: self.summarize_cut_side(&right, vertex_half_edges)?,
+        Ok(Partition {
+            left,
+            right,
+            crossing: oriented,
         })
     }
 
     /// Select a spanning-forest routing by its ordered independent edges.
-    pub fn with_loop_momentum_edges(mut self, requested: &[EdgeId]) -> Result<Self, DiagramError> {
-        self.validation.take();
-        self.routing_validation.take();
+    pub fn with_loop_momentum_edges(self, requested: &[EdgeId]) -> Result<Self, DiagramError> {
         let requested_set: BTreeSet<_> = requested.iter().copied().collect();
         let internal = self.internal_subgraph();
         let tree_edges = self
@@ -1903,11 +1733,10 @@ impl FeynmanDiagram {
                 (!requested_set.contains(&EdgeId(edge.0))).then_some(EdgeId(edge.0))
             })
             .collect::<Vec<_>>();
-        self.loop_momentum_basis = self
+        let basis = self
             .basis_from_tree(&tree_edges)?
             .with_loop_edge_order(requested)?;
-        let _ = self.routing_validation.set(());
-        Ok(self)
+        Ok(self.with_routing(basis))
     }
 
     /// Select a spanning-forest routing by its ordered tree edges.
@@ -1915,25 +1744,71 @@ impl FeynmanDiagram {
     /// The requested edges are validated and materialized directly. This is
     /// useful when a generator already chose a deterministic spanning forest:
     /// it does not enumerate the other spanning forests of the diagram.
-    pub fn with_loop_momentum_tree_edges(
-        mut self,
-        requested: &[EdgeId],
-    ) -> Result<Self, DiagramError> {
-        self.validation.take();
-        self.routing_validation.take();
-        self.loop_momentum_basis = self.basis_from_tree(requested)?;
-        let _ = self.routing_validation.set(());
-        Ok(self)
+    pub fn with_loop_momentum_tree_edges(self, requested: &[EdgeId]) -> Result<Self, DiagramError> {
+        let basis = self.basis_from_tree(requested)?;
+        Ok(self.with_routing(basis))
     }
 
-    /// Select the first spanning-forest routing in the canonical topology
-    /// order historically used by GammaLoop's `sorted_g` graphs.
+    /// Store a routing materialized from one of this diagram's spanning forests.
+    fn with_routing(mut self, basis: impl Into<Arc<LoopMomentumBasis>>) -> Self {
+        self.validation.take();
+        self.loop_momentum_basis = basis.into();
+        let _ = self.routing_validation.set(());
+        self
+    }
+
+    /// Select the default routing: the first depth-first spanning forest in the
+    /// canonical topology order historically used by GammaLoop's `sorted_g`
+    /// graphs, unless a physical cut edge would carry a partial beam momentum.
     ///
     /// Stable FeynKit edge IDs remain the momentum labels. Only the ordering
     /// used to choose the default tree is changed, so the coordinate convention
     /// is fixed before downstream transport.
+    ///
+    /// Cross-section integrands rescale the loop momenta about the origin of
+    /// this basis, which must lie inside the energy surface of every physical
+    /// cut. At that origin a cut edge carries only its external shift. A shift
+    /// of zero or of the total incoming momentum has no spatial part in the
+    /// centre-of-mass frame, so the cut energies there add up to the final-state
+    /// masses, below the collision energy. A partial beam momentum such as
+    /// `K + P1` can instead put the origin outside the cut surface: with the
+    /// cut edges at `K + P1` and `K - P0` it does so whenever the beams carry
+    /// more spatial momentum than the final state. Diagrams with physical cuts
+    /// therefore keep the depth-first forest only if none of their cut edges
+    /// carries a partial beam momentum, and otherwise take the forest of
+    /// `cut_aligned_loop_momentum_basis` when it has strictly fewer such edges;
+    /// a tie keeps the depth-first forest. Amplitudes and vacuum graphs have no
+    /// cuts, and a single beam has no partial momentum, so these and decays
+    /// keep the depth-first forest.
     pub fn with_canonical_loop_momentum_basis(self) -> Result<Self, DiagramError> {
-        let mut ordered_internal_edges = self
+        let ordered = self.canonical_internal_edge_order()?;
+        let depth_first = self.basis_from_tree(&self.first_depth_first_forest(&ordered)?)?;
+        self.with_cut_aware_loop_momentum_basis(&ordered, depth_first)
+    }
+
+    /// Select between the initial DFS basis and the cut-aligned basis. Both
+    /// general and freshly finalized routing keep the initial basis on a tie.
+    fn with_cut_aware_loop_momentum_basis(
+        self,
+        ordered: &[EdgeId],
+        depth_first: LoopMomentumBasis,
+    ) -> Result<Self, DiagramError> {
+        let cut_edges = self.cut_edges();
+        let partial = depth_first.partial_beam_momenta(&cut_edges);
+        let basis = if partial == 0 {
+            depth_first
+        } else {
+            match self.cut_aligned_loop_momentum_basis(ordered, &cut_edges)? {
+                (aligned_partial, aligned) if aligned_partial < partial => aligned,
+                _ => depth_first,
+            }
+        };
+        Ok(self.with_routing(basis))
+    }
+
+    /// Internal edges in the canonical topology order of the default routing.
+    fn canonical_internal_edge_order(&self) -> Result<Vec<EdgeId>, DiagramError> {
+        let mut ordered = self
             .edges()
             .filter(|(_, _, edge)| edge.external.is_none() && !edge.is_dummy)
             .map(|(edge_id, endpoints, edge)| {
@@ -1941,39 +1816,22 @@ impl FeynmanDiagram {
                     .map(|key| (key, edge_id))
             })
             .collect::<Result<Vec<_>, DiagramError>>()?;
-        ordered_internal_edges.sort_by_key(|(key, _)| *key);
-        let ordered_internal_edges = ordered_internal_edges
-            .into_iter()
-            .map(|(_, edge)| edge)
-            .collect::<Vec<_>>();
-        self.with_first_loop_momentum_basis_in_edge_order(&ordered_internal_edges)
+        ordered.sort_by_key(|(key, _)| *key);
+        Ok(ordered.into_iter().map(|(_, edge)| edge).collect())
     }
 
-    /// Select the first depth-first basis for an explicit internal-edge order.
+    /// Tree edges of the first depth-first spanning forest for the `ordered`
+    /// internal edges.
     ///
-    /// Paired cross-section connections root the traversal at the attachment
-    /// retained as hedge zero by legacy sewing (the outgoing side), in
-    /// connection order. One-sided amplitude connections use their only
-    /// attachment. No other spanning forests are enumerated. Generators can
-    /// therefore reproduce a pre-existing half-edge insertion convention
-    /// without moving topology or routing ownership into a downstream runtime.
-    pub fn with_first_loop_momentum_basis_in_edge_order(
-        self,
-        ordered: &[EdgeId],
-    ) -> Result<Self, DiagramError> {
-        let internal = self
-            .graph
-            .iter_edges_of(&self.internal_subgraph())
-            .map(|(_, edge, _)| EdgeId(edge.0))
-            .collect::<BTreeSet<_>>();
-        let ordered_set = ordered.iter().copied().collect::<BTreeSet<_>>();
-        if ordered.len() != ordered_set.len() || ordered_set != internal {
-            return Err(DiagramError::InvalidLoopMomentumBasis(format!(
-                "ordered internal edges {ordered:?} do not match the diagram topology"
-            )));
-        }
+    /// Each connected component is traversed from the attachment of its first
+    /// external connection: the source of a sewn cross-section connection,
+    /// which is the outgoing-side attachment of that beam, or the only
+    /// attachment of a one-sided amplitude connection. Rooting a forward graph
+    /// there makes its independent loop a physical cut momentum. No other
+    /// spanning forests are enumerated.
+    fn first_depth_first_forest(&self, ordered: &[EdgeId]) -> Result<Vec<EdgeId>, DiagramError> {
         if ordered.is_empty() {
-            return self.with_loop_momentum_tree_edges(&[]);
+            return Ok(Vec::new());
         }
 
         let mut builder = HedgeGraphBuilder::<EdgeId, ()>::new();
@@ -2043,15 +1901,40 @@ impl FeynmanDiagram {
             forest.union_with(&tree.tree_subgraph);
             remaining.subtract_with(&tree.covers(&full));
         }
-        let tree_edges = ordered_graph
+        Ok(ordered_graph
             .iter_edges_of(&forest)
             .map(|(_, _, edge)| *edge.data)
-            .collect::<Vec<_>>();
-        self.with_loop_momentum_tree_edges(&tree_edges)
+            .collect())
     }
 
     pub fn to_json(&self) -> Result<String, DiagramError> {
-        Ok(serde_json::to_string_pretty(&self.serde_view())?)
+        Ok(serde_json::to_string_pretty(&self.serde_view()?)?)
+    }
+
+    /// Serialize one row while sharing repeatable fragment exports across a batch.
+    /// The aggregate retains its uncached export. See [`SourceNotationCache`].
+    ///
+    /// # Errors
+    /// Returns the same diagram and JSON errors as [`Self::to_json`].
+    pub fn to_json_with(&self, cache: &mut SourceNotationCache) -> Result<String, DiagramError> {
+        Ok(serde_json::to_string_pretty(
+            &self.serde_view_with(Some(cache))?,
+        )?)
+    }
+
+    /// Write one compact JSON row using the batch fragment cache.
+    ///
+    /// # Errors
+    /// Returns diagram validation, serialization, or writer errors.
+    pub fn write_json_with(
+        &self,
+        writer: impl IoWrite,
+        cache: &mut SourceNotationCache,
+    ) -> Result<(), DiagramError> {
+        Ok(serde_json::to_writer(
+            writer,
+            &self.serde_view_with(Some(cache))?,
+        )?)
     }
 
     pub fn from_json(model: impl Into<Arc<Model>>, input: &str) -> Result<Self, DiagramError> {
@@ -2064,152 +1947,28 @@ impl FeynmanDiagram {
         if self.validation.get().is_some() {
             return Ok(());
         }
-        self.validate_with_fragment_numerator(None)
-    }
-
-    /// Enforce the selection-only invariant documented on [`Self::spectator_cuts`].
-    fn validate_spectator_cuts(
-        &self,
-        paired_external_edges: &BTreeSet<EdgeId>,
-    ) -> Result<(), DiagramError> {
-        if self.spectator_cuts.is_empty() {
-            return Ok(());
-        }
-        let invalid = |cut: usize, message: &str| DiagramError::InvalidSpectatorCut {
-            cut,
-            message: message.to_owned(),
-        };
-        if paired_external_edges.is_empty() {
-            return Err(invalid(
-                0,
-                "spectator cuts require paired incoming/outgoing external connections",
-            ));
-        }
-        if !self.cuts.is_empty() || !self.topology_threshold_candidates.is_empty() {
-            return Err(invalid(
-                0,
-                "a selection-only diagram has no physical cuts and no threshold candidates",
-            ));
-        }
-        let connections = self
-            .edges()
-            .filter(|(id, _, _)| paired_external_edges.contains(id))
-            .filter_map(|(_, _, edge)| edge.external.as_ref().map(|leg| leg.connection))
-            .collect::<BTreeSet<_>>();
-        let endpoints = self
-            .edges()
-            .map(|(edge, endpoints, _)| (edge, endpoints))
-            .collect::<BTreeMap<_, _>>();
-        for (index, cut) in self.spectator_cuts.iter().enumerate() {
-            let mut normalized = cut.clone();
-            normalized.normalize();
-            if normalized != *cut {
-                return Err(invalid(
-                    index,
-                    "half-edges and spectators must be sorted and unique",
-                ));
-            }
-            if cut.left_spectators.is_empty() && cut.right_spectators.is_empty() {
-                return Err(invalid(
-                    index,
-                    "a spectator cut crosses at least one initial-state leg",
-                ));
-            }
-            if !cut
-                .left_spectators
-                .iter()
-                .chain(&cut.right_spectators)
-                .all(|connection| connections.contains(connection))
-            {
-                return Err(invalid(
-                    index,
-                    "spectators must name paired external connections",
-                ));
-            }
-            if cut.cut.iter().any(|half_edge| {
-                self.half_edge_id(*half_edge).is_none()
-                    || paired_external_edges.contains(&half_edge.edge)
-            }) {
-                return Err(invalid(
-                    index,
-                    "crossed half-edges must be existing internal half-edges",
-                ));
-            }
-            // A cut separates vertices, so it crosses every edge joining a near
-            // vertex to a far vertex. The canonical key encodes exactly these
-            // vertex sets, which therefore determine the crossed edges.
-            let mut near = BTreeSet::new();
-            let mut far = BTreeSet::new();
-            for half_edge in &cut.cut {
-                let ends = endpoints
-                    .get(&half_edge.edge)
-                    .ok_or_else(|| invalid(index, "a crossed edge does not exist"))?;
-                let (near_vertex, far_vertex) = match half_edge.endpoint {
-                    DiagramEndpoint::Source => (ends.source, ends.target),
-                    DiagramEndpoint::Target => (ends.target, ends.source),
-                };
-                let (Some(near_vertex), Some(far_vertex)) = (near_vertex, far_vertex) else {
-                    return Err(invalid(index, "a crossed edge must join two vertices"));
-                };
-                near.insert(near_vertex);
-                far.insert(far_vertex);
-            }
-            if !near.is_disjoint(&far) {
-                return Err(invalid(
-                    index,
-                    "a vertex cannot lie on both sides of a spectator cut",
-                ));
-            }
-            let separated = endpoints
-                .iter()
-                .filter(|(edge, _)| !paired_external_edges.contains(edge))
-                .filter_map(|(edge, ends)| match (ends.source, ends.target) {
-                    (Some(source), Some(target))
-                        if near.contains(&source) && far.contains(&target) =>
-                    {
-                        Some(DiagramHalfEdge {
-                            edge: *edge,
-                            endpoint: DiagramEndpoint::Source,
-                        })
-                    }
-                    (Some(source), Some(target))
-                        if near.contains(&target) && far.contains(&source) =>
-                    {
-                        Some(DiagramHalfEdge {
-                            edge: *edge,
-                            endpoint: DiagramEndpoint::Target,
-                        })
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            if separated != cut.cut {
-                return Err(invalid(
-                    index,
-                    "a spectator cut must cross every edge joining its near and far vertices",
-                ));
-            }
-        }
-        if !self.spectator_cuts.is_sorted_by(|left, right| left < right) {
-            return Err(invalid(0, "spectator cuts must be sorted and unique"));
-        }
-        Ok(())
-    }
-
-    // Fragment edits already rebuild this product. Reuse it while checking all
-    // other invariants; public validation derives it independently from the graph.
-    fn validate_with_fragment_numerator(
-        &self,
-        fragment_numerator: Option<&SymbolicTensor<PartialStructure>>,
-    ) -> Result<(), DiagramError> {
-        let mut degrees = vec![0_usize; self.graph.n_nodes()];
+        let node_bound = self.graph.node_bound();
         let mut external_indices = BTreeSet::new();
         let mut external_connections = BTreeSet::new();
         let mut paired_external_edges = BTreeSet::new();
-        let mut vertex_slots = vec![BTreeSet::new(); self.graph.n_nodes()];
-        let vertex_half_edges = self.vertex_half_edges();
+        // The endpoint signatures of vertex `v` occupy `offsets[v]..offsets[v + 1]`,
+        // indexed by slot. A vertex with `degree` distinct slots has exactly the
+        // slots `0..degree` when none of them is out of range.
+        let mut offsets = vec![0_usize; node_bound + 1];
+        for (_, endpoints, _) in self.edges() {
+            for vertex in [endpoints.source, endpoints.target].into_iter().flatten() {
+                offsets[vertex.0 + 1] += 1;
+            }
+        }
+        for vertex in 0..node_bound {
+            offsets[vertex + 1] += offsets[vertex];
+        }
+        let mut signatures = vec![None::<(i64, Option<bool>)>; offsets[node_bound]];
+        let mut dummy_slots = vec![false; offsets[node_bound]];
+        let mut out_of_range_slots = BTreeSet::<(usize, usize)>::new();
+        let mut base_particle_error = None;
         for (edge_id, endpoints, edge) in self.edges() {
-            self.resolve_particle(edge_id, edge)?;
+            let (particle, base_id) = self.resolve_particle(edge_id, edge)?;
             if let Some(external) = &edge.external {
                 if !external_indices.insert(external.index) {
                     return Err(DiagramError::DuplicateExternalIndex(external.index));
@@ -2220,7 +1979,7 @@ impl FeynmanDiagram {
                         legs: 2,
                     });
                 }
-                if !edge.numerator.is_scalar() || edge.numerator.expression() != &Atom::one() {
+                if !is_unit(&edge.numerator) {
                     return Err(DiagramError::ExternalEdgeNumerator { edge: edge_id.0 });
                 }
                 if endpoints.source.is_some() && endpoints.target.is_some() {
@@ -2247,13 +2006,38 @@ impl FeynmanDiagram {
                     message: format!("edge {} has no external-leg metadata", edge_id.0),
                 });
             }
-            for (vertex, slot) in [
-                (endpoints.source, edge.source_slot),
-                (endpoints.target, edge.target_slot),
+            // The first failed base lookup is reported by the first interaction
+            // vertex, after its slot checks.
+            let pdg_code = match self.model.particle_by_id(base_id) {
+                Ok(base) => base.pdg_code,
+                Err(error) => {
+                    base_particle_error.get_or_insert(error);
+                    0
+                }
+            };
+            for (vertex, slot, direction) in [
+                (
+                    endpoints.source,
+                    edge.source_slot,
+                    !particle.is_antiparticle(),
+                ),
+                (
+                    endpoints.target,
+                    edge.target_slot,
+                    particle.is_antiparticle(),
+                ),
             ] {
                 if let Some(vertex) = vertex {
-                    degrees[vertex.0] += 1;
-                    if !vertex_slots[vertex.0].insert(slot.0) {
+                    let start = offsets[vertex.0];
+                    let fresh = if slot.0 < offsets[vertex.0 + 1] - start {
+                        dummy_slots[start + slot.0] = edge.is_dummy;
+                        signatures[start + slot.0]
+                            .replace((pdg_code, edge.directed.then_some(direction)))
+                            .is_none()
+                    } else {
+                        out_of_range_slots.insert((vertex.0, slot.0))
+                    };
+                    if !fresh {
                         return Err(DiagramError::DuplicateVertexSlot {
                             vertex: vertex.0,
                             slot: slot.0,
@@ -2263,56 +2047,63 @@ impl FeynmanDiagram {
             }
         }
         for (vertex_id, vertex) in self.vertices() {
-            let actual = vertex_slots[vertex_id.0]
-                .iter()
-                .copied()
-                .collect::<Vec<_>>();
-            let expected = (0..degrees[vertex_id.0]).collect::<Vec<_>>();
-            if actual != expected {
+            let (start, end) = (offsets[vertex_id.0], offsets[vertex_id.0 + 1]);
+            let degree = end - start;
+            let mut out_of_range = out_of_range_slots
+                .range((vertex_id.0, 0)..(vertex_id.0 + 1, 0))
+                .map(|(_, slot)| *slot)
+                .peekable();
+            if out_of_range.peek().is_some() {
                 return Err(DiagramError::InvalidVertexSlots {
                     vertex: vertex_id.0,
-                    actual,
-                    expected,
+                    actual: (0..degree)
+                        .filter(|slot| signatures[start + slot].is_some())
+                        .chain(out_of_range)
+                        .collect(),
+                    expected: (0..degree).collect(),
                 });
             }
             if let Some(interaction) = vertex.interaction {
                 let rule = self.model.vertex_rule_by_id(interaction)?;
-                let mut actual = vec![None; degrees[vertex_id.0]];
-                for (edge_id, endpoints, edge) in self.edges() {
-                    let (particle, base_id) = self.resolve_particle(edge_id, edge)?;
-                    let base = self.model.particle_by_id(base_id)?;
-                    if endpoints.source == Some(vertex_id) {
-                        actual[edge.source_slot.0] = Some((
-                            base.pdg_code,
-                            edge.directed.then_some(!particle.is_antiparticle()),
-                        ));
-                    }
-                    if endpoints.target == Some(vertex_id) {
-                        actual[edge.target_slot.0] = Some((
-                            base.pdg_code,
-                            edge.directed.then_some(particle.is_antiparticle()),
-                        ));
-                    }
+                if let Some(error) = base_particle_error.take() {
+                    return Err(error.into());
                 }
-                let actual = actual.into_iter().flatten().collect::<Vec<_>>();
+                // Dummy edges take slots after the interaction's legs, and do not
+                // contribute to its signature. Keep their occupancy for slot checks.
+                let legs = rule.particles.len().min(degree);
+                let dummy_takes_a_leg = dummy_slots[start..start + legs].iter().any(|dummy| *dummy);
+                let actual = || {
+                    signatures[start..end]
+                        .iter()
+                        .zip(&dummy_slots[start..end])
+                        .filter_map(|(signature, dummy)| (!*dummy).then_some(*signature).flatten())
+                };
+                let expected_entry = |particle_id: &ParticleId| {
+                    let particle = self.model.particle_by_id(*particle_id)?;
+                    let base = if particle.is_antiparticle() {
+                        self.model.antiparticle(particle)?
+                    } else {
+                        particle
+                    };
+                    Ok::<_, ModelError>((
+                        base.pdg_code,
+                        (particle.antiparticle != *particle_id)
+                            .then_some(particle.is_antiparticle()),
+                    ))
+                };
+                // Materialize both ordered signatures before comparing them.
+                let actual = if dummy_takes_a_leg {
+                    // Report the gap instead of a shifted signature that could match.
+                    Vec::new()
+                } else {
+                    actual().collect::<Vec<_>>()
+                };
                 let expected = rule
                     .particles
                     .iter()
-                    .map(|particle_id| {
-                        let particle = self.model.particle_by_id(*particle_id)?;
-                        let base = if particle.is_antiparticle() {
-                            self.model.antiparticle(particle)?
-                        } else {
-                            particle
-                        };
-                        Ok((
-                            base.pdg_code,
-                            (particle.antiparticle != *particle_id)
-                                .then_some(particle.is_antiparticle()),
-                        ))
-                    })
-                    .collect::<Result<Vec<_>, feynkit_model::ModelError>>()?;
-                if actual != expected {
+                    .map(expected_entry)
+                    .collect::<Result<Vec<_>, _>>()?;
+                if dummy_takes_a_leg || actual != expected {
                     return Err(DiagramError::InteractionSignatureMismatch {
                         vertex: vertex_id.0,
                         interaction,
@@ -2323,11 +2114,9 @@ impl FeynmanDiagram {
             }
         }
         let has_paired_external_connection = !paired_external_edges.is_empty();
-        if has_paired_external_connection && self.cuts.is_empty() && self.spectator_cuts.is_empty()
-        {
+        if has_paired_external_connection && self.cuts.is_empty() {
             return Err(DiagramError::MissingCrossSectionCuts);
         }
-        self.validate_spectator_cuts(&paired_external_edges)?;
         if !has_paired_external_connection && !self.cuts.is_empty() {
             return Err(DiagramError::InvalidCut {
                 cut: 0,
@@ -2342,97 +2131,10 @@ impl FeynmanDiagram {
                     .to_owned(),
             });
         }
-
-        for (cut_index, cut) in self.cuts.iter().enumerate() {
-            let oriented = cut.cut.iter().copied().collect::<BTreeSet<_>>();
-            if oriented.len() != cut.cut.len() {
-                return Err(DiagramError::InvalidCut {
-                    cut: cut_index,
-                    message: "half-edge sets contain duplicates".to_owned(),
-                });
-            }
-            let normalized = self.cut_from_partitions(
-                cut_index,
-                &cut.left.half_edges,
-                &cut.right.half_edges,
-                &vertex_half_edges,
-                None,
-            )?;
-            if oriented != normalized.cut.iter().copied().collect::<BTreeSet<_>>() {
-                return Err(DiagramError::InvalidCut {
-                    cut: cut_index,
-                    message: "oriented cut endpoints do not equal the crossing edges".to_owned(),
-                });
-            }
-            if (normalized.left.coupling_orders, normalized.left.loop_count)
-                != (cut.left.coupling_orders.clone(), cut.left.loop_count)
-                || (
-                    normalized.right.coupling_orders,
-                    normalized.right.loop_count,
-                ) != (cut.right.coupling_orders.clone(), cut.right.loop_count)
-            {
-                return Err(DiagramError::InvalidCut {
-                    cut: cut_index,
-                    message: "stored side coupling orders or loop counts do not match the finalized topology"
-                        .to_owned(),
-                });
-            }
-        }
-        for (candidate_index, candidate) in self.topology_threshold_candidates.iter().enumerate() {
-            let oriented = candidate.cut.iter().copied().collect::<BTreeSet<_>>();
-            if oriented.len() != candidate.cut.len() {
-                return Err(DiagramError::InvalidThresholdCandidate {
-                    candidate: candidate_index,
-                    message: "half-edge sets contain duplicates".to_owned(),
-                });
-            }
-            let normalized = self
-                .cut_from_partitions(
-                    candidate_index,
-                    &candidate.left,
-                    &candidate.right,
-                    &vertex_half_edges,
-                    Some(&self.initial_state_tree().0),
-                )
-                .map_err(|error| match error {
-                    DiagramError::InvalidCut { message, .. } => {
-                        DiagramError::InvalidThresholdCandidate {
-                            candidate: candidate_index,
-                            message,
-                        }
-                    }
-                    error => error,
-                })?;
-            if candidate
-                .cut
-                .iter()
-                .filter(|half_edge| !paired_external_edges.contains(&half_edge.edge))
-                .count()
-                <= 1
-            {
-                return Err(DiagramError::InvalidThresholdCandidate {
-                    candidate: candidate_index,
-                    message: "threshold candidates must cross at least two non-initial-state edges"
-                        .to_owned(),
-                });
-            }
-            if oriented != normalized.cut.iter().copied().collect::<BTreeSet<_>>() {
-                return Err(DiagramError::InvalidThresholdCandidate {
-                    candidate: candidate_index,
-                    message: "oriented cut endpoints do not equal the crossing edges".to_owned(),
-                });
-            }
-        }
-        let reconstructed;
-        let fragment_numerator = match fragment_numerator {
-            Some(numerator) => numerator,
-            None => {
-                reconstructed = Self::fragment_numerator(&self.graph)?;
-                &reconstructed
-            }
-        };
-        if !Self::numerators_agree(fragment_numerator, &self.numerator)? {
-            return Err(DiagramError::NumeratorFragmentMismatch);
+        self.validate_partitions(&paired_external_edges)?;
+        if let DiagramNumerator::Explicit(numerator) = &self.numerator {
+            let fragments = Self::fragment_numerator(&self.graph)?;
+            Self::validate_numerator_summary(&fragments, numerator)?;
         }
         if self.routing_validation.get().is_none() {
             self.loop_momentum_basis.validate(self)?;
@@ -2442,10 +2144,22 @@ impl FeynmanDiagram {
         Ok(())
     }
 
+    fn validate_numerator_summary(
+        fragments: &SymbolicTensor<PartialStructure>,
+        numerator: &SymbolicTensor<PartialStructure>,
+    ) -> Result<(), DiagramError> {
+        if !Self::numerators_agree(fragments, numerator)? {
+            return Err(DiagramError::NumeratorFragmentMismatch);
+        }
+        Ok(())
+    }
+
     /// Serialize to a stable DOT dialect that can be parsed by [`Self::from_dot`].
+    /// The graph's `feynkit_name` attribute contains a JSON optional string, so
+    /// an absent name remains distinct from an explicitly empty name.
     pub fn to_dot(&self) -> Result<String, DiagramError> {
         let mut output = String::new();
-        let snapshot = self.serde_view();
+        let snapshot = self.serde_view()?;
         let loop_momentum_edges = self
             .loop_momentum_basis
             .loop_edges
@@ -2454,7 +2168,13 @@ impl FeynmanDiagram {
             .collect::<Vec<_>>()
             .join(",");
         writeln!(output, "digraph feynkit {{")?;
-        let mut interfaces = String::new();
+        let mut interfaces = format!(
+            ", numerator_source={}",
+            dot_value(match snapshot.numerator_source {
+                NumeratorSource::Derived => "derived",
+                NumeratorSource::Explicit => "explicit",
+            })
+        );
         for (key, interface) in [
             ("num_interface", &snapshot.num_interface),
             (
@@ -2467,66 +2187,55 @@ impl FeynmanDiagram {
                 write!(
                     interfaces,
                     ", {key}={}",
-                    Self::dot_string(&serde_json::to_string(interface)?)?
+                    dot_value(&serde_json::to_string(interface)?)
                 )?;
             }
-        }
-        // Only selection-only diagrams carry this attribute.
-        if !self.spectator_cuts.is_empty() {
-            write!(
-                interfaces,
-                ", spectator_cuts={}",
-                Self::dot_string(&serde_json::to_string(&self.spectator_cuts)?)?
-            )?;
         }
         writeln!(
             output,
             "  graph [feynkit_name={}, model_fingerprint={}, symmetry_factor={}, overall_factor={}, numerator={}, numerator_prefactor={}, projector={}, loop_momentum_edges={}, loop_momentum_basis={}, half_edge_order={}, cuts={}, topology_threshold_candidates={}{}];",
-            Self::dot_string(&self.name)?,
-            Self::dot_string(&self.model.structure_fingerprint().to_string())?,
+            dot_value(&serde_json::to_string(&self.name)?),
+            dot_value(&self.model.structure_fingerprint().to_string()),
             self.symmetry_factor,
-            Self::dot_string(&snapshot.overall_factor)?,
-            Self::dot_string(&snapshot.numerator)?,
-            Self::dot_string(&snapshot.numerator_prefactor)?,
-            Self::dot_string(&snapshot.projector)?,
-            Self::dot_string(&loop_momentum_edges)?,
-            Self::dot_string(&serde_json::to_string(&self.loop_momentum_basis)?)?,
-            Self::dot_string(&serde_json::to_string(&snapshot.half_edge_order)?)?,
-            Self::dot_string(&serde_json::to_string(&self.cuts)?)?,
-            Self::dot_string(&serde_json::to_string(&self.topology_threshold_candidates)?)?,
+            dot_value(&snapshot.overall_factor),
+            dot_value(&snapshot.numerator),
+            dot_value(&snapshot.numerator_prefactor),
+            dot_value(&snapshot.projector),
+            dot_value(&loop_momentum_edges),
+            dot_value(&serde_json::to_string(self.loop_momentum_basis())?),
+            dot_value(&serde_json::to_string(&snapshot.half_edge_order)?),
+            dot_value(&serde_json::to_string(&self.cuts)?),
+            dot_value(&serde_json::to_string(&self.topology_threshold_candidates)?),
             interfaces,
         )?;
-        for (id, vertex) in self.vertices() {
+        // serde_view collects these same immutable iterators in order. Reuse its
+        // checked notation rather than reconstructing the local carriers again.
+        for ((id, vertex), serialized) in self.vertices().zip(&snapshot.vertices) {
             write!(
                 output,
                 "  v{} [id={}, feynkit_name={}",
                 id.0,
                 id.0,
-                Self::dot_string(&vertex.name)?
+                dot_value(&vertex.name)
             )?;
             if let Some(rule) = vertex.interaction {
                 write!(
                     output,
                     ", interaction_id={}, interaction={}",
                     rule.index(),
-                    Self::dot_string(&self.model.vertex_rule_by_id(rule)?.name)?
+                    dot_value(&self.model.vertex_rule_by_id(rule)?.name)
                 )?;
             }
-            let (numerator, interface) = NumeratorInterface::export(&vertex.numerator);
-            if let Some(interface) = interface {
+            if let Some(interface) = &serialized.num_interface {
                 write!(
                     output,
                     ", num_interface={}",
-                    Self::dot_string(&interface.to_json())?
+                    dot_value(&serde_json::to_string(interface)?)
                 )?;
             }
-            writeln!(
-                output,
-                ", numerator={}];",
-                Self::dot_string(&numerator.to_canonical_string())?
-            )?;
+            writeln!(output, ", numerator={}];", dot_value(&serialized.numerator))?;
         }
-        for (id, endpoints, edge) in self.edges() {
+        for ((id, endpoints, edge), (_, serialized)) in self.edges().zip(&snapshot.edges) {
             let source = endpoints
                 .source
                 .map(|vertex| format!("v{}", vertex.0))
@@ -2548,11 +2257,14 @@ impl FeynmanDiagram {
                 Orientation::Reversed => "back",
                 Orientation::Undirected => "none",
             };
-            let (numerator, interface) = NumeratorInterface::export(&edge.numerator);
-            let interface = interface
+            let interface = serialized
+                .num_interface
+                .as_ref()
                 .map(|interface| {
-                    Self::dot_string(&interface.to_json())
-                        .map(|value| format!(", num_interface={value}"))
+                    Ok::<_, DiagramError>(format!(
+                        ", num_interface={}",
+                        dot_value(&serde_json::to_string(interface)?)
+                    ))
                 })
                 .transpose()?
                 .unwrap_or_default();
@@ -2562,14 +2274,14 @@ impl FeynmanDiagram {
                 id.0,
                 edge.particle.index(),
                 particle.pdg_code,
-                Self::dot_string(&particle.name)?,
+                dot_value(&particle.name),
                 edge.directed,
                 edge.source_slot.0,
                 edge.target_slot.0,
                 direction,
-                Self::dot_string(&serde_json::to_string(&edge.external)?)?,
+                dot_value(&serde_json::to_string(&edge.external)?),
                 edge.is_dummy,
-                Self::dot_string(&numerator.to_canonical_string())?,
+                dot_value(&serialized.numerator),
                 interface,
             )?;
         }
@@ -2578,39 +2290,14 @@ impl FeynmanDiagram {
     }
 
     /// Parse compact model-aware DOT or the stable dialect emitted by [`Self::to_dot`].
+    ///
+    /// [`DotDiagram::from_dot`] also returns the input's attributes and explicit factors.
     pub fn from_dot(model: impl Into<Arc<Model>>, input: &str) -> Result<Self, DiagramError> {
-        let model = model.into();
-        let parsed: DotGraph = DotGraph::from_string(input)
-            .map_err(|error| DiagramError::DotParse(error.to_string()))?;
-        if ![
-            "model_fingerprint",
-            "feynkit_name",
-            "half_edge_order",
-            "loop_momentum_basis",
-            "cuts",
-            "topology_threshold_candidates",
-        ]
-        .iter()
-        .any(|key| parsed.global_data.statements.contains_key(*key))
-            && !parsed
-                .iter_edges()
-                .any(|(_, _, edge)| edge.data.statements.contains_key("particle_id"))
-            // Vertex bindings also identify partial annotated exports.
-            && !parsed.iter_nodes().any(|(_, _, node)| {
-                [
-                    "interaction_id",
-                    "feynkit_name",
-                    "numerator",
-                    "external_state",
-                    "external_index",
-                    "external_connection",
-                ]
-                .iter()
-                .any(|key| node.statements.contains_key(*key))
-            })
-        {
-            return Self::from_compact_dot(model, parsed).map(|(diagram, _)| diagram);
-        }
+        DotDiagram::from_dot(model, input).map(|dot| dot.diagram)
+    }
+
+    /// Parse the stable dialect emitted by [`Self::to_dot`]. All of its factors are explicit.
+    fn from_annotated_dot(model: Arc<Model>, parsed: DotGraph) -> Result<DotDiagram, DiagramError> {
         let serialized_fingerprint = parsed
             .global_data
             .statements
@@ -2634,8 +2321,9 @@ impl FeynmanDiagram {
             .global_data
             .statements
             .get("feynkit_name")
-            .cloned()
-            .unwrap_or_else(|| parsed.global_data.name.clone());
+            .map(|name| serde_json::from_str::<Option<String>>(name))
+            .transpose()?
+            .unwrap_or_else(|| Some(parsed.global_data.name.clone()));
         let symmetry_factor = parsed
             .global_data
             .statements
@@ -2727,37 +2415,37 @@ impl FeynmanDiagram {
                     }
                 })
             })?;
-        let spectator_cuts = parsed
-            .global_data
-            .statements
-            .get("spectator_cuts")
-            .map(|spectator_cuts| {
-                serde_json::from_str::<Vec<DiagramSpectatorCut>>(spectator_cuts).map_err(|_| {
-                    DiagramError::InvalidDotAttribute {
-                        target: "graph".to_owned(),
-                        attribute: "spectator_cuts",
-                        value: spectator_cuts.clone(),
-                    }
-                })
-            })
-            .transpose()?
-            .unwrap_or_default();
 
-        let mut builder = Self::builder(Arc::clone(&model), name)
+        let numerator_source = match parsed.global_data.statements.get("numerator_source") {
+            None => NumeratorSource::Explicit,
+            Some(value) => match value.as_str() {
+                "derived" => NumeratorSource::Derived,
+                "explicit" => NumeratorSource::Explicit,
+                _ => {
+                    return Err(DiagramError::InvalidDotAttribute {
+                        target: "graph".to_owned(),
+                        attribute: "numerator_source",
+                        value: value.clone(),
+                    });
+                }
+            },
+        };
+        let summary = NumeratorInterface::admit(
+            Self::parse_expression(Some(&model), "numerator", numerator)?,
+            parsed
+                .global_data
+                .statements
+                .get("num_interface")
+                .map(|value| NumeratorInterface::parse_with_model(value, &model))
+                .transpose()?,
+        )?;
+        let mut derived_summary = None;
+        let mut builder = FeynmanDiagramBuilder::new(Arc::clone(&model), name)
             .symmetry_factor(symmetry_factor)
             .overall_factor(Self::parse_expression(
                 Some(&model),
                 "overall factor",
                 overall_factor,
-            )?)
-            .numerator(NumeratorInterface::admit(
-                Self::parse_expression(Some(&model), "numerator", numerator)?,
-                parsed
-                    .global_data
-                    .statements
-                    .get("num_interface")
-                    .map(|value| NumeratorInterface::parse_with_model(value, &model))
-                    .transpose()?,
             )?)
             .numerator_prefactor(NumeratorInterface::admit(
                 Self::parse_expression(Some(&model), "numerator prefactor", numerator_prefactor)?,
@@ -2778,8 +2466,12 @@ impl FeynmanDiagram {
                     .transpose()?,
             )?)
             .cuts(cuts)
-            .topology_threshold_candidates(topology_threshold_candidates)
-            .spectator_cuts(spectator_cuts);
+            .topology_threshold_candidates(topology_threshold_candidates);
+        match numerator_source {
+            NumeratorSource::Explicit => builder = builder.numerator(summary),
+            NumeratorSource::Derived => derived_summary = Some(summary),
+        }
+
         let mut node_map = BTreeMap::new();
         for (node, _, data) in parsed.iter_nodes() {
             let target = format!("vertex {}", node.0);
@@ -2824,7 +2516,8 @@ impl FeynmanDiagram {
                         .get("num_interface")
                         .map(|value| NumeratorInterface::parse_with_model(value, &model))
                         .transpose()?,
-                )?,
+                )?
+                .into(),
             };
             node_map.insert(node, builder.add_vertex(vertex));
         }
@@ -2921,7 +2614,8 @@ impl FeynmanDiagram {
                         .get("num_interface")
                         .map(|value| NumeratorInterface::parse_with_model(value, &model))
                         .transpose()?,
-                )?,
+                )?
+                .into(),
                 source_slot: VertexSlot(0),
                 target_slot: VertexSlot(0),
             };
@@ -3043,8 +2737,40 @@ impl FeynmanDiagram {
             Some(edges) => diagram.with_loop_momentum_edges(&edges),
             None => Ok(diagram),
         }?;
+        if let Some(summary) = derived_summary {
+            Self::validate_numerator_summary(diagram.numerator()?, &summary)?;
+        }
         diagram.validate()?;
-        Ok(diagram)
+        // The annotated dialect keeps every edge and vertex ID of the finalized diagram.
+        let attributes = DotAttributes {
+            graph: parsed.global_data.statements.clone(),
+            vertices: parsed
+                .iter_nodes()
+                .map(|(_, _, data)| data.statements.clone())
+                .collect(),
+            edges: parsed
+                .iter_edges()
+                .map(|(_, _, data)| data.data.statements.clone())
+                .collect(),
+        };
+        let explicit = ExplicitFactors {
+            vertices: diagram.vertices().map(|(id, _)| id).collect(),
+            edges: diagram.edges().map(|(id, _, _)| id).collect(),
+            projector: true,
+        };
+        // The annotated dialect is already in the finalized frame.
+        let source_map = DiagramSourceMap {
+            edges: diagram.edges().map(|(id, ..)| id).collect(),
+            vertices: (0..diagram.graph.node_bound())
+                .map(|vertex| Some(VertexId(vertex)))
+                .collect(),
+        };
+        Ok(DotDiagram {
+            diagram,
+            attributes,
+            explicit,
+            source_map,
+        })
     }
 
     /// Parse one or more model-aware FeynKit DOT diagrams from a single document.
@@ -3060,18 +2786,8 @@ impl FeynmanDiagram {
         model: impl Into<Arc<Model>>,
         input: &str,
     ) -> Result<Vec<Self>, DiagramError> {
-        let model = model.into();
-        let parsed = DotGraphSet::from_string(input)
-            .map_err(|error| DiagramError::DotParse(error.to_string()))?;
-        parsed
-            .set
-            .into_iter()
-            .zip(parsed.global_data)
-            .map(|(graph, global_data)| {
-                let graph = DotGraph { graph, global_data };
-                Self::from_dot(Arc::clone(&model), &graph.debug_dot())
-            })
-            .collect()
+        DotDiagram::from_dot_set(model, input)
+            .map(|diagrams| diagrams.into_iter().map(|dot| dot.diagram).collect())
     }
 
     pub fn loop_count(&self) -> usize {
@@ -3120,31 +2836,84 @@ impl FeynmanDiagram {
         Ok((particle, base))
     }
 
-    fn serde_view(&self) -> DiagramSerde {
-        let (numerator, num_interface) = NumeratorInterface::export(&self.numerator);
+    fn serde_view(&self) -> Result<DiagramSerde, DiagramError> {
+        self.serde_view_with(None)
+    }
+
+    fn serde_view_with(
+        &self,
+        mut cache: Option<&mut SourceNotationCache>,
+    ) -> Result<DiagramSerde, DiagramError> {
+        let mut checked_fragment =
+            |tensor: &SymbolicTensor<PartialStructure>| match cache.as_deref_mut() {
+                Some(cache) => cache.checked_fragment(tensor),
+                None => NumeratorInterface::checked_source(tensor),
+            };
+        // JSON and annotated DOT share this checked source-artifact boundary.
+        let numerator_source = self.numerator_source();
+        let edges = self
+            .edges()
+            .map(|(_, _, edge)| checked_fragment(&edge.numerator))
+            .collect::<Result<Vec<_>, _>>()?;
+        let vertices = self
+            .vertices()
+            .map(|(_, vertex)| checked_fragment(&vertex.numerator))
+            .collect::<Result<Vec<_>, _>>()?;
+        let source = match numerator_source {
+            NumeratorSource::Explicit => NumeratorInterface::checked_source(self.numerator()?)?,
+            NumeratorSource::Derived => {
+                let reconstructed =
+                    Self::compose_fragments(edges.iter().chain(&vertices).map(|source| {
+                        source
+                            .reconstructed
+                            .as_ref()
+                            .expect("checked source admission completed")
+                    }))?;
+                NumeratorInterface::check_source_history(self.numerator()?, &reconstructed)?;
+                let summary = NumeratorInterface::admitted_source(self.numerator()?)?;
+                Self::validate_numerator_summary(
+                    &reconstructed,
+                    summary
+                        .reconstructed
+                        .as_ref()
+                        .expect("summary admission completed"),
+                )?;
+                summary
+            }
+        };
+        let numerator = source.expression;
+        let num_interface = source.interface;
         let (numerator_prefactor, numerator_prefactor_interface) =
-            NumeratorInterface::export(&self.numerator_prefactor);
-        let (projector, projector_interface) = NumeratorInterface::export(&self.projector);
-        DiagramSerde {
-            id: self.id,
+            NumeratorInterface::export_source(&self.numerator_prefactor)?;
+        let (projector, projector_interface) = NumeratorInterface::export_source(&self.projector)?;
+        let mut fragment_text = |expression: Atom| match cache.as_deref_mut() {
+            Some(cache) => cache.fragment_text(expression),
+            None => expression.to_canonical_string(),
+        };
+        Ok(DiagramSerde {
+            id: self.id()?,
             model: self.model.fingerprint(),
             name: self.name.clone(),
             vertices: self
                 .vertices()
-                .map(|(_, vertex)| {
-                    let (numerator, num_interface) = NumeratorInterface::export(&vertex.numerator);
+                .zip(vertices)
+                .map(|((_, vertex), source)| {
+                    let numerator = fragment_text(source.expression);
+                    let num_interface = source.interface;
                     DiagramVertexSerde {
                         name: vertex.name.clone(),
                         interaction: vertex.interaction,
-                        numerator: numerator.to_canonical_string(),
+                        numerator,
                         num_interface: num_interface.map(|interface| interface.canonical_ports()),
                     }
                 })
                 .collect(),
             edges: self
                 .edges()
-                .map(|(id, endpoints, edge)| {
-                    let (numerator, num_interface) = NumeratorInterface::export(&edge.numerator);
+                .zip(edges)
+                .map(|((id, endpoints, edge), source)| {
+                    let numerator = fragment_text(source.expression);
+                    let num_interface = source.interface;
                     (
                         endpoints,
                         DiagramEdgeSerde {
@@ -3156,7 +2925,7 @@ impl FeynmanDiagram {
                             ),
                             particle: edge.particle,
                             directed: edge.directed,
-                            numerator: numerator.to_canonical_string(),
+                            numerator,
                             num_interface: num_interface
                                 .map(|interface| interface.canonical_ports()),
                             source_slot: edge.source_slot,
@@ -3169,17 +2938,17 @@ impl FeynmanDiagram {
             symmetry_factor: self.symmetry_factor,
             overall_factor: self.overall_factor.to_canonical_string(),
             numerator: numerator.to_canonical_string(),
+            numerator_source,
             num_interface: num_interface.map(|interface| interface.canonical_ports()),
             numerator_prefactor: numerator_prefactor.to_canonical_string(),
             numerator_prefactor_interface: numerator_prefactor_interface
                 .map(|interface| interface.canonical_ports()),
             projector: projector.to_canonical_string(),
             projector_interface: projector_interface.map(|interface| interface.canonical_ports()),
-            loop_momentum_basis: self.loop_momentum_basis.clone(),
+            loop_momentum_basis: self.loop_momentum_basis().clone(),
             cuts: self.cuts.clone(),
             topology_threshold_candidates: self.topology_threshold_candidates.clone(),
-            spectator_cuts: self.spectator_cuts.clone(),
-        }
+        })
     }
 
     fn from_serde(model: Arc<Model>, data: DiagramSerde) -> Result<Self, DiagramError> {
@@ -3198,16 +2967,18 @@ impl FeynmanDiagram {
                 .transpose()
         };
         let serialized_id = data.id;
-        let mut builder = Self::builder(Arc::clone(&model), data.name)
+        let numerator_source = data.numerator_source;
+        let summary = NumeratorInterface::admit(
+            Self::parse_expression(Some(&model), "numerator", data.numerator)?,
+            parse_interface(data.num_interface)?,
+        )?;
+        let mut derived_summary = None;
+        let mut builder = FeynmanDiagramBuilder::new(Arc::clone(&model), data.name)
             .symmetry_factor(data.symmetry_factor)
             .overall_factor(Self::parse_expression(
                 Some(&model),
                 "overall factor",
                 data.overall_factor,
-            )?)
-            .numerator(NumeratorInterface::admit(
-                Self::parse_expression(Some(&model), "numerator", data.numerator)?,
-                parse_interface(data.num_interface)?,
             )?)
             .numerator_prefactor(NumeratorInterface::admit(
                 Self::parse_expression(
@@ -3223,8 +2994,12 @@ impl FeynmanDiagram {
             )?)
             .loop_momentum_basis(data.loop_momentum_basis)
             .cuts(data.cuts)
-            .topology_threshold_candidates(data.topology_threshold_candidates)
-            .spectator_cuts(data.spectator_cuts);
+            .topology_threshold_candidates(data.topology_threshold_candidates);
+        match numerator_source {
+            NumeratorSource::Explicit => builder = builder.numerator(summary),
+            NumeratorSource::Derived => derived_summary = Some(summary),
+        }
+
         builder.half_edge_order = Some(data.half_edge_order);
         builder.edge_orientations = Some(
             data.edges
@@ -3239,7 +3014,8 @@ impl FeynmanDiagram {
                 numerator: NumeratorInterface::admit(
                     Self::parse_expression(Some(&model), "vertex numerator", vertex.numerator)?,
                     parse_interface(vertex.num_interface)?,
-                )?,
+                )?
+                .into(),
             });
         }
         for (endpoints, edge) in data.edges {
@@ -3254,7 +3030,8 @@ impl FeynmanDiagram {
                     numerator: NumeratorInterface::admit(
                         Self::parse_expression(Some(&model), "edge numerator", edge.numerator)?,
                         parse_interface(edge.num_interface)?,
-                    )?,
+                    )?
+                    .into(),
                     source_slot: edge.source_slot,
                     target_slot: edge.target_slot,
                 },
@@ -3263,18 +3040,18 @@ impl FeynmanDiagram {
             )?;
         }
         let diagram = builder.build()?;
-        if diagram.id != serialized_id {
+        let actual = diagram.id()?;
+        if actual != serialized_id {
             return Err(DiagramError::DiagramIdMismatch {
                 serialized: serialized_id,
-                actual: diagram.id,
+                actual,
             });
+        }
+        if let Some(summary) = derived_summary {
+            Self::validate_numerator_summary(diagram.numerator()?, &summary)?;
         }
         diagram.validate()?;
         Ok(diagram)
-    }
-
-    fn dot_string(value: &str) -> Result<String, DiagramError> {
-        serde_json::to_string(value).map_err(DiagramError::from)
     }
 
     fn parse_expression(
@@ -3304,29 +3081,31 @@ impl FeynmanDiagram {
 /// Incremental owner for enforcing diagram-construction invariants.
 pub struct FeynmanDiagramBuilder {
     model: Arc<Model>,
-    name: String,
+    name: Option<String>,
     vertices: Vec<DiagramVertex>,
-    generation_externals: BTreeMap<VertexId, ExternalLeg>,
+    /// Generated external legs, by their provisional dangling edge.
+    generation_externals: BTreeMap<EdgeId, ExternalLeg>,
     edges: Vec<(EdgeEndpoints, DiagramEdge)>,
     half_edge_order: Option<Vec<DiagramHalfEdge>>,
     edge_orientations: Option<Vec<Orientation>>,
-    symmetry_factor: u64,
+    symmetry_factor: u128,
     overall_factor: Atom,
     numerator: Option<SymbolicTensor<PartialStructure>>,
     numerator_prefactor: SymbolicTensor<PartialStructure>,
     projector: SymbolicTensor<PartialStructure>,
     loop_momentum_basis: Option<LoopMomentumBasis>,
     canonical_loop_momentum_basis: bool,
+    canonical_routing_cache: Option<Arc<routing::CanonicalRoutingCache>>,
     cuts: Vec<DiagramCut>,
     topology_threshold_candidates: Vec<DiagramThresholdCandidate>,
-    spectator_cuts: Vec<DiagramSpectatorCut>,
 }
 
 impl FeynmanDiagramBuilder {
-    pub fn new(model: impl Into<Arc<Model>>, name: impl Into<String>) -> Self {
+    /// Start a diagram with an optional display name; `None` requests no name.
+    pub fn new(model: impl Into<Arc<Model>>, name: Option<String>) -> Self {
         Self {
             model: model.into(),
-            name: name.into(),
+            name,
             vertices: Vec::new(),
             generation_externals: BTreeMap::new(),
             edges: Vec::new(),
@@ -3339,16 +3118,16 @@ impl FeynmanDiagramBuilder {
             projector: SymbolicTensor::infer(Atom::one()).expect("literal one is scalar"),
             loop_momentum_basis: None,
             canonical_loop_momentum_basis: false,
+            canonical_routing_cache: None,
             cuts: Vec::new(),
             topology_threshold_candidates: Vec::new(),
-            spectator_cuts: Vec::new(),
         }
     }
 
     /// Record the raw automorphism order as diagnostic provenance.
     ///
     /// The builder does not fold it into the authoritative `overall_factor`.
-    pub fn symmetry_factor(mut self, symmetry_factor: u64) -> Self {
+    pub fn symmetry_factor(mut self, symmetry_factor: u128) -> Self {
         self.symmetry_factor = symmetry_factor;
         self
     }
@@ -3405,6 +3184,13 @@ impl FeynmanDiagramBuilder {
         self
     }
 
+    /// Reuse canonical amplitude routing across decorations in this request.
+    /// This preserves the edge and half-edge frame chosen during finalization.
+    pub fn canonical_routing_cache(mut self, cache: Arc<routing::CanonicalRoutingCache>) -> Self {
+        self.canonical_routing_cache = Some(cache);
+        self
+    }
+
     pub fn loop_momentum_basis(mut self, basis: LoopMomentumBasis) -> Self {
         self.loop_momentum_basis = Some(basis);
         self
@@ -3423,44 +3209,35 @@ impl FeynmanDiagramBuilder {
         self
     }
 
-    /// Mark the diagram selection-only through the spectator cuts that selected it.
-    pub fn spectator_cuts(mut self, spectator_cuts: Vec<DiagramSpectatorCut>) -> Self {
-        self.spectator_cuts = spectator_cuts;
-        self
-    }
-
     pub fn add_vertex(&mut self, vertex: DiagramVertex) -> VertexId {
         let id = VertexId(self.vertices.len());
         self.vertices.push(vertex);
         id
     }
 
-    /// Reserve a temporary Symbolica-generation endpoint, removed during finalization.
-    /// Public diagrams carry this metadata on the resulting external edge.
-    #[doc(hidden)]
+    /// Attach a generated external leg to `vertex` as a dangling edge whose end at `vertex`
+    /// has `flow` and `slot`.
+    ///
+    /// Finalization orders the generated legs by connection, sews the incoming and outgoing
+    /// copies of each cross-section initial state, and orients every leg along its process
+    /// flow (conjugating the particle of a reversed directed leg). Expression indices of the
+    /// leg refer to the provisional edge. Every other edge of a diagram with generated legs
+    /// must be attached at both ends and carry no leg.
     pub fn add_generation_external(
         &mut self,
-        name: impl Into<String>,
-        index: usize,
-        state: ExternalState,
-        connection: usize,
-    ) -> VertexId {
-        let name = name.into();
-        let vertex = self.add_vertex(DiagramVertex {
-            name: name.clone(),
-            interaction: None,
-            numerator: SymbolicTensor::infer(Atom::one()).expect("literal one is scalar"),
-        });
-        self.generation_externals.insert(
-            vertex,
-            ExternalLeg {
-                name,
-                index,
-                state,
-                connection,
-            },
-        );
-        vertex
+        vertex: VertexId,
+        flow: Flow,
+        edge: DiagramEdge,
+        slot: VertexSlot,
+        leg: ExternalLeg,
+    ) -> Result<EdgeId, DiagramError> {
+        let (source, target, source_slot, target_slot) = match flow {
+            Flow::Source => (Some(vertex), None, slot, VertexSlot(0)),
+            Flow::Sink => (None, Some(vertex), VertexSlot(0), slot),
+        };
+        let id = self.add_edge_with_slots(source, target, edge, source_slot, target_slot)?;
+        self.generation_externals.insert(id, leg);
+        Ok(id)
     }
 
     pub fn add_edge(
@@ -3517,8 +3294,29 @@ impl FeynmanDiagramBuilder {
         Ok(id)
     }
 
+    /// Finalize geometry while retaining the transport for deferred symbolic payloads.
+    ///
+    /// # Errors
+    /// Returns an error if the builder has invalid geometry, slots, external states, cuts,
+    /// tensor interfaces or loop-momentum routing.
+    ///
+    /// ```no_run
+    /// # use feynkit_graph::{DiagramError, FeynmanDiagramBuilder, NumeratorInterface};
+    /// # use symbolica::atom::Atom;
+    /// # fn example(builder: FeynmanDiagramBuilder, prefactor: Atom) -> Result<(), DiagramError> {
+    /// let (geometry, frame) = builder.build_with_finalization_map()?;
+    /// let tensor = NumeratorInterface::admit(prefactor, None)?;
+    /// let diagram = geometry.with_numerator_prefactor(frame.transport_tensor(&tensor)?);
+    /// # Ok(()) }
+    /// ```
+    pub fn build_with_finalization_map(
+        self,
+    ) -> Result<(FeynmanDiagram, DiagramFinalizationMap), DiagramError> {
+        self.finalize().map(|output| (output.diagram, output.frame))
+    }
+
     pub fn build(self) -> Result<FeynmanDiagram, DiagramError> {
-        self.finalize().map(|(diagram, _)| diagram)
+        self.finalize().map(|output| output.diagram)
     }
 }
 
@@ -3543,35 +3341,42 @@ impl DiagramSourceMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use feynkit_kinematics::SignOrZero;
+    use feynkit_kinematics::symbols as kinematics_symbols;
     use feynkit_model::{ComplexValue, ParameterCard};
     use idenso::representations::ColorFundamental;
     use idenso::tensor::SymbolicNetParse;
+    use linnet::half_edge::remap::HedgeRemap;
     use linnet::half_edge::subgraph::{InternalSubGraph, ModifySubSet};
+    use linnet::permutation::Permutation;
+    use serde_json::json;
+    use spenso::network::library::symbolic::ETS;
     use spenso::network::parsing::ParseSettings as TensorParseSettings;
     use spenso::structure::abstract_index::AbstractIndex;
     use spenso::structure::representation::Euclidean;
     use spenso::{mink, tensor_symbol};
     use std::slice;
     use std::sync::Arc;
+    use symbolica::atom::AtomView;
+    use symbolica::function;
     use symbolica::parser::ParseSettings;
     use symbolica::{function, symbol};
 
-    fn scalar_model() -> Arc<Model> {
-        Arc::new(Model::from_json(
-            r#"{
-                "name":"phi3","restriction":null,"orders":[],
-                "parameters":[
-                    {"name":"ZERO","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[0.0,0.0],"expression":null},
-                    {"name":"M","lhablock":"MASS","lhacode":[25],"nature":"external","parameter_type":"real","value":[1.0,0.0],"expression":null}
-                ],
-                "particles":[{"pdg_code":25,"name":"phi","antiname":"phi","spin":1,"color":1,"mass":"M","width":"ZERO","texname":"phi","antitexname":"phi","charge":0.0,"ghost_number":0,"lepton_number":0,"y_charge":0}],
-                "propagators":[{"name":"phi_prop","particle":"phi","numerator":"1","denominator":"P^2-M^2"}],
-                "lorentz_structures":[{"name":"L1","spins":[1,1,1],"structure":"1"}],
-                "couplings":[],
-                "vertex_rules":[{"name":"V_1","particles":["phi","phi","phi"],"color_structures":["1"],"lorentz_structures":["L1"],"couplings":[[null]]}]
-            }"#,
-        )
-        .unwrap())
+    const PHI3: &str = r#"{
+        "name":"phi3","restriction":null,"orders":[],
+        "parameters":[
+            {"name":"ZERO","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[0.0,0.0],"expression":null},
+            {"name":"M","lhablock":"MASS","lhacode":[25],"nature":"external","parameter_type":"real","value":[1.0,0.0],"expression":null}
+        ],
+        "particles":[{"pdg_code":25,"name":"phi","antiname":"phi","spin":1,"color":1,"mass":"M","width":"ZERO","texname":"phi","antitexname":"phi","charge":0.0,"ghost_number":0,"lepton_number":0,"y_charge":0}],
+        "propagators":[{"name":"phi_prop","particle":"phi","numerator":"1","denominator":"P^2-M^2"}],
+        "lorentz_structures":[{"name":"L1","spins":[1,1,1],"structure":"1"}],
+        "couplings":[],
+        "vertex_rules":[{"name":"V_1","particles":["phi","phi","phi"],"color_structures":["1"],"lorentz_structures":["L1"],"couplings":[[null]]}]
+    }"#;
+
+    pub(crate) fn scalar_model() -> Arc<Model> {
+        Arc::new(Model::from_json(PHI3).unwrap())
     }
 
     #[test]
@@ -3591,7 +3396,7 @@ mod tests {
         let diagram = FeynmanDiagram::from_dot(model.clone(), dot).unwrap();
         diagram.validate().unwrap();
         assert_eq!(diagram.loop_count(), 1);
-        assert_eq!(diagram.numerator().expression(), &Atom::num(6));
+        assert_eq!(diagram.numerator().unwrap().expression(), &Atom::num(6));
         assert_eq!(diagram.numerator_prefactor().expression(), &Atom::num(5));
         assert_eq!(diagram.loop_momentum_basis().loop_edges, vec![EdgeId(3)]);
         assert!(
@@ -3652,13 +3457,13 @@ mod tests {
             diagram.to_json().unwrap()
         );
         assert!(FeynmanDiagram::from_dot(model.clone(), &dot.replace("phi,phi", "phi")).is_err());
-        assert!(
-            FeynmanDiagram::from_dot(
-                model.clone(),
-                &dot.replace("graph [final_state=\"phi,phi\"];", "")
-            )
-            .is_err()
-        );
+        // Without a final state every separating cut is physical; here there is one.
+        let all_cuts = FeynmanDiagram::from_dot(
+            model.clone(),
+            &dot.replace("graph [final_state=\"phi,phi\"];", ""),
+        )
+        .unwrap();
+        assert_eq!(all_cuts.cuts(), diagram.cuts());
         assert!(FeynmanDiagram::from_dot(model, &dot.replace("b -> ext", "ext -> b")).is_err());
     }
 
@@ -3670,12 +3475,454 @@ mod tests {
             r#"digraph { ext [style=invis]; ext -> a [particle="phi"]; a -> ext [particle="phi"]; }"#,
             r#"digraph { ext [style=invis]; ext -> a [particle="phi", lmb_id=0]; a -> ext [particle="phi"]; a -> ext [particle="phi"]; }"#,
             r#"digraph { ext [style=invis]; ext -> a [particle="phi", pdg=999]; a -> ext [particle="phi"]; a -> ext [particle="phi"]; }"#,
+            // Loop slots must be contiguous from zero and form a basis.
+            r#"digraph { ext [style=invis]; ext -> a [particle="phi"]; a -> b [particle="phi", lmb_id=1]; a -> b [particle="phi"]; b -> ext [particle="phi"]; }"#,
+            r#"digraph { ext [style=invis]; ext -> a [particle="phi"]; a -> b [particle="phi", lmb_id=0]; a -> b [particle="phi", lmb_id=1]; b -> ext [particle="phi"]; }"#,
         ] {
             assert!(
                 FeynmanDiagram::from_dot(model.clone(), dot).is_err(),
                 "{dot}"
             );
         }
+    }
+
+    #[test]
+    fn compact_dot_rejects_mass_only_edges_including_defaults() {
+        for dot in [
+            "digraph { a -> b [mass=1]; }",
+            "digraph { edge [mass=1]; a -> b; }",
+        ] {
+            let error = FeynmanDiagram::from_dot(scalar_model(), dot).unwrap_err();
+            assert!(matches!(
+                &error,
+                DiagramError::InvalidDotAttribute {
+                    attribute: "mass",
+                    ..
+                }
+            ));
+            let message = error.to_string();
+            assert!(
+                message.contains("mass-only edges are unsupported"),
+                "{message}"
+            );
+            assert!(message.contains("`particle` or `pdg`"), "{message}");
+        }
+        assert!(matches!(
+            FeynmanDiagram::from_dot(scalar_model(), "digraph { a -> b; }"),
+            Err(DiagramError::MissingDotAttribute {
+                attribute: "particle or pdg",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn compact_dot_keeps_mass_metadata_with_explicit_particle_or_pdg() {
+        let model = scalar_model();
+        let baseline = FeynmanDiagram::from_dot(
+            model.clone(),
+            r#"digraph mass_metadata {
+            edge [particle="phi"]; ext [style=invis]; ext -> a; a -> ext; a -> ext;
+        }"#,
+        )
+        .unwrap();
+        for identifier in [r#"particle="phi""#, "pdg=25"] {
+            for (defaults, local) in [("edge [mass=123];", ""), ("", ", mass=123")] {
+                let input = format!(
+                    "digraph mass_metadata {{ {defaults} ext [style=invis]; ext -> a [{identifier}{local}]; a -> ext [{identifier}]; a -> ext [{identifier}]; }}"
+                );
+                let imported = DotDiagram::from_dot(model.clone(), &input).unwrap();
+                imported.diagram.validate().unwrap();
+                let incoming = imported
+                    .diagram
+                    .edges()
+                    .filter_map(|(id, _, edge)| {
+                        edge.external
+                            .as_ref()
+                            .is_some_and(|leg| leg.state == ExternalState::Incoming)
+                            .then_some(id)
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(incoming.len(), 1);
+                assert_eq!(imported.attributes.edges[incoming[0].0]["mass"], "123");
+                assert_eq!(
+                    imported.diagram.to_json().unwrap(),
+                    baseline.to_json().unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compact_dot_records_attributes_and_explicit_factors() {
+        let model = scalar_model();
+        let dot = DotDiagram::from_dot(
+            model,
+            r#"digraph triangle {
+                graph [num="5", tool="x"];
+                ext [style=invis];
+                a [num="2", tag=left];
+                ext -> a:4 [id=0, particle="phi"];
+                b -> ext [id=1, particle="phi", num="7"];
+                c -> ext [id=2, particle="phi"];
+                a -> b [id=3, particle="phi", num="3", lmb_id=0, label=q];
+                b -> c [id=4, particle="phi"];
+                c -> a [id=5, particle="phi"];
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(dot.explicit.vertices, BTreeSet::from([VertexId(0)]));
+        assert_eq!(dot.explicit.edges, BTreeSet::from([EdgeId(3)]));
+        assert!(!dot.explicit.projector);
+        assert_eq!(dot.attributes.graph["tool"], "x");
+        assert_eq!(dot.attributes.vertices[0]["tag"], "left");
+        assert_eq!(dot.attributes.edges[3]["label"], "q");
+        // External legs carry no numerator fragment: their `num` stays an attribute.
+        assert_eq!(dot.attributes.edges[1]["num"], "7");
+        assert_eq!(dot.diagram.numerator().unwrap().expression(), &Atom::num(6));
+        assert_eq!(
+            dot.diagram.numerator_prefactor().expression(),
+            &Atom::num(5)
+        );
+    }
+
+    #[test]
+    fn compact_dot_sewn_initial_state_takes_the_incoming_leg_attributes() {
+        let dot = DotDiagram::from_dot(
+            scalar_model(),
+            r#"digraph bubble {
+                ext [style=invis];
+                b -> ext [particle="phi", is_cut=0, name=out, mass=7, tag=out];
+                ext -> a [particle="phi", is_cut=0, name=in, colour=red];
+                a -> b [particle="phi"];
+                b -> a [particle="phi"];
+            }"#,
+        )
+        .unwrap();
+        let (sewn, _, data) = dot.diagram.edges().next().unwrap();
+        assert!(data.external.is_some());
+        let attributes = &dot.attributes.edges[sewn.0];
+        assert_eq!(attributes["name"], "in");
+        assert_eq!(attributes["colour"], "red");
+        // The outgoing leg completes what the incoming one leaves out.
+        assert_eq!(attributes["mass"], "7");
+        assert_eq!(attributes["tag"], "out");
+    }
+
+    #[test]
+    fn compact_dot_rejects_particle_indices_without_a_model_fingerprint() {
+        // Earlier GammaLoop exports named particles by model index.
+        assert!(matches!(
+            FeynmanDiagram::from_dot(
+                scalar_model(),
+                r#"digraph { ext [style=invis]; ext -> a [particle_id=0]; a -> ext [particle_id=0]; a -> ext [particle_id=0]; }"#,
+            ),
+            Err(DiagramError::InvalidDotAttribute {
+                attribute: "particle_id",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn compact_dot_cut_internal_edge_is_a_sewn_initial_state() {
+        let model = scalar_model();
+        let split = FeynmanDiagram::from_dot(
+            model.clone(),
+            r#"digraph bubble {
+                ext [style=invis];
+                ext -> a [particle="phi", is_cut=3];
+                b -> ext [particle="phi", is_cut=3];
+                a -> b [particle="phi", lmb_id=0];
+                b -> a [particle="phi"];
+            }"#,
+        )
+        .unwrap();
+        let internal = FeynmanDiagram::from_dot(
+            model,
+            r#"digraph bubble {
+                b -> a [particle="phi", is_cut=3];
+                a -> b [particle="phi", lmb_id=0];
+                b -> a [particle="phi"];
+            }"#,
+        )
+        .unwrap();
+        // Leg names and interaction slots follow the DOT statement order.
+        assert_eq!(internal.cuts(), split.cuts());
+        assert_eq!(internal.loop_momentum_basis(), split.loop_momentum_basis());
+    }
+
+    #[test]
+    fn compact_dot_selects_cuts_by_final_state_or_keeps_them_all() {
+        let model = scalar_model();
+        let dot = |final_state: &str| {
+            format!(
+                r#"digraph two_loop {{
+                    {final_state}
+                    ext [style=invis];
+                    ext -> a [particle="phi", is_cut=0];
+                    d -> ext [particle="phi", is_cut=0];
+                    a -> b [particle="phi"];
+                    a -> c [particle="phi"];
+                    b -> c [particle="phi"];
+                    b -> d [particle="phi"];
+                    c -> d [particle="phi"];
+                }}"#
+            )
+        };
+        let cuts = |final_state: &str| {
+            FeynmanDiagram::from_dot(model.clone(), &dot(final_state))
+                .unwrap()
+                .cuts()
+                .iter()
+                .map(|cut| cut.cut.len())
+                .collect::<Vec<_>>()
+        };
+        let mut all = cuts("");
+        all.sort();
+        assert_eq!(all, [2, 2, 3, 3]);
+        assert_eq!(cuts(r#"graph [final_state="phi,phi"];"#), [2, 2]);
+        assert_eq!(cuts(r#"graph [final_state="phi,phi,phi"];"#), [3, 3]);
+        assert!(
+            FeynmanDiagram::from_dot(model, &dot(r#"graph [final_state="phi,phi,phi,phi"];"#))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn compact_dot_transports_cross_section_expressions_to_the_sewn_frame() {
+        let model = scalar_model();
+        let diagram = FeynmanDiagram::from_dot(
+            model,
+            r#"digraph bubble {
+                graph [projector="hedge(1)", overall_factor="edge(3)"];
+                ext [style=invis];
+                a [num="hedge(0)*hedge(2)"];
+                ext -> a:0 [id=0, particle="phi", is_cut=0];
+                b:1 -> ext [id=1, particle="phi", is_cut=0];
+                a:2 -> b:3 [id=2, particle="phi", lmb_id=0];
+                a:4 -> b:5 [id=3, particle="phi", num="Q(eid,spenso::mink(4,1))*source"];
+            }"#,
+        )
+        .unwrap();
+        diagram.validate().unwrap();
+        // The legs sew into edge 0; the internal edges follow in DOT order.
+        let hedge = |edge, endpoint| {
+            diagram
+                .half_edge_id(DiagramHalfEdge {
+                    edge: EdgeId(edge),
+                    endpoint,
+                })
+                .unwrap()
+                .0
+        };
+        let index = |hedge: usize| symbols::hedge_index().call((hedge,));
+        let (_, vertex) = diagram.vertices().next().unwrap();
+        assert_eq!(
+            NumeratorInterface::export(&vertex.numerator).0,
+            index(hedge(0, DiagramEndpoint::Target)) * index(hedge(1, DiagramEndpoint::Source))
+        );
+        let (_, _, edge) = diagram.edges().nth(2).unwrap();
+        let momentum = kinematics_symbols::momentum()
+            .call((2, Minkowski {}.new_rep(4).to_symbolic([Atom::num(1)])));
+        assert_eq!(
+            NumeratorInterface::export(&edge.numerator).0,
+            momentum * Atom::num(hedge(2, DiagramEndpoint::Source) as i64)
+        );
+        assert_eq!(
+            NumeratorInterface::export(diagram.projector()).0,
+            index(hedge(0, DiagramEndpoint::Source))
+        );
+        assert_eq!(diagram.overall_factor(), &symbols::edge_index().call((2,)));
+    }
+
+    #[test]
+    fn compact_dot_resolves_unqualified_heads_and_edge_shorthand() {
+        let model = scalar_model();
+        let diagram = FeynmanDiagram::from_dot(
+            model,
+            r#"digraph bubble {
+                ext [style=invis];
+                a [num="hedge(1)*Q(2,spenso::mink(4,1))"];
+                ext -> a:0 [id=0, particle="phi"];
+                b:1 -> ext [id=1, particle="phi"];
+                a:2 -> b:3 [id=2, particle="phi", lmb_id=0, num="eid*source(1)*sink(0)*eid(2)"];
+                a:4 -> b:5 [id=3, particle="phi"];
+            }"#,
+        )
+        .unwrap();
+        let (_, vertex) = diagram.vertices().next().unwrap();
+        let momentum = kinematics_symbols::momentum()
+            .call((2, Minkowski {}.new_rep(4).to_symbolic([Atom::num(1)])));
+        assert_eq!(
+            NumeratorInterface::export(&vertex.numerator).0,
+            symbols::hedge_index().call((1,)) * momentum
+        );
+        let (_, _, edge) = diagram.edges().nth(2).unwrap();
+        assert_eq!(
+            NumeratorInterface::export(&edge.numerator).0,
+            Atom::num(2)
+                * symbols::hedge_index().call((2, 1))
+                * symbols::hedge_index().call((3,))
+                * symbols::edge_index().call((2, 2))
+        );
+    }
+
+    #[test]
+    fn compact_dot_dummy_edges_and_vertices_without_interactions() {
+        let model = scalar_model();
+        let dot = DotDiagram::from_dot(
+            model.clone(),
+            r#"digraph dummy {
+                ext [style=invis];
+                c [num="4"];
+                ext -> a [particle="phi"];
+                ext -> a [particle="phi", is_dummy=true];
+                a -> b [particle="phi", lmb_id=0];
+                a -> c [particle="phi"];
+                c -> b [particle="phi"];
+                b -> ext [particle="phi"];
+            }"#,
+        )
+        .unwrap();
+        let diagram = &dot.diagram;
+        diagram.validate().unwrap();
+        let rule = model.vertex_rule_id("V_1").unwrap();
+        let interactions = diagram
+            .vertices()
+            .map(|(_, vertex)| (vertex.name.as_str(), vertex.interaction))
+            .collect::<BTreeMap<_, _>>();
+        // `c` joins two lines: no interaction, so its numerator must be given.
+        assert_eq!(
+            interactions,
+            BTreeMap::from([("a", Some(rule)), ("b", Some(rule)), ("c", None)])
+        );
+        let (dummy_id, dummy_ends, dummy) =
+            diagram.edges().find(|(_, _, edge)| edge.is_dummy).unwrap();
+        assert!(dummy.external.is_none());
+        assert_eq!(dummy.target_slot(), VertexSlot(3));
+        let (leg_id, _, leg) = diagram
+            .edges()
+            .find(|(_, ends, edge)| ends.target == dummy_ends.target && edge.external.is_some())
+            .unwrap();
+        // Contiguous slots alone do not suffice: a dummy cannot displace a rule leg.
+        let misplaced = reslotted(
+            diagram,
+            &[
+                (dummy_id.0, dummy.source_slot(), leg.target_slot()),
+                (leg_id.0, leg.source_slot(), dummy.target_slot()),
+            ],
+        );
+        assert!(matches!(
+            misplaced.validate(),
+            Err(DiagramError::InteractionSignatureMismatch { vertex, actual, .. })
+                if Some(VertexId(vertex)) == dummy_ends.target && actual.is_empty()
+        ));
+        assert!(
+            FeynmanDiagram::from_dot(model, &diagram_without(r#"c [num="4"];"#)).is_err(),
+            "a vertex without interaction needs a numerator"
+        );
+
+        fn diagram_without(statement: &str) -> String {
+            r#"digraph dummy {
+                ext [style=invis];
+                c [num="4"];
+                ext -> a [particle="phi"];
+                a -> b [particle="phi", lmb_id=0];
+                a -> c [particle="phi"];
+                c -> b [particle="phi"];
+                b -> ext [particle="phi"];
+            }"#
+            .replace(statement, "")
+        }
+    }
+
+    #[test]
+    fn compact_dot_checks_only_explicit_edge_directions() {
+        let model = scalar_model();
+        let bubble = |direction: &str| {
+            format!(
+                r#"digraph bubble {{
+                    ext [style=invis];
+                    {direction}
+                    ext -> a [particle="phi"];
+                    a -> b [particle="phi"];
+                    a -> b [particle="phi"];
+                    b -> ext [particle="phi"];
+                }}"#
+            )
+        };
+        assert!(FeynmanDiagram::from_dot(model.clone(), &bubble("edge [dir=forward];")).is_ok());
+        assert!(
+            FeynmanDiagram::from_dot(
+                model,
+                &bubble("").replace(
+                    r#"a -> b [particle="phi"];"#,
+                    r#"a -> b [particle="phi", dir=forward];"#
+                )
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn compact_dot_int_id_selects_among_matching_interactions() {
+        let model = Arc::new(
+            Model::from_json(&PHI3.replace(
+                r#""vertex_rules":["#,
+                r#""vertex_rules":[{"name":"V_2","particles":["phi","phi","phi"],"color_structures":["1"],"lorentz_structures":["L1"],"couplings":[[null]]},"#,
+            ))
+            .unwrap(),
+        );
+        let bubble = |rule: &str| {
+            format!(
+                r#"digraph bubble {{
+                    ext [style=invis];
+                    node [{rule}];
+                    ext -> a [particle="phi"];
+                    a -> b [particle="phi"];
+                    a -> b [particle="phi"];
+                    b -> ext [particle="phi"];
+                }}"#
+            )
+        };
+        let diagram = FeynmanDiagram::from_dot(model.clone(), &bubble("int_id=V_1")).unwrap();
+        let rule = model.vertex_rule_id("V_1").unwrap();
+        assert!(
+            diagram
+                .vertices()
+                .all(|(_, vertex)| vertex.interaction == Some(rule))
+        );
+        for ambiguous_or_unknown in ["", "int_id=V_3"] {
+            assert!(
+                FeynmanDiagram::from_dot(model.clone(), &bubble(ambiguous_or_unknown)).is_err(),
+                "{ambiguous_or_unknown}"
+            );
+        }
+    }
+
+    #[test]
+    fn compact_dot_without_loop_slots_routes_canonically() {
+        let model = scalar_model();
+        let diagram = FeynmanDiagram::from_dot(
+            model,
+            r#"digraph bubble {
+                ext [style=invis];
+                ext -> a [particle="phi", is_cut=0];
+                b -> ext [particle="phi", is_cut=0];
+                a -> b [particle="phi"];
+                b -> a [particle="phi"];
+            }"#,
+        )
+        .unwrap();
+        let canonical = diagram
+            .clone()
+            .with_canonical_loop_momentum_basis()
+            .unwrap();
+        assert_eq!(
+            diagram.loop_momentum_basis(),
+            canonical.loop_momentum_basis()
+        );
     }
 
     #[test]
@@ -3699,6 +3946,7 @@ mod tests {
             FeynmanDiagram::from_dot(model.clone(), &compact)
                 .unwrap()
                 .numerator()
+                .unwrap()
                 .expression(),
             &Atom::num(2)
         );
@@ -3765,10 +4013,15 @@ mod tests {
         edge
     }
 
-    fn one_loop() -> FeynmanDiagram {
-        let model = scalar_model();
-        let rule = model.vertex_rule_id("V_1").unwrap();
-        let particle = model.particle_id("phi").unwrap();
+    pub(crate) fn one_loop() -> FeynmanDiagram {
+        one_loop_in(scalar_model())
+    }
+
+    /// The scalar bubble of [`one_loop`] in `model`, a variant of the scalar model: its first
+    /// vertex rule and particle.
+    pub(crate) fn one_loop_in(model: Arc<Model>) -> FeynmanDiagram {
+        let rule = model.vertex_rule_id_at(0).unwrap();
+        let particle = model.particle_id_at(0).unwrap();
         let mut builder = FeynmanDiagram::builder(Arc::clone(&model), "bubble");
         let left = builder.add_vertex(DiagramVertex::interaction("v0", rule));
         let right = builder.add_vertex(DiagramVertex::interaction("v1", rule));
@@ -3795,79 +4048,67 @@ mod tests {
         builder.build().unwrap()
     }
 
+    /// The sewn scalar box: beam i enters at a or b and leaves at c or d, and the
+    /// physical cut separates {a, b} from {c, d}.
     fn sewn_box() -> FeynmanDiagram {
-        let model = scalar_model();
-        let particle = model.particle_id("phi").unwrap();
-        let rule = model.vertex_rule_id("V_1").unwrap();
-        let mut builder = FeynmanDiagram::builder(model, "sewn-box");
-        let [a, b, c, d] = ["a", "b", "c", "d"]
-            .map(|name| builder.add_vertex(DiagramVertex::interaction(name, rule)));
-        for (source, target) in [(b, a), (a, d), (c, b), (d, c)] {
-            builder
-                .add_edge(source, target, DiagramEdge::new(particle, false))
-                .unwrap();
-        }
-        for (connection, incoming, outgoing) in [(0, a, c), (1, b, d)] {
-            let source = builder.add_generation_external(
-                format!("in{connection}"),
-                connection,
-                ExternalState::Incoming,
-                connection,
-            );
-            let target = builder.add_generation_external(
-                format!("out{connection}"),
-                connection + 2,
-                ExternalState::Outgoing,
-                connection,
-            );
-            builder
-                .add_edge(source, incoming, DiagramEdge::new(particle, false))
-                .unwrap();
-            builder
-                .add_edge(outgoing, target, DiagramEdge::new(particle, false))
-                .unwrap();
-        }
-        builder.build().unwrap()
+        let dot = r#"digraph sewn_box {
+            graph [final_state="phi,phi"];
+            ext [style=invis];
+            ext -> a [particle="phi", is_cut=0];
+            ext -> b [particle="phi", is_cut=1];
+            c -> ext [particle="phi", is_cut=0];
+            d -> ext [particle="phi", is_cut=1];
+            b -> a [particle="phi"];
+            a -> d [particle="phi"];
+            c -> b [particle="phi"];
+            d -> c [particle="phi"];
+        }"#;
+        FeynmanDiagram::from_dot(scalar_model(), dot).unwrap()
     }
 
     #[test]
     fn sewn_box_default_routing_roots_at_the_outgoing_attachment() {
-        let original = sewn_box();
-        let (left, right) = original.half_edges().partition(|half_edge| {
-            let hedge = original.half_edge_id(*half_edge).unwrap();
-            matches!(
-                original.graph[original.graph.node_id(hedge)].name.as_str(),
-                "a" | "b"
-            )
-        });
-        let original = original.with_cut_partitions(vec![(left, right)]).unwrap();
-        let routed = original
-            .clone()
-            .with_first_loop_momentum_basis_in_edge_order(&[
-                EdgeId(2),
-                EdgeId(3),
-                EdgeId(4),
-                EdgeId(5),
-            ])
+        // Beam i enters at a or b and leaves at c or d; the physical cut
+        // separates {a, b} from {c, d}.
+        let dot = r#"digraph sewn_box {
+            graph [final_state="phi,phi"];
+            ext [style=invis];
+            ext -> a [particle="phi", is_cut=0];
+            ext -> b [particle="phi", is_cut=1];
+            c -> ext [particle="phi", is_cut=0];
+            d -> ext [particle="phi", is_cut=1];
+            b -> a [particle="phi"];
+            a -> d [particle="phi"];
+            c -> b [particle="phi"];
+            d -> c [particle="phi"];
+        }"#;
+        let diagram = FeynmanDiagram::from_dot(scalar_model(), dot).unwrap();
+        let edge = |source, target| internal_edge(&diagram, source, target);
+        let cut = diagram.cut_edges();
+        assert_eq!(cut, BTreeSet::from([edge("a", "d"), edge("c", "b")]));
+        let ordered = [
+            edge("b", "a"),
+            edge("a", "d"),
+            edge("c", "b"),
+            edge("d", "c"),
+        ];
+        let depth_first = diagram
+            .basis_from_tree(&diagram.first_depth_first_forest(&ordered).unwrap())
             .unwrap();
         // With the outgoing root, the independent loop is a physical cut
         // momentum. Both cut momenta vanish spatially at K=0 in the centre-of-
         // mass frame P0=-P1. An incoming root instead selects the t-channel
         // edge, putting K=0 outside the massive two-particle LU cut surface.
-        assert_eq!(routed.loop_momentum_basis().loop_edges, [EdgeId(4)]);
-        for cut_edge in [EdgeId(3), EdgeId(4)] {
-            let shift = &routed.loop_momentum_basis().edge_signatures[&cut_edge].external;
+        assert_eq!(depth_first.loop_edges, [edge("c", "b")]);
+        for cut_edge in &cut {
+            let shift = &depth_first.edge_signatures[cut_edge].external;
             assert_eq!(shift.len(), 2);
             assert_eq!(shift.get(0), shift.get(1));
         }
-        assert_eq!(
-            routed.canonical_key().unwrap(),
-            original.canonical_key().unwrap()
-        );
-        assert_eq!(routed.numerator(), original.numerator());
+        assert_eq!(depth_first.partial_beam_momenta(&cut), 0);
     }
 
-    fn one_loop_reordered() -> FeynmanDiagram {
+    pub(crate) fn one_loop_reordered() -> FeynmanDiagram {
         let model = scalar_model();
         let rule = model.vertex_rule_id("V_1").unwrap();
         let particle = model.particle_id("phi").unwrap();
@@ -3913,19 +4154,19 @@ mod tests {
         builder.build().unwrap()
     }
 
-    fn cut_scalar_line() -> FeynmanDiagram {
+    pub(crate) fn cut_scalar_line() -> FeynmanDiagram {
         let model = scalar_model();
         let particle = model.particle_id("phi").unwrap();
         let mut builder = FeynmanDiagram::builder(model, "cut-scalar-line");
         let left = builder.add_vertex(DiagramVertex {
             name: "left".into(),
             interaction: None,
-            numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+            numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
         });
         let right = builder.add_vertex(DiagramVertex {
             name: "right".into(),
             interaction: None,
-            numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+            numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
         });
         let initial = builder
             .add_edge(
@@ -3960,7 +4201,7 @@ mod tests {
             .unwrap()
     }
 
-    fn cut_scalar_bubble() -> FeynmanDiagram {
+    pub(crate) fn cut_scalar_bubble() -> FeynmanDiagram {
         let model = scalar_model();
         let rule = model.vertex_rule_id("V_1").unwrap();
         let particle = model.particle_id("phi").unwrap();
@@ -4009,265 +4250,7 @@ mod tests {
         diagram
     }
 
-    /// The sewn scalar bubble without physical cuts, and its edges
-    /// `[initial, first, second]`.
-    fn uncut_scalar_bubble() -> (FeynmanDiagramBuilder, [EdgeId; 3]) {
-        let model = scalar_model();
-        let rule = model.vertex_rule_id("V_1").unwrap();
-        let particle = model.particle_id("phi").unwrap();
-        let mut builder = FeynmanDiagram::builder(model, "selection-only-bubble");
-        let a = builder.add_vertex(DiagramVertex::interaction("left", rule));
-        let b = builder.add_vertex(DiagramVertex::interaction("right", rule));
-        let initial = builder
-            .add_edge(
-                a,
-                b,
-                external_edge(particle, "p", 0, ExternalState::Incoming),
-            )
-            .unwrap();
-        let first = builder
-            .add_edge(a, b, DiagramEdge::new(particle, false))
-            .unwrap();
-        let second = builder
-            .add_edge(a, b, DiagramEdge::new(particle, false))
-            .unwrap();
-        (builder, [initial, first, second])
-    }
-
-    /// A spectator record crossing `edges` at their target endpoints.
-    fn spectator_cut(edges: &[EdgeId], left: &[usize], right: &[usize]) -> DiagramSpectatorCut {
-        DiagramSpectatorCut {
-            cut: edges
-                .iter()
-                .map(|&edge| DiagramHalfEdge {
-                    edge,
-                    endpoint: DiagramEndpoint::Target,
-                })
-                .collect(),
-            left_spectators: left.to_vec(),
-            right_spectators: right.to_vec(),
-        }
-    }
-
-    fn selection_only_scalar_bubble() -> FeynmanDiagram {
-        let (builder, [_, first, second]) = uncut_scalar_bubble();
-        let diagram = builder
-            .spectator_cuts(vec![spectator_cut(&[first, second], &[0], &[])])
-            .build()
-            .unwrap();
-        diagram.validate().unwrap();
-        diagram
-    }
-
-    #[test]
-    fn selection_only_state_is_exactly_the_documented_invariant() {
-        // An unmarked cut-less sewn diagram is still rejected.
-        let (builder, [initial, first, second]) = uncut_scalar_bubble();
-        assert!(matches!(
-            builder.build().and_then(|diagram| diagram.validate()),
-            Err(DiagramError::MissingCrossSectionCuts)
-        ));
-
-        let diagram = selection_only_scalar_bubble();
-        assert!(diagram.is_selection_only());
-        assert!(diagram.cuts().is_empty());
-        assert!(diagram.topology_threshold_candidates().is_empty());
-        for invalid in [
-            vec![spectator_cut(&[first, second], &[], &[])],
-            vec![spectator_cut(&[first, second], &[7], &[])],
-            vec![spectator_cut(&[initial], &[0], &[])],
-            // Crossing one of two parallel edges does not separate their vertices.
-            vec![spectator_cut(&[first], &[0], &[])],
-        ] {
-            assert!(matches!(
-                diagram.clone().with_spectator_cuts(invalid),
-                Err(DiagramError::InvalidSpectatorCut { .. })
-            ));
-        }
-        // A diagram with physical cuts cannot also be selection-only.
-        assert!(matches!(
-            cut_scalar_bubble().with_spectator_cuts(vec![spectator_cut(
-                &[first, second],
-                &[0],
-                &[]
-            )]),
-            Err(DiagramError::InvalidSpectatorCut { .. })
-        ));
-        // Installing physical cuts supersedes the selection-only state.
-        let promoted = diagram
-            .clone()
-            .with_cuts(cut_scalar_bubble().cuts().to_vec())
-            .unwrap();
-        assert!(!promoted.is_selection_only());
-        assert_eq!(promoted.cuts(), cut_scalar_bubble().cuts());
-    }
-
-    #[test]
-    fn partial_parallel_spectator_cuts_are_rejected_on_every_path() {
-        // Two records with the same sides: one crosses `first` only, the other
-        // both parallel edges. Only the second is a cut; the first would share
-        // a canonical key with it, so it is rejected wherever it can enter.
-        let (builder, [_, first, second]) = uncut_scalar_bubble();
-        let partial = builder
-            .spectator_cuts(vec![spectator_cut(&[first], &[0], &[])])
-            .build()
-            .unwrap();
-        let complete = selection_only_scalar_bubble();
-        assert_eq!(
-            complete.spectator_cuts(),
-            [spectator_cut(&[first, second], &[0], &[])]
-        );
-        assert!(matches!(
-            partial.validate(),
-            Err(DiagramError::InvalidSpectatorCut { .. })
-        ));
-        let model = partial.model_arc();
-        assert!(matches!(
-            FeynmanDiagram::from_json(Arc::clone(&model), &partial.to_json().unwrap()),
-            Err(DiagramError::InvalidSpectatorCut { .. })
-        ));
-        assert!(matches!(
-            FeynmanDiagram::from_dot(Arc::clone(&model), &partial.to_dot().unwrap()),
-            Err(DiagramError::InvalidSpectatorCut { .. })
-        ));
-        assert!(matches!(
-            complete
-                .clone()
-                .with_spectator_cuts(vec![spectator_cut(&[first], &[0], &[])]),
-            Err(DiagramError::InvalidSpectatorCut { .. })
-        ));
-    }
-
-    #[test]
-    fn spectator_cuts_cross_oppositely_oriented_parallel_edges_together() {
-        // Parallel fermion lines `a -> b` and `b -> a` differ in orientation.
-        // A record crossing only one of them is invalid; crossing both is a
-        // cut whose half-edges keep each line's own endpoint at `b`.
-        let model = fermion_model();
-        let particle = model.particle_id("f").unwrap();
-        let mut builder = FeynmanDiagram::builder(model, "oriented-parallel-lines");
-        let vertex = |name: &str| DiagramVertex {
-            name: name.into(),
-            interaction: None,
-            numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
-        };
-        let a = builder.add_vertex(vertex("a"));
-        let b = builder.add_vertex(vertex("b"));
-        let mut initial = external_edge(particle, "p", 0, ExternalState::Incoming);
-        initial.directed = true;
-        builder.add_edge(a, b, initial).unwrap();
-        let forward = builder
-            .add_edge(a, b, DiagramEdge::new(particle, true))
-            .unwrap();
-        let backward = builder
-            .add_edge(b, a, DiagramEdge::new(particle, true))
-            .unwrap();
-        let at_b = [
-            DiagramHalfEdge {
-                edge: forward,
-                endpoint: DiagramEndpoint::Target,
-            },
-            DiagramHalfEdge {
-                edge: backward,
-                endpoint: DiagramEndpoint::Source,
-            },
-        ];
-        let record = |cut: Vec<DiagramHalfEdge>| DiagramSpectatorCut {
-            cut,
-            left_spectators: vec![0],
-            right_spectators: Vec::new(),
-        };
-        let diagram = builder
-            .spectator_cuts(vec![record(at_b.to_vec())])
-            .build()
-            .unwrap();
-        diagram.validate().unwrap();
-        for single in at_b {
-            assert!(matches!(
-                diagram
-                    .clone()
-                    .with_spectator_cuts(vec![record(vec![single])]),
-                Err(DiagramError::InvalidSpectatorCut { .. })
-            ));
-        }
-        let model = diagram.model_arc();
-        let from_json =
-            FeynmanDiagram::from_json(Arc::clone(&model), &diagram.to_json().unwrap()).unwrap();
-        assert_eq!(from_json.spectator_cuts(), diagram.spectator_cuts());
-        let from_dot =
-            FeynmanDiagram::from_dot(Arc::clone(&model), &diagram.to_dot().unwrap()).unwrap();
-        assert_eq!(from_dot.spectator_cuts(), diagram.spectator_cuts());
-        assert_eq!(from_dot.id(), diagram.id());
-    }
-
-    #[test]
-    fn selection_only_diagrams_round_trip_and_enter_the_diagram_id() {
-        let model = selection_only_scalar_bubble().model_arc();
-        let (_, [_, first, second]) = uncut_scalar_bubble();
-        // Parallel edges, and the same connection named on both sides.
-        for record in [
-            spectator_cut(&[first, second], &[0], &[]),
-            spectator_cut(&[first, second], &[0], &[0]),
-        ] {
-            let diagram = selection_only_scalar_bubble()
-                .with_spectator_cuts(vec![record.clone()])
-                .unwrap();
-            assert_eq!(diagram.spectator_cuts(), [record]);
-            let json = diagram.to_json().unwrap();
-            let from_json = FeynmanDiagram::from_json(Arc::clone(&model), &json).unwrap();
-            assert_eq!(from_json.spectator_cuts(), diagram.spectator_cuts());
-            assert_eq!(from_json.id(), diagram.id());
-            let from_dot =
-                FeynmanDiagram::from_dot(Arc::clone(&model), &diagram.to_dot().unwrap()).unwrap();
-            assert_eq!(from_dot.spectator_cuts(), diagram.spectator_cuts());
-            assert_eq!(from_dot.to_json().unwrap(), json);
-        }
-        let diagram = selection_only_scalar_bubble();
-        // Diagrams with physical cuts keep their exports unchanged.
-        let physical = cut_scalar_bubble();
-        assert!(!physical.to_json().unwrap().contains("spectator_cuts"));
-        assert!(!physical.to_dot().unwrap().contains("spectator_cuts"));
-        // The record is part of the canonical key and the content-derived ID.
-        let ids = [&[0][..], &[], &[0]]
-            .into_iter()
-            .zip([&[][..], &[0], &[0]])
-            .map(|(left, right)| {
-                diagram
-                    .clone()
-                    .with_spectator_cuts(vec![spectator_cut(&[first, second], left, right)])
-                    .unwrap()
-                    .id()
-            })
-            .collect::<BTreeSet<_>>();
-        assert_eq!(ids.len(), 3);
-        // A selection-only diagram is displayed as a cross-section graph.
-        assert!(
-            diagram
-                .to_linnest(None, &BTreeSet::new(), None, "(:)")
-                .unwrap()
-                .contains("cross-section")
-        );
-    }
-
-    #[test]
-    fn excision_keeps_the_selection_only_state_only_for_the_full_region() {
-        let diagram = selection_only_scalar_bubble();
-        let full = diagram.excise(&diagram.graph.full_filter(), &[]).unwrap();
-        assert_eq!(full.spectator_cuts(), diagram.spectator_cuts());
-        assert_eq!(full.id(), diagram.id());
-        // A proper region opens the sewn carrier and inherits no cuts at all.
-        let (_, [_, first, second]) = uncut_scalar_bubble();
-        let mut internal: SuBitGraph = diagram.graph.empty_subgraph();
-        for edge in [first, second] {
-            internal.add(diagram.graph[&EdgeIndex(edge.0)].1);
-        }
-        let region = diagram.excise(&internal, &[]).unwrap();
-        region.validate().unwrap();
-        assert!(!region.is_selection_only());
-        assert!(region.cuts().is_empty());
-    }
-
-    fn fermion_model() -> Arc<Model> {
+    pub(crate) fn fermion_model() -> Arc<Model> {
         Arc::new(Model::from_json(
             r#"{
                 "name":"fermion","restriction":null,"orders":[],
@@ -4291,7 +4274,7 @@ mod tests {
         .unwrap())
     }
 
-    fn directed_fermion_line() -> FeynmanDiagram {
+    pub(crate) fn directed_fermion_line() -> FeynmanDiagram {
         let model = fermion_model();
         let anti_rule = model.vertex_rule_id("V_af").unwrap();
         let particle_rule = model.vertex_rule_id("V_f").unwrap();
@@ -4311,13 +4294,23 @@ mod tests {
         let particle = model.particle_id("phi").unwrap();
         let rule = model.vertex_rule_id("V_1").unwrap();
         let mut builder = FeynmanDiagram::builder(model, "nested-momentum-indices");
-        let external = builder.add_generation_external("in", 0, ExternalState::Incoming, 0);
         let vertex = builder.add_vertex(DiagramVertex::interaction("vertex", rule));
         builder
             .add_edge(vertex, vertex, DiagramEdge::new(particle, false))
             .unwrap();
         builder
-            .add_edge(external, vertex, DiagramEdge::new(particle, false))
+            .add_generation_external(
+                vertex,
+                Flow::Sink,
+                DiagramEdge::new(particle, false),
+                VertexSlot(2),
+                ExternalLeg {
+                    name: "in".into(),
+                    index: 0,
+                    state: ExternalState::Incoming,
+                    connection: 0,
+                },
+            )
             .unwrap();
         let numerator = Atom::parse(
             "gammalooprs::Q(0,spenso::mink(4,gammalooprs::edge(0,1)))\
@@ -4357,7 +4350,10 @@ mod tests {
             ParseSettings::default(),
         )
         .unwrap();
-        assert_eq!(NumeratorInterface::export(diagram.numerator()).0, expected);
+        assert_eq!(
+            NumeratorInterface::export(diagram.numerator().unwrap()).0,
+            expected
+        );
     }
 
     #[test]
@@ -4367,34 +4363,45 @@ mod tests {
             let particle = model.particle_id("phi").unwrap();
             let rule = model.vertex_rule_id("V_1").unwrap();
             let mut builder = FeynmanDiagram::builder(model, "signed-momentum-sum");
-            let incoming = builder.add_generation_external("in", 0, ExternalState::Incoming, 0);
-            let outgoing_1 = builder.add_generation_external("out1", 1, ExternalState::Outgoing, 1);
-            let outgoing_2 = builder.add_generation_external("out2", 2, ExternalState::Outgoing, 2);
             let vertex = builder.add_vertex(DiagramVertex::interaction("vertex", rule));
             // All edge IDs change; the incoming edge also reverses its flow.
-            builder
-                .add_edge(vertex, outgoing_2, DiagramEdge::new(particle, false))
-                .unwrap();
-            builder
-                .add_edge(vertex, incoming, DiagramEdge::new(particle, false))
-                .unwrap();
-            builder
-                .add_edge(vertex, outgoing_1, DiagramEdge::new(particle, false))
-                .unwrap();
+            for (slot, (name, index, state)) in [
+                ("out2", 2, ExternalState::Outgoing),
+                ("in", 0, ExternalState::Incoming),
+                ("out1", 1, ExternalState::Outgoing),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                builder
+                    .add_generation_external(
+                        vertex,
+                        Flow::Source,
+                        DiagramEdge::new(particle, false),
+                        VertexSlot(slot),
+                        ExternalLeg {
+                            name: name.into(),
+                            index,
+                            state,
+                            connection: index,
+                        },
+                    )
+                    .unwrap();
+            }
             // Each transported vector contributes to one common output port.
             // Different free labels cannot be added as a typed tensor sum.
             let numerator = Atom::parse(
                 format!(
                     "-{coefficient}*gammalooprs::Q(1,spenso::mink(4,gammalooprs::hedge(2,1)))*spenso::g(spenso::mink(4,gammalooprs::hedge(2,1)),spenso::mink(4,991))\
                      -gammalooprs::Q(0,spenso::mink(4,gammalooprs::edge(0,1)))*spenso::g(spenso::mink(4,gammalooprs::edge(0,1)),spenso::mink(4,991))\
-                     +gammalooprs::Q(2,spenso::mink(4,gammalooprs::vertex(3,1)))*spenso::g(spenso::mink(4,gammalooprs::vertex(3,1)),spenso::mink(4,991))"
+                     +gammalooprs::Q(2,spenso::mink(4,gammalooprs::vertex(0,1)))*spenso::g(spenso::mink(4,gammalooprs::vertex(0,1)),spenso::mink(4,991))"
                 ),
                 "feynkit_graph",
                 ParseSettings::default(),
             )
             .unwrap();
             let numerator = NumeratorInterface::admit(numerator, None).unwrap();
-            builder.vertices[vertex.0].numerator = numerator.clone();
+            builder.vertices[vertex.0].numerator = numerator.clone().into();
             if explicit {
                 builder = builder.numerator(numerator);
             }
@@ -4440,11 +4447,9 @@ mod tests {
 
     #[test]
     fn routing_collects_numeric_signs_without_distributing_products() {
-        use symbolica::atom::AtomView;
-
         let diagram = one_loop();
         let basis = diagram.loop_momentum_basis();
-        let q = symbols::momentum().call(basis.tree_edges[0].0);
+        let q = kinematics_symbols::momentum().call(basis.tree_edges[0].0);
         let routed = basis.route_expression(&q);
         assert!(matches!(routed.as_view(), AtomView::Add(_)));
         let a = Atom::var(symbolica::symbol!("routing_test::a"));
@@ -4519,7 +4524,6 @@ mod tests {
 
     #[test]
     fn uv_expansion_treats_an_omitted_chord_as_soft() {
-        use linnet::half_edge::subgraph::ModifySubSet;
         let model = scalar_model();
         let particle = model.particle_id("phi").unwrap();
         let rule = model.vertex_rule_id("V_1").unwrap();
@@ -4539,7 +4543,7 @@ mod tests {
         assert_eq!(basis.external_edges, vec![EdgeId(2)]);
         assert!(basis.dependent_externals.is_empty());
         let mass = Atom::var(symbolica::symbol!("feynkit_graph::test_mUV"));
-        let soft = symbolica::function!(symbols::momentum(), 2, 0);
+        let soft = symbolica::function!(kinematics_symbols::momentum(), 2, 0);
         let scalar = diagram
             .uv_expansion_of(&selected, &mass, 4, None, &BTreeMap::new())
             .unwrap();
@@ -4548,7 +4552,7 @@ mod tests {
             .unwrap();
         assert_eq!(tensor, &soft * scalar);
         let momenta = (0..3)
-            .map(|edge| basis.route_expression(&symbols::momentum().call(edge)))
+            .map(|edge| basis.route_expression(&kinematics_symbols::momentum().call(edge)))
             .fold(Atom::Zero, |a, b| a + b);
         assert_eq!(momenta.expand(), Atom::Zero);
     }
@@ -4559,7 +4563,7 @@ mod tests {
         let mass = Atom::var(symbolica::symbol!("feynkit_graph::test_mUV"));
         let selected = bubble.internal_subgraph();
         let loop_edge = bubble.momentum_basis_of(&selected).unwrap().loop_edges[0];
-        let q = symbols::momentum().call(loop_edge.0);
+        let q = kinematics_symbols::momentum().call(loop_edge.0);
         let q2 = Minkowski {}
             .new_rep(symbols::dimension())
             .inner_product(&q, &q);
@@ -4604,7 +4608,7 @@ mod tests {
         let bare = Atom::one() / bubble.denominator_of(&selected, &BTreeMap::new()).unwrap();
         let scale = symbolica::symbol!("feynkit_graph::uv_test_scale"; Scalar);
         let args = symbolica::symbol!("feynkit_graph::uv_test_args___");
-        let loop_momentum = symbolica::function!(symbols::loop_momentum(), args);
+        let loop_momentum = symbolica::function!(kinematics_symbols::loop_momentum(), args);
         let remainder = basis
             .route_expression(&explicit(bare - &expansion))
             .replace(loop_momentum.to_pattern())
@@ -4622,7 +4626,11 @@ mod tests {
         let mut expansion = explicit(expansion);
         for edge in basis.external_edges {
             expansion = expansion
-                .replace(symbolica::function!(symbols::momentum(), edge.0, args))
+                .replace(symbolica::function!(
+                    kinematics_symbols::momentum(),
+                    edge.0,
+                    args
+                ))
                 .with(Atom::Zero);
         }
         let vacuum = &q2 - mass.pow(2);
@@ -4641,10 +4649,10 @@ mod tests {
         let loop_edge = basis.loop_edges[0];
         let shifted_edge = basis.tree_edges[0];
         let external_edge = basis.external_edges[0];
-        let k = symbols::momentum().call(loop_edge.0);
-        let p = symbols::momentum().call(external_edge.0);
+        let k = kinematics_symbols::momentum().call(loop_edge.0);
+        let p = kinematics_symbols::momentum().call(external_edge.0);
         assert_eq!(
-            basis.route_expression(&symbols::momentum().call(shifted_edge.0)),
+            basis.route_expression(&kinematics_symbols::momentum().call(shifted_edge.0)),
             basis.route_expression(&(&p - &k))
         );
         let metric = Minkowski {}.new_rep(symbols::dimension());
@@ -4719,7 +4727,6 @@ mod tests {
 
     #[test]
     fn uv_expansion_uses_only_selected_loops_and_preserves_tensor_numerators() {
-        use linnet::half_edge::subgraph::ModifySubSet;
         let model = scalar_model();
         let particle = model.particle_id("phi").unwrap();
         let rule = model.vertex_rule_id("V_1").unwrap();
@@ -4754,7 +4761,7 @@ mod tests {
         let mass = Atom::var(symbolica::symbol!("feynkit_graph::test_mUV"));
         let mass2 = mass.pow(2);
         let vacuum = expressions::PropagatorSymbols {
-            momentum: symbols::momentum(),
+            momentum: kinematics_symbols::momentum(),
             denominator: symbols::denominator(),
         }
         .denominator(EdgeIndex(loop_edge.0), &mass2, symbols::dimension());
@@ -4770,7 +4777,7 @@ mod tests {
         );
         let index = symbolica::symbol!("feynkit_graph::uv_test_mu");
         let tensor = symbolica::function!(
-            symbols::momentum(),
+            kinematics_symbols::momentum(),
             loop_edge.0,
             symbolica::function!(symbolica::symbol!("spenso::mink"), 4, index)
         );
@@ -4930,7 +4937,7 @@ mod tests {
                     let mut vertex = vertex.clone();
                     vertex.numerator = NumeratorInterface::admit(
                         symbolica::function!(
-                            momentum_symbol(),
+                            kinematics_symbols::momentum(),
                             internal_edges[0].0,
                             symbolica::function!(
                                 spenso::structure::abstract_index::AIND_SYMBOLS.cind,
@@ -4939,7 +4946,8 @@ mod tests {
                         ) + symbolica::symbol!("feynkit_graph::uv_test_mass"),
                         None,
                     )
-                    .unwrap();
+                    .unwrap()
+                    .into();
                     vertex
                 },
                 |id, _, edge| {
@@ -4947,7 +4955,7 @@ mod tests {
                     if internal_edges.contains(&id) {
                         edge.numerator = NumeratorInterface::admit(
                             symbolica::function!(
-                                momentum_symbol(),
+                                kinematics_symbols::momentum(),
                                 id.0,
                                 symbolica::function!(
                                     spenso::structure::abstract_index::AIND_SYMBOLS.cind,
@@ -4956,13 +4964,14 @@ mod tests {
                             ) + symbolica::symbol!("feynkit_graph::uv_test_mass"),
                             None,
                         )
-                        .unwrap();
+                        .unwrap()
+                        .into();
                     }
                     edge
                 },
             )
             .unwrap();
-        with_momenta.numerator = FeynmanDiagram::fragment_numerator(&with_momenta.graph).unwrap();
+        with_momenta.numerator = DiagramNumerator::default();
         assert_eq!(with_momenta.superficial_degree_of_divergence(4).unwrap(), 4);
         let restored =
             FeynmanDiagram::from_json(with_momenta.model_arc(), &with_momenta.to_json().unwrap())
@@ -5012,8 +5021,8 @@ mod tests {
     #[test]
     fn denominator_uses_only_internal_edges_and_symbolic_masses() {
         let bubble = one_loop();
-        let q1 = symbolica::function!(momentum_symbol(), 1);
-        let q2 = symbolica::function!(momentum_symbol(), 2);
+        let q1 = symbolica::function!(kinematics_symbols::momentum(), 1);
+        let q2 = symbolica::function!(kinematics_symbols::momentum(), 2);
         let mass2 = Atom::var(symbolica::symbol!("UFO::M")).pow(2);
         let metric = Minkowski {}.new_rep(symbols::dimension());
         let expected = symbolica::function!(
@@ -5062,7 +5071,7 @@ mod tests {
             "canonical DOT must not contain trailing whitespace"
         );
         let from_dot = FeynmanDiagram::from_dot(diagram.model_arc(), &dot).unwrap();
-        assert_eq!(from_dot.name(), "bubble");
+        assert_eq!(from_dot.name(), Some("bubble"));
         assert_eq!(from_dot.loop_count(), 1);
         assert_eq!(from_dot.edges().count(), 4);
     }
@@ -5079,7 +5088,7 @@ mod tests {
                 .iter()
                 .map(|diagram| diagram.name())
                 .collect::<Vec<_>>(),
-            ["first", "second"]
+            [Some("first"), Some("second")]
         );
         assert!(
             diagrams
@@ -5134,16 +5143,90 @@ mod tests {
             FeynmanDiagram::from_json(diagram.model_arc(), &diagram.to_json().unwrap()).unwrap(),
             FeynmanDiagram::from_dot(diagram.model_arc(), &diagram.to_dot().unwrap()).unwrap(),
         ] {
-            assert!(restored.numerator().same_value(&zero));
+            assert!(restored.numerator().unwrap().same_value(&zero));
             assert!(restored.projector().same_value(&matrix));
             assert_eq!(
-                restored.numerator().structure().logical_slots(),
+                restored.numerator().unwrap().structure().logical_slots(),
                 zero.structure().logical_slots()
             );
             restored.validate().unwrap();
         }
         assert!(diagram.to_json().unwrap().contains("num_interface"));
         assert!(diagram.to_dot().unwrap().contains("num_interface"));
+    }
+
+    #[test]
+    fn fragment_products_export_their_ports_without_metadata() {
+        let original = one_loop();
+        let [left, right] = [0, 1].map(|position| original.vertices().nth(position).unwrap().0);
+        // Concatenation puts the left port first. Canonical order and, with the
+        // right head registered first, Symbolica's term order both put it last.
+        let right_head = tensor_symbol!("feynkit_graph::fragment_port_right");
+        let left_head = tensor_symbol!("feynkit_graph::fragment_port_left");
+        let vector = |head, owner: usize| {
+            let index = function!(symbols::hedge_index(), owner, 1);
+            NumeratorInterface::admit(
+                function!(head, Minkowski {}.new_rep(4).to_symbolic([index])),
+                None,
+            )
+            .unwrap()
+        };
+        let diagram = original
+            .with_numerator_fragments(
+                [
+                    (left, vector(left_head, 2).into()),
+                    (right, vector(right_head, 1).into()),
+                ],
+                [],
+            )
+            .unwrap();
+        assert!(
+            NumeratorInterface::export(diagram.numerator().unwrap())
+                .1
+                .is_none()
+        );
+        assert!(!diagram.to_json().unwrap().contains("num_interface"));
+        assert!(!diagram.to_dot().unwrap().contains("num_interface"));
+        for restored in [
+            FeynmanDiagram::from_json(diagram.model_arc(), &diagram.to_json().unwrap()).unwrap(),
+            FeynmanDiagram::from_dot(diagram.model_arc(), &diagram.to_dot().unwrap()).unwrap(),
+        ] {
+            assert!(
+                restored
+                    .numerator()
+                    .unwrap()
+                    .same_value(diagram.numerator().unwrap())
+            );
+        }
+    }
+
+    #[test]
+    fn imports_aggregates_that_declare_their_ports_in_another_order() {
+        let original = one_loop();
+        let [left, right] = [0, 1].map(|position| original.vertices().nth(position).unwrap().0);
+        let head = tensor_symbol!("feynkit_graph::declared_port_order");
+        let port = |owner: usize| {
+            let index = function!(symbols::hedge_index(), owner, 1);
+            Minkowski {}.new_rep(4).to_symbolic([index])
+        };
+        let vector = |owner| NumeratorInterface::admit(function!(head, port(owner)), None).unwrap();
+        let diagram = original
+            .with_numerator_fragments([(left, vector(1).into()), (right, vector(2).into())], [])
+            .unwrap();
+        let (expression, _) = NumeratorInterface::export(diagram.numerator().unwrap());
+        // Artifacts written by other processes or versions may list the
+        // aggregate's ports in either order; both describe the same numerator.
+        for owners in [[1, 2], [2, 1]] {
+            let interface = NumeratorInterface(owners.map(port).to_vec());
+            let declared =
+                NumeratorInterface::admit(expression.clone(), Some(interface.clone())).unwrap();
+            let mut source = diagram.serde_view().unwrap();
+            source.numerator_source = NumeratorSource::Explicit;
+            source.num_interface = Some(interface);
+            let source = serde_json::to_string(&source).unwrap();
+            let restored = FeynmanDiagram::from_json(diagram.model_arc(), &source).unwrap();
+            assert!(restored.numerator().unwrap().same_value(&declared));
+        }
     }
 
     #[test]
@@ -5155,10 +5238,13 @@ mod tests {
             .unwrap();
         diagram.validate().unwrap();
         diagram.validation.take();
-        diagram.numerator = diagram
-            .numerator
-            .with_algebra_result(factored.expand())
-            .unwrap();
+        diagram.numerator = DiagramNumerator::Explicit(
+            diagram
+                .numerator()
+                .unwrap()
+                .with_algebra_result(factored.expand())
+                .unwrap(),
+        );
         diagram.validate().unwrap();
         assert_eq!(
             diagram.vertices().next().unwrap().1.numerator.expression(),
@@ -5166,10 +5252,13 @@ mod tests {
             "exact coefficient validation must preserve the factored source fragment"
         );
         diagram.validation.take();
-        diagram.numerator = diagram
-            .numerator
-            .try_add(&SymbolicTensor::infer(Atom::one()).unwrap())
-            .unwrap();
+        diagram.numerator = DiagramNumerator::Explicit(
+            diagram
+                .numerator()
+                .unwrap()
+                .try_add(&SymbolicTensor::infer(Atom::one()).unwrap())
+                .unwrap(),
+        );
         assert!(matches!(
             diagram.validate(),
             Err(DiagramError::NumeratorFragmentMismatch)
@@ -5389,12 +5478,12 @@ mod tests {
         let updated = original
             .clone()
             .with_numerator_fragments(
-                [(vertex, SymbolicTensor::infer(Atom::num(2)).unwrap())],
-                [(edge, SymbolicTensor::infer(Atom::num(3)).unwrap())],
+                [(vertex, SymbolicTensor::infer(Atom::num(2)).unwrap().into())],
+                [(edge, SymbolicTensor::infer(Atom::num(3)).unwrap().into())],
             )
             .unwrap();
-        assert_eq!(updated.numerator().expression(), &Atom::num(6));
-        assert_eq!(updated.id(), original.id());
+        assert_eq!(updated.numerator().unwrap().expression(), &Atom::num(6));
+        assert_eq!(updated.id().unwrap(), original.id().unwrap());
         assert_eq!(
             updated.loop_momentum_basis(),
             original.loop_momentum_basis()
@@ -5407,7 +5496,7 @@ mod tests {
                 |id, _, data| {
                     let mut data = data.clone();
                     if id == edge {
-                        data.numerator = SymbolicTensor::infer(Atom::num(5)).unwrap();
+                        data.numerator = SymbolicTensor::infer(Atom::num(5)).unwrap().into();
                     }
                     data
                 },
@@ -5418,7 +5507,7 @@ mod tests {
             Err(DiagramError::NumeratorFragmentMismatch)
         ));
         let repaired = inconsistent.with_numerator_fragments([], []).unwrap();
-        assert_eq!(repaired.numerator().expression(), &Atom::num(10));
+        assert_eq!(repaired.numerator().unwrap().expression(), &Atom::num(10));
 
         let external = original
             .edges()
@@ -5428,11 +5517,63 @@ mod tests {
         assert!(matches!(
             original
                 .clone()
-                .with_numerator_fragments([], [(external, SymbolicTensor::infer(Atom::num(2)).unwrap())]),
+                .with_numerator_fragments([], [(external, SymbolicTensor::infer(Atom::num(2)).unwrap().into())]),
             Err(DiagramError::ExternalEdgeNumerator { edge }) if edge == external.0
         ));
         updated.validate().unwrap();
         original.validate().unwrap();
+    }
+
+    /// Nodes absorbed by a pending identification are no vertices: vertex ids
+    /// name the live nodes, which the compacted copy renumbers.
+    #[test]
+    fn vertex_ids_name_live_nodes_only() {
+        let model = scalar_model();
+        let rule = model.vertex_rule_id("V_1").unwrap();
+        let particle = model.particle_id("phi").unwrap();
+        let mut builder = FeynmanDiagram::builder(Arc::clone(&model), "triangle");
+        let vertices = ["v0", "v1", "v2"]
+            .map(|name| builder.add_vertex(DiagramVertex::interaction(name, rule)));
+        for (index, &vertex) in vertices.iter().enumerate() {
+            let leg = external_edge(particle, "p", index, ExternalState::Incoming);
+            builder.add_edge(None, vertex, leg).unwrap();
+            let next = vertices[(index + 1) % vertices.len()];
+            builder
+                .add_edge(vertex, next, DiagramEdge::new(particle, false))
+                .unwrap();
+        }
+        let mut pending = builder.build().unwrap();
+        let merged = pending.graph[NodeIndex(0)].clone();
+        // Ties keep the first node, so `v1` is absorbed and `v2` fills its slot.
+        pending
+            .graph
+            .identify_nodes(&[NodeIndex(0), NodeIndex(1)], merged);
+        let mut compacted = pending.clone();
+        let remap = compacted.graph.compact();
+
+        let name = |diagram: &FeynmanDiagram, vertex| {
+            diagram.vertex(VertexId(vertex)).map(|v| v.name.clone())
+        };
+        assert_eq!(name(&pending, 1), None);
+        assert_eq!(name(&compacted, 1).as_deref(), Some("v2"));
+        for live in [0, 2] {
+            let moved = remap.get(NodeIndex(live)).unwrap().0;
+            assert_eq!(name(&pending, live), name(&compacted, moved));
+        }
+        assert_eq!(pending.vertices().count(), compacted.vertices().count());
+        assert!(matches!(
+            pending.with_numerator_fragments(
+                [(
+                    VertexId(1),
+                    SymbolicTensor::infer(Atom::num(2)).unwrap().into()
+                )],
+                []
+            ),
+            Err(DiagramError::UnknownVertex {
+                vertex: 1,
+                vertices: 3
+            })
+        ));
     }
 
     #[test]
@@ -5466,7 +5607,7 @@ mod tests {
         );
         // Native serialization inventories fragments, aggregate, global weights,
         // stable IDs and physical cuts. Only the requested field may change.
-        let mut expected = original.serde_view();
+        let mut expected = original.serde_view().unwrap();
         let (expression, interface) = NumeratorInterface::export(&prefactor);
         expected.numerator_prefactor = expression.to_canonical_string();
         expected.numerator_prefactor_interface =
@@ -5497,8 +5638,123 @@ mod tests {
         let zero = SymbolicTensor::infer(Atom::zero()).unwrap();
         let replacement = replacement.with_numerator_prefactor(zero.clone());
         assert!(replacement.numerator_prefactor().same_value(&zero));
-        assert!(replacement.numerator().same_value(original.numerator()));
+        assert!(
+            replacement
+                .numerator()
+                .unwrap()
+                .same_value(original.numerator().unwrap())
+        );
         replacement.validate().unwrap();
+    }
+
+    #[test]
+    fn source_exports_reject_hidden_scalar_collision_history() {
+        let port = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([function!(symbols::edge_index(), 0, 1)]);
+        let carrier = NumeratorInterface::admit(
+            function!(kinematics_symbols::momentum(), 0, &port)
+                * function!(kinematics_symbols::momentum(), 0, &port),
+            None,
+        )
+        .unwrap();
+        let probe =
+            NumeratorInterface::admit(function!(kinematics_symbols::momentum(), 1, &port), None)
+                .unwrap();
+        for expression in [Atom::zero(), Atom::one()] {
+            let hidden = carrier.with_checked_expression(expression.clone()).unwrap();
+            let fresh = NumeratorInterface::admit(expression, None).unwrap();
+            assert!(hidden.same_value(&fresh));
+            assert!(!hidden.same_collision_history(&fresh).unwrap());
+            assert!(hidden.multiply(&probe).is_err());
+            assert!(fresh.multiply(&probe).is_ok());
+            let mut cache = SourceNotationCache::default();
+            cache.checked_fragment(&fresh).unwrap();
+            assert_eq!(cache.len(), 1);
+            assert!(matches!(
+                cache.checked_fragment(&hidden),
+                Err(DiagramError::LossyTensorSourceHistory)
+            ));
+            for projector in [false, true] {
+                let diagram = if projector {
+                    one_loop().with_projector(hidden.clone())
+                } else {
+                    one_loop().with_numerator_prefactor(hidden.clone())
+                };
+                diagram.validate().unwrap();
+                assert!(matches!(
+                    diagram.to_json(),
+                    Err(DiagramError::LossyTensorSourceHistory)
+                ));
+                assert!(matches!(
+                    diagram.to_dot(),
+                    Err(DiagramError::LossyTensorSourceHistory)
+                ));
+            }
+        }
+        // Visible contracted history is reconstructible, as is an ordinary free
+        // explicit port. Neither should be rejected merely for owning indices.
+        for tensor in [carrier, probe] {
+            let diagram = one_loop().with_numerator_prefactor(tensor);
+            for restored in [
+                FeynmanDiagram::from_json(diagram.model_arc(), &diagram.to_json().unwrap())
+                    .unwrap(),
+                FeynmanDiagram::from_dot(diagram.model_arc(), &diagram.to_dot().unwrap()).unwrap(),
+            ] {
+                assert!(
+                    diagram
+                        .numerator_prefactor()
+                        .same_collision_history(restored.numerator_prefactor())
+                        .unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn source_exports_accept_both_orientations_of_visible_contractions() {
+        let representation = ColorFundamental {}.new_rep(3);
+        let index = function!(symbols::edge_index(), 0, 7);
+        let left = NumeratorInterface::admit(
+            function!(
+                tensor_symbol!("feynkit_graph::source_history_color_left"),
+                representation.to_symbolic([index.clone()])
+            ),
+            None,
+        )
+        .unwrap();
+        let right = NumeratorInterface::admit(
+            function!(
+                tensor_symbol!("feynkit_graph::source_history_color_right"),
+                representation.dual().to_symbolic([index])
+            ),
+            None,
+        )
+        .unwrap();
+        let forward = left.multiply(&right).unwrap();
+        let reversed = right.multiply(&left).unwrap();
+        assert_eq!(forward.expression(), reversed.expression());
+        assert!(forward.is_scalar());
+        assert!(reversed.is_scalar());
+        assert!(forward.same_collision_history(&reversed).unwrap());
+        for tensor in [forward, reversed] {
+            let diagram = one_loop().with_numerator_prefactor(tensor);
+            for restored in [
+                FeynmanDiagram::from_json(diagram.model_arc(), &diagram.to_json().unwrap())
+                    .unwrap(),
+                FeynmanDiagram::from_dot(diagram.model_arc(), &diagram.to_dot().unwrap()).unwrap(),
+            ] {
+                let original = diagram.numerator_prefactor();
+                let recovered = restored.numerator_prefactor();
+                assert!(original.same_value(recovered));
+                assert!(original.same_collision_history(recovered).unwrap());
+                for probe in [&left, &right] {
+                    assert!(original.multiply(probe).is_err());
+                    assert!(recovered.multiply(probe).is_err());
+                }
+                restored.validate().unwrap();
+            }
+        }
     }
 
     #[test]
@@ -5535,13 +5791,13 @@ mod tests {
     #[test]
     fn replacing_a_numerator_preserves_identity_and_fragment_invariants() {
         let diagram = one_loop();
-        let topology_id = diagram.id();
+        let topology_id = diagram.id().unwrap();
         let replaced = diagram
             .with_numerator(SymbolicTensor::infer(Atom::num(7)).unwrap())
             .unwrap();
 
-        assert_eq!(replaced.id(), topology_id);
-        assert_eq!(replaced.numerator().expression(), &Atom::num(7));
+        assert_eq!(replaced.id().unwrap(), topology_id);
+        assert_eq!(replaced.numerator().unwrap().expression(), &Atom::num(7));
         assert_eq!(
             replaced
                 .vertices()
@@ -5559,8 +5815,8 @@ mod tests {
             FeynmanDiagram::from_json(replaced.model_arc(), &replaced.to_json().unwrap()).unwrap();
         let from_dot =
             FeynmanDiagram::from_dot(replaced.model_arc(), &replaced.to_dot().unwrap()).unwrap();
-        assert_eq!(from_json.numerator().expression(), &Atom::num(7));
-        assert_eq!(from_dot.numerator().expression(), &Atom::num(7));
+        assert_eq!(from_json.numerator().unwrap().expression(), &Atom::num(7));
+        assert_eq!(from_dot.numerator().unwrap().expression(), &Atom::num(7));
     }
 
     #[test]
@@ -5572,6 +5828,211 @@ mod tests {
             diagram.with_numerator(SymbolicTensor::infer(Atom::num(7)).unwrap()),
             Err(DiagramError::MissingNumeratorAnchor)
         ));
+    }
+
+    #[test]
+    fn derived_closed_ranked_zero_source_roundtrips_preserve_history() {
+        let original = one_loop();
+        let vertex = original.vertices().next().unwrap().0;
+        let edge = original
+            .edges()
+            .find(|(_, _, data)| data.external.is_none())
+            .unwrap()
+            .0;
+        let port = |index| Minkowski {}.new_rep(4).to_symbolic([Atom::num(index)]);
+        let metric =
+            NumeratorInterface::admit(function!(ETS.metric, port(37), port(41)), None).unwrap();
+        let zero = metric
+            .with_checked_expression(Atom::Zero)
+            .unwrap()
+            .permuted(&[1, 0])
+            .unwrap();
+        let _ = NumeratorInterface::export_source(&metric).unwrap();
+        let _ = NumeratorInterface::export_source(&zero).unwrap();
+        let diagram = original
+            .with_numerator_fragments(
+                [(vertex, zero.clone().into())],
+                [(edge, metric.clone().into())],
+            )
+            .unwrap();
+        let aggregate = diagram.numerator().unwrap();
+        assert!(aggregate.is_scalar() && aggregate.is_zero());
+        assert!(matches!(
+            NumeratorInterface::export_source(aggregate),
+            Err(DiagramError::LossyTensorSourceHistory)
+        ));
+        let fresh = SymbolicTensor::infer(Atom::Zero).unwrap();
+        for index in [37, 41] {
+            let probe = NumeratorInterface::admit(
+                function!(
+                    tensor_symbol!("feynkit_graph::closed_zero_probe"),
+                    port(index)
+                ),
+                None,
+            )
+            .unwrap();
+            assert!(matches!(
+                aggregate.multiply(&probe),
+                Err(TensorCompositionError::InvalidExplicitMultiplicity { occurrences: 3, .. })
+            ));
+            assert!(fresh.multiply(&probe).is_ok());
+        }
+        for dot in [false, true] {
+            let mut restored = diagram.clone();
+            for _ in 0..2 {
+                restored = if dot {
+                    FeynmanDiagram::from_dot(diagram.model_arc(), &restored.to_dot().unwrap())
+                        .unwrap()
+                } else {
+                    FeynmanDiagram::from_json(diagram.model_arc(), &restored.to_json().unwrap())
+                        .unwrap()
+                };
+                assert!(matches!(restored.numerator, DiagramNumerator::Derived(_)));
+                let reconstructed = restored.numerator().unwrap();
+                assert!(reconstructed.is_scalar() && reconstructed.is_zero());
+                assert!(aggregate.same_collision_history(reconstructed).unwrap());
+                for index in [37, 41] {
+                    let probe = NumeratorInterface::admit(
+                        function!(
+                            tensor_symbol!("feynkit_graph::closed_zero_probe"),
+                            port(index)
+                        ),
+                        None,
+                    )
+                    .unwrap();
+                    assert!(matches!(
+                        reconstructed.multiply(&probe),
+                        Err(TensorCompositionError::InvalidExplicitMultiplicity {
+                            occurrences: 3,
+                            ..
+                        })
+                    ));
+                }
+                assert_eq!(
+                    restored
+                        .vertex(vertex)
+                        .unwrap()
+                        .numerator
+                        .structure()
+                        .logical_slots(),
+                    zero.structure().logical_slots()
+                );
+                assert_eq!(
+                    restored.graph[EdgeIndex(edge.0)]
+                        .numerator
+                        .structure()
+                        .logical_slots(),
+                    metric.structure().logical_slots()
+                );
+                assert_eq!(restored.id().unwrap(), diagram.id().unwrap());
+                assert_eq!(
+                    restored.loop_momentum_basis(),
+                    diagram.loop_momentum_basis()
+                );
+                assert_eq!(restored.name, diagram.name);
+            }
+        }
+        let mut source = diagram.serde_view().unwrap();
+        source.numerator = "1".into();
+        assert!(FeynmanDiagram::from_serde(diagram.model_arc(), source).is_err());
+        let mut source = diagram.serde_view().unwrap();
+        source.num_interface = Some(NumeratorInterface(vec![port(37)]));
+        assert!(FeynmanDiagram::from_serde(diagram.model_arc(), source).is_err());
+        let dot = diagram.to_dot().unwrap();
+        assert!(
+            FeynmanDiagram::from_dot(
+                diagram.model_arc(),
+                &dot.replacen("numerator=\"0\"", "numerator=\"1\"", 1)
+            )
+            .is_err()
+        );
+        let mut source = diagram.serde_view().unwrap();
+        let other = diagram.vertices().find(|(id, _)| *id != vertex).unwrap().0;
+        source.vertices[other.0].numerator =
+            function!(tensor_symbol!("feynkit_graph::closed_zero_probe"), port(37))
+                .to_canonical_string();
+        assert!(FeynmanDiagram::from_serde(diagram.model_arc(), source).is_err());
+    }
+
+    #[test]
+    fn source_provenance_is_explicit_for_legacy_and_rejects_unknown_modes() {
+        let diagram = one_loop();
+        let source = diagram.to_json().unwrap();
+        let legacy = source.replace("  \"numerator_source\": \"derived\",\n", "");
+        assert_ne!(legacy, source);
+        let restored = FeynmanDiagram::from_json(diagram.model_arc(), &legacy).unwrap();
+        assert!(matches!(restored.numerator, DiagramNumerator::Explicit(_)));
+        let unknown = source.replace(
+            "\"numerator_source\": \"derived\"",
+            "\"numerator_source\": \"unknown\"",
+        );
+        assert_ne!(unknown, source);
+        assert!(FeynmanDiagram::from_json(diagram.model_arc(), &unknown).is_err());
+        let dot = diagram.to_dot().unwrap();
+        let legacy = dot
+            .replace(", numerator_source=derived", "")
+            .replace(", numerator_source=\"derived\"", "");
+        let restored = FeynmanDiagram::from_dot(diagram.model_arc(), &legacy).unwrap();
+        assert!(matches!(restored.numerator, DiagramNumerator::Explicit(_)));
+        assert!(
+            FeynmanDiagram::from_dot(
+                diagram.model_arc(),
+                &dot.replace(
+                    "numerator_source=\"derived\"",
+                    "numerator_source=\"unknown\""
+                )
+            )
+            .is_err()
+        );
+        let omitted = legacy.replace("numerator=\"1\", ", "");
+        assert!(!omitted.contains(", numerator=\"1\","));
+        let restored = FeynmanDiagram::from_dot(diagram.model_arc(), &omitted).unwrap();
+        assert!(matches!(restored.numerator, DiagramNumerator::Explicit(_)));
+    }
+
+    #[test]
+    fn source_export_rejects_hidden_history_in_explicit_and_local_factors() {
+        let diagram = one_loop();
+        let vertex = diagram.vertices().next().unwrap().0;
+        let edge = diagram
+            .edges()
+            .find(|(_, _, edge)| edge.external.is_none())
+            .unwrap()
+            .0;
+        let port = Minkowski {}.new_rep(4).to_symbolic([Atom::num(37)]);
+        let hidden = NumeratorInterface::admit(
+            function!(tensor_symbol!("feynkit_graph::hidden_source_a"), &port)
+                * function!(tensor_symbol!("feynkit_graph::hidden_source_b"), &port),
+            None,
+        )
+        .unwrap();
+        for expression in [Atom::Zero, Atom::one()] {
+            let hidden = hidden.with_checked_expression(expression).unwrap();
+            for candidate in [
+                {
+                    let mut explicit = diagram.clone();
+                    explicit.numerator = DiagramNumerator::Explicit(hidden.clone());
+                    explicit
+                },
+                diagram
+                    .clone()
+                    .with_numerator_fragments([(vertex, hidden.clone().into())], [])
+                    .unwrap(),
+                diagram
+                    .clone()
+                    .with_numerator_fragments([], [(edge, hidden.into())])
+                    .unwrap(),
+            ] {
+                assert!(matches!(
+                    candidate.to_json(),
+                    Err(DiagramError::LossyTensorSourceHistory)
+                ));
+                assert!(matches!(
+                    candidate.to_dot(),
+                    Err(DiagramError::LossyTensorSourceHistory)
+                ));
+            }
+        }
     }
 
     #[test]
@@ -5599,36 +6060,40 @@ mod tests {
             let diagram = original
                 .clone()
                 .with_numerator_fragments(
-                    [(vertex, fragment)],
-                    [(edge, SymbolicTensor::infer(Atom::num(3)).unwrap())],
+                    [(vertex, fragment.into())],
+                    [(edge, SymbolicTensor::infer(Atom::num(3)).unwrap().into())],
                 )
                 .unwrap();
             let expected = diagram
                 .graph
                 .iter_edges()
-                .map(|(_, _, edge)| &edge.data.numerator)
+                .map(|(_, _, edge)| edge.data.numerator.as_ref())
                 .chain(
                     diagram
                         .graph
                         .iter_nodes()
-                        .map(|(_, _, vertex)| &vertex.numerator),
+                        .map(|(_, _, vertex)| vertex.numerator.as_ref()),
                 )
                 .try_fold(
                     SymbolicTensor::infer(Atom::one()).unwrap(),
                     |product, factor| product.multiply(factor),
                 )
                 .unwrap();
-            assert!(diagram.numerator().same_value(&expected));
-            assert_eq!(diagram.numerator().rank(), 2);
+            assert!(diagram.numerator().unwrap().same_value(&expected));
+            assert_eq!(diagram.numerator().unwrap().rank(), 2);
             for reconstructed in [
                 diagram.clone().with_numerator_fragments([], []).unwrap(),
                 FeynmanDiagram::from_json(diagram.model_arc(), &diagram.to_json().unwrap())
                     .unwrap(),
                 FeynmanDiagram::from_dot(diagram.model_arc(), &diagram.to_dot().unwrap()).unwrap(),
             ] {
-                assert!(reconstructed.numerator().same_value(&expected));
+                assert!(reconstructed.numerator().unwrap().same_value(&expected));
                 assert_eq!(
-                    reconstructed.numerator().structure().logical_slots(),
+                    reconstructed
+                        .numerator()
+                        .unwrap()
+                        .structure()
+                        .logical_slots(),
                     expected.structure().logical_slots()
                 );
                 reconstructed.validate().unwrap();
@@ -5674,7 +6139,7 @@ mod tests {
                 builder.add_vertex(DiagramVertex {
                     name: format!("v{index}"),
                     interaction: None,
-                    numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+                    numerator: Arc::new(SymbolicTensor::infer(Atom::one()).unwrap()),
                 })
             })
             .collect::<Vec<_>>();
@@ -5893,7 +6358,7 @@ mod tests {
             .clone()
             .with_topology_threshold_candidates(Vec::new())
             .unwrap();
-        assert_ne!(diagram.id(), without_candidates.id());
+        assert_ne!(diagram.id().unwrap(), without_candidates.id().unwrap());
         assert_ne!(
             diagram.canonical_key().unwrap(),
             without_candidates.canonical_key().unwrap()
@@ -6029,7 +6494,7 @@ mod tests {
     #[test]
     fn json_import_rejects_invalid_external_structure() {
         let diagram = one_loop();
-        let mut missing_edge = diagram.serde_view();
+        let mut missing_edge = diagram.serde_view().unwrap();
         missing_edge.edges.remove(0);
         assert!(matches!(
             FeynmanDiagram::from_json(
@@ -6039,7 +6504,7 @@ mod tests {
             Err(DiagramError::UnknownEdge { .. } | DiagramError::Invariant { .. })
         ));
 
-        let mut external_edge = diagram.serde_view();
+        let mut external_edge = diagram.serde_view().unwrap();
         external_edge.edges[0].0.target = None;
         assert!(matches!(
             FeynmanDiagram::from_json(
@@ -6123,7 +6588,7 @@ mod tests {
             .expect("parameter values must not invalidate canonical DOT");
         assert_eq!(imported.to_dot().unwrap(), dot);
         // Diagram identity still follows the full model, values included.
-        assert_ne!(imported.id(), diagram.id());
+        assert_ne!(imported.id().unwrap(), diagram.id().unwrap());
         assert!(matches!(
             FeynmanDiagram::from_dot(Arc::new(Model::empty("different-model")), &dot),
             Err(DiagramError::DotModelFingerprintMismatch { .. })
@@ -6148,7 +6613,7 @@ mod tests {
 
         let imported = FeynmanDiagram::from_dot(Arc::clone(&model), &legacy).unwrap();
         assert_eq!(imported.to_dot().unwrap(), dot);
-        assert_eq!(imported.id(), diagram.id());
+        assert_eq!(imported.id().unwrap(), diagram.id().unwrap());
 
         let error = FeynmanDiagram::from_dot(with_mass(&diagram, 2.0), &legacy).unwrap_err();
         assert!(matches!(
@@ -6165,14 +6630,25 @@ mod tests {
     }
 
     #[test]
+    fn dot_import_rejects_a_different_model_fingerprint() {
+        let diagram = one_loop();
+        let wrong_model = Arc::new(Model::empty("different-model"));
+
+        assert!(matches!(
+            FeynmanDiagram::from_dot(wrong_model, &diagram.to_dot().unwrap()),
+            Err(DiagramError::DotModelFingerprintMismatch { .. })
+        ));
+    }
+
+    #[test]
     fn dot_import_rejects_external_index_overflow() {
         let diagram = one_loop();
         let metadata = diagram.edges().next().unwrap().2.external.clone();
         let mut overflow = metadata.clone();
         overflow.as_mut().unwrap().index = usize::MAX;
         let dot = diagram.to_dot().unwrap().replacen(
-            &FeynmanDiagram::dot_string(&serde_json::to_string(&metadata).unwrap()).unwrap(),
-            &FeynmanDiagram::dot_string(&serde_json::to_string(&overflow).unwrap()).unwrap(),
+            &dot_value(&serde_json::to_string(&metadata).unwrap()),
+            &dot_value(&serde_json::to_string(&overflow).unwrap()),
             1,
         );
         assert!(matches!(
@@ -6202,20 +6678,19 @@ mod tests {
         let diagram = one_loop();
         diagram.validate().unwrap();
 
-        let unknown_particle = diagram
-            .map_data(
-                |_, vertex| vertex.clone(),
-                |id, _, edge| {
-                    let mut edge = edge.clone();
-                    if id == EdgeId(0) {
-                        edge.particle = ParticleId::from_index(usize::MAX);
-                    }
-                    edge
-                },
-            )
-            .unwrap();
+        // The diagram id names the particle, so the unknown particle fails before validation.
+        let unknown_particle = diagram.map_data(
+            |_, vertex| vertex.clone(),
+            |id, _, edge| {
+                let mut edge = edge.clone();
+                if id == EdgeId(0) {
+                    edge.particle = ParticleId::from_index(usize::MAX);
+                }
+                edge
+            },
+        );
         assert!(matches!(
-            unknown_particle.validate(),
+            unknown_particle,
             Err(DiagramError::Model(ModelError::NotFound {
                 kind: feynkit_model::EntityKind::Particle,
                 ..
@@ -6234,9 +6709,204 @@ mod tests {
                 },
             )
             .unwrap();
+        // Edge 0 enters slot 0 of vertex 0; a directed self-conjugate scalar
+        // reads as a particle there.
         assert!(matches!(
             wrong_flow.validate(),
-            Err(DiagramError::InteractionSignatureMismatch { .. })
+            Err(DiagramError::InteractionSignatureMismatch { vertex: 0, actual, expected, .. })
+                if actual == [(25, Some(false)), (25, None), (25, None)]
+                    && expected == [(25, None); 3]
+        ));
+    }
+
+    /// `diagram` with new slots for the given edges.
+    fn reslotted(
+        diagram: &FeynmanDiagram,
+        slots: &[(usize, VertexSlot, VertexSlot)],
+    ) -> FeynmanDiagram {
+        diagram
+            .map_data(
+                |_, vertex| vertex.clone(),
+                |id, _, edge| match slots.iter().find(|(edge, _, _)| *edge == id.0) {
+                    Some(&(_, source, target)) => edge.clone().with_slots(source, target),
+                    None => edge.clone(),
+                },
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn vertex_slot_errors_name_the_first_bad_vertex_and_its_sorted_slots() {
+        // Vertex 0 holds edge 0 (target slot 0) and edges 1 and 2 (source slots
+        // 1 and 2); vertex 1 holds edges 1 and 2 (target slots 0 and 1) and edge
+        // 3 (source slot 2).
+        let diagram = one_loop();
+        let slot = VertexSlot;
+        for (slots, expected) in [
+            (vec![(2, slot(1), slot(1))], (0, 1)),
+            (vec![(1, slot(7), slot(0)), (2, slot(7), slot(1))], (0, 7)),
+            (vec![(1, slot(0), slot(0))], (0, 0)),
+        ] {
+            assert!(
+                matches!(
+                    reslotted(&diagram, &slots).validate(),
+                    Err(DiagramError::DuplicateVertexSlot { vertex, slot })
+                        if (vertex, slot) == expected
+                ),
+                "{slots:?}"
+            );
+        }
+        for (slots, expected) in [
+            (vec![(2, slot(5), slot(1))], (0, vec![0, 1, 5])),
+            (
+                vec![(1, slot(6), slot(0)), (2, slot(4), slot(1))],
+                (0, vec![0, 4, 6]),
+            ),
+            (vec![(3, slot(4), slot(0))], (1, vec![0, 1, 4])),
+            (
+                vec![(2, slot(9), slot(1)), (3, slot(4), slot(0))],
+                (0, vec![0, 1, 9]),
+            ),
+        ] {
+            assert!(
+                matches!(
+                    reslotted(&diagram, &slots).validate(),
+                    Err(DiagramError::InvalidVertexSlots { vertex, actual, expected: all })
+                        if vertex == expected.0 && actual == expected.1 && all == [0, 1, 2]
+                ),
+                "{slots:?}"
+            );
+        }
+        // Vertices of any degree and without an interaction are checked too:
+        // vertex 0 of the fermion line holds only edge 0 (source slot 0), and
+        // the untyped vertex 0 of the cut scalar line holds edges 0 and 1
+        // (source slots 0 and 1).
+        for (diagram, slots, expected) in [
+            (
+                directed_fermion_line(),
+                vec![(0, slot(3), slot(0))],
+                (vec![3], vec![0]),
+            ),
+            (
+                cut_scalar_line(),
+                vec![(1, slot(4), slot(1))],
+                (vec![0, 4], vec![0, 1]),
+            ),
+        ] {
+            assert!(
+                matches!(
+                    reslotted(&diagram, &slots).validate(),
+                    Err(DiagramError::InvalidVertexSlots { vertex: 0, actual, expected: all })
+                        if actual == expected.0 && all == expected.1
+                ),
+                "{}: {slots:?}",
+                diagram.name().unwrap_or("<unnamed>")
+            );
+        }
+        // A permutation of the slots of one vertex is valid.
+        reslotted(&diagram, &[(1, slot(2), slot(0)), (2, slot(1), slot(1))])
+            .validate()
+            .unwrap();
+    }
+
+    #[test]
+    fn interaction_signature_errors_list_both_signatures() {
+        // The rules of the two fermion-line vertices swapped: the antiparticle
+        // end now carries `V_f`, whose fermion points into the vertex.
+        let line = directed_fermion_line();
+        let rules = line
+            .vertices()
+            .map(|(_, vertex)| vertex.interaction.unwrap())
+            .collect::<Vec<_>>();
+        let swapped = line
+            .map_data(
+                |id, vertex| {
+                    let mut vertex = vertex.clone();
+                    vertex.interaction = Some(rules[1 - id.0]);
+                    vertex
+                },
+                |_, _, edge| edge.clone(),
+            )
+            .unwrap();
+        assert!(matches!(
+            swapped.validate(),
+            Err(DiagramError::InteractionSignatureMismatch { vertex: 0, actual, expected, .. })
+                if actual == [(1, Some(true))] && expected == [(1, Some(false))]
+        ));
+
+        // A cubic vertex given the quartic rule: the signatures differ in length.
+        let mut definition = serde_json::to_value(&*scalar_model()).unwrap();
+        definition["lorentz_structures"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"L2","spins":[1,1,1,1],"structure":"1"}));
+        definition["vertex_rules"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name":"V_2","particles":["phi","phi","phi","phi"],"color_structures":["1"],
+                "lorentz_structures":["L2"],"couplings":[[null]]
+            }));
+        let model = Arc::new(Model::from_json(&definition.to_string()).unwrap());
+        let quartic = model.vertex_rule_id("V_2").unwrap();
+        let bubble = one_loop_in(model)
+            .map_data(
+                |id, vertex| {
+                    let mut vertex = vertex.clone();
+                    if id.0 == 1 {
+                        vertex.interaction = Some(quartic);
+                    }
+                    vertex
+                },
+                |_, _, edge| edge.clone(),
+            )
+            .unwrap();
+        assert!(matches!(
+            bubble.validate(),
+            Err(DiagramError::InteractionSignatureMismatch { vertex: 1, actual, expected, .. })
+                if actual == [(25, None); 3] && expected == [(25, None); 4]
+        ));
+    }
+
+    #[test]
+    fn external_legs_need_unit_numerators_and_distinct_connections() {
+        let diagram = one_loop();
+        let with_leg = |change: &dyn Fn(&mut DiagramEdge)| {
+            diagram
+                .map_data(
+                    |_, vertex| vertex.clone(),
+                    |id, _, edge| {
+                        let mut edge = edge.clone();
+                        if id.0 == 3 {
+                            change(&mut edge);
+                        }
+                        edge
+                    },
+                )
+                .unwrap()
+                .validate()
+        };
+        // One is compared by value, however it was built.
+        with_leg(&|edge| {
+            edge.numerator = SymbolicTensor::infer(Atom::num(3) / Atom::num(3))
+                .unwrap()
+                .into()
+        })
+        .unwrap();
+        assert!(matches!(
+            with_leg(&|edge| edge.numerator = SymbolicTensor::infer(Atom::num(2)).unwrap().into()),
+            Err(DiagramError::ExternalEdgeNumerator { edge: 3 })
+        ));
+        assert!(matches!(
+            with_leg(&|edge| edge.external.as_mut().unwrap().connection = 0),
+            Err(DiagramError::InvalidExternalConnectionSize {
+                connection: 0,
+                legs: 2
+            })
+        ));
+        assert!(matches!(
+            cut_scalar_line().with_cuts(Vec::new()),
+            Err(DiagramError::MissingCrossSectionCuts)
         ));
     }
 
@@ -6269,7 +6939,7 @@ mod tests {
                 builder.add_vertex(DiagramVertex {
                     name: format!("v{i}"),
                     interaction: None,
-                    numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+                    numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
                 })
             })
             .collect::<Vec<_>>();
@@ -6355,7 +7025,7 @@ mod tests {
             .iter_edges()
             .find(|(_, _, edge)| edge.data.external.is_none())
             .unwrap();
-        let propagator = symbols::momentum().call(propagator.0);
+        let propagator = kinematics_symbols::momentum().call(propagator.0);
         assert_ne!(compatible.route_expression(&propagator), Atom::Zero);
     }
 
@@ -6441,23 +7111,233 @@ mod tests {
         ));
     }
 
+    /// The internal edge from the vertex named `source` to the one named `target`.
+    fn internal_edge(diagram: &FeynmanDiagram, source: &str, target: &str) -> EdgeId {
+        let vertex = |name| {
+            diagram
+                .vertices()
+                .find(|(_, vertex)| vertex.name == name)
+                .unwrap()
+                .0
+        };
+        let ends = (Some(vertex(source)), Some(vertex(target)));
+        diagram
+            .edges()
+            .find(|(_, endpoints, edge)| {
+                edge.external.is_none() && (endpoints.source, endpoints.target) == ends
+            })
+            .unwrap()
+            .0
+    }
+
+    fn assert_finalized_cut_routing_matches_reference(diagram: &FeynmanDiagram) {
+        // These scalar cut fixtures have no half-edge-indexed numerator data.
+        // Put their internal half-edges in finalization's insertion order while
+        // retaining the stable edge IDs used by cuts and momentum labels.
+        let mut diagram = diagram.clone();
+        let ordered = diagram.canonical_internal_edge_order().unwrap();
+        let hedges = ordered
+            .iter()
+            .flat_map(|edge| match diagram.graph[&EdgeIndex(edge.0)].1 {
+                HedgePair::Paired { source, sink } => [source, sink],
+                _ => unreachable!("internal edges are paired"),
+            })
+            .collect::<Vec<_>>();
+        let mut positions = hedges.clone();
+        positions.sort_unstable();
+        let permutation = Permutation::from_mappings(
+            hedges
+                .iter()
+                .zip(positions)
+                .map(|(old, new)| (old.0, new.0)),
+            diagram.graph.n_hedges(),
+        )
+        .unwrap();
+        diagram
+            .graph
+            .permute_hedges(&HedgeRemap::from_permutation(&permutation))
+            .unwrap();
+        let reference = diagram
+            .clone()
+            .with_canonical_loop_momentum_basis()
+            .unwrap();
+        let finalized = diagram
+            .with_canonical_loop_momentum_basis_finalized(&ordered)
+            .unwrap();
+        finalized.validate().unwrap();
+        assert_eq!(
+            finalized.loop_momentum_basis(),
+            reference.loop_momentum_basis()
+        );
+    }
+
+    #[test]
+    fn canonical_routing_keeps_partial_beam_momenta_off_cut_edges() {
+        // Forward scattering through a t-channel exchange: beam i enters at ai
+        // and leaves at bi, and a0 -> b0, a1 -> b1 form the cut.
+        let dot = r#"digraph forward_box {
+            graph [final_state="phi,phi"];
+            ext [style=invis];
+            ext -> a0 [particle="phi", is_cut=0];
+            ext -> a1 [particle="phi", is_cut=1];
+            b0 -> ext [particle="phi", is_cut=0];
+            b1 -> ext [particle="phi", is_cut=1];
+            a0 -> a1 [particle="phi"];
+            a0 -> b0 [particle="phi"];
+            a1 -> b1 [particle="phi"];
+            b0 -> b1 [particle="phi"];
+        }"#;
+        let diagram = FeynmanDiagram::from_dot(scalar_model(), dot).unwrap();
+        let edge = |source, target| internal_edge(&diagram, source, target);
+        let cut = diagram.cut_edges();
+        assert_eq!(cut, BTreeSet::from([edge("a0", "b0"), edge("a1", "b1")]));
+
+        // Rooted at the outgoing attachment b0, the depth-first tree leaves the
+        // cut edge a0 -> b0 as the loop edge. An incoming root would leave
+        // a0 -> a1, putting K - P0 and K + P1 on the cut edges.
+        let ordered = diagram.canonical_internal_edge_order().unwrap();
+        let depth_first = diagram
+            .basis_from_tree(&diagram.first_depth_first_forest(&ordered).unwrap())
+            .unwrap();
+        assert_eq!(depth_first.loop_edges, [edge("a0", "b0")]);
+        assert_eq!(depth_first.partial_beam_momenta(&cut), 0);
+
+        let routed = diagram
+            .clone()
+            .with_canonical_loop_momentum_basis()
+            .unwrap();
+        routed.validate().unwrap();
+        let basis = routed.loop_momentum_basis();
+        assert_eq!(basis, &depth_first);
+        // The remaining cut edge carries the total incoming momentum.
+        assert!(
+            basis.edge_signatures[&edge("a1", "b1")]
+                .external
+                .iter()
+                .all(|sign| !sign.is_zero())
+        );
+        assert_finalized_cut_routing_matches_reference(&diagram);
+    }
+
+    /// Two loops whose three-particle cuts {i0, i1, m0 | m1, f0, f1} and
+    /// {i0, i1, m1 | m0, f0, f1} cut every edge except f0 -> f1, so each beam
+    /// enters its own uncut component. Beam k enters at vertex `{incoming}k`
+    /// and leaves at `{outgoing}k`; these names fix the canonical edge order.
+    fn crossed_cuts(incoming: &str, outgoing: &str) -> FeynmanDiagram {
+        let dot = format!(
+            r#"digraph crossed_cuts {{
+            graph [final_state="phi,phi,phi"];
+            ext [style=invis];
+            ext -> {incoming}0 [particle="phi", is_cut=0];
+            ext -> {incoming}1 [particle="phi", is_cut=1];
+            {outgoing}0 -> ext [particle="phi", is_cut=0];
+            {outgoing}1 -> ext [particle="phi", is_cut=1];
+            {incoming}0 -> m0 [particle="phi"];
+            {incoming}1 -> m0 [particle="phi"];
+            {incoming}0 -> m1 [particle="phi"];
+            {incoming}1 -> m1 [particle="phi"];
+            m0 -> {outgoing}0 [particle="phi"];
+            m1 -> {outgoing}1 [particle="phi"];
+            {outgoing}0 -> {outgoing}1 [particle="phi"];
+        }}"#
+        );
+        let diagram = FeynmanDiagram::from_dot(scalar_model(), &dot).unwrap();
+        assert_eq!(diagram.cuts().len(), 2);
+        assert_eq!(diagram.cut_edges().len(), 6);
+        diagram
+    }
+
+    #[test]
+    fn cut_aligned_routing_searches_bridges_when_beams_enter_separate_components() {
+        let diagram = crossed_cuts("a", "b");
+        let edge = |source, target| internal_edge(&diagram, source, target);
+        let cut = diagram.cut_edges();
+
+        // In this order Kruskal's bridges form the path a0 m0 b m1 a1, on which
+        // every cut edge separates the two beams.
+        let ordered = [
+            ("b0", "b1"),
+            ("a0", "m0"),
+            ("m0", "b0"),
+            ("m1", "b1"),
+            ("a1", "m1"),
+            ("a0", "m1"),
+            ("a1", "m0"),
+        ]
+        .map(|(source, target)| edge(source, target));
+        let kruskal = diagram.basis_from_tree(&ordered[..5]).unwrap();
+        assert_eq!(kruskal.partial_beam_momenta(&cut), 4);
+
+        // The search joins both beams at m0 with the earliest such bridges.
+        let (partial, basis) = diagram
+            .cut_aligned_loop_momentum_basis(&ordered, &cut)
+            .unwrap();
+        assert_eq!(partial, 2);
+        assert_eq!(basis.partial_beam_momenta(&cut), 2);
+        assert_eq!(
+            BTreeSet::from_iter(basis.loop_edges),
+            BTreeSet::from([edge("a0", "m1"), edge("a1", "m1")])
+        );
+    }
+
+    #[test]
+    fn canonical_routing_replaces_the_depth_first_forest_only_with_fewer_partial_beam_momenta() {
+        // Naming the beam vertices a/b orders the edges so that the depth-first
+        // forest routes 5 partial beam momenta and the cut-aligned one 2;
+        // naming them i/o, after the middle vertices, gives both forests 2 on
+        // different loop edges.
+        for (incoming, outgoing, depth_first_partial, routed_by_search) in
+            [("a", "b", 5, true), ("i", "o", 2, false)]
+        {
+            let diagram = crossed_cuts(incoming, outgoing);
+            let cut = diagram.cut_edges();
+            let ordered = diagram.canonical_internal_edge_order().unwrap();
+            let depth_first = diagram
+                .basis_from_tree(&diagram.first_depth_first_forest(&ordered).unwrap())
+                .unwrap();
+            let (aligned_partial, aligned) = diagram
+                .cut_aligned_loop_momentum_basis(&ordered, &cut)
+                .unwrap();
+            assert_eq!(depth_first.partial_beam_momenta(&cut), depth_first_partial);
+            assert_eq!(aligned_partial, 2);
+            assert_ne!(
+                BTreeSet::from_iter(&depth_first.loop_edges),
+                BTreeSet::from_iter(&aligned.loop_edges)
+            );
+
+            assert_finalized_cut_routing_matches_reference(&diagram);
+            let routed = diagram.with_canonical_loop_momentum_basis().unwrap();
+            let expected = if routed_by_search {
+                &aligned
+            } else {
+                &depth_first
+            };
+            assert_eq!(routed.loop_momentum_basis(), expected);
+        }
+    }
+
     #[test]
     fn routing_validation_survives_numerator_edits_and_checks_metadata_edits() {
-        use feynkit_kinematics::SignOrZero;
-
         let diagram = one_loop();
         diagram.validate().unwrap();
         let updated = diagram
             .with_numerator_fragments(
-                [(VertexId(0), SymbolicTensor::infer(Atom::num(7)).unwrap())],
+                [(
+                    VertexId(0),
+                    SymbolicTensor::infer(Atom::num(7)).unwrap().into(),
+                )],
                 [],
             )
             .unwrap();
         updated.loop_momentum_basis().validate(&updated).unwrap();
         let tree_edge = updated.loop_momentum_basis().tree_edges[0];
+        // A dummy edge is no interaction leg, so drop the interactions to isolate the routing.
         let changed = updated
             .map_data(
-                |_, vertex| vertex.clone(),
+                |_, vertex| DiagramVertex {
+                    interaction: None,
+                    ..vertex.clone()
+                },
                 |edge, _, data| {
                     let mut data = data.clone();
                     data.is_dummy |= edge == tree_edge;
@@ -6547,7 +7427,8 @@ mod tests {
                         .unwrap(),
                         None,
                     )
-                    .unwrap();
+                    .unwrap()
+                    .into();
                     edge
                 },
             )
@@ -6628,6 +7509,38 @@ mod tests {
     }
 
     #[test]
+    fn kinematics_heads_survive_routing_and_external_relabeling() {
+        let diagram = one_loop();
+        let swap = BTreeMap::from([(0, 1), (1, 0)]);
+        let relabeled = diagram.relabel_external_legs(&swap).unwrap();
+        for current in [&diagram, &relabeled] {
+            let basis = current.loop_momentum_basis();
+            let edge = basis.loop_edges[0];
+            let routed = basis.route_expression(&kinematics_symbols::momentum().call(edge.0));
+            assert_eq!(routed, kinematics_symbols::loop_momentum().call(0));
+            let external = basis
+                .external_edges
+                .iter()
+                .enumerate()
+                .find(|(_, edge)| !basis.dependent_externals.contains(edge))
+                .unwrap();
+            let routed = basis.route_expression(&kinematics_symbols::momentum().call(external.1.0));
+            assert_eq!(
+                routed,
+                kinematics_symbols::external_momentum().call(external.0)
+            );
+        }
+        assert_eq!(
+            relabeled
+                .relabel_external_legs(&swap)
+                .unwrap()
+                .to_json()
+                .unwrap(),
+            diagram.to_json().unwrap()
+        );
+    }
+
+    #[test]
     fn relabels_external_legs_atomically_and_round_trips() {
         let diagram = one_loop();
         let swap = BTreeMap::from([(0, 1), (1, 0)]);
@@ -6664,7 +7577,7 @@ mod tests {
         let vertex = builder.add_vertex(DiagramVertex {
             name: "v".into(),
             interaction: None,
-            numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+            numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
         });
         builder
             .add_edge(

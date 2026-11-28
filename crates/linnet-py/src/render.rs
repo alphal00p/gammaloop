@@ -16,7 +16,7 @@ use crate::drawing::{element_drawing, DrawingKind};
 use crate::graph::{
     EdgeRecord, GraphState, HalfEdgeRecord, NodeRecord, PyEdge, PyGraph, PyHalfEdge, PyNode,
 };
-use crate::native_graph::{PyHedgeGraph, PyNodeStore};
+use crate::native_graph::PyHedgeGraph;
 use crate::topology::PySubgraph;
 use crate::typst::{
     evaluate_selector, render_config_transport, PyRenderSettings, RenderSettingsTransport,
@@ -100,14 +100,15 @@ fn apply_selectors(
     override_drawing: bool,
 ) -> PyResult<()> {
     let graph_ref = graph.borrow(py);
-    let (revision, node_count, edge_count, half_edge_count, half_edge_roles) = {
+    let (revision, epoch, node_count, edge_count, half_edge_count, half_edge_roles) = {
         let state = graph_ref.state.borrow();
         let state = state
             .as_ref()
             .ok_or_else(|| PyReferenceError::new_err("graph has been cleared"))?;
         (
             state.revision,
-            state.graph.n_nodes(),
+            state.element_epoch,
+            state.graph.n_live(),
             state.graph.n_edges(),
             state.graph.n_hedges(),
             (0..state.graph.n_hedges())
@@ -126,7 +127,7 @@ fn apply_selectors(
         selectors.node.as_ref(),
         &nodes,
         (0..node_count).map(|index| {
-            Ok(Py::new(py, PyNode::new(graph.clone_ref(py), index, revision))?.into_any())
+            Ok(Py::new(py, PyNode::new(graph.clone_ref(py), index, epoch))?.into_any())
         }),
         DrawingKind::Node,
         override_drawing,
@@ -141,7 +142,7 @@ fn apply_selectors(
         selectors.edge.as_ref(),
         &edges,
         (0..edge_count).map(|index| {
-            Ok(Py::new(py, PyEdge::new(graph.clone_ref(py), index, revision))?.into_any())
+            Ok(Py::new(py, PyEdge::new(graph.clone_ref(py), index, epoch))?.into_any())
         }),
         DrawingKind::Edge,
         override_drawing,
@@ -156,7 +157,7 @@ fn apply_selectors(
         .enumerate()
         .take(half_edge_count)
     {
-        let view = Py::new(py, PyHalfEdge::new(graph.clone_ref(py), index, revision))?.into_any();
+        let view = Py::new(py, PyHalfEdge::new(graph.clone_ref(py), index, epoch))?.into_any();
         let selector = if is_source {
             selectors.source.as_ref()
         } else {
@@ -416,12 +417,13 @@ pub(crate) fn scene_selectors(
     let graph = Py::new(
         py,
         PyGraph::from_state(GraphState {
-            graph: PyHedgeGraph::build(builder, PyNodeStore::Vec),
+            graph: builder.build(),
             name: spec.name.clone(),
             global_data: PyGlobalData::default(),
             codec: None,
             render_config: Py::new(py, settings.clone())?.into_any(),
             revision: 0,
+            element_epoch: 0,
         }),
     )?;
     request(py, &graph, None, true).map(|(_, transport)| transport)

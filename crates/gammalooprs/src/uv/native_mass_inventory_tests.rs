@@ -17,7 +17,7 @@ impl QcdMassReference {
     ) -> Result<()> {
         let (source_name, expected_children) = match internal_pdgs {
             [6, 6, 21] => ("D11", [vec![2, 3, 5], vec![2, 4, 6]]),
-            [6, 21, 21] => ("D02", [vec![2, 4, 5], vec![3, 4, 6]]),
+            [6, 21, 21] => ("D02", [vec![2, 3, 5], vec![2, 4, 6]]),
             _ => return Err(eyre!("only the two certified native QCD vertex sources")),
         };
         // These independently certified child records select the canonical native
@@ -28,7 +28,7 @@ impl QcdMassReference {
         assert!(
             certified
                 .iter()
-                .all(|record| record.diagram.name() == source_name)
+                .all(|record| record.diagram.name() == Some(source_name))
         );
         let mut child_edges = certified
             .iter()
@@ -140,7 +140,7 @@ impl QcdMassReference {
             histories, expected,
             "[], [A], [B], [P], [A,P], [B,P], with no [A,B]"
         );
-        assert_eq!(forests.graph.n_nodes(), 6);
+        assert_eq!(forests.graph.n_live(), 6);
         assert!(forests.compute_store.entries.is_empty());
         debug_tags!(#uv, #local, #four_d, #inspect;
             stage = "native_qg_private_projected_wood_inventory",

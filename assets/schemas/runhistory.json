@@ -5422,7 +5422,7 @@
       "type": "object",
       "properties": {
         "allow_symmetrization_of_external_fermions_in_amplitudes": {
-          "description": "Permit permutations of external fermions and ghosts when identifying equivalent amplitudes.",
+          "description": "Permit external fermion permutations when identifying equivalent amplitudes.",
           "type": [
             "boolean",
             "null"
@@ -5447,7 +5447,7 @@
           "type": "boolean"
         },
         "compare_canonized_numerator": {
-          "description": "Compare canonicalized numerators in addition to graph topology when grouping. Pairs\nthat this comparison does not match are still compared at the numerical samples.",
+          "description": "Compare canonicalized numerators in addition to graph topology when grouping.",
           "type": [
             "boolean",
             "null"
@@ -5607,7 +5607,7 @@
           }
         },
         "number_of_samples_for_numerator_comparisons": {
-          "description": "Number of phase-space samples used to decide whether two numerators are equivalent\n(default 5). Scalar rescaling requires at least two: with one sample any two nonzero\nnumerators look proportional. Sign and identical grouping accept one with a warning.",
+          "description": "Number of phase-space samples used to decide whether two numerators are equivalent.",
           "type": [
             "integer",
             "null"
@@ -5679,7 +5679,7 @@
           ]
         },
         "symmetrize_left_right_states": {
-          "description": "Identify graphs under left/right exchange; cross sections require CP symmetry.\n\nCross sections identify graphs under CP-based exchange of their two forward sides.\nFor amplitudes, the option sets unspecified initial- and final-state symmetrization to\ntrue and rejects an explicit false. Identical bosons, and fermions and ghosts only with\nthe external-fermion option, are then permuted within and across the two states, an\noutgoing leg counting as its incoming antiparticle. Where separate side symmetrization\nadmits the same legs with the same sign convention, this crossing identification keeps\nthe sum of combinatorial graph weights; it does not equate amplitudes at a fixed point.",
+          "description": "Identify cross-section graphs under CP-based left/right exchange; requires CP symmetry.",
           "type": [
             "boolean",
             "null"

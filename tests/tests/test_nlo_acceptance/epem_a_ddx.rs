@@ -1,28 +1,23 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    f64::consts::PI,
-};
+use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::PI;
 
-use color_eyre::{Result, eyre::eyre};
-use gammaloop_api::{
-    commands::{
-        Inspect, Integrate, Profile,
-        evaluate_samples::{EvaluateSamplesPrecise, evaluate_samples_precise},
-        integrate::RendererOption,
-        profile::UltraVioletProfile,
-    },
-    state::ProcessRef,
-};
+use color_eyre::Result;
+use color_eyre::eyre::eyre;
+use gammaloop_api::commands::evaluate_samples::{EvaluateSamplesPrecise, evaluate_samples_precise};
+use gammaloop_api::commands::integrate::RendererOption;
+use gammaloop_api::commands::profile::UltraVioletProfile;
+use gammaloop_api::commands::{Inspect, Integrate, Profile};
+use gammaloop_api::state::ProcessRef;
 use gammaloop_integration_tests::{clean_test, get_example_cli, get_tests_workspace_path};
-use gammalooprs::{
-    cff::CffEnergyBoundSourceKind,
-    integrands::evaluation::PreciseEvaluationResultOutput,
-    utils::{ArbPrec, F, FloatLike},
-    uv::settings::{ApproximationType, FinalIntegrandDimension},
-};
+use gammalooprs::cff::CffEnergyBoundSourceKind;
+use gammalooprs::integrands::evaluation::PreciseEvaluationResultOutput;
+use gammalooprs::utils::{ArbPrec, F, FloatLike};
+use gammalooprs::uv::settings::{ApproximationType, FinalIntegrandDimension};
 use ndarray::Array2;
 use spenso::algebra::algebraic_traits::IsZero;
 use symbolica::domains::float::Real;
+
+use super::roles::NloRoles;
 
 #[test]
 fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result<()> {
@@ -93,7 +88,7 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
         r#"generate xs e+ e- > d d~ | e+ e- d d~ g ghG ghG~ a QCD^2==0 QED^2==4 [{{1}} QCD=0]
             --numerator-grouping group_identical_graphs_up_to_scalar_rescaling
             --symmetrize-left-right-states true
-            -p epem_a_ddx_lo -i LO --only-diagrams"#,
+            -p epem_a_ddx_lo -i LO --only-diagrams --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0"#,
     )?;
     cli.run_command("generate existing -p epem_a_ddx_lo -i LO")?;
 
@@ -108,7 +103,7 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
                 r#"generate xs e+ e- > d d~ | e+ e- d d~ g ghG ghG~ a QCD^2==2 QED^2==4 [{{{{2}}}} QCD=1]
                 --numerator-grouping group_identical_graphs_up_to_scalar_rescaling
                 --symmetrize-left-right-states true
-                -p {process} -i NLO --only-diagrams"#,
+                -p {process} -i NLO --only-diagrams --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0"#,
             ),
         )?;
         cli.run_command(&format!("generate existing -p {process} -i NLO"))?;
@@ -127,41 +122,41 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
             .collect::<BTreeSet<_>>();
         assert_eq!(
             nlo_masters,
-            BTreeSet::from(["GL0".to_string(), "GL1".to_string()]),
-            "the {process} acceptance must integrate the complete GL1+GL0 NLO example",
+            NloRoles::resolve(&cli.state, process, NLO, 1)?.inventory(),
+            "the {process} acceptance must integrate the complete self-energy+vertex NLO example",
         );
 
         let (process_id, resolved_nlo_name) = cli
             .state
             .find_integrand_ref(Some(&nlo_process_ref), Some(&nlo_name))?;
+        let roles = NloRoles::resolve(&cli.state, process, NLO, 1)?;
+        let [self_energy, vertex] = roles.names();
         let reports = &cli
             .state
             .generation_summary(process_id, &resolved_nlo_name)
             .ok_or_else(|| eyre!("missing generation summary for {process}"))?
             .reports;
-        let gl1_reports = &reports
+        let self_energy_reports = &reports
             .iter()
-            .find(|report| report.graph_name == "GL1")
-            .ok_or_else(|| eyre!("missing GL1 generation report for {process}"))?
+            .find(|report| report.graph_name == self_energy)
+            .ok_or_else(|| eyre!("missing self-energy generation report for {process}"))?
             .stats
             .cff_energy_degree_bound_reports;
-        // Native FeynKit labels the self-energy GL1 and the vertex GL0.
-        // The contracted CFF source keeps its own edge frame; its exact
-        // degree-two bound remains the original one after selecting GL1.
-        let expected_contracted_gl1_bounds = [(2, 1), (3, 2), (5, 1)];
+        // The contracted self-energy CFF source keeps its own physical edge frame.
+        let expected_contracted_self_energy_bounds = [(4, 2), (5, 1), (6, 1)];
         assert!(
-            gl1_reports.iter().any(|report| {
+            self_energy_reports.iter().any(|report| {
                 report.source_kind == CffEnergyBoundSourceKind::PhysicalGraph
-                    && report.physical_parent_bounds == expected_contracted_gl1_bounds
-                    && report.assigned_cff_source_bounds == expected_contracted_gl1_bounds
+                    && report.physical_parent_bounds == expected_contracted_self_energy_bounds
+                    && report.assigned_cff_source_bounds == expected_contracted_self_energy_bounds
             }),
-            "{process} must retain the contracted physical-graph GL1 source with exactly its degree-two edge-3 bound: {gl1_reports:?}",
+            "{process} must retain the contracted physical-graph self-energy source with exactly its degree-two edge-4 bound: {self_energy_reports:?}",
         );
         if project_local_4d_to_cff {
-            // Natural simple and raised Taylor terms keep the original e7
+            // Natural simple and raised Taylor terms keep the original e2
             // numerator linear; only the raised term adds one derivative
-            // momentum on e8, without common-denominator clearing factors.
-            let exact_gl1_bounds = gl1_reports
+            // momentum on e3, without common-denominator clearing factors.
+            let exact_self_energy_bounds = self_energy_reports
                 .iter()
                 .filter(|report| report.source_kind == CffEnergyBoundSourceKind::ExactFourD)
                 .map(|report| {
@@ -175,49 +170,49 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
                 })
                 .collect::<BTreeSet<_>>();
             assert_eq!(
-                exact_gl1_bounds,
-                BTreeSet::from([(vec![(7, 1)], vec![1]), (vec![(7, 1), (8, 1)], vec![1, 1]),]),
-                "{process} must preserve both natural projected exact-4D GL1 numerator bounds and their occurrence-local degrees, without depending on incidental occurrence IDs: {gl1_reports:?}",
+                exact_self_energy_bounds,
+                BTreeSet::from([(vec![(2, 1)], vec![1]), (vec![(2, 1), (3, 1)], vec![1, 1]),]),
+                "{process} must preserve both natural projected exact-4D self-energy numerator bounds and their occurrence-local degrees, without depending on incidental occurrence IDs: {self_energy_reports:?}",
             );
         }
         assert!(
-            gl1_reports.iter().all(|report| report.source_kind
+            self_energy_reports.iter().all(|report| report.source_kind
                 != CffEnergyBoundSourceKind::PhysicalGraph
                 || report.physical_parent_bounds == report.assigned_cff_source_bounds),
-            "{process} physical-graph sources must use their physical edge bounds unchanged: {gl1_reports:?}",
+            "{process} physical-graph sources must use their physical edge bounds unchanged: {self_energy_reports:?}",
         );
-        let gl0_reports = &reports
+        let vertex_reports = &reports
             .iter()
-            .find(|report| report.graph_name == "GL0")
-            .ok_or_else(|| eyre!("missing GL0 generation report for {process}"))?
+            .find(|report| report.graph_name == vertex)
+            .ok_or_else(|| eyre!("missing vertex generation report for {process}"))?
             .stats
             .cff_energy_degree_bound_reports;
-        let physical_gl2_max = gl0_reports
+        let physical_vertex_max = vertex_reports
             .iter()
             .filter(|report| report.source_kind == CffEnergyBoundSourceKind::PhysicalGraph)
             .flat_map(|report| report.assigned_cff_source_bounds.iter())
             .map(|(_, degree)| *degree)
             .max();
-        let exact_gl2_max = gl0_reports
+        let exact_vertex_max = vertex_reports
             .iter()
             .filter(|report| report.source_kind == CffEnergyBoundSourceKind::ExactFourD)
             .flat_map(|report| report.assigned_cff_source_bounds.iter())
             .map(|(_, degree)| *degree)
             .max();
         assert_eq!(
-            physical_gl2_max,
+            physical_vertex_max,
             Some(1),
-            "{process} GL0 physical-graph CFF-source bounds must have maximum one: {gl0_reports:?}",
+            "{process} vertex physical-graph CFF-source bounds must have maximum one: {vertex_reports:?}",
         );
         assert!(
-            exact_gl2_max.is_none_or(|maximum| maximum == 1),
-            "{process} any exact-4D GL0 source, including an integrated counterterm source in the direct-3D route, must have maximum one: {gl0_reports:?}",
+            exact_vertex_max.is_none_or(|maximum| maximum == 1),
+            "{process} any exact-4D vertex source, including an integrated counterterm source in the direct-3D route, must have maximum one: {vertex_reports:?}",
         );
         if project_local_4d_to_cff {
             assert_eq!(
-                exact_gl2_max,
+                exact_vertex_max,
                 Some(1),
-                "{process} projected local-4D GL0 must report an exact source with maximum bound one: {gl0_reports:?}",
+                "{process} projected local-4D vertex must report an exact source with maximum bound one: {vertex_reports:?}",
             );
         }
     }
@@ -276,7 +271,7 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
         r#"generate xs e+ e- > d d~ | e+ e- d d~ g ghG ghG~ a QCD^2==2 QED^2==4 [{{{{2}}}} QCD=1]
             --numerator-grouping group_identical_graphs_up_to_scalar_rescaling
             --symmetrize-left-right-states true
-            -p {EXPLICIT_3D_PROCESS} -i NLO --only-diagrams"#,
+            -p {EXPLICIT_3D_PROCESS} -i NLO --only-diagrams --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0"#,
     ))?;
     cli.run_command(&format!(
         "generate existing -p {EXPLICIT_3D_PROCESS} -i NLO"
@@ -296,7 +291,7 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
             r#"generate xs e+ e- > d d~ | e+ e- d d~ g ghG ghG~ a QCD^2==2 QED^2==4 [{{{{2}}}} QCD=1]
                 --numerator-grouping group_identical_graphs_up_to_scalar_rescaling
                 --symmetrize-left-right-states true
-                -p {process} -i NLO --only-diagrams"#,
+                -p {process} -i NLO --only-diagrams --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0"#,
         ))?;
         cli.run_command(&format!("generate existing -p {process} -i NLO"))?;
 
@@ -313,7 +308,7 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
             .collect::<BTreeSet<_>>();
         assert_eq!(
             masters,
-            BTreeSet::from(["GL0".to_string(), "GL1".to_string()]),
+            NloRoles::resolve(&cli.state, process, NLO, 1)?.inventory(),
             "the local-only {process} acceptance must contain exactly the self-energy and vertex supergraphs",
         );
     }
@@ -364,6 +359,8 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
     let mut failed_profiles = Vec::new();
     let profile_routes = [ROUTES[0].0, EXPLICIT_3D_PROCESS, ROUTES[1].0];
     for (route_index, process) in profile_routes.into_iter().enumerate() {
+        let roles = NloRoles::resolve(&cli.state, process, NLO, 1)?;
+        let self_energy = roles.self_energy.as_str();
         let analysis = Profile::UltraViolet(UltraVioletProfile {
             process: Some(ProcessRef::Unqualified(process.to_string())),
             integrand_name: Some(NLO.to_string()),
@@ -379,7 +376,7 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
                 .iter()
                 .map(|graph| graph.graph_name.clone())
                 .collect::<BTreeSet<_>>(),
-            BTreeSet::from(["GL0".to_string(), "GL1".to_string()]),
+            NloRoles::resolve(&cli.state, process, NLO, 1)?.inventory(),
             "the {process} default divergent-only profile must cover both NLO supergraphs",
         );
         let profile_signatures = analysis
@@ -389,7 +386,12 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
                 graph.lmbs.iter().flat_map(|lmb| {
                     lmb.subsets.iter().map(|subset| {
                         (
-                            graph.graph_name.clone(),
+                            if graph.graph_name == roles.self_energy {
+                                "self-energy"
+                            } else {
+                                "vertex"
+                            }
+                            .to_string(),
                             subset
                                 .free
                                 .iter()
@@ -441,8 +443,8 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
         let selected_cut_analysis = Profile::UltraViolet(UltraVioletProfile {
             process: Some(ProcessRef::Unqualified(process.to_string())),
             integrand_name: Some(NLO.to_string()),
-            graph: Some("GL1".to_string()),
-            cutkosky_cut: vec![2, 3],
+            graph: Some(self_energy.to_string()),
+            cutkosky_cut: vec![4, 6],
             n_points: 6,
             seed: Some(9200 + route_index as u64),
             ..Default::default()
@@ -452,11 +454,11 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
         let selected_cut_profile = selected_cut_analysis.pass_fail(-0.9);
         assert!(
             selected_cut_profile.total > 0,
-            "the {process} selected GL1 cut [2,3] UV profile must test at least one limit",
+            "the {process} selected self-energy cut [4,6] UV profile must test at least one limit",
         );
         if selected_cut_profile.failed != 0 {
             failed_profiles.push(format!(
-                "the {process} selected GL1 cut [2,3] UV profile failed:\n{selected_cut_profile}"
+                "the {process} selected self-energy cut [4,6] UV profile failed:\n{selected_cut_profile}"
             ));
         }
     }
@@ -511,6 +513,8 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
     // accidentally pass only at E_cm=M_UV=mu_r. The Arb comparison below independently verifies
     // all three representations at the central point before the integrated scale test.
     let scale_process = EXPLICIT_3D_PROCESS;
+    let roles = NloRoles::resolve(&cli.state, scale_process, NLO, 1)?;
+    let [self_energy, vertex] = roles.names();
     for (variant, setting) in &scale_settings {
         cli.run_command(&format!(
             "duplicate integrand -p {scale_process} -i {NLO} --output_process_name {scale_process} --output_integrand_name {variant}",
@@ -518,6 +522,12 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
         cli.run_command(&format!(
             "set process -p {scale_process} -i {variant} kv {setting}"
         ))?;
+        let variant_roles = NloRoles::resolve(&cli.state, scale_process, variant, 1)?;
+        assert_eq!(
+            variant_roles.names(),
+            roles.names(),
+            "runtime-only duplicates preserve graph identities"
+        );
     }
 
     let points = Array2::from_shape_vec(
@@ -526,7 +536,7 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
             17.0, -31.0, 43.0, -29.0, 53.0, 71.0, 17.0, -31.0, 43.0, -29.0, 53.0, 71.0,
         ],
     )?;
-    let graph_names = ["GL1", "GL0"];
+    let graph_names = ["self-energy", "vertex"];
     // Retaining one eighth of ArbPrec's requested precision permits substantial
     // expression-dependent loss while still testing the precision-increase path.
     let tolerance = F(ArbPrec::default().epsilon()).sqrt().sqrt().sqrt();
@@ -547,6 +557,8 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
             let process_id = cli
                 .state
                 .resolve_process_ref(Some(&ProcessRef::Unqualified(process.to_string())))?;
+            let route_roles = NloRoles::resolve(&cli.state, process, NLO, 1)?;
+            let selected_graphs = route_roles.names();
             let result = evaluate_samples_precise(
                 &mut cli.state,
                 &EvaluateSamplesPrecise {
@@ -559,7 +571,11 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
                     points: points.view(),
                     integrator_weights: None,
                     discrete_dims: None,
-                    graph_names: Some(graph_names.map(|graph| Some(graph.to_string())).to_vec()),
+                    graph_names: Some(
+                        selected_graphs
+                            .map(|graph| Some(graph.to_string()))
+                            .to_vec(),
+                    ),
                     orientations: Some(vec![None; graph_names.len()]),
                 },
             )?;
@@ -776,7 +792,7 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
             .copied()
             .ok_or_else(|| eyre!("missing {graph} {variant} scale estimate"))
     };
-    let base_graphs = ["GL1", "GL0"]
+    let base_graphs = [self_energy, vertex]
         .into_iter()
         .map(|graph| Ok((graph.to_string(), estimate(graph, NLO)?)))
         .collect::<Result<BTreeMap<_, _>>>()?;
@@ -808,7 +824,7 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
         delta / combined_error,
     );
     // The paper's individual gamma-star rows cannot be converted graph by
-    // graph because GL1 and GL0 are not separately Ward-transverse. Their
+    // graph because self-energy and vertex are not separately Ward-transverse. Their
     // inclusive sum is transverse and therefore obeys this closure factor.
     let published_delta = (nlo_value - published_nlo_pb).abs();
     let published_tolerance = (3.0 * nlo_error).max(0.05 * published_nlo_pb);
@@ -828,7 +844,7 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
     );
 
     for (variant, scale_name) in [(MUV_SHIFTED, "M_UV"), (RHO_SHIFTED, "localization rho")] {
-        for graph in ["GL1", "GL0"] {
+        for graph in [self_energy, vertex] {
             let (base_value, base_error) = base_graphs[graph];
             let (variant_value, variant_error) = estimate(graph, variant)?;
             let error = base_error.hypot(variant_error);
@@ -849,7 +865,7 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
         }
     }
 
-    let mur_graphs = ["GL1", "GL0"]
+    let mur_graphs = [self_energy, vertex]
         .into_iter()
         .map(|graph| Ok((graph.to_string(), estimate(graph, MUR_SHIFTED)?)))
         .collect::<Result<BTreeMap<_, _>>>()?;
@@ -863,11 +879,11 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
         .sum::<f64>()
         .sqrt();
     // Do not normalize this uncertainty by either total: both are small
-    // differences of the individually resolved GL1 and GL0 contributions.
+    // differences of the individually resolved self-energy and vertex contributions.
     // The graphwise logarithms below are the well-conditioned scale-law oracle.
     assert!(
         mur_total_delta <= 4.0 * mur_total_error,
-        "GL1+GL0 is not mu_r independent across graphs: base={base_total:e}, shifted={mur_total:e}, delta/sigma={:e}",
+        "self-energy+vertex is not mu_r independent across graphs: base={base_total:e}, shifted={mur_total:e}, delta/sigma={:e}",
         mur_total_delta / mur_total_error,
     );
 
@@ -879,7 +895,7 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
         * normalization
         * lo_error
         * (COMMON_UV_SCALE.powi(2) / SHIFTED_SCALE.powi(2)).ln();
-    for (graph, sign) in [("GL1", -1.0), ("GL0", 1.0)] {
+    for (graph, sign) in [(self_energy, -1.0), (vertex, 1.0)] {
         let observed_shift = base_graphs[graph].0 - mur_graphs[graph].0;
         let observed_error = base_graphs[graph].1.hypot(mur_graphs[graph].1);
         let expected = sign * expected_mur_shift;
@@ -899,11 +915,11 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
             delta / combined_error,
         );
     }
-    let graph_delta_sum = ["GL1", "GL0"]
+    let graph_delta_sum = [self_energy, vertex]
         .iter()
         .map(|graph| base_graphs[*graph].0 - mur_graphs[*graph].0)
         .sum::<f64>();
-    let graph_delta_error = ["GL1", "GL0"]
+    let graph_delta_error = [self_energy, vertex]
         .iter()
         .flat_map(|graph| [base_graphs[*graph].1, mur_graphs[*graph].1])
         .map(|error| error * error)
@@ -911,9 +927,9 @@ fn epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes() -> Result
         .sqrt();
     assert!(
         graph_delta_sum.abs() <= 4.0 * graph_delta_error,
-        "the GL1 and GL0 mu_r shifts do not cancel: GL1 shift={:e}, GL0 shift={:e}, sum/sigma={:e}",
-        base_graphs["GL1"].0 - mur_graphs["GL1"].0,
-        base_graphs["GL0"].0 - mur_graphs["GL0"].0,
+        "the self-energy and vertex mu_r shifts do not cancel: self-energy shift={:e}, vertex shift={:e}, sum/sigma={:e}",
+        base_graphs[self_energy].0 - mur_graphs[self_energy].0,
+        base_graphs[vertex].0 - mur_graphs[vertex].0,
         graph_delta_sum.abs() / graph_delta_error,
     );
 

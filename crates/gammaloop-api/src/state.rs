@@ -1,29 +1,22 @@
 #[cfg(test)]
 use gammalooprs::integrands::process::EvaluationTarget;
-use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
-    fs::{self},
-    io::{self, IsTerminal},
-    ops::ControlFlow,
-    path::{Path, PathBuf},
-    str::FromStr,
-    sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex,
-    },
-    thread,
-    time::Duration,
-};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::io::IsTerminal;
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use std::{fs, io, thread};
 
 use clap::Args;
 use color_eyre::{Result, Section};
 use colored::Colorize;
 use eyre::{eyre, Context};
 use feynkit_generator::GenerationType;
-use gammalooprs::{
-    processes::{Amplitude, CrossSection},
-    utils::serde_utils::IsDefault,
-};
+use gammalooprs::processes::{Amplitude, CrossSection};
+use gammalooprs::utils::serde_utils::IsDefault;
 use linnet::half_edge::subgraph::{SuBitGraph, SubGraphLike, SubSetLike};
 use schemars::{schema_for, JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
@@ -34,51 +27,39 @@ use toml::Value as TomlValue;
 use tracing::{debug, info, info_span, Span};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-use gammalooprs::{
-    clear_interrupt_request,
-    graph::Graph,
-    initialisation::initialise,
-    integrands::process::ProcessIntegrand,
-    is_interrupt_requested,
-    model::{
-        InputParamCard, Model, ModelGammaLoopExt, ParameterNature, SerializableInputParamCard,
-        UFOSymbol,
-    },
-    momentum::ExternalMomenta,
-    processes::{
-        begin_phase, merge_generated_graph_reports, DotExportSettings, GeneratedGraphReport,
-        GenerationProcessKind, GenerationProgressMode, GenerationProgressModeGuard,
-        GenerationProgressObserver, GenerationProgressObserverGuard, GenerationProgressPhase,
-        GraphGenerationStats, GraphGroupSelectionMode, GraphGroupSelectionPlan,
-        GraphGroupSelectionReport, GraphGroupSelectionSpec, NamedGraphGenerationReport, Process,
-        ProcessCollection, ProcessDefinition, ProcessList, ProcessLoadSelection,
-    },
-    settings::{
-        global::GenerationSettings,
-        runtime::{
-            kinematic::{Externals, KinematicsSettings},
-            LockedRuntimeSettings,
-        },
-        GlobalSettings, RuntimeSettings,
-    },
-    utils::{
-        serde_utils::{get_schema_folder, SmartSerde},
-        tracing::{init_bench_tracing, init_test_tracing},
-        F,
-    },
-    GammaLoopContextContainer,
+use gammalooprs::graph::Graph;
+use gammalooprs::initialisation::initialise;
+use gammalooprs::integrands::process::ProcessIntegrand;
+use gammalooprs::model::ParameterNature;
+use gammalooprs::model::{
+    InputParamCard, Model, ModelGammaLoopExt, SerializableInputParamCard, UFOSymbol,
 };
+use gammalooprs::momentum::ExternalMomenta;
+use gammalooprs::processes::{
+    begin_phase, merge_generated_graph_reports, DotExportSettings, GeneratedGraphReport,
+    GenerationProcessKind, GenerationProgressMode, GenerationProgressModeGuard,
+    GenerationProgressObserver, GenerationProgressObserverGuard, GenerationProgressPhase,
+    GraphGenerationStats, GraphGroupSelectionMode, GraphGroupSelectionPlan,
+    GraphGroupSelectionReport, GraphGroupSelectionSpec, NamedGraphGenerationReport, Process,
+    ProcessCollection, ProcessDefinition, ProcessList, ProcessLoadSelection,
+};
+use gammalooprs::settings::global::GenerationSettings;
+use gammalooprs::settings::runtime::kinematic::{Externals, KinematicsSettings};
+use gammalooprs::settings::runtime::LockedRuntimeSettings;
+use gammalooprs::settings::{GlobalSettings, RuntimeSettings};
+use gammalooprs::utils::serde_utils::{get_schema_folder, SmartSerde};
+use gammalooprs::utils::tracing::{init_bench_tracing, init_test_tracing};
+use gammalooprs::utils::F;
+use gammalooprs::{clear_interrupt_request, is_interrupt_requested, GammaLoopContextContainer};
 
-use crate::{
-    command_parser::{normalize_clap_args, split_command_line},
-    command_template::{contains_placeholder, placeholder_specs, PlaceholderSpec},
-    commands::{save::SaveState, Commands},
-    integrand_info::{collect_integrand_info, IntegrandInfo},
-    model_parameters::{external_model_parameter_type, validate_model_parameter_type},
-    render_smart_toml,
-    tracing::{set_file_log_filter, set_log_style, set_stderr_log_filter},
-    CLISettings,
-};
+use crate::command_parser::{normalize_clap_args, split_command_line};
+use crate::command_template::{contains_placeholder, placeholder_specs, PlaceholderSpec};
+use crate::commands::save::SaveState;
+use crate::commands::Commands;
+use crate::integrand_info::{collect_integrand_info, IntegrandInfo};
+use crate::model_parameters::{external_model_parameter_type, validate_model_parameter_type};
+use crate::tracing::{set_file_log_filter, set_log_style, set_stderr_log_filter};
+use crate::{render_smart_toml, CLISettings};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GenerationResourceSummary {
@@ -933,7 +914,8 @@ impl<'de> Deserialize<'de> for ProcessRef {
     where
         D: serde::Deserializer<'de>,
     {
-        use serde::de::{self, Visitor};
+        use serde::de;
+        use serde::de::Visitor;
         use std::fmt;
 
         struct ProcessRefVisitor;
@@ -1286,7 +1268,8 @@ impl<'de> Deserialize<'de> for CommandHistory {
     where
         D: serde::Deserializer<'de>,
     {
-        use serde::de::{self, Visitor};
+        use serde::de;
+        use serde::de::Visitor;
         use std::fmt;
 
         struct CommandHistoryVisitor;
@@ -1856,11 +1839,14 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // Version 23 persists each graph's model as a structural fingerprint and rebinds
 // graphs to the state's model.json instead of embedding a model copy per graph.
 // It also keeps full finalized cuts beside selected cuts and maps compact integrand
-// terms to their stored source graphs. Older positional archives must be regenerated.
+// terms to their stored source graphs.
 // Version 24 adds the fixed on-shell spatial references, exact subtraction
 // velocities and axis-angle rotations to the shared-model graph layout.
 // States from both version-23 branches require regeneration.
-// Version 25 stores regional tensor interfaces and raw leaf ports in tensor archive v2.
+// Version 25 stores regional tensor interfaces and raw leaf ports in tensor
+// archive v2, staged generation requests, and checked graph numerator data;
+// field-class search remains an execution policy. Older positional archives
+// must be regenerated.
 // Version 26 keeps those tensor proofs and moves to tensor archive v3, which adds
 // native composite tensor dimensions (`Dimension::Expr`) and producer-scoped private
 // indices (`AbstractIndex::Scoped`), replacing the retired topology-local UV index family.
@@ -3868,10 +3854,10 @@ impl State {
         } = options;
         let generation_type = Self::infer_graph_list_generation_type(&graphs)?;
         if let Some(definition) = &process_definition {
-            if definition.generation_type != generation_type {
+            if definition.request.kind() != generation_type {
                 return Err(eyre!(
                     "--process-spec describes a {} process, but the imported graph list is {}",
-                    definition.generation_type,
+                    definition.request.kind(),
                     generation_type
                 ));
             }
@@ -3907,17 +3893,6 @@ impl State {
                 let mut process_definition = match process_definition.clone() {
                     Some(definition) => definition,
                     None => {
-                        // Final states are inferred from physical cuts only, so
-                        // they are undetermined when every graph is selection-only.
-                        let all_selection_only = graphs
-                            .iter()
-                            .all(|graph| !graph.finalized_spectator_cuts.is_empty());
-                        if let Some(graph) = graphs.first().filter(|_| all_selection_only) {
-                            return Err(eyre!(
-                                "An explicit --process-spec is required to import graphs that are all selection-only, such as '{}': no physical cut determines the final state. Integrand construction is unsupported for these graphs",
-                                graph.name
-                            ));
-                        }
                         ProcessDefinition::from_graph_list(&graphs, generation_type, &self.model)?
                     }
                 };
@@ -4284,31 +4259,31 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, process::Command};
+    use std::fs;
+    use std::process::Command;
 
+    use crate::commands::generate::ProcessArgs;
+    use crate::commands::set::{KvPair, ModelSetValue};
     use crate::{OneShot, StateLoadOption, DEFAULT_RUNTIME_SETTINGS_FILENAME, LOG_TEST_MUTEX};
-    use gammalooprs::{
-        graph::Graph,
-        initialisation::test_initialise,
-        integrands::process::{ActiveF64Backend, GaussianReferenceFunction},
-        model::ModelGammaLoopExt,
-        momentum::{Dep, ExternalMomenta, Helicity},
-        processes::{
-            process::ProcessCollection, GenerationProcessKind, GenerationProgressObserver,
-            GenerationProgressObserverGuard, GenerationProgressPhase, RaisedPropagatorScope,
-            RaisedPropagatorSignature, SelectionPolarity,
-        },
-        request_interrupt,
-        settings::global::{CompilationMode, FrozenCompilationMode},
-        settings::{
-            runtime::kinematic::{improvement::PhaseSpaceImprovementSettings, Externals},
-            KinematicsSettings, RuntimeSettings,
-        },
-        utils::{
-            load_generic_model,
-            serde_utils::{ShowDefaultsGuard, SHOWDEFAULTS},
-        },
+    use gammalooprs::graph::Graph;
+    use gammalooprs::initialisation::test_initialise;
+    use gammalooprs::integrands::process::{ActiveF64Backend, GaussianReferenceFunction};
+    use gammalooprs::model::ModelGammaLoopExt;
+    use gammalooprs::momentum::{Dep, ExternalMomenta, Helicity};
+    use gammalooprs::processes::process::ProcessCollection;
+    use gammalooprs::processes::{
+        GenerationProcessKind, GenerationProgressObserver, GenerationProgressObserverGuard,
+        GenerationProgressPhase, RaisedPropagatorScope, RaisedPropagatorSignature,
+        SelectionPolarity,
     };
+    use gammalooprs::request_interrupt;
+    use gammalooprs::settings::global::{CompilationMode, FrozenCompilationMode};
+    use gammalooprs::settings::runtime::kinematic::improvement::PhaseSpaceImprovementSettings;
+    use gammalooprs::settings::runtime::kinematic::Externals;
+    use gammalooprs::settings::{KinematicsSettings, RuntimeSettings};
+    use gammalooprs::utils::load_generic_model;
+    use gammalooprs::utils::serde_utils::ShowDefaultsGuard;
+    use gammalooprs::utils::serde_utils::SHOWDEFAULTS;
     use serde_json::Value as JsonValue;
     use spenso::shadowing::symbolica_utils::SpensoPrintSettings;
     use symbolica::atom::{Atom, AtomCore, NamespacedSymbol, Symbol};
@@ -4316,12 +4291,9 @@ mod tests {
     use symbolica::printer::PrintOptions;
     use tempfile::tempdir;
 
-    use crate::commands::{
-        display::Display,
-        generate::ProcessArgs,
-        save::SaveState,
-        set::{KvPair, ModelSetValue, ProcessSetArgs, Set, SetArgs},
-    };
+    use crate::commands::display::Display;
+    use crate::commands::save::SaveState;
+    use crate::commands::set::{ProcessSetArgs, Set, SetArgs};
 
     use super::*;
 
@@ -4469,12 +4441,12 @@ mod tests {
         let _ = UFOSymbol::from("GC_12");
         state.model = load_generic_model("sm");
         state.model_parameters = state.model.default_param_card();
-        let mut graphs = Graph::from_finalized_runtime_string(
+        let mut graphs = Graph::from_dot(
             r#"digraph model_values {
                 num=1; overall_factor=1; overall_factor_evaluated=1; projector=1;
                 A [num=1];
                 A:0 -> A:1 [particle="a", num=1, mass=0, id=0, lmb_id=0,
-                    lmb_rep="K(0,a___)", source="{ufo_order:0}", sink="{ufo_order:1}"];
+                    lmb_rep="K(0,a___)"];
             }"#,
             &state.model,
         )
@@ -4543,7 +4515,7 @@ mod tests {
 
         let graph_path =
             crate::test_workspace_root().join("tests/resources/graphs/scalar_bubble.dot");
-        let graphs = Graph::from_finalized_runtime_path(&graph_path, &state.model)
+        let graphs = Graph::from_dot_path(&graph_path, &state.model)
             .expect("scalar bubble graph fixture should load");
 
         state
@@ -4574,10 +4546,10 @@ mod tests {
 
     #[test]
     fn named_generation_records_common_settings_for_persistent_uv_exports() -> Result<()> {
-        use gammalooprs::{
-            cff::{expression::AllOrientations, surface::GammaLoopSurfaceCache},
-            uv::{export::UVForestExportSettings, UVOrchestrator},
-        };
+        use gammalooprs::cff::expression::AllOrientations;
+        use gammalooprs::cff::surface::GammaLoopSurfaceCache;
+        use gammalooprs::uv::export::UVForestExportSettings;
+        use gammalooprs::uv::UVOrchestrator;
 
         test_initialise()?;
         for (folder, source, model) in [
@@ -4600,7 +4572,7 @@ mod tests {
             let mut state = State::new_test();
             state.model = model;
             state.model_parameters = state.model.default_param_card();
-            let mut graphs = Graph::import_dot(source, &state.model)?;
+            let mut graphs = Graph::from_dot(source, &state.model)?;
             graphs.truncate(1);
             let graph_name = graphs[0].name.clone();
             for name in ["first", "second"] {
@@ -4737,9 +4709,7 @@ mod tests {
                                 let node = node?;
                                 let dot = fs::read_to_string(node.path())?;
                                 assert!(dot.contains("forest_residue_index"));
-                                for graph in
-                                    Graph::from_finalized_runtime_string(&dot, &state.model)?
-                                {
+                                for graph in Graph::from_dot(&dot, &state.model)? {
                                     exported_graph = true;
                                     expression += graph.full_numerator_atom();
                                 }
@@ -5068,7 +5038,7 @@ mod tests {
 
         let graph_path =
             crate::test_workspace_root().join("tests/resources/graphs/scalar_bubble.dot");
-        let graphs = Graph::from_finalized_runtime_path(&graph_path, &state.model)
+        let graphs = Graph::from_dot_path(&graph_path, &state.model)
             .expect("scalar bubble graph fixture should load");
         state
             .import_graphs(
@@ -5470,7 +5440,8 @@ b = 1.0
     #[test]
     fn run_history_push_with_raw_skips_quit_and_definition_commands() {
         use super::RunHistory;
-        use crate::commands::{run::Run, StartCommandsBlock};
+        use crate::commands::run::Run;
+        use crate::commands::StartCommandsBlock;
 
         let mut run_history = RunHistory::default();
         run_history.push_with_raw(
@@ -5825,6 +5796,27 @@ commands = ["quit -n"]
             let message = err.to_string();
             assert!(message.contains("cannot be migrated"));
             assert!(message.contains("regenerate the saved state"));
+            // All paths exist, but the old version must fail before either payload decodes.
+            fs::write(temp.path().join("model.json"), b"invalid model payload").unwrap();
+            fs::write(
+                temp.path().join("symbolica_state.bin"),
+                b"invalid symbolic payload",
+            )
+            .unwrap();
+            fs::create_dir(temp.path().join("processes")).unwrap();
+            let error = State::load(temp.path().to_owned(), None, None)
+                .err()
+                .expect("old state rejected before payload decoding");
+            assert_eq!(error.to_string(), message);
+            assert_eq!(
+                fs::read(temp.path().join("model.json")).unwrap(),
+                b"invalid model payload"
+            );
+            assert_eq!(
+                fs::read(temp.path().join("symbolica_state.bin")).unwrap(),
+                b"invalid symbolic payload"
+            );
+            assert!(!temp.path().join("logs").exists());
         }
     }
 
@@ -5837,10 +5829,12 @@ commands = ["quit -n"]
                 format!("version = {version}\n"),
             )
             .unwrap();
-            // Every payload is deliberately unreadable. The version guard must
-            // win before model parsing, symbolic import or positional decoding.
-            fs::write(temp.path().join("model.json"), b"invalid model").unwrap();
-            fs::write(temp.path().join("symbolica_state.bin"), b"invalid archive").unwrap();
+            fs::write(temp.path().join("model.json"), b"invalid model payload").unwrap();
+            fs::write(
+                temp.path().join("symbolica_state.bin"),
+                b"invalid symbolic payload",
+            )
+            .unwrap();
             fs::create_dir(temp.path().join("processes")).unwrap();
             fs::write(
                 temp.path().join("processes/processes.bin"),
@@ -5922,7 +5916,9 @@ commands = ["quit -n"]
         .unwrap();
 
         let err = load_state_manifest(temp.path()).unwrap_err();
-        assert!(format!("{err}").contains("regenerate the saved state"));
+        let message = err.to_string();
+        assert!(message.contains("cannot be migrated"));
+        assert!(message.contains("regenerate the saved state"));
     }
 
     #[test]
@@ -5999,12 +5995,10 @@ commands = ["quit -n"]
 
     #[test]
     fn saved_generated_process_runs_reference_acceptance_after_reload() -> Result<()> {
-        use gammalooprs::{
-            graph::GroupId,
-            settings::runtime::{
-                DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, SamplingSettings,
-                StabilityLevelSetting,
-            },
+        use gammalooprs::graph::GroupId;
+        use gammalooprs::settings::runtime::{
+            DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, SamplingSettings,
+            StabilityLevelSetting,
         };
         use symbolica::numerical_integration::Sample;
 
@@ -6019,7 +6013,7 @@ commands = ["quit -n"]
             .insert("mass_scalar_1".into(), Complex::new_re(F(1.0)));
         kite.model.apply_param_card(&kite.model_parameters)?;
         kite.import_graphs(
-            Graph::import_dot(
+            Graph::from_dot(
                 &std::fs::read_to_string(
                     crate::test_workspace_root().join("tests/resources/graphs/massive_kite.dot"),
                 )?,
@@ -6095,7 +6089,7 @@ rotation_axis = [{type = "x"}, {type = "y"}]
         cut.model = kite.model.clone();
         cut.model_parameters = cut.model.default_param_card();
         cut.import_graphs(
-            Graph::import_dot(
+            Graph::from_dot(
                 r#"digraph sampling_cut_bubble {
                     final_state="scalar_1,scalar_1";
                     num=1; edge [pdg=1001]; node [num=1];
@@ -6413,7 +6407,11 @@ radial_profile = { kind = "lu_h", approximation = "log_logistic", scale = 2.0, s
                             slot_workspace_path(&full.workspace_path, &meta).join("settings.toml"),
                             slot_workspace_path(&partial, &meta).join("settings.toml"),
                         )?;
-                        let process = loaded.process_list.get_integrand_mut(0, "default")?.clone();
+                        // The command prepared its own copy and left the loaded source
+                        // cold; the direct engine call and the draws below need it warm.
+                        let process = loaded.process_list.get_integrand_mut(0, "default")?;
+                        process.warm_up(&loaded.model)?;
+                        let process = process.clone();
                         let settings = process.get_settings().clone();
                         let mut slot = IntegrationSlot::new(
                             meta,
@@ -6639,7 +6637,7 @@ iterative_orientation_optimization = false
         let mut state = State::new_test();
         state.model = load_generic_model("scalars");
         state.model_parameters = state.model.default_param_card();
-        let graphs = Graph::from_finalized_runtime_path(
+        let graphs = Graph::from_dot_path(
             crate::test_workspace_root().join("tests/resources/graphs/scalar_bubble.dot"),
             &state.model,
         )?;
@@ -6825,7 +6823,7 @@ helicities = [0, 0]
             } else {
                 (" lmb_id=0", "")
             };
-            graphs.extend(Graph::import_dot(
+            graphs.extend(Graph::from_dot(
                 &format!(
                     "digraph {name} {{
                         graph [{group}]
@@ -6893,7 +6891,7 @@ helicities = [0, 0]
             "../../../assets/models/json/scalars/scalars_2p_3p.json"
         ))?;
         state.model_parameters = state.model.default_param_card();
-        let mut graphs = Graph::import_dot(
+        let mut graphs = Graph::from_dot(
             include_str!("../../../tests/resources/graphs/mass_approach_scalar_self_energy.dot"),
             &state.model,
         )?;
@@ -7254,7 +7252,7 @@ helicities = [0, 0]
         assert!(!state
             .model_parameters
             .contains_key(&UFOSymbol::from("mass_scalar_1")));
-        let graphs = Graph::from_finalized_runtime_path(
+        let graphs = Graph::from_dot_path(
             crate::test_workspace_root().join("tests/resources/graphs/scalar_bubble.dot"),
             &state.model,
         )?;
@@ -7516,7 +7514,7 @@ helicities = [0, 0]
         let mut state = State::new_test();
         state.model = load_generic_model("scalars");
         state.model_parameters = state.model.default_param_card();
-        let graphs = Graph::from_finalized_runtime_path(
+        let graphs = Graph::from_dot_path(
             crate::test_workspace_root().join("tests/resources/graphs/scalar_bubble.dot"),
             &state.model,
         )?;
@@ -7825,7 +7823,7 @@ helicities = [0, 0]
         let mut graphs_only = State::new_test();
         graphs_only.model = load_generic_model("scalars");
         graphs_only.model_parameters = graphs_only.model.default_param_card();
-        let graphs = Graph::from_finalized_runtime_path(
+        let graphs = Graph::from_dot_path(
             crate::test_workspace_root().join("tests/resources/graphs/scalar_bubble.dot"),
             &graphs_only.model,
         )?;
@@ -7934,12 +7932,10 @@ helicities = [0, 0]
 
     #[test]
     fn summed_sampling_matches_explicit_canonical_channels() -> Result<()> {
-        use gammalooprs::{
-            graph::GroupId,
-            settings::runtime::{
-                DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, SamplingSettings,
-                StabilityLevelSetting,
-            },
+        use gammalooprs::graph::GroupId;
+        use gammalooprs::settings::runtime::{
+            DiscreteGraphSamplingSettings, DiscreteGraphSamplingType, SamplingSettings,
+            StabilityLevelSetting,
         };
         use symbolica::numerical_integration::Sample;
 
@@ -8120,14 +8116,12 @@ rotation_axis = [{type = "x"}, {type = "y"}]
         // Default selected-LMB sampling must be converted at the same boundary
         // as the reference overlay. Compare both targets to an independently
         // reconstructed raw point, including the nonzero external shift.
-        use gammalooprs::{
-            integrands::process::{
-                sampling::context::SamplingMapContext, GraphTerm, MomentumSpaceEvaluationInput,
-                ProcessIntegrand, ProcessIntegrandImpl, SamplingMapComponent,
-                SamplingMapDefinition, SamplingMapKernel,
-            },
-            momentum::ThreeMomentum,
+        use gammalooprs::integrands::process::sampling::context::SamplingMapContext;
+        use gammalooprs::integrands::process::{
+            GraphTerm, MomentumSpaceEvaluationInput, ProcessIntegrand, ProcessIntegrandImpl,
+            SamplingMapComponent, SamplingMapDefinition, SamplingMapKernel,
         };
+        use gammalooprs::momentum::ThreeMomentum;
         let mut settings = integrand.get_settings().clone();
         let mut parameterization = settings.sampling.get_parameterization_settings().unwrap();
         parameterization

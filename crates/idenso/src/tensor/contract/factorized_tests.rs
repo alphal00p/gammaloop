@@ -1,3 +1,4 @@
+use crate::representations::COLOR_REPRESENTATIONS;
 use crate::shorthands::chain::CHAINIFY_CALLS;
 use crate::shorthands::schoonschip::{ReductionStatus, Schoonschip, SlotContraction};
 use crate::tensor::collection::SHALLOW_BUILDS;
@@ -7,10 +8,11 @@ use crate::tensor::{
 };
 use crate::{Cookable, color_f, color_t, test_support};
 use spenso::network::library::symbolic::ETS;
+use spenso::network::parsing::AtomStructureExt;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::TensorStructure;
 use spenso::structure::partial::{PartialStructure, PartialStructureExt};
-use spenso::{g, index_symbol, trace_sym};
+use spenso::{g, index_symbol, tensor_symbol, trace_sym};
 use std::sync::{Arc, Mutex};
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder};
 use symbolica::parser::ParseSettings;
@@ -35,6 +37,51 @@ fn contract(source: &Atom) -> SymbolicTensor<PartialStructure> {
         .unwrap()
         .contract(Default::default())
         .unwrap()
+}
+
+#[test]
+fn partner_sum_fallback_completes_declined_non_colour_contractions() {
+    setup();
+    tensor_symbol!("fused_raw_routing::scope_symmetric"; Symmetric);
+    tensor_symbol!("fused_raw_routing::scope_antisymmetric"; Antisymmetric);
+    // When the component planner declines, partner-sum copying completes these
+    // non-colour contractions while a colour-only request leaves foreign tensor
+    // factors intact.
+    for source in [
+        "(x*p(1,spenso::mink(4,a))+y*p(2,spenso::mink(4,a)))*(scope_symmetric(spenso::mink(4,a),spenso::mink(4,b))+t(spenso::mink(4,a),spenso::mink(4,b)))",
+        "(p(1,spenso::mink(4,a))+p(2,spenso::mink(4,a)))*(u(spenso::mink(4,a))*scope_antisymmetric(spenso::mink(4,b),spenso::mink(4,c))+x*u(spenso::mink(4,a))*t(spenso::mink(4,b),spenso::mink(4,c)))",
+        "(x*p(1,spenso::mink(4,a))+y*p(2,spenso::mink(4,a)))*(p(3,spenso::mink(4,a))*spenso::epsilon(spenso::mink(4,b),p(4,spenso::mink(4)),p(5,spenso::mink(4)),p(6,spenso::mink(4)))+t(spenso::mink(4,a),spenso::mink(4,b)))",
+        "(p(1,spenso::mink(4,a))+p(2,spenso::mink(4,a)))*(u(spenso::mink(4,a))*spenso::charge_conjugation(spenso::bis(4,i),spenso::bis(4,j))+x*p(3,spenso::mink(4,a))*t(spenso::bis(4,i),spenso::bis(4,j)))",
+        "(0.1*p(1,spenso::mink(4,a))+p(2,spenso::mink(4,a)))*(p(3,spenso::mink(4,a))+p(4,spenso::mink(4,a)))",
+    ] {
+        let source = input(source);
+        let tensor = SymbolicTensor::<PartialStructure>::infer(source.clone()).unwrap();
+        let (result, status, _) = tensor.contract_domain(Default::default()).unwrap();
+        assert_eq!(status, ReductionStatus::Complete, "{source}");
+        assert!(
+            !result.expression.has_repeated_explicit_indices(),
+            "{source}"
+        );
+        // The colour owner may complete its own sum connections, but a
+        // colour-only request must leave every foreign tensor factor intact.
+        let colour_only = tensor
+            .contract(ContractSettings {
+                representations: Some(&*COLOR_REPRESENTATIONS),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(colour_only.expression, source, "{source}");
+        let expanded = contract(&source.expand());
+        assert!(
+            !expanded.expression.has_repeated_explicit_indices(),
+            "{source}"
+        );
+        assert_eq!(
+            result.expression.expand(),
+            expanded.expression.expand(),
+            "{source}"
+        );
+    }
 }
 
 #[test]

@@ -53,7 +53,7 @@ pub(crate) fn fixture(massless: bool) -> Result<(Graph, OwnedForestNode, OwnedFo
             "the massless OS fixture requires an exact zero quark mass"
         );
     }
-    let mut graphs = Graph::import_dot(source, &model)?;
+    let mut graphs = Graph::from_dot(source, &model)?;
     assert_eq!(graphs.len(), 1, "the OS fixture contains one graph");
     let graph = graphs.remove(0);
     let external: SuBitGraph = graph.external_filter();
@@ -1168,7 +1168,7 @@ fn actual_native_charge_mates_have_the_same_os_component_conventions() -> Result
             3,
         ),
     ] {
-        let mut graphs = Graph::import_dot(source, &crate::utils::load_generic_model("sm"))?;
+        let mut graphs = Graph::from_dot(source, &crate::utils::load_generic_model("sm"))?;
         assert_eq!(graphs.len(), 1);
         let graph = graphs.remove(0);
         let mut selected = graph.empty_subgraph::<SuBitGraph>();

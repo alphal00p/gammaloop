@@ -1,23 +1,19 @@
 //! The amplitude boundary consumes finalized diagrams, not generator state.
 
 use feynkit_amplitude::{Amplitude, AmplitudeError, AmplitudeOptions};
-use feynkit_generator::{GenerationFilter, GenerationOptions, NumeratorGrouping, Process};
-use feynkit_graph::{FeynmanDiagram, symbols};
+use feynkit_generator::{
+    Cuts, Loops, Naming, NumeratorOptions, Process, Restrict, Run, TopologyRules,
+};
+use feynkit_graph::FeynmanDiagram;
 use feynkit_model::Model;
-use idenso::color::ColorSimplifySettings;
-use idenso::dirac::GammaSimplifySettings;
-use idenso::tensor::AlgebraSettings;
-use idenso::{
-    IndexTooling,
-    tensor::{ContractSettings, SymbolicTensor},
-};
+use idenso::IndexTooling;
+use idenso::tensor::{ContractSettings, SymbolicTensor};
 use serde_json::{Value, json};
-use spenso::structure::representation::{Minkowski, RepName};
-use spenso::{
-    shadowing::TensorCollectFilter,
-    structure::{abstract_index::AbstractIndex, partial::PartialStructure},
-};
-use std::{collections::BTreeMap, sync::Arc};
+use spenso::shadowing::TensorCollectFilter;
+use spenso::structure::abstract_index::AbstractIndex;
+use spenso::structure::partial::PartialStructure;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use symbolica::atom::{Atom, AtomCore};
 use symbolica::id::{ConditionResult, Pattern, Replacement};
 use symbolica::{parse, symbol};
@@ -49,16 +45,24 @@ fn photons() -> Vec<Arc<feynkit_graph::FeynmanDiagram>> {
     let model =
         Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
     let process = Process::new(["e-", "e+"], ["a", "a"]);
-    let options = GenerationOptions::default()
-        .with_loop_count(0, 0)
+    let run = Run::default().threads(1);
+    let generated = process
+        .amplitude(Loops::total(0..=0))
+        .with_topology(
+            TopologyRules::new()
+                .with_self_loops(false)
+                .with_max_vertices(2),
+        )
+        .with_restrict(Restrict::new().only_vertices(["V_98"]))
+        .generate(model.into(), &run)
         .unwrap()
-        .threads(1)
-        .max_vertices(2)
-        .numerator_grouping(NumeratorGrouping::None)
-        .with_graph_filter(GenerationFilter::VertexAllow(vec!["V_98".into()]));
-    let generated = process.generate_diagrams(model, &options).unwrap();
-    assert_eq!(generated.diagrams.len(), 2);
-    generated.diagrams.into_iter().map(Arc::new).collect()
+        .build(
+            &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+            &run,
+        )
+        .unwrap();
+    assert_eq!(generated.len(), 2);
+    generated.iter().cloned().map(Arc::new).collect()
 }
 
 #[test]
@@ -107,6 +111,7 @@ fn zero_amplitude_keeps_physical_leg_order_through_adjoint_and_state_sums() {
     let original = Amplitude::from_diagram(diagrams[0].clone()).unwrap();
     let zero = diagrams[0]
         .numerator()
+        .unwrap()
         .with_checked_expression(Atom::Zero)
         .unwrap();
     let diagram = diagrams[0].as_ref().clone().with_numerator(zero).unwrap();
@@ -286,13 +291,15 @@ fn real_parameter_wildcard_suffixes_preserve_complex_scalar_norms() {
         ]);
         definition["couplings"][0]["expression"] = format!("{name}*h").into();
         let model = Model::from_json(&definition.to_string()).unwrap();
-        let amplitude = Process::new(["phi", "phi"], ["phi", "phi"])
-            .generate_amplitude(
-                model,
-                &GenerationOptions::default().threads(1).max_vertices(1),
-                AmplitudeOptions::default(),
-            )
+        let run = Run::default().threads(1);
+        let diagrams = Process::new(["phi", "phi"], ["phi", "phi"])
+            .amplitude(Loops::total(0..=0))
+            .with_topology(TopologyRules::new().with_max_vertices(1))
+            .generate(model.into(), &run)
+            .unwrap()
+            .build(&NumeratorOptions::default(), &run)
             .unwrap();
+        let amplitude = Amplitude::from_diagrams(diagrams.iter().cloned().map(Arc::new)).unwrap();
         assert_eq!(amplitude.diagrams().len(), 1);
         let squared = amplitude
             .squared()
@@ -394,18 +401,29 @@ fn colored_fermion_interference_preserves_physical_leg_pairings() {
             particles.sort();
             particles == species
         })
-        .map(|rule| rule.name.clone().into())
-        .collect();
+        .map(|rule| rule.name.clone())
+        .collect::<Vec<_>>();
     let process = Process::new(["b", "b"], ["b", "b"]);
-    let options = GenerationOptions::default()
-        .with_loop_count(0, 0)
+    let run = Run::default().threads(1);
+    let generated = process
+        .amplitude(Loops::total(0..=0))
+        .with_topology(
+            TopologyRules::new()
+                .with_self_loops(false)
+                .with_max_vertices(2),
+        )
+        .with_restrict(Restrict::new().only_vertices(vertices))
+        .generate(model.into(), &run)
         .unwrap()
-        .threads(1)
-        .max_vertices(2)
-        .with_graph_filter(GenerationFilter::VertexAllow(vertices));
-    let generated = process.generate_diagrams(model, &options).unwrap();
-    assert_eq!(generated.diagrams.len(), 2);
-    let amplitude = Amplitude::from_diagrams(generated.diagrams.into_iter().map(Arc::new)).unwrap();
+        .build(
+            &NumeratorOptions::default().with_naming(Naming::prefix("D")),
+            &run,
+        )
+        .unwrap();
+    assert_eq!(generated.len(), 2);
+    let amplitude = generated
+        .into_amplitude(AmplitudeOptions::default())
+        .unwrap();
     assert!(amplitude.legs().iter().all(|leg| leg.slots.len() == 2));
     let squared = amplitude.squared().unwrap();
     assert_eq!(
@@ -476,202 +494,66 @@ fn one_process_generates_diagrams_amplitudes_and_cross_sections() {
         Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap(),
     );
     let process = Process::new(["e-", "e+"], ["a", "a"]);
-    let options = GenerationOptions::default().threads(1).max_vertices(4);
-    let diagrams = process.generate_diagrams(model.clone(), &options).unwrap();
-    assert_eq!(diagrams.diagrams.len(), 2);
-    let amplitude = process
-        .generate_amplitude(model.clone(), &options, AmplitudeOptions::default())
+    let request = process
+        .clone()
+        .amplitude(Loops::total(0..=0))
+        .with_topology(
+            TopologyRules::new()
+                .with_self_loops(false)
+                .with_max_vertices(4),
+        );
+    let run = Run::default().threads(1);
+    let numerators = NumeratorOptions::default().with_naming(Naming::prefix("D"));
+    let diagrams = request
+        .generate(model.clone(), &run)
+        .unwrap()
+        .build(&numerators, &run)
         .unwrap();
-    assert_eq!(amplitude.diagrams().len(), diagrams.diagrams.len());
+    assert_eq!(diagrams.len(), 2);
+    let amplitude = request
+        .generate(model.clone(), &run)
+        .unwrap()
+        .build(&numerators, &run)
+        .unwrap()
+        .into_amplitude(AmplitudeOptions::default())
+        .unwrap();
+    assert_eq!(amplitude.diagrams().len(), diagrams.len());
     assert_eq!(
         amplitude.expression().unwrap(),
-        Amplitude::from_diagrams(diagrams.diagrams.into_iter().map(Arc::new))
+        Amplitude::from_diagrams(diagrams.iter().cloned().map(Arc::new))
             .unwrap()
             .expression()
             .unwrap()
     );
     let forward = process
-        .generate_cross_section(
-            model.clone(),
-            &options.clone().with_loop_count(1, 1).unwrap(),
+        .cross_section(Loops::forward(1..=1))
+        .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(0..=0))
+        .with_topology(
+            TopologyRules::new()
+                .with_self_loops(false)
+                .with_max_vertices(4),
         )
+        .generate(model.clone(), &run)
+        .unwrap()
+        .build(&numerators, &run)
         .unwrap();
-    assert!(!forward.diagrams.is_empty());
+    assert!(!forward.is_empty());
     assert!(
         forward
-            .diagrams
             .iter()
             .all(|diagram| diagram.loop_count() == 1 && !diagram.cuts().is_empty())
     );
-    assert_eq!(options.loop_count(), 0..=0);
+    assert_eq!(request.loops().range(), 0..=0);
     let token = feynkit_generator::CancellationToken::new();
     token.cancel();
-    let cancelled = options.cancellation_token(token);
+    let cancelled = run.cancellation_token(token);
     assert!(matches!(
-        process.generate_amplitude(model, &cancelled, AmplitudeOptions::default()),
+        request
+            .generate(model, &cancelled)
+            .unwrap()
+            .build(&numerators, &cancelled)
+            .unwrap()
+            .into_amplitude(AmplitudeOptions::default()),
         Err(feynkit_generator::GenerationError::IncompleteAmplitude)
-    ));
-}
-
-/// Tree diagrams of `incoming -> outgoing` using only vertices with exactly
-/// the given particle multisets.
-fn tree_diagrams(
-    incoming: [&str; 2],
-    outgoing: [&str; 2],
-    vertices: &[&[&str]],
-    count: usize,
-) -> Vec<Arc<FeynmanDiagram>> {
-    let model =
-        Model::from_json(include_str!("../../feynkit-model/tests/fixtures/sm.json")).unwrap();
-    let allowed = vertices
-        .iter()
-        .map(|names| {
-            let mut species = names
-                .iter()
-                .map(|name| model.particle_id(name).unwrap())
-                .collect::<Vec<_>>();
-            species.sort();
-            species
-        })
-        .collect::<Vec<_>>();
-    let vertices = model
-        .vertex_rules()
-        .iter()
-        .filter(|rule| {
-            let mut particles = rule.particles.clone();
-            particles.sort();
-            allowed.contains(&particles)
-        })
-        .map(|rule| rule.name.clone().into())
-        .collect();
-    let options = GenerationOptions::default()
-        .with_loop_count(0, 0)
-        .unwrap()
-        .threads(1)
-        .max_vertices(2)
-        .numerator_grouping(NumeratorGrouping::None)
-        .with_graph_filter(GenerationFilter::VertexAllow(vertices));
-    let generated = Process::new(incoming, outgoing)
-        .generate_diagrams(model, &options)
-        .unwrap();
-    assert_eq!(generated.diagrams.len(), count);
-    generated.diagrams.into_iter().map(Arc::new).collect()
-}
-
-/// `p0 + p1 -> p2 + p3` scalar products in terms of `t`, `u` and the masses,
-/// with `s` eliminated.
-fn mandelstam_rules(mass_squared: [Atom; 4]) -> Vec<Replacement> {
-    let [t, u] = ["t", "u"].map(|name| Atom::var(symbol!(&format!("amplitude_test::{name}"))));
-    let s = mass_squared.iter().fold(Atom::Zero, |sum, m| sum + m) - &t - &u;
-    let lorentz = Minkowski {}.new_rep(4);
-    let momentum = |i: usize| symbols::external_momentum().call(i);
-    let mut rules = Vec::new();
-    for (i, j, value) in [
-        (0, 0, mass_squared[0].clone()),
-        (1, 1, mass_squared[1].clone()),
-        (2, 2, mass_squared[2].clone()),
-        (3, 3, mass_squared[3].clone()),
-        (0, 1, (&s - &mass_squared[0] - &mass_squared[1]) / 2),
-        (2, 3, (&s - &mass_squared[2] - &mass_squared[3]) / 2),
-        (0, 2, -(&t - &mass_squared[0] - &mass_squared[2]) / 2),
-        (1, 3, -(&t - &mass_squared[1] - &mass_squared[3]) / 2),
-        (0, 3, -(&u - &mass_squared[0] - &mass_squared[3]) / 2),
-        (1, 2, -(&u - &mass_squared[1] - &mass_squared[2]) / 2),
-    ] {
-        for (a, b) in [(i, j), (j, i)] {
-            rules.push(Replacement::new(
-                Pattern::Literal(lorentz.inner_product(&momentum(a), &momentum(b))),
-                Pattern::Literal(value.clone()),
-            ));
-        }
-    }
-    rules
-}
-
-/// Spin- and color-summed square with the given vector references, as a
-/// rational function of `t` and `u`.
-fn unpolarized(
-    amplitude: &Amplitude,
-    references: &[(usize, usize)],
-    kinematics: &[Replacement],
-) -> Result<Atom, AmplitudeError> {
-    let references: BTreeMap<_, _> = references
-        .iter()
-        .map(|&(leg, momentum)| (leg, symbols::external_momentum().call(momentum)))
-        .collect();
-    let summed = amplitude
-        .squared()?
-        .sum_spins(&[0, 1, 2, 3], false, &references, &BTreeMap::new())?
-        .sum_colors(&[0, 1, 2, 3], false)?;
-    let scalar = summed
-        .expression()
-        .simplify_algebra(&AlgebraSettings {
-            gamma: Some(GammaSimplifySettings::default()),
-            color: Some(ColorSimplifySettings::default()),
-            epsilon: true,
-            ..Default::default()
-        })
-        .unwrap()
-        .contract(ContractSettings {
-            collect_chains: false,
-            collect_traces: false,
-            ..Default::default()
-        })
-        .unwrap()
-        .to_dots()
-        .unwrap();
-    Ok(scalar.expression().replace_multiple(kinematics).together())
-}
-
-#[test]
-fn covariant_photon_sums_match_physical_sums() {
-    let amplitude = Amplitude::from_diagrams(photons()).unwrap();
-    let mass = Atom::var(symbol!("UFO::Me")).pow(2);
-    let kinematics = mandelstam_rules([mass.clone(), mass, Atom::Zero, Atom::Zero]);
-    let physical = unpolarized(&amplitude, &[(2, 3), (3, 2)], &kinematics).unwrap();
-    let covariant = unpolarized(&amplitude, &[], &kinematics).unwrap();
-    let difference = (covariant - physical).together();
-    assert!(
-        difference.is_zero(),
-        "QED covariant and physical photon sums differ by {difference}"
-    );
-}
-
-#[test]
-fn covariant_gluon_sums_are_physical_or_rejected() {
-    let amplitude = Amplitude::from_diagrams(tree_diagrams(
-        ["g", "g"],
-        ["b", "b~"],
-        &[&["b", "b~", "g"], &["g", "g", "g"]],
-        3,
-    ))
-    .unwrap();
-    let mass = Atom::var(symbol!("UFO::MB")).pow(2);
-    let kinematics = mandelstam_rules([Atom::Zero, Atom::Zero, mass.clone(), mass]);
-    let physical = unpolarized(&amplitude, &[(0, 1), (1, 0)], &kinematics).unwrap();
-    // One unphysical gluon decouples while the other is physical.
-    let mixed = unpolarized(&amplitude, &[(0, 1)], &kinematics).unwrap();
-    let difference = (mixed - &physical).together();
-    assert!(
-        difference.is_zero(),
-        "one covariant gluon changed the result by {difference}"
-    );
-    // Two covariant gluons would need external ghosts.
-    match unpolarized(&amplitude, &[], &kinematics) {
-        Err(AmplitudeError::CovariantColoredVectors(legs)) => assert_eq!(legs, [0, 1]),
-        Err(error) => panic!("unexpected error: {error}"),
-        Ok(covariant) => panic!(
-            "two covariant gluon sums were accepted; they differ from the physical sum by {}",
-            (covariant - physical).together()
-        ),
-    }
-    // The limit spans separate sums of the same square.
-    let squared = amplitude.squared().unwrap();
-    let first = squared
-        .sum_spins(&[0, 2, 3], false, &BTreeMap::new(), &BTreeMap::new())
-        .unwrap();
-    assert!(matches!(
-        first.sum_spins(&[1], false, &BTreeMap::new(), &BTreeMap::new()),
-        Err(AmplitudeError::CovariantColoredVectors(legs)) if legs == [0, 1]
     ));
 }

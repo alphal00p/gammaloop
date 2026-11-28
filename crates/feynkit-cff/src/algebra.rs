@@ -16,12 +16,41 @@ impl EnergySurface {
         energy: impl Fn(EdgeId) -> Atom,
         external_energy: impl Fn(EdgeId) -> Atom,
     ) -> Atom {
-        self.energies
-            .iter()
+        Self::terms_to_atom_with(
+            &self.energies,
+            self.external_shift.iter(),
+            energy,
+            external_energy,
+        )
+    }
+
+    /// Lower borrowed energy occurrences and raw external-shift terms.
+    ///
+    /// Terms are visited in order, including duplicate energies and zero or
+    /// cancelling shift coefficients. No shift normalization is performed.
+    ///
+    /// ```
+    /// use feynkit_cff::{EdgeId, EnergySurface};
+    /// use symbolica::atom::Atom;
+    /// let edge = EdgeId::new(0);
+    /// let shifts = [(edge, 0), (edge, 1), (edge, -1)];
+    /// let atom = EnergySurface::terms_to_atom_with(
+    ///     &[edge, edge], shifts.iter().map(|(e, c)| (e, c)),
+    ///     |_| Atom::num(3), |_| Atom::num(5),
+    /// );
+    /// assert_eq!(atom, Atom::num(6));
+    /// ```
+    pub fn terms_to_atom_with<'a>(
+        energies: impl IntoIterator<Item = &'a EdgeId>,
+        external_shift: impl IntoIterator<Item = (&'a EdgeId, &'a i64)>,
+        energy: impl Fn(EdgeId) -> Atom,
+        external_energy: impl Fn(EdgeId) -> Atom,
+    ) -> Atom {
+        energies
+            .into_iter()
             .fold(Atom::Zero, |sum, edge| sum + energy(*edge))
-            + self
-                .external_shift
-                .iter()
+            + external_shift
+                .into_iter()
                 .fold(Atom::Zero, |sum, (edge, sign)| {
                     sum + Atom::num(*sign) * external_energy(*edge)
                 })
@@ -35,16 +64,44 @@ impl HSurface {
         energy: impl Fn(EdgeId) -> Atom,
         external_energy: impl Fn(EdgeId) -> Atom,
     ) -> Atom {
-        self.positive_energies
-            .iter()
+        Self::terms_to_atom_with(
+            &self.positive_energies,
+            &self.negative_energies,
+            self.external_shift.iter(),
+            energy,
+            external_energy,
+        )
+    }
+
+    /// Lower borrowed positive, negative, then raw shift terms in their given order.
+    ///
+    /// Like [`EnergySurface::terms_to_atom_with`], this retains duplicate and zero
+    /// terms without constructing a normalized external shift.
+    ///
+    /// ```
+    /// use feynkit_cff::{EdgeId, HSurface};
+    /// use symbolica::atom::Atom;
+    /// let edge = EdgeId::new(0);
+    /// let atom = HSurface::terms_to_atom_with(
+    ///     &[edge, edge], &[edge], [], |_| Atom::num(3), |_| Atom::num(5),
+    /// );
+    /// assert_eq!(atom, Atom::num(3));
+    /// ```
+    pub fn terms_to_atom_with<'a>(
+        positive_energies: impl IntoIterator<Item = &'a EdgeId>,
+        negative_energies: impl IntoIterator<Item = &'a EdgeId>,
+        external_shift: impl IntoIterator<Item = (&'a EdgeId, &'a i64)>,
+        energy: impl Fn(EdgeId) -> Atom,
+        external_energy: impl Fn(EdgeId) -> Atom,
+    ) -> Atom {
+        positive_energies
+            .into_iter()
             .fold(Atom::Zero, |sum, edge| sum + energy(*edge))
-            - self
-                .negative_energies
-                .iter()
+            - negative_energies
+                .into_iter()
                 .fold(Atom::Zero, |sum, edge| sum + energy(*edge))
-            + self
-                .external_shift
-                .iter()
+            + external_shift
+                .into_iter()
                 .fold(Atom::Zero, |sum, (edge, sign)| {
                     sum + Atom::num(*sign) * external_energy(*edge)
                 })
@@ -283,6 +340,8 @@ impl CutPropagator {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use super::*;
     use symbolica::parse;
 
@@ -325,6 +384,59 @@ mod tests {
             CffExpression::measure_normalization(1),
             -Atom::i() / (Atom::num(2) * Atom::var(Symbol::PI)).pow(3)
         );
+    }
+
+    #[test]
+    fn borrowed_lowering_preserves_duplicate_energies_and_raw_shifts() {
+        let a = EdgeId::new(0);
+        let b = EdgeId::new(1);
+        let zero = EdgeId::new(2);
+        let cancelled = EdgeId::new(3);
+        let shifted = EdgeId::new(4);
+        // Combining these coefficients as i64 would overflow before cancelling.
+        let shifts = [
+            (zero, 0),
+            (cancelled, i64::MAX),
+            (cancelled, 1),
+            (cancelled, -i64::MAX),
+            (cancelled, -1),
+            (shifted, -2),
+        ];
+        let visits = RefCell::new(Vec::new());
+        let e = |edge: EdgeId| {
+            visits.borrow_mut().push((false, edge));
+            function!(symbol!("cut_test::borrowed_E"), edge.index() as i64)
+        };
+        let p = |edge: EdgeId| {
+            visits.borrow_mut().push((true, edge));
+            function!(symbol!("cut_test::borrowed_P"), edge.index() as i64)
+        };
+        let expected = 2 * e(a) + e(b) - 2 * p(shifted);
+        visits.borrow_mut().clear();
+        let atom = EnergySurface::terms_to_atom_with(
+            &[a, a, b],
+            shifts.iter().map(|(edge, sign)| (edge, sign)),
+            e,
+            p,
+        );
+        assert_eq!(atom, expected);
+        let mut expected_visits = vec![(false, a), (false, a), (false, b)];
+        expected_visits.extend(shifts.iter().map(|(edge, _)| (true, *edge)));
+        assert_eq!(*visits.borrow(), expected_visits);
+
+        let expected = expected - e(b) - e(b);
+        visits.borrow_mut().clear();
+        let atom = HSurface::terms_to_atom_with(
+            &[a, a, b],
+            &[b, b],
+            shifts.iter().map(|(edge, sign)| (edge, sign)),
+            e,
+            p,
+        );
+        assert_eq!(atom, expected);
+        expected_visits.insert(3, (false, b));
+        expected_visits.insert(3, (false, b));
+        assert_eq!(*visits.borrow(), expected_visits);
     }
 
     #[test]

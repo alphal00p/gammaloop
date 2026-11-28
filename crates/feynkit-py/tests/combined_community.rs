@@ -341,7 +341,7 @@ fn tensor_diagram(
     let rule = model.vertex_rule_id("V_3_SCALAR_000").unwrap();
     let particle = model.particle_id("scalar_0").unwrap();
     let mut left = DiagramVertex::interaction("left", rule);
-    left.numerator = numerator.clone();
+    left.numerator = numerator.clone().into();
     let mut builder = FeynmanDiagram::builder(model.clone(), name)
         .numerator(numerator)
         .numerator_prefactor(numerator_prefactor)

@@ -3,9 +3,8 @@
 All graph weights, momentum routing, UV expansion, color/tensor reduction and
 IBP are shared APIs.  The only analytic integral input is I(1)|pole = M/eps;
 physical loop integration restores i/(16*pi**2), and a4 = gs**2/(16*pi**2).
-The SM model supplies its antighost-derivative rule UUV1 = P(3,2) in the
-ordered [ghost, antighost, vector] vertex; only the gluon gauge parameter
-is specialized here.
+The SM model supplies the canonical UFO ghost rule; only the gluon gauge
+parameter is specialized here.
 References: FeynCalcExamples/QCD/OneLoop/{Renormalization,GhGl-Gh}.
 """
 
@@ -15,6 +14,7 @@ from pathlib import Path
 from symbolica import E, S, Symbol
 from symbolica.community import hepkit as hep
 from symbolica.community.tensor import Representation, TensorExpression
+from symbolica.community.graph import Bridges
 
 model = hep.Model(Path(__file__).parents[2] / "feynkit-model/tests/fixtures/sm.json")
 spec = json.loads(model.to_json())
@@ -78,17 +78,17 @@ for pdg in (9000005, -9000005):
         ("self", [pdg], 1, 1),
     ):
         diagrams = (
-            model.process([pdg], outgoing, vertex_allow=["V_35", "V_36"])
-            .generate_diagrams(
-                loops=loops,
-                max_vertices=len(outgoing) - 1 + 2 * loops,
-                maximum_bridges=0,
-                self_energy=None,
-                tadpoles=None,
-                zero_snails=None,
-                numerator_grouping=None,
-                progress=None,
+            model.process([pdg], outgoing)
+            .amplitude(
+                loops=hep.Loops.total(loops),
+                restrict=hep.Restrict().only_vertices(["V_35", "V_36"]),
+                topology=hep.TopologyRules(
+                    max_vertices=len(outgoing) - 1 + 2 * loops,
+                    bridges=Bridges.at_most(0),
+                ),
             )
+            .generate()
+            .build(hep.NumeratorOptions(naming=hep.Naming.named("D")))
             .diagrams
         )
         assert len(diagrams) == count, (pdg, kind, len(diagrams))
@@ -163,11 +163,8 @@ for pdg in (9000005, -9000005):
             assert not scalar.matches(K(arguments))
             assert not scalar.matches(hedge(arguments))
             if not loops:
-                # -G f(A,c,barc) p_barc with all vertex momenta incoming.
-                # For an incoming ghost, p_barc=-P2 and f(b,a,c)=-f(a,b,c);
-                # for an incoming antighost, p_barc=P0 and f(b,c,a)=f(a,b,c).
                 expected_momentum = P(0, mink(D, b))
-                if pdg > 0:
+                if pdg < 0:
                     expected_momentum -= P(1, mink(D, b))
                 assert (scalar + gs * expected_momentum * color).expand() == zero
                 trees[pdg] = scalar

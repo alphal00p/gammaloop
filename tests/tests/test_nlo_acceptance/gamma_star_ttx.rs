@@ -267,7 +267,7 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
         r#"generate xs a > t t~ | a t t~ g ghG ghG~ QCD^2==0 QED^2==2 [{{{{1}}}} QCD=0]
             --numerator-grouping group_identical_graphs_up_to_scalar_rescaling
             --symmetrize-left-right-states true
-            -p {LO_PROCESS} -i {LO} --global-prefactor-num "1/2" --only-diagrams"#,
+            -p {LO_PROCESS} -i {LO} --global-prefactor-num "1/2" --only-diagrams --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0"#,
     ))?;
     cli.run_command(&format!("generate existing -p {LO_PROCESS} -i {LO}"))?;
 
@@ -285,7 +285,7 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
         case,
         GammaStarTtxCase::OsFiniteAddbackDensity | GammaStarTtxCase::OsLuSoft
     ) {
-        "--loop-momentum-bases GL0=1,2 GL1=1,4"
+        "--loop-momentum-bases GL0=4,1 GL1=3,4 GL2=4,1"
     } else {
         ""
     };
@@ -302,7 +302,7 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
             r#"generate xs a > t t~ | a t t~ g ghG ghG~ QCD^2==2 QED^2==2 [{{{{2}}}} QCD=1]
                 --numerator-grouping group_identical_graphs_up_to_scalar_rescaling
                 --symmetrize-left-right-states true
-                -p {process} -i {NLO} --global-prefactor-num "1/2" --only-diagrams {density_basis}"#,
+                -p {process} -i {NLO} --global-prefactor-num "1/2" --only-diagrams {density_basis} --filter-selfenergies true --filter-snails true --filter-tadpoles true --n-cut-blobs 1 1 --n-cut-spectators 0 0"#,
         ))?;
         cli.run_command(&format!("generate existing -p {process} -i {NLO}"))?;
     }
@@ -404,15 +404,15 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                     true
                 });
                 let (expected_sources, expected_factor, expected_cuts) = match graph.name.as_str() {
-                    "GL0" => (BTreeMap::new(), -1, 4),
-                    "GL1" => (
+                    "GL0" => (
                         BTreeMap::from([
-                            (1, (Atom::one(), Atom::num(-1))),
+                            (0, (Atom::one(), Atom::num(-1))),
                             (2, (Atom::one(), Atom::num(-1))),
                         ]),
                         -2,
                         3,
                     ),
+                    "GL1" => (BTreeMap::new(), -1, 4),
                     name => panic!("the finite-addback reference has no source for {name}"),
                 };
                 assert_eq!(grouping_sources, expected_sources);
@@ -461,9 +461,6 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                             .expect("the physical cut particle belongs to the graph model")
                             .pdg_code
                             .abs(),
-                        PossibleParticle::JustMass { .. } => {
-                            panic!("physical cuts must retain their particle identities")
-                        }
                     })
                     .collect::<Vec<_>>();
                 particles.sort_unstable();
@@ -507,8 +504,14 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                         case,
                         GammaStarTtxCase::OsFiniteAddbackDensity | GammaStarTtxCase::OsLuSoft
                     ) {
-                        // The independent densities below use the source gluon/quark
-                        // loop edge 1, and retain both vertex spectator charts.
+                        // The independent densities below use the source gluon
+                        // loop edge (4 for GL0 self-energy, 3 for GL1 vertex), and
+                        // retain both vertex spectator charts.
+                        let expected_loop_edge = match graph.name.as_str() {
+                            "GL0" => vec![4],
+                            "GL1" => vec![3],
+                            name => panic!("the finite-addback reference has no chart for {name}"),
+                        };
                         assert_eq!(
                             spinney
                                 .lmb
@@ -517,7 +520,7 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                                 .copied()
                                 .map(usize::from)
                                 .collect::<Vec<_>>(),
-                            vec![1]
+                            expected_loop_edge
                         );
                         let edges = graph
                             .paired_edges(spinney.filter())
@@ -533,10 +536,10 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                                 .map(usize::from)
                                 .collect::<BTreeSet<_>>();
                             assert!(
-                                (edges == BTreeSet::from([1, 2, 4])
-                                    && external_edges == BTreeSet::from([0, 3, 5]))
-                                    || (edges == BTreeSet::from([1, 3, 5])
-                                        && external_edges == BTreeSet::from([0, 2, 4])),
+                                (edges == BTreeSet::from([1, 2, 3])
+                                    && external_edges == BTreeSet::from([0, 4, 5]))
+                                    || (edges == BTreeSet::from([3, 4, 5])
+                                        && external_edges == BTreeSet::from([0, 1, 2])),
                                 "the vertex reference requires both native spectator charts"
                             );
                         }
@@ -624,8 +627,8 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                 GammaStarTtxCase::OsFiniteAddbackDensity | GammaStarTtxCase::OsLuSoft
             ) {
                 let expected_basis = match master.name.as_str() {
-                    "GL0" => vec![1, 2],
-                    "GL1" => vec![1, 4],
+                    "GL0" => vec![4, 1],
+                    "GL1" => vec![3, 4],
                     name => panic!("the finite-addback reference has no chart for {name}"),
                 };
                 assert_eq!(
@@ -694,8 +697,8 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
             assert_eq!(
                 masters_by_role,
                 BTreeMap::from([
-                    ("vertex", vec!["GL0".to_owned()]),
-                    ("self-energy", vec!["GL1".to_owned()]),
+                    ("self-energy", vec!["GL0".to_owned()]),
+                    ("vertex", vec!["GL1".to_owned()]),
                 ]),
                 "the finite-density oracle must cover every native master"
             );
@@ -742,7 +745,7 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                 .state
                 .resolve_process_ref(Some(&ProcessRef::Unqualified(process.to_string())))?;
             let self_energies = &role_master_names[process]["self-energy"];
-            assert_eq!(self_energies, &["GL1".to_owned()]);
+            assert_eq!(self_energies, &["GL0".to_owned()]);
             let (gluon, representatives, real_cut) = {
                 let resolved = cli.state.process_list.processes[process_id].get_integrand(NLO)?;
                 let ProcessIntegrand::CrossSection(integrand) = resolved.require_generated()?
@@ -753,8 +756,8 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                     .data
                     .graph_terms
                     .iter()
-                    .find(|term| term.graph.name == "GL1")
-                    .expect("the native source inventory retains GL1");
+                    .find(|term| term.graph.name == "GL0")
+                    .expect("the native source inventory retains GL0");
                 let gluons = term
                     .graph
                     .iter_edges_of(&term.graph.full_filter())
@@ -763,9 +766,6 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                             PossibleParticle::Particle(particle)
                             | PossibleParticle::MassOverriddenParticle { particle, .. } => {
                                 term.graph.model.particle_by_id(*particle).unwrap()
-                            }
-                            PossibleParticle::JustMass { .. } => {
-                                panic!("native QCD particle required")
                             }
                         };
                         (particle.pdg_code.abs() == 21).then_some(edge)
@@ -849,7 +849,7 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                     points: points.view(),
                     integrator_weights: None,
                     discrete_dims: None,
-                    graph_names: Some(vec![Some("GL1".to_owned()); 2]),
+                    graph_names: Some(vec![Some("GL0".to_owned()); 2]),
                     orientations: Some(vec![None; 2]),
                 },
             )?;
@@ -967,7 +967,7 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                 max_scale_exponent: -7.0,
                 seed: Some(seed),
                 output_file: Some(test_root.join(format!("lu-soft-{seed}.json"))),
-                select: Some(format!("GL1 S({gluon})")),
+                select: Some(format!("GL0 S({gluon})")),
                 per_orientation: false,
                 show_per_cut_info: true,
             })
@@ -984,7 +984,7 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
             );
             assert_eq!(profile.results_per_graph.len(), 1);
             let graph = &profile.results_per_graph[0];
-            assert_eq!(graph.graph_name, "GL1");
+            assert_eq!(graph.graph_name, "GL0");
             assert_eq!(graph.cut_definitions.len(), 3);
             assert_eq!(graph.single_limit_reports.len(), 1);
             let report = &graph.single_limit_reports[0];
@@ -1059,14 +1059,14 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
         // weights. Its adjacent physical cuts are grouped into one residue.
         for process in [on_process, NO_INTEGRATED_PROCESS] {
             assert_eq!(
-                finite_components[&(process, "GL1".to_owned())],
-                vec![BTreeSet::from([1, 2])]
+                finite_components[&(process, "GL0".to_owned())],
+                vec![BTreeSet::from([3, 4])]
             );
-            let vertex = &finite_components[&(process, "GL0".to_owned())];
+            let vertex = &finite_components[&(process, "GL1".to_owned())];
             assert_eq!(vertex.len(), 2);
             assert_eq!(
                 vertex.iter().cloned().collect::<BTreeSet<_>>(),
-                BTreeSet::from([BTreeSet::from([1, 2, 4]), BTreeSet::from([1, 3, 5])])
+                BTreeSet::from([BTreeSet::from([1, 2, 3]), BTreeSet::from([3, 4, 5])])
             );
         }
         let process_id = cli
@@ -1141,13 +1141,13 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
         let mut names = Vec::new();
         let mut points = Vec::new();
         let mut born_points = Vec::new();
-        for (graph, role, sign) in [("GL1", "self-energy", -1.0), ("GL0", "vertex", 1.0)] {
+        for (graph, role, sign) in [("GL0", "self-energy", -1.0), ("GL1", "vertex", 1.0)] {
             assert!(role_master_names[on_process][role].contains(&graph.to_owned()));
             for point in source_points {
                 names.push(graph.to_owned());
                 points.extend(point);
-                // GL1 has p-P; its representative Born chart is -p.
-                // The right GL0 insertion already has p+P.
+                // GL0 has p-P; its representative Born chart is -p.
+                // The right GL1 insertion already has p+P.
                 born_points.extend(point[3..].iter().map(|p| sign * p));
             }
         }
@@ -1241,13 +1241,13 @@ fn gamma_star_ttx_nlo_matches_reference(case: GammaStarTtxCase) -> Result<()> {
                 // Charge conjugation reverses (q,p); t(p) and the radial
                 // localization kernel are even. Sum the two independent Born
                 // charts rather than using an observed grouping multiplier.
-                let source_born = if names[index] == "GL1" {
+                let source_born = if names[index] == "GL0" {
                     born.clone() + &charge_mate_born[index % source_points.len()]
                 } else {
                     born.clone()
                 };
                 let mut cograph_density = source_born * Complex::new_re(kernel);
-                let coefficient = if names[index] == "GL0" {
+                let coefficient = if names[index] == "GL1" {
                     let left_point = vertex_left_points.row(index % source_points.len());
                     let p_squared = left_point
                         .iter()
