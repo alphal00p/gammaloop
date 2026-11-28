@@ -10,8 +10,8 @@ use std::path::PathBuf;
 
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use vakint::p_integral::factorized::{
-    ClosureValue, DIAGNOSTIC_SCHEMA_SUFFIX, FactorizedKind, evaluate_factorized_closure,
-    evaluate_factorized_ports,
+    ClosureValue, DIAGNOSTIC_SCHEMA_SUFFIX, FactorLocation, FactorizedKind,
+    evaluate_factorized_closure, evaluate_factorized_ports,
 };
 use vakint::p_integral::{FactorizedError, FactorizedNumerator};
 use vakint::{
@@ -22,8 +22,12 @@ use vakint::{
 #[path = "support/wh_fixtures.rs"]
 mod wh_fixtures;
 
-const R: &str = "gammalooprs::{scalar}::rstar_reference_mass_squared";
-const MAUX: &str = "gammalooprs::{scalar}::rstar_mass_squared";
+/// The closing mass. R* rearranges the mass before it hands the record over
+/// (lane-taylor: vakint's Taylor step is gone), so the record's one mass is
+/// `rstar_mass_squared`, the closure mass and the closing edge's mass at
+/// once; `R` and `MAUX` name it in the tests written for the two roles.
+const R: &str = "gammalooprs::{scalar}::rstar_mass_squared";
+const MAUX: &str = R;
 const DIM: &str = "gammalooprs::{}::dim";
 const EPS: &str = "gammalooprs::{}::ε";
 
@@ -284,7 +288,7 @@ fn unknown_from_vakint_in_an_insertion_is_carried_linearly() {
     let plain = value(&base, &symbolic());
     let unknown = atom("vakint::UNKNOWN(vakint::ggppss_int_53,0)");
     let mut v = base.clone();
-    v.insertions[0].coefficient = &v.insertions[0].coefficient * (Atom::num(1) + &unknown);
+    times_coefficient(&mut v, &(Atom::num(1) + &unknown));
     let got = closure(&v, &symbolic(), &v.prefactor.total());
     match got {
         Ok(got) => assert_same(
@@ -319,7 +323,7 @@ fn unknown_caller_symbol_in_an_insertion_is_carried_linearly() {
     }
     let unknown = atom("gammalooprs::UNKNOWN_m53_0");
     let mut v = base.clone();
-    v.insertions[0].coefficient = &v.insertions[0].coefficient * (Atom::num(1) + &unknown);
+    times_coefficient(&mut v, &(Atom::num(1) + &unknown));
     let got = closure(&v, &symbolic(), &v.prefactor.total()).unwrap();
     assert_same(
         &got.value,
@@ -371,9 +375,10 @@ fn a_scaleless_remainder_is_exactly_zero() {
     );
 }
 
-/// Two loops: a massless bubble of lines 1 (k1+q) and 2 (k1) between
+/// Two loops: a massless bubble of lines 1 (k1) and 2 (k1) between
 /// vertices 1 and 2, and the closing line 3 (k2) a self-loop at vertex 1:
-/// after the Taylor step the bubble has no external momentum (scaleless).
+/// the bubble has no external momentum (scaleless). lane-taylor: the record
+/// as R* hands it over after the Taylor step (line 1 was k1+q).
 fn scaleless_record_text() -> String {
     let q = "gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q";
     let mink = "spenso::{spenso::representation,spenso::self_dual}::mink";
@@ -391,7 +396,7 @@ fn scaleless_record_text() -> String {
         "edges\t5".into(),
         "edge\t0\tsource=ext\ttarget=1\thedges=-,0\tparticle=B\tline=scalar\tpower=1\tmomentum=0,0,1\t0".into(),
         "edge_factor\t0\t1".into(),
-        "edge\t1\tsource=1\ttarget=2\thedges=2,3\tparticle=s\tline=scalar\tpower=1\tmomentum=1,0,1\t0".into(),
+        "edge\t1\tsource=1\ttarget=2\thedges=2,3\tparticle=s\tline=scalar\tpower=1\tmomentum=1,0,0\t0".into(),
         "edge_factor\t1\t1".into(),
         "edge\t2\tsource=2\ttarget=1\thedges=4,5\tparticle=s\tline=scalar\tpower=1\tmomentum=1,0,0\t0".into(),
         "edge_factor\t2\t1".into(),
@@ -413,7 +418,7 @@ fn scaleless_record_text() -> String {
         "prefactor_colour\t1".into(),
         "colour_branch\tnone".into(),
         format!("closure\tedge=3\tpower=1\t{R}"),
-        format!("taylor\tdegree=2\tcompensate_mass=1\tscaled_edges=0\torders=all\t{MAUX}"),
+        "taylor\tnone".into(),
         "softs\t0".into(),
         "original_cycles\tfermion=0\tghost=0".into(),
         "depth\t2".into(),
@@ -486,6 +491,71 @@ fn never_nf_without_original_cycles() {
 // P2: linearity and scaling identities on real records
 // ===========================================================================
 
+
+// ===========================================================================
+// R*'s pre-expanded record (lane-taylor)
+// ===========================================================================
+
+/// R* writes the factors of the record's LISTED locations into the
+/// expansion numerator (the product of their graded sums) and vakint reads
+/// them THERE, not in the field. A test that changes a listed location's
+/// factor by a scalar map `f` (times a scalar, a symbol renamed) applies `f`
+/// to the numerator too: exact, the numerator is linear in each listed
+/// factor and the renaming is a renaming. Returns whether it was listed.
+fn on_listed(
+    v: &mut FactorizedNumerator,
+    location: FactorLocation,
+    f: impl Fn(&Atom) -> Atom,
+) -> bool {
+    let FactorizedKind::Closure(spec) = &mut v.kind else {
+        return false;
+    };
+    let Some(expansion) = spec.expansion.as_mut() else {
+        return false;
+    };
+    if !expansion.locations.contains(&location) {
+        return false;
+    }
+    expansion.numerator = f(&expansion.numerator);
+    true
+}
+
+/// The first insertion's coefficient times `x` (and its numerator factor).
+fn times_coefficient(v: &mut FactorizedNumerator, x: &Atom) {
+    v.insertions[0].coefficient = &v.insertions[0].coefficient * x;
+    let at = FactorLocation::Insertion(v.insertions[0].vertex);
+    on_listed(v, at, |n| n * x);
+}
+
+/// The first insertion's coefficient mapped by `f` (and its numerator factor).
+fn map_coefficient(v: &mut FactorizedNumerator, f: impl Fn(&Atom) -> Atom) {
+    v.insertions[0].coefficient = f(&v.insertions[0].coefficient);
+    let at = FactorLocation::Insertion(v.insertions[0].vertex);
+    on_listed(v, at, f);
+}
+
+/// The first insertion's coefficient SET to `c` (its numerator factor
+/// rescaled by c / the old coefficient).
+fn set_coefficient(v: &mut FactorizedNumerator, c: &Atom) {
+    let old = std::mem::replace(&mut v.insertions[0].coefficient, c.clone());
+    let at = FactorLocation::Insertion(v.insertions[0].vertex);
+    on_listed(v, at, |n| n * c * old.pow(Atom::num(-1)));
+}
+
+/// The first vertex factor that is not 1, times `x` (and its numerator
+/// factor); its id.
+fn times_vertex(v: &mut FactorizedNumerator, x: &Atom) -> usize {
+    let vertex = v
+        .vertices
+        .iter_mut()
+        .find(|x| x.factor != Atom::num(1))
+        .expect("a vertex factor");
+    vertex.factor = &vertex.factor * x;
+    let id = vertex.id;
+    on_listed(v, FactorLocation::Vertex(id), |n| n * x);
+    id
+}
+
 /// A fresh caller scalar.
 fn z() -> Atom {
     atom("caller::z")
@@ -534,12 +604,7 @@ fn z_in_a_field_scales_every_kind() {
             &format!("{name}: prefactor_scalars z"),
         );
         let mut f = v.clone();
-        let vertex = f
-            .vertices
-            .iter_mut()
-            .find(|x| x.factor != Atom::num(1))
-            .expect("a vertex factor");
-        vertex.factor = &vertex.factor * z();
+        times_vertex(&mut f, &z());
         assert_same(
             &value(&f, &symbolic()),
             &expected,
@@ -547,7 +612,7 @@ fn z_in_a_field_scales_every_kind() {
         );
         if !v.insertions.is_empty() {
             let mut i = v.clone();
-            i.insertions[0].coefficient = &i.insertions[0].coefficient * z();
+            times_coefficient(&mut i, &z());
             assert_same(
                 &value(&i, &symbolic()),
                 &expected,
@@ -608,7 +673,7 @@ fn one_over_one_plus_z_eps_is_the_truncated_product() {
         );
         if !v.insertions.is_empty() {
             let mut i = v.clone();
-            i.insertions[0].coefficient = &i.insertions[0].coefficient * &factor;
+            times_coefficient(&mut i, &factor);
             let got = value(&i, &symbolic());
             assert_same(
                 &truncate(&got, top),
@@ -633,12 +698,7 @@ fn z_scales_in_retain() {
             .value;
         assert_same(&got, &(&plain * z()), &format!("{name}: Retain argument z"));
         let mut f = v.clone();
-        let vertex = f
-            .vertices
-            .iter_mut()
-            .find(|x| x.factor != Atom::num(1))
-            .unwrap();
-        vertex.factor = &vertex.factor * z();
+        times_vertex(&mut f, &z());
         assert_same(
             &value(&f, &retain),
             &(&plain * z()),
@@ -702,7 +762,7 @@ fn two_halves_sum_to_the_whole() {
 fn a_unit_insertion_equals_its_factor_on_the_vertex() {
     let base = record("wh-k2-child-ins");
     let mut unit = base.clone();
-    unit.insertions[0].coefficient = Atom::num(1);
+    set_coefficient(&mut unit, &Atom::num(1));
     let mut merged = base.clone();
     let insertion = merged.insertions.remove(0);
     let vertex = merged
@@ -712,6 +772,22 @@ fn a_unit_insertion_equals_its_factor_on_the_vertex() {
         .unwrap();
     vertex.factor = &vertex.factor * &insertion.factor;
     vertex.rule = "V_merged".into();
+    // R*'s numerator holds the insertion's coefficient x factor: the merged
+    // vertex (its own factor times the insertion's) takes the location
+    let own = vertex.factor.clone();
+    if let FactorizedKind::Closure(spec) = &mut merged.kind
+        && let Some(expansion) = spec.expansion.as_mut()
+        && let Some(at) = expansion
+            .locations
+            .iter()
+            .position(|l| *l == FactorLocation::Insertion(insertion.vertex))
+    {
+        assert_eq!(own, insertion.factor, "the vertex's own factor is 1");
+        expansion.locations[at] = FactorLocation::Vertex(insertion.vertex);
+        expansion.locations.sort();
+        expansion.numerator =
+            &expansion.numerator * insertion.coefficient.pow(Atom::num(-1));
+    }
     let a = value(&unit, &symbolic());
     let b = value(&merged, &symbolic());
     let top = top_order(&a).min(top_order(&b));
@@ -1389,10 +1465,7 @@ fn the_settings_epsilon_under_another_name() {
     let plain = value(&base, &symbolic());
     let ours = atom("vakint::ε");
     let mut v = base.clone();
-    v.insertions[0].coefficient = v.insertions[0]
-        .coefficient
-        .replace(Atom::var(eps()))
-        .with(ours.clone());
+    map_coefficient(&mut v, |a| a.replace(Atom::var(eps())).with(ours.clone()));
     let settings = VakintSettings {
         epsilon_symbol: "ε".into(),
         ..symbolic()
@@ -1629,48 +1702,6 @@ fn inventory_producer_records() {
     inventory(&directs, false);
 }
 
-/// THE RESULT CHECK ALONE catches  and  through the public closure
-/// entry (with no validation rule for the masses' positions): an internal
-/// `Evaluation` error naming the symbol, prefix `result check: `.
-#[test]
-fn the_result_check_catches_f1_and_f3_without_a_validation_rule() {
-    let expect = |v: &FactorizedNumerator, what: &str, needle: &str| match closure(
-        v,
-        &symbolic(),
-        &v.prefactor.total(),
-    ) {
-        Err(FactorizedError::Evaluation { detail }) => {
-            assert!(
-                detail.starts_with("result check: ") && detail.contains(needle),
-                "{what}: {detail}"
-            )
-        }
-        // a later validation rule may refuse first: then not Evaluation
-        Err(e) => eprintln!("{what}: refused before the result check: {}", detail(&e)),
-        Ok(got) => panic!("{what}: accepted: {}", got.value),
-    };
-    let base = record("wh-k1-root");
-    for form in [format!("log({R})"), format!("{R}^-1"), format!("{R}^(1/2)")] {
-        let mut v = base.clone();
-        let vertex = v
-            .vertices
-            .iter_mut()
-            .find(|x| x.factor != Atom::num(1))
-            .unwrap();
-        vertex.factor = &vertex.factor * atom(&form);
-        expect(&v, &form, "vakint::closure_lambda");
-    }
-    let mut v = base.clone();
-    if let FactorizedKind::Closure(spec) = &mut v.kind {
-        spec.auxiliary_mass_squared = atom(&format!("{MAUX}*({DIM}-2)/2"));
-    }
-    expect(
-        &v,
-        "M_aux (D-2)/2",
-        "the dimension gammalooprs::dim outside a representation slot",
-    );
-}
-
 // ===========================================================================
 // the masses of a marked closure record by position and form
 // ===========================================================================
@@ -1720,11 +1751,6 @@ fn the_masses_occur_only_in_their_positions() {
     ] {
         closure_refusal(&in_vertex(&form), &r_prefix, &form);
     }
-    let m_prefix = format!(
-        "the auxiliary mass {} in vertex {vertex_id} factor: it may occur only as the taylor line's mass",
-        atom(MAUX)
-    );
-    closure_refusal(&in_vertex(MAUX), &m_prefix, "M_aux in a factor");
     let mut p = base.clone();
     let projector = p.projector.as_mut().unwrap();
     projector.tensor = &projector.tensor * atom(R);
@@ -1737,14 +1763,14 @@ fn the_masses_occur_only_in_their_positions() {
     s.prefactor.scalars = &s.prefactor.scalars * atom(MAUX);
     closure_refusal(
         &s,
-        &format!("the auxiliary mass {} in prefactor_scalars: ", atom(MAUX)),
-        "M_aux in prefactor_scalars",
+        &format!("the reference mass {} in the prefactor", atom(MAUX)),
+        "the closing mass in prefactor_scalars",
     );
     // the prefactor ARGUMENT
     match closure(&base, &symbolic(), &(base.prefactor.total() * atom(MAUX))) {
         Err(FactorizedError::NotScalar { location, detail }) => {
             assert_eq!(location, "prefactor argument");
-            assert!(detail.starts_with("the auxiliary mass "), "{detail}");
+            assert!(detail.starts_with("the reference mass "), "{detail}");
         }
         other => panic!("M_aux in the argument: {other:?}"),
     }
@@ -1950,8 +1976,10 @@ fn unknown_from_vakint_with_allow_unknowns_off_is_refused_by_the_policy() {
     // SAFETY: nextest runs each test in its own process
     unsafe { std::env::remove_var("VAKINT_ALLOW_UNKNOWN_MASTER_COEFFICIENTS") };
     let mut v = record("wh-k2-child-ins");
-    v.insertions[0].coefficient = &v.insertions[0].coefficient
-        * (Atom::num(1) + atom("vakint::UNKNOWN(vakint::ggppss_int_53,0)"));
+    times_coefficient(
+        &mut v,
+        &(Atom::num(1) + atom("vakint::UNKNOWN(vakint::ggppss_int_53,0)")),
+    );
     v.validate().unwrap();
     match closure(&v, &symbolic(), &v.prefactor.total()) {
         Err(FactorizedError::Evaluation { detail }) => assert!(
@@ -2484,10 +2512,7 @@ fn a_lookalike_settings_epsilon() {
         ..symbolic()
     };
     let mut v = base.clone();
-    v.insertions[0].coefficient = v.insertions[0]
-        .coefficient
-        .replace(Atom::var(eps()))
-        .with(look.clone());
+    map_coefficient(&mut v, |a| a.replace(Atom::var(eps())).with(look.clone()));
     let got = through_entry(&v, &v.prefactor.total(), &settings).unwrap_or_else(|e| panic!("{e}"));
     assert_same(
         &got.replace(look).with(Atom::var(eps())),
@@ -2866,7 +2891,7 @@ fn unknown_with_an_internal_name_as_master_is_refused() {
 /// One insertion coefficient of the real k2-child-ins times `extra`.
 fn k2_coefficient_times(extra: &str) -> FactorizedNumerator {
     let mut v = record("wh-k2-child-ins");
-    v.insertions[0].coefficient = &v.insertions[0].coefficient * atom(extra);
+    times_coefficient(&mut v, &atom(extra));
     v
 }
 
@@ -3259,31 +3284,14 @@ fn non_ascii_names_only_the_settings_and_symbolica_constants() {
     }
 }
 
-/// The masses by ROLE: an auxiliary mass with another name than the
-/// producer's (`caller::maux`) inside an insertion coefficient, and the
-/// reference mass in prefactor_overall of a record without original_cycles:
-/// refused; the literal 0 stays the massless lines' mass (accepted), a mass
-/// written as a zero polynomial is refused.
+/// The masses by ROLE: the closing mass in prefactor_overall of a record
+/// without original_cycles: refused; the literal 0 stays the massless lines'
+/// mass (accepted). (The auxiliary mass under another name went with
+/// vakint's Taylor step: R* rearranges the mass, a record has ONE closing
+/// mass.)
 #[test]
 fn the_masses_are_identified_by_their_role() {
     let base = record("wh-k2-child-ins");
-    let mut v = base.clone();
-    if let FactorizedKind::Closure(spec) = &mut v.kind {
-        spec.auxiliary_mass_squared = atom("caller::maux");
-    }
-    v.validate().unwrap();
-    let mut bad = v.clone();
-    bad.insertions[0].coefficient = &bad.insertions[0].coefficient * atom("caller::maux");
-    match bad.validate() {
-        Err(FactorizedError::Insertion { detail, .. }) => assert!(
-            detail.starts_with(&format!(
-                "the auxiliary mass {} in insertion ",
-                atom("caller::maux")
-            )),
-            "{detail}"
-        ),
-        other => panic!("{other:?}"),
-    }
     // R in prefactor_overall (no original_cycles: overall is free)
     let mut r = record("wh-k1-root");
     if let FactorizedKind::Closure(spec) = &mut r.kind {
@@ -3771,19 +3779,14 @@ fn the_producers_plain_scalars_are_accepted() {
     ] {
         let x = atom(name);
         let mut c = base.clone();
-        c.insertions[0].coefficient = &c.insertions[0].coefficient * &x;
+        times_coefficient(&mut c, &x);
         assert_same(
             &value(&c, &symbolic()),
             &(&plain * &x),
             &format!("{name} in the coefficient"),
         );
         let mut f = base.clone();
-        let vertex = f
-            .vertices
-            .iter_mut()
-            .find(|v| v.factor != Atom::num(1))
-            .unwrap();
-        vertex.factor = &vertex.factor * &x;
+        times_vertex(&mut f, &x);
         assert_same(
             &value(&f, &symbolic()),
             &(&plain * &x),
@@ -4044,15 +4047,6 @@ fn the_inputs_per_rule_of_the_atom_grammar() {
             Expect::Refused,
         ),
         // masses
-        (
-            "masses-1 the auxiliary mass named UFO::maux, x eps^-1 in an insertion",
-            in_field(
-                &k2_text.replace(MAUX, "UFO::maux"),
-                "insertion coefficient",
-                "UFO::maux*gammalooprs::ε^-1",
-            ),
-            Expect::Refused,
-        ),
         (
             "masses-1c control: the auxiliary mass named UFO::maux",
             parse(&k2_text.replace(MAUX, "UFO::maux")).and_then(plain),
@@ -4851,7 +4845,7 @@ fn zeta_only_at_an_integer_literal_of_at_least_two() {
     let plain = value(&base, &symbolic());
     let with = |c: &str| {
         let mut v = base.clone();
-        v.insertions[0].coefficient = &v.insertions[0].coefficient * atom(c);
+        times_coefficient(&mut v, &atom(c));
         v
     };
     for (text, expected) in [
@@ -5072,6 +5066,22 @@ fn with_insertion_at(v: &FactorizedNumerator, id: usize, coefficient: &str) -> F
         factor,
     });
     w.insertions.sort_by_key(|i| i.vertex);
+    // a LISTED vertex: R*'s numerator holds its factor, so the location
+    // becomes the insertion's (coefficient x factor) — without this the
+    // factor would enter the network twice (once as the insertion's, once in
+    // the numerator: idenso refuses the index occurring three times)
+    let coefficient = atom(coefficient);
+    if let FactorizedKind::Closure(spec) = &mut w.kind
+        && let Some(expansion) = spec.expansion.as_mut()
+        && let Some(at) = expansion
+            .locations
+            .iter()
+            .position(|l| *l == FactorLocation::Vertex(id))
+    {
+        expansion.locations[at] = FactorLocation::Insertion(id);
+        expansion.locations.sort();
+        expansion.numerator = &expansion.numerator * &coefficient;
+    }
     w
 }
 
@@ -5161,8 +5171,7 @@ fn retain_values_are_exact_products() {
     };
     expanded_equals_symbolic(&record("wh-k1-root"), "the K1 root without insertions");
     let mut ratio = k2.clone();
-    ratio.insertions[0].coefficient =
-        &ratio.insertions[0].coefficient * atom(&format!("(1+{EPS})^-1"));
+    times_coefficient(&mut ratio, &atom(&format!("(1+{EPS})^-1")));
     expanded_equals_symbolic(&ratio, "the K2 coefficient eps^-1 (1+eps)^-1");
 }
 
@@ -5900,40 +5909,20 @@ fn data_atoms_taylor_weights_epsilon_and_tensor_rules() {
         false,
         "",
     );
-    let taylor = |degree: u32, power: Option<i64>| {
-        let mut v = k1.clone();
-        if let FactorizedKind::Closure(spec) = &mut v.kind {
-            spec.taylor.as_mut().unwrap().degree = degree;
-        }
-        if let Some(p) = power {
-            let e = v
-                .edges
-                .iter_mut()
-                .find(|e| !e.is_external() && e.mass_squared.is_zero())
-                .unwrap();
-            e.power = p;
-        }
-        v.validate()
-    };
-    check("Taylor degree 3", taylor(3, None), true, "Taylor degree");
+    // lane-taylor: vakint has no Taylor step (R* hands every record over
+    // pre-expanded); the reader refuses a record that states one. The cells of
+    // the Taylor degree, the power bound of its coefficients and the orders
+    // filters went with the step (tag pre-removal/vakint-taylor).
     check(
-        "Taylor degree 2, an edge power 2^31",
-        taylor(2, Some(1 << 31)),
-        false,
-        "",
-    );
-    check(
-        "Taylor degree 2, an edge power 2^31 + 1",
-        taylor(2, Some((1 << 31) + 1)),
+        "a taylor line",
+        FactorizedNumerator::from_text(&k1_text.replacen(
+            "taylor\tnone",
+            "taylor\tdegree=2\tcompensate_mass=1\tscaled_edges=1\torders=all\tgammalooprs::{scalar}::rstar_mass_squared",
+            1,
+        ))
+        .map(|_| ()),
         true,
-        "out of range",
-    );
-    check(
-        "orders=drop0",
-        FactorizedNumerator::from_text(&k1_text.replacen("orders=all", "orders=drop0", 1))
-            .map(|_| ()),
-        true,
-        "orders=drop0 is not supported",
+        "a Taylor step: R* applies the Taylor step",
     );
     let slash = format!(
         "spenso::{{linear,spenso::tensor}}::gamma(spenso::{{spenso::representation,spenso::self_dual}}::bis(4,gammalooprs::{{spenso::index}}::hedge(90,1)),spenso::{{spenso::representation,spenso::self_dual}}::bis(4,gammalooprs::{{spenso::index}}::hedge(91,1)),gammalooprs::{{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}}::Q(0,spenso::{{spenso::representation,spenso::self_dual}}::mink({DIM})))"
@@ -6043,7 +6032,7 @@ fn convergent_mzvs_and_integer_endpoints() {
     for c in ["vakint::MZV(2)", "vakint::MZV(2,1)", "vakint::MZV(5,3)"] {
         for pole in [format!("{EPS}^-1"), format!("{EPS}^-2")] {
             let mut v = k2.clone();
-            v.insertions[0].coefficient = atom(&format!("{c}*{pole}"));
+            set_coefficient(&mut v, &atom(&format!("{c}*{pole}")));
             let r = v
                 .validate()
                 .and_then(|()| closure(&v, &symbolic(), &v.prefactor.total()).map(|_| ()));
@@ -6093,7 +6082,7 @@ fn convergent_mzvs_and_integer_endpoints() {
         let text = format!("vakint::UNKNOWN(vakint::ggppss_int_7,{k})");
         let got = std::panic::catch_unwind(move || {
             let mut v = k2.clone();
-            v.insertions[0].coefficient = &v.insertions[0].coefficient * atom(&text);
+            times_coefficient(&mut v, &atom(&text));
             v.validate().map_err(|e| e.to_string())
         });
         eprintln!("CONTRACT CASE UNKNOWN(master, {k}): {got:?}");
@@ -6149,7 +6138,7 @@ fn an_unknown_atom_is_returned_unchanged_in_numerical_mode() {
     let k2 = record("wh-k2-child-ins");
     let unknown = atom("vakint::UNKNOWN(vakint::ggppss_int_7,0)");
     let mut v = k2.clone();
-    v.insertions[0].coefficient = &v.insertions[0].coefficient * (Atom::num(1) + &unknown);
+    times_coefficient(&mut v, &(Atom::num(1) + &unknown));
     let mut numerical = site(RustRedMasterMode::Numerical);
     numerical.allow_unknown_master_coefficients = true;
     let got = closure(&v, &numerical, &v.prefactor.total());
@@ -7552,20 +7541,8 @@ fn x_cells() -> Vec<XCell> {
         },
         x_vacuum_base,
     );
-    // X9: scaled_edges cover every p(j)
-    both(
-        &mut cells,
-        "X9 scaled_edges cover every p(j)",
-        XEntry::Closure,
-        || {
-            let mut b = x_closure_base();
-            if let FactorizedKind::Closure(spec) = &mut b.0.kind {
-                spec.taylor.as_mut().unwrap().scaled_edges.clear();
-            }
-            b
-        },
-        x_closure_base,
-    );
+    // X9 (scaled_edges cover every p(j)) went with vakint's Taylor step
+    // (lane-taylor, tag pre-removal/vakint-taylor)
     // X10: a closure value carries no direct record (typed only)
     cells.push(XCell {
         rule: "X10 a closure value carries no direct record",
@@ -8422,7 +8399,6 @@ fn the_writer_agrees_with_validation() {
     let mut pre = k2.clone();
     let loops = pre.loop_edges.len();
     if let FactorizedKind::Closure(spec) = &mut pre.kind {
-        spec.taylor = None;
         spec.auxiliary_mass_squared = spec.mass_squared.clone();
     }
     for e in pre.edges.iter_mut().filter(|e| !e.is_external()) {
@@ -8575,12 +8551,9 @@ fn the_paired_crown_leg_cells() {
     init();
     let path = wh_fixtures::required_env("VAKINT_TEST_RECORD_FILE", "the paired-leg sample");
     let base = FactorizedNumerator::from_text(&wh_fixtures::read_fixture(&path)).unwrap();
-    let degree2 = |mut v: FactorizedNumerator| {
-        if let FactorizedKind::Closure(spec) = &mut v.kind {
-            spec.taylor.as_mut().unwrap().degree = 2;
-        }
-        v
-    };
+    // lane-taylor: the sample is a record as R* hands it over (pre-expanded,
+    // no Taylor step for vakint); the cells of its Taylor degree and of
+    // scaled_edges went with vakint's Taylor step
     let value_of = |label: &str, v: FactorizedNumerator| -> Result<Atom, String> {
         let r = v.validate().map_err(|e| format!("validation: {e}"));
         if let Err(e) = r {
@@ -8615,11 +8588,11 @@ fn the_paired_crown_leg_cells() {
         }
     };
     let equal = value_of(
-        "degree 2, equal momenta (p(3) on both legs)",
-        degree2(base.clone()),
+        "equal momenta (p(3) on both legs)",
+        base.clone(),
     );
     // (a) different momenta: 100013 carries p(1)
-    let mut a = degree2(base.clone());
+    let mut a = base.clone();
     let loops = a.loops();
     let leg = a.edges.iter_mut().find(|e| e.id == 100013).unwrap();
     for c in leg.momentum[loops..].iter_mut() {
@@ -8627,7 +8600,7 @@ fn the_paired_crown_leg_cells() {
     }
     leg.momentum[loops] = 1;
     let differ = value_of(
-        "degree 2, the leg 100013 carries p(1), its partner 13 p(3)",
+        "the leg 100013 carries p(1), its partner 13 p(3)",
         a,
     );
     // the paired-line rule: unequal momenta on the two legs are refused
@@ -8650,7 +8623,7 @@ fn the_paired_crown_leg_cells() {
         );
     }
     // (b) the partner 13 absent: 100013 the leg of p(3)
-    let mut b = degree2(base.clone());
+    let mut b = base.clone();
     b.edges.retain(|e| e.id != 13);
     for x in b.external_edges.iter_mut() {
         if *x == Some(13) {
@@ -8658,11 +8631,6 @@ fn the_paired_crown_leg_cells() {
         }
     }
     if let FactorizedKind::Closure(spec) = &mut b.kind {
-        for s in spec.taylor.as_mut().unwrap().scaled_edges.iter_mut() {
-            if *s == 13 {
-                *s = 100013;
-            }
-        }
         for soft in spec.softs.iter_mut() {
             if soft.edge == 13 {
                 soft.edge = 100013;
@@ -8672,31 +8640,14 @@ fn the_paired_crown_leg_cells() {
     b.ports
         .retain(|p| !p.to_canonical_string().contains("hedge(24,1)"));
     let absent = value_of(
-        "degree 2, the partner 13 absent (100013 the leg of p(3))",
+        "the partner 13 absent (100013 the leg of p(3))",
         b,
     );
     assert!(
         matches!(&absent, Err(e) if e.contains("edge 100013: an external leg with an id of at least 100000 is the second leg of a paired line, but its partner 13 is absent from the record")),
         "{absent:?}"
     );
-    // (c) 100013 also in scaled_edges
-    let mut c = degree2(base.clone());
-    if let FactorizedKind::Closure(spec) = &mut c.kind {
-        let t = spec.taylor.as_mut().unwrap();
-        t.scaled_edges.push(100013);
-        t.scaled_edges.sort();
-    }
-    let scaled = value_of("degree 2, 100013 also in scaled_edges", c);
-    if let (Ok(x), Ok(y)) = (&equal, &scaled) {
-        eprintln!(
-            "CONTRACT PAIRED with 100013 in scaled_edges vs without: the values are {}",
-            if (x - y).expand().is_zero() {
-                "EQUAL"
-            } else {
-                "DIFFERENT"
-            }
-        );
-    }
+    // (c) 100013 in scaled_edges: went with vakint's Taylor step
     // (d) the 100013 line removed, its Q still in the insertion factor
     let mut d = base.clone();
     d.edges.retain(|e| e.id != 100013);
@@ -8704,11 +8655,11 @@ fn the_paired_crown_leg_cells() {
     d.ports
         .retain(|p| !p.to_canonical_string().contains("hedge(25,1)"));
     let _ = value_of(
-        "degree 0, the 100013 line removed, Q(100013) still in the insertion factor",
+        "the 100013 line removed, Q(100013) still in the insertion factor",
         d,
     );
     // (e) the leg renumbered 100099 (no edge 99)
-    let mut e = degree2(base.clone());
+    let mut e = base.clone();
     for x in e.edges.iter_mut() {
         if x.id == 100013 {
             x.id = 100099;
@@ -8725,7 +8676,7 @@ fn the_paired_crown_leg_cells() {
         i.factor = i.factor.replace(atom("gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(100013,x__)")).with(atom("gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(100099,x__)"));
     }
     let _ = Endpoint::External;
-    let renumbered = value_of("degree 2, the leg renumbered 100099 (no edge 99)", e);
+    let renumbered = value_of("the leg renumbered 100099 (no edge 99)", e);
     assert!(
         matches!(&renumbered, Err(e) if e.contains("edge 100099: an external leg with an id of at least 100000 is the second leg of a paired line, but its partner 99 is absent from the record")),
         "{renumbered:?}"
@@ -8788,18 +8739,13 @@ fn an_inverse_vanishing_at_the_probe_point() {
                 let (v, arg) = match field {
                     "insertion coefficient" => {
                         let mut v = record("wh-k2-child-ins");
-                        v.insertions[0].coefficient = atom(&format!("{EPS}^-1*{shape_owned}"));
+                        set_coefficient(&mut v, &atom(&format!("{EPS}^-1*{shape_owned}")));
                         let a = v.prefactor.total();
                         (v, a)
                     }
                     "vertex factor" => {
                         let mut v = record("wh-k1-root");
-                        let x = v
-                            .vertices
-                            .iter_mut()
-                            .find(|x| x.factor != Atom::num(1))
-                            .unwrap();
-                        x.factor = &x.factor * atom(&shape_owned);
+                        times_vertex(&mut v, &atom(&shape_owned));
                         let a = v.prefactor.total();
                         (v, a)
                     }
@@ -9001,10 +8947,8 @@ fn paired_leg_variants() {
     use vakint::p_integral::factorized::Endpoint;
     init();
     let path = wh_fixtures::required_env("VAKINT_TEST_RECORD_FILE", "the paired-leg sample");
-    let mut base = FactorizedNumerator::from_text(&wh_fixtures::read_fixture(&path)).unwrap();
-    if let FactorizedKind::Closure(spec) = &mut base.kind {
-        spec.taylor.as_mut().unwrap().degree = 2;
-    }
+    // lane-taylor: the sample as R* hands it over (pre-expanded)
+    let base = FactorizedNumerator::from_text(&wh_fixtures::read_fixture(&path)).unwrap();
     let value = |v: &FactorizedNumerator| {
         closure(v, &symbolic(), &v.prefactor.total())
             .map(|r| r.value)
@@ -9621,12 +9565,7 @@ fn f_cells_other() -> Vec<FCell> {
             entry: e,
             field: "vertex factor x2",
             change: f_with(base, |b| {
-                let x =
-                    b.0.vertices
-                        .iter_mut()
-                        .find(|x| x.factor != Atom::num(1))
-                        .unwrap();
-                x.factor = &x.factor * Atom::num(2)
+                times_vertex(&mut b.0, &Atom::num(2));
             }),
             pred: FPred::Times("2"),
         });
@@ -9740,16 +9679,16 @@ fn f_cells_other() -> Vec<FCell> {
         c.push(FCell {
             entry: e,
             field: "insertion coefficient x2",
-            change: f_with(ib, |b| {
-                b.0.insertions[0].coefficient = &b.0.insertions[0].coefficient * Atom::num(2)
-            }),
+            change: f_with(ib, |b| times_coefficient(&mut b.0, &Atom::num(2))),
             pred: FPred::Times("2"),
         });
         c.push(FCell {
             entry: e,
             field: "insertion factor x2",
             change: f_with(ib, |b| {
-                b.0.insertions[0].factor = &b.0.insertions[0].factor * Atom::num(2)
+                b.0.insertions[0].factor = &b.0.insertions[0].factor * Atom::num(2);
+                let at = FactorLocation::Insertion(b.0.insertions[0].vertex);
+                on_listed(&mut b.0, at, |n| n * Atom::num(2));
             }),
             pred: FPred::Times("2"),
         });
@@ -9796,27 +9735,8 @@ fn f_cells_other() -> Vec<FCell> {
         change: f_with(cl, |b| set_depth(&mut b.0, 3)),
         pred: FPred::Changes,
     });
-    c.push(FCell {
-        entry: e,
-        field: "taylor degree 1 (was 2)",
-        change: f_with(cl, |b| {
-            if let FactorizedKind::Closure(s) = &mut b.0.kind {
-                s.taylor.as_mut().unwrap().degree = 1
-            }
-        }),
-        pred: FPred::Changes,
-    });
-    c.push(FCell {
-        entry: e,
-        field: "taylor compensate_mass flipped",
-        change: f_with(cl, |b| {
-            if let FactorizedKind::Closure(s) = &mut b.0.kind {
-                let t = s.taylor.as_mut().unwrap();
-                t.compensate_mass = !t.compensate_mass
-            }
-        }),
-        pred: FPred::Changes,
-    });
+    // (lane-taylor: the cells "taylor degree" and "taylor compensate_mass"
+    // went with vakint's Taylor step)
     c.push(FCell {
         entry: e,
         field: "taylor auxiliary mass another symbol",
@@ -10067,13 +9987,13 @@ fn the_direct_flow_rule_on_real_closure_records() {
         // an external leg
         if let FactorizedKind::Closure(spec) = &v.kind {
             let key = format!(
-                "externals={} taylor={}",
+                "externals={} expansion={}",
                 if spec.independent_externals {
                     "independent"
                 } else {
                     "conserved"
                 },
-                spec.taylor.is_some()
+                spec.expansion.is_some()
             );
             let loops = v.loops();
             let mut broken = None;

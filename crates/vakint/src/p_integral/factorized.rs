@@ -68,9 +68,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::coefficient::CoefficientView;
 
-pub(crate) use closure::closure_settings;
 #[cfg(test)]
-pub(crate) use closure::{FORCE_ZERO_DERIVATIVE, raised_cut_reference, record_cut_graphs};
+pub(crate) use closure::{closure_settings, raised_cut_reference, record_cut_graphs};
 pub use closure::{
     AnalyticWeight, ClosureRecordValue, ClosureValue, evaluate_factorized_closure, lower_factorized_closure_staged,
     evaluate_validated_closure, evaluate_validated_closure_linear, insertion_truncation_target,
@@ -178,21 +177,18 @@ pub struct ClosureSpec {
     /// The closing edge's mass atom as the record writes it: the REFERENCE
     /// symbol `R` (equal to that edge's `mass_squared`).
     pub mass_squared: Atom,
-    /// `M_aux²`: with a Taylor step, `R -> (1 - λ²) M_aux²` (compensate) or
-    /// `R -> M_aux²` (fixed) everywhere in the integrand; without one (a
-    /// pre-expanded sector) it equals `mass_squared`.
+    /// The closing line's mass: R* rearranges the mass before it hands the
+    /// record over (lane-taylor), so it equals `mass_squared`.
     pub auxiliary_mass_squared: Atom,
     /// Power of the closing line (equal to that edge's `power`).
     pub power: i64,
     /// `externals=independent`: every crown leg carries its own `p(j)`;
     /// momentum conservation is checked on the loop momenta only.
     pub independent_externals: bool,
-    /// `None` = a pre-expanded Taylor sector (`denominators=lambda0`): every
-    /// internal edge carries its `λ = 0` momentum.
-    pub taylor: Option<TaylorSpec>,
-    /// The caller's (R*'s) Taylor terms of a pre-expanded record (`taylor =
-    /// None` only): numerator blocks and denominator patterns, [`Expansion`].
-    /// `None` with `taylor = None`: the record is one sector as written.
+    /// R*'s Taylor terms of the record (lane-taylor: vakint has no Taylor
+    /// step; every internal edge carries its loop momentum only): the
+    /// numerator, its blocks and the denominator patterns, [`Expansion`].
+    /// `None`: the record is one sector as written (no Taylor step at all).
     pub expansion: Option<Expansion>,
     /// Informational provenance of the crown legs (`soft` lines).
     pub softs: Vec<SoftLeg>,
@@ -205,62 +201,6 @@ pub struct ClosureSpec {
     /// `(name, applied by vakint, atom)`; an `applied_by=vakint` weight must
     /// equal `prefactor_scalars`.
     pub weights: Vec<(String, bool, Atom)>,
-}
-
-/// The unapplied Taylor step of an R* remainder: the momentum `p(j)` of every
-/// external leg in `scaled_edges` becomes `λ p(j)` (in every edge momentum and
-/// every `Q(x, ..)`), the reference mass `R` becomes `(1 − λ²) M_aux²`
-/// (`compensate_mass`) or `M_aux²`, the product of factors and denominators
-/// (not the projector) is expanded to total degree `degree` in `λ`, the
-/// `orders` are kept, then `λ = 1`; the projector and `(p²)^p2_power` act
-/// after the step.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TaylorSpec {
-    pub degree: u32,
-    /// Edge ids of the external legs whose momenta are scaled (the R*
-    /// `root_edges`); together they carry every independent external momentum.
-    pub scaled_edges: Vec<usize>,
-    pub compensate_mass: bool,
-    pub orders: TaylorOrders,
-}
-
-/// Which orders in `λ` of the Taylor polynomial are kept.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TaylorOrders {
-    /// `0..=degree` (`orders=all`).
-    All,
-    /// `1..=degree` (`orders=drop0`).
-    DropZero,
-    /// The even orders `2..=degree` (`orders=drop0-odd`).
-    DropZeroOdd,
-}
-
-impl TaylorOrders {
-    /// Whether order `n` (`<= degree`) is kept.
-    pub fn keeps(self, n: u32) -> bool {
-        match self {
-            Self::All => true,
-            Self::DropZero => n >= 1,
-            Self::DropZeroOdd => n >= 2 && n.is_multiple_of(2),
-        }
-    }
-
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::DropZero => "drop0",
-            Self::DropZeroOdd => "drop0-odd",
-        }
-    }
-
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        Some(match text {
-            "all" => Self::All,
-            "drop0" => Self::DropZero,
-            "drop0-odd" => Self::DropZeroOdd,
-            _ => return None,
-        })
-    }
 }
 
 /// The Taylor terms of an R* remainder, expanded by the CALLER (R*) without
@@ -3682,7 +3622,6 @@ impl FactorizedNumerator {
                     auxiliary_mass_squared,
                     power: _,
                     independent_externals: _,
-                    taylor: _,
                     expansion,
                     softs: _,
                     original_cycles: _,
@@ -4121,11 +4060,7 @@ impl FactorizedNumerator {
         let fields = self
             .record_atoms()
             .into_iter()
-            // the expansion numerator (lane-taylor: R* writes an insertion
-            // location as coefficient × factor) carries the insertions'
-            // poles, whose order is the insertions' own: the depth raise
-            // reads it from the insertion coefficients
-            .filter(|(field, _)| !field.starts_with("insertion ") && *field != "expansion numerator")
+            .filter(|(field, _)| !field.starts_with("insertion "))
             .collect::<Vec<_>>();
         let known = epsilon.or_else(|| {
             self.insertions.iter().find_map(|i| {
@@ -4136,7 +4071,12 @@ impl FactorizedNumerator {
         let epsilon =
             known.unwrap_or_else(|| crate::utils::vakint_macros::vk_symbol!(ALLOWED_VAKINT_SYMBOL));
         for (location, atom) in fields {
-            let poles = known.is_some() || epsilon_symbol_in(atom.as_view()).is_none();
+            // the expansion numerator (lane-taylor: R* writes an insertion
+            // location as coefficient × factor) carries the insertions'
+            // poles, whose order is the insertions' own (the depth raise
+            // reads it from the insertion coefficients): the zero test only
+            let poles = location != "expansion numerator"
+                && (known.is_some() || epsilon_symbol_in(atom.as_view()).is_none());
             check_finite_expression(atom, &location, self.dimension, epsilon, poles)?;
         }
         Ok(())
@@ -4287,7 +4227,6 @@ impl FactorizedNumerator {
                     auxiliary_mass_squared,
                     power: _,
                     independent_externals: _,
-                    taylor: _,
                     expansion,
                     softs: _,
                     original_cycles: _,
@@ -5661,15 +5600,6 @@ impl FactorizedNumerator {
         let expanded = expand_compact_slash(&projector.tensor, -1);
         if expanded == projector.tensor {
             return Ok(());
-        }
-        if let FactorizedKind::Closure(spec) = &self.kind
-            && spec.taylor.is_some()
-        {
-            return Err(FactorizedError::Ports {
-                detail: "a compact slash gamma(a, b, Q(x, mink(D))) in the projector of a record \
-                         with a Taylor step (write it out, or close after the Taylor step)"
-                    .into(),
-            });
         }
         if let Some(projector) = &mut self.projector {
             projector.tensor = expanded;

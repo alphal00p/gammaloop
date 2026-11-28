@@ -1,0 +1,1 @@
+-3*UFO::{}::gs_i^2*UFO::{}::gs_minus*gammalooprs::{}::ε^(-1)*𝜋^(-2)+3/2*UFO::{}::gs_i^2*UFO::{}::gs_minus*𝜋^(-2)

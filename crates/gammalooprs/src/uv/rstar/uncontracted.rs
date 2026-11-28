@@ -131,7 +131,7 @@ use vakint::{
     p_integral::factorized::{
         ClosureRecordValue, ClosureSpec, Endpoint, FactorizedEdge, FactorizedError, FactorizedKind,
         FactorizedNumerator, FactorizedVertex, Insertion, LineKind, Prefactor, Projector, SoftLeg,
-        TaylorOrders, TaylorSpec, ValidatedRecord, evaluate_validated_closure,
+        ValidatedRecord, evaluate_validated_closure,
     },
 };
 
@@ -3294,13 +3294,6 @@ pub(super) fn declared_momenta(record: &FactorizedNumerator) -> std::result::Res
             ));
         }
     }
-    let scaled = match &record.kind {
-        FactorizedKind::Closure(ClosureSpec {
-            taylor: Some(taylor),
-            ..
-        }) => Some(taylor.scaled_edges.iter().copied().collect::<BTreeSet<_>>()),
-        _ => None,
-    };
     for leg in record
         .edges
         .iter()
@@ -3324,13 +3317,6 @@ pub(super) fn declared_momenta(record: &FactorizedNumerator) -> std::result::Res
             return Err(paired(format!(
                 "momentum {:?}, its partner {e} {:?}",
                 leg.momentum, partner.momentum
-            )));
-        }
-        if let Some(scaled) = &scaled
-            && !scaled.contains(&e)
-        {
-            return Err(paired(format!(
-                "its partner {e} is not in scaled_edges {scaled:?}"
             )));
         }
     }
@@ -4098,10 +4084,9 @@ fn build(
             })
             .collect(),
     };
-    // K1 / K2: the reference mass compensated (ChildMass::Reference); K3: an
-    // IR hard part is integrated at the fixed reference mass, every order
-    // kept, the root's compensation applied by the caller afterwards
-    let compensate_mass = !matches!(frame, Frame::IrHard { .. });
+    // R*'s Taylor step of this record (taylor_record.rs): top grade at the
+    // fixed mass for every kind (DESIGN §0)
+    let step = super::taylor_record::Step { degree, scaled_edges };
     let n_insertions = insertions.len();
     let n_externals = externals.len();
     let mut record = FactorizedNumerator {
@@ -4112,12 +4097,6 @@ fn build(
             auxiliary_mass_squared: site.auxiliary_mass_squared.clone(),
             power: 1,
             independent_externals: independent,
-            taylor: Some(TaylorSpec {
-                degree,
-                scaled_edges,
-                compensate_mass,
-                orders: TaylorOrders::All,
-            }),
             expansion: None,
             softs,
             original_cycles: Some(original_cycles),
@@ -4179,14 +4158,11 @@ fn build(
     // the record itself (taylor_record.rs): only the top grade at the fixed
     // closing mass (DESIGN §0); vakint receives the pre-expanded record
     #[cfg(test)]
-    let top_twin = (super::taylor_record::applies(&record) && taylor_mode(kind) == super::taylor_record::Mode::Compensated)
-        .then(|| {
-            let mut twin = record.clone();
-            super::taylor_record::expand(&mut twin, super::taylor_record::Mode::Top, site.epsilon).map(|s| (s, twin))
-        });
-    if super::taylor_record::applies(&record)
-        && !super::taylor_record::expand(&mut record, taylor_mode(kind), site.epsilon)?
-    {
+    let top_twin = (taylor_mode(kind) != super::taylor_record::Mode::Top).then(|| {
+        let mut twin = record.clone();
+        super::taylor_record::expand(&mut twin, &step, super::taylor_record::Mode::Top, site.epsilon).map(|s| (s, twin))
+    });
+    if !super::taylor_record::expand(&mut record, &step, taylor_mode(kind), site.epsilon)? {
         // the explicit disposition of an exact zero of R*'s Taylor step (no
         // term of the top grade survives: no record, no capture): a census
         // key per kind, on the plain and the sink leg alike
@@ -4238,7 +4214,7 @@ fn taylor_mode(kind: Kind) -> super::taylor_record::Mode {
     if kind == Kind::IrHard
         && super::taylor_record::ir_closure::route() == Some(super::taylor_record::ir_closure::Route::Old)
     {
-        return super::taylor_record::Mode::Compensated;
+        return super::taylor_record::Mode::AllGrades;
     }
     let _ = kind;
     super::taylor_record::Mode::Top

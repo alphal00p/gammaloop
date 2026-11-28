@@ -10,9 +10,9 @@ external	3	edge=12
 edges	5
 edge	5	source=ext	target=4	hedges=-,9	particle=Q	line=vector	power=1	momentum=0,1,0,0	0
 edge_factor	5	1
-edge	9	source=4	target=5	hedges=16,17	particle=Q	line=scalar	power=1	momentum=1,0,0,0	gammalooprs::{scalar}::rstar_reference_mass_squared
+edge	9	source=4	target=5	hedges=16,17	particle=Q	line=scalar	power=1	momentum=1,0,0,0	gammalooprs::{scalar}::rstar_mass_squared
 edge_factor	9	1
-edge	10	source=4	target=5	hedges=18,19	particle=Q	line=scalar	power=1	momentum=-1,1,0,0	0
+edge	10	source=4	target=5	hedges=18,19	particle=Q	line=scalar	power=1	momentum=-1,0,0,0	0
 edge_factor	10	1
 edge	11	source=5	target=ext	hedges=20,-	particle=Q	line=scalar	power=1	momentum=0,0,1,0	0
 edge_factor	11	1
@@ -33,8 +33,14 @@ prefactor_overall	1
 prefactor_scalars	1
 prefactor_colour	1
 colour_branch	none
-closure	edge=9	power=1	gammalooprs::{scalar}::rstar_reference_mass_squared
-taylor	degree=2	compensate_mass=1	scaled_edges=5,11,12	orders=all	gammalooprs::{scalar}::rstar_mass_squared
+closure	edge=9	power=1	gammalooprs::{scalar}::rstar_mass_squared
+taylor	none
+expansion	tags=1	locations=insertion:4	blocks=1	patterns=1
+tag	gammalooprs::{}::rstar_taylor_grade
+numerator	(-2*UFO::{}::gs2_i*UFO::{}::gs_minus^2*spenso::{symmetric,linear,real,spenso::tensor}::g(spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(14,1)),spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(9,1)))*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(5,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(5,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))+2*UFO::{}::gs2_i*UFO::{}::gs_minus^2*gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(5,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(14,1)))*gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(5,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(9,1))))*-27/2*gammalooprs::{}::rstar_taylor_grade^2
+block	0	gammalooprs::{}::rstar_taylor_grade^2
+pattern	0	raise=-	terms=1
+pterm	block=0	1
 softs	3
 soft	1	edge=5	role=root
 soft	2	edge=11	role=root
@@ -44,5 +50,5 @@ depth	1
 insertions	1
 insertion	4	hedges=9	cycles=0,0	1
 insertion_factor	4	(-1*UFO::{}::gs2_i*UFO::{}::gs_minus^2*spenso::{symmetric,linear,real,spenso::tensor}::g(spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(14,1)),spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(9,1)))*spenso::{symmetric,linear,scalar}::dot(gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(5,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)),gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(5,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim)))+UFO::{}::gs2_i*UFO::{}::gs_minus^2*gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(5,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(14,1)))*gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q(5,spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(9,1))))*-27
-lines	47
+lines	53
 end

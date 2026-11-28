@@ -426,10 +426,6 @@ fn record_differences(ours: &FactorizedNumerator, theirs: &FactorizedNumerator) 
                 a.independent_externals == b.independent_externals,
                 "externals".into(),
             );
-            check(
-                a.taylor == b.taylor,
-                format!("taylor {:?} vs {:?}", a.taylor, b.taylor),
-            );
             for d in super::taylor_record::fixtures::expansion_differences(&a.expansion, &b.expansion) {
                 check(false, d);
             }
@@ -597,9 +593,9 @@ fn compare_fixture_of(
     input: &str,
     value_text: &str,
 ) -> Result<()> {
-    let fixture = FactorizedNumerator::from_text(input).map_err(|e| eyre!("{what}: {e}"))?;
     // lane-taylor: the emitted record is the fixture after R*'s Taylor step
-    let (theirs, class_mass) = super::taylor_record::fixtures::pre_expanded(&fixture)?;
+    let (theirs, class_mass) =
+        super::taylor_record::fixtures::pre_expanded_text(input).map_err(|e| eyre!("{what}: {e}"))?;
     let key = record_key(&theirs);
     let mut matches = Vec::new();
     for attempt in captured.iter().filter(|a| a.kind == kind) {
@@ -866,7 +862,8 @@ fn split_matches_the_converter() {
             include_str!("testdata/u7a/k2-child-ins.input.txt"),
         ),
     ] {
-        let record = FactorizedNumerator::from_text(text).unwrap_or_else(|e| panic!("{what}: {e}"));
+        // lane-taylor: the fixture is written before R*'s Taylor step
+        let record = super::taylor_record::fixtures::pre_step(text).unwrap_or_else(|e| panic!("{what}: {e}")).0;
         assert!(!record.insertions.is_empty(), "{what}");
         for insertion in &record.insertions {
             let delta = (&insertion.coefficient * &insertion.factor).expand();
@@ -1111,7 +1108,8 @@ fn comparator_catches_mutations() {
             include_str!("testdata/u7a/k1-quick-L4-42-rr2.input.txt"),
         ),
     ] {
-        let record = FactorizedNumerator::from_text(text).unwrap();
+        // lane-taylor: the fixture as R* hands it to vakint (pre-expanded)
+        let record = super::taylor_record::fixtures::pre_expanded_text(text).unwrap().0;
         assert!(record_differences(&record, &record).is_empty(), "{what}");
         // a re-labelled copy still agrees (the label is ignored)
         let mut relabelled = record.clone();
@@ -1196,7 +1194,7 @@ fn single_root_fixture(
 ) -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
-        let theirs = FactorizedNumerator::from_text(input).map_err(|e| eyre!("{e}"))?;
+        let theirs = super::taylor_record::fixtures::pre_step(input)?.0;
         let diagram = fixture_branch(dot, &[&theirs])?;
         let (_, _, marked) = root_run(&diagram, Switch::OFF)?;
         let FactorizedKind::Closure(spec) = &theirs.kind else {
@@ -1403,9 +1401,8 @@ fn k2_child_fixture() -> Result<()> {
     with_production_piece_limit(|| -> Result<()> {
         test_initialise()?;
         let input = include_str!("testdata/u7a/k2-child.input.txt");
-        let root = FactorizedNumerator::from_text(include_str!("testdata/u7a/k1-root.input.txt"))
-            .map_err(|e| eyre!("{e}"))?;
-        let child = FactorizedNumerator::from_text(input).map_err(|e| eyre!("{e}"))?;
+        let root = super::taylor_record::fixtures::pre_step(include_str!("testdata/u7a/k1-root.input.txt"))?.0;
+        let child = super::taylor_record::fixtures::pre_step(input)?.0;
         let diagram = fixture_branch(include_str!("testdata/u7a/l2-d22.dot"), &[&root, &child])?;
         let captured = checked_run(
             "k2-child",
@@ -1648,7 +1645,7 @@ fn k1_fixture_set(
     let mut records = 0;
     for branch in branches {
         let bare = read(root.join(&branch[0]).join("input.txt"))?;
-        let bare = FactorizedNumerator::from_text(&bare).map_err(|e| eyre!("{e}"))?;
+        let bare = super::taylor_record::fixtures::pre_step(&bare)?.0;
         let diagram = fixture_branch(&dot, &[&bare])?;
         let started = std::time::Instant::now();
         let captured = checked_run(
@@ -1936,7 +1933,6 @@ fn label_field<'l>(label: &'l str, key: &str) -> Option<&'l str> {
 /// (`p2_power=0`) closing the two bispinor ports with `nu` the one open slot.
 /// The number of K3 records.
 fn k3_shapes(what: &str, graph: &Graph, captured: &[Captured]) -> Result<usize> {
-    use vakint::p_integral::factorized::TaylorOrders;
     let nu = symbol!("gammalooprs::ir_dirac_closure_nu");
     let graph_externals = graph
         .iter_edges()
@@ -1982,10 +1978,7 @@ fn k3_shapes(what: &str, graph: &Graph, captured: &[Captured]) -> Result<usize> 
         };
         // lane-taylor: R* applied the Taylor step (top grade, fixed mass): the
         // record carries its pre-expansion and no Taylor step for vakint
-        ensure!(
-            spec.taylor.is_none() && spec.expansion.is_some(),
-            "{at}: not pre-expanded by R*\n{text}"
-        );
+        ensure!(spec.expansion.is_some(), "{at}: not pre-expanded by R*\n{text}");
         let externals = record
             .external_edges
             .iter()
@@ -2152,7 +2145,7 @@ fn k3_hs_fixture() -> Result<()> {
         test_initialise()?;
         let input = include_str!("testdata/u7b/k3-hs.input.txt");
         let value = include_str!("testdata/u7b/k3-hs.value.txt");
-        let fixture = FactorizedNumerator::from_text(input).map_err(|e| eyre!("{e}"))?;
+        let fixture = super::taylor_record::fixtures::pre_step(input)?.0;
         let diagram = fixture_branch(include_str!("testdata/u7a/l3-d036.dot"), &[&fixture])?;
         let graph = diagram.to_gamma_loop_graph(None, true)?;
         uncontracted::take_no_records();
@@ -2205,7 +2198,7 @@ fn k3_dirac_fixture() -> Result<()> {
         let input = include_str!("testdata/u7b/k3-dirac.input.txt");
         let value = include_str!("testdata/u7b/k3-dirac.value.txt");
         let term1 = include_str!("testdata/u7b/k3-dirac-term1.value.txt");
-        let fixture = FactorizedNumerator::from_text(input).map_err(|e| eyre!("{e}"))?;
+        let fixture = super::taylor_record::fixtures::pre_step(input)?.0;
         let diagram = fixture_branch(include_str!("testdata/u7b/l4-d4966.dot"), &[&fixture])?;
         let graph = diagram.to_gamma_loop_graph(None, true)?;
         uncontracted::take_no_records();
@@ -2363,10 +2356,9 @@ fn k3_on_equals_off() -> Result<()> {
                     captured.len()
                 );
             }
-            let fixture = FactorizedNumerator::from_text(input).map_err(|e| eyre!("{e}"))?;
             // lane-taylor: the emitted record is the fixture after R*'s Taylor
             // step; the pre-expanded numerator is made of the factors
-            let (theirs, _) = super::taylor_record::fixtures::pre_expanded(&fixture)?;
+            let (theirs, _) = super::taylor_record::fixtures::pre_expanded_text(input)?;
             let attempt = k3_attempt(what, &captured, &record_key(&theirs))?;
             let mut ours = FactorizedNumerator::from_text(attempt.text.as_ref().unwrap())
                 .map_err(|e| eyre!("{e}"))?;

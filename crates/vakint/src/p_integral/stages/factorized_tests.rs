@@ -43,7 +43,7 @@ fn site_settings(mode: RustRedMasterMode) -> VakintSettings {
     }
 }
 
-const FIXTURES: [(&str, &str); 16] = [
+const FIXTURES: [(&str, &str); 15] = [
     (
         "Q-L2-root-Q_L2_17-id2",
         include_str!("fixtures/factorized/Q-L2-root-Q_L2_17-id2.record.txt"),
@@ -79,10 +79,6 @@ const FIXTURES: [(&str, &str); 16] = [
     (
         "Q-L2-root2-Q_L2_16-id1",
         include_str!("fixtures/factorized/Q-L2-root2-Q_L2_16-id1.record.txt"),
-    ),
-    (
-        "q-L3-child2-q_L3_07-id1",
-        include_str!("fixtures/factorized/q-L3-child2-q_L3_07-id1.record.txt"),
     ),
     (
         "q-L3-child2-q_L3_03-id1",

@@ -2,31 +2,28 @@
 //! caution on the `100000 + e` leg of a paired crown edge.
 //!
 //! The record is the K2 child record of L5 006961 id 5 that the gate binary
-//! of 0484ddd9f6 wrote (`testdata/u7a/l5-006961-id5-paired-leg.record.txt`):
-//! crown edge 13 has both ends in the child, its legs are 13 (out of vertex
-//! 4) and 100013 (into the `ct:` vertex 3), and the insertion factor at
-//! vertex 3 names `Q(100013, ..)` (the rename of pick 8). Its Taylor degree
-//! is 0, as for every record with a paired crown edge (a child or IR hard
-//! part with one has at least four legs, `local_dod <= 0`); the variants
-//! below raise it to 1 and 2 to test what a positive degree would do:
+//! of 0484ddd9f6 wrote (`testdata/u7a/l5-006961-id5-paired-leg.record.txt`,
+//! written BEFORE R*'s Taylor step): crown edge 13 has both ends in the
+//! child, its legs are 13 (out of vertex 4) and 100013 (into the `ct:` vertex
+//! 3), and the insertion factor at vertex 3 names `Q(100013, ..)` (the
+//! rename of pick 8). Its Taylor degree is 0, as for every record with a
+//! paired crown edge (a child or IR hard part with one has at least four
+//! legs, `local_dod <= 0`); the variants below raise it to 2. lane-taylor:
+//! every variant goes through R*'s Taylor step (`handed`) and is then what R*
+//! hands vakint; the cells of vakint's own Taylor step (the leg scaled like
+//! its partner through `scaled_edges`) went with that step.
 //!
-//! * the leg is scaled exactly as its partner: the record whose
-//!   `scaled_edges` also lists 100013 or lists 100013 instead of 13 has the
-//!   same value (vakint scales the momentum `p(j)` that a leg carries,
-//!   `scaled_edges` only has to cover every `p(j)`); the record with the two
-//!   legs' roles swapped (13 into vertex 3, 100013 out of vertex 4, every
-//!   `Q(13)` <-> `Q(100013)`) is REFUSED by vakint's paired-line rule (edge
-//!   `e` leaves the record, edge `100000 + e` enters it: the emitter's
-//!   form), at every degree;
+//! * the record with the two legs' roles swapped (13 into vertex 3, 100013
+//!   out of vertex 4, every `Q(13)` <-> `Q(100013)`) is REFUSED by vakint's
+//!   paired-line rule (edge `e` leaves the record, edge `100000 + e` enters
+//!   it: the emitter's form), at every degree;
 //! * an undeclared `Q(100000 + e)` (the leg's line dropped, or the factor
-//!   naming an id without a line) is REFUSED, at degree 0 and above: every
-//!   record the emitter writes has a `taylor` line, and vakint's closure
-//!   validation refuses a constant external vector with a Taylor step;
-//! * the pre-pick-8 form `Q(13)` in the insertion at vertex 3 is refused
-//!   (`not a boundary momentum of the insertion`).
+//!   naming an id without a line) and the pre-pick-8 form `Q(13)` in the
+//!   insertion at vertex 3 are refused by the emitter's guard
+//!   (`declared_momenta`);
 //! * a leg that does not mirror its partner's momentum is REFUSED by vakint's
 //!   paired-line rule (the two legs of a paired line carry one momentum); the
-//!   emitter's guard (`declared_momenta`) refuses it on the record value too.
+//!   emitter's guard refuses it on the record value too.
 
 use eyre::{Result, ensure, eyre};
 use symbolica::{
@@ -70,15 +67,6 @@ fn lines_map(text: &str, f: impl Fn(&str) -> Option<String>) -> String {
 fn with_degree(text: &str, degree: u32) -> String {
     let out = text.replace("taylor\tdegree=0\t", &format!("taylor\tdegree={degree}\t"));
     assert!(out.contains(&format!("taylor\tdegree={degree}\t")));
-    out
-}
-
-fn with_scaled(text: &str, scaled: &str) -> String {
-    let out = text.replace(
-        "\tscaled_edges=0,1,13\t",
-        &format!("\tscaled_edges={scaled}\t"),
-    );
-    assert!(out.contains(&format!("\tscaled_edges={scaled}\t")));
     out
 }
 
@@ -129,8 +117,17 @@ fn leg_dropped(text: &str) -> String {
     })
 }
 
+/// lane-taylor: the record (and every variant below) is written BEFORE R*'s
+/// Taylor step (its `taylor degree=..` line); `handed` applies R*'s step and
+/// gives the record as R* hands it to vakint (unvalidated).
+fn handed(text: &str) -> std::result::Result<FactorizedNumerator, String> {
+    super::taylor_record::fixtures::pre_expanded_text(text)
+        .map(|(value, _)| value)
+        .map_err(|e| e.to_string())
+}
+
 fn read(text: &str) -> std::result::Result<FactorizedNumerator, String> {
-    let value = FactorizedNumerator::from_text(text).map_err(|e| e.to_string())?;
+    let value = handed(text)?;
     value.validate().map_err(|e| e.to_string())?;
     Ok(value)
 }
@@ -175,82 +172,6 @@ fn refused(what: &str, result: std::result::Result<Atom, String>, needle: &str) 
     }
 }
 
-#[test]
-fn pick8_paired_leg_scales_like_its_partner_at_a_positive_degree() -> Result<()> {
-    test_initialise()?;
-    let vakint = Vakint::new()?;
-    ensure!(RECORD.contains("taylor\tdegree=0\tcompensate_mass=1\tscaled_edges=0,1,13\t"));
-    ensure!(RECORD.contains("edge\t100013\tsource=ext\ttarget=3\thedges=-,25\t"));
-    ensure!(RECORD.contains("insertion\t3\thedges=5,18,25\t"));
-    // degree 0 (the record as written); the legs swapped are refused by
-    // vakint's paired-line rule (not the emitter's form)
-    let base = evaluate(&vakint, RECORD).map_err(|e| eyre!("degree 0: {e}"))?;
-    eprintln!(
-        "PICK8 degree 0: zero={} len={}",
-        base.is_zero(),
-        base.to_string().len()
-    );
-    refused(
-        "degree 0 legs swapped",
-        evaluate(&vakint, &swapped(RECORD)),
-        "the two legs of a paired line carry one momentum",
-    )?;
-    let mut nonzero = false;
-    for degree in [1, 2] {
-        let text = with_degree(RECORD, degree);
-        let value = evaluate(&vakint, &text).map_err(|e| eyre!("degree {degree}: {e}"))?;
-        let zero = value.is_zero();
-        nonzero |= !zero;
-        let differs_from_0 = !atoms_equal(&value, &base);
-        eprintln!(
-            "PICK8 degree {degree}: zero={zero} len={} differs_from_degree_0={differs_from_0}",
-            value.to_string().len()
-        );
-        refused(
-            &format!("degree {degree} legs swapped"),
-            evaluate(&vakint, &swapped(&text)),
-            "the two legs of a paired line carry one momentum",
-        )?;
-        for (what, variant) in [
-            (
-                "scaled_edges=0,1,13,100013",
-                with_scaled(&text, "0,1,13,100013"),
-            ),
-            ("scaled_edges=0,1,100013", with_scaled(&text, "0,1,100013")),
-        ] {
-            let other =
-                evaluate(&vakint, &variant).map_err(|e| eyre!("degree {degree} {what}: {e}"))?;
-            let equal = atoms_equal(&value, &other);
-            eprintln!("PICK8 degree {degree} {what}: equal={equal}");
-            ensure!(equal, "degree {degree}: {what} differs");
-        }
-    }
-    ensure!(
-        nonzero,
-        "every positive-degree value is zero: the test shows nothing"
-    );
-    // an undeclared Q(100000 + e): refused at every degree
-    for degree in [0, 1, 2] {
-        let text = with_degree(RECORD, degree);
-        refused(
-            &format!("degree {degree} factor names Q(200013) (no line)"),
-            evaluate(&vakint, &insertion_names(&text, 200_013)),
-            "constant external vectors",
-        )?;
-        refused(
-            &format!("degree {degree} leg line 100013 dropped"),
-            evaluate(&vakint, &leg_dropped(&text)),
-            "",
-        )?;
-        refused(
-            &format!("degree {degree} pre-pick-8 Q(13) at vertex 3"),
-            evaluate(&vakint, &insertion_names(&text, 13)),
-            "not a boundary momentum of the insertion",
-        )?;
-    }
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // The emitter's guard (`uncontracted::declared_momenta`), refutation round of
 // pick 8: every momentum a record names is declared, an insertion names only
@@ -258,7 +179,7 @@ fn pick8_paired_leg_scales_like_its_partner_at_a_positive_degree() -> Result<()>
 // ---------------------------------------------------------------------------
 
 fn guard(text: &str) -> std::result::Result<(), String> {
-    let value = FactorizedNumerator::from_text(text).map_err(|e| format!("reader: {e}"))?;
+    let value = handed(text).map_err(|e| format!("reader: {e}"))?;
     uncontracted::declared_momenta(&value).map_err(|d| format!("{}: {}", d.code, d.detail))
 }
 
@@ -285,9 +206,9 @@ fn value_refused(what: &str, value: &FactorizedNumerator, code: &str) -> Result<
     }
 }
 
-/// What vakint's READER says of a text form (`from_text` validates).
+/// What vakint says of a text form as R* hands it over (validated).
 fn reader_says(what: &str, text: &str) {
-    match FactorizedNumerator::from_text(text) {
+    match read(text) {
         Ok(_) => eprintln!("PICK8 READER {what}: read"),
         Err(e) => eprintln!("PICK8 READER {what}: refused: {e:.200}"),
     }
@@ -321,48 +242,62 @@ fn pick8_guard_refuses_undeclared_and_unmirrored_legs() -> Result<()> {
             ("leg line dropped", leg_dropped(&text)),
             ("pre-pick-8 Q(13) at vertex 3", insertion_names(&text, 13)),
             ("leg momentum p(2)", leg_momentum_changed(&text)),
-            ("partner not scaled", with_scaled(&text, "0,1,100013")),
         ] {
             reader_says(&format!("degree {degree} {what}"), &form);
         }
-        let good =
-            FactorizedNumerator::from_text(&text).map_err(|e| eyre!("degree {degree}: {e}"))?;
+        let good = read(&text).map_err(|e| eyre!("degree {degree}: {e}"))?;
         guard_value(&good).map_err(|e| eyre!("degree {degree}: {e}"))?;
         // vakint's reader refuses the swapped form (its paired-line rule); the
         // guard is checked on the unvalidated value: it is not the emitter's
         // form either (100000 + e is always the INCOMING leg)
-        let read = FactorizedNumerator::from_text(&swapped(&text));
+        let refused = read(&swapped(&text));
         ensure!(
-            read.as_ref().is_err_and(|e| e
-                .to_string()
+            refused.as_ref().is_err_and(|e| e
                 .contains("the two legs of a paired line carry one momentum")),
-            "degree {degree} swapped: vakint's reader did not refuse it: {:?}",
-            read.map(|_| ())
+            "degree {degree} swapped: vakint did not refuse it: {:?}",
+            refused.map(|_| ())
         );
-        let swapped_value = FactorizedNumerator::parse_text(&swapped(&text))
-            .map_err(|e| eyre!("degree {degree} swapped: {e}"))?;
+        let swapped_value = super::taylor_record::fixtures::pre_step(&swapped(&text))
+            .map_err(|e| eyre!("degree {degree} swapped: {e}"))?
+            .0;
         value_refused(
             &format!("degree {degree} legs swapped"),
             &swapped_value,
             "paired_leg",
         )?;
-        value_refused(
-            &format!("degree {degree} Q(200013)"),
-            &renamed_in_insertions(&good, 100_013, 200_013),
-            "undeclared_momentum",
-        )?;
-        let mut dropped = good.clone();
-        dropped.edges.retain(|edge| edge.id != 100_013);
-        value_refused(
-            &format!("degree {degree} leg line dropped"),
-            &dropped,
-            "undeclared_momentum",
-        )?;
-        value_refused(
-            &format!("degree {degree} pre-pick-8 Q(13) at vertex 3"),
-            &renamed_in_insertions(&good, 100_013, 13),
-            "insertion_momentum",
-        )?;
+        // lane-taylor: R*'s step truncates the insertion at the degree; at
+        // degree 0 its Q(100013) term (grade 1) is gone from the record, so
+        // the renaming and dropping cases have nothing to act on (at degree 2 the
+        // insertion is a listed location and keeps its factor as written)
+        let renames = renamed_in_insertions(&good, 100_013, 200_013) != good;
+        ensure!(
+            renames || degree == 0,
+            "degree {degree}: the handed record names no Q(100013) in an insertion"
+        );
+        if renames {
+            value_refused(
+                &format!("degree {degree} Q(200013)"),
+                &renamed_in_insertions(&good, 100_013, 200_013),
+                "undeclared_momentum",
+            )?;
+        }
+        // (likewise the dropped leg line: at degree 0 nothing names it)
+        if renames {
+            let mut dropped = good.clone();
+            dropped.edges.retain(|edge| edge.id != 100_013);
+            value_refused(
+                &format!("degree {degree} leg line dropped"),
+                &dropped,
+                "undeclared_momentum",
+            )?;
+        }
+        if renames {
+            value_refused(
+                &format!("degree {degree} pre-pick-8 Q(13) at vertex 3"),
+                &renamed_in_insertions(&good, 100_013, 13),
+                "insertion_momentum",
+            )?;
+        }
         let mut moved = good.clone();
         for edge in moved.edges.iter_mut().filter(|edge| edge.id == 100_013) {
             edge.momentum = vec![0, 0, 0, 1, 0];
@@ -372,17 +307,8 @@ fn pick8_guard_refuses_undeclared_and_unmirrored_legs() -> Result<()> {
             &moved,
             "paired_leg",
         )?;
-        let mut unscaled = good.clone();
-        if let FactorizedKind::Closure(spec) = &mut unscaled.kind
-            && let Some(taylor) = &mut spec.taylor
-        {
-            taylor.scaled_edges = vec![0, 1, 100_013];
-        }
-        value_refused(
-            &format!("degree {degree} partner not scaled"),
-            &unscaled,
-            "paired_leg",
-        )?;
+        // (lane-taylor: the "partner not scaled" case is gone with vakint's
+        // Taylor step: the record carries no scaled legs, R*'s step does)
     }
     Ok(())
 }

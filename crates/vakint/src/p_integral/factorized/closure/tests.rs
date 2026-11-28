@@ -5,14 +5,22 @@
 //! the v3 text form.
 //!
 //! The reference is independent of the entry's route: idenso contracts the
-//! WHOLE numerator (the same production chain), the Taylor step is
-//! symbolica's `series` of the full integrand (scaled momenta and the mass
-//! substitution applied to the contracted scalar, every denominator a symbol
-//! `a_e + B λ + C λ²`), each denominator pattern goes through the PUBLIC
+//! WHOLE numerator (the same production chain), every denominator a symbol
+//! `a_e`, each denominator pattern goes through the PUBLIC
 //! `Vakint::tensor_reduce`, is cut by hand and closed by the ORDINARY
-//! `MassiveClosure::evaluate` (the entry: graded blocks, binomial den series,
-//! memoised coefficient reduction, `RemainderBoundary` direct lowering).
-//! RustRed only, FORM at a path that does not exist.
+//! `MassiveClosure::evaluate` (the entry: memoised coefficient reduction,
+//! `RemainderBoundary` direct lowering). RustRed only, FORM at a path that
+//! does not exist.
+//!
+//! lane-taylor: vakint has no Taylor step and no mass rearrangement (R* hands
+//! every record over pre-expanded, `uv/rstar/taylor_record.rs` in
+//! gammalooprs; the old code is at the tag `pre-removal/vakint-taylor`). The
+//! hand-built remainders are therefore the λ⁰ records: their internal lines
+//! carry the loop momenta only (the external momentum enters at vertex 1 and
+//! leaves at vertex 2), the closing line at its own mass. The tests of the
+//! Taylor step itself (degrees, orders filters, compensation, scaled edges)
+//! were deleted with it; R*'s step is tested in gammalooprs
+//! (`taylor_record_tests`) against the values vakint's step gave.
 
 use std::collections::BTreeMap;
 
@@ -22,7 +30,7 @@ use symbolica::function;
 use super::super::vacuum::map_to_vakint_vacuum;
 use super::super::{
     ClosureSpec, Endpoint, FactorizedEdge, FactorizedError, FactorizedKind, FactorizedNumerator,
-    FactorizedVertex, LineKind, Prefactor, Projector, TaylorOrders, TaylorSpec,
+    FactorizedVertex, LineKind, Prefactor, Projector,
     contract_with_idenso,
 };
 use super::*;
@@ -126,14 +134,6 @@ fn vertex(id: usize, factor: &str) -> FactorizedVertex {
     }
 }
 
-fn taylor(degree: u32, scaled_edges: Vec<usize>, compensate: bool) -> Option<TaylorSpec> {
-    Some(TaylorSpec {
-        degree,
-        scaled_edges,
-        compensate_mass: compensate,
-        orders: TaylorOrders::All,
-    })
-}
 
 #[allow(clippy::too_many_arguments)]
 fn record(
@@ -145,7 +145,6 @@ fn record(
     ports: Vec<Atom>,
     projector: Option<Projector>,
     closing: usize,
-    taylor: Option<TaylorSpec>,
     independent: bool,
 ) -> FactorizedNumerator {
     edges.sort_by_key(|e| e.id);
@@ -161,11 +160,9 @@ fn record(
             loop_edges[i] = Some(edge.id);
         }
     }
-    let auxiliary = if taylor.is_some() {
-        atom(MAUX)
-    } else {
-        atom(R)
-    };
+    // lane-taylor: no Taylor step in vakint, so no auxiliary mass: the closing
+    // line at its own mass
+    let auxiliary = atom(R);
     FactorizedNumerator {
         label: label.into(),
         kind: FactorizedKind::Closure(ClosureSpec {
@@ -174,7 +171,6 @@ fn record(
             auxiliary_mass_squared: auxiliary,
             power,
             independent_externals: independent,
-            taylor,
             expansion: None,
             softs: Vec::new(),
             original_cycles: Some((0, 0)),
@@ -208,13 +204,13 @@ fn root_projector() -> Option<Projector> {
 /// L2 root remainder: the sunrise with the closing line 3 (k2, massive),
 /// q through line 1 (k1 + q); vertex 1 carries `q1^mu (q1.q3)`, vertex 2
 /// `q2^nu`, closed by `g(mu, nu) / p^2`.
-fn l2_root(degree: u32, compensate: bool) -> FactorizedNumerator {
+fn l2_root() -> FactorizedNumerator {
     record(
-        &format!("L2 root w={degree} compensate={compensate}"),
+        "L2 root",
         2,
         vec![Some(20)],
         vec![
-            line(1, 1, 2, &[1, 0, 1], "0"),
+            line(1, 1, 2, &[1, 0, 0], "0"),
             line(2, 1, 2, &[-1, 1, 0], "0"),
             line(3, 2, 1, &[0, 1, 0], R),
             leg(20, 1, true, &[0, 0, 1]),
@@ -235,20 +231,19 @@ fn l2_root(degree: u32, compensate: bool) -> FactorizedNumerator {
         vec![atom(&hedge(120)), atom(&hedge(121))],
         root_projector(),
         3,
-        taylor(degree, vec![20, 21], compensate),
         false,
     )
 }
 
 /// L2 child: the same graph with two INDEPENDENT crown momenta (p1 into vertex
 /// 1, p2 into vertex 2, line 1 = k1 + p1), the two Lorentz ports open.
-fn l2_child(degree: u32) -> FactorizedNumerator {
+fn l2_child() -> FactorizedNumerator {
     record(
-        &format!("L2 child w={degree}"),
+        "L2 child",
         2,
         vec![Some(20), Some(21)],
         vec![
-            line(1, 1, 2, &[1, 0, 1, 0], "0"),
+            line(1, 1, 2, &[1, 0, 0, 0], "0"),
             line(2, 1, 2, &[-1, 1, 0, 0], "0"),
             line(3, 2, 1, &[0, 1, 0, 0], R),
             leg(20, 1, true, &[0, 0, 1, 0]),
@@ -271,19 +266,18 @@ fn l2_child(degree: u32) -> FactorizedNumerator {
         vec![atom(&hedge(120)), atom(&hedge(121))],
         None,
         3,
-        taylor(degree, vec![20, 21], true),
         true,
     )
 }
 
 /// L3 root remainder: the tetrahedron, closing line 3 (k3), q through line 1.
-fn l3_root(degree: u32) -> FactorizedNumerator {
+fn l3_root() -> FactorizedNumerator {
     record(
-        &format!("L3 root w={degree}"),
+        "L3 root",
         3,
         vec![Some(20)],
         vec![
-            line(1, 1, 2, &[1, 0, 0, 1], "0"),
+            line(1, 1, 2, &[1, 0, 0, 0], "0"),
             line(2, 2, 3, &[0, 1, 0, 0], "0"),
             line(3, 3, 1, &[0, 0, 1, 0], R),
             line(4, 1, 4, &[-1, 0, 1, 0], "0"),
@@ -309,20 +303,19 @@ fn l3_root(degree: u32) -> FactorizedNumerator {
         vec![atom(&hedge(120)), atom(&hedge(121))],
         root_projector(),
         3,
-        taylor(degree, vec![20, 21], true),
         false,
     )
 }
 
 /// L4 root remainder: the tetrahedron with line 2 split into a bubble
 /// (2: k2 - k4, 7: k4), closing line 3 (k3).
-fn l4_root(degree: u32) -> FactorizedNumerator {
+fn l4_root() -> FactorizedNumerator {
     record(
-        &format!("L4 root w={degree}"),
+        "L4 root",
         4,
         vec![Some(20)],
         vec![
-            line(1, 1, 2, &[1, 0, 0, 0, 1], "0"),
+            line(1, 1, 2, &[1, 0, 0, 0, 0], "0"),
             line(2, 2, 3, &[0, 1, 0, -1, 0], "0"),
             line(7, 2, 3, &[0, 0, 0, 1, 0], "0"),
             line(3, 3, 1, &[0, 0, 1, 0, 0], R),
@@ -349,7 +342,6 @@ fn l4_root(degree: u32) -> FactorizedNumerator {
         vec![atom(&hedge(120)), atom(&hedge(121))],
         root_projector(),
         3,
-        taylor(degree, vec![20, 21], true),
         false,
     )
 }
@@ -393,7 +385,6 @@ fn l2_sector() -> FactorizedNumerator {
         vec![atom(&hedge(120)), atom(&hedge(121))],
         root_projector(),
         3,
-        None,
         false,
     );
     value.edges[0].power = 2;
@@ -450,7 +441,6 @@ fn reference(value: &FactorizedNumerator, routing: &[(&str, &str)]) -> Atom {
         unreachable!()
     };
     let loops = value.loops();
-    let lambda = Atom::var(symbolica::symbol!("reference_lambda"));
     let epsilon = Atom::var(crate::utils::vakint_macros::vk_symbol!(
         &settings.epsilon_symbol
     ));
@@ -461,40 +451,14 @@ fn reference(value: &FactorizedNumerator, routing: &[(&str, &str)]) -> Atom {
         network *= &projector.tensor;
     }
     let contracted = contract_with_idenso(&network, false).unwrap();
-    let mut scalar = map_to_vakint_vacuum(value, &contracted)
+    let scalar = map_to_vakint_vacuum(value, &contracted)
         .unwrap()
         .replace(Atom::var(value.dimension))
         .with(in_epsilon.clone())
         .expand();
-    let (w, compensate) = match &spec.taylor {
-        Some(t) => (t.degree as usize, t.compensate_mass),
-        None => (0, false),
-    };
     let closing_mass = spec.auxiliary_mass_squared.clone();
-    // the Taylor step on the contracted scalar: p -> lambda p, R -> ..
-    if spec.taylor.is_some() {
-        scalar = scalar.replace_map(|part, _, out| {
-            let AtomView::Fun(f) = part else { return };
-            if f.get_symbol() == S.dot {
-                let n = f
-                    .iter()
-                    .filter(|a| matches!(a, AtomView::Fun(g) if g.get_symbol() == S.p))
-                    .count();
-                if n > 0 {
-                    **out = lambda.pow(Atom::num(n as i64)) * part.to_owned();
-                }
-            } else if f.get_symbol() == S.p && f.get_nargs() == 2 {
-                **out = &lambda * part.to_owned();
-            }
-        });
-        let image = if compensate {
-            (Atom::num(1) - lambda.pow(Atom::num(2))) * &closing_mass
-        } else {
-            closing_mass.clone()
-        };
-        scalar = scalar.replace(spec.mass_squared.clone()).with(image);
-    }
-    // every denominator a symbol a_e + B lambda + C lambda^2
+    // lane-taylor: no Taylor step (the record's internal lines carry no
+    // external momentum); every denominator a symbol a_e
     let vector = |head, c: &[i64]| {
         let mut out = Atom::Zero;
         for (i, x) in c.iter().enumerate() {
@@ -512,37 +476,11 @@ fn reference(value: &FactorizedNumerator, routing: &[(&str, &str)]) -> Atom {
         .filter(|e| !e.is_external())
         .collect::<Vec<_>>();
     for edge in &internal {
-        let l = vector(S.k, &edge.momentum[..loops]);
         let r = vector(S.p, &edge.momentum[loops..]);
-        let mut den = a(edge.id);
-        if spec.taylor.is_some() {
-            if !r.is_zero() {
-                den += Atom::num(2) * &lambda * S.dot.call((&l, &r))
-                    + lambda.pow(Atom::num(2)) * S.dot.call((&r, &r));
-            }
-            if edge.id == spec.edge && compensate {
-                den += lambda.pow(Atom::num(2)) * &closing_mass;
-            }
-        }
+        let den = a(edge.id);
+        assert!(r.is_zero(), "{}: internal edge {} carries an external momentum", value.label, edge.id);
         integrand *= den.pow(Atom::num(-edge.power));
     }
-    let integrand = if let Some(taylor) = &spec.taylor {
-        let series = integrand
-            .series(symbolica::symbol!("reference_lambda"), 0, w)
-            .unwrap();
-        let mut kept = Atom::Zero;
-        let orders = taylor.orders;
-        for (power, coefficient) in series.terms() {
-            let n = power.numerator().to_i64().unwrap();
-            assert!(power.is_integer() && n >= 0);
-            if (n as usize) <= w && orders.keeps(n as u32) {
-                kept += coefficient;
-            }
-        }
-        kept
-    } else {
-        integrand
-    };
     // patterns: a_e -> 1/b_e, then the (positive) powers of the b_e
     let b_of = |id: usize| Atom::var(symbolica::symbol!(format!("reference_inv_{id}")));
     let mut integrand = integrand;
@@ -747,8 +685,8 @@ fn independent_vacuum_map(value: &FactorizedNumerator, contracted: &Atom) -> Ato
 }
 
 /// THE INDEPENDENT REFERENCE: the contracted reference chain
-/// sharing NONE of `TaylorOrders::keeps`, `map_to_vakint_vacuum` and
-/// `Prefactor::total` with the entry (orders written out, the mapping
+/// sharing NONE of `map_to_vakint_vacuum` and
+/// `Prefactor::total` with the entry (the mapping
 /// [`independent_vacuum_map`], the prefactor ARGUMENT multiplied in by plain
 /// multiplication AFTER the evaluation; exact for an ε-free argument).
 fn independent_reference(
@@ -771,7 +709,6 @@ fn independent_reference_with(
         unreachable!()
     };
     let loops = value.loops();
-    let lambda = Atom::var(symbolica::symbol!("reference_lambda"));
     let epsilon = Atom::var(crate::utils::vakint_macros::vk_symbol!(
         &settings.epsilon_symbol
     ));
@@ -782,39 +719,13 @@ fn independent_reference_with(
         network *= &projector.tensor;
     }
     let contracted = contract_with_idenso(&network, false).unwrap();
-    let mut scalar = independent_vacuum_map(value, &contracted)
+    let scalar = independent_vacuum_map(value, &contracted)
         .replace(Atom::var(value.dimension))
         .with(in_epsilon.clone())
         .expand();
-    let (w, compensate) = match &spec.taylor {
-        Some(t) => (t.degree as usize, t.compensate_mass),
-        None => (0, false),
-    };
     let closing_mass = spec.auxiliary_mass_squared.clone();
-    // the Taylor step on the contracted scalar: p -> lambda p, R -> ..
-    if spec.taylor.is_some() {
-        scalar = scalar.replace_map(|part, _, out| {
-            let AtomView::Fun(f) = part else { return };
-            if f.get_symbol() == S.dot {
-                let n = f
-                    .iter()
-                    .filter(|a| matches!(a, AtomView::Fun(g) if g.get_symbol() == S.p))
-                    .count();
-                if n > 0 {
-                    **out = lambda.pow(Atom::num(n as i64)) * part.to_owned();
-                }
-            } else if f.get_symbol() == S.p && f.get_nargs() == 2 {
-                **out = &lambda * part.to_owned();
-            }
-        });
-        let image = if compensate {
-            (Atom::num(1) - lambda.pow(Atom::num(2))) * &closing_mass
-        } else {
-            closing_mass.clone()
-        };
-        scalar = scalar.replace(spec.mass_squared.clone()).with(image);
-    }
-    // every denominator a symbol a_e + B lambda + C lambda^2
+    // lane-taylor: no Taylor step (the record's internal lines carry no
+    // external momentum); every denominator a symbol a_e
     let vector = |head, c: &[i64]| {
         let mut out = Atom::Zero;
         for (i, x) in c.iter().enumerate() {
@@ -832,42 +743,11 @@ fn independent_reference_with(
         .filter(|e| !e.is_external())
         .collect::<Vec<_>>();
     for edge in &internal {
-        let l = vector(S.k, &edge.momentum[..loops]);
         let r = vector(S.p, &edge.momentum[loops..]);
-        let mut den = a(edge.id);
-        if spec.taylor.is_some() {
-            if !r.is_zero() {
-                den += Atom::num(2) * &lambda * S.dot.call((&l, &r))
-                    + lambda.pow(Atom::num(2)) * S.dot.call((&r, &r));
-            }
-            if edge.id == spec.edge && compensate {
-                den += lambda.pow(Atom::num(2)) * &closing_mass;
-            }
-        }
+        let den = a(edge.id);
+        assert!(r.is_zero(), "{}: internal edge {} carries an external momentum", value.label, edge.id);
         integrand *= den.pow(Atom::num(-edge.power));
     }
-    let integrand = if let Some(taylor) = &spec.taylor {
-        let series = integrand
-            .series(symbolica::symbol!("reference_lambda"), 0, w)
-            .unwrap();
-        let mut kept = Atom::Zero;
-        // the kept orders written out (not TaylorOrders::keeps)
-        let kept_orders: Vec<i64> = match taylor.orders {
-            TaylorOrders::All => (0..=w as i64).collect(),
-            TaylorOrders::DropZero => (1..=w as i64).collect(),
-            TaylorOrders::DropZeroOdd => (2..=w as i64).filter(|n| n % 2 == 0).collect(),
-        };
-        for (power, coefficient) in series.terms() {
-            let n = power.numerator().to_i64().unwrap();
-            assert!(power.is_integer() && n >= 0);
-            if kept_orders.contains(&n) {
-                kept += coefficient;
-            }
-        }
-        kept
-    } else {
-        integrand
-    };
     // patterns: a_e -> 1/b_e, then the (positive) powers of the b_e
     let b_of = |id: usize| Atom::var(symbolica::symbol!(format!("reference_inv_{id}")));
     let mut integrand = integrand;
@@ -1025,106 +905,12 @@ const L4_CUT: [(&str, &str); 4] = [
 
 #[test]
 fn l2_root_remainder_equals_the_contracted_reference() {
-    for (degree, compensate) in [(0, true), (1, true), (2, true), (2, false)] {
-        let record = check(&l2_root(degree, compensate), &L2_CUT);
-        if degree == 2 {
-            assert!(record.patterns > 1, "the Taylor step raised no power");
-        }
-    }
-}
-
-/// The Taylor order filters other than `orders=all` (the top-mass drop
-/// modes) are refused, by validation and by the entry, until a verified
-/// record exists; a record carrying one still parses. `orders=all` on the
-/// same record evaluates and equals the reference.
-#[test]
-fn l2_root_orders_filters_are_refused() {
-    let vakint = Vakint::new().unwrap();
-    for orders in [TaylorOrders::DropZero, TaylorOrders::DropZeroOdd] {
-        let mut value = l2_root(2, false);
-        let FactorizedKind::Closure(spec) = &mut value.kind else {
-            unreachable!()
-        };
-        spec.taylor.as_mut().unwrap().orders = orders;
-        value.label = format!("L2 root orders={}", orders.as_str());
-        let prefix = format!("orders={} is not supported: ", orders.as_str());
-        let refused = |result: std::result::Result<(), FactorizedError>, what: &str| match result {
-            Err(FactorizedError::Closure { detail }) => {
-                assert!(detail.starts_with(&prefix), "{what}: {detail}")
-            }
-            other => panic!("{what}: {other:?}"),
-        };
-        refused(value.validate(), "validate");
-        refused(
-            evaluate_factorized_closure(
-                &vakint,
-                &settings(),
-                std::slice::from_ref(&value),
-                &[value.prefactor.total()],
-            )
-            .map(|_| ()),
-            "entry",
-        );
-        // the text form keeps the field: parse_text reads it, from_text
-        // (which validates) refuses it (the diagnostic writer's lines with the
-        // record schema; its own schema line is refused by every reader)
-        let text = value.to_text_unvalidated_for_diagnostics().unwrap();
-        assert!(FactorizedNumerator::parse_text(&text).is_err());
-        let text = text.replacen(
-            crate::p_integral::factorized::DIAGNOSTIC_SCHEMA_SUFFIX,
-            "",
-            1,
-        );
-        assert!(text.contains(&format!("orders={}", orders.as_str())));
-        let parsed = FactorizedNumerator::parse_text(&text).unwrap();
-        refused(parsed.validate(), "parsed");
-        refused(
-            FactorizedNumerator::from_text(&text).map(|_| ()),
-            "from_text",
-        );
-    }
-    check(&l2_root(2, false), &L2_CUT);
-}
-
-/// K3 shape: an IR hard part at FIXED mass (R -> M_aux, no compensation),
-/// independent crown momenta, open Lorentz ports, all orders.
-#[test]
-fn l2_hard_part_at_fixed_mass_equals_the_contracted_reference() {
-    for degree in [0, 1, 2] {
-        let mut value = l2_child(degree);
-        spec(&mut value).taylor.as_mut().unwrap().compensate_mass = false;
-        value.label = format!("L2 hard part fixed mass w={degree}");
-        check(&value, &L2_CUT);
-    }
+    check(&l2_root(), &L2_CUT);
 }
 
 #[test]
 fn l2_child_with_open_ports_equals_the_contracted_reference() {
-    for degree in [0, 1, 2] {
-        check(&l2_child(degree), &L2_CUT);
-    }
-}
-
-/// A remainder whose numerator vanishes at the Taylor degree: exactly zero.
-#[test]
-fn a_vanishing_remainder_is_exactly_zero() {
-    let mut value = l2_child(0);
-    value.vertices[1].factor = atom(&format!(
-        "{}*{}*{}",
-        q(2, &hedge(121)),
-        q(21, &index(2, 7)),
-        q(1, &index(2, 7))
-    ));
-    let vakint = Vakint::new().unwrap();
-    let got = evaluate_factorized_closure(
-        &vakint,
-        &settings(),
-        std::slice::from_ref(&value),
-        &[Atom::num(1)],
-    )
-    .unwrap();
-    assert!(got.value.is_zero());
-    assert!(reference(&value, &L2_CUT).is_zero());
+    check(&l2_child(), &L2_CUT);
 }
 
 #[test]
@@ -1134,21 +920,19 @@ fn l2_pre_expanded_sector_equals_the_contracted_reference() {
 
 #[test]
 fn l3_root_remainder_equals_the_contracted_reference() {
-    for degree in [0, 2] {
-        check(&l3_root(degree), &L3_CUT);
-    }
+    check(&l3_root(), &L3_CUT);
 }
 
 #[test]
 fn l4_root_remainder_equals_the_contracted_reference() {
-    check(&l4_root(2), &L4_CUT);
+    check(&l4_root(), &L4_CUT);
 }
 
 /// All records in one call: the sum of the single calls.
 #[test]
 fn several_records_in_one_call() {
     let vakint = Vakint::new().unwrap();
-    let records = [l2_root(2, true), l2_child(1), l2_sector()];
+    let records = [l2_root(), l2_child(), l2_sector()];
     let prefactors = records
         .iter()
         .map(|r| r.prefactor.total())
@@ -1195,10 +979,49 @@ fn spec(value: &mut FactorizedNumerator) -> &mut ClosureSpec {
     spec
 }
 
+/// R*'s pre-expanded record (lane-taylor): the factors of the LISTED
+/// locations are in the expansion numerator (the product of their graded
+/// sums) and vakint reads them THERE. A test that multiplies a listed
+/// location's factor by a scalar `x` multiplies the numerator too (exact:
+/// the numerator is linear in each listed factor).
+fn times_listed(value: &mut FactorizedNumerator, location: super::super::FactorLocation, x: &Atom) {
+    if let FactorizedKind::Closure(spec) = &mut value.kind
+        && let Some(expansion) = spec.expansion.as_mut()
+        && expansion.locations.contains(&location)
+    {
+        expansion.numerator = &expansion.numerator * x;
+    }
+}
+
+/// The trivial pre-expansion of a record (lane-taylor): the factor at
+/// `location` as R*'s numerator, as written (no tag, one block `1`, one
+/// pattern without raise) — the form R* hands over for a record whose
+/// factors are already at their top grade.
+fn as_written_expansion(value: &mut FactorizedNumerator, location: super::super::FactorLocation) {
+    let numerator = match location {
+        super::super::FactorLocation::Vertex(id) => value.vertices.iter().find(|v| v.id == id).unwrap().factor.clone(),
+        super::super::FactorLocation::Edge(id) => value.edges.iter().find(|e| e.id == id).unwrap().factor.clone(),
+        super::super::FactorLocation::Insertion(id) => {
+            let insertion = value.insertions.iter().find(|i| i.vertex == id).unwrap();
+            &insertion.coefficient * &insertion.factor
+        }
+    };
+    spec(value).expansion = Some(super::super::Expansion {
+        tags: Vec::new(),
+        locations: vec![location],
+        numerator,
+        blocks: vec![Atom::num(1)],
+        patterns: vec![super::super::ExpansionPattern {
+            raise: BTreeMap::new(),
+            terms: vec![(0, Atom::num(1))],
+        }],
+    });
+}
+
 #[test]
 fn the_closure_kind_refuses_what_it_does_not_support() {
     // several massive lines
-    let mut v = l2_root(2, true);
+    let mut v = l2_root();
     v.edges[1].mass_squared = atom(R);
     refused(&v, "several massive lines");
     // a zero-loop record (OQ-25: the term without remaining loop)
@@ -1215,7 +1038,6 @@ fn the_closure_kind_refuses_what_it_does_not_support() {
         Vec::new(),
         None,
         3,
-        taylor(0, vec![20, 21], false),
         false,
     );
     v.label = "zero loops".into();
@@ -1223,46 +1045,33 @@ fn the_closure_kind_refuses_what_it_does_not_support() {
     // without an internal line only
     refused(&v, "has no internal line");
     // the closing edge massless / wrong mass / wrong power
-    let mut v = l2_root(2, true);
+    let mut v = l2_root();
     spec(&mut v).edge = 1;
     refused(&v, "mass");
-    let mut v = l2_root(2, true);
+    let mut v = l2_root();
     spec(&mut v).power = 2;
     refused(&v, "power");
-    // no degree limit: the record states its degree (lane nocontract)
-    let mut v = l2_root(2, true);
-    spec(&mut v).taylor.as_mut().unwrap().degree = 3;
-    v.validate().unwrap();
-    // a scaled-edge set that does not scale every external momentum
-    let mut v = l2_child(1);
-    spec(&mut v).taylor.as_mut().unwrap().scaled_edges = vec![20];
-    refused(&v, "must be scaled");
-    // an internal edge among the scaled edges
-    let mut v = l2_root(1, true);
-    spec(&mut v).taylor.as_mut().unwrap().scaled_edges = vec![1, 20];
-    refused(&v, "not an external leg");
-    // a homogeneous momentum projector with a Taylor step is accepted (the
-    // projector acts after the Taylor step, fe7147123e; the refusal of an
+    // a homogeneous momentum projector is accepted (the refusal of an
     // inhomogeneous one: `refusal_momentum_in_the_projector`)
-    let mut v = l2_root(1, true);
+    let mut v = l2_root();
     v.projector.as_mut().unwrap().tensor =
         atom(&format!("{}*{}", q(20, &hedge(120)), q(20, &hedge(121))));
     v.validate().unwrap();
-    // a pre-expanded sector whose internal edge still carries q
-    let mut v = l2_root(1, true);
-    spec(&mut v).taylor = None;
-    spec(&mut v).auxiliary_mass_squared = atom(R);
-    refused(&v, "carries an external momentum");
+    // an internal edge that still carries q (R* hands every record over
+    // pre-expanded: the loop momenta only)
+    let mut v = l2_root();
+    v.edges[1].momentum = vec![-1, 1, 1];
+    refused(&v, "internal edge 2 carries an external momentum");
     // weights: with original_cycles the prefactor carries none
-    let mut v = l2_root(1, true);
+    let mut v = l2_root();
     v.prefactor.loop_sign = -1;
     refused(&v, "loop_sign=1");
-    let mut v = l2_root(1, true);
+    let mut v = l2_root();
     v.prefactor.scalars = atom(&format!("UFO::gs^2*{R}"));
     refused(&v, "reference mass");
     // a bispinor port in no factor: refused by the port rule (the open-slot
     // rule itself: `refusal_open_spinor_slot`)
-    let mut v = l2_child(1);
+    let mut v = l2_child();
     v.ports.push(atom(&format!(
         "spenso::{{spenso::representation,spenso::self_dual}}::bis(4,{HEDGE}(150,1))"
     )));
@@ -1274,7 +1083,7 @@ fn the_closure_kind_refuses_what_it_does_not_support() {
         other => panic!("a bispinor port in no factor: {other:?}"),
     }
     // not a closure record
-    let mut v = l2_root(1, true);
+    let mut v = l2_root();
     v.kind = FactorizedKind::Direct;
     refused(&v, "not a closure record");
     // an insertion on a vertex that is neither a contracted (ct:) nor a
@@ -1282,7 +1091,7 @@ fn the_closure_kind_refuses_what_it_does_not_support() {
     // (degree 1) moved into an insertion with the vertex's own half-edges and
     // factor 1, the rule name left as it is; with the rule `ct:` the same
     // record is accepted
-    let mut v = l2_root(1, true);
+    let mut v = l2_root();
     let hedges = v
         .local_hedges(super::super::Location::Vertex(2))
         .into_iter()
@@ -1306,7 +1115,7 @@ fn the_closure_kind_refuses_what_it_does_not_support() {
     v.validate().unwrap();
     // the adapter and the vacuum entry keep refusing the kind
     let vakint = Vakint::new().unwrap();
-    let v = l2_root(1, true);
+    let v = l2_root();
     assert!(matches!(
         super::super::evaluate_factorized(&vakint, &settings(), &v, &Atom::num(1)),
         Err(FactorizedError::Reserved { .. })
@@ -1319,7 +1128,7 @@ fn the_closure_kind_refuses_what_it_does_not_support() {
 
 #[test]
 fn the_v3_text_form_round_trips_every_fixture() {
-    let mut child = l2_child(2);
+    let mut child = l2_child();
     spec(&mut child).softs = vec![
         super::super::SoftLeg {
             external: 1,
@@ -1334,7 +1143,7 @@ fn the_v3_text_form_round_trips_every_fixture() {
     ];
     spec(&mut child).depth = Some(4);
     spec(&mut child).weights = vec![("scalars".into(), true, child.prefactor.scalars.clone())];
-    for value in [l2_root(2, true), child, l2_sector(), l3_root(2), l4_root(2)] {
+    for value in [l2_root(), child, l2_sector(), l3_root(), l4_root()] {
         value.validate().unwrap();
         let text = value.to_text().unwrap();
         assert!(text.starts_with("schema\tpint6.factorized-numerator.v3\n"));
@@ -1343,7 +1152,7 @@ fn the_v3_text_form_round_trips_every_fixture() {
         assert_eq!(back, value, "{}", value.label);
         assert_eq!(back.to_text().unwrap(), text);
     }
-    let text = l2_root(2, true).to_text().unwrap();
+    let text = l2_root().to_text().unwrap();
     // the beta's cut lines are read and ignored
     let with_cut = text.replace(
         "softs\t0\n",
@@ -1364,7 +1173,7 @@ fn the_v3_text_form_round_trips_every_fixture() {
         + "\n";
     assert_eq!(
         FactorizedNumerator::from_text(&with_cut).unwrap(),
-        l2_root(2, true)
+        l2_root()
     );
     // a wrong open-slot list (one line more, the `lines` count raised with
     // it: only the open list is wrong): refused by the open-slot rule; the
@@ -1408,337 +1217,6 @@ fn the_v3_text_form_round_trips_every_fixture() {
         FactorizedNumerator::parse_text(&v1),
         Err(FactorizedError::Reserved { .. })
     ));
-}
-
-/// The beta thread's background-field B -> B DOT graphs (real Feynman rules:
-/// gluon, ghost and quark lines, Dirac traces) as R* ROOT remainders: the
-/// graph's last loop edge is the closing line (reference mass R), the Taylor
-/// step of degree 2 with mass compensation, the metric root projector.
-#[cfg(feature = "feynkit-ingress")]
-fn dot_root_remainders(
-    picks: &[(&str, usize)],
-) -> Vec<(FactorizedNumerator, Vec<(String, String)>)> {
-    let root = dot_root();
-    let mut out = Vec::new();
-    for (level, n) in picks {
-        let directory = root.join(level);
-        let model = crate::refpath::load_model(&directory).unwrap();
-        let mut files = std::fs::read_dir(&directory)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("diagram-") && n.ends_with(".dot"))
-            })
-            .collect::<Vec<_>>();
-        files.sort_by_key(|p| (std::fs::metadata(p).unwrap().len(), p.clone()));
-        assert!(
-            files.len() >= *n,
-            "{}: {} DOT graphs, {n} requested",
-            directory.display(),
-            files.len()
-        );
-        out.extend(dot_files_as_roots(
-            level,
-            &model,
-            files.into_iter().take(*n),
-        ));
-    }
-    out
-}
-
-/// The R* producer's prepared DOT graphs (`<root>/L<n>/diagram-*.dot` and
-/// `model.json`): `VAKINT_TEST_FACTORIZED_DOT_ROOT`, REQUIRED (the tests that
-/// read it are `#[ignore]`; run, a missing root is a failure).
-#[cfg(feature = "feynkit-ingress")]
-fn dot_root() -> std::path::PathBuf {
-    let root = wh_fixtures::required_env(
-        "VAKINT_TEST_FACTORIZED_DOT_ROOT",
-        "the DOT suites read the producer's prepared DOT graphs",
-    );
-    assert!(
-        root.join("L1").join("model.json").is_file(),
-        "no DOT data under {}",
-        root.display()
-    );
-    root
-}
-
-/// Named DOT graphs as root remainders ([`dot_root_remainders`]).
-#[cfg(feature = "feynkit-ingress")]
-fn dot_named_root_remainders(
-    names: &[(&str, &str)],
-) -> Vec<(FactorizedNumerator, Vec<(String, String)>)> {
-    let root = dot_root();
-    let mut out = Vec::new();
-    for (level, name) in names {
-        let directory = root.join(level);
-        let path = directory.join(name);
-        assert!(path.is_file(), "missing DOT graph {}", path.display());
-        let model = crate::refpath::load_model(&directory).unwrap();
-        out.extend(dot_files_as_roots(level, &model, [path]));
-    }
-    out
-}
-
-#[cfg(feature = "feynkit-ingress")]
-fn dot_files_as_roots(
-    level: &str,
-    model: &std::sync::Arc<feynkit_model::Model>,
-    files: impl IntoIterator<Item = std::path::PathBuf>,
-) -> Vec<(FactorizedNumerator, Vec<(String, String)>)> {
-    use super::super::FromFeynkitOptions;
-    let model = std::sync::Arc::clone(model);
-    let mut out = Vec::new();
-    {
-        for path in files {
-            let text = std::fs::read_to_string(&path).unwrap();
-            let diagram =
-                feynkit_graph::FeynmanDiagram::from_dot(std::sync::Arc::clone(&model), &text)
-                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            // the generator DOTs (prepared/L1..L4) carry the unevaluated weight;
-            // the regrouped five-loop DOTs an evaluated one with the loop sign
-            // inside (the weight is replaced by 1 below either way)
-            let values =
-                FactorizedNumerator::from_feynkit(&diagram, &model, &FromFeynkitOptions::default())
-                    .or_else(|_| {
-                        let options = FromFeynkitOptions {
-                            loop_sign_in_overall: true,
-                            ..FromFeynkitOptions::default()
-                        };
-                        FactorizedNumerator::from_feynkit_dot(&text, &model, &options)
-                            .map(|(_, values)| values)
-                    })
-                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let mut value = values.into_iter().next().expect("a colour branch");
-            let loops = value.loops();
-            let (i, closing) = value
-                .loop_edges
-                .iter()
-                .enumerate()
-                .rev()
-                .find_map(|(i, e)| e.map(|e| (i, e)))
-                .expect("a loop edge");
-            let cycles = value.closed_loops().unwrap();
-            let fermion = cycles
-                .iter()
-                .filter(|c| c.line == LineKind::Fermion)
-                .count() as u32;
-            let ghost = cycles.len() as u32 - fermion;
-            let legs = value
-                .edges
-                .iter()
-                .filter(|e| e.is_external())
-                .map(|e| e.id)
-                .collect::<Vec<_>>();
-            for edge in value.edges.iter_mut() {
-                if edge.id == closing {
-                    edge.mass_squared = atom(R);
-                }
-            }
-            value.prefactor.loop_sign = 1;
-            value.prefactor.nf_power = 0;
-            value.prefactor.overall = Atom::num(1);
-            if let Some(projector) = value.projector.as_mut() {
-                projector.p2_power = -1;
-            }
-            value.label = format!(
-                "{level} {} closing edge {closing}",
-                path.file_name().unwrap().to_string_lossy()
-            );
-            value.kind = FactorizedKind::Closure(ClosureSpec {
-                edge: closing,
-                mass_squared: atom(R),
-                auxiliary_mass_squared: atom(MAUX),
-                power: value.edge(closing).unwrap().power,
-                independent_externals: false,
-                taylor: taylor(2, legs, true),
-                expansion: None,
-                softs: Vec::new(),
-                original_cycles: Some((fermion, ghost)),
-                depth: None,
-                weights: Vec::new(),
-            });
-            // the cut of the closing loop momentum k(i+1): k(i+1) -> p(1),
-            // the later loop momenta shift down by one
-            let routing = (0..loops)
-                .map(|m| {
-                    let image = match m.cmp(&i) {
-                        std::cmp::Ordering::Less => format!("k({})", m + 1),
-                        std::cmp::Ordering::Equal => "p(1)".to_string(),
-                        std::cmp::Ordering::Greater => format!("k({})", m),
-                    };
-                    (format!("k({})", m + 1), image)
-                })
-                .collect::<Vec<_>>();
-            out.push((value, routing));
-        }
-    }
-    out
-}
-
-/// External data (`VAKINT_TEST_FACTORIZED_DOT_ROOT`): `#[ignore]`; run, the
-/// six graphs (L2 x3, L3 x2, L4 x1) must all be read and compared.
-#[cfg(feature = "feynkit-ingress")]
-#[test]
-#[ignore = "external data: VAKINT_TEST_FACTORIZED_DOT_ROOT"]
-fn beta_dot_graphs_as_root_remainders_equal_the_contracted_reference() {
-    let cases = dot_root_remainders(&[("L2", 3), ("L3", 2), ("L4", 1)]);
-    let mut compared = 0;
-    for (value, routing) in cases {
-        let routing = routing
-            .iter()
-            .map(|(a, b)| (a.as_str(), b.as_str()))
-            .collect::<Vec<_>>();
-        check(&value, &routing);
-        let text = value.to_text().unwrap();
-        assert_eq!(FactorizedNumerator::from_text(&text).unwrap(), value);
-        compared += 1;
-    }
-    wh_fixtures::assert_compared("DOT_ROOTS", compared, Some(6));
-}
-
-/// Single-core timing, entry (uncontracted record) vs the contracted reference
-/// chain, alternating, median of `VAKINT_CLOSURE_TIMING_REPS` (default 3).
-/// Run explicitly (`--run-ignored only`), on one CPU.
-#[cfg(feature = "feynkit-ingress")]
-#[test]
-#[ignore]
-fn closure_kind_timing() {
-    let reps = std::env::var("VAKINT_CLOSURE_TIMING_REPS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(3usize);
-    let mut cases = vec![
-        (
-            l2_root(2, true),
-            L2_CUT
-                .iter()
-                .map(|(a, b)| (a.to_string(), b.to_string()))
-                .collect::<Vec<_>>(),
-        ),
-        (
-            l2_child(2),
-            L2_CUT
-                .iter()
-                .map(|(a, b)| (a.to_string(), b.to_string()))
-                .collect(),
-        ),
-        (
-            l3_root(2),
-            L3_CUT
-                .iter()
-                .map(|(a, b)| (a.to_string(), b.to_string()))
-                .collect(),
-        ),
-        (
-            l4_root(2),
-            L4_CUT
-                .iter()
-                .map(|(a, b)| (a.to_string(), b.to_string()))
-                .collect(),
-        ),
-    ];
-    cases.extend(dot_root_remainders(&[("L2", 3), ("L3", 2), ("L4", 1)]));
-    // the beta's quick-turnaround L4 set (their Q7: 40, 42, 49, 100)
-    cases.extend(dot_named_root_remainders(&[
-        ("L4", "diagram-000040.dot"),
-        ("L4", "diagram-000042.dot"),
-        ("L4", "diagram-000049.dot"),
-        ("L4", "diagram-000100.dot"),
-    ]));
-    // VAKINT_CLOSURE_TIMING_DOTS="L5/diagram-000051.dot,..." (under
-    // VAKINT_TEST_FACTORIZED_DOT_ROOT) replaces the cases
-    if let Ok(list) = std::env::var("VAKINT_CLOSURE_TIMING_DOTS") {
-        let named = list
-            .split(',')
-            .filter_map(|item| item.split_once('/'))
-            .collect::<Vec<_>>();
-        cases = dot_named_root_remainders(&named);
-    }
-    let with_reference = std::env::var("VAKINT_CLOSURE_TIMING_NO_REFERENCE").is_err();
-    if !with_reference {
-        eprintln!(
-            "CLOSURE_TIMING: VAKINT_CLOSURE_TIMING_NO_REFERENCE set: NO VALUE IS COMPARED (timing only)"
-        );
-    }
-    let peak_kb = || {
-        std::fs::read_to_string("/proc/self/status")
-            .ok()
-            .and_then(|s| {
-                s.lines()
-                    .find_map(|l| l.strip_prefix("VmHWM:"))
-                    .and_then(|v| v.trim().trim_end_matches(" kB").trim().parse::<u64>().ok())
-            })
-            .unwrap_or(0)
-    };
-    let vakint = Vakint::new().unwrap();
-    let median = |mut v: Vec<f64>| {
-        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        v[v.len() / 2]
-    };
-    let only = std::env::var("VAKINT_CLOSURE_TIMING_ONLY").ok();
-    for (value, routing) in &cases {
-        if only
-            .as_ref()
-            .is_some_and(|o| !value.label.contains(o.as_str()))
-        {
-            continue;
-        }
-        let routing = routing
-            .iter()
-            .map(|(a, b)| (a.as_str(), b.as_str()))
-            .collect::<Vec<_>>();
-        let (mut entry, mut reference_times) = (Vec::new(), Vec::new());
-        let (mut contract, mut lower, mut reduce) = (Vec::new(), Vec::new(), Vec::new());
-        let mut rustred = (0, 0, 0, 0, 0);
-        for _ in 0..reps {
-            let started = std::time::Instant::now();
-            let got = evaluate_factorized_closure(
-                &vakint,
-                &settings(),
-                std::slice::from_ref(value),
-                &[value.prefactor.total()],
-            )
-            .unwrap();
-            entry.push(started.elapsed().as_secs_f64());
-            contract.push(got.records[0].contract_seconds);
-            rustred = (
-                got.records[0].patterns,
-                got.records[0].blocks,
-                got.records[0].key_plans,
-                got.records[0].lowered_entries,
-                got.records[0].distinct_monomials,
-            );
-            lower.push(got.records[0].lower_seconds);
-            reduce.push(got.records[0].reduce_seconds);
-            if with_reference {
-                let started = std::time::Instant::now();
-                let expected = reference(value, &routing);
-                reference_times.push(started.elapsed().as_secs_f64());
-                assert!(
-                    (&got.records[0].vakint_value - &expected)
-                        .expand()
-                        .is_zero()
-                );
-            } else {
-                reference_times.push(f64::NAN);
-            }
-        }
-        eprintln!(
-            "CLOSURE_TIMING label=\"{}\" peak_rss_kb={} patterns_blocks_keyplans_lowered_monomials={rustred:?} reps={reps} entry_median_s={:.4} reference_median_s={:.4} entry_contract_s={:.4} entry_lower_s={:.4} entry_reduce_s={:.4} entry_all={:?} reference_all={:?}",
-            value.label,
-            peak_kb(),
-            median(entry.clone()),
-            median(reference_times.clone()),
-            median(contract),
-            median(lower),
-            median(reduce),
-            entry,
-            reference_times
-        );
-    }
 }
 
 /// The caller's settings of the beta's R* sites (gammalooprs
@@ -1908,120 +1386,6 @@ fn the_beta_k2_child_record_equals_its_contracted_value() {
     );
 }
 
-/// A unimodular change of the loop basis `k(i) -> k(i) + c p(j)`: the edge
-/// momenta are data, the factors keep their edge momenta `Q(e)`.
-fn shift_loop(value: &FactorizedNumerator, i: usize, j: usize, c: i64) -> FactorizedNumerator {
-    let mut out = value.clone();
-    let loops = out.loops();
-    for edge in out.edges.iter_mut() {
-        edge.momentum[loops + j] += c * edge.momentum[i];
-    }
-    out.loop_edges[i] = None;
-    out.label = format!(
-        "{} rerouted k({}) -> k({}) + {c} p({})",
-        value.label,
-        i + 1,
-        i + 1,
-        j + 1
-    );
-    out
-}
-
-/// C4: the closing line carrying the external momentum (r_c != 0, the
-/// production root routing can do this). The same remainder rerouted so that
-/// q flows through the closing edge gives the SAME value, and equals the
-/// contracted reference chain (which expands the closing line's l.q terms);
-/// also on the beta's real K1 record.
-#[test]
-fn a_closing_line_carrying_the_external_momentum_gives_the_same_value() {
-    let vakint = Vakint::new().unwrap();
-    let evaluate = |value: &FactorizedNumerator| {
-        value
-            .validate()
-            .unwrap_or_else(|e| panic!("{}: {e}", value.label));
-        evaluate_factorized_closure(
-            &vakint,
-            &rstar_site_settings(),
-            std::slice::from_ref(value),
-            &[value.prefactor.total()],
-        )
-        .unwrap_or_else(|e| panic!("{}: {e}", value.label))
-        .value
-    };
-    for (degree, compensate) in [(1, true), (2, true), (2, false)] {
-        let value = l2_root(degree, compensate);
-        // the closing edge 3 is k(2): k(2) -> k(2) + p(1) sends q through it
-        let rerouted = shift_loop(&value, 1, 0, 1);
-        assert!(
-            rerouted
-                .edges
-                .iter()
-                .any(|e| e.id == 3 && e.momentum[2] != 0)
-        );
-        let a = evaluate(&value);
-        let b = evaluate(&rerouted);
-        assert!(
-            (&a - &b).expand().is_zero(),
-            "{}:\n{a}\n{b}",
-            rerouted.label
-        );
-        check(&rerouted, &L2_CUT);
-    }
-    let value = l2_child(2);
-    let rerouted = shift_loop(&value, 1, 1, -1);
-    assert!(
-        (&evaluate(&value) - &evaluate(&rerouted))
-            .expand()
-            .is_zero()
-    );
-    check(&rerouted, &L2_CUT);
-    // the beta's K1 record, its closing edge 2 = k(1) rerouted onto k(1) + p(1)
-    let text = include_str!("../fixtures/wh-k1-root.value.txt");
-    let record =
-        FactorizedNumerator::from_text(include_str!("../fixtures/wh-k1-root.record.txt")).unwrap();
-    let rerouted = shift_loop(&record, 0, 0, 1);
-    assert_equal_through(
-        &evaluate(&rerouted),
-        &fixture_value(text),
-        valid_through(text),
-        "k1-root rerouted",
-    );
-}
-
-/// An open-port record keeps every order: the beta's k3-hs hard part (three
-/// open Lorentz ports, omega 1) is entirely of ODD order 1 in its crown
-/// momenta: at degree 0 the entry gives exactly 0, at degree 1 the beta's
-/// nonzero value (the boundary path's odd-order drop is only for records
-/// without an open slot).
-#[test]
-fn an_open_port_record_keeps_its_odd_order() {
-    let vakint = Vakint::new().unwrap();
-    let record =
-        FactorizedNumerator::from_text(include_str!("../fixtures/wh-k3-hs.record.txt")).unwrap();
-    let at = |degree: u32| {
-        let mut value = record.clone();
-        spec(&mut value).taylor.as_mut().unwrap().degree = degree;
-        evaluate_factorized_closure(
-            &vakint,
-            &rstar_site_settings(),
-            std::slice::from_ref(&value),
-            &[value.prefactor.total()],
-        )
-        .unwrap()
-        .value
-    };
-    assert!(at(0).is_zero(), "order 0 of k3-hs is not zero");
-    let text = include_str!("../fixtures/wh-k3-hs.value.txt");
-    let odd = at(1);
-    assert!(!odd.is_zero());
-    assert_equal_through(
-        &odd,
-        &fixture_value(text),
-        valid_through(text),
-        "k3-hs order 1",
-    );
-}
-
 /// THE BETA'S VERIFIED C4 FIXTURE: the K1 root of B_self_energy_L2_21 under
 /// their production root routing (num-est), whose closing edge 2 carries
 /// r_c = +p(1), and its twin under the default routing (r_c = 0): each equals
@@ -2063,9 +1427,12 @@ fn the_beta_k1_root_with_q_through_the_closing_line_equals_its_twin() {
     let record =
         FactorizedNumerator::from_text(include_str!("../fixtures/wh-k1-root-rc.record.txt"))
             .unwrap();
+    // R* expands in the external momenta before the hand-over (lane-taylor):
+    // the routing r_c = +p(1) is in its expansion numerator, the line itself
+    // carries the loop momentum only
     assert!(
-        record.edge(2).unwrap().momentum[2] != 0,
-        "the fixture's closing edge carries q"
+        record.edge(2).unwrap().momentum[2] == 0,
+        "the pre-expanded record's closing edge carries no q"
     );
     assert!(
         (&rc.value - &rc0.value).expand().is_zero(),
@@ -2123,6 +1490,8 @@ fn zeta_values_are_legal_scalars_in_factors() {
     let mut value = FactorizedNumerator::from_text(record).unwrap();
     let zeta = atom("symbolica::{}::zeta(3)");
     value.vertices[0].factor = &value.vertices[0].factor * &zeta;
+    let id = value.vertices[0].id;
+    times_listed(&mut value, super::super::FactorLocation::Vertex(id), &zeta);
     value.validate().unwrap();
     let back = FactorizedNumerator::from_text(&value.to_text().unwrap()).unwrap();
     assert_eq!(back, value);
@@ -2316,14 +1685,15 @@ fn the_beta_k1_quick_records_equal_their_values() {
     wh_fixtures::assert_compared("K1_QUICK", checked, only.is_none().then_some(35));
 }
 
-/// A child insertion of momentum degree 2 in a record with Taylor degree
-/// w = 2 goes through the same routing, lambda scaling and truncation as a
-/// vertex factor: the entry on the record with the polynomial on a
+/// A child insertion of momentum degree 2 goes through the same routing as
+/// a vertex factor: the entry on the record with the polynomial on a
 /// contracted (ct:) vertex equals the INDEPENDENT reference of the record
 /// with the polynomial multiplied into that vertex's own factor by hand.
+/// (lane-taylor: the λ scaling and truncation at the Taylor degree went with
+/// vakint's Taylor step.)
 #[test]
-fn a_degree_two_insertion_is_routed_and_truncated_like_a_factor() {
-    let mut base = l2_root(2, true);
+fn a_degree_two_insertion_is_routed_like_a_factor() {
+    let mut base = l2_root();
     // the port of vertex 2 moves to its leg; the vertex keeps a degree-2
     // scalar polynomial of its boundary momenta
     let compact = format!("{MINK}({DIM})");
@@ -2395,7 +1765,7 @@ fn dimension_dependent_insertion_factors_equal_the_independent_reference() {
         q(3, &compact)
     ));
     let record = |vertex_factor: Atom| {
-        let mut base = l2_root(2, true);
+        let mut base = l2_root();
         base.edges.iter_mut().find(|e| e.id == 21).unwrap().factor = atom(&q(2, &hedge(121)));
         base.vertices.iter_mut().find(|v| v.id == 2).unwrap().factor = vertex_factor;
         base
@@ -2500,7 +1870,7 @@ fn a_cancelling_coefficient_raises_the_depth_by_its_exact_pole_order() {
         ),
         other => panic!("expected the Insertion refusal at vertex 1, got {other:?}"),
     }
-    let mut base = l2_root(1, true);
+    let mut base = l2_root();
     base.vertices.iter_mut().find(|v| v.id == 1).unwrap().factor = atom(&q(1, &hedge(120)));
     let coefficient = atom(&format!("((1-{eps})^-1-1-{eps})^-1"));
     let got = closure_with_insertion(&coefficient.to_canonical_string(), &settings()).unwrap();
@@ -2601,7 +1971,7 @@ fn the_beta_k5_stress_records_equal_their_values() {
 #[test]
 fn two_poled_insertions_raise_the_depth_by_their_sum() {
     let eps = "gammalooprs::ε";
-    let mut base = l2_root(1, true);
+    let mut base = l2_root();
     base.vertices.iter_mut().find(|v| v.id == 1).unwrap().factor = atom(&q(1, &hedge(120)));
     let mut with = base.clone();
     let coefficients = [atom(&format!("{eps}^-1")), atom(&format!("3*{eps}^-1+1/2"))];
@@ -2704,7 +2074,7 @@ fn closure_with_insertion(
     coefficient: &str,
     settings: &VakintSettings,
 ) -> std::result::Result<ClosureValue, FactorizedError> {
-    let mut with = l2_root(1, true);
+    let mut with = l2_root();
     with.vertices.iter_mut().find(|v| v.id == 1).unwrap().factor = atom(&q(1, &hedge(120)));
     let hedges = with
         .local_hedges(super::super::Location::Vertex(1))
@@ -2887,11 +2257,11 @@ fn the_beta_k1_l5_records_equal_their_values() {
 fn internal_symbol_names_are_refused_in_a_record() {
     let vakint = Vakint::new().unwrap();
     for (mut value, name, inside) in [
-        (l2_root(2, true), "vakint::closure_tensor_0", false),
-        (l2_root(2, true), "vakint::closure_tensor_0", true),
-        (l2_child(2), "vakint::closure_tensor_1", false),
-        (l2_child(2), "vakint::closure_tensor_1", true),
-        (l2_root(2, true), "vakint::closure_lambda", true),
+        (l2_root(), "vakint::closure_tensor_0", false),
+        (l2_root(), "vakint::closure_tensor_0", true),
+        (l2_child(), "vakint::closure_tensor_1", false),
+        (l2_child(), "vakint::closure_tensor_1", true),
+        (l2_root(), "vakint::closure_lambda", true),
     ] {
         let named = atom(name);
         if inside {
@@ -2979,10 +2349,10 @@ fn assert_reserved(value: &FactorizedNumerator, name: &str, field: &str) {
 fn reserved_symbols_are_refused_in_factors() {
     for name in reserved_names() {
         let symbol = atom(name);
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         v.edges[1].factor = &v.edges[1].factor * &symbol;
         assert_reserved(&v, name, "edge 2 factor");
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         v.vertices[1].factor = &v.vertices[1].factor * &symbol;
         assert_reserved(&v, name, "vertex 2 factor");
     }
@@ -2994,7 +2364,7 @@ fn reserved_symbols_are_refused_in_the_prefactor() {
     for name in reserved_names() {
         let symbol = atom(name);
         for field in ["prefactor_overall", "prefactor_scalars", "prefactor_colour"] {
-            let mut v = l2_root(2, true);
+            let mut v = l2_root();
             let target = match field {
                 "prefactor_overall" => &mut v.prefactor.overall,
                 "prefactor_scalars" => &mut v.prefactor.scalars,
@@ -3012,11 +2382,11 @@ fn reserved_symbols_are_refused_in_the_prefactor() {
 fn reserved_symbols_are_refused_in_projector_ports_masses_weights() {
     for name in reserved_names() {
         let symbol = atom(name);
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         let projector = v.projector.as_mut().unwrap();
         projector.tensor = &projector.tensor * &symbol;
         assert_reserved(&v, name, "projector");
-        let mut v = l2_child(2);
+        let mut v = l2_child();
         v.ports.push(function!(
             symbolica::symbol!(names::MINK),
             Atom::var(v.dimension),
@@ -3038,20 +2408,20 @@ fn reserved_symbols_are_refused_in_projector_ports_masses_weights() {
         } else {
             assert_reserved(&v, name, "ports");
         }
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         v.edges[0].mass_squared = symbol.clone();
         assert_reserved(&v, name, "edge 1 mass");
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         spec(&mut v).auxiliary_mass_squared = symbol.clone();
         assert_reserved(&v, name, "taylor auxiliary mass");
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         spec(&mut v).mass_squared = symbol.clone();
         assert_reserved(&v, name, "closure mass");
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         spec(&mut v).weights = vec![("scalars".into(), false, symbol.clone())];
         assert_reserved(&v, name, "weight scalars");
     }
-    let mut v = l2_root(2, true);
+    let mut v = l2_root();
     v.dimension = symbolica::symbol!("vakint::closure_lambda");
     assert_reserved(&v, "vakint::closure_lambda", "dimension");
 }
@@ -3102,7 +2472,7 @@ fn reserved_symbols_in_direct_records() {
 /// default-settings caller writes its insertion coefficients in it).
 #[test]
 fn the_default_epsilon_is_not_reserved() {
-    let mut v = l2_root(2, true);
+    let mut v = l2_root();
     v.prefactor.scalars = &v.prefactor.scalars * atom("1+vakint::ε");
     v.validate().unwrap();
 }
@@ -3201,45 +2571,45 @@ fn closure_lambda_and_closure_tensor_0_are_refused_in_every_field() {
     for name in ["vakint::closure_lambda", "vakint::closure_tensor_0"] {
         let x = atom(name);
         let mut cases: Vec<(FactorizedNumerator, String)> = Vec::new();
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         v.prefactor.overall = &v.prefactor.overall * &x;
         cases.push((v, "prefactor_overall".into()));
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         v.prefactor.scalars = &v.prefactor.scalars * &x;
         cases.push((v, "prefactor_scalars".into()));
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         v.prefactor.colour = &v.prefactor.colour * &x;
         cases.push((v, "prefactor_colour".into()));
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         v.edges[0].mass_squared = x.clone();
         cases.push((v, "edge 1 mass".into()));
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         spec(&mut v).auxiliary_mass_squared = x.clone();
         cases.push((v, "taylor auxiliary mass".into()));
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         spec(&mut v).mass_squared = x.clone();
         cases.push((v, "closure mass".into()));
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         v.edges[0].factor = &v.edges[0].factor * &x;
         cases.push((v, "edge 1 factor".into()));
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         v.vertices[0].factor = &v.vertices[0].factor * &x;
         cases.push((v, "vertex 1 factor".into()));
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         let projector = v.projector.as_mut().unwrap();
         projector.tensor = &projector.tensor * &x;
         cases.push((v, "projector".into()));
-        let mut v = l2_child(2);
+        let mut v = l2_child();
         v.ports[0] = function!(
             symbolica::symbol!(names::MINK),
             Atom::var(v.dimension),
             x.clone()
         );
         cases.push((v, "ports".into()));
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         spec(&mut v).weights = vec![("scalars".into(), false, x.clone())];
         cases.push((v, "weight scalars".into()));
-        let mut v = l2_root(2, true);
+        let mut v = l2_root();
         v.dimension = symbolica::symbol!(name);
         cases.push((v, "dimension".into()));
         let base =
@@ -3256,8 +2626,8 @@ fn closure_lambda_and_closure_tensor_0_are_refused_in_every_field() {
             assert_graph_prefix(v.validate(), &reserved_prefix(name, &field), &field);
         }
         // without the defect: accepted
-        l2_root(2, true).validate().unwrap();
-        l2_child(2).validate().unwrap();
+        l2_root().validate().unwrap();
+        l2_child().validate().unwrap();
         base.validate().unwrap();
     }
 }
@@ -3287,7 +2657,7 @@ fn the_prefactor_argument_is_checked_at_every_entry() {
             _ => "vakint::dot".to_string(),
         };
         let prefix = reserved_prefix(&reported, field);
-        let root = l2_root(2, true);
+        let root = l2_root();
         let closure = evaluate_factorized_closure(
             &vakint,
             &settings(),
@@ -3336,7 +2706,7 @@ fn the_prefactor_argument_is_checked_at_every_entry() {
     // without the defect the argument checks pass (marked records)
     super::super::check_prefactor_argument(&direct, &direct.prefactor.total(), vakint_epsilon())
         .unwrap();
-    let root = l2_root(2, true);
+    let root = l2_root();
     super::super::check_prefactor_argument(&root, &root.prefactor.total(), vakint_epsilon())
         .unwrap();
     // an UNMARKED value keeps the base behaviour: no argument check
@@ -3356,7 +2726,7 @@ fn the_prefactor_argument_is_checked_at_every_entry() {
 /// entry's l2_root (variant AND detail prefix; the clean argument accepted).
 #[test]
 fn the_prefactor_argument_gets_the_record_prefactor_checks() {
-    let root = l2_root(2, true);
+    let root = l2_root();
     let clean = root.prefactor.total();
     let check = |x: &str| {
         super::super::check_prefactor_argument(&root, &(&clean * atom(x)), vakint_epsilon())
@@ -3496,7 +2866,7 @@ fn wildcard_names_are_refused() {
     assert_ne!(replaced, target, "R_ did not act as a wildcard");
     // the reference mass (closing edge and closure line): the first atom met
     // is the closing edge's mass
-    let mut v = l2_root(2, true);
+    let mut v = l2_root();
     v.edges[2].mass_squared = wild.clone();
     spec(&mut v).mass_squared = wild.clone();
     assert_graph_prefix(
@@ -3504,31 +2874,31 @@ fn wildcard_names_are_refused() {
         "a symbol ending in _ cannot be used as edge 3 mass: UFO::R_ is a pattern wildcard",
         "R_",
     );
-    let mut v = l2_root(2, true);
+    let mut v = l2_root();
     spec(&mut v).auxiliary_mass_squared = wild.clone();
     assert_graph_prefix(
         v.validate(),
         "a symbol ending in _ cannot be used as taylor auxiliary mass",
         "M_aux",
     );
-    let mut v = l2_root(2, true);
+    let mut v = l2_root();
     v.dimension = symbolica::symbol!("UFO::D_");
     assert_graph_prefix(
         v.validate(),
         "a symbol ending in _ cannot be used as dimension: UFO::D_ is a pattern wildcard",
         "D_",
     );
-    let mut v = l2_root(2, true);
+    let mut v = l2_root();
     v.vertices[1].factor = &v.vertices[1].factor * atom("UFO::g_");
     assert_graph_prefix(
         v.validate(),
         "a symbol ending in _ cannot be used as vertex 2 factor",
         "factor",
     );
-    l2_root(2, true).validate().unwrap();
+    l2_root().validate().unwrap();
     // the settings' epsilon
     let vakint = Vakint::new().unwrap();
-    let root = l2_root(0, true);
+    let root = l2_root();
     for (epsilon, prefix) in [
         (
             "UFO::eps_",
@@ -3619,13 +2989,6 @@ fn renumber(value: &FactorizedNumerator, old: usize, new: usize) -> FactorizedNu
         if spec.edge == old {
             spec.edge = new;
         }
-        if let Some(taylor) = &mut spec.taylor {
-            for e in &mut taylor.scaled_edges {
-                if *e == old {
-                    *e = new;
-                }
-            }
-        }
     }
     v.edges.sort_by_key(|e| e.id);
     v
@@ -3638,7 +3001,7 @@ fn renumber(value: &FactorizedNumerator, old: usize, new: usize) -> FactorizedNu
 #[test]
 fn edge_ids_beyond_i64_are_refused() {
     // l2_root with loop 0 without a loop edge: line 1 (k1 + q) carries loop 0
-    let mut base = l2_root(0, true);
+    let mut base = l2_root();
     base.loop_edges[0] = None;
     base.validate().unwrap();
     let fresh = base.loop_edges.iter().filter(|e| e.is_none()).count();
@@ -3664,47 +3027,13 @@ fn edge_ids_beyond_i64_are_refused() {
         .unwrap();
 }
 
-/// a marked value's edge power is at most 2^31 in absolute
-/// value (powers are summed when lines are merged in series): a power of
-/// i64::MAX / 2 and -(2^31 + 1) are refused by validate ("edge 1: power ..
-/// out of range"), 2^31 and 3 are accepted with a Taylor step of degree 2. With
-/// that bound and a degree of at most 2 the Taylor coefficients cannot
-/// overflow (the bound function's own limit at degree 2 is about 3.04e9 >
-/// 2^31); the bound function stays checked on its own.
-#[test]
-fn powers_that_overflow_the_taylor_coefficients_are_refused() {
-    let huge = i64::MAX / 2;
-    for power in [huge, -(1i64 << 31) - 1] {
-        let mut v = l2_root(2, true);
-        v.edges[0].power = power;
-        match v.validate() {
-            Err(FactorizedError::Closure { detail }) => assert!(
-                detail.starts_with(&format!(
-                    "edge 1: power {power} out of range (at most 2^31 in absolute value)"
-                )),
-                "{detail}"
-            ),
-            other => panic!("{power}: {other:?}"),
-        }
-    }
-    for power in [1i64 << 31, 3] {
-        let mut v = l2_root(2, true);
-        v.edges[0].power = power;
-        v.validate().unwrap_or_else(|e| panic!("{power}: {e}"));
-    }
-    // the bound function itself
-    assert!(super::taylor_coefficient_bound(3_037_000_499, 2).is_some());
-    assert!(super::taylor_coefficient_bound(i64::MAX, 1).is_none());
-    assert!(super::taylor_coefficient_bound(huge, 2).is_none());
-}
-
 /// a closure-kind value's VERTEX ids are i64 too (they are written as
 /// edge(source, target)): a vertex renumbered to usize::MAX or i64::MAX + 1 is
 /// refused by validate ("id <n>: the edge and vertex ids"), i64::MAX is
 /// accepted (no fresh ids are counted on vertices).
 #[test]
 fn closure_vertex_ids_beyond_i64_are_refused() {
-    let base = l2_root(0, true);
+    let base = l2_root();
     base.validate().unwrap();
     let renumbered = |id: usize| {
         let mut v = base.clone();
@@ -3780,7 +3109,7 @@ fn insertion_cycles_do_not_wrap() {
 #[test]
 fn integer_indices_in_the_port_range_do_not_collide() {
     let vakint = Vakint::new().unwrap();
-    let original = l2_child(1);
+    let original = l2_child();
     let slot = |n: i64| atom(&format!("{MINK}({DIM},{n})"));
     // (a) an integer port is refused
     let mut port = original.clone();
@@ -3824,7 +3153,7 @@ fn integer_indices_in_the_port_range_do_not_collide() {
 /// a reader dummy), never evaluated.
 #[test]
 fn a_forged_slash_dummy_is_refused() {
-    let mut v = l2_root(2, true);
+    let mut v = l2_root();
     v.vertices[1].factor = &v.vertices[1].factor * atom("vakint::slash(-1,0)");
     assert_graph_prefix(
         v.validate(),
@@ -3832,7 +3161,7 @@ fn a_forged_slash_dummy_is_refused() {
         "bare slash",
     );
     let slash = format!("{MINK}({DIM},vakint::slash(2,0))");
-    let mut v = l2_root(2, true);
+    let mut v = l2_root();
     v.vertices[1].factor = &v.vertices[1].factor
         * atom(&format!("{}*{}", q(2, &slash), q(1, &slash)))
         * atom(&format!("{}*{}", q(3, &slash), q(1, &slash)));
@@ -3848,10 +3177,9 @@ fn a_forged_slash_dummy_is_refused() {
 }
 
 /// The entry against the INDEPENDENT reference, exactly, one record per
-/// kind: root (projector, Taylor step, compensated), child (open ports,
-/// independent externals), pre-expanded sector (no Taylor step), and the
-/// order filters; the argument is ε-free (so that multiplying it after the
-/// evaluation is exact).
+/// kind: root (projector), child (open ports, independent externals),
+/// pre-expanded sector; the argument is ε-free (so that multiplying it
+/// after the evaluation is exact).
 fn check_independent(value: &FactorizedNumerator, routing: &[(&str, &str)], argument: &Atom) {
     value
         .validate()
@@ -3880,42 +3208,9 @@ fn check_independent(value: &FactorizedNumerator, routing: &[(&str, &str)], argu
 #[test]
 fn every_kind_equals_the_independent_reference() {
     let argument = atom("UFO::gs^2*witness::x");
-    check_independent(&l2_root(2, true), &L2_CUT, &argument);
-    check_independent(&l2_root(1, false), &L2_CUT, &argument);
-    check_independent(&l2_child(2), &L2_CUT, &argument);
+    check_independent(&l2_root(), &L2_CUT, &argument);
+    check_independent(&l2_child(), &L2_CUT, &argument);
     check_independent(&l2_sector(), &L2_CUT, &argument);
-    // the order filters BELOW the validation (the public path refuses
-    // the non-`all` filters on the stacked branch; the retained evaluation
-    // code stays covered by the independent reference)
-    for orders in [TaylorOrders::DropZero, TaylorOrders::DropZeroOdd] {
-        let mut v = l2_root(2, true);
-        spec(&mut v).taylor.as_mut().unwrap().orders = orders;
-        check_independent_below_validation(&v, &L2_CUT, &argument);
-    }
-}
-
-/// [`check_independent`] through the evaluation BELOW the validation
-/// (`evaluate_validated`), for record shapes the validation refuses.
-fn check_independent_below_validation(
-    value: &FactorizedNumerator,
-    routing: &[(&str, &str)],
-    argument: &Atom,
-) {
-    let vakint = Vakint::new().unwrap();
-    let FactorizedKind::Closure(spec) = &value.kind else {
-        unreachable!()
-    };
-    let got = super::evaluate_validated(&vakint, &settings(), value, spec, argument)
-        .unwrap_or_else(|e| panic!("{}: {e}", value.label));
-    let expected = independent_reference(value, routing, argument);
-    assert!(!expected.is_zero(), "{}: zero reference", value.label);
-    assert!(
-        (&got.vakint_value - &expected).expand().is_zero(),
-        "{}: below validation vs the independent reference\nentry     {}\nreference {}",
-        value.label,
-        got.vakint_value,
-        expected
-    );
 }
 
 /// THE COLLISION WITNESSES against the independent reference: the control
@@ -3926,8 +3221,8 @@ fn check_independent_below_validation(
 #[test]
 fn the_collision_controls_equal_the_independent_reference() {
     for (value, name) in [
-        (l2_root(2, true), "user::closure_tensor_0"),
-        (l2_child(2), "user::closure_tensor_1"),
+        (l2_root(), "user::closure_tensor_0"),
+        (l2_child(), "user::closure_tensor_1"),
     ] {
         let x = atom(name);
         check_independent(&value, &L2_CUT, &(atom("UFO::gs^2") * &x));
@@ -3974,7 +3269,6 @@ fn zero_loop_record() -> FactorizedNumerator {
         Vec::new(),
         None,
         3,
-        taylor(0, vec![20, 21], false),
         false,
     )
 }
@@ -3983,20 +3277,20 @@ fn zero_loop_record() -> FactorizedNumerator {
 fn refusal_zero_loops() {
     assert_closure_refusal(
         &zero_loop_record(),
-        &l2_root(2, true),
+        &l2_root(),
         "a zero-loop closure record has no internal line",
     );
 }
 
 /// Lane sites (closure/tree.rs): a zero-loop record — one vertex with the
-/// two legs, factor `3 + p·p` — has no integral: the Taylor step keeps the
-/// grades up to the degree (degree 0: `3`; degree 2: `3 + p²`), and the
-/// linear entry hands over exactly the structures `1` and `p²`, returning
-/// `Σ_j C_j S_j`.
+/// two legs, factor `3 + p·p` — has no integral: its value is `3 + p²`, and
+/// the linear entry hands over exactly the structures `1` and `p²`, returning
+/// `Σ_j C_j S_j`. (lane-taylor: the truncation at a Taylor degree went with
+/// vakint's Taylor step; R* hands the record over at its top grade.)
 #[test]
-fn a_zero_loop_record_is_truncated_and_split_without_an_integral() {
+fn a_zero_loop_record_is_split_without_an_integral() {
     use crate::p_integral::factorized::{ValidatedRecord, evaluate_validated_closure_linear};
-    let at = |degree: u32| {
+    let tree = || {
         let mut v = record(
             "zero loops tree",
             0,
@@ -4019,10 +3313,10 @@ fn a_zero_loop_record_is_truncated_and_split_without_an_integral() {
             Vec::new(),
             None,
             3,
-            taylor(degree, vec![20, 21], false),
             false,
         );
         v.edges.retain(|e| e.id != 3);
+        as_written_expansion(&mut v, super::super::FactorLocation::Vertex(1));
         v
     };
     let vakint = Vakint::new().unwrap();
@@ -4032,14 +3326,15 @@ fn a_zero_loop_record_is_truncated_and_split_without_an_integral() {
             .value
             .expand()
     };
-    let zero = value(&at(0));
-    assert_eq!(zero, Atom::num(3), "degree 0 keeps grade 0 only");
-    let one = value(&at(1));
-    assert_eq!(one, Atom::num(3), "degree 1: no grade-1 term");
-    let two = value(&at(2));
-    let p2 = (&two - Atom::num(3)).expand();
-    assert!(!p2.is_zero() && !matches!(p2.as_view(), symbolica::atom::AtomView::Num(_)), "degree 2 keeps p²: {two}");
-    let validated = ValidatedRecord::new(at(2)).unwrap();
+    let all = value(&tree());
+    let p2 = (&all - Atom::num(3)).expand();
+    assert!(!p2.is_zero() && !matches!(p2.as_view(), symbolica::atom::AtomView::Num(_)), "3 + p²: {all}");
+    // without R*'s expansion the zero-loop record is refused (it has no loop
+    // sector to integrate as written)
+    let mut bare = tree();
+    spec(&mut bare).expansion = None;
+    refused(&bare, "needs R*'s expansion");
+    let validated = ValidatedRecord::new(tree()).unwrap();
     let mut structures = Vec::new();
     let linear = evaluate_validated_closure_linear(
         &vakint,
@@ -4061,42 +3356,6 @@ fn a_zero_loop_record_is_truncated_and_split_without_an_integral() {
     assert_eq!(structures.len(), 2, "structures {structures:?}");
     assert!(structures.contains(&p2), "{structures:?} vs {p2}");
     assert_eq!(linear, Atom::num(3 * 5 + 7));
-}
-
-#[test]
-fn taylor_degree_has_no_limit() {
-    let mut record = l2_root(2, true);
-    spec(&mut record).taylor.as_mut().unwrap().degree = 3;
-    record.validate().unwrap();
-}
-
-/// The order filter that keeps nothing (by a UNIT test of the function
-/// the rule lives in, `orders_keep_any`, so that it stays covered when the
-/// non-`all` filters are refused earlier in validate_closure): drop0-odd at
-/// degree 1 keeps nothing, at degree 2 order 2; drop0 at degree 0 nothing,
-/// at 1 order 1; all always order 0.
-#[test]
-fn refusal_orders_keep_nothing() {
-    let taylor = |degree: u32, orders: TaylorOrders| TaylorSpec {
-        degree,
-        scaled_edges: vec![20],
-        compensate_mass: true,
-        orders,
-    };
-    for (degree, orders, keeps) in [
-        (1, TaylorOrders::DropZeroOdd, false),
-        (2, TaylorOrders::DropZeroOdd, true),
-        (0, TaylorOrders::DropZero, false),
-        (1, TaylorOrders::DropZero, true),
-        (0, TaylorOrders::All, true),
-    ] {
-        assert_eq!(
-            super::orders_keep_any(&taylor(degree, orders)),
-            keeps,
-            "degree {degree} orders={}",
-            orders.as_str()
-        );
-    }
 }
 
 /// An open spinor chain: a projector leaving two bispinor slots open (on
@@ -4146,7 +3405,6 @@ fn the_closing_line_alone_is_the_massive_tadpole_closure() {
         Vec::new(),
         None,
         3,
-        taylor(0, vec![20, 21], false),
         false,
     );
     let good = record(
@@ -4154,7 +3412,7 @@ fn the_closing_line_alone_is_the_massive_tadpole_closure() {
         1,
         vec![Some(20)],
         vec![
-            line(1, 1, 2, &[1, 1], "0"),
+            line(1, 1, 2, &[1, 0], "0"),
             line(3, 2, 1, &[1, 0], R),
             leg(20, 1, true, &[0, 1]),
             leg(21, 2, false, &[0, 1]),
@@ -4163,7 +3421,6 @@ fn the_closing_line_alone_is_the_massive_tadpole_closure() {
         Vec::new(),
         None,
         3,
-        taylor(0, vec![20, 21], false),
         false,
     );
     // lane sites (closure/tadpole.rs): the closing line alone is the closure
@@ -4180,57 +3437,27 @@ fn the_closing_line_alone_is_the_massive_tadpole_closure() {
     assert!(!value.is_zero(), "the massive tadpole is not zero");
 }
 
-/// A compact slash `gamma(a, b, Q(x, mink(D)))` in the projector of a record
-/// with a Taylor step (the reader's rule R4, `Ports`); without the Taylor
-/// step the same projector is written out.
+/// A compact slash `gamma(a, b, Q(x, mink(D)))` in the projector is written
+/// out (the reader's rule R4). lane-taylor: the refusal of the same slash
+/// under a Taylor step went with vakint's Taylor step.
 #[test]
-fn refusal_compact_slash_under_a_taylor_step() {
-    let mut bad = l2_root(1, true);
+fn a_compact_slash_in_the_projector_is_written_out() {
+    let mut v = l2_root();
     let slash = atom(&format!(
         "spenso::{{linear,spenso::tensor}}::gamma(spenso::{{spenso::representation,spenso::self_dual}}::bis(4,{HEDGE}(120,2)),spenso::{{spenso::representation,spenso::self_dual}}::bis(4,{HEDGE}(121,2)),{MOMENTUM}(20,{MINK}({DIM})))"
     ));
-    let projector = bad.projector.as_mut().unwrap();
+    let projector = v.projector.as_mut().unwrap();
     projector.tensor = &projector.tensor * &slash;
-    let mut good = bad.clone();
-    spec(&mut good).taylor = None;
-    good.expand_compact_slashes().unwrap();
-    assert_ne!(
-        good.projector, bad.projector,
-        "the twin's slash was not written out"
-    );
-    match bad.expand_compact_slashes() {
-        Err(FactorizedError::Ports { detail }) => assert!(
-            detail.starts_with(
-                "a compact slash gamma(a, b, Q(x, mink(D))) in the projector of a record with a Taylor step"
-            ),
-            "{detail}"
-        ),
-        other => panic!("expected the compact-slash refusal, got {other:?}"),
-    }
+    let before = v.projector.clone();
+    v.expand_compact_slashes().unwrap();
+    assert_ne!(v.projector, before, "the slash was not written out");
+    let after = v.projector.clone();
+    v.expand_compact_slashes().unwrap();
+    assert_eq!(v.projector, after, "not idempotent");
 }
 
 // Priority (3): every other designed refusal of the closure kind, the same
 // rule (variant + detail prefix on a minimal input, the twin accepted).
-
-/// `bad.validate()` = `Closure` whose detail starts with `prefix` and
-/// contains `contains`; `good.validate()` = Ok.
-fn assert_closure_refusal_with(
-    bad: &FactorizedNumerator,
-    good: &FactorizedNumerator,
-    prefix: &str,
-    contains: &str,
-) {
-    good.validate()
-        .unwrap_or_else(|e| panic!("the twin without the defect is refused: {e}"));
-    match bad.validate() {
-        Err(FactorizedError::Closure { detail }) => assert!(
-            detail.starts_with(prefix) && detail.contains(contains),
-            "{}: {detail}\n(expected prefix {prefix:?} containing {contains:?})",
-            bad.label
-        ),
-        other => panic!("{}: expected Closure {prefix:?}, got {other:?}", bad.label),
-    }
-}
 
 /// The record with one change.
 fn with(
@@ -4244,7 +3471,7 @@ fn with(
 
 #[test]
 fn refusal_original_cycles_weights() {
-    let good = l2_root(1, true);
+    let good = l2_root();
     let bad = with(&good, |v| v.prefactor.loop_sign = -1);
     assert_closure_refusal(
         &bad,
@@ -4270,7 +3497,7 @@ fn refusal_more_cycles_than_original_cycles() {
 /// `LoopSign`, the contract's).
 #[test]
 fn refusal_loop_sign_without_original_cycles() {
-    let good = with(&l2_root(1, true), |v| spec(v).original_cycles = None);
+    let good = with(&l2_root(), |v| spec(v).original_cycles = None);
     good.validate().unwrap();
     let bad = with(&good, |v| v.prefactor.loop_sign = -1);
     assert!(
@@ -4288,7 +3515,7 @@ fn refusal_loop_sign_without_original_cycles() {
 
 #[test]
 fn refusal_weight_applied_by_vakint_differs() {
-    let base = l2_root(1, true);
+    let base = l2_root();
     let scalars = base.prefactor.scalars.clone();
     let good = with(&base, |v| {
         spec(v).weights = vec![("scalars".into(), true, scalars.clone())]
@@ -4301,7 +3528,7 @@ fn refusal_weight_applied_by_vakint_differs() {
 
 #[test]
 fn refusal_flavour_symbol_in_the_record() {
-    let good = l2_root(1, true);
+    let good = l2_root();
     let bad = with(&good, |v| {
         v.prefactor.scalars = &v.prefactor.scalars * atom("beta::nf")
     });
@@ -4314,7 +3541,7 @@ fn refusal_flavour_symbol_in_the_record() {
 
 #[test]
 fn refusal_muvexp_in_the_record() {
-    let good = l2_root(1, true);
+    let good = l2_root();
     let bad = with(&good, |v| {
         v.vertices[0].factor = &v.vertices[0].factor * atom("gammalooprs::mUVexp")
     });
@@ -4327,7 +3554,7 @@ fn refusal_muvexp_in_the_record() {
 
 #[test]
 fn refusal_closing_edge_missing_external_massless_power() {
-    let good = l2_root(2, true);
+    let good = l2_root();
     assert_closure_refusal(
         &with(&good, |v| spec(v).edge = 99),
         &good,
@@ -4352,21 +3579,21 @@ fn refusal_closing_edge_missing_external_massless_power() {
 
 #[test]
 fn refusal_several_massive_lines() {
-    let good = l2_root(2, true);
+    let good = l2_root();
     let bad = with(&good, |v| v.edges[1].mass_squared = atom(R));
     assert_closure_refusal(&bad, &good, "several massive lines ([2, 3])");
 }
 
 #[test]
 fn refusal_auxiliary_mass_zero() {
-    let good = l2_root(2, true);
+    let good = l2_root();
     let bad = with(&good, |v| spec(v).auxiliary_mass_squared = Atom::Zero);
     assert_closure_refusal(&bad, &good, "the auxiliary mass is zero");
 }
 
 #[test]
 fn refusal_reference_mass_in_the_prefactor() {
-    let good = l2_root(1, true);
+    let good = l2_root();
     let bad = with(&good, |v| {
         v.prefactor.scalars = &v.prefactor.scalars * atom(R)
     });
@@ -4382,27 +3609,15 @@ fn refusal_reference_mass_in_the_prefactor() {
 
 #[test]
 fn refusal_momentum_in_the_projector() {
-    let good = l2_root(1, true);
+    let good = l2_root();
     let bad = with(&good, |v| {
         v.projector.as_mut().unwrap().tensor =
             atom(&format!("{}*{}", q(20, &hedge(120)), q(20, &hedge(121))))
     });
-    // an external momentum in the projector: accepted when homogeneous (the
-    // projector acts after the Taylor step, lane nocontract) ...
+    // an external momentum in the projector is accepted (lane-taylor: the
+    // refusal of a projector inhomogeneous in the external momenta went with
+    // vakint's Taylor step, which graded the projector)
     bad.validate().unwrap();
-    // ... refused when the summands carry different numbers of momenta
-    let inhomogeneous = with(&good, |v| {
-        let p = v.projector.as_mut().unwrap();
-        p.tensor = &p.tensor * (Atom::num(1) + atom(&format!("{}*{}", q(20, &hedge(122)), q(20, &hedge(122)))))
-    });
-    // the detail is `the projector <tensor> is not homogeneous ...` (the
-    // REFUSALS fixture line); the tensor's spelling is not pinned
-    assert_closure_refusal(&inhomogeneous, &good, "the projector ");
-    assert!(
-        matches!(inhomogeneous.validate(), Err(FactorizedError::Closure { detail })
-            if detail.ends_with("is not homogeneous in the external momenta (every summand must carry the same number)")),
-        "the inhomogeneous projector's refusal"
-    );
     // without a Taylor step, an internal edge's momentum: the contract's
     // rule refuses a LOOP momentum first (the closure's "the projector
     // contains the momentum of internal edge" is reachable only for an
@@ -4445,7 +3660,6 @@ fn refusal_p2_power_without_an_external_momentum() {
                 p2_power,
             }),
             3,
-            None,
             false,
         )
     };
@@ -4463,7 +3677,7 @@ fn refusal_soft_line_mismatch() {
         edge,
         root: false,
     };
-    let good = with(&l2_root(1, true), |v| spec(v).softs = vec![soft(20)]);
+    let good = with(&l2_root(), |v| spec(v).softs = vec![soft(20)]);
     let bad = with(&good, |v| spec(v).softs = vec![soft(21)]);
     assert_closure_refusal(&bad, &good, "soft line 1 edge 21: not the leg of p(1)");
 }
@@ -4475,69 +3689,25 @@ fn refusal_pre_expanded_sector_with_an_auxiliary_mass() {
     assert_closure_refusal(
         &bad,
         &good,
-        "a pre-expanded sector (taylor none) has no auxiliary mass",
+        "a record has no auxiliary mass (R* rearranges the mass): it must equal the closing mass",
     );
 }
 
 #[test]
 fn refusal_pre_expanded_sector_with_an_external_momentum_inside() {
     let good = l2_sector();
-    let bad = with(&l2_root(1, true), |v| {
-        spec(v).taylor = None;
-        spec(v).auxiliary_mass_squared = atom(R);
-    });
+    // edge 2 (not a loop-momentum edge: edge 1 names k(1)) given q
+    let bad = with(&l2_root(), |v| v.edges[1].momentum = vec![-1, 1, 1]);
     assert_closure_refusal(
         &bad,
         &good,
-        "taylor none (lambda^0 denominators): internal edge 1 carries an external momentum",
-    );
-}
-
-#[test]
-fn refusal_scaled_edges() {
-    let good = l2_root(1, true);
-    assert_closure_refusal(
-        &with(&good, |v| {
-            spec(v).taylor.as_mut().unwrap().scaled_edges = vec![1, 20]
-        }),
-        &good,
-        "scaled_edges: 1 is not an external leg",
-    );
-    assert_closure_refusal(
-        &with(&good, |v| {
-            spec(v).taylor.as_mut().unwrap().scaled_edges = vec![20, 20]
-        }),
-        &good,
-        "scaled_edges: 20 twice",
-    );
-    let good = l2_child(1);
-    assert_closure_refusal_with(
-        &with(&good, |v| {
-            spec(v).taylor.as_mut().unwrap().scaled_edges = vec![20]
-        }),
-        &good,
-        "scaled_edges=[20] scale p",
-        "must be scaled",
-    );
-}
-
-#[test]
-fn refusal_constant_vector_under_a_taylor_step() {
-    let good = l2_root(1, true);
-    let bad = with(&good, |v| {
-        v.vertices[0].factor =
-            &v.vertices[0].factor * atom(&format!("{}*{}", q(99, &index(1, 9)), q(1, &index(1, 9))))
-    });
-    assert_closure_refusal(
-        &bad,
-        &good,
-        "constant external vectors [99] (edges outside the graph) with a Taylor step",
+        "internal edge 2 carries an external momentum",
     );
 }
 
 #[test]
 fn refusal_reference_mass_not_a_symbol() {
-    let good = l2_root(1, true);
+    let good = l2_root();
     let twice = atom(&format!("2*{R}"));
     let bad = with(&good, |v| {
         v.edges[2].mass_squared = twice.clone();
@@ -4554,7 +3724,7 @@ fn refusal_reference_mass_not_a_symbol() {
 #[test]
 fn refusal_entry_arguments() {
     let vakint = Vakint::new().unwrap();
-    let v = l2_root(0, true);
+    let v = l2_root();
     let run = |records: &[FactorizedNumerator], prefactors: &[Atom]| {
         evaluate_factorized_closure(&vakint, &settings(), records, prefactors).map(|_| ())
     };
@@ -4640,7 +3810,7 @@ fn an_unmarked_v1_record_with_bare_names_is_unchanged() {
 #[test]
 fn vakint_epsilon_is_exempt_only_as_the_settings_epsilon() {
     let vakint = Vakint::new().unwrap();
-    let mut v = l2_root(1, true);
+    let mut v = l2_root();
     v.vertices[0].factor = &v.vertices[0].factor * atom("1+vakint::ε");
     v.validate().unwrap();
     let run = |settings: &VakintSettings| {
@@ -4659,7 +3829,7 @@ fn vakint_epsilon_is_exempt_only_as_the_settings_epsilon() {
     );
     run(&settings()).unwrap();
     // the argument
-    let root = l2_root(1, true);
+    let root = l2_root();
     let argument = root.prefactor.total() * atom("1+vakint::ε");
     let other = crate::utils::vakint_macros::vk_symbol!("gammalooprs::ε");
     assert_graph_prefix(
@@ -4675,7 +3845,7 @@ fn vakint_epsilon_is_exempt_only_as_the_settings_epsilon() {
 /// refusal, not `Evaluation`.
 #[test]
 fn a_closing_line_without_a_unit_coefficient_is_a_closure_refusal() {
-    let good = l2_root(2, true);
+    let good = l2_root();
     let mut bad = good.clone();
     for e in &mut bad.edges {
         match e.id {
@@ -4755,7 +3925,7 @@ fn one_loop_bubble() -> FactorizedNumerator {
         1,
         vec![Some(20)],
         vec![
-            line(1, 1, 2, &[1, 1], "0"),
+            line(1, 1, 2, &[1, 0], "0"),
             line(3, 2, 1, &[1, 0], R),
             leg(20, 1, true, &[0, 1]),
             leg(21, 2, false, &[0, 1]),
@@ -4764,7 +3934,6 @@ fn one_loop_bubble() -> FactorizedNumerator {
         Vec::new(),
         None,
         3,
-        taylor(0, vec![20, 21], false),
         false,
     )
 }
@@ -4772,7 +3941,7 @@ fn one_loop_bubble() -> FactorizedNumerator {
 /// The L2 root with two poled contracted children (the truncation path).
 fn two_poled_root() -> FactorizedNumerator {
     let eps = "gammalooprs::ε";
-    let mut with = l2_root(1, true);
+    let mut with = l2_root();
     with.vertices.iter_mut().find(|v| v.id == 1).unwrap().factor = atom(&q(1, &hedge(120)));
     let coefficients = [atom(&format!("{eps}^-1")), atom(&format!("3*{eps}^-1+1/2"))];
     for (vertex, coefficient) in [1usize, 2].into_iter().zip(&coefficients) {
@@ -4804,8 +3973,8 @@ fn two_poled_root() -> FactorizedNumerator {
 fn every_internal_failure_site_reports_evaluation() {
     let vakint = Vakint::new().unwrap();
     for (stage, value, settings) in [
-        ("boundary", l2_root(2, true), settings()),
-        ("lowering and reduction", l2_root(2, true), settings()),
+        ("boundary", l2_root(), settings()),
+        ("lowering and reduction", l2_root(), settings()),
         ("ordinary closure", one_loop_bubble(), settings()),
         (
             "truncation of the insertion product",
@@ -4936,7 +4105,7 @@ fn bare_builtins_resolve_outside_vakint() {
 #[test]
 fn builtins_are_accepted_in_a_marked_record_and_leave_the_value_unchanged() {
     let vakint = Vakint::new().unwrap();
-    let base = l2_root(1, true);
+    let base = l2_root();
     let run = |v: &FactorizedNumerator, argument: &Atom| {
         v.validate().unwrap_or_else(|e| panic!("{}: {e}", v.label));
         evaluate_factorized_closure(
@@ -4986,6 +4155,8 @@ fn builtins_are_accepted_in_a_marked_record_and_leave_the_value_unchanged() {
         let c = atom(constant);
         let mut in_factor = base.clone();
         in_factor.vertices[1].factor = &in_factor.vertices[1].factor * &c;
+        let id = in_factor.vertices[1].id;
+        times_listed(&mut in_factor, super::super::FactorLocation::Vertex(id), &c);
         let got = run(&in_factor, &in_factor.prefactor.total());
         assert!(
             (&got - &reference * &c).expand().is_zero(),
@@ -5004,6 +4175,8 @@ fn builtins_are_accepted_in_a_marked_record_and_leave_the_value_unchanged() {
     let mut v = FactorizedNumerator::from_text(record).unwrap();
     let c = atom("𝑖*𝜋");
     v.insertions[0].coefficient = &v.insertions[0].coefficient * &c;
+    let at = super::super::FactorLocation::Insertion(v.insertions[0].vertex);
+    times_listed(&mut v, at, &c);
     v.validate().unwrap();
     let got = evaluate_factorized_closure(
         &vakint,
@@ -5278,18 +4451,16 @@ fn compact_slash_atom(e: usize) -> Atom {
 /// A FIXED POINT of the reader (`reader_change` none) reads back EQUAL
 /// (`PartialEq`, every field) and its text is a fixed point of the writer:
 /// over the vendored records (read back from their text) and the records the
-/// tests BUILD in memory (the L2 root remainder at every Taylor degree, with
-/// and without the mass compensation), as a writer of ours builds them. This
+/// tests BUILD in memory (the λ⁰ L2, L3 and L4 root remainders and the L2
+/// child; lane-taylor: before, the L2 root at every Taylor degree, with and
+/// without the mass compensation), as a writer of ours builds them. This
 /// is the property an R* caller relies on when it evaluates a fixed point
 /// without reading its text back.
 #[test]
 fn reader_fixed_points_read_back_equal() {
     let mut values = vendored_records();
-    for (degree, compensate) in [(0, true), (1, true), (2, true), (2, false)] {
-        values.push((
-            format!("built l2_root({degree}, {compensate})"),
-            l2_root(degree, compensate),
-        ));
+    for (name, value) in [("l2_root", l2_root()), ("l2_child", l2_child()), ("l3_root", l3_root()), ("l4_root", l4_root())] {
+        values.push((format!("built {name}()"), value));
     }
     let mut fixed = 0;
     for (name, value) in &values {
@@ -5319,14 +4490,14 @@ fn reader_fixed_points_read_back_equal() {
 /// `reader_change` names every normalisation of the text form: each change
 /// below, applied to a fixed point, is reported with its reason (the first in
 /// the text's order), and the reader does change such a value (it reads back
-/// to another record, or refuses it: the compact slash under a Taylor step),
+/// to another record),
 /// so a caller that skips the reader for a fixed point only skips it where it
 /// is a no-op. A value without new features is not classified (`SchemaV1`).
 #[test]
 fn reader_change_names_every_normalisation_of_the_text() {
     use super::super::ReaderChange as C;
     let mut bases = vendored_records();
-    bases.push(("built l2_root(2, true)".into(), l2_root(2, true)));
+    bases.push(("built l2_root()".into(), l2_root()));
     type Change = fn(&mut FactorizedNumerator) -> bool;
     let changes: [(C, Change); 9] = [
         (C::EdgeOrder, |v| {
@@ -5357,7 +4528,6 @@ fn reader_change_names_every_normalisation_of_the_text() {
         }),
         (C::AuxiliaryMass, |v| match &mut v.kind {
             FactorizedKind::Closure(spec) => {
-                spec.taylor = None;
                 spec.auxiliary_mass_squared = atom(MAUX);
                 spec.mass_squared != spec.auxiliary_mass_squared
             }
@@ -5482,8 +4652,7 @@ fn a_validated_record_is_validated_once_and_evaluates_as_the_raw_entry() {
     use super::super::{VALIDATIONS, ValidatedRecord};
     let count = || VALIDATIONS.with(|n| n.get());
     let vakint = Vakint::new().unwrap();
-    for (degree, compensate) in [(0, true), (1, true), (2, false)] {
-        let value = l2_root(degree, compensate);
+    for value in [l2_root(), l2_child(), l2_sector()] {
         let prefactor = value.prefactor.total();
         let expected_text = value.to_text().unwrap();
         let before = count();
@@ -5530,7 +4699,7 @@ fn a_validated_record_is_validated_once_and_evaluates_as_the_raw_entry() {
     }
     // the writer's gate: a value validation refuses is not written, with
     // validation's error, and comes back; the raw entry refuses it as before
-    let mut bad = l2_root(1, true);
+    let mut bad = l2_root();
     bad.vertices[0].rule = String::new();
     let refusal = bad.validate().unwrap_err();
     assert_eq!(bad.to_text().unwrap_err(), refusal);
@@ -5719,16 +4888,15 @@ fn the_pole_memo_returns_the_computed_pole_keyed_by_everything_it_reads() {
 /// sites' site 2): the staged entry captures the one-loop massive tadpole
 /// (the closure with an empty cut graph: a loop-free cut, lowered by the
 /// ordinary twin into a `Local` remnant, no reduction key), and capture →
-/// d) → e) equals the immediate entry exactly — the bare closing line at
-/// degree 0, and with a numerator in the loop and external momenta at
-/// degree 2.
+/// d) → e) equals the immediate entry exactly — the bare closing line, and
+/// with a numerator in the loop and external momenta.
 #[test]
 fn the_massive_tadpole_closure_is_captured_staged() {
     use crate::p_integral::stages::{
         FinalizeOptions, InputValidity, LowerOptions, ReduceOptions, RemnantReason, finalize,
         reduce,
     };
-    let tadpole = |degree: u32, factor: &str| {
+    let tadpole = |factor: &str| {
         record(
             "one loop, the closing line alone",
             1,
@@ -5742,7 +4910,6 @@ fn the_massive_tadpole_closure_is_captured_staged() {
             Vec::new(),
             None,
             3,
-            taylor(degree, vec![20, 21], false),
             false,
         )
     };
@@ -5760,8 +4927,8 @@ fn the_massive_tadpole_closure_is_captured_staged() {
     let vakint = Vakint::new().unwrap();
     let settings = settings();
     for (name, value) in [
-        ("bare, degree 0", tadpole(0, "")),
-        ("numerator, degree 2", tadpole(2, &numerator)),
+        ("bare", tadpole("")),
+        ("numerator", tadpole(&numerator)),
     ] {
         value.validate().unwrap();
         let immediate = evaluate_factorized_closure(
@@ -5852,24 +5019,25 @@ fn marker_occurrences(input: &Atom) -> usize {
 
 /// lane-stages/cr: the marker merge of a loop-free marked record
 /// ([`super::loop_free_markers`]) costs the size of the input, not
-/// occurrences × size. B L4 2501's root record (three tagged lines, 11
-/// patterns, 3,528–10,656 marker occurrences per pattern): the merge of all
-/// 11 inputs within a bound (it took 45 s in release before the fix: one
+/// occurrences × size. B L4 2501's root record (three tagged lines; 10
+/// patterns as R* pre-expands it, 11 under vakint's former Taylor step;
+/// 3,528–10,656 marker occurrences per pattern): the merge of all inputs
+/// within a bound (it took 45 s in release before the fix: one
 /// replacement per occurrence); the former list and the new one give the
 /// same atom on the smallest input.
 #[test]
 fn the_marker_merge_costs_the_input_size_not_occurrences_times_size() {
     let value = three_tagged_lines_record();
     let inputs = loop_free_marked_inputs(&value);
-    assert_eq!(inputs.len(), 11);
+    assert_eq!(inputs.len(), 10);
     let started = std::time::Instant::now();
     let merged = inputs
         .iter()
         .map(|(head, input)| super::loop_free_markers(input, head))
         .collect::<Vec<_>>();
     let seconds = started.elapsed().as_secs_f64();
-    eprintln!("MARKER_MERGE 11 inputs {seconds:.3} s");
-    assert!(seconds < 30.0, "the marker merge of the 11 inputs took {seconds:.1} s");
+    eprintln!("MARKER_MERGE 10 inputs {seconds:.3} s");
+    assert!(seconds < 30.0, "the marker merge of the 10 inputs took {seconds:.1} s");
     let smallest = (0..inputs.len())
         .min_by_key(|&i| marker_occurrences(&inputs[i].1))
         .unwrap();

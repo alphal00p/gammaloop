@@ -1,0 +1,41 @@
+schema	pint6.factorized-numerator.v3
+label	u7b kind=ir-hard graph=Q_L2_11 scope=root:2,3,4,5,6 corr=0 term=1 attempt=1 hard=4,5,6 remaining= contracted=4,5,6 marked_edge=5 omega=0 depth=1 closure=ir_dirac_vertex path=root id=4
+kind	closure	externals=independent
+dimension	gammalooprs::{}::dim
+momenta	loops=0	externals=3
+external	1	edge=1
+external	2	edge=2
+external	3	edge=3
+edges	3
+edge	1	source=1	target=ext	hedges=1,-	particle=Q	line=vector	power=1	momentum=1,0,0	0
+edge_factor	1	1
+edge	2	source=1	target=ext	hedges=2,-	particle=q	line=fermion	power=1	momentum=0,1,0	0
+edge_factor	2	1
+edge	3	source=ext	target=1	hedges=-,5	particle=q	line=fermion	power=1	momentum=0,0,1	0
+edge_factor	3	1
+vertices	1
+vertex	1	rule=ct:edges-4-5-6	1
+ports	3
+port	spenso::{spenso::representation,spenso::self_dual}::bis(4,gammalooprs::{spenso::index}::hedge(2,1))
+port	spenso::{spenso::representation,spenso::self_dual}::bis(4,gammalooprs::{spenso::index}::hedge(5,1))
+port	spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(1,1))
+projector	p2_power=0	spenso::{linear,spenso::tensor}::gamma(spenso::{spenso::representation,spenso::self_dual}::bis(4,gammalooprs::{spenso::index}::hedge(5,1)),spenso::{spenso::representation,spenso::self_dual}::bis(4,gammalooprs::{spenso::index}::hedge(2,1)),spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(1,1)))
+open	0
+prefactor	loop_sign=1	nf_power=0
+prefactor_overall	1
+prefactor_scalars	1
+prefactor_colour	1
+colour_branch	none
+closure	edge=5	power=1	gammalooprs::{scalar}::rstar_reference_mass_squared
+taylor	degree=0	compensate_mass=0	scaled_edges=1,2,3	orders=all	gammalooprs::{scalar}::rstar_mass_squared
+softs	3
+soft	1	edge=1	role=root
+soft	2	edge=2	role=soft
+soft	3	edge=3	role=soft
+original_cycles	fermion=1	ghost=0
+depth	1
+insertions	1
+insertion	1	hedges=1,2,5	cycles=0,0	-3/16*UFO::{}::gs_i^2*UFO::{}::gs_minus*gammalooprs::{}::ε^(-1)*𝜋^(-2)
+insertion_factor	1	spenso::{linear,spenso::tensor}::gamma(spenso::{spenso::representation,spenso::self_dual}::bis(4,gammalooprs::{spenso::index}::hedge(2,1)),spenso::{spenso::representation,spenso::self_dual}::bis(4,gammalooprs::{spenso::index}::hedge(5,1)),spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(1,1)))
+lines	40
+end

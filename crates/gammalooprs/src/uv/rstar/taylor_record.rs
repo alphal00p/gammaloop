@@ -10,10 +10,10 @@
 //! binomial series is written with compact scalar products
 //! `spenso::dot(Q(a, mink(D)), Q(b, mink(D)))` of the edge and leg momenta.
 //!
-//! Two modes: [`Mode::Compensated`] reproduces vakint's Taylor step exactly
-//! (R -> (1 − λ²) M², every order up to the degree that `orders` keeps);
-//! [`Mode::Top`] keeps only the top grade at the fixed mass (DESIGN §0: the
-//! classes with an M² power cancel in the sum over a graph's records).
+//! Only the top grade at the fixed mass is kept (DESIGN §0: the classes
+//! with an M² power cancel in the sum over a graph's records); vakint has no
+//! Taylor step and no mass rearrangement of its own (lane-taylor, deleted
+//! after the tag pre-removal/vakint-taylor).
 
 use std::collections::BTreeMap;
 
@@ -31,13 +31,24 @@ use super::uncontracted::Decline;
 const MOMENTUM: &str = "gammalooprs::Q";
 const MARKER: &str = "gammalooprs::ep";
 
+/// The grades R*'s Taylor step keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
-    /// vakint's Taylor step as it was: compensated mass when the record says
-    /// so, the orders the record keeps.
-    Compensated,
-    /// Only the top grade, fixed mass.
+    /// The top grade at the fixed mass (DESIGN §0): the only production mode.
     Top,
+    /// Tests only (the IR closure test's old route, `ir_closure`): every grade
+    /// up to the degree, at the fixed mass.
+    #[cfg(test)]
+    AllGrades,
+}
+
+/// R*'s Taylor step of one record (before [`expand`]): the degree `w` in the
+/// external momenta and the legs whose momenta are expanded (the R*
+/// `root_edges`, together carrying every independent external momentum).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Step {
+    pub(crate) degree: u32,
+    pub(crate) scaled_edges: Vec<usize>,
 }
 
 fn lambda() -> Symbol {
@@ -370,11 +381,6 @@ struct DenTerm {
     coefficient: Atom,
 }
 
-/// Whether the record has a Taylor step to apply.
-pub(crate) fn applies(record: &FactorizedNumerator) -> bool {
-    matches!(&record.kind, FactorizedKind::Closure(spec) if spec.taylor.is_some())
-}
-
 
 /// Turn a closure record with a Taylor step into a pre-expanded one; `epsilon`
 /// is the evaluation's ε (the exponent `n + mε` of a moving marked line).
@@ -385,11 +391,8 @@ pub(crate) fn applies(record: &FactorizedNumerator) -> bool {
 /// an empty result of a record with a hole written out as its truncated
 /// series (not the owner's opaque form), is the refusal
 /// `rstar_taylor_bounded_zero`.
-pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symbol) -> Result<bool, Decline> {
+pub(crate) fn expand(record: &mut FactorizedNumerator, step: &Step, mode: Mode, epsilon: Symbol) -> Result<bool, Decline> {
     let FactorizedKind::Closure(spec) = &record.kind else {
-        return Ok(true);
-    };
-    let Some(taylor) = spec.taylor.clone() else {
         return Ok(true);
     };
     let spec: ClosureSpec = spec.clone();
@@ -401,17 +404,14 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
         )));
     }
     let loops = record.loops();
-    let w = taylor.degree;
+    let w = step.degree;
     let reference = spec.mass_squared.clone();
     let mass = spec.auxiliary_mass_squared.clone();
     let lam = Atom::var(lambda());
     let zero = Atom::Zero;
-    let compensated = mode == Mode::Compensated && taylor.compensate_mass && w > 0;
-    let mass_image = if compensated {
-        (Atom::num(1) - lam.pow(Atom::num(2))) * &mass
-    } else {
-        mass.clone()
-    };
+    // the mass rearrangement: the reference mass R is the closing line's
+    // fixed mass (top grade only: no compensation term survives)
+    let mass_image = mass.clone();
     // the internal lines that carry an external momentum
     let moving = record
         .edges
@@ -567,9 +567,7 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
         coefficient: Atom::num(1),
     }];
     for edge in record.edges.iter().filter(|e| !e.is_external()) {
-        let is_moving = moving.contains(&edge.id);
-        let comp = edge.id == spec.edge && compensated;
-        if !is_moving && !comp {
+        if !moving.contains(&edge.id) {
             continue;
         }
         let mut r = Atom::Zero;
@@ -580,12 +578,9 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
             }
         }
         let l = compact(edge.id, dimension);
-        let b = if is_moving { Atom::num(2) * dot(&l, &r) } else { Atom::Zero };
-        let mut c = if is_moving { dot(&r, &r) } else { Atom::Zero };
-        if comp {
-            c += &mass;
-        }
-        let exponent = if is_moving { Atom::var(nu(edge.id)) } else { Atom::num(edge.power) };
+        let b = Atom::num(2) * dot(&l, &r);
+        let c = dot(&r, &r);
+        let exponent = Atom::var(nu(edge.id));
         let wi = i64::from(w);
         let mut own = Vec::new();
         for bp in 0..=wi / 2 {
@@ -636,7 +631,8 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
             let total = g + term.degree;
             let keep = match mode {
                 Mode::Top => total == w,
-                Mode::Compensated => total <= w && taylor.orders.keeps(total),
+                #[cfg(test)]
+                Mode::AllGrades => total <= w,
             };
             if !keep {
                 continue;
@@ -755,7 +751,6 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
     }
     record.prefactor.scalars = record.prefactor.scalars.replace(reference.clone()).with(mass.clone());
     let FactorizedKind::Closure(out) = &mut record.kind else { unreachable!() };
-    out.taylor = None;
     out.mass_squared = mass.clone();
     out.auxiliary_mass_squared = mass;
     let mut locations = listed_locations;
@@ -777,19 +772,69 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
 pub(crate) mod fixtures {
     use super::*;
 
+    /// A record fixture written BEFORE R*'s Taylor step (its `taylor
+    /// degree=.. compensate_mass=.. scaled_edges=.. orders=all <M_aux>` line,
+    /// the format vakint read until pre-removal/vakint-taylor): the record
+    /// (read without validation: its lines still carry the external momenta)
+    /// and its step; `None` for a fixture with `taylor none`.
+    pub(crate) fn pre_step(text: &str) -> eyre::Result<(FactorizedNumerator, Option<Step>)> {
+        let mut step = None;
+        let mut auxiliary = None;
+        let mut lines = Vec::new();
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("taylor\t")
+                && rest != "none"
+            {
+                let fields = rest.split('\t').collect::<Vec<_>>();
+                let get = |key: &str| {
+                    fields
+                        .iter()
+                        .find_map(|f| f.strip_prefix(&format!("{key}=")))
+                        .ok_or_else(|| eyre::eyre!("taylor line without {key}="))
+                };
+                eyre::ensure!(get("orders")? == "all", "a fixture with orders other than all");
+                let list = get("scaled_edges")?;
+                let scaled_edges = if list == "-" || list.is_empty() {
+                    Vec::new()
+                } else {
+                    list.split(',').map(|e| e.parse::<usize>()).collect::<std::result::Result<Vec<_>, _>>()?
+                };
+                step = Some(Step { degree: get("degree")?.parse()?, scaled_edges });
+                auxiliary = Some(symbolica::parse!(fields.last().copied().unwrap_or("")));
+                lines.push("taylor\tnone".to_owned());
+            } else {
+                lines.push(line.to_owned());
+            }
+        }
+        let mut record = FactorizedNumerator::parse_text(&(lines.join("\n") + "\n"))
+            .map_err(|e| eyre::eyre!("pre-step fixture: {e}"))?;
+        if let (Some(mass), FactorizedKind::Closure(spec)) = (auxiliary, &mut record.kind) {
+            spec.auxiliary_mass_squared = mass;
+        }
+        Ok((record, step))
+    }
+
     /// The fixture as R* hands it to vakint (top grade, fixed mass) and the
     /// closing mass whose class is kept (`None`: no Taylor step, unchanged).
-    pub(crate) fn pre_expanded(record: &FactorizedNumerator) -> eyre::Result<(FactorizedNumerator, Option<Atom>)> {
-        if !applies(record) {
+    pub(crate) fn pre_expanded(record: &FactorizedNumerator, step: &Option<Step>) -> eyre::Result<(FactorizedNumerator, Option<Atom>)> {
+        let Some(step) = step else {
             return Ok((record.clone(), None));
-        }
-        let FactorizedKind::Closure(spec) = &record.kind else { unreachable!() };
+        };
+        let FactorizedKind::Closure(spec) = &record.kind else {
+            eyre::bail!("{}: a Taylor step on a record that is not a closure", record.label)
+        };
         let mass = spec.auxiliary_mass_squared.clone();
         let mut out = record.clone();
-        let survives = expand(&mut out, Mode::Top, symbolica::symbol!("gammalooprs::ε"))
+        let survives = expand(&mut out, step, Mode::Top, symbolica::symbol!("gammalooprs::ε"))
             .map_err(|d| eyre::eyre!("{}: R* expansion declined: {} {}", record.label, d.code, d.detail))?;
         eyre::ensure!(survives, "{}: no term of the top grade survives", record.label);
         Ok((out, Some(mass)))
+    }
+
+    /// [`pre_step`] then [`pre_expanded`].
+    pub(crate) fn pre_expanded_text(text: &str) -> eyre::Result<(FactorizedNumerator, Option<Atom>)> {
+        let (record, step) = pre_step(text)?;
+        pre_expanded(&record, &step)
     }
 
     /// The part of `value` without an integer power of `mass` (its logarithm
@@ -883,8 +928,7 @@ mod exact_coefficient_tests {
 /// rearrangement": one fixed-mass IR hard record times its soft quotient,
 /// old route against new). Inside [`ir_closure::run`] with
 /// [`ir_closure::Route::Old`] the K3 records keep every grade at the fixed
-/// mass ([`Mode::Compensated`], which for a fixed-mass record is all orders,
-/// no compensation) and the soft side keeps every outer order with the
+/// mass ([`Mode::AllGrades`], a test-only mode: all orders, no compensation) and the soft side keeps every outer order with the
 /// compensation factor; with [`ir_closure::Route::New`] the K3 records keep
 /// the top grade and the soft side only the top outer order (factor 1).
 /// Outside a run nothing changes. The probe records every soft outer order

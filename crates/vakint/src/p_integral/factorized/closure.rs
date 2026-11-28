@@ -58,7 +58,7 @@ use super::vacuum::{
     vacuum_lines, vacuum_topology,
 };
 use super::{
-    ClosureSpec, FactorizedError, FactorizedKind, FactorizedNumerator, Result, TaylorSpec, names,
+    ClosureSpec, FactorizedError, FactorizedKind, FactorizedNumerator, Result, names,
 };
 use crate::p_integral::{BoundaryOptions, BoundaryPattern, RemainderBoundary};
 use crate::symbols::S;
@@ -80,61 +80,6 @@ fn retains_masters(settings: &VakintSettings) -> bool {
             _ => None,
         })
         == Some(crate::RustRedMasterMode::Retain)
-}
-
-/// The number of external-leg momenta `Q(x, ..)` in every summand of a
-/// projector (counted on its expansion; the projector is a small tensor), or
-/// `None` when the summands differ (not homogeneous).
-pub(super) fn projector_momenta(value: &FactorizedNumerator, projector: &Atom) -> Option<u32> {
-    let expanded = projector.expand();
-    let summands = match expanded.as_view() {
-        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
-        _ => vec![expanded.clone()],
-    };
-    let mut count = None;
-    for summand in &summands {
-        let mut n = 0_u32;
-        summand.as_view().visitor(&mut |part| match part {
-            AtomView::Pow(p) => {
-                let (base, exponent) = p.get_base_exp();
-                if let AtomView::Fun(f) = base
-                    && f.get_symbol().get_name() == names::MOMENTUM
-                    && f.iter()
-                        .next()
-                        .and_then(|a| i64::try_from(a).ok())
-                        .and_then(|a| usize::try_from(a).ok())
-                        .and_then(|e| value.edge(e))
-                        .is_some_and(|e| e.is_external())
-                {
-                    n += i64::try_from(exponent)
-                        .ok()
-                        .and_then(|x| u32::try_from(x).ok())
-                        .unwrap_or(0);
-                    return false;
-                }
-                true
-            }
-            AtomView::Fun(f) if f.get_symbol().get_name() == names::MOMENTUM => {
-                if f.iter()
-                    .next()
-                    .and_then(|a| i64::try_from(a).ok())
-                    .and_then(|a| usize::try_from(a).ok())
-                    .and_then(|e| value.edge(e))
-                    .is_some_and(|e| e.is_external())
-                {
-                    n += 1;
-                }
-                false
-            }
-            _ => true,
-        });
-        match count {
-            None => count = Some(n),
-            Some(m) if m != n => return None,
-            _ => {}
-        }
-    }
-    Some(count.unwrap_or(0))
 }
 
 fn refuse(detail: impl Into<String>) -> FactorizedError {
@@ -254,10 +199,9 @@ fn marker_edge(symbol: Symbol) -> Option<usize> {
 /// replaced by `x_e^m` ([`line_marker`]); refused unless `e` is an internal,
 /// massless edge and `m` is a positive integer (the marker form,
 /// lane-stages/ep PROGRESS). A marked line whose routed momentum carries an
-/// external momentum (a MOVING marker) is accepted under a Taylor step
-/// (`taylor`): the step expands the marker with the line's denominator,
-/// `(q_λ²)^(−n) (−q_λ²/μ²)^(−mε)` as the line at power `ν = n + mε`
-/// ([`denominator_terms`]); without one (a pre-expanded sector) it is refused.
+/// external momentum (a MOVING marker) is refused: R* expands such a line
+/// itself (lane-taylor, the line at power `ν = n + mε` in its pre-expanded
+/// record, where the line carries its loop momentum only).
 ///
 /// A marker on the CLOSING line `closing` (where a tagged vertex's marker
 /// lands when its series edges are merged into the closing line: the
@@ -265,11 +209,8 @@ fn marker_edge(symbol: Symbol) -> Option<usize> {
 /// the cut makes the closing momentum the head, so in EVERY record (cut graph
 /// loop-free or not) it is the radial weight `ep(head, m)` — the units add to
 /// the context's radial shift, no line of the cut graph changes. Refused when
-/// the closing line's routed momentum carries an external momentum: the
-/// Taylor step expands the massive closing denominator, and the massless
-/// marker `(−q_λ²)^(−mε)` of that line is no power of it (route the external
-/// momenta off the closing line).
-fn marked_lines(value: &FactorizedNumerator, factor: &Atom, closing: usize, taylor: bool) -> Result<Atom> {
+/// the closing line's routed momentum carries an external momentum.
+fn marked_lines(value: &FactorizedNumerator, factor: &Atom, closing: usize) -> Result<Atom> {
     let mut any = false;
     factor.visitor(&mut |part| {
         any |= matches!(part, AtomView::Fun(f) if f.get_symbol().get_name() == names::LINE_MARKER);
@@ -318,8 +259,8 @@ fn marked_lines(value: &FactorizedNumerator, factor: &Atom, closing: usize, tayl
         if edge.id == closing {
             if edge.momentum[loops..].iter().any(|c| *c != 0) {
                 error = refusal(
-                    "a marker on the closing line whose routed momentum carries an external momentum (the Taylor \
-                     step expands the massive closing denominator; route the external momenta off the closing line)"
+                    "a marker on the closing line whose routed momentum carries an external momentum (route the \
+                     external momenta off the closing line)"
                         .to_owned(),
                 );
                 return;
@@ -331,10 +272,10 @@ fn marked_lines(value: &FactorizedNumerator, factor: &Atom, closing: usize, tayl
             error = refusal("the marked line is a massive propagator".to_owned());
             return;
         }
-        if !taylor && edge.momentum[loops..].iter().any(|c| *c != 0) {
+        if edge.momentum[loops..].iter().any(|c| *c != 0) {
             error = refusal(
-                "the marked line's routed momentum carries an external momentum and the record has no Taylor \
-                 step (a pre-expanded sector): route the external momenta through other lines"
+                "the marked line's routed momentum carries an external momentum (R* expands such a line in its \
+                 pre-expanded record): route the external momenta through other lines"
                     .to_owned(),
             );
             return;
@@ -503,11 +444,7 @@ impl FactorizedNumerator {
     pub(super) fn validate_closure(&self, spec: &ClosureSpec) -> Result<()> {
         let loops = self.loops();
         let externals = self.externals();
-        let conserved = if spec.taylor.is_some() && !spec.independent_externals {
-            loops + externals
-        } else {
-            loops
-        };
+        let conserved = loops;
         // MASSES ARE PLAIN SYMBOLS: the reference mass, the auxiliary mass
         // (unless zero: refused below) and every nonzero edge mass
         let plain = |a: &Atom| matches!(a.as_view(), AtomView::Var(_));
@@ -563,35 +500,6 @@ impl FactorizedNumerator {
         // leg its own p(j), conservation NOT checked where crown legs meet):
         // at every vertex WITHOUT an external leg the external components are
         // conserved too (the loop components at every vertex: above)
-        if spec.taylor.is_some() && spec.independent_externals {
-            for vertex in &self.vertices {
-                let at = super::Endpoint::Vertex(vertex.id);
-                if self
-                    .edges
-                    .iter()
-                    .any(|e| e.is_external() && (e.source == at || e.target == at))
-                {
-                    continue;
-                }
-                let mut residual = vec![0i64; loops + externals];
-                for edge in &self.edges {
-                    for (r, c) in residual.iter_mut().zip(&edge.momentum) {
-                        if edge.target == at {
-                            *r += c;
-                        }
-                        if edge.source == at {
-                            *r -= c;
-                        }
-                    }
-                }
-                if residual.iter().any(|c| *c != 0) {
-                    return Err(FactorizedError::MomentumNotConserved {
-                        vertex: vertex.id,
-                        residual,
-                    });
-                }
-            }
-        }
         // weights, exactly once (the record format, section 3): with
         // `original_cycles` the original graph's weights stay with the caller;
         // without, the carried graph's closed loops are applied here
@@ -599,19 +507,6 @@ impl FactorizedNumerator {
         // cycles inside insertions are the original graph's too
         let (inner_fermion, inner_ghost) = insertion_cycles(&self.insertions)
             .ok_or_else(|| refuse("the insertions' cycles overflow u32"))?;
-        // a Taylor step raises a power by at most its degree w, with the
-        // coefficient C(n + w - 1, w) w!: both must be i64 numbers
-        if let Some(taylor) = &spec.taylor {
-            let w = i64::from(taylor.degree);
-            for edge in self.edges.iter().filter(|e| !e.is_external()) {
-                if taylor_coefficient_bound(edge.power, w).is_none() {
-                    return Err(refuse(format!(
-                        "edge {}: power {} is too large for a Taylor step of degree {w} (its coefficients overflow i64)",
-                        edge.id, edge.power
-                    )));
-                }
-            }
-        }
         match spec.original_cycles {
             Some((fermion, ghost)) => {
                 if p.loop_sign != 1 || p.nf_power != 0 || p.overall != Atom::num(1) {
@@ -741,17 +636,8 @@ impl FactorizedNumerator {
                 spec.mass_squared
             )));
         }
-        // projector: no loop momentum. External momenta are allowed: the
-        // projector acts AFTER the Taylor step (it is not lambda-scaled and its
-        // momenta do not count in the grade), which needs every summand to
-        // carry the same number of external momenta (`projector_momenta`).
+        // projector: no loop momentum (external momenta are allowed)
         if let Some(projector) = &self.projector {
-            if spec.taylor.is_some() && projector_momenta(self, &projector.tensor).is_none() {
-                return Err(refuse(format!(
-                    "the projector {} is not homogeneous in the external momenta (every summand must carry the same number)",
-                    projector.tensor
-                )));
-            }
             for e in momentum_ids(projector.tensor.as_view()) {
                 if self.edge(e).is_some_and(|edge| !edge.is_external()) {
                     return Err(refuse(format!(
@@ -784,82 +670,26 @@ impl FactorizedNumerator {
                 )));
             }
         }
-        match &spec.taylor {
-            None => {
-                if spec.auxiliary_mass_squared != spec.mass_squared {
-                    return Err(refuse(
-                        "a pre-expanded sector (taylor none) has no auxiliary mass: it must equal the closing mass",
-                    ));
-                }
-                if let Some(edge) = self
-                    .edges
-                    .iter()
-                    .find(|e| !e.is_external() && e.momentum[loops..].iter().any(|c| *c != 0))
-                {
-                    return Err(refuse(format!(
-                        "taylor none (lambda^0 denominators): internal edge {} carries an external momentum",
-                        edge.id
-                    )));
-                }
-                if let Some(expansion) = &spec.expansion {
-                    self.validate_expansion(expansion)?;
-                }
-            }
-            Some(taylor) => {
-                if taylor.orders != super::TaylorOrders::All {
-                    return Err(refuse(format!(
-                        "orders={} is not supported: only orders=all is evaluated (the top-mass drop modes have no verified record)",
-                        taylor.orders.as_str()
-                    )));
-                }
-                if !orders_keep_any(taylor) {
-                    return Err(refuse(format!(
-                        "orders={} keeps no order up to degree {}",
-                        taylor.orders.as_str(),
-                        taylor.degree
-                    )));
-                }
-                let mut scaled = BTreeSet::new();
-                let mut seen = BTreeSet::new();
-                for id in &taylor.scaled_edges {
-                    let Some(leg) = self.edge(*id).filter(|e| e.is_external()) else {
-                        return Err(refuse(format!("scaled_edges: {id} is not an external leg")));
-                    };
-                    if !seen.insert(*id) {
-                        return Err(refuse(format!("scaled_edges: {id} twice")));
-                    }
-                    for (j, c) in leg.momentum[loops..].iter().enumerate() {
-                        if *c != 0 {
-                            scaled.insert(j + 1);
-                        }
-                    }
-                }
-                let expected = (1..=externals).collect::<BTreeSet<_>>();
-                if scaled != expected {
-                    return Err(refuse(format!(
-                        "scaled_edges={:?} scale p{:?}: every independent external momentum p(1..{externals}) must be scaled",
-                        taylor.scaled_edges, scaled
-                    )));
-                }
-                if let Some(j) = self.external_edges.iter().position(Option::is_none) {
-                    return Err(refuse(format!(
-                        "p({}) has no external leg: the Taylor step needs Q(x_j) for every scaled momentum",
-                        j + 1
-                    )));
-                }
-                if !self.constant_vectors().is_empty() {
-                    return Err(refuse(format!(
-                        "constant external vectors {:?} (edges outside the graph) with a Taylor step: which momenta scale is not defined",
-                        self.constant_vectors()
-                    )));
-                }
-                if !matches!(spec.mass_squared.as_view(), AtomView::Var(_)) {
-                    return Err(refuse(format!(
-                        "the reference mass {} is not a symbol (it is substituted everywhere)",
-                        spec.mass_squared
-                    )));
-                }
-            }
+        // no Taylor step (R* hands every Taylor step over pre-expanded):
+        // the closing line at its fixed mass, no external momentum on an
+        // internal line
+        if spec.auxiliary_mass_squared != spec.mass_squared {
+            return Err(refuse(
+                "a record has no auxiliary mass (R* rearranges the mass): it must equal the closing mass",
+            ));
+        }
+        if let Some(edge) = self
+            .edges
+            .iter()
+            .find(|e| !e.is_external() && e.momentum[loops..].iter().any(|c| *c != 0))
+        {
+            return Err(refuse(format!(
+                "internal edge {} carries an external momentum (R* expands in the external momenta: a pre-expanded record carries the loop momenta only)",
+                edge.id
+            )));
+        }
+        if let Some(expansion) = &spec.expansion {
+            self.validate_expansion(expansion)?;
         }
         if loops > 0 {
             // the vacuum lines the evaluation integrates (external momenta set to
@@ -1048,21 +878,6 @@ impl FactorizedNumerator {
     }
 }
 
-fn vector(head: Symbol, coefficients: &[i64]) -> Atom {
-    let mut out = Atom::Zero;
-    for (i, c) in coefficients.iter().enumerate() {
-        if *c != 0 {
-            out += Atom::num(*c) * function!(head, Atom::num(i as i64 + 1));
-        }
-    }
-    out
-}
-
-/// Whether the order filter of `taylor` keeps at least one order `0..=degree`.
-pub(super) fn orders_keep_any(taylor: &TaylorSpec) -> bool {
-    (0..=taylor.degree).any(|n| taylor.orders.keeps(n))
-}
-
 /// The summed `(fermion, ghost)` cycles of the insertions, `None` on a u32
 /// overflow.
 pub(super) fn insertion_cycles(insertions: &[super::Insertion]) -> Option<(u32, u32)> {
@@ -1071,160 +886,12 @@ pub(super) fn insertion_cycles(insertions: &[super::Insertion]) -> Option<(u32, 
     })
 }
 
-/// The largest Taylor coefficient factor of a line of power `n` raised by at
-/// most `w`: `n + w` and `C(n + w - 1, w) w!` as i64, `None` on an overflow
-/// (`C(n + m - 1, m) m!` grows with m for n >= 1).
-fn taylor_coefficient_bound(n: i64, w: i64) -> Option<i64> {
-    n.checked_add(w)?;
-    binomial(n.checked_add(w - 1)?, w)?.checked_mul(factorial(w))
-}
-
-/// `C(n, k)` exactly (in i128), `None` when it is not an i64.
-fn binomial(n: i64, k: i64) -> Option<i64> {
-    let mut out = 1i128;
-    for i in 0..k {
-        out = out.checked_mul(i128::from(n) - i128::from(i))? / (i128::from(i) + 1);
-    }
-    i64::try_from(out).ok()
-}
-
-/// `n!` (`n` the Taylor degree; the record's degree is the caller's, and
-/// `taylor_coefficient_bound` refuses a degree whose coefficients overflow).
-fn factorial(n: i64) -> i64 {
-    (1..=n).product::<i64>().max(1)
-}
-
 /// One term of the denominator expansion: raised powers by edge id, λ-degree,
 /// coefficient (vakint notation).
 #[derive(Clone)]
 struct DenTerm {
     raise: BTreeMap<usize, i64>,
-    degree: u32,
     coefficient: Atom,
-}
-
-/// The symbol of the power `ν_e = n_e + m_e ε` of a line `e` carrying a moving
-/// marker ([`marked_lines`]) in the denominator series; replaced per block by
-/// the block's marker units ([`prepare`]).
-fn moving_power(edge: usize) -> Symbol {
-    symbolica::symbol!(format!("vakint::closure_nu_{edge}"))
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Tests (the owner's question): treat every marker as independent of
-    /// the external momentum (its derivative forced to zero) — the marked
-    /// line expanded at its integer power, the marker a constant.
-    pub(crate) static FORCE_ZERO_DERIVATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Step 3 of the module documentation: the Taylor terms of the denominator
-/// product up to degree `w`. A line of `moving` (a moving marker) is expanded
-/// at the symbolic power `ν_e` ([`moving_power`]): the coefficient
-/// `(−1)^m (ν)_m / (a! b!)` (rising factorial; `(n)_m = C(n+m−1, m) m!` at an
-/// integer power), a polynomial in `ν_e`.
-fn denominator_terms(
-    value: &FactorizedNumerator,
-    spec: &ClosureSpec,
-    taylor: &TaylorSpec,
-    moving: &BTreeSet<usize>,
-) -> Result<Vec<DenTerm>> {
-    let loops = value.loops();
-    let w = taylor.degree as i64;
-    let mut terms = vec![DenTerm {
-        raise: BTreeMap::new(),
-        degree: 0,
-        coefficient: Atom::num(1),
-    }];
-    for edge in value.edges.iter().filter(|e| !e.is_external()) {
-        let l = vector(S.k, &edge.momentum[..loops]);
-        let r = vector(S.p, &edge.momentum[loops..]);
-        let closing = edge.id == spec.edge;
-        let compensated = closing && taylor.compensate_mass;
-        if r.is_zero() && !compensated {
-            continue;
-        }
-        let b = if r.is_zero() {
-            Atom::Zero
-        } else {
-            Atom::num(2) * S.dot.call((&l, &r))
-        };
-        let mut c = if r.is_zero() {
-            Atom::Zero
-        } else {
-            S.dot.call((&r, &r))
-        };
-        if compensated {
-            c += &spec.auxiliary_mass_squared;
-        }
-        let n = edge.power;
-        // (A + B λ + C λ²)^(−n) = Σ (−1)^m C(n+m−1, m) m!/(a! b!) B^a C^b λ^(a+2b) / A^(n+m)
-        let mut own = Vec::new();
-        for b_power in 0..=w / 2 {
-            for a_power in 0..=(w - 2 * b_power) {
-                if (a_power > 0 && b.is_zero()) || (b_power > 0 && c.is_zero()) {
-                    continue;
-                }
-                let m = a_power + b_power;
-                if moving.contains(&edge.id) {
-                    let nu = Atom::var(moving_power(edge.id));
-                    let mut coefficient = Atom::num(if m % 2 == 0 { 1 } else { -1 })
-                        / Atom::num(factorial(a_power) * factorial(b_power));
-                    for i in 0..m {
-                        coefficient *= &nu + Atom::num(i);
-                    }
-                    if a_power > 0 {
-                        coefficient *= b.pow(Atom::num(a_power));
-                    }
-                    if b_power > 0 {
-                        coefficient *= c.pow(Atom::num(b_power));
-                    }
-                    own.push((m, (a_power + 2 * b_power) as u32, coefficient));
-                    continue;
-                }
-                let number = n
-                    .checked_add(m - 1)
-                    .and_then(|top| binomial(top, m))
-                    .and_then(|c| c.checked_mul(factorial(m)))
-                    .ok_or_else(|| {
-                        internal(
-                            "denominator series",
-                            format!("edge {}: power {n} overflows i64 (validated)", edge.id),
-                        )
-                    })?
-                    / (factorial(a_power) * factorial(b_power))
-                    * if m % 2 == 0 { 1 } else { -1 };
-                // B^0 = C^0 = 1 (also where B or C vanishes: no 0^0)
-                let mut coefficient = Atom::num(number);
-                if a_power > 0 {
-                    coefficient *= b.pow(Atom::num(a_power));
-                }
-                if b_power > 0 {
-                    coefficient *= c.pow(Atom::num(b_power));
-                }
-                own.push((m, (a_power + 2 * b_power) as u32, coefficient));
-            }
-        }
-        let mut next = Vec::new();
-        for term in &terms {
-            for (m, degree, coefficient) in &own {
-                if term.degree + degree > taylor.degree {
-                    continue;
-                }
-                let mut raise = term.raise.clone();
-                if *m != 0 {
-                    raise.insert(edge.id, *m);
-                }
-                next.push(DenTerm {
-                    raise,
-                    degree: term.degree + degree,
-                    coefficient: (&term.coefficient * coefficient).expand(),
-                });
-            }
-        }
-        terms = next;
-    }
-    Ok(terms)
 }
 
 /// The q-structure factors of a summand (step 2): anything carrying an
@@ -1407,19 +1074,10 @@ fn loop_vector_id(value: &FactorizedNumerator, i: usize) -> usize {
 
 /// The ROUTING of a factor before the contraction (a linear substitution of
 /// its momenta, no tensor algebra): every `Q(e, s)` of an internal edge becomes
-/// `SUM_i eta_ei Q(b_i, s) + lam SUM_j xi_ej Q(x_j, s)` (x_j = the
-/// leg of p(j)), every `Q(x, s)` of an external leg `lam Q(x, s)`; `lam` is
-/// the Taylor parameter (lambda), 0 for degree 0, 1 for a pre-expanded sector.
-/// Then, for a Taylor step of degree `w`, the factor's terms of lambda-degree
-/// above `w` are dropped (they cannot survive the expansion: every other
-/// factor is regular at lambda = 0).
-fn routed_factor(
-    value: &FactorizedNumerator,
-    factor: &Atom,
-    lam: &Atom,
-    lambda: Symbol,
-    degree: Option<u32>,
-) -> Atom {
+/// `SUM_i eta_ei Q(b_i, s) + SUM_j xi_ej Q(x_j, s)` (x_j = the leg of p(j);
+/// a record R* pre-expanded has no xi on an internal edge), every `Q(x, s)`
+/// of an external leg its legs' vectors.
+fn routed_factor(value: &FactorizedNumerator, factor: &Atom) -> Atom {
     let loops = value.loops();
     let routed = factor.replace_map(|part, _, out| {
         let AtomView::Fun(f) = part else { return };
@@ -1456,11 +1114,7 @@ fn routed_factor(
                     }
                 }
             }
-            **out = if own {
-                lam * part.to_owned()
-            } else {
-                lam * image
-            };
+            **out = if own { part.to_owned() } else { image };
             return;
         }
         let mut image = Atom::Zero;
@@ -1472,58 +1126,14 @@ fn routed_factor(
         for (j, c) in edge.momentum[loops..].iter().enumerate() {
             if *c != 0 {
                 let leg = value.external_edges[j].expect("validated: every p(j) has a leg");
-                image += Atom::num(*c) * lam * q(leg);
+                image += Atom::num(*c) * q(leg);
             }
         }
         **out = image;
     });
     // flatten the substituted sums (`c (sum)` inside a sum), as the R* producer's
     // linearisation does before its contraction: the factor keeps its products
-    let routed = linearized(routed);
-    match degree {
-        // truncate only a factor whose lambda-degree can exceed w (a bound read
-        // off the tree without expanding): the usual vertex and propagator
-        // factors are linear in the momenta and keep their factored form
-        Some(w) if w > 0 && lambda_degree_bound(routed.as_view(), lambda) > w => {
-            let expanded = routed.expand();
-            let summands = match expanded.as_view() {
-                AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
-                _ => vec![expanded.clone()],
-            };
-            Atom::add_many(
-                summands
-                    .iter()
-                    .filter(|t| lambda_power(t.as_view(), lambda) <= w),
-            )
-        }
-        _ => routed,
-    }
-}
-
-/// An upper bound of the lambda-degree of an expression, without expanding:
-/// products add, sums take the maximum, `x^n` multiplies by n.
-fn lambda_degree_bound(view: AtomView<'_>, lambda: Symbol) -> u32 {
-    match view {
-        AtomView::Var(v) => u32::from(v.get_symbol() == lambda),
-        AtomView::Num(_) => 0,
-        AtomView::Add(a) => a
-            .iter()
-            .map(|t| lambda_degree_bound(t, lambda))
-            .max()
-            .unwrap_or(0),
-        AtomView::Mul(m) => m
-            .iter()
-            .map(|t| lambda_degree_bound(t, lambda))
-            .fold(0, u32::saturating_add),
-        AtomView::Pow(p) => {
-            let (base, exponent) = p.get_base_exp();
-            lambda_degree_bound(base, lambda).saturating_mul(degree_exponent(exponent))
-        }
-        AtomView::Fun(f) => f
-            .iter()
-            .map(|t| lambda_degree_bound(t, lambda))
-            .fold(0, u32::saturating_add),
-    }
+    linearized(routed)
 }
 
 /// `c (sum)` with a number `c`.
@@ -1661,15 +1271,9 @@ fn prepare(
     if let Some(expansion) = &spec.expansion {
         return expanded::prepare(vakint, settings, value, spec, expansion, &prefactor, &p2, &d, &in_epsilon, weights);
     }
-    // step 1: the network, R substituted, w = 0 truncated; idenso
+    // a record without a Taylor step (R* hands every Taylor step over
+    // pre-expanded): step 1, the network as written; idenso
     let started = Instant::now();
-    let degree_zero = spec.taylor.as_ref().is_some_and(|t| t.degree == 0);
-    let lam = match &spec.taylor {
-        Some(_) if degree_zero => Atom::Zero,
-        Some(_) => Atom::var(lambda),
-        None => Atom::num(1),
-    };
-    let degree = spec.taylor.as_ref().map(|t| t.degree);
     let mut network = Atom::num(1);
     for factor in value
         .edges
@@ -1677,47 +1281,18 @@ fn prepare(
         .map(|e| &e.factor)
         .chain(value.vertices.iter().map(|v| &v.factor))
     {
-        let factor = marked_lines(value, factor, spec.edge, spec.taylor.is_some())?;
-        network *= routed_factor(value, &factor, &lam, lambda, degree);
+        let factor = marked_lines(value, factor, spec.edge)?;
+        network *= routed_factor(value, &factor);
     }
-    // the projector acts after the Taylor step: routed without lambda (never
-    // truncated), its external momenta subtracted from the grade below
-    let projector_grade = match &value.projector {
-        Some(projector) => {
-            network *= routed_factor(value, &projector.tensor, &Atom::num(1), lambda, None);
-            if spec.taylor.is_some() {
-                projector_momenta(value, &projector.tensor).unwrap_or(0)
-            } else {
-                0
-            }
-        }
-        None => 0,
-    };
+    let projector_grade = 0;
+    if let Some(projector) = &value.projector {
+        network *= routed_factor(value, &projector.tensor);
+    }
     // insertions (validated by `check_insertions`): coefficient x factor, a
-    // factor like any other: routed and lambda-scaled (its boundary momenta),
-    // truncated, R-substituted, contracted with the rest
+    // factor like any other, contracted with the rest
     for insertion in &value.insertions {
-        let product = marked_lines(
-            value,
-            &(&insertion.coefficient * &insertion.factor),
-            spec.edge,
-            spec.taylor.is_some(),
-        )?;
-        network *= routed_factor(value, &product, &lam, lambda, degree);
-    }
-    // lambda has done its work (the per-factor truncation): every lambda
-    // accompanies exactly one external leg vector, so the grade of a term is
-    // read after the contraction as its number of external momenta; idenso
-    // gets the producer's product without a symbolic coefficient on the
-    // external momenta (with Dirac traces that coefficient costs ~25 %)
-    network = network.replace(Atom::var(lambda)).with(Atom::num(1));
-    if let Some(taylor) = &spec.taylor {
-        let image = if taylor.compensate_mass && !degree_zero {
-            (Atom::num(1) - Atom::var(lambda).pow(Atom::num(2))) * &spec.auxiliary_mass_squared
-        } else {
-            spec.auxiliary_mass_squared.clone()
-        };
-        network = network.replace(spec.mass_squared.clone()).with(image);
+        let product = marked_lines(value, &(&insertion.coefficient * &insertion.factor), spec.edge)?;
+        network *= routed_factor(value, &product);
     }
     let routing_seconds = started.elapsed().as_secs_f64();
     if let Ok(path) = std::env::var("VAKINT_CLOSURE_DUMP_NETWORK") {
@@ -1770,49 +1345,16 @@ fn prepare(
         );
     }
 
-    // a zero-loop record: no denominators, no integral (tree.rs)
+    // a zero-loop record always carries R*'s expansion (validated, tree.rs)
     if loops == 0 {
-        // the linear form: a marker of a zero-loop record sits on a line of
-        // external momenta only; its weight is no power of the closing mass
-        if weights && mentions(scalar.as_view(), &|name| {
-            name.starts_with("vakint::fc_ep_line_") || name == "vakint::fc_ep_closing"
-        }) {
-            return Err(refuse(format!(
-                "{}: a line marker in a zero-loop record of the linear form (its analytic weight is not a power of \
-                 the closing mass)",
-                value.label
-            )));
-        }
-        return tree::prepare(
-            spec,
-            &scalar,
-            lambda,
-            projector_grade,
-            &prefactor,
-            &p2,
-            &d,
-            &in_epsilon,
-            contract_seconds,
-        );
+        return Err(internal("zero-loop record", "no expansion (validated)"));
     }
     // step 2: blocks; a block of a moving marker's units (its line carries an
     // external momentum, [`marked_lines`]) holds one monomial of those units
     let started = Instant::now();
-    let moving = match &spec.taylor {
-        #[cfg(test)]
-        Some(_) if FORCE_ZERO_DERIVATIVE.with(|f| f.get()) => BTreeSet::new(),
-        Some(_) => value
-            .edges
-            .iter()
-            .filter(|e| {
-                !e.is_external()
-                    && e.momentum[loops..].iter().any(|c| *c != 0)
-                    && scalar.contains_symbol(line_marker(e.id))
-            })
-            .map(|e| e.id)
-            .collect::<BTreeSet<_>>(),
-        None => BTreeSet::new(),
-    };
+    // (no line carries an external momentum without a Taylor step: no
+    // moving marker)
+    let moving = BTreeSet::<usize>::new();
     // the linear form (review 12 finding 6): every block homogeneous in ALL
     // line markers, its analytic weight the total marker power (each marked
     // line carries a loop momentum: the cut's loops, or the closing line)
@@ -1871,24 +1413,11 @@ fn prepare(
             survivors: BTreeMap::new(),
         });
     }
-    // step 3: the denominator terms (or the sector as it is)
-    let (den, w, orders) = match &spec.taylor {
-        Some(taylor) => (
-            denominator_terms(value, spec, taylor, &moving)?,
-            taylor.degree,
-            taylor.orders,
-        ),
-        None => (
-            vec![DenTerm {
-                raise: BTreeMap::new(),
-                degree: 0,
-                coefficient: Atom::num(1),
-            }],
-            // a pre-expanded sector: every grade is kept as written
-            u32::MAX,
-            super::TaylorOrders::All,
-        ),
-    };
+    // step 3: the sector as it is (one pattern, no raise)
+    let den = vec![DenTerm {
+        raise: BTreeMap::new(),
+        coefficient: Atom::num(1),
+    }];
     // patterns: the raised powers; per pattern Σ over den terms by degree
     let mut patterns = BTreeMap::<BTreeMap<usize, i64>, Vec<&DenTerm>>::new();
     for term in &den {
@@ -2008,23 +1537,10 @@ fn prepare(
             }
         }
         let mut pattern_terms = Vec::new();
-        for (block, (structure, degree, _, units, weight)) in split.iter().enumerate() {
+        for (block, (structure, _, _, _, weight)) in split.iter().enumerate() {
             let mut den_sum = Atom::Zero;
             for term in terms {
-                let total = degree.saturating_add(term.degree);
-                if spec.taylor.is_none() || (total <= w && orders.keeps(total)) {
-                    den_sum += &term.coefficient;
-                }
-            }
-            if !moving.is_empty() {
-                // ν_e = n_e + m_e ε with the block's units m_e
-                for e in &moving {
-                    let m = units.get(e).copied().unwrap_or(0);
-                    den_sum = den_sum
-                        .replace(Atom::var(moving_power(*e)))
-                        .with(Atom::num(base_powers[e]) + Atom::num(m) * &epsilon);
-                }
-                den_sum = den_sum.expand();
+                den_sum += &term.coefficient;
             }
             if den_sum.is_zero() {
                 continue;

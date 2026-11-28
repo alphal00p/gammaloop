@@ -30,17 +30,15 @@ use crate::{Vakint, VakintSettings};
 /// The network: the record's factors outside the expansion's locations and
 /// the numerator, routed (markers replaced), times the projector.
 fn network(value: &FactorizedNumerator, spec: &ClosureSpec, expansion: &Expansion) -> Result<Atom> {
-    let lambda = lambda_symbol();
-    let one = Atom::num(1);
     let listed = expansion.locations.iter().copied().collect::<BTreeSet<_>>();
     let mut network = match &value.projector {
-        Some(projector) => routed_factor(value, &projector.tensor, &one, lambda, None),
+        Some(projector) => routed_factor(value, &projector.tensor),
         None => Atom::num(1),
     };
     let mut put = |location: FactorLocation, factor: &Atom| -> Result<()> {
         if !listed.contains(&location) {
-            let factor = marked_lines(value, factor, spec.edge, false)?;
-            network = &network * routed_factor(value, &factor, &one, lambda, None);
+            let factor = marked_lines(value, factor, spec.edge)?;
+            network = &network * routed_factor(value, &factor);
         }
         Ok(())
     };
@@ -56,8 +54,8 @@ fn network(value: &FactorizedNumerator, spec: &ClosureSpec, expansion: &Expansio
             &(&insertion.coefficient * &insertion.factor),
         )?;
     }
-    let numerator = marked_lines(value, &expansion.numerator, spec.edge, false)?;
-    Ok(network * routed_factor(value, &numerator, &one, lambda, None))
+    let numerator = marked_lines(value, &expansion.numerator, spec.edge)?;
+    Ok(network * routed_factor(value, &numerator))
 }
 
 /// Steps 1-5 for a pre-expanded record (`spec.expansion`); the caller's

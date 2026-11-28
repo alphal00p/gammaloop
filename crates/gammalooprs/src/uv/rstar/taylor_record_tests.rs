@@ -1,35 +1,32 @@
-//! lane-taylor: the R* expansion of a record (taylor_record.rs) on the real
-//! records of vakint's fixtures. (1) Mode::Compensated is vakint's Taylor step
-//! moved into R*: the value is EXACTLY the Taylor-step record's. (2) Mode::Top
-//! is the class of the record's value without a power of the closing mass
-//! (DESIGN §0): the top grade at the fixed mass. (3) the pre-expanded record
-//! makes a byte-identical text round trip.
+//! lane-taylor: the R* expansion of a record (taylor_record.rs) on real
+//! records written BEFORE the Taylor step (testdata/taylor: vakint's fixtures
+//! as they were at pre-removal/vakint-taylor, with the value vakint's own
+//! Taylor step gave, stored there by the one-off generator of 860e68e6b5):
+//! the top grade at the fixed mass is the class of that value without a
+//! power of the closing mass (DESIGN §0), and the pre-expanded record makes a
+//! byte-identical text round trip.
 
-use symbolica::{
-    atom::{Atom, AtomCore, AtomView, Symbol},
-    function,
-};
+use symbolica::atom::{Atom, AtomCore, Symbol};
+use vakint::p_integral::factorized::FactorizedKind;
 use vakint::{
     Vakint, VakintSettings,
-    p_integral::factorized::{FactorizedKind, FactorizedNumerator, evaluate_factorized_closure},
+    p_integral::factorized::{FactorizedNumerator, evaluate_factorized_closure},
 };
 
-use super::taylor_record::{Mode, expand};
+use super::taylor_record::fixtures::{massless_class, pre_step};
+use super::taylor_record::{Mode, Step, expand};
 
 macro_rules! fixture {
     ($name:literal) => {
         (
             $name,
-            include_str!(concat!(
-                "../../../../vakint/src/p_integral/stages/fixtures/factorized/",
-                $name,
-                ".record.txt"
-            )),
+            include_str!(concat!("testdata/taylor/", $name, ".record.txt")),
+            include_str!(concat!("testdata/taylor/", $name, ".value.txt")),
         )
     };
 }
 
-const FIXTURES: &[(&str, &str)] = &[
+const FIXTURES: &[(&str, &str, &str)] = &[
     fixture!("q-L2-root2-q_L2_2-id1"),
     fixture!("Q-L2-root2-Q_L2_16-id1"),
     fixture!("Q-L2-root-Q_L2_17-id2"),
@@ -71,13 +68,9 @@ fn value(vakint: &Vakint, record: &FactorizedNumerator) -> Atom {
         .expand()
 }
 
-fn read(name: &str, text: &str) -> FactorizedNumerator {
-    FactorizedNumerator::from_text(text).unwrap_or_else(|e| panic!("{name}: {e}"))
-}
-
-fn expanded(name: &str, record: &FactorizedNumerator, mode: Mode) -> FactorizedNumerator {
+fn expanded(name: &str, record: &FactorizedNumerator, step: &Step) -> FactorizedNumerator {
     let mut out = record.clone();
-    let survives = expand(&mut out, mode, epsilon()).unwrap_or_else(|e| panic!("{name}: {} {}", e.code, e.detail));
+    let survives = expand(&mut out, step, Mode::Top, epsilon()).unwrap_or_else(|e| panic!("{name}: {} {}", e.code, e.detail));
     assert!(survives, "{name}: the fixture has a surviving term");
     let text = out.to_text().unwrap_or_else(|e| panic!("{name}: {e}"));
     let back = FactorizedNumerator::from_text(&text).unwrap_or_else(|e| panic!("{name}: read back: {e}"));
@@ -85,60 +78,22 @@ fn expanded(name: &str, record: &FactorizedNumerator, mode: Mode) -> FactorizedN
     back
 }
 
-fn has_taylor(record: &FactorizedNumerator) -> bool {
-    matches!(&record.kind, FactorizedKind::Closure(spec) if spec.taylor.is_some())
-}
-
-#[test]
-fn compensated_expansion_in_rstar_equals_vakints_taylor_step() {
-    let vakint = Vakint::new().unwrap();
-    for (name, text) in FIXTURES {
-        let record = read(name, text);
-        if !has_taylor(&record) {
-            continue;
-        }
-        let ours = value(&vakint, &expanded(name, &record, Mode::Compensated));
-        let theirs = value(&vakint, &record);
-        assert!((&ours - &theirs).expand().is_zero(), "{name}: {ours} != {theirs}");
-    }
-}
-
-/// The part of `value` without a power of `mass` (its logarithm hidden).
-fn massless_class(value: &Atom, mass: &Atom) -> Atom {
-    let log = function!(Symbol::LOG, mass.clone());
-    let hidden = symbolica::symbol!("gammalooprs::taylor_test_log_mass");
-    let v = value.replace(log.to_pattern()).with(Atom::var(hidden).to_pattern()).expand();
-    let mut out = Atom::Zero;
-    let summands = match v.as_view() {
-        AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
-        _ => vec![v.clone()],
-    };
-    let Some(m) = mass.get_symbol() else { panic!("mass {mass} is not a symbol") };
-    for t in summands {
-        if !t.contains_symbol(m) {
-            out += t;
-        }
-    }
-    out.replace(Atom::var(hidden)).with(log).expand()
-}
-
 #[test]
 fn top_expansion_is_the_massless_class_of_the_record() {
     let vakint = Vakint::new().unwrap();
-    for (name, text) in FIXTURES {
-        let record = read(name, text);
-        let FactorizedKind::Closure(spec) = &record.kind else { continue };
-        let Some(taylor) = &spec.taylor else { continue };
-        if !taylor.compensate_mass {
-            // a fixed-mass record (IR hard part): its classes are paired with the
-            // soft coefficient's mass power by the caller, not visible here
+    for (name, text, stored) in FIXTURES {
+        if text.contains("\tcompensate_mass=0\t") {
+            // a fixed-mass record (IR hard part): its classes are paired with
+            // the soft coefficient's mass power by the caller, not visible here
             continue;
         }
+        let (record, step) = pre_step(text).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let step = step.unwrap_or_else(|| panic!("{name}: no Taylor step"));
+        let vakint::p_integral::factorized::FactorizedKind::Closure(spec) = &record.kind else { panic!("{name}") };
         let mass = spec.auxiliary_mass_squared.clone();
-        let top = value(&vakint, &expanded(name, &record, Mode::Top));
-        let all = value(&vakint, &record);
-        let class = massless_class(&all, &mass);
-        assert!((&top - &class).expand().is_zero(), "{name}: top {top} != massless class {class}");
+        let top = value(&vakint, &expanded(name, &record, &step));
+        let class = massless_class(&symbolica::parse!(stored.trim()), &mass);
+        assert!((&top - &class).expand().is_zero(), "{name}: top {top} != massless class {class} of the stored value");
     }
 }
 
@@ -149,8 +104,9 @@ fn top_expansion_is_the_massless_class_of_the_record() {
 /// a scalar of another name expands and keeps that scalar as a constant.
 #[test]
 fn a_record_naming_a_taylor_symbol_is_refused() {
-    let (name, text) = FIXTURES.iter().find(|(n, _)| *n == "qqQ-L2-root2-qqQ_L2_22-id1").unwrap();
-    let base = read(name, text);
+    let (name, text, _) = FIXTURES.iter().find(|(n, _, _)| *n == "qqQ-L2-root2-qqQ_L2_22-id1").unwrap();
+    let (base, step) = pre_step(text).unwrap();
+    let step = step.expect("a Taylor step");
     for reserved in [
         "gammalooprs::rstar_taylor_lambda",
         "gammalooprs::rstar_taylor_grade",
@@ -159,7 +115,7 @@ fn a_record_naming_a_taylor_symbol_is_refused() {
     ] {
         let mut record = base.clone();
         record.vertices[0].factor = &record.vertices[0].factor * Atom::var(symbolica::symbol!(reserved));
-        match expand(&mut record, Mode::Top, epsilon()) {
+        match expand(&mut record, &step, Mode::Top, epsilon()) {
             Err(decline) => {
                 assert_eq!(decline.code, "rstar_taylor", "{reserved}");
                 assert!(decline.detail.contains(reserved), "{reserved}: {}", decline.detail);
@@ -170,7 +126,7 @@ fn a_record_naming_a_taylor_symbol_is_refused() {
     let spectator = Atom::var(symbolica::symbol!("gammalooprs::taylor_test_spectator"));
     let mut record = base.clone();
     record.vertices[0].factor = &record.vertices[0].factor * &spectator;
-    let out = expanded(name, &record, Mode::Top);
+    let out = expanded(name, &record, &step);
     let FactorizedKind::Closure(spec) = &out.kind else { panic!("{name}") };
     let numerator = &spec.expansion.as_ref().expect("pre-expanded").numerator;
     assert!(
@@ -189,14 +145,15 @@ fn a_record_naming_a_taylor_symbol_is_refused() {
 /// the written-out record does.
 #[test]
 fn a_hole_that_reads_zero_is_refused_not_dropped() {
-    let (name, text) = FIXTURES.iter().find(|(n, _)| *n == "B-L4-root-B_skeleton_L4_1-id1").unwrap();
-    let base = read(name, text);
+    let (name, text, _) = FIXTURES.iter().find(|(n, _, _)| *n == "B-L4-root-B_skeleton_L4_1-id1").unwrap();
+    let (base, step) = pre_step(text).unwrap();
+    let step = step.expect("a Taylor step");
     let hole = base.insertions.first().expect("a hole insertion").vertex;
     assert!(base.vertex(hole).is_some_and(|v| v.rule.starts_with("ins:")), "{name}: the insertion is not at an ins: vertex");
     // (1) the hole's truncated series reads zero
     let mut zero_hole = base.clone();
     zero_hole.insertions[0].coefficient = Atom::Zero;
-    match expand(&mut zero_hole, Mode::Top, epsilon()) {
+    match expand(&mut zero_hole, &step, Mode::Top, epsilon()) {
         Err(decline) => {
             assert_eq!(decline.code, "rstar_taylor_bounded_zero");
             assert!(decline.detail.contains("bounded zero"), "{}", decline.detail)
@@ -207,13 +164,13 @@ fn a_hole_that_reads_zero_is_refused_not_dropped() {
     let ordinary = base.vertices.iter().position(|v| !v.rule.starts_with("ins:")).expect("an ordinary vertex");
     let mut zero_vertex = base.clone();
     zero_vertex.vertices[ordinary].factor = Atom::Zero;
-    assert_eq!(expand(&mut zero_vertex, Mode::Top, epsilon()).map_err(|d| d.detail), Ok(false));
+    assert_eq!(expand(&mut zero_vertex, &step, Mode::Top, epsilon()).map_err(|d| d.detail), Ok(false));
     // (3) the opaque form: the hole coefficient times a static scalar
     let mut opaque = base.clone();
     let scalar = Atom::var(symbolica::symbol!("gammalooprs::rsigma_r16test"));
     opaque.insertions[0].coefficient = &opaque.insertions[0].coefficient * &scalar;
-    let out = expanded(name, &opaque, Mode::Top);
-    let plain = expanded(name, &base, Mode::Top);
+    let out = expanded(name, &opaque, &step);
+    let plain = expanded(name, &base, &step);
     let FactorizedKind::Closure(a) = &out.kind else { panic!() };
     let FactorizedKind::Closure(b) = &plain.kind else { panic!() };
     let (a, b) = (a.expansion.as_ref().unwrap(), b.expansion.as_ref().unwrap());
@@ -230,8 +187,9 @@ fn a_hole_that_reads_zero_is_refused_not_dropped() {
 /// summand a static scalar, lane-rows2's only form) each is an exact zero.
 #[test]
 fn an_empty_top_grade_is_an_exact_zero_only_on_the_opaque_form() {
-    let (name, text) = FIXTURES.iter().find(|(n, _)| *n == "B-L4-root-B_skeleton_L4_1-id1").unwrap();
-    let base = read(name, text);
+    let (name, text, _) = FIXTURES.iter().find(|(n, _, _)| *n == "B-L4-root-B_skeleton_L4_1-id1").unwrap();
+    let (base, step) = pre_step(text).unwrap();
+    let step = step.expect("a Taylor step");
     let loops = base.loops();
     let mut contact = base.clone();
     for edge in contact.edges.iter_mut().filter(|e| !e.is_external()) {
@@ -257,7 +215,7 @@ fn an_empty_top_grade_is_an_exact_zero_only_on_the_opaque_form() {
     mixed.insertions[0].coefficient = &mixed.insertions[0].coefficient * (Atom::num(1) + leg(92));
     for (label, twin) in [("contact", &contact), ("pure grade 1", &graded), ("mixed hole", &mixed)] {
         let mut record = twin.clone();
-        match expand(&mut record, Mode::Top, epsilon()) {
+        match expand(&mut record, &step, Mode::Top, epsilon()) {
             Err(decline) => assert_eq!(decline.code, "rstar_taylor_bounded_zero", "{label}: {}", decline.detail),
             Ok(survives) => panic!("{label}: decided (survives = {survives}) written out, expected the bounded-zero refusal"),
         }
@@ -266,6 +224,6 @@ fn an_empty_top_grade_is_an_exact_zero_only_on_the_opaque_form() {
             insertion.coefficient =
                 &insertion.coefficient * Atom::var(symbolica::symbol!(format!("gammalooprs::rsigma_r16test{i}")));
         }
-        assert_eq!(expand(&mut opaque, Mode::Top, epsilon()).map_err(|d| d.detail), Ok(false), "{label}: the opaque form");
+        assert_eq!(expand(&mut opaque, &step, Mode::Top, epsilon()).map_err(|d| d.detail), Ok(false), "{label}: the opaque form");
     }
 }

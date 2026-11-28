@@ -26,8 +26,14 @@ prefactor_overall	1
 prefactor_scalars	1
 prefactor_colour	1
 colour_branch	none
-closure	edge=2	power=1	gammalooprs::{scalar}::rstar_reference_mass_squared
-taylor	degree=0	compensate_mass=0	scaled_edges=1,4,5	orders=all	gammalooprs::{scalar}::rstar_mass_squared
+closure	edge=2	power=1	gammalooprs::{scalar}::rstar_mass_squared
+taylor	none
+expansion	tags=1	locations=-	blocks=1	patterns=1
+tag	gammalooprs::{}::rstar_taylor_grade
+numerator	1
+block	0	1
+pattern	0	raise=-	terms=1
+pterm	block=0	1
 softs	3
 soft	1	edge=1	role=root
 soft	2	edge=4	role=soft
@@ -37,5 +43,5 @@ depth	1
 insertions	1
 insertion	0	hedges=1,6,9	cycles=0,0	-1/16*UFO::{}::gs_i^3*gammalooprs::{}::ε^(-1)*𝜋^(-2)
 insertion_factor	0	spenso::{linear,spenso::tensor}::gamma(spenso::{spenso::representation,spenso::self_dual}::bis(4,gammalooprs::{spenso::index}::hedge(6,1)),spenso::{spenso::representation,spenso::self_dual}::bis(4,gammalooprs::{spenso::index}::hedge(9,1)),spenso::{spenso::representation,spenso::self_dual}::mink(gammalooprs::{}::dim,gammalooprs::{spenso::index}::hedge(1,1)))
-lines	40
+lines	46
 end
