@@ -1,0 +1,1 @@
+((-15𝑖/8192)*UFO::{}::gs2_i*UFO::{}::gs_minus^4*beta_projection::{}::transverse*gammalooprs::{}::ε^(-3)*𝜋^(-6)+(15𝑖/8192)*UFO::{}::gs2_i*UFO::{}::gs_minus^4*beta_projection::{}::transverse*gammalooprs::{}::ε^(-1)*𝜋^(-6)+(15𝑖/8192)*UFO::{}::gs2_i*UFO::{}::gs_minus^4*beta_projection::{}::transverse*gammalooprs::{}::ε^(-2)*𝜋^(-6))*-1

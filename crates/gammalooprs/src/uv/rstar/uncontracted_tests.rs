@@ -2326,7 +2326,10 @@ fn k3_on_equals_off() -> Result<()> {
         ] {
             let diagram = colour_factored(&load(dot)?)?;
             let graph = diagram.to_gamma_loop_graph(None, true)?;
-            let mut captured = checked_run(what, &diagram, &vakint, &ALL_KINDS, declines, true)?;
+            // F27: the value is checked against its stored reference
+            // (k3_on_matches_its_stored_reference), not against the contracting
+            // route, which carries M²/p² terms since D2 (lane-sites4 removes it)
+            let mut captured = checked_run(what, &diagram, &vakint, &ALL_KINDS, declines, false)?;
             let n = k3_shapes(what, &graph, &captured)?;
             ensure!(n >= 1, "{what}: no K3 record");
             eprintln!(
