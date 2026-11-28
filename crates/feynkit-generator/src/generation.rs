@@ -3785,6 +3785,16 @@ impl Generator {
         }
         let particle = self.model.particle_by_id(particle_id)?;
         let (propagator, reversed) = self.propagator_numerator(particle)?;
+        // A reversed template is the antiparticle's propagator read on the
+        // reversed line: its first slot is this edge's sink and its momentum
+        // is -Q(edge). Swapping the slots alone flips every momentum-odd term
+        // (the fermion slash term). Version-1 models keep the historical
+        // swap-only reading; their writers list both propagators.
+        let propagator = if reversed && self.model.schema_version().declares_semantics() {
+            reversed_propagator_template(&propagator)
+        } else {
+            propagator
+        };
         let flows = if reversed {
             [Flow::Sink, Flow::Source]
         } else {
@@ -3859,6 +3869,31 @@ impl Generator {
             .insert(key, numerator.clone());
         Ok(numerator)
     }
+}
+
+/// Negate every momentum carried by the edge in a propagator template, for its
+/// use on the reversed line: `P()`, `P(index)`, `PSlash(…)` and `Slash(P)`
+/// change sign. `P(index, leg)` keeps its sign, because its leg is a source of
+/// the reversed template exactly when it is the stored edge's sink.
+fn reversed_propagator_template(propagator: &Atom) -> Atom {
+    propagator.replace_map(|term, _, out| {
+        let AtomView::Fun(function) = term else {
+            return;
+        };
+        let head = function.get_symbol();
+        let momentum_odd = (NumeratorInstantiation::is_model_symbol(head, "P")
+            && function.get_nargs() <= 1)
+            || NumeratorInstantiation::is_model_symbol(head, "PSlash")
+            || (NumeratorInstantiation::is_model_symbol(head, "Slash")
+                && function.get_nargs() == 1
+                && function.iter().next().is_some_and(|argument| {
+                    matches!(argument, AtomView::Var(variable)
+                        if NumeratorInstantiation::is_model_symbol(variable.get_symbol(), "P"))
+                }));
+        if momentum_odd {
+            **out = -term.to_owned();
+        }
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
