@@ -36,7 +36,16 @@ independent momenta (``sum p = 0``) with values in the tensor product of the slo
 * rigidly invariant: annihilated by every generator ``sum_k T^a_(k)`` of every gauge factor acting on the
   product representation (the null space used by :func:`hepkit_renorm.groups.invariant_tensors`);
 * graded symmetric: exchanging two identical legs (their slots and momenta) gives the sign ``-1`` if they are
-  odd and ``+1`` otherwise; flavour indices are free (a spurion coefficient).
+  odd and ``+1`` otherwise.
+
+Flavour (``generations > 1``, :mod:`hepkit_renorm.flavour`): the flavour slots are not slots of the vertex
+structure. They are carried by the coefficient, a flavour :class:`~hepkit_renorm.flavour.Structure` (a polynomial
+spurion tensor from the class's start to its end multiplets, :func:`flavour_multiplets`), so the counts of
+:func:`structure_counts` are *per flavour structure* (the flavour-free counts; with one generation nothing changes).
+A class is kept only if some structure exists (:func:`flavour_admissible`: as many start as end legs, every start
+multiplet connected to an end multiplet by a word in the flavour matrices); the other classes (e.g. a Majorana-type
+bilinear ``f f``) violate the spurion symmetry for every value of the matrices. Which structures, and how many are
+independent, depends on the loop order (degree bound): :func:`hepkit_renorm.bases.flavour_structures`.
 
 The dimension of that space at momentum degree ``k`` is computed exactly by characters
 (:func:`structure_counts`): with ``H`` the group of permutations of identical legs and ``eps(sigma)`` the sign on
@@ -76,6 +85,7 @@ from fractions import Fraction
 from math import factorial, floor
 
 from .fields import FieldInfo
+from .flavour import FlavourAlgebra, flavour_role
 from .groups import GaugeFactor
 from .spec import Model
 
@@ -86,6 +96,8 @@ __all__ = [
     "conjugate_fields",
     "dimension_bound",
     "external_fields",
+    "flavour_admissible",
+    "flavour_multiplets",
     "invariant_trace",
     "kind_signature",
     "leg_classes",
@@ -274,12 +286,36 @@ def invariant_trace(factor: GaugeFactor, cycles: Sequence[tuple[str | Fraction, 
     return _cycle_trace(_torus(factor), [(_rep_character(factor, rep), length) for rep, length in cycles])
 
 
-def _flavour_dim(model: Model, name: str) -> int:
-    out = 1
-    for slot in model.fields[name].slots:
-        if slot.space.kind == "flavour":
-            out *= model.generations
-    return out
+def flavour_multiplets(model: Model, fields: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``(starts, ends)``: the multiplets of the legs with flavour role ``"start"`` and ``"end"``
+    (:func:`hepkit_renorm.flavour.flavour_role`), in leg order (the label order of a
+    :class:`~hepkit_renorm.flavour.Structure` of the class). Empty without flavour."""
+    roles = [(flavour_role(model, n), model.fields[n].multiplet) for n in fields]
+    return tuple(m for r, m in roles if r == "start"), tuple(m for r, m in roles if r == "end")
+
+
+def flavour_admissible(model: Model, fields: Sequence[str]) -> bool:
+    """True if some flavour structure exists for the legs (module docstring): as many start as end legs, and a
+    pairing of starts with ends such that every end multiplet is reachable from its start by the letters of the
+    flavour matrices (:class:`hepkit_renorm.flavour.FlavourAlgebra`). Always true without flavour."""
+    starts, ends = flavour_multiplets(model, fields)
+    if len(starts) != len(ends):
+        return False
+    if not starts:
+        return True
+    algebra = FlavourAlgebra(model)
+    reach: dict[str, set[str]] = {}
+    for m in set(starts):
+        seen, todo = {m}, [m]
+        while todo:
+            cur = todo.pop()
+            for letter in algebra.letters:
+                if algebra.source(letter) == cur and algebra.target(letter) not in seen:
+                    seen.add(algebra.target(letter))
+                    todo.append(algebra.target(letter))
+        reach[m] = seen
+    pairings = itertools.permutations(range(len(ends)))
+    return any(all(ends[j] in reach[s] for s, j in zip(starts, perm)) for perm in pairings)
 
 
 def _partitions(m: int, largest: int | None = None) -> Iterable[tuple[int, ...]]:
@@ -330,7 +366,9 @@ def structure_counts(model: Model, fields: Sequence[str], max_degree: int, *, ph
     """``(N_0, .., N_max_degree)``: the number of independent Lorentz-covariant, rigidly invariant, graded-symmetric
     vertex structures of the legs ``fields`` that are homogeneous of degree ``k`` in the momenta (module
     docstring). ``sum_k N_k > 0`` iff a non-vanishing local monomial with these fields and at most
-    ``max_degree`` derivatives exists. Exact (integer character sums)."""
+    ``max_degree`` derivatives exists. Exact (integer character sums). With flavour the counts are per flavour
+    structure (module docstring); two identical legs with a flavour slot (a flavour tensor that is symmetrised
+    together with the legs) raise ``NotImplementedError`` when the class has structures."""
     if max_degree < 0:
         return ()
     content = Counter(fields)
@@ -342,12 +380,10 @@ def structure_counts(model: Model, fields: Sequence[str], max_degree: int, *, ph
     for cycle_types in itertools.product(*[list(_partitions(content[n])) for n in names]):
         weight = Fraction(1)
         sign = 1
-        flavour = 1
         for n, parts in zip(names, cycle_types):
             weight /= _centraliser(parts)
             if model.fields[n].odd:
                 sign *= (-1) ** sum(length - 1 for length in parts)
-            flavour *= _flavour_dim(model, n) ** len(parts)
         rigid = 1
         for f in factors:
             rigid *= _cycle_trace(_torus(f), [(group[(n, f.name)], length)
@@ -359,9 +395,11 @@ def structure_counts(model: Model, fields: Sequence[str], max_degree: int, *, ph
         cycles = [(lorentz[n], length) for n, parts in zip(names, cycle_types) for length in parts]
         for k, coefficient in enumerate(_momentum_series(cycles, max_degree)):
             if coefficient:
-                totals[k] += weight * sign * flavour * rigid * _LORENTZ_TORUS.integrate(coefficient)
+                totals[k] += weight * sign * rigid * _LORENTZ_TORUS.integrate(coefficient)
     if any(t.denominator != 1 for t in totals):
         raise ArithmeticError(f"non-integer structure count {totals} for {list(fields)}")
+    if any(totals) and any(content[n] > 1 and flavour_role(model, n) for n in names):
+        raise NotImplementedError(f"identical legs with a flavour slot in the class {list(fields)}")
     return tuple(int(t) for t in totals)
 
 
@@ -372,7 +410,8 @@ class LegClass:
 
     ``fields``: the legs in canonical field order (the key used by :mod:`hepkit_renorm.functional` and
     :mod:`hepkit_renorm.fingerprint`). ``ghost_number``; ``dimension`` = ``sum_j dim Phi_j``; ``bound`` = ``D_g``;
-    ``structures[k]``: number of independent vertex structures of momentum degree ``k`` (:func:`structure_counts`);
+    ``structures[k]``: number of independent vertex structures of momentum degree ``k`` (:func:`structure_counts`;
+    per flavour structure with flavour);
     ``signature`` and ``sector`` (:func:`kind_signature`, :func:`sector`).
     """
 
@@ -445,7 +484,8 @@ def _multisets(model: Model, names: Sequence[str], bound: Fraction) -> Iterable[
 def leg_classes(model: Model, ghost_number: int, *, bound: Fraction | int | None = None, physical: bool = True,
                 fields: Sequence[str] | None = None) -> list[LegClass]:
     """All leg classes of ghost number ``ghost_number`` with ``sum dim <= bound`` (default
-    :func:`dimension_bound`) that admit a non-vanishing, Lorentz-invariant, rigidly invariant local monomial.
+    :func:`dimension_bound`) that admit a non-vanishing, Lorentz-invariant, rigidly invariant local monomial (with
+    flavour: and a flavour structure, :func:`flavour_admissible`).
 
     ``fields`` restricts the legs (default :func:`external_fields`); ``physical`` selects the physical chiral
     components of the fermions (module docstring). Deterministic order: by number of legs, then canonical field
@@ -455,7 +495,7 @@ def leg_classes(model: Model, ghost_number: int, *, bound: Fraction | int | None
     names = sorted(external_fields(model) if fields is None else fields, key=model.fields.order)
     out = []
     for legs in _multisets(model, names, bound):
-        if sum(model.fields[n].ghost_number for n in legs) != ghost_number:
+        if sum(model.fields[n].ghost_number for n in legs) != ghost_number or not flavour_admissible(model, legs):
             continue
         dimension = sum((model.fields[n].dimension for n in legs), Fraction(0))
         counts = structure_counts(model, legs, floor(bound - dimension), physical=physical)
