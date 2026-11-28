@@ -191,6 +191,125 @@ pub(crate) struct Channel {
     pub(crate) coefficient: Atom,
 }
 
+/// The integer power `n` of the closing momentum's square `dot(head, head)`
+/// among the factors of `coefficient`, and the other factors (`1` for none).
+/// A factor `dot(head, head)^x` with a non-integer `x` stays in the rest.
+pub(crate) fn split_head_square(coefficient: &Atom, head: &Atom) -> (i64, Atom) {
+    use symbolica::atom::AtomView;
+    let square = function!(crate::symbols::S.dot, head, head);
+    let power = |factor: AtomView| -> Option<i64> {
+        if factor == square.as_view() {
+            return Some(1);
+        }
+        match factor {
+            AtomView::Pow(p) if p.get_base() == square.as_view() => i64::try_from(p.get_exp()).ok(),
+            _ => None,
+        }
+    };
+    match coefficient.as_view() {
+        AtomView::Mul(product) => {
+            let mut n = 0i64;
+            let mut rest = Vec::new();
+            for factor in product.iter() {
+                match power(factor) {
+                    Some(k) => n += k,
+                    None => rest.push(factor),
+                }
+            }
+            if n == 0 {
+                return (0, coefficient.clone());
+            }
+            (n, if rest.is_empty() { Atom::num(1) } else { Atom::mul_many(rest.iter().copied()) })
+        }
+        factor => match power(factor) {
+            Some(n) => (n, Atom::num(1)),
+            None => (0, coefficient.clone()),
+        },
+    }
+}
+
+impl Channel {
+    /// THE canonical channel of a part `(Q²)^w · coefficient` (zero keys,
+    /// ANSWERS-18 C3): `dot(head, head)^n` is never left in the spectator,
+    /// it is the scale power — `Q² = dot(head, head)` once in the spectator
+    /// and once absorbed into the scale power were two channels of one
+    /// key whose values the finaliser's radial sign cancelled only at stage
+    /// e. Returns the channel `(w + n, rest)` and the sign `(−1)^n` its
+    /// values take: the finalisers read `(Q²)^n` of a spectator at scale `w`
+    /// exactly as scale `w + n` with that sign (closure: radial power `n`,
+    /// sign `(−1)^(a+n)`, `Γ(2 + w + n − ..)`; plain p-integral:
+    /// `(−1)^w (Q²)^w`), so the value is unchanged.
+    pub(crate) fn canonical(loops: usize, head: &Atom, scale_power: i64, coefficient: &Atom) -> (Channel, bool) {
+        let (n, rest) = split_head_square(coefficient, head);
+        (
+            Channel {
+                loops,
+                head: head.clone(),
+                scale_power: scale_power + n,
+                coefficient: rest,
+            },
+            n % 2 != 0,
+        )
+    }
+
+    /// [`Self::canonical`] of a coefficient that may be a SUM (the parts of
+    /// the unfolded route keep the non-rational factor unexpanded): when
+    /// `dot(head, head)` is still present after the factor split, the
+    /// coefficient is expanded and its terms are grouped by their power `n`
+    /// of `Q²`, one canonical channel per group (as the folded route's
+    /// channels per spectator monomial), each with its sign.
+    pub(crate) fn canonical_parts(
+        loops: usize,
+        head: &Atom,
+        scale_power: i64,
+        coefficient: &Atom,
+    ) -> Vec<(Channel, bool)> {
+        let square = function!(crate::symbols::S.dot, head, head);
+        let mentions = |atom: &Atom| {
+            let mut found = false;
+            atom.visitor(&mut |part| {
+                found |= part == square.as_view();
+                !found
+            });
+            found
+        };
+        if !mentions(coefficient) {
+            return vec![Self::canonical(loops, head, scale_power, coefficient)];
+        }
+        let (_, rest) = split_head_square(coefficient, head);
+        if !mentions(&rest) {
+            return vec![Self::canonical(loops, head, scale_power, coefficient)];
+        }
+        let expanded = coefficient.expand();
+        let terms: Vec<Atom> = match expanded.as_view() {
+            symbolica::atom::AtomView::Add(sum) => sum.iter().map(|term| term.to_owned()).collect(),
+            _ => vec![expanded.clone()],
+        };
+        let mut groups = BTreeMap::<i64, Vec<Atom>>::new();
+        for term in terms {
+            let (n, rest) = split_head_square(&term, head);
+            groups.entry(n).or_default().push(rest);
+        }
+        groups
+            .into_iter()
+            .filter_map(|(n, rests)| {
+                let rest = Atom::add_many(rests.iter());
+                (!rest.is_zero()).then(|| {
+                    (
+                        Channel {
+                            loops,
+                            head: head.clone(),
+                            scale_power: scale_power + n,
+                            coefficient: rest,
+                        },
+                        n % 2 != 0,
+                    )
+                })
+            })
+            .collect()
+    }
+}
+
 /// The lowered inputs of one channel and the vakint integrals they come from
 /// (`P1L(2,1)`: family and line powers), named when the library cannot reduce
 /// them.
@@ -899,21 +1018,23 @@ fn add_request(
     let integral = integral_name(request);
     for part in split {
         let lowered = lower_part(presentation, top, request.powers, &part.polynomial, forms)?;
-        let channel = channels
-            .entry(Channel {
-                loops: request.family.loops,
-                head: head.clone(),
-                scale_power: part.scale_power,
-                coefficient: part.coefficient,
-            })
-            .or_default();
-        channel.integrals.insert(integral.clone());
-        for (key, value) in lowered {
-            let entry = channel
-                .inputs
-                .entry((top.presentation, key))
-                .or_insert_with(Rational::zero);
-            *entry += &value;
+        for (canonical, negate) in
+            Channel::canonical_parts(request.family.loops, &head, part.scale_power, &part.coefficient)
+        {
+            let channel = channels.entry(canonical).or_default();
+            channel.integrals.insert(integral.clone());
+            for (key, value) in &lowered {
+                let entry = channel
+                    .inputs
+                    .entry((top.presentation, key.clone()))
+                    .or_insert_with(Rational::zero);
+                if negate {
+                    *entry -= value;
+                } else {
+                    *entry += value;
+                }
+            }
+            channel.inputs.retain(|_, value| !value.is_zero());
         }
     }
     Ok(())
@@ -1253,14 +1374,12 @@ fn fold_request_missed(
             continue;
         }
         for (monomial, basis, value) in terms {
-            let target = targets
-                .entry(Channel {
-                    loops: channel.loops,
-                    head: channel.head.clone(),
-                    scale_power: channel.scale_power,
-                    coefficient: monomial,
-                })
-                .or_default();
+            // a monomial of a summed spectator can hold Q² again: the
+            // canonical channel ([`Channel::canonical`]) and its sign
+            let (canonical, negate) =
+                Channel::canonical(channel.loops, &channel.head, channel.scale_power, &monomial);
+            let value = if negate { -value } else { value };
+            let target = targets.entry(canonical).or_default();
             let slot = *target.entry(basis).or_insert_with(|| {
                 slots += 1;
                 slots - 1
@@ -1455,20 +1574,23 @@ fn split_request<'r>(
     let integral = integral_name(request);
     for part in split {
         prepare_part(presentation, top, request.powers, &part.polynomial, forms)?;
-        let channel = channels
-            .entry(Channel {
-                loops: request.family.loops,
-                head: head.clone(),
-                scale_power: part.scale_power,
-                coefficient: part.coefficient,
-            })
-            .or_default();
-        channel.integrals.insert(integral.clone());
-        channel.parts.push(PendingPart {
-            top,
-            powers: request.powers,
-            polynomial: part.polynomial,
-        });
+        for (canonical, negate) in
+            Channel::canonical_parts(request.family.loops, &head, part.scale_power, &part.coefficient)
+        {
+            let channel = channels.entry(canonical).or_default();
+            channel.integrals.insert(integral.clone());
+            let mut polynomial = part.polynomial.clone();
+            if negate {
+                for (value, _) in &mut polynomial {
+                    *value = value.mul(Fraction(-1, 1));
+                }
+            }
+            channel.parts.push(PendingPart {
+                top,
+                powers: request.powers,
+                polynomial,
+            });
+        }
     }
     Ok(())
 }
@@ -1503,6 +1625,9 @@ fn lower_channel(
             *entry += &value;
         }
     }
+    // the two spellings of Q² meet in one canonical channel: a key they
+    // cancel is not sent ([`Channel::canonical`])
+    inputs.retain(|_, value| !value.is_zero());
     Ok(inputs)
 }
 

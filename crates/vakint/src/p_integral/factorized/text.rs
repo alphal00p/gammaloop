@@ -597,7 +597,13 @@ fn read_expansion(reader: &mut Reader<'_>) -> Result<Expansion> {
                 let (e, r) = part
                     .split_once(':')
                     .ok_or_else(|| reader.syntax(line.number, format!("raise {part:?}")))?;
-                raise.insert(number(line.number, e, "raised edge")?, number(line.number, r, "raise")?);
+                let edge: usize = number(line.number, e, "raised edge")?;
+                // R16-14 (astra-impl-13 finding 14): a repeated edge would
+                // overwrite its first power (the map keeps the last, the
+                // writer writes one): ambiguous, refused
+                if raise.insert(edge, number(line.number, r, "raise")?).is_some() {
+                    return Err(reader.syntax(line.number, format!("raised edge {edge} repeated in raise={text}")));
+                }
             }
         }
         let n_terms: usize = number(line.number, field(&line, "terms")?, "terms")?;
@@ -1551,4 +1557,69 @@ pub fn read_factorized_records(path: &std::path::Path) -> Result<Vec<FactorizedN
         value.validate()?;
     }
     Ok(values)
+}
+
+/// R16-14 (astra-impl-13 finding 14): the expansion section's `raise=` list
+/// names each edge once. The unique control round-trips (written, read back
+/// equal, written again with the same lines); the same text with an edge
+/// repeated (`raise=2:1,2:2`) is refused at parse time naming the edge.
+#[cfg(test)]
+mod expansion_raise_tests {
+    use std::collections::BTreeMap;
+
+    use symbolica::atom::Atom;
+
+    use super::{Expansion, ExpansionPattern, FactorLocation, Reader, read_expansion, write_expansion};
+    use crate::p_integral::factorized::FactorizedError;
+    use crate::utils::vakint_macros::vk_parse;
+
+    fn read(text: &str) -> super::Result<Expansion> {
+        let mut reader = Reader {
+            lines: text.lines().enumerate().peekable(),
+            first: 0,
+            read: 0,
+            offset: 0,
+        };
+        read_expansion(&mut reader)
+    }
+
+    fn written(expansion: &Expansion) -> String {
+        let mut lines = Vec::new();
+        write_expansion(expansion, &mut lines).unwrap();
+        lines.join("\n")
+    }
+
+    #[test]
+    fn a_repeated_raised_edge_is_refused_and_the_unique_control_round_trips() {
+        crate::Vakint::initialize_vakint_symbols();
+        let tag = symbolica::symbol!("gammalooprs::cr_test_lambda");
+        let control = Expansion {
+            tags: vec![tag],
+            locations: vec![FactorLocation::Edge(2)],
+            numerator: Atom::var(tag) * vk_parse!("dot(k(1),p(1))").unwrap(),
+            blocks: vec![Atom::num(1), Atom::var(tag)],
+            patterns: vec![
+                ExpansionPattern {
+                    raise: BTreeMap::new(),
+                    terms: vec![(0, Atom::num(1))],
+                },
+                ExpansionPattern {
+                    raise: BTreeMap::from([(2, 1), (3, 2)]),
+                    terms: vec![(1, vk_parse!("-1/2").unwrap())],
+                },
+            ],
+        };
+        let text = written(&control);
+        assert!(text.contains("raise=2:1,3:2"), "{text}");
+        let back = read(&text).unwrap();
+        assert_eq!(back, control);
+        assert_eq!(written(&back), text);
+        let repeated = text.replace("raise=2:1,3:2", "raise=2:1,2:2");
+        match read(&repeated) {
+            Err(FactorizedError::TextSyntax { detail, .. }) => {
+                assert!(detail.contains("raised edge 2 repeated"), "{detail}")
+            }
+            other => panic!("a repeated raised edge is not refused: {other:?}"),
+        }
+    }
 }

@@ -918,3 +918,37 @@ fn native_coefficients_beyond_128_bits_survive_merging_and_lowered_files() {
         assert_eq_exact(text, &expected, &finalised(&back).expand());
     }
 }
+
+/// R15-2, stage c: the direct reader takes numerator literals beyond 128 bits
+/// (it declined them while the bridge was limited to 128 bits). A numerator
+/// dot(k,p) / 2^130 and one 41-digit integer × dot(k,p), lowered directly,
+/// reduced through a reduced file and finalised, equal the plain
+/// numerator's capture scaled by 1/2^130 and by that integer.
+#[test]
+fn the_direct_reader_takes_literals_beyond_128_bits() {
+    let deep = symbolic(4);
+    let input = |numerator: &str| crate::p_integral::DirectClosureInput {
+        topology: parse(BUBBLE),
+        numerator: parse(numerator),
+        routing: vec![(parse("k(1)"), parse("k(1)")), (parse("p(1)"), parse("p(1)"))],
+    };
+    let direct = |numerator: &str| {
+        lower(&VAKINT, &deep, StageInput::Direct(&[(closure(), input(numerator))]), &with_inputs(InputValidity::AllExact))
+            .unwrap_or_else(|error| panic!("{numerator}: {error}"))
+            .0
+    };
+    let value = |capture: &LoweredCapture| {
+        let (reduced, _) = reduce(&VAKINT, &deep, capture, &ReduceOptions::default()).unwrap();
+        let back = ReducedCapture::read(&VAKINT, &mut reduced_bytes(&reduced).as_slice()).unwrap();
+        finalize(&VAKINT, &deep, &back, &FinalizeOptions::new(0)).unwrap().0.to_atom()
+    };
+    let plain = value(&direct("dot(k(1),p(1))"));
+    let two_130 = "1361129467683753853853498429727072845824";
+    let big = "12345678901234567890123456789012345678901";
+    for (numerator, factor) in [
+        (format!("dot(k(1),p(1))/{two_130}"), format!("1/{two_130}")),
+        (format!("{big}*dot(k(1),p(1))"), big.to_owned()),
+    ] {
+        assert_eq_exact(&numerator, &(parse(&factor) * &plain).expand(), &value(&direct(&numerator)).expand());
+    }
+}

@@ -54,7 +54,7 @@ use symbolica::domains::rational::Rational;
 use symbolica::function;
 
 use super::p_data::{PLibraryHandle, PTop};
-use super::p_integral::{Channel, FoldedInputs, spectator_terms};
+use super::p_integral::{Channel, FoldedInputs, spectator_terms, split_head_square};
 use super::p_zero::{ZeroPrune, ZeroSectors, zero_prune};
 use crate::p_integral::reciprocal::Bound;
 use crate::p_integral::{P_FAMILIES, PropagatorRequest, external_head, parts};
@@ -166,13 +166,13 @@ impl Spectators {
     }
 }
 
-/// A rational, real or purely imaginary, number factor whose numerator and
-/// denominator fit 128 bits — the direct reader's stated input limit (RustRed's
-/// coefficients themselves cross the bridge at any size since R15-2,
-/// `rustred_evaluation::p_integral::coefficient`): a rational beyond a machine
-/// word (`CoefficientView::Large`) within that range is read exactly
-/// (lane-rows2's refusal A: four-loop two-point row terms at depth 7 carry such
-/// coefficients, at depth 4 they fit); beyond 128 bits it is declined.
+/// A rational, real or purely imaginary, number factor of any size, read
+/// exactly: a rational beyond a machine word (`CoefficientView::Large`) too
+/// (lane-rows2's refusal A: four-loop two-point row terms at depth 7 carry
+/// such coefficients, at depth 4 they fit). RustRed's coefficients cross the
+/// bridge at any size since R15-2 (`rustred_evaluation::p_integral::
+/// coefficient`), so the reader has no size limit of its own (it declined
+/// beyond 128 bits before).
 fn number(view: AtomView) -> Result<(Rational, bool), Declined> {
     let AtomView::Num(number) = view else {
         return Err(Declined("not a number"));
@@ -181,12 +181,7 @@ fn number(view: AtomView) -> Result<(Rational, bool), Declined> {
         CoefficientView::Natural(nr, dr, 0, _) => Ok((Rational::from((nr, dr)), false)),
         CoefficientView::Natural(0, _, ni, di) => Ok((Rational::from((ni, di)), true)),
         CoefficientView::Large(re, im) if im.is_zero() || re.is_zero() => {
-            let (value, imaginary) = if im.is_zero() { (re.to_rat(), false) } else { (im.to_rat(), true) };
-            if fits_128(&value) {
-                Ok((value, imaginary))
-            } else {
-                Err(Declined("a number beyond 128 bits"))
-            }
+            Ok(if im.is_zero() { (re.to_rat(), false) } else { (im.to_rat(), true) })
         }
         _ => Err(Declined("a complex or inexact number")),
     }
@@ -203,11 +198,6 @@ fn gaussian(view: AtomView) -> Option<(Rational, Rational)> {
         },
         _ => None,
     }
-}
-
-/// Numerator and denominator within 128 bits: the direct reader's input limit.
-fn fits_128(value: &Rational) -> bool {
-    i128::try_from(value.numerator_ref().clone()).is_ok() && i128::try_from(value.denominator_ref().clone()).is_ok()
 }
 
 /// vk5l-physrun: polynomials over a coefficient ring.
@@ -1600,15 +1590,19 @@ pub(crate) fn lower_frame(
     // Classify the canonical terms as the ordinary split does: the spectator
     // image of the ordinary numerator rewrites, split into
     // (monomial, ε-basis, value) terms, times `dot(head, head)^j`, merged per
-    // canonical loop monomial and symbolic part.
+    // canonical loop monomial and symbolic part. THE CANONICAL CHANNEL
+    // ([`Channel::canonical`], ANSWERS-18 C3): every power `n` of `Q² =
+    // dot(head, head)` — the packed `j` and any in the spectator image — is
+    // scale power with the sign `(−1)^n`, never spectator, so that a key the
+    // two spellings cancel meets in one bucket and is not emitted.
     let epsilon = vk_symbol!(&settings.epsilon_symbol);
-    let head_square = function!(S.dot, &frame.head, &frame.head);
     let mut images = HashMap::<u32, Rc<Vec<(Atom, Atom, Rational, bool)>>>::new();
     let mut monomials = Spectators::new();
     let mut bases = Spectators::new();
-    let mut powered = HashMap::<(u32, u32), u32>::new();
-    // (loop monomial, monomial id, basis id) -> (real, imaginary) value.
-    let mut merged = HashMap::<(u128, u32, u32), (Rational, Rational)>::new();
+    // (monomial id, j) -> (id of the monomial without Q², power n of Q²).
+    let mut powered = HashMap::<(u32, u32), (u32, i64)>::new();
+    // (loop monomial, monomial id, Q² power, basis id) -> (real, imaginary) value.
+    let mut merged = HashMap::<(u128, u32, i64, u32), (Rational, Rational)>::new();
     let loop_mask = (1u128 << J_SHIFT) - 1;
     for ((spectator, packed), value) in polynomial {
         let id = spectator & !IMAGINARY;
@@ -1630,20 +1624,17 @@ pub(crate) fn lower_frame(
         let loop_monomial = packed & loop_mask;
         for (monomial, basis, coefficient, unit) in image.iter() {
             let monomial_id = monomials.intern(monomial.clone());
-            let monomial_id = *powered.entry((monomial_id, j)).or_insert_with(|| {
-                if j == 0 {
-                    monomial_id
-                } else {
-                    let atom = &monomials.atoms[monomial_id as usize]
-                        * head_square.pow(Atom::num(j as i64));
-                    monomials.intern(atom)
-                }
+            let (monomial_id, n) = *powered.entry((monomial_id, j)).or_insert_with(|| {
+                let atom = monomials.atoms[monomial_id as usize].clone();
+                let (n, rest) = split_head_square(&atom, &frame.head);
+                (monomials.intern(rest), n + j as i64)
             });
             let basis_id = bases.intern(basis.clone());
             let entry = merged
-                .entry((loop_monomial, monomial_id, basis_id))
+                .entry((loop_monomial, monomial_id, n, basis_id))
                 .or_insert_with(|| (Rational::zero(), Rational::zero()));
             let contribution = &value * coefficient;
+            let contribution = if n % 2 != 0 { -contribution } else { contribution };
             // The phase `𝑖^imaginary · 𝑖^unit` ([`unit_phases`]): `𝑖·𝑖 = -1`.
             match (imaginary, *unit) {
                 (false, false) => entry.0 += &contribution,
@@ -1693,7 +1684,7 @@ pub(crate) fn lower_frame(
     let mut bucket_ids = HashMap::<(u32, bool, i64, u32), usize>::new();
     let mut bucket_terms = Vec::<Vec<(u128, Rational)>>::new();
     let mut distinct = ahash::AHashSet::<u128>::new();
-    for ((loop_monomial, monomial_id, basis_id), (real, imaginary)) in merged {
+    for ((loop_monomial, monomial_id, n, basis_id), (real, imaginary)) in merged {
         // lane vsr-a: a coefficient with real and imaginary parts `a + b𝑖`
         // goes to the buckets of `monomial` (a) and `𝑖·monomial` (b).
         for (value, phase) in [(real, false), (imaginary, true)] {
@@ -1702,13 +1693,10 @@ pub(crate) fn lower_frame(
             }
             // a coefficient beyond a machine rational is exact too: its
             // bucket takes the exact rational substitution (substitute_integer
-            // returns None for large numbers; lane-rows2 refusal A); beyond
-            // 128 bits the direct reader declines it (its input limit)
-            if !fits_128(&value) {
-                return Ok(Err(Declined("a canonical coefficient beyond 128 bits")));
-            }
+            // returns None for large numbers; lane-rows2 refusal A), and
+            // RustRed takes it at any size (R15-2)
             let r = degree(loop_monomial, count) as i64;
-            let scale_power = 2 * loops as i64 - total_power + r;
+            let scale_power = 2 * loops as i64 - total_power + r + n;
             distinct.insert(loop_monomial);
             let next = bucket_terms.len();
             let bucket = *bucket_ids
@@ -2051,30 +2039,30 @@ impl IntegerForms {
     }
 }
 
-/// vk5l-physrun: [`substitute`] over machine integers: every term of one
-/// bucket has the same canonical degree `r` (its scale power), so with the
-/// forms scaled to integers by `D` and the values by their common denominator
-/// `L` the substituted values are exact integers over `L·D^r`. `None` (exact
-/// rational path) for mixed degrees, large numbers or an overflow.
+/// vk5l-physrun: [`substitute`] over machine integers: with the forms scaled
+/// to integers by `D` and the values by their common denominator `L`, a term
+/// of canonical degree `d` substitutes to integers over `L·D^d`; a bucket's
+/// terms (of degrees `d ≤ r`, mixed since the canonical Q² channel puts
+/// `Q²·(degree r−1)` beside `degree r`) are lifted by `D^(r−d)`, so the
+/// substituted values are exact integers over `L·D^r`. `None` (exact
+/// rational path) for large numbers or an overflow.
 fn substitute_integer(
     terms: &[(u128, Rational)],
     vars: usize,
     forms: &IntegerForms,
     work: &SlotWork,
 ) -> Option<HashMap<u128, Rational>> {
-    let r = degree(terms.first()?.0, vars);
+    let r = terms.iter().map(|(monomial, _)| degree(*monomial, vars)).max()?;
     let mut common = 1i128;
-    for (monomial, value) in terms {
-        if degree(*monomial, vars) != r {
-            return None;
-        }
+    for (_, value) in terms {
         common = lcm_i128(common, small_parts(value)?.1)?;
     }
     let mut integer_terms = terms
         .iter()
         .map(|(monomial, value)| {
             let (n, d) = small_parts(value)?;
-            Some((*monomial, n.checked_mul(common / d)?))
+            let lift = forms.scale.checked_pow(r - degree(*monomial, vars))?;
+            Some((*monomial, n.checked_mul(common / d)?.checked_mul(lift)?))
         })
         .collect::<Option<Vec<_>>>()?;
     OVERFLOW.with(|flag| flag.set(false));
@@ -2369,8 +2357,50 @@ mod packed_tests {
     }
 }
 
-/// lane-rows2 refusal A: `number` reads rationals of any size exactly, real
-/// or purely imaginary, and still declines a complex or floating number.
+/// The canonical Q² channel mixes canonical degrees in one bucket: the
+/// machine-integer substitution lifts each term to the bucket's top degree
+/// and equals the exact rational substitution, key by key.
+#[cfg(test)]
+mod mixed_degree_tests {
+    use std::cell::Cell;
+
+    use rustred::propagator::presentation::AffineSlotForm;
+    use symbolica::domains::rational::Rational;
+
+    use super::{BITS, IntegerForms, SlotWork, substitute, substitute_integer};
+
+    #[test]
+    fn integer_substitution_of_a_mixed_degree_bucket_equals_the_rational_one() {
+        let r = |n: i64, d: i64| Rational::from((n, d));
+        // three canonical scalar products as affine slot forms with
+        // fractional coefficients and a constant (q·q = −1 style)
+        let forms = vec![
+            AffineSlotForm { constant: r(-1, 2), terms: vec![(0, r(1, 2)), (1, r(-1, 2))] },
+            AffineSlotForm { constant: r(0, 1), terms: vec![(1, r(1, 1))] },
+            AffineSlotForm { constant: r(1, 3), terms: vec![(0, r(2, 3)), (2, r(-1, 1))] },
+        ];
+        let slot = |index: u32, power: u128| power << (BITS * index);
+        // degrees 3, 2, 1 and 0 in one bucket
+        let terms = vec![
+            (slot(0, 2) + slot(2, 1), r(5, 7)),
+            (slot(1, 1) + slot(2, 1), r(-3, 4)),
+            (slot(0, 1), r(2, 1)),
+            (0, r(-1, 6)),
+        ];
+        let work = || SlotWork { early: None, products: Cell::new(0), dropped: Cell::new(0) };
+        let integer = IntegerForms::new(&forms).expect("small forms");
+        let fast = substitute_integer(&terms, 3, &integer, &work()).expect("the integer path takes mixed degrees");
+        let exact = substitute(&mut terms.clone(), 3, &forms, &work());
+        let clean = |map: Vec<(u128, Rational)>| {
+            map.into_iter().filter(|(_, v)| !v.is_zero()).collect::<std::collections::BTreeMap<_, _>>()
+        };
+        assert_eq!(clean(fast.into_iter().collect()), clean(exact.into_iter().collect()));
+    }
+}
+
+/// lane-rows2 refusal A, R15-2: `number` reads rationals of any size exactly
+/// (beyond 128 bits too), real or purely imaginary, and still declines a
+/// complex or floating number.
 #[cfg(test)]
 mod number_tests {
     use symbolica::atom::Atom;
@@ -2393,7 +2423,10 @@ mod number_tests {
         assert_eq!(small, Rational::from((-3, 4)));
         let complex = &big + Atom::i();
         assert!(number(complex.as_view()).is_err(), "a complex number");
+        // beyond 128 bits too (R15-2: the bridge is lossless)
         let huge = parse("1234567890123456789012345678901234567890123/7");
-        assert!(number(huge.as_view()).is_err(), "beyond 128 bits");
+        let (value, imaginary) = number(huge.as_view()).expect("a rational beyond 128 bits");
+        assert!(!imaginary);
+        assert_eq!(Atom::num(value), huge);
     }
 }

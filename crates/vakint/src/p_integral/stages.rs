@@ -2853,6 +2853,11 @@ pub(crate) fn lower_lifted_staged(
         context.cut_loops = Some(lifted.loops);
         context.eps_power = 0;
         context.radial_shift = lifted.radial_shift;
+        // rows that all cancel leave no channel for the precision witness
+        // of the unit's truncated tail (Channel::canonical)
+        if lifted.folded.is_empty() {
+            builder.witness_zero_input(context.clone(), terms, lifted.loops as usize, index);
+        }
         builder.absorb(context, terms, lifted.folded, Some(index));
     }
     run.finish(None)
