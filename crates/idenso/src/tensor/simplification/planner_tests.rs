@@ -1065,10 +1065,9 @@ fn antisymmetric_normalization_skips_wildcard_spelled_arguments() {
     assert!(!symbolica::function!(f, &wa, &wa, &wc).is_zero());
 }
 
-/// Colour labels spelled like wildcards reach the zeros of antisymmetric
-/// structure constants through private aliases, and are restored.
+/// Evaluate antisymmetry using literal slots, including wildcard spellings.
 #[test]
-fn wildcard_spelled_colour_labels_reduce_through_private_aliases() {
+fn wildcard_spelled_colour_labels_reduce_as_literals() {
     use crate::representations::{ColorAdjoint, ColorFundamental};
     crate::test_support::test_initialize();
     let adjoint = ColorAdjoint {}.new_rep(8);
@@ -1097,7 +1096,7 @@ fn wildcard_spelled_colour_labels_reduce_through_private_aliases() {
         assert_eq!(result.reduction_status(), ReductionStatus::Complete);
         assert!(result.expression.is_zero(), "{}", result.expression);
     }
-    // Open labels come back verbatim; the aliases never leave the planner.
+    // Open labels keep their original spellings.
     let source = SymbolicTensor::infer(
         trace!(
             &fundamental,

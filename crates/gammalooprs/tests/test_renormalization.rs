@@ -278,7 +278,7 @@ fn rqft_alignment_normalizes_positive_uv_scale_logs() {
 #[test]
 fn scalar_pole_part() {
     test_initialise().unwrap();
-    let sunrise: Vec<Graph> = Graph::import_dot(
+    let sunrise: Vec<Graph> = Graph::from_dot(
         stringify!(digraph sunrise {
             edge [particle=scalar_1]
             A -> B [id=0]
@@ -377,10 +377,10 @@ fn finite_part_quark_lo() {
     )
     .unwrap();
     model.simplify(&mut restriction).unwrap();
-    let g: Vec<Graph> = Graph::import_dot(
+    let g: Vec<Graph> = Graph::from_dot(
         r#"digraph d1 {
           overall_factor= "+1"
-          projector = "spenso::g(spenso::cof(3,hedge(2)),spenso::dind(spenso::cof(3,hedge(1))))/4/3*(Q(0,spenso::mink(4,1))*spenso::gamma(spenso::bis(4,hedge(1)),spenso::bis(4,hedge(2)),spenso::mink(4,1)))"
+          projector = "spenso::g(spenso::cof(3,hedge(2,1)),spenso::dind(spenso::cof(3,hedge(1,1))))/4/3*(Q(0,spenso::mink(4,1))*spenso::gamma(spenso::bis(4,hedge(1,1)),spenso::bis(4,hedge(2,1)),spenso::mink(4,1)))"
 
           in1 [style=invis];
           in1 -> v1:1
@@ -494,10 +494,10 @@ fn finite_part_quark_lo() {
 fn finite_part_ghost_2loop() {
     test_initialise().unwrap();
     let model = load_generic_model("sm");
-    let g: Vec<Graph> = Graph::import_dot(
+    let g: Vec<Graph> = Graph::from_dot(
         r#"digraph d1 {//0
       overall_factor= "+1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
       in1 [style=invis];
       in1 -> v1:0
       [particle="ghG" pin="x:@-left"];
@@ -514,7 +514,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d2 {//1
       overall_factor= "+1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
 
       in1 [style=invis];
       in1 -> v1:0
@@ -532,7 +532,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d3 {//2
       overall_factor= "+1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
 
       in1 [style=invis];
       in1 -> v1:0
@@ -550,7 +550,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d4 {//3
       overall_factor= "-1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
       in1 [style=invis];
       in1 -> v1:0
       [particle="ghG" pin="x:@-left"];
@@ -567,7 +567,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d5 {//4
       overall_factor= "+1/2"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
       in1 [style=invis];
       in1 -> v1:0
       [particle="ghG" pin="x:@-left"];
@@ -584,7 +584,7 @@ fn finite_part_ghost_2loop() {
     }
     digraph d6 {//5
       overall_factor= "-1"
-      num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+      num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
       in1 [style=invis];
       in1 -> v1:0
       [particle="ghG" pin="x:@-left"];
@@ -601,7 +601,7 @@ fn finite_part_ghost_2loop() {
     }
 
     digraph GL00{//6
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
         exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
@@ -614,7 +614,7 @@ fn finite_part_ghost_2loop() {
     }
 
     digraph GL01{//7
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
         exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
@@ -627,7 +627,7 @@ fn finite_part_ghost_2loop() {
     }
 
     digraph GL02{//8
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
         exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
@@ -640,7 +640,7 @@ fn finite_part_ghost_2loop() {
     }
 
     digraph GL03{//9
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
         exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
@@ -653,7 +653,7 @@ fn finite_part_ghost_2loop() {
     }
 
     digraph GL04{//10
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
         exte0	-> 3:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
@@ -667,7 +667,7 @@ fn finite_part_ghost_2loop() {
 
 
     digraph GL05{//11
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
         exte0	-> 2:0	 [id=0 dir=none particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
@@ -680,7 +680,7 @@ fn finite_part_ghost_2loop() {
     }
 
     digraph GL06{//12
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
           exte0	 [style=invis];
         exte0	-> 1:0	 [id=0 dir=none  particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
@@ -693,7 +693,7 @@ fn finite_part_ghost_2loop() {
     }
 
     digraph GL07{//13
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
         exte0	 [style=invis];
         exte0	-> 1:0	 [id=0 dir=none  particle="ghG" pin="x:@-left"];
            exte1	 [style=invis];
@@ -705,7 +705,7 @@ fn finite_part_ghost_2loop() {
         2:10	-> 3:11	 [id=6 dir=none  particle="g"];
     }
     digraph GL10{//14
-        num = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        num = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
            exte0	 [style=invis];
         exte0	-> 3:0	 [id=0 dir=none  particle="ghG" pin="x:@-left"];
         exte1	 [style=invis];
@@ -890,10 +890,10 @@ fn finit_part_ghlo() {
     test_initialise().unwrap();
 
     let model = load_generic_model("sm");
-    let g: Vec<Graph> = Graph::import_dot(
+    let g: Vec<Graph> = Graph::from_dot(
         r#"digraph d1 {
 
-        projector = "spenso::g(spenso::coad(8,hedge(0)),spenso::coad(8,hedge(1)))/8"
+        projector = "spenso::g(spenso::coad(8,hedge(0,1)),spenso::coad(8,hedge(1,1)))/8"
 
           in1 [style=invis];
           in1 -> v1:0
@@ -972,7 +972,7 @@ fn finite_part_ghost_3loop_developed() {
     test_initialise().unwrap();
 
     let model = load_generic_model("sm");
-    let g: Vec<Graph> = Graph::import_dot(RQFT_GHOST_3LOOP_DOT, &model).unwrap();
+    let g: Vec<Graph> = Graph::from_dot(RQFT_GHOST_3LOOP_DOT, &model).unwrap();
 
     let mut amp = Amplitude::from_graph_list("bub", g).unwrap();
     assert_eq!(amp.graphs.len(), 78);
@@ -1276,7 +1276,7 @@ macro_rules! rqft_ghost_reference {
         fn $name() {
             test_initialise().unwrap();
             let model = load_generic_model("sm");
-            let graphs = Graph::import_dot(rqft_ghost_diagram_dot($diagram), &model).unwrap();
+            let graphs = Graph::from_dot(rqft_ghost_diagram_dot($diagram), &model).unwrap();
             let mut amp = Amplitude::from_graph_list("bub", graphs).unwrap();
             assert_eq!(amp.graphs.len(), 1);
             assert_eq!(amp.graphs[0].graph.name, format!("d{}", $diagram));
@@ -1419,7 +1419,7 @@ mod slow {
         )
         .unwrap();
         model.simplify(&mut restriction).unwrap();
-        let g: Vec<Graph> = Graph::import_dot(
+        let g: Vec<Graph> = Graph::from_dot(
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../tests/resources/graphs/uv_tests/rqft_a_3l_no_ghost.dot"
@@ -1591,7 +1591,7 @@ fn finite_part_ghost_3loop_quark_bubble() {
     test_initialise().unwrap();
 
     let model = load_generic_model("sm");
-    let g: Vec<Graph> = Graph::import_dot(RQFT_GHOST_3LOOP_DOT, &model).unwrap();
+    let g: Vec<Graph> = Graph::from_dot(RQFT_GHOST_3LOOP_DOT, &model).unwrap();
 
     let mut amp = Amplitude::from_graph_list("bub", g).unwrap();
     assert_eq!(amp.graphs.len(), 78);

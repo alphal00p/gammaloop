@@ -320,7 +320,6 @@ checksum = "1bc2832c24239b0141d5674bb9174f9d68a8b5b3f2753311927c172ca46f7e9c"
 dependencies = [
  "funty",
  "radium",
- "serde",
  "tap",
  "wyz",
 ]
@@ -1034,6 +1033,7 @@ name = "feynkit-amplitude"
 version = "0.1.0"
 dependencies = [
  "feynkit-graph",
+ "feynkit-kinematics",
  "feynkit-model",
  "idenso",
  "linnet",
@@ -1048,6 +1048,7 @@ version = "0.1.0"
 dependencies = [
  "bincode",
  "feynkit-graph",
+ "feynkit-kinematics",
  "linnet",
  "serde",
  "spenso",
@@ -1066,10 +1067,14 @@ dependencies = [
  "bincode-trait-derive",
  "feynkit-amplitude",
  "feynkit-graph",
+ "feynkit-kinematics",
  "feynkit-model",
  "idenso",
  "linnet",
+ "num-bigint",
+ "num-rational",
  "rayon",
+ "regex",
  "serde",
  "spenso",
  "spenso-hep-lib",
@@ -1081,6 +1086,7 @@ dependencies = [
 name = "feynkit-graph"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "feynkit-kinematics",
  "feynkit-model",
  "idenso",
@@ -1088,6 +1094,7 @@ dependencies = [
  "linnest",
  "linnet",
  "nu-ansi-term",
+ "once_cell",
  "serde",
  "serde_json",
  "spenso",
@@ -1106,6 +1113,7 @@ dependencies = [
  "serde",
  "spenso",
  "symbolica",
+ "symbolica-notation",
  "thiserror 2.0.18",
 ]
 
@@ -1158,6 +1166,7 @@ name = "feynkit-tensor"
 version = "0.1.0"
 dependencies = [
  "feynkit-graph",
+ "feynkit-kinematics",
  "idenso",
  "linnet",
  "spenso",
@@ -1302,7 +1311,6 @@ dependencies = [
  "crossterm",
  "derive_more",
  "derive_more-impl",
- "either",
  "hashbrown 0.17.1",
  "indenter",
  "indexmap",
@@ -1785,18 +1793,19 @@ dependencies = [
  "ahash 0.8.12",
  "bincode",
  "bincode-trait-derive",
- "bitvec",
  "cgmath",
  "clarabel",
- "dot-parser",
  "figment",
  "gammaloop-workspace-hack",
  "getrandom 0.2.17",
- "indenter",
  "indexmap",
  "itertools 0.14.0",
+ "num-bigint",
+ "num-rational",
+ "num-traits",
  "paste",
  "rand 0.8.6",
+ "rayon",
  "rkyv",
  "serde",
  "symbolica",
@@ -1810,12 +1819,12 @@ name = "linnet-py"
 version = "0.1.0"
 dependencies = [
  "ciborium",
- "dot-parser",
  "linnest",
  "linnet",
  "linnet-render-py",
  "pyo3",
  "pyo3-stub-gen-derive",
+ "self_cell",
  "serde",
  "serde_json",
  "symbolica",
@@ -2028,6 +2037,7 @@ checksum = "a5e44f723f1133c9deac646763579fdb3ac745e418f2a7af9cd0c431da1f20b9"
 dependencies = [
  "num-integer",
  "num-traits",
+ "serde",
 ]
 
 [[package]]
@@ -2611,6 +2621,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a743269eaa4c6f18021903a3627f6031b4ae3e2dddda3c5ab8d7a8c7e723d103"
 
 [[package]]
+name = "regex"
+version = "1.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e10754a14b9137dd7b1e3e5b0493cc9171fdd105e0ab477f51b72e7f3ac0e276"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "regex-automata"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3121,7 +3143,6 @@ dependencies = [
  "append-only-vec",
  "bincode",
  "bincode-trait-derive",
- "bitvec",
  "blake3",
  "ciborium",
  "colored",

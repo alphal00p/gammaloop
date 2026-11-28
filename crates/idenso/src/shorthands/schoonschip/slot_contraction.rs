@@ -872,6 +872,8 @@ impl SlotContraction {
 mod tests {
     use super::*;
     use crate::shorthands::schoonschip::{Schoonschip, SchoonschipSettings};
+    use crate::test_support;
+    use symbolica::symbol;
 
     fn initialize_vectors() {
         crate::representations::initialize();
@@ -1230,6 +1232,66 @@ mod tests {
         let result = dots(source.clone());
         assert!(!result.has_repeated_explicit_indices(), "{result}");
         assert_eq!(result.expand(), dots(source.expand()).expand());
+    }
+
+    #[test]
+    fn partner_sums_are_copied_when_expansion_is_enabled() {
+        test_support::test_initialize();
+        initialize_vectors();
+        symbol!("spenso::slot_contraction_antisymmetric"; Antisymmetric);
+        // When expansion is enabled, every partner sum exposing the contracted
+        // slot in each term is copied for each source term; disabling expansion
+        // leaves both sums factorized.
+        for (input, expected, rank_one) in [
+            // The slot sits on a vector in one partner term and on epsilon in
+            // the other, as in the e+ e- -> Z a numerators of NinjaRS.
+            (
+                "(x*slot_contraction_p(mink(4,a))+y*slot_contraction_q(mink(4,a)))*(z*slot_contraction_q(mink(4,a))*epsilon(slot_contraction_p(mink(4)),mink(4,c),mink(4,d),mink(4,e))+epsilon(mink(4,a),mink(4,c),mink(4,d),mink(4,e)))",
+                "x*(z*slot_contraction_q(slot_contraction_p(mink(4)))*epsilon(slot_contraction_p(mink(4)),mink(4,c),mink(4,d),mink(4,e))+epsilon(slot_contraction_p(mink(4)),mink(4,c),mink(4,d),mink(4,e)))+y*(z*slot_contraction_q(slot_contraction_q(mink(4)))*epsilon(slot_contraction_p(mink(4)),mink(4,c),mink(4,d),mink(4,e))+epsilon(slot_contraction_q(mink(4)),mink(4,c),mink(4,d),mink(4,e)))",
+                true,
+            ),
+            // Antisymmetric tensor outside the colour algebra.
+            (
+                "(g(mink(4,a),mink(4,x))+g(mink(4,a),mink(4,y)))*(T(mink(4,a))+slot_contraction_antisymmetric(mink(4,a),mink(4,b)))",
+                "T(mink(4,x))+T(mink(4,y))+slot_contraction_antisymmetric(mink(4,x),mink(4,b))+slot_contraction_antisymmetric(mink(4,y),mink(4,b))",
+                false,
+            ),
+            // Plain tensors.
+            (
+                "(x*slot_contraction_p(mink(4,a))+y*slot_contraction_q(mink(4,a)))*(z*U(mink(4,a))+V(mink(4,a)))",
+                "x*(z*U(slot_contraction_p(mink(4)))+V(slot_contraction_p(mink(4))))+y*(z*U(slot_contraction_q(mink(4)))+V(slot_contraction_q(mink(4))))",
+                true,
+            ),
+            // Gluon-vertex-like sums sharing Lorentz slots on metrics and vectors.
+            (
+                "(f(coad(8,a),coad(8,b),coad(8,e))*g(mink(4,m),mink(4,n))+f(coad(8,a),coad(8,b),coad(8,e))*slot_contraction_p(mink(4,m))*slot_contraction_q(mink(4,n)))*(f(coad(8,e),coad(8,b),coad(8,c))*g(mink(4,m),mink(4,r))-f(coad(8,e),coad(8,b),coad(8,c))*slot_contraction_p(mink(4,m))*slot_contraction_q(mink(4,r)))",
+                "f(coad(8,a),coad(8,b),coad(8,e))*(f(coad(8,e),coad(8,b),coad(8,c))*g(mink(4,n),mink(4,r))-f(coad(8,e),coad(8,b),coad(8,c))*slot_contraction_p(mink(4,n))*slot_contraction_q(mink(4,r)))+f(coad(8,a),coad(8,b),coad(8,e))*slot_contraction_q(mink(4,n))*(f(coad(8,e),coad(8,b),coad(8,c))*slot_contraction_p(mink(4,r))-f(coad(8,e),coad(8,b),coad(8,c))*slot_contraction_p(slot_contraction_p(mink(4)))*slot_contraction_q(mink(4,r)))",
+                true,
+            ),
+            // Unbound epsilon beside plain tensors.
+            (
+                "(x*slot_contraction_p(mink(4,a))+y*slot_contraction_q(mink(4,a)))*(z*U(mink(4,a))*epsilon(mink(4,b),mink(4,c),mink(4,d),mink(4,e))+V(mink(4,a))*epsilon(mink(4,b),mink(4,c),mink(4,d),mink(4,e)))",
+                "x*(z*U(slot_contraction_p(mink(4)))*epsilon(mink(4,b),mink(4,c),mink(4,d),mink(4,e))+V(slot_contraction_p(mink(4)))*epsilon(mink(4,b),mink(4,c),mink(4,d),mink(4,e)))+y*(z*U(slot_contraction_q(mink(4)))*epsilon(mink(4,b),mink(4,c),mink(4,d),mink(4,e))+V(slot_contraction_q(mink(4)))*epsilon(mink(4,b),mink(4,c),mink(4,d),mink(4,e)))",
+                true,
+            ),
+            // Colour metric binding a structure constant.
+            (
+                "(g(coad(8,a),coad(8,x))+g(coad(8,a),coad(8,y)))*(T(coad(8,a))+f(coad(8,a),coad(8,b),coad(8,c)))",
+                "T(coad(8,x))+T(coad(8,y))+f(coad(8,x),coad(8,b),coad(8,c))+f(coad(8,y),coad(8,b),coad(8,c))",
+                false,
+            ),
+        ] {
+            let expression = parse(input);
+            let result = SlotContraction::new().run(expression.as_view(), false, rank_one);
+            assert_eq!(result, parse(expected), "{input}");
+            assert_eq!(
+                SlotContraction::new()
+                    .expanding(false)
+                    .run(expression.as_view(), false, rank_one),
+                expression,
+                "{input}"
+            );
+        }
     }
 
     #[test]

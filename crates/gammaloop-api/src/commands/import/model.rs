@@ -923,7 +923,7 @@ mod tests {
             simplify_model: false,
         }
         .run(&mut state)?;
-        let graphs = Graph::from_finalized_runtime_path(
+        let graphs = Graph::from_dot_path(
             test_workspace_root().join("tests/resources/graphs/scalar_bubble.dot"),
             &state.model,
         )?;
@@ -1002,7 +1002,7 @@ mod tests {
             simplify_model: true,
         }
         .run(&mut state)?;
-        let graphs = Graph::from_finalized_runtime_path(
+        let graphs = Graph::from_dot_path(
             crate::test_workspace_root().join("tests/resources/graphs/scalar_bubble.dot"),
             &state.model,
         )?;
@@ -1052,7 +1052,7 @@ mod tests {
 
         // Programmatic imports are checked before indexing the session model.
         let foreign_model = state.model.with_restriction(Some("foreign".into()))?;
-        let foreign = Graph::from_finalized_runtime_path(
+        let foreign = Graph::from_dot_path(
             crate::test_workspace_root().join("tests/resources/graphs/scalar_bubble.dot"),
             &foreign_model,
         )?;

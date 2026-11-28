@@ -9,7 +9,7 @@ use spenso::structure::representation::{Minkowski, RepName};
 use spenso::{chain, dind, g, mink, p, q, tensor_symbol, trace};
 use std::array;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder};
+use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 use symbolica::{function, parse_lit, symbol};
 
 #[test]

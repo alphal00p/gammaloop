@@ -1,18 +1,16 @@
 //! Independent diagrams obtained by opening a selected region's boundary.
 
+use feynkit_kinematics::symbols as kinematics_symbols;
 use idenso::tensor::SymbolicTensor;
 use std::collections::{BTreeMap, BTreeSet};
 
-use linnet::half_edge::{
-    NodeIndex,
-    involution::{Flow, HedgePair},
-    subgraph::{Inclusion, SuBitGraph, SubSetLike},
-};
+use linnet::half_edge::involution::{Flow, HedgePair};
+use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike};
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder};
 
 use crate::{
-    DiagramEndpoint, DiagramError, DiagramHalfEdge, ExternalLeg, ExternalState, FeynmanDiagram,
-    NumeratorInterface, VertexId, symbols,
+    DiagramEndpoint, DiagramError, DiagramHalfEdge, DiagramNumerator, ExternalLeg, ExternalState,
+    FeynmanDiagram, FeynmanDiagramBuilder, NumeratorInterface, VertexId, symbols,
 };
 
 impl FeynmanDiagram {
@@ -31,10 +29,9 @@ impl FeynmanDiagram {
     /// vertex are rejected rather than assigned to an arbitrary leg.
     ///
     /// A proper region has unit overall factor, numerator prefactor, projector
-    /// and symmetry factor, and does not inherit whole-diagram physical or
-    /// spectator cuts: it is never selection-only. Selecting every half-edge
-    /// and isolated vertex returns an exact independent clone, including the
-    /// original routing, global metadata and any selection-only state.
+    /// and symmetry factor, and does not inherit whole-diagram cuts. Selecting
+    /// every half-edge and isolated vertex returns an exact independent clone,
+    /// including the original routing and global metadata.
     pub fn excise(
         &self,
         subgraph: &SuBitGraph,
@@ -52,21 +49,14 @@ impl FeynmanDiagram {
             .nodes(subgraph)
             .into_iter()
             .collect::<BTreeSet<_>>();
-        for &VertexId(vertex) in isolated_vertices {
-            if vertex >= self.graph.n_nodes() {
-                return Err(DiagramError::UnknownVertex {
-                    vertex,
-                    vertices: self.graph.n_nodes(),
-                });
-            }
-            let node = NodeIndex(vertex);
+        for &vertex in isolated_vertices {
+            let node = self.vertex_node(vertex)?;
             if self.graph.iter_crown(node).next().is_some() {
-                return Err(error(format!("vertex {vertex} is not isolated")));
+                return Err(error(format!("vertex {} is not isolated", vertex.0)));
             }
             retained.insert(node);
         }
-        if subgraph.n_included() == self.graph.n_hedges() && retained.len() == self.graph.n_nodes()
-        {
+        if subgraph.n_included() == self.graph.n_hedges() && retained.len() == self.graph.n_live() {
             return Ok(self.clone());
         }
 
@@ -76,7 +66,10 @@ impl FeynmanDiagram {
                 contributing.extend([self.graph.node_id(source), self.graph.node_id(sink)]);
             }
         }
-        let mut builder = Self::builder(self.model_arc(), format!("{}_subgraph", self.name));
+        let mut builder = FeynmanDiagramBuilder::new(
+            self.model_arc(),
+            self.name.as_ref().map(|name| format!("{name}_subgraph")),
+        );
         let mut vertices = BTreeMap::new();
         let mut original_vertices = Vec::new();
         for node in retained.iter().copied() {
@@ -86,7 +79,7 @@ impl FeynmanDiagram {
                     subgraph.includes(&hedge) || self.graph[self.graph[&hedge]].is_dummy
                 })
             {
-                vertex.numerator = SymbolicTensor::infer(Atom::one())?;
+                vertex.numerator = SymbolicTensor::infer(Atom::one())?.into();
             }
             vertices.insert(node.0, builder.add_vertex(vertex).0);
             original_vertices.push(VertexId(node.0));
@@ -123,7 +116,7 @@ impl FeynmanDiagram {
                 let mut edge = data.data.clone();
                 if !keep_paired {
                     let hedge = group[0];
-                    edge.numerator = SymbolicTensor::infer(Atom::one())?;
+                    edge.numerator = SymbolicTensor::infer(Atom::one())?.into();
                     // Sewing preserves the amplitude half-edge particle flow,
                     // so opening a carrier retains its species and orientation.
                     if !edge.is_dummy && pair.is_paired() {
@@ -203,8 +196,10 @@ impl FeynmanDiagram {
                 } else if head == symbols::vertex_index() {
                     vertices.get(&owner).copied()
                 } else {
-                    if head == symbols::loop_momentum() || head == symbols::external_momentum() {
-                        let coordinates = if head == symbols::loop_momentum() {
+                    if head == kinematics_symbols::loop_momentum()
+                        || head == kinematics_symbols::external_momentum()
+                    {
+                        let coordinates = if head == kinematics_symbols::loop_momentum() {
                             &self.loop_momentum_basis.loop_edges
                         } else {
                             &self.loop_momentum_basis.external_edges
@@ -214,11 +209,11 @@ impl FeynmanDiagram {
                             return;
                         };
                         owner = edge.0;
-                        head = symbols::momentum();
+                        head = kinematics_symbols::momentum();
                     }
                     if ![
                         symbols::edge_index(),
-                        symbols::momentum(),
+                        kinematics_symbols::momentum(),
                         symbols::denominator(),
                         symbols::u(),
                         symbols::ubar(),
@@ -263,19 +258,21 @@ impl FeynmanDiagram {
             |_, id, mut vertex| {
                 vertex.numerator = NumeratorInterface::translate(&vertex.numerator, |atom| {
                     translate(atom, Some(original_vertices[id.0]))
-                })?;
+                })?
+                .into();
                 Ok::<_, DiagramError>(vertex)
             },
             |_, _, _, _, mut data| {
                 data.data.numerator =
                     NumeratorInterface::translate(&data.data.numerator, |atom| {
                         translate(atom, None)
-                    })?;
+                    })?
+                    .into();
                 Ok(data)
             },
             |_, data| Ok(data),
         )?;
-        diagram.numerator = Self::fragment_numerator(&diagram.graph)?;
+        diagram.numerator = DiagramNumerator::default();
         diagram.validate()?;
         Ok(diagram)
     }
@@ -286,10 +283,9 @@ mod tests {
     use std::sync::Arc;
 
     use feynkit_model::Model;
-    use linnet::half_edge::{
-        involution::{EdgeIndex, Hedge},
-        subgraph::{BaseSubgraph, ModifySubSet},
-    };
+    use linnet::half_edge::NodeIndex;
+    use linnet::half_edge::involution::{EdgeIndex, Hedge};
+    use linnet::half_edge::subgraph::{BaseSubgraph, ModifySubSet};
     use symbolica::function;
 
     use super::*;
@@ -316,10 +312,10 @@ mod tests {
             .symmetry_factor(2)
             .numerator(SymbolicTensor::infer(Atom::num(6)).unwrap());
         let mut left = DiagramVertex::interaction("left", rule);
-        left.numerator = SymbolicTensor::infer(Atom::num(2)).unwrap();
+        left.numerator = SymbolicTensor::infer(Atom::num(2)).unwrap().into();
         let left = builder.add_vertex(left);
         let mut right = DiagramVertex::interaction("right", rule);
-        right.numerator = SymbolicTensor::infer(Atom::num(3)).unwrap();
+        right.numerator = SymbolicTensor::infer(Atom::num(3)).unwrap().into();
         let right = builder.add_vertex(right);
         for (index, state, source, target) in [
             (0, ExternalState::Incoming, None, Some(left)),
@@ -358,13 +354,13 @@ mod tests {
         let mut selected: SuBitGraph = parent.graph.empty_subgraph();
         selected.add(parent.graph[&EdgeIndex(2)].1);
         let result = parent.excise(&selected, &[]).unwrap();
-        assert_eq!(result.graph.n_nodes(), 2);
+        assert_eq!(result.graph.n_live(), 2);
         assert_eq!(result.graph.n_edges(), 5);
         assert_eq!(result.graph.n_internals(), 1);
         assert_eq!(result.graph.n_hedges(), parent.graph.n_hedges());
         assert!(result.loop_momentum_basis().loop_edges.is_empty());
         assert_eq!(
-            result.numerator(),
+            result.numerator().unwrap(),
             &parent
                 .numerator_of(&selected, &parent.graph.empty_subgraph::<SuBitGraph>())
                 .unwrap()
@@ -393,10 +389,10 @@ mod tests {
                 .unwrap(),
         );
         let result = parent.excise(&selected, &[]).unwrap();
-        assert_eq!(result.graph.n_nodes(), 1);
+        assert_eq!(result.graph.n_live(), 1);
         assert_eq!(result.graph.n_edges(), 3);
         assert_eq!(result.graph.n_internals(), 0);
-        assert_eq!(result.numerator().expression(), &Atom::one());
+        assert_eq!(result.numerator().unwrap().expression(), &Atom::one());
         assert!(result.edges().all(|(_, _, edge)| edge.external.is_some()));
         result.validate().unwrap();
     }
@@ -435,17 +431,20 @@ mod tests {
                 * function!(symbols::vertex_index(), 1, 2)
                 * function!(symbols::edge_index(), old_edge, 3)
                 * function!(
-                    symbols::loop_momentum(),
+                    kinematics_symbols::loop_momentum(),
                     0,
                     function!(spenso::structure::abstract_index::AIND_SYMBOLS.cind, 0)
                 ),
             None,
         )
-        .unwrap();
-        parent.numerator = SymbolicTensor::infer(Atom::num(2))
-            .unwrap()
-            .multiply(&parent.graph[NodeIndex(1)].numerator)
-            .unwrap();
+        .unwrap()
+        .into();
+        parent.numerator = DiagramNumerator::Explicit(
+            SymbolicTensor::infer(Atom::num(2))
+                .unwrap()
+                .multiply(&parent.graph[NodeIndex(1)].numerator)
+                .unwrap(),
+        );
         let result = parent.excise(&selected, &[]).unwrap();
         let new_hedge = result.graph.iter_crown(NodeIndex(0)).last().unwrap();
         let new_edge = result.graph[&new_hedge].0;
@@ -470,11 +469,14 @@ mod tests {
             * function!(symbols::vertex_index(), 0, 2)
             * function!(symbols::edge_index(), new_edge, 3)
             * function!(
-                symbols::momentum(),
+                kinematics_symbols::momentum(),
                 new_loop_edge,
                 function!(spenso::structure::abstract_index::AIND_SYMBOLS.cind, 0)
             );
-        assert_eq!(NumeratorInterface::export(result.numerator()).0, expected);
+        assert_eq!(
+            NumeratorInterface::export(result.numerator().unwrap()).0,
+            expected
+        );
         result.validate().unwrap();
     }
 
@@ -485,19 +487,28 @@ mod tests {
             builder.add_vertex(DiagramVertex {
                 name: name.into(),
                 interaction: None,
-                numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+                numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
             });
         }
         let parent = builder.build().unwrap();
         let empty: SuBitGraph = parent.graph.empty_subgraph();
         let none = parent.excise(&empty, &[]).unwrap();
         let one = parent.excise(&empty, &[VertexId(1)]).unwrap();
-        assert_eq!(none.graph.n_nodes(), 0);
-        assert_eq!(one.graph.n_nodes(), 1);
+        assert_eq!(none.graph.n_live(), 0);
+        assert_eq!(one.graph.n_live(), 1);
         assert_eq!(one.vertex(VertexId(0)).unwrap().name, "second");
         none.validate().unwrap();
         one.validate().unwrap();
         assert!(parent.excise(&empty, &[VertexId(2)]).is_err());
+        let mut pending = parent.clone();
+        let survivor = parent.graph[NodeIndex(0)].clone();
+        pending
+            .graph
+            .identify_nodes(&[NodeIndex(0), NodeIndex(1)], survivor);
+        assert!(matches!(
+            pending.excise(&empty, &[VertexId(1)]),
+            Err(DiagramError::UnknownVertex { vertex: 1, .. })
+        ));
         assert!(parent.excise(&SuBitGraph::empty(1), &[]).is_err());
         let parent = bubble();
         assert!(
@@ -613,12 +624,12 @@ mod tests {
         let left = builder.add_vertex(DiagramVertex {
             name: "left".into(),
             interaction: None,
-            numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+            numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
         });
         let right = builder.add_vertex(DiagramVertex {
             name: "right".into(),
             interaction: None,
-            numerator: SymbolicTensor::infer(Atom::one()).unwrap(),
+            numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
         });
         builder
             .add_edge(left, right, DiagramEdge::new(particle, false))

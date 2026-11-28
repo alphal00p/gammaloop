@@ -1,11 +1,9 @@
 use std::collections::BTreeMap;
 
-use linnet::half_edge::{
-    HedgeGraph,
-    involution::{Flow, HedgePair},
-    nodestore::NodeStorageOps,
-    subgraph::{OrientedCut, SubGraphLike},
-};
+use linnet::half_edge::HedgeGraph;
+use linnet::half_edge::involution::{Flow, HedgePair};
+use linnet::half_edge::nodestore::Topology;
+use linnet::half_edge::subgraph::{OrientedCut, SubGraphLike};
 use serde::{Deserialize, Serialize};
 use typed_index_collections::TiVec;
 
@@ -161,12 +159,10 @@ impl From<Vec<(EdgeId, i64)>> for ExternalShift {
 
 #[cfg(test)]
 mod tests {
-    use linnet::half_edge::{
-        HedgeGraph,
-        builder::HedgeGraphBuilder,
-        involution::{EdgeIndex, Flow, HedgePair, Orientation},
-        subgraph::{ModifySubSet, OrientedCut, SuBitGraph},
-    };
+    use linnet::half_edge::HedgeGraph;
+    use linnet::half_edge::builder::HedgeGraphBuilder;
+    use linnet::half_edge::involution::{EdgeIndex, Flow, HedgePair, Orientation};
+    use linnet::half_edge::subgraph::{ModifySubSet, OrientedCut, SuBitGraph};
 
     use super::*;
 
@@ -291,6 +287,34 @@ impl EnergySurface {
     /// are read either from an explicit initial-state cut or from the unpaired
     /// edges incident on `side`. Original Linnet vertex identities are retained
     /// in the resulting surface.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CffError::EmptyGraph`] if `side` contains no vertices, or
+    /// [`CffError::VertexIdentityOutOfRange`] if an original vertex cannot fit
+    /// in the 64-bit vertex set. External coefficient overflow is reported as
+    /// [`CffError::ExternalShiftOverflow`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_cff::{EnergySurface, EdgeId};
+    /// use linnet::half_edge::HedgeGraph;
+    /// use linnet::half_edge::builder::HedgeGraphBuilder;
+    /// use linnet::half_edge::involution::{Flow, Orientation};
+    /// use linnet::half_edge::subgraph::SuBitGraph;
+    ///
+    /// let mut builder = HedgeGraphBuilder::<(), (), ()>::new();
+    /// let vertex = builder.add_node(());
+    /// builder.add_external_edge(vertex, (), Orientation::Undirected, Flow::Sink);
+    /// let graph: HedgeGraph<(), (), ()> = builder.into();
+    /// let side: SuBitGraph = graph.full_filter();
+    /// let crossing: SuBitGraph = graph.empty_subgraph();
+    /// let surface = EnergySurface::from_cut_side(&graph, &crossing, &side, None)?;
+    /// assert!(surface.energies.is_empty());
+    /// assert_eq!(surface.external_shift.get(EdgeId::new(0)), -1);
+    /// # Ok::<_, feynkit_cff::CffError>(())
+    /// ```
     pub fn from_cut_side<E, V, H, N, C, S>(
         graph: &HedgeGraph<E, V, H, N>,
         crossing: &C,
@@ -298,7 +322,7 @@ impl EnergySurface {
         initial_state_cut: Option<&OrientedCut>,
     ) -> Result<Self, CffError>
     where
-        N: NodeStorageOps<NodeData = V>,
+        N: Topology,
         C: SubGraphLike,
         S: SubGraphLike,
     {

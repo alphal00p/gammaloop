@@ -39,7 +39,6 @@ bincode = { workspace = true, features = ["serde"] }
 #
 bincode-trait-derive = { version = "0.1.1" }
 # bincode = "2"
-bitvec = { version = "1.0.1", features = ["serde"] }
 # const_format = { version = "0.2.32", features = ["rust_1_51"] }
 delegate = "0.13.5"
 derive_more = { version = "2.1.1", features = ["add", "add_assign", "display", "from", "index", "into", "into_iterator", "mul", "mul_assign"] }

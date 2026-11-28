@@ -1050,6 +1050,18 @@ impl ExplicitIndexOccurrences {
             })
     }
 
+    /// Compare exact collision keys and independent bounds. The representative
+    /// slot retains the first observed orientation, which is not itself a bound.
+    pub(super) fn same_collision_history(&self, other: &Self) -> bool {
+        self.indices.len() == other.indices.len()
+            && self.oriented_entries().zip(other.oriented_entries()).all(
+                |((left, total, base, dual), (right, other_total, other_base, other_dual))| {
+                    Self::compare(&left, &right).is_eq()
+                        && (total, base, dual) == (other_total, other_base, other_dual)
+                },
+            )
+    }
+
     /// A replacement may remove internal pairs, but cannot introduce a new
     /// encoded index or increase its maximum count in an additive branch.
     pub(super) fn is_bounded_by(&self, source: &Self) -> bool {
@@ -4307,6 +4319,39 @@ mod tests {
                     occurrences: 3
                 })
             ));
+        }
+    }
+
+    #[test]
+    fn collision_history_comparison_preserves_keys_totals_and_variance_bounds() {
+        test_support::test_initialize();
+        let base: Representation<LibraryRep> = ColorFundamental {}.new_rep(3).cast();
+        let index = AbstractIndex::Normal(1003971);
+        let history = |slot, total, base, dual| {
+            let mut occurrences = ExplicitIndexOccurrences::default();
+            occurrences.add_oriented(slot, total, base, dual);
+            occurrences
+        };
+        let original = history(base.slot(index), 2, 1, 1);
+        let reversed = history(base.dual().slot(index), 2, 1, 1);
+        assert!(original.same_collision_history(&reversed));
+        assert!(reversed.same_collision_history(&original));
+        for changed in [
+            history(base.slot(index), 1, 1, 1),
+            history(base.slot(index), 2, 2, 1),
+            history(base.slot(index), 2, 1, 2),
+            history(base.slot(AbstractIndex::Normal(1003972)), 2, 1, 1),
+            history(ColorFundamental {}.new_rep(4).cast().slot(index), 2, 1, 1),
+            history(
+                ExtendibleReps::EUCLIDEAN.new_rep(3).cast().slot(index),
+                2,
+                1,
+                1,
+            ),
+            ExplicitIndexOccurrences::default(),
+        ] {
+            assert!(!original.same_collision_history(&changed));
+            assert!(!changed.same_collision_history(&original));
         }
     }
 

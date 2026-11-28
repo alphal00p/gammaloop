@@ -17,7 +17,7 @@ required-features = ["python-stubs"]
 [dependencies]
 symbolica = { workspace = true, features = ["python_export"] }
 ciborium = "0.2.2"
-dot-parser = { workspace = true }
+self_cell = "1.2"
 linnet = { workspace = true, features = ["serde"] }
 linnet-render-py = { workspace = true, default-features = false }
 linnest = { workspace = true, features = ["svg"] }

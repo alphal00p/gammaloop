@@ -550,7 +550,10 @@
       "crates/linnet-render-py/tests/mathml_view_support.py"
       "crates/linnet-render-py/tests/mathml_view_collections.py"
     ];
-    linnet = ["crates/linnet/src/half_edge/layout/impred/fixtures"];
+    linnet = [
+      "crates/linnet/src/half_edge/layout/impred/fixtures"
+      "crates/linnet/tests/generation_reports"
+    ];
     linnest = [
       "crates/linnest/layout/native/fixtures"
       "crates/linnest/src/ec_seed/fixtures"
@@ -577,6 +580,7 @@
       "crates/feynkit-py/tests/installed_wavefunctions.py"
       "crates/feynkit-py/tests/installed_offline_rendering.py"
       "crates/feynkit-py/tests/native_forwarding.py"
+      "crates/feynkit-py/tests/request_decorator_contract.py"
       "crates/spynso3/tests/installed_tensor_network_display.py"
       "crates/linnet-py/tests/test_community_rendering.py"
       "crates/linnet-py/tests/rendering_metrics.py"
@@ -598,6 +602,7 @@
     ];
     # Unit and integration tests embed these graph fixtures and snapshots with include_str!.
     "gammaloop-api" = [
+      "benchmarks/performance/gg-hhh-topology.toml"
       "tests/resources/graphs"
       "examples/cli/epem_a_ttxh/NNLO/graphs/GL638.dot"
     ];
@@ -626,6 +631,14 @@
     spynso3 = ["crates/spynso3/tests/browser_math_font.py" "crates/spynso3/tests/browser_tensor_explorer.py"];
     "linnet-render-py" = ["crates/linnet-render-py/tests"];
     "feynkit-py" = ["crates/feynkit-py/tests"];
+    "feynkit-generator" = ["assets/models/json/sm/restrict_default.json"];
+    linnet = [
+      "crates/gammalooprs/tests/fixtures"
+      "crates/linnest/examples"
+      "examples/cli"
+      "examples/notebooks/fixtures"
+      "tests/resources/graphs"
+    ];
 
     "alphal00p-docs-builder" = [
       "assets/embedded/drawing/templates"

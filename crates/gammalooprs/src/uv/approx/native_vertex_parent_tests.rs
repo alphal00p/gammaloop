@@ -1081,7 +1081,7 @@ impl QcdMassReference {
 
         let (parent, local, integrated) = actual;
         let graph = ctx.graph;
-        eyre::ensure!(diagram.name() == "D09" && graph.name == "D09");
+        eyre::ensure!(diagram.name() == Some("D09") && graph.name == "D09");
         eyre::ensure!(parent.renormalization_scheme() == ApproximationType::OS);
         eyre::ensure!(
             ctx.settings.on_shell_velocity()? == [Atom::one(), Atom::Zero, Atom::Zero, Atom::Zero]
@@ -1097,7 +1097,7 @@ impl QcdMassReference {
             for (sector_ordinal, sector) in local.active_sectors().iter().enumerate() {
                 let vacuum = sector.integration_atom();
                 debug_tags!(#uv, #integrated, #inspect;
-                    stage = "native_d09_actual_vacuum_sector_input", source = %diagram.name(),
+                    stage = "native_d09_actual_vacuum_sector_input", source = %diagram.name().expect("named native diagram"),
                     given = %given.subgraph().string_label(), sector_ordinal,
                     file.ownership = %serde_json::to_string(&serde_json::json!({
                         "active_components": &sector.active_components,
@@ -3519,7 +3519,7 @@ impl QcdMassReference {
         }
         debug_tags!(#uv, #integrated, #summary;
             stage = "native_d09_rational_finalizer_mass_projection",
-            source = %diagram.name(), given = %given.subgraph().string_label(),
+            source = %diagram.name().expect("named native diagram"), given = %given.subgraph().string_label(),
             domains = domains.len(), frozen_domains,
             per_full_domain_source_local_zero = true, actual_finalized_finite_mass_zero = true,
             mass_projector_unit_calibration = true, mass_perturbation_nonzero_control = true,
@@ -3562,7 +3562,7 @@ impl QcdMassReference {
                     &Self::reduce_parent_external_frame(label, difference)?,
                 )
             };
-        assert_eq!(GS.emr_mom, feynkit_graph::symbols::momentum());
+        assert_eq!(GS.emr_mom, feynkit_kinematics::symbols::momentum());
         assert_eq!(GS.hedgeaind, feynkit_graph::symbols::hedge_index());
         let native_projector = diagram.projector().clone().try_into_indexed()?;
         assert!(
@@ -4148,7 +4148,7 @@ impl QcdMassReference {
         assert!(actual.recursive_completion().is_empty());
         assert_eq!(actual.active_sectors().len(), prefix.sectors().count());
         debug_tags!(#uv, #integrated, #inspect;
-            stage = "native_mass_parent_input_certificate", source = %diagram.name(),
+            stage = "native_mass_parent_input_certificate", source = %diagram.name().expect("named native diagram"),
             given = %child.subgraph().string_label(), given_scheme = %child.renormalization_scheme(),
             file.velocity = ?velocity, file.parent_lmb = ?lmb,
             actual_parent_compared = true, actual_analytic_input_compared = true,
@@ -4286,7 +4286,7 @@ impl QcdMassReference {
                 .map(|edge| {
                     graph
                         .model
-                        .particle_by_id(graph[*edge].particle.particle().unwrap())
+                        .particle_by_id(graph[*edge].particle.particle())
                         .map(|particle| particle.pdg_code.abs())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -4437,7 +4437,7 @@ impl QcdMassReference {
         let cooking = CookSettings::indices()
             .with_mode(CookMode::ReversibleEncoding)
             .with_representation_payloads(true, true);
-        eyre::ensure!(diagram.name() == "D09" && graph.name == "D09");
+        eyre::ensure!(diagram.name() == Some("D09") && graph.name == "D09");
         eyre::ensure!(parent.renormalization_scheme() == ApproximationType::OS);
         eyre::ensure!(parent.dod() == 1 && graph.n_loops(parent.subgraph()) == 2);
         match source {
@@ -4518,9 +4518,9 @@ impl QcdMassReference {
             }
         }
         let expected_frames: &[&[EdgeIndex]] = match source {
-            D09VacuumSource::Bare => &[&[EdgeIndex(2), EdgeIndex(4)]],
-            D09VacuumSource::ProperLocal => &[&[EdgeIndex(2)], &[EdgeIndex(4)]],
-            D09VacuumSource::ProperFinite => &[&[EdgeIndex(4)]],
+            D09VacuumSource::Bare => &[&[EdgeIndex(2), EdgeIndex(5)]],
+            D09VacuumSource::ProperLocal => &[&[EdgeIndex(2)], &[EdgeIndex(5)]],
+            D09VacuumSource::ProperFinite => &[&[EdgeIndex(5)]],
         };
         eyre::ensure!(sector.active_components.len() == expected_frames.len());
         for ((_, _, frame), expected) in sector.active_components.iter().zip(expected_frames) {
@@ -4532,7 +4532,7 @@ impl QcdMassReference {
                     .eq(expected.iter().copied())
             );
         }
-        eyre::ensure!(sector.inherited_loop_edges == [EdgeIndex(2), EdgeIndex(4)]);
+        eyre::ensure!(sector.inherited_loop_edges == [EdgeIndex(2), EdgeIndex(5)]);
         eyre::ensure!(sector.scheme_integrand.is_some() && !retained_w.same_value(&sector.atom));
         let actual_open = &sector.atom;
         let (closing_duals, open_basis, open_kinetic): (
@@ -4550,7 +4550,7 @@ impl QcdMassReference {
             use spenso::structure::representation::LibraryRep;
             use symbolica::atom::{Atom, AtomCore, AtomView};
 
-            ensure!(diagram.name() == "D09");
+            ensure!(diagram.name() == Some("D09"));
             ensure!(actual_open.rank() == 4);
             let cooking = CookSettings::indices()
                 .with_mode(CookMode::ReversibleEncoding)
@@ -4727,7 +4727,7 @@ impl QcdMassReference {
             let data = &graph[EdgeIndex(edge)];
             eyre::ensure!(
                 ctx.model
-                    .particle_by_id(data.particle.particle().unwrap())?
+                    .particle_by_id(data.particle.particle())?
                     .pdg_code
                     .abs()
                     == pdg
@@ -4764,7 +4764,7 @@ impl QcdMassReference {
             lmb.loop_edges
                 .iter()
                 .copied()
-                .eq([EdgeIndex(2), EdgeIndex(4)])
+                .eq([EdgeIndex(2), EdgeIndex(5)])
         );
 
         let frame = D09VacuumFrame {
@@ -4990,8 +4990,13 @@ impl QcdMassReference {
                     && momentum.get_symbol() == GS.emr_mom
                 {
                     assert_eq!(momentum.get(0), Atom::num(4).as_view());
+                    let indices = momentum
+                        .iter()
+                        .skip(1)
+                        .map(|index| index.to_owned())
+                        .collect::<Vec<_>>();
                     hard_carriers += 1;
-                    **output = view.to_owned() / &t;
+                    **output = GS.indexed_momentum(&function!(GS.emr_mom, 5), &indices) / &t;
                 }
             });
             eyre::ensure!(hard_carriers > 0);
@@ -5123,7 +5128,7 @@ impl QcdMassReference {
                 };
                 let rep = (Minkowski {}).to_symbolic([&d]);
                 let k = function!(GS.emr_mom, 2);
-                let l = function!(GS.emr_mom, 4);
+                let l = function!(GS.emr_mom, 5);
                 let dot = |left: &Atom, right: &Atom| {
                     function!(
                         SPENSO_TAG.dot,
@@ -5190,7 +5195,7 @@ impl QcdMassReference {
         };
         eyre::ensure!(terms.len() == expected_powers.len());
         let k = function!(GS.emr_mom, 2);
-        let l = function!(GS.emr_mom, 4);
+        let l = function!(GS.emr_mom, 5);
         let rep = (Minkowski {}).new_rep(GS.dim).to_symbolic([]);
         let square = |q: &Atom| {
             function!(
@@ -5207,9 +5212,28 @@ impl QcdMassReference {
                 powers[denominator.source_edge.0 - 2] += 1;
                 let expected_momentum = match denominator.source_edge.0 {
                     2 => k.clone(),
-                    3 if source == D09VacuumSource::Bare => &l - &k,
-                    3 => -&k,
-                    _ => l.clone(),
+                    3 if source == D09VacuumSource::Bare => {
+                        if denominator.momentum == &k - &l {
+                            &k - &l
+                        } else {
+                            &l - &k
+                        }
+                    }
+                    3 => {
+                        if denominator.momentum == k {
+                            k.clone()
+                        } else {
+                            -&k
+                        }
+                    }
+                    4 | 5 => l.clone(),
+                    _ => {
+                        if denominator.momentum == -&l {
+                            -&l
+                        } else {
+                            l.clone()
+                        }
+                    }
                 };
                 eyre::ensure!(denominator.momentum == expected_momentum);
                 eyre::ensure!(denominator.mass_squared == Atom::var(GS.m_uv_expansion).pow(2));
@@ -5573,7 +5597,7 @@ impl QcdMassReference {
         let retained_dimensional = dimensional.clone();
         let retained_shadow = physical_four.clone();
         let graph = ctx.graph;
-        eyre::ensure!(diagram.name() == "D09" && graph.name == "D09");
+        eyre::ensure!(diagram.name() == Some("D09") && graph.name == "D09");
         let (source_weight, external_ordering) = source_factors;
         eyre::ensure!(
             source_weight.is_one(),

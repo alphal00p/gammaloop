@@ -1,3 +1,4 @@
+# Graph selections use canonical-form names assigned before numerator grouping.
 commands = []
 
 [cli_settings]
@@ -57,13 +58,12 @@ commands = [
   """generate amp g g > h h h / u d c s b QED==3 [{1}]
            --only-diagrams
            --filter-zero-color --numerator-grouping no_grouping
-           --select-graphs GL60
-           --loop-momentum-bases GL60=8
-           --global-prefactor-projector 'gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(0)))
-                                           * gammalooprs::ϵ(1,spenso::mink(4,gammalooprs::hedge(1)))
-                                           * (1/8)*spenso::g(spenso::coad(8,gammalooprs::hedge(0)),spenso::coad(8,gammalooprs::hedge(1)))'
+           --select-graphs GL42
+           --loop-momentum-bases GL42=5
+           --global-prefactor-num '(1/8)*spenso::g(spenso::coad(8,FeynKit::SourceIndex(5,1)),
+                                                   spenso::coad(8,FeynKit::SourceIndex(6,1)))'
            -p gg_hhh
-           -i 1L
+           -i 1L --filter-selfenergies true --filter-snails true --filter-tadpoles true
     """,
   "generate",
   "save dot",

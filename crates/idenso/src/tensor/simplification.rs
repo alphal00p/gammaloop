@@ -3,12 +3,17 @@
 //! notation undo remain separate APIs.
 
 use super::{ContractSettings, SymbolicTensor, inference::TensorInferenceError};
+use crate::epsilon::EPSILON_SYMBOL;
+use crate::representations::Bispinor;
 use crate::{
     color::ColorSimplifySettings, dirac::GammaSimplifySettings, epsilon::EpsilonSimplifierPass,
 };
-use spenso::structure::{partial::PartialStructure, representation::RepName};
+use spenso::network::library::symbolic::ETS;
+use spenso::shadowing::TensorCollectFilter;
+use spenso::structure::partial::PartialStructure;
+use spenso::structure::representation::{LibraryRep, RepName};
 use std::{collections::HashMap, sync::Arc};
-use symbolica::atom::{AtomCore, AtomView, Symbol};
+use symbolica::atom::{Atom, AtomView};
 
 pub(crate) mod observation;
 use observation::{DomainObservations, SettledRegions};
@@ -193,85 +198,12 @@ impl DomainPlan {
     }
 }
 
-/// Index labels spelled like Symbolica wildcards (`a_`, also nested as in
-/// `coad(8,h(a_))`). Normalization neither sorts nor zeroes an antisymmetric
-/// function whose arguments contain one, so `f(a_,a_,c)` would survive and
-/// equal terms would not merge. The colour verb reduces private aliases and
-/// restores the admitted labels on publication; no pattern is built from them.
-struct WildcardLabelAliases {
-    forward: HashMap<Symbol, Symbol>,
-    backward: HashMap<Symbol, Symbol>,
-}
-
-impl WildcardLabelAliases {
-    fn of(expression: AtomView<'_>) -> Option<Self> {
-        let mut slots = spenso::structure::slot::SlotMatcher::default();
-        let mut labels = std::collections::BTreeSet::new();
-        expression.visitor(&mut |node| {
-            if !matches!(
-                slots.classify(node),
-                spenso::structure::slot::SlotMatch::Explicit(_)
-            ) {
-                return true;
-            }
-            node.visitor(&mut |payload| {
-                if let AtomView::Var(variable) = payload
-                    && variable.get_symbol().get_wildcard_level() > 0
-                {
-                    labels.insert(variable.get_symbol());
-                }
-                true
-            });
-            false
-        });
-        if labels.is_empty() {
-            return None;
-        }
-        // The renaming must be injective: an alias never names a symbol the
-        // expression already contains. Collect those once, not per label.
-        let present = expression.get_all_symbols(true);
-        let forward = labels
-            .into_iter()
-            .map(|label| {
-                let alias = (0..)
-                    .map(|attempt| {
-                        symbolica::symbol!(&format!(
-                            "idenso::wildcard_label_{}_{attempt}",
-                            label.get_id()
-                        ))
-                    })
-                    .find(|alias| !present.contains(alias))
-                    .unwrap();
-                (label, alias)
-            })
-            .collect::<HashMap<_, _>>();
-        let backward = forward
-            .iter()
-            .map(|(&label, &alias)| (alias, label))
-            .collect();
-        Some(Self { forward, backward })
-    }
-
-    fn reduce(
-        &self,
-        value: &SymbolicTensor<PartialStructure>,
-        request: ReductionRequest<'_>,
-    ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
-        let reduced = value
-            .with_renamed_symbols(&self.forward)?
-            .plan_reduction(request)?;
-        let mut restored = reduced.with_renamed_symbols(&self.backward)?;
-        restored.proofs.contracted = reduced.proofs.contracted;
-        restored.proofs.reduction = reduced.proofs.reduction;
-        Ok(restored)
-    }
-}
-
 impl SymbolicTensor<PartialStructure> {
     /// Apply the identity families and output policy in [`AlgebraSettings`],
     /// preserving unrelated scalar factorization. Enabled identities authorize
     /// their required contractions, including under [`AlgebraContraction::Minimal`].
-    /// The shared contraction planner reports completion relative to this policy.
+    /// Colour rounds isolate independent product factors and return the full
+    /// tensor. The shared planner reports completion relative to this policy.
     pub fn simplify_algebra(
         &self,
         settings: &AlgebraSettings,
@@ -331,12 +263,6 @@ impl SymbolicTensor<PartialStructure> {
             let mut result = source.into_owned();
             result.proofs.reduction.as_mut().unwrap().status = ReductionStatus::Complete;
             return Ok(result);
-        }
-        if let ReductionRequest::Algebra(settings) = request
-            && settings.color.is_some()
-            && let Some(aliases) = WildcardLabelAliases::of(source.expression.as_view())
-        {
-            return aliases.reduce(source.as_ref(), request);
         }
         let enabled = request.enabled();
         // Identity prerequisites are independent of the additional structural
@@ -463,26 +389,72 @@ impl SymbolicTensor<PartialStructure> {
                         (value, status, notation_only) = before.contract_domain(structural)?;
                         (value, status)
                     } else {
-                        let observed = &plan.observed;
-                        let prerequisites = before.contract_prerequisites(prerequisite_settings, |value| {
+                        let colour_domain = if operation == COLOR {
+                            before.colour_domain()
+                        } else {
+                            None
+                        };
+                        let (input, spectators) = colour_domain
+                            .as_ref()
+                            .map_or((&before, &[][..]), |(domain, spectators)| {
+                                (domain, spectators.as_slice())
+                            });
+                        let literal_input = if operation == COLOR {
+                            input.with_literal_colour_labels()?
+                        } else {
+                            None
+                        };
+                        let work = literal_input.as_ref().unwrap_or(input);
+                        let observed = work.reduction_observations();
+                        let literal_only = literal_input.is_some()
+                            && input.reduction_observations().has_literal_colour_metric()
+                            && observed.identity_candidates() & COLOR == 0;
+                        let selects_seed = |value: AtomView<'_>| {
                             if operation == COLOR {
-                                return settings.color.unwrap().selects_identity_seed(value, observed);
+                                return settings
+                                    .color
+                                    .unwrap()
+                                    .selects_identity_seed(value, observed);
                             }
                             // A metric is a prerequisite, not the identity's seed.
-                            if matches!(value, AtomView::Fun(function) if function.get_symbol() == spenso::network::library::symbolic::ETS.metric) { return false; }
-                            if let Some(region) = observed.region(value) { return region.identity_candidates() & operation != 0; }
-                            match operation {
-                                GAMMA => spenso::shadowing::TensorCollectFilter::Reps([crate::representations::Bispinor {}.into()]).matches(value),
-                                _ => matches!(value, AtomView::Fun(function) if function.get_symbol() == *crate::epsilon::EPSILON_SYMBOL),
+                            if matches!(value, AtomView::Fun(function) if function.get_symbol() == ETS.metric)
+                            {
+                                return false;
                             }
-                        }, |representation| {
+                            if let Some(region) = observed.region(value) {
+                                return region.identity_seed_candidates() & operation != 0;
+                            }
+                            match operation {
+                                GAMMA => {
+                                    TensorCollectFilter::Reps([Bispinor {}.into()]).matches(value)
+                                }
+                                _ => {
+                                    matches!(value, AtomView::Fun(function) if function.get_symbol() == *EPSILON_SYMBOL)
+                                }
+                            }
+                        };
+                        let permits_representation = |representation: LibraryRep| {
                             // Spinor wavefunctions are an optional boundary
                             // contraction. Preserve the gamma word until its
                             // identities run; Lorentz vector prerequisites remain enabled.
-                            operation != GAMMA || representation.base() != crate::representations::Bispinor {}.into()
-                        })?;
-                        if prerequisites.root != before
-                            || prerequisites.status == ReductionStatus::Capped
+                            operation != GAMMA || representation.base() != Bispinor {}.into()
+                        };
+                        let prerequisites = (!literal_only)
+                            .then(|| {
+                                work.contract_prerequisites(
+                                    prerequisite_settings,
+                                    selects_seed,
+                                    permits_representation,
+                                )
+                            })
+                            .transpose()?;
+                        let (value, status) = if literal_only {
+                            // A literal metric identity authorizes no further
+                            // prerequisite contractions without a remaining seed.
+                            (work.clone(), ReductionStatus::Complete)
+                        } else if let Some(prerequisites) = prerequisites
+                            && (prerequisites.root != *work
+                                || prerequisites.status == ReductionStatus::Capped)
                         {
                             (prerequisites.root, prerequisites.status)
                         } else {
@@ -498,10 +470,16 @@ impl SymbolicTensor<PartialStructure> {
                                 calls.set(counts);
                             });
                             let value = match operation {
-                                GAMMA => before.simplify_gamma_parts(settings.gamma.unwrap(), settings.collect_coefficients, plan.settled.entry(GAMMA).or_default(), settings.max_passes.map(|limit| limit.saturating_sub(plan.changes)))?,
+                                GAMMA => input.simplify_gamma_parts(settings.gamma.unwrap(), settings.collect_coefficients, plan.settled.entry(GAMMA).or_default(), settings.max_passes.map(|limit| limit.saturating_sub(plan.changes)))?,
                                 COLOR => {
                                     let value;
-                                    (value, certified) = before.simplify_color_parts(settings.color.expect("the planner only schedules enabled color identities"), settings.collect_coefficients, plan.settled.entry(COLOR).or_default())?;
+                                    (value, certified) = work.simplify_color_parts(
+                                        settings.color.expect("the planner only schedules enabled color identities"),
+                                        settings.collect_coefficients,
+                                        plan.settled.entry(COLOR).or_default(),
+                                        &before,
+                                        spectators,
+                                    )?;
                                     value
                                 }
                                 EPSILON if observed.epsilon_degree < 2 => before.clone(),
@@ -519,7 +497,36 @@ impl SymbolicTensor<PartialStructure> {
                             };
                             let status = value.proofs.frontier;
                             (value, status)
+                        };
+                        // Substituting a metric can uncover repeated wildcard
+                        // slots. Finish that colour rewrite in the same round.
+                        let mut value = value;
+                        if operation == COLOR
+                            && value != *work
+                            && let Some(mut normalized) = value.with_literal_colour_labels()?
+                        {
+                            normalized.proofs.frontier = value.proofs.frontier;
+                            value = normalized;
+                            certified = false;
                         }
+                        let value = if spectators.is_empty() {
+                            value
+                        } else if value == *input {
+                            before.clone()
+                        } else {
+                            let mut full = before.with_identity_result(
+                                Atom::mul_many(
+                                    spectators
+                                        .iter()
+                                        .copied()
+                                        .chain([value.expression.as_view()]),
+                                ),
+                                None,
+                            )?;
+                            full.proofs.frontier = value.proofs.frontier;
+                            full
+                        };
+                        (value, status)
                     }
                 }
             };
