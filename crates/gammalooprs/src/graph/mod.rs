@@ -1082,7 +1082,7 @@ mod tests {
         let graphs = Graph::from_dot(
             stringify!(
                 digraph tree_a {
-                    num="spenso::g(spenso::dind(spenso::cof(3, hedge(1))), spenso::cof(3, hedge(2)))/3"
+                    num="spenso::g(spenso::dind(spenso::cof(3, hedge(1,1))), spenso::cof(3, hedge(2,1)))/3"
                     ext [style=invis]
                     ext -> v1:1 [particle="d" id=1];
                     ext -> v3:2 [particle="d~" id=2];
@@ -1093,7 +1093,7 @@ mod tests {
                     v2 -> v3 [particle="d" id=6];
                 }
                 digraph tree_b {
-                    num="spenso::g(spenso::dind(spenso::cof(3, hedge(1))), spenso::cof(3, hedge(2)))/3"
+                    num="spenso::g(spenso::dind(spenso::cof(3, hedge(1,1))), spenso::cof(3, hedge(2,1)))/3"
                     ext [style=invis]
                     ext -> v1:1 [particle="d" id=1];
                     ext -> v3:2 [particle="d~" id=2];
