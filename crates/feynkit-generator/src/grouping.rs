@@ -4313,7 +4313,9 @@ mod tests {
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
+    use symbolica::atom::SymbolBuilder;
     use symbolica::atom::ZeroTestSettings;
+    use symbolica::wrap_symbol;
 
     use feynkit_graph::{
         DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge,
@@ -9282,6 +9284,79 @@ mod tests {
         ] {
             assert!(canonical_scalar(&test_atom(outside)).is_none(), "{outside}");
         }
+    }
+
+    #[test]
+    fn canonical_scalars_keep_symbols_named_like_their_placeholders() {
+        // Input symbols that carry the names the
+        // writer would give the roots and the imaginary unit, also inside an opaque function,
+        // keep their own identity: every written scalar has the value of its input.
+        let inputs = [
+            "feynkit_generator::canonical_root_2+2^(1/2)",
+            "feynkit_generator::canonical_root_2*2^(1/2)+M",
+            "feynkit_generator::canonical_imaginary_unit+𝑖*M",
+            "f(feynkit_generator::canonical_root_2)*(2^(1/2)+M)^(-1)",
+        ];
+        for input in inputs {
+            let scalar = test_atom(input);
+            let written = canonical_scalar(&scalar).unwrap();
+            assert!(
+                (&written - &scalar).expand().together().is_zero(),
+                "{input} written as {written}"
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_placeholders_skip_names_that_resolve_to_other_symbols() {
+        // `symbol!` resolves an alias to the symbol that
+        // declares it, here a wildcard, which as the placeholder of a root would match every
+        // variable when the root is written back. The writer takes a placeholder only under its
+        // own name and only if it is no wildcard, so M + 1009^(1/2) keeps its M.
+        let wildcard =
+            SymbolBuilder::new(wrap_symbol!("feynkit_generator::canonical_alias_probe_"))
+                .with_aliases(["canonical_root_1009"])
+                .build()
+                .unwrap();
+        assert_ne!(wildcard.get_wildcard_level(), 0);
+        assert_eq!(symbol!("feynkit_generator::canonical_root_1009"), wildcard);
+        let scalar = test_atom("M+1009^(1/2)");
+        assert_eq!(canonical_scalar(&scalar).unwrap(), scalar);
+    }
+
+    #[test]
+    fn scalars_named_like_placeholders_are_not_identified_with_roots() {
+        // Two admitted scalar numerators, x + 2^(1/2)
+        // with x named like the writer's placeholder for 2^(1/2), and 2 * 2^(1/2). They differ
+        // in value, so identical grouping keeps them apart.
+        let model = Arc::new(model());
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        let grouped = group_diagrams(
+            vec![
+                diagram(
+                    &model,
+                    "named",
+                    "feynkit_generator::canonical_root_2+2^(1/2)",
+                    25,
+                    25,
+                ),
+                diagram(&model, "root", "2*2^(1/2)", 25, 25),
+            ]
+            .into_iter()
+            .map(DiagramPair::Shared)
+            .collect(),
+            &model,
+            &Grouping::Identical(options),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 2);
     }
 
     #[test]

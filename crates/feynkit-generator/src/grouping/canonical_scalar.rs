@@ -26,7 +26,7 @@
 //! atoms, and the canonically ordered printers write them identically in every process.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use symbolica::coefficient::{Coefficient, CoefficientView};
@@ -44,15 +44,57 @@ use super::{cancels_polynomially, combine_rational_radicals};
 /// An integer polynomial with Symbolica's 16-bit exponents.
 type IntegerPolynomial = MultivariatePolynomial<IntegerRing, u16>;
 
-/// The variable that stands for the imaginary unit while a scalar is a polynomial.
-static IMAGINARY_UNIT: LazyLock<Symbol> =
-    LazyLock::new(|| symbol!("feynkit_generator::canonical_imaginary_unit"));
+/// The symbols that stand for the imaginary unit and the square roots while a scalar is a
+/// polynomial. Symbolica would merge a number with a numerical radical into another radical, so
+/// the roots are symbols until the scalar is written. Each is chosen outside the symbols of the
+/// scalar, including those inside its functions, so that no symbol of the input is identified
+/// with a root or with the imaginary unit, and is no wildcard, so that writing the roots back
+/// replaces only their placeholders.
+struct Placeholders {
+    imaginary: Symbol,
+    roots: BTreeMap<i64, Symbol>,
+}
 
-/// The variable that stands for `radicand^(1/2)` while a scalar is a polynomial. Symbolica would
-/// merge a number with a numerical radical into another radical, so the roots are symbols
-/// until the scalar is written.
-fn root_variable(radicand: i64) -> Symbol {
-    symbol!(&format!("feynkit_generator::canonical_root_{radicand}"))
+impl Placeholders {
+    fn new(scalar: &Atom, radicands: &BTreeSet<i64>) -> Self {
+        let mut used = scalar.get_all_symbols(true);
+        // `symbol!` resolves an alias to the symbol that declares it, which may be a wildcard
+        // or occur in the input under its own name: a name is taken only for its own symbol.
+        let mut fresh = |name: String| {
+            (0..)
+                .map(|serial| match serial {
+                    0 => name.clone(),
+                    _ => format!("{name}_{serial}"),
+                })
+                .map(|name| (symbol!(&name), name))
+                .find(|(candidate, name)| {
+                    candidate.get_name() == name
+                        && candidate.get_wildcard_level() == 0
+                        && used.insert(*candidate)
+                })
+                .map(|(candidate, _)| candidate)
+                .expect("some serial names an unused symbol")
+        };
+        let imaginary = fresh("feynkit_generator::canonical_imaginary_unit".to_owned());
+        let roots = radicands
+            .iter()
+            .map(|&radicand| {
+                (
+                    radicand,
+                    fresh(format!("feynkit_generator::canonical_root_{radicand}")),
+                )
+            })
+            .collect();
+        Self { imaginary, roots }
+    }
+
+    /// The placeholder of `radicand^(1/2)`, or one for the radicand 1.
+    fn root(&self, radicand: i64) -> Atom {
+        match self.roots.get(&radicand) {
+            Some(symbol) => Atom::var(*symbol),
+            None => Atom::one(),
+        }
+    }
 }
 
 /// The canonical form of `scalar` (see the module documentation), or `None` when `scalar` is
@@ -67,6 +109,7 @@ pub(super) fn canonical_scalar(scalar: &Atom) -> Option<Atom> {
     }
     let mut found = Variables::default();
     found.collect(scalar.as_view())?;
+    let placeholders = Placeholders::new(&scalar, &found.radicands);
     // Each variable with the root it stands for: its canonical string orders it, and a root
     // reduces its powers by its radicand.
     let mut ordered = BTreeMap::<String, (PolyVariable, Option<(Integer, Atom)>)>::new();
@@ -93,7 +136,7 @@ pub(super) fn canonical_scalar(scalar: &Atom) -> Option<Atom> {
         ordered.insert(
             root.to_canonical_string(),
             (
-                PolyVariable::Symbol(root_variable(*radicand)),
+                PolyVariable::Symbol(placeholders.roots[radicand]),
                 Some((Integer::from(*radicand), root)),
             ),
         );
@@ -102,12 +145,12 @@ pub(super) fn canonical_scalar(scalar: &Atom) -> Option<Atom> {
         ordered.insert(
             Atom::i().to_canonical_string(),
             (
-                PolyVariable::Symbol(*IMAGINARY_UNIT),
+                PolyVariable::Symbol(placeholders.imaginary),
                 Some((Integer::from(-1), Atom::i())),
             ),
         );
     }
-    let scalar = with_root_variables(&scalar);
+    let scalar = with_root_variables(&scalar, &placeholders);
     let (variables, roots): (Vec<_>, Vec<_>) = ordered.into_values().unzip();
     let variables = Arc::new(variables);
     let rational: RationalPolynomial<IntegerRing, u16> =
@@ -242,15 +285,15 @@ fn square_root_base(base: AtomView<'_>) -> Option<(i64, i64)> {
 }
 
 /// `scalar` with every complex number `a + b i` written `a + b I` and every power
-/// `(n/d)^(k/2)` written `R_n^k R_d^(-k)`, with `I` and `R` the variables of [`IMAGINARY_UNIT`]
-/// and [`root_variable`].
-fn with_root_variables(scalar: &Atom) -> Atom {
+/// `(n/d)^(k/2)` written `R_n^k R_d^(-k)`, with `I` and `R` the [`Placeholders`].
+fn with_root_variables(scalar: &Atom, placeholders: &Placeholders) -> Atom {
     scalar.replace_map(|view, _, out| match view {
         AtomView::Num(number) => {
             if let Coefficient::Complex(number) = number.get_coeff_view().to_owned()
                 && !number.im.is_zero()
             {
-                **out = Atom::num(number.re) + Atom::num(number.im) * Atom::var(*IMAGINARY_UNIT);
+                **out =
+                    Atom::num(number.re) + Atom::num(number.im) * Atom::var(placeholders.imaginary);
             }
         }
         AtomView::Pow(power) => {
@@ -259,14 +302,8 @@ fn with_root_variables(scalar: &Atom) -> Atom {
                 && let CoefficientView::Natural(power, 2, 0, _) = exponent.get_coeff_view()
                 && let Some((numerator, denominator)) = square_root_base(base)
             {
-                let root = |radicand: i64| {
-                    if radicand == 1 {
-                        Atom::one()
-                    } else {
-                        Atom::var(root_variable(radicand))
-                    }
-                };
-                **out = root(numerator).pow(power) * root(denominator).pow(-power);
+                **out = placeholders.root(numerator).pow(power)
+                    * placeholders.root(denominator).pow(-power);
             }
         }
         _ => {}
