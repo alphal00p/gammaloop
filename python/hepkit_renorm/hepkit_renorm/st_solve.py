@@ -370,7 +370,10 @@ def _pivot_rows(a: np.ndarray, current: np.ndarray, rows: np.ndarray, field_: Pr
 
 def _b_images(ctx: OrderContext, basis: OperatorBasis) -> list[LocalFunctional]:
     """``b Q_alpha`` of a basis, cached in the context per basis object (the entry keeps the basis alive and is
-    checked by identity, so a reused ``id`` of another basis never returns stale images)."""
+    checked by identity, so a reused ``id`` of another basis never returns stale images); for the context's own
+    ``Q`` the images shared with :func:`~hepkit_renorm.matching.match_breaking`."""
+    if basis is ctx._Q:
+        return ctx.cached(("bQ",), lambda: [LocalFunctional.integrate(ctx.brst.b(e.functional)) for e in basis])
     key = ("b", id(basis))
     hit = ctx.cached(key, lambda: (basis, [LocalFunctional.integrate(ctx.brst.b(e.functional))
                                            for e in basis.elements]))
