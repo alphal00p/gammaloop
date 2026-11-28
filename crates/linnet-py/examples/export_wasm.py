@@ -1773,20 +1773,19 @@ def browser_smoke(
                         full_page.close()
                 if docs and notebook.ready_value == "05_four_loop_numerator_marimo":
                     picker = page.locator("marimo-dropdown")
-                    # Names and particle content identify these representatives;
-                    # historical dropdown positions are not assertions.
+                    # Staged names for the same labelled graph topologies.
                     for name, content in (
-                        ("D2603", "11 g"),
-                        ("D0713", "2 d, 3 g, 6 ghG"),
-                        ("D4726", "2 d, 6 g"),  # Cheaper quark-only contraction.
-                        ("D2830", "10 g"),
-                        ("D0000", "3 g, 8 ghG"),
+                        ("D2004", "11 g"),
+                        ("D2965", "2 d, 3 g, 6 ghG"),
+                        ("D2762", "2 d, 9 g"),
+                        ("D0572", "10 g"),
+                        ("D2196", "3 g, 8 ghG"),
                     ):
                         labels = json.loads(picker.get_attribute("data-options"))
                         label = next(
                             value
                             for value in labels
-                            if f": {name} — {content}" in value
+                            if value.endswith(f": {name} — {content}")
                         )
                         before = notebook_run_state(picker)
                         switch_started = time.perf_counter()
