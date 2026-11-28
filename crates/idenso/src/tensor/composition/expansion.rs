@@ -7,12 +7,37 @@ use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::PartialStructure;
 use spenso::structure::representation::LibraryRep;
 use spenso::structure::slot::{IsAbstractSlot, Slot, SlotMatcher};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
+use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder};
 use symbolica::coefficient::CoefficientView;
 
 /// One dummy renaming, keyed by the base orientation of the renamed slots.
 pub(in crate::tensor) type ScopeRenaming = HashMap<Slot<LibraryRep, AbstractIndex>, AbstractIndex>;
+
+type ScopeBoundary<'a> =
+    dyn FnMut(AtomView<'_>, &mut SlotMatcher) -> Option<ExplicitIndexOccurrences> + 'a;
+
+/// Collection keeps unopened scopes private and defers if an exposed rename
+/// would replay a user normalizer.
+pub(in crate::tensor) struct CollectionRenaming<'a> {
+    pub(in crate::tensor) boundary: &'a mut ScopeBoundary<'a>,
+    pub(in crate::tensor) origins: Option<&'a mut HashMap<Atom, Atom>>,
+    pub(in crate::tensor) refused: bool,
+}
+
+impl CollectionRenaming<'_> {
+    fn record_origin(&mut self, original: AtomView<'_>, rebuilt: AtomView<'_>) {
+        if let Some(origins) = &mut self.origins
+            && !matches!(rebuilt, AtomView::Num(_) | AtomView::Var(_))
+            && rebuilt != original
+        {
+            origins
+                .entry(rebuilt.to_owned())
+                .or_insert_with(|| original.to_owned());
+        }
+    }
+}
 
 /// Fresh dummy names for scope separation. Each renamed leaf occurrence
 /// carries the raw ports which its syntax cannot reproduce, so a producer can
@@ -354,22 +379,28 @@ impl ExplicitIndexOccurrences {
     /// Only arguments which inference reads as indices count: those of tagged
     /// tensors and composite heads. Any other function, including an
     /// unregistered one with index-shaped arguments, is an opaque scalar.
-    fn written_slots(
+    pub(in crate::tensor) fn written_slots(
         value: AtomView<'_>,
         slots: &mut SlotMatcher,
     ) -> HashSet<Slot<LibraryRep, AbstractIndex>> {
         let mut written = HashSet::new();
-        Self::insert_written_slots(value, slots, &mut written);
+        Self::visit_written_slots(value, slots, &mut |slot| {
+            written.insert(slot);
+        });
         written
     }
 
-    fn insert_written_slots(
+    /// Visit written slots, including those bound in a nested scope.
+    pub(in crate::tensor) fn visit_written_slots(
         value: AtomView<'_>,
         slots: &mut SlotMatcher,
-        written: &mut HashSet<Slot<LibraryRep, AbstractIndex>>,
+        visit: &mut impl FnMut(Slot<LibraryRep, AbstractIndex>),
     ) {
+        if value.get_symbol().is_some_and(|symbol| symbol.is_scalar()) {
+            return;
+        }
         if let Ok(slot) = slots.parse::<LibraryRep, AbstractIndex>(value) {
-            written.insert(slot.rep().base().slot(slot.aind()));
+            visit(slot.rep().base().slot(slot.aind()));
             return;
         }
         match value {
@@ -377,24 +408,24 @@ impl ExplicitIndexOccurrences {
                 let symbol = function.get_symbol();
                 for argument in function.iter() {
                     if InterfaceInference::explicit_index_argument(symbol, argument, slots) {
-                        Self::insert_written_slots(argument, slots, written);
+                        Self::visit_written_slots(argument, slots, visit);
                     }
                 }
             }
             AtomView::Add(sum) => {
                 for term in sum.iter() {
-                    Self::insert_written_slots(term, slots, written);
+                    Self::visit_written_slots(term, slots, visit);
                 }
             }
             AtomView::Mul(product) => {
                 for factor in product.iter() {
-                    Self::insert_written_slots(factor, slots, written);
+                    Self::visit_written_slots(factor, slots, visit);
                 }
             }
             AtomView::Pow(power) => {
                 let (base, exponent) = power.get_base_exp();
-                Self::insert_written_slots(base, slots, written);
-                Self::insert_written_slots(exponent, slots, written);
+                Self::visit_written_slots(base, slots, visit);
+                Self::visit_written_slots(exponent, slots, visit);
             }
             _ => {}
         }
@@ -424,49 +455,85 @@ impl ExplicitIndexOccurrences {
             .iter()
             .map(|slot| (*slot, (dummies.next)()))
             .collect::<ScopeRenaming>();
-        Self::rename_index_arguments(
-            value,
-            &renaming,
-            slots,
-            &mut dummies.leaves,
-            InterfaceInference::explicit_index_argument,
-        )
-        .unwrap_or_else(|| value.to_owned())
+        Self::rename_index_arguments(value, &renaming, slots, &mut dummies.leaves, None)
+            .unwrap_or_else(|| value.to_owned())
     }
 
     /// Rename explicit indices and carry proofs when rebuilding a leaf.
-    /// `indexed` selects which function arguments participate in the rewrite.
+    /// Collection additionally restricts the rewrite at unopened boundaries.
     pub(in crate::tensor) fn rename_index_arguments(
         value: AtomView<'_>,
         renaming: &ScopeRenaming,
         slots: &mut SlotMatcher,
         leaves: &mut RenamedLeafPorts<'_>,
-        indexed: fn(Symbol, AtomView<'_>, &mut SlotMatcher) -> bool,
+        mut collection: Option<&mut CollectionRenaming<'_>>,
     ) -> Option<Atom> {
-        if value.get_symbol().is_some_and(|symbol| symbol.is_scalar()) {
+        if renaming.is_empty()
+            || collection
+                .as_ref()
+                .is_some_and(|collection| collection.refused)
+            || value.get_symbol().is_some_and(|symbol| symbol.is_scalar())
+        {
             return None;
         }
         if let Ok(mut slot) = slots.parse::<LibraryRep, AbstractIndex>(value) {
             slot.aind = *renaming.get(&slot.rep().base().slot(slot.aind()))?;
             return Some(slot.to_atom());
         }
-        let rename = |child| Self::rename_index_arguments(child, renaming, slots, leaves, indexed);
-        match value {
+        let mut renaming = Cow::Borrowed(renaming);
+        if let Some(collection) = &mut collection
+            && let Some(boundary) = (collection.boundary)(value, slots)
+            && renaming.keys().any(|&slot| boundary.count(slot) != 1)
+        {
+            renaming
+                .to_mut()
+                .retain(|&slot, _| boundary.count(slot) == 1);
+            if renaming.is_empty() {
+                return None;
+            }
+        }
+        let rename = |child| {
+            Self::rename_index_arguments(child, &renaming, slots, leaves, collection.as_deref_mut())
+        };
+        let rebuilt = match value {
             AtomView::Fun(function) => {
                 let symbol = function.get_symbol();
                 let arguments = Self::renamed_children(function.iter(), |argument| {
-                    if indexed(symbol, argument, slots) {
-                        Self::rename_index_arguments(argument, renaming, slots, leaves, indexed)
+                    if InterfaceInference::explicit_index_argument(symbol, argument, slots) {
+                        Self::rename_index_arguments(
+                            argument,
+                            &renaming,
+                            slots,
+                            leaves,
+                            collection.as_deref_mut(),
+                        )
                     } else {
                         None
                     }
                 })?;
+                if let Some(collection) = &mut collection {
+                    collection.refused |= !InterfaceInference::intrinsic_normalization_head(symbol);
+                    if collection.refused {
+                        return None;
+                    }
+                }
                 let rebuilt = FunctionBuilder::new(symbol).add_args(&arguments).finish();
                 leaves.observe(function, &arguments, rebuilt.as_view(), |port| {
                     let mut slot = slots.parse::<LibraryRep, AbstractIndex>(port).ok()?;
                     slot.aind = *renaming.get(&slot.rep().base().slot(slot.aind()))?;
                     Some(slot.to_atom())
                 });
+                // Symmetry normalization can factor a sign out of a constructor.
+                if let Some(collection) = &mut collection
+                    && let AtomView::Mul(product) = rebuilt.as_view()
+                    && product.has_coefficient()
+                    && product.get_nargs() == 2
+                    && let Some(leaf) = product
+                        .iter()
+                        .find(|part| part.get_symbol() == Some(symbol))
+                {
+                    collection.record_origin(value, leaf);
+                }
                 Some(rebuilt)
             }
             AtomView::Add(sum) => Self::renamed_children(sum.iter(), rename).map(Atom::add_many),
@@ -479,7 +546,13 @@ impl ExplicitIndexOccurrences {
                     .map(|parts| parts[0].pow(&parts[1]))
             }
             _ => None,
+        };
+        if let Some(collection) = collection
+            && let Some(rebuilt) = &rebuilt
+        {
+            collection.record_origin(value, rebuilt.as_view());
         }
+        rebuilt
     }
 
     /// Only allocate a rebuilt argument list after the first change.

@@ -43,7 +43,7 @@ mod chain;
 mod expansion;
 mod product;
 
-pub(super) use expansion::{FreshDummies, ScopeRenaming};
+pub(super) use expansion::{CollectionRenaming, FreshDummies, ScopeRenaming};
 
 #[cfg(test)]
 thread_local! {
@@ -778,24 +778,62 @@ impl<S> SymbolicTensor<S> {
     ) {
         let explicit_indices = explicit_indices.into_iter().collect::<Vec<_>>();
         let public_indices = explicit_indices.iter().copied().collect::<HashSet<_>>();
+        let mut callback_indices = Vec::new();
+        let mut has_written_callback = false;
+        let mut expression_reserved = false;
         if let Some(occurrences) = self.proofs.occurrences.get() {
             for (slot, _) in occurrences.entries() {
                 if !public_indices.contains(&slot.aind()) {
-                    state.reserve_index(slot.aind());
+                    if slot.aind().has_normalization_callback() {
+                        callback_indices.push(slot.aind());
+                    } else {
+                        state.reserve_index(slot.aind());
+                    }
                 }
             }
         }
         if let Some(observed) = self.work.observations() {
             for &index in &observed.reserved_indices {
-                state.reserve_index(index);
+                if index.has_normalization_callback() {
+                    has_written_callback = true;
+                } else {
+                    state.reserve_index(index);
+                }
             }
         } else {
             #[cfg(test)]
             DUMMY_RESERVATION_WALKS.with(|count| count.set(count.get() + 1));
             state.reserve_indices(self.expression.as_view());
+            expression_reserved = true;
         }
         for index in explicit_indices {
-            state.reserve_index(index);
+            if index.has_normalization_callback() {
+                callback_indices.push(index);
+            } else {
+                state.reserve_index(index);
+            }
+        }
+        if has_written_callback || !callback_indices.is_empty() {
+            if !expression_reserved {
+                state.reserve_indices(self.expression.as_view());
+            }
+            if !callback_indices.is_empty() {
+                let mut written_indices = HashSet::new();
+                let mut matcher = SlotMatcher::default();
+                self.expression.as_view().visitor(&mut |atom| {
+                    if let Ok(slot) = matcher.parse::<LibraryRep, AbstractIndex>(atom) {
+                        written_indices.insert(slot.aind());
+                        return false;
+                    }
+                    true
+                });
+                let mut reserved_callbacks = HashSet::new();
+                for index in callback_indices {
+                    if !written_indices.contains(&index) && reserved_callbacks.insert(index) {
+                        state.reserve_index(index);
+                    }
+                }
+            }
         }
     }
 }

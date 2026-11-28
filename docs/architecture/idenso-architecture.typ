@@ -556,7 +556,12 @@ Collection gives parser-lowered power arms independent internal labels in both
 monomial and factored modes before tape coalescence. Public boundary labels still
 connect across arms, and emitted subgraphs retain their index-use history. A
 coalesced scalar power keeps its dummy history local; a non-scalar power repeats
-its public-use metadata and rejects excess multiplicities.
+its public-use metadata and rejects excess multiplicities. In monomial mode,
+when distributing a selected composite factor would place a closed internal
+dummy into a sibling factor's row, collection freshens only those colliding
+closed labels—carrying raw leaf ports through the renamed factor and keeping
+unopened sums and closed powers private—and defers only when freshening would
+rebuild a function head with a non-intrinsic normalizer.
 
 When collection opens an intrinsic sum of at least 1 MiB, it builds and releases
 one summand graph at a time. The summands share the admitted leaf ports and

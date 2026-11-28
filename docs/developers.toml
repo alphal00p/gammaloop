@@ -1268,8 +1268,11 @@ end_anchor = "    fn collection_observations("
 # Baseline review 2026-11-02: the note records published-input requirements,
 # independently scoped parser-lowered power arms in both collection modes,
 # retained subgraph history and scalar-local versus repeated public power uses.
-# The existing range and frontier/refusal boundaries remain; no new physics claim.
-digest = "49af200c6f7e23b021fdf09e50a5c15e3ffe1df2"
+# Reviewed 2026-11-30: monomial collection freshens colliding closed dummies of
+# selected composite factors while carrying raw leaf ports and keeping unopened
+# sums and closed powers private, deferring only when freshening would rebuild
+# a function with a non-intrinsic normalizer.
+digest = "a14954e67bb3b0f4dc90ed50e350bfe50c121c82"
 
 [[section.note]]
 id = "idenso-form-color-dirac-source-map"
