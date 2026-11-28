@@ -3643,12 +3643,7 @@ impl ResolvedProcess {
             ExternalState::Incoming => particle,
             ExternalState::Outgoing => model.antiparticle(particle)?,
         };
-        let symmetrized_within_state = self.generation_type == GenerationType::Amplitude
-            && match state {
-                ExternalState::Incoming => self.symmetrize_initial,
-                ExternalState::Outgoing => self.symmetrize_final,
-            }
-            && (!particle.is_fermion() || self.symmetrize_external_fermions);
+        let symmetrized_within_state = self.symmetrizes_within_state(particle, state);
         // Left/right symmetry is one global transformation of a sewn graph,
         // not an independent automorphism of every external pair. It is
         // applied after generation when canonical diagram keys are built.
@@ -3666,6 +3661,104 @@ impl ResolvedProcess {
                 particle: model.particle_id(&particle.name)?,
             },
         ))
+    }
+
+    /// Whether this amplitude leg is interchangeable with the other legs of its species and
+    /// state, which then share one [`ExternalLabel::WithinState`] label.
+    fn symmetrizes_within_state(&self, particle: &Particle, state: ExternalState) -> bool {
+        self.generation_type == GenerationType::Amplitude
+            && match state {
+                ExternalState::Incoming => self.symmetrize_initial,
+                ExternalState::Outgoing => self.symmetrize_final,
+            }
+            && (!particle.is_fermion() || self.symmetrize_external_fermions)
+    }
+
+    /// The classes of at least two interchangeable amplitude legs of `graph`, each with the
+    /// reduced-skeleton color its legs share there.
+    fn interchangeable_leg_classes(
+        &self,
+        graph: &GeneratedGraph,
+        model: &Model,
+    ) -> Result<BTreeMap<(ExternalState, ParticleId), i64>, GenerationError> {
+        let mut sizes = BTreeMap::<_, usize>::new();
+        for (_, external, _) in graph.externals() {
+            if self.symmetrizes_within_state(model.particle_by_id(external.particle)?, external.state)
+            {
+                *sizes.entry((external.state, external.particle)).or_default() += 1;
+            }
+        }
+        sizes.retain(|_, size| *size > 1);
+        // Below the exact (positive) and left/right (-2001, -3001, ...) external colors.
+        Ok(sizes
+            .into_keys()
+            .zip((4001_i64..).map(|color| -color))
+            .collect())
+    }
+
+    /// Label the interchangeable amplitude legs of `graph` by their canonical position in its
+    /// reduced skeleton, where those legs carry only their class.
+    ///
+    /// The generator enumerates one representative per orbit of the leg permutations and labels
+    /// its interchangeable legs in the canonical order of the complete graph, with its exact
+    /// fields and rules. Orbits sharing a reduced skeleton can therefore show their legs in
+    /// different skeleton positions, and their numerators then do not compare in one external
+    /// frame. Each class keeps its sorted labels, assigned in order of the canonical vertex of
+    /// the leg; legs at one vertex keep their relative order, so every orbit is labelled
+    /// deterministically and no permutation is enumerated.
+    fn frame_interchangeable_legs(
+        &self,
+        graph: &GeneratedGraph,
+        model: &Model,
+        stars: &InteractionStars,
+        exact_internal_particles: bool,
+    ) -> Result<Option<GeneratedGraph>, GenerationError> {
+        let classes = self.interchangeable_leg_classes(graph, model)?;
+        if classes.is_empty() {
+            return Ok(None);
+        }
+        let reduced = self.canonicalize_numerator_graph_pass_with(
+            graph,
+            model,
+            stars,
+            exact_internal_particles,
+            false,
+            false,
+            &classes,
+        )?;
+        let mut legs = BTreeMap::<_, Vec<_>>::new();
+        for edge in reduced.edges() {
+            let (external, vertex) = match (edge.source, edge.sink) {
+                (Endpoint::External(external), Endpoint::Vertex(vertex))
+                | (Endpoint::Vertex(vertex), Endpoint::External(external)) => (external, vertex),
+                _ => continue,
+            };
+            if classes.contains_key(&(external.state, external.particle)) {
+                legs.entry((external.state, external.particle))
+                    .or_default()
+                    .push((vertex, external));
+            }
+        }
+        let mut relabel = BTreeMap::new();
+        for mut class in legs.into_values() {
+            class.sort();
+            let mut labels = class
+                .iter()
+                .map(|(_, external)| external.index)
+                .collect::<Vec<_>>();
+            labels.sort_unstable();
+            for ((_, external), index) in class.into_iter().zip(labels) {
+                relabel.insert(external, ExternalNode { index, ..external });
+            }
+        }
+        Ok(Some(reduced.reframed(
+            &(0..reduced.n_vertices()).collect::<Vec<_>>(),
+            reduced
+                .edges()
+                .enumerate()
+                .map(|(edge, data)| (edge, false, data.particle)),
+            |external| relabel.get(&external).copied().unwrap_or(external),
+        )))
     }
 
     /// Whether a sewn graph and its mirror image, which exchanges the amplitude sides, are
@@ -3715,6 +3808,14 @@ impl ResolvedProcess {
         let include_left_right = self.identifies_mirror_images();
         let exact_internal_particles =
             grouping_options.is_some_and(|options| !options.differentiate_particle_masses_only);
+        // Grouped numerators compare in the frame of their reduced skeleton, so orbits that
+        // share one also share the positions of their interchangeable legs.
+        let framed = if grouping_options.is_some() {
+            self.frame_interchangeable_legs(graph, model, stars, exact_internal_particles)?
+        } else {
+            None
+        };
+        let graph = framed.as_ref().unwrap_or(graph);
 
         let canonicalize = |graph: &GeneratedGraph| {
             let selected = self.canonicalize_numerator_graph_pass(
@@ -3782,6 +3883,32 @@ impl ResolvedProcess {
         include_left_right_remapping: bool,
         use_left_right_external_colors: bool,
     ) -> Result<GeneratedGraph, GenerationError> {
+        self.canonicalize_numerator_graph_pass_with(
+            graph,
+            model,
+            stars,
+            exact_internal_particles,
+            include_left_right_remapping,
+            use_left_right_external_colors,
+            &BTreeMap::new(),
+        )
+    }
+
+    /// [`Self::canonicalize_numerator_graph_pass`] with the legs of each `interchangeable`
+    /// class colored only by the class color in the reduced skeleton.
+    // The class colors are one more input of the same pass; a parameter struct for this
+    // single extension would only rename those arguments.
+    #[allow(clippy::too_many_arguments)]
+    fn canonicalize_numerator_graph_pass_with(
+        &self,
+        graph: &GeneratedGraph,
+        model: &Model,
+        stars: &InteractionStars,
+        exact_internal_particles: bool,
+        include_left_right_remapping: bool,
+        use_left_right_external_colors: bool,
+        interchangeable: &BTreeMap<(ExternalState, ParticleId), i64>,
+    ) -> Result<GeneratedGraph, GenerationError> {
         let incoming_count = self.incoming.len();
         let externals: BTreeMap<usize, ExternalNode> = if include_left_right_remapping {
             graph
@@ -3809,6 +3936,9 @@ impl ResolvedProcess {
             externals[&index]
         };
         let external_color = |external: ExternalNode| -> Result<i64, GenerationError> {
+            if let Some(&class) = interchangeable.get(&(external.state, external.particle)) {
+                return Ok(class);
+            }
             let overflow = || GenerationError::ArithmeticOverflow("an external canonical color");
             let index = i64::try_from(external.index).map_err(|_| overflow())?;
             let incoming_count = i64::try_from(incoming_count).map_err(|_| overflow())?;
