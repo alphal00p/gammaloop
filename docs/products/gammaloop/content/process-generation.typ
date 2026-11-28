@@ -146,12 +146,14 @@ selects are generated:
 Widening `--n-cut-blobs` alone does not generate them. The generator report counts them as
 spectator-only graphs. They are stored as selection-only diagrams, which carry the spectator
 cuts that selected them in place of physical cuts. They can be listed, drawn, saved with
-`save dot`, re-imported and grouped. They have no physical Cutkosky cut, so integrand
-generation leaves them out and they contribute zero. GammaLoop main also selected no
-Cutkosky cut for them, but stopped with an internal error when generating an integrand that
-contained them. When every
-graph of a process is selection-only, integrand generation stops with an error naming them;
-use `--only-diagrams` to keep them for inspection. No amplitude can be built from a
+`save dot`, re-imported and grouped. They have no physical Cutkosky cut, so no integrand
+can be built from them. Integrand generation for a cross section that contains any of
+them, beside graphs with physical cuts or alone, stops with an error naming them, as does
+`generate existing` on such a stored or imported process. Before integrating, regenerate
+with `--n-cut-spectators 0 0` (`-S 0 0`), or exclude them with `--veto-graphs` or by removing
+them from the imported graph file. Use `--only-diagrams` to generate them for inspection
+only. GammaLoop main also selected no Cutkosky cut for them, but stopped with an internal
+error when generating an integrand that contained them. No amplitude can be built from a
 selection-only diagram.
 
 The shared native API separates the calculation into `Request.generate`, `DiagramSet.build`,
