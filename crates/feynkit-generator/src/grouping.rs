@@ -353,9 +353,54 @@ impl InternalParticleColor {
     }
 }
 
-/// One propagator of a comparison diagram: its class with the loop and external
+/// The denominator class of an internal propagator, independent of its spin and numerator.
+///
+/// Lines with equal model denominators, such as a W boson and its Goldstone boson in
+/// Feynman gauge or massless gluons, ghosts and quarks, are routed alike; only the
+/// numerator comparison tells them apart. A standard pole `P^2 - m^2`, like the line of a
+/// particle without a model propagator, is keyed by its mass (`None` when massless). Any
+/// other denominator is keyed by its canonical form.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum PropagatorClass {
+    Pole(Option<ParameterId>),
+    Denominator(String),
+}
+
+impl PropagatorClass {
+    fn of(model: &Model, particle: ParticleId) -> Result<Self, ModelError> {
+        let data = model.particle_by_id(particle)?;
+        let pole = Self::Pole((!data.is_massless(model)).then_some(data.mass));
+        let Some((propagator, _)) = model.particle_propagator(data)? else {
+            return Ok(pole);
+        };
+        let denominator = &model.propagator_by_id(propagator)?.denominator;
+        let momentum = Atom::var(symbol!("UFO::P"));
+        let difference = denominator
+            .replace(function!(
+                symbol!("UFO::P"),
+                function!(symbol!("UFO::idx"), 1, 1)
+            ))
+            .with(momentum.clone())
+            - (momentum.pow(2) - data.symbolic_mass(model).pow(2));
+        Ok(
+            if difference
+                .expand()
+                .replace(Atom::var(symbol!("UFO::ZERO")))
+                .with(Atom::Zero)
+                .expand()
+                .is_zero()
+            {
+                pole
+            } else {
+                Self::Denominator(denominator.to_canonical_string())
+            },
+        )
+    }
+}
+
+/// One propagator of a comparison diagram: its denominator class with the loop and external
 /// coefficients of its momentum, external momenta in connection order.
-type RoutedPropagator = (InternalParticleColor, Vec<isize>, Vec<isize>);
+type RoutedPropagator = (PropagatorClass, Vec<isize>, Vec<isize>);
 
 /// The propagators of a comparison diagram with the overall sign of each momentum
 /// fixed, sorted.
@@ -641,13 +686,10 @@ pub(crate) fn group_diagrams_with_beam_images(
         crate::Stage::GroupingPreparation
     };
     generation_options.report_progress(preparation_stage, 0usize, Some(total));
-    let comparison_options = match grouping {
-        Grouping::Identical(options)
-        | Grouping::UpToSign(options)
-        | Grouping::UpToScalar(options) => Some(options),
-        Grouping::None => None,
-    };
-    let compares_numerators = comparison_options.is_some();
+    let compares_numerators = matches!(
+        grouping,
+        Grouping::Identical(_) | Grouping::UpToSign(_) | Grouping::UpToScalar(_)
+    );
     let (compares_canonical_numerators, concrete_canonical_color) = match grouping {
         Grouping::Identical(options)
         | Grouping::UpToSign(options)
@@ -782,11 +824,11 @@ pub(crate) fn group_diagrams_with_beam_images(
         if is_zero {
             return Ok(None);
         }
-        let sample_source = if let Some(options) = comparison_options {
+        let sample_source = if compares_numerators {
             let routed = normalize_momentum_routing(diagram, &simplified).map_err(&color_error)?;
             // A sewn diagram keyed by its external-flow reversal is compared at -k, in the
             // frame of that key; exact and sampled comparisons both start from here.
-            if routed_denominator_frame(diagram, model, options, symmetrize_left_right)?.1 {
+            if routed_denominator_frame(diagram, model, symmetrize_left_right)?.1 {
                 LoopRelabelling::inversion(diagram.loop_momentum_basis().loop_edges.len())
                     .apply(&routed)
                     .map_err(&color_error)?
@@ -1077,7 +1119,7 @@ pub(crate) fn group_diagrams_with_beam_images(
             let diagram = pair.comparison();
             (options.number_of_numerical_samples > 0
                 && diagram.edges().all(|(_, _, edge)| edge.external.is_none()))
-            .then(|| RoutedPropagators::of(diagram, model, options))
+            .then(|| RoutedPropagators::of(diagram, model))
             .transpose()
         })
         .collect::<Result<Vec<_>, GroupingError>>()?;
@@ -1270,7 +1312,7 @@ fn comparison_frame(
             break;
         }
     }
-    let denominators = routed_denominators(diagram, model, options, symmetrize_left_right)?;
+    let denominators = routed_denominators(diagram, model, symmetrize_left_right)?;
     Ok((canonical, denominators, zero_samples))
 }
 
@@ -1358,10 +1400,9 @@ fn normalize_momentum_routing(
 fn routed_denominators(
     diagram: &FeynmanDiagram,
     model: &Model,
-    options: &GraphGroupingOptions,
     symmetrize_left_right: bool,
 ) -> Result<RoutedDenominators, GroupingError> {
-    Ok(routed_denominator_frame(diagram, model, options, symmetrize_left_right)?.0)
+    Ok(routed_denominator_frame(diagram, model, symmetrize_left_right)?.0)
 }
 
 /// The [`routed_denominators`] key of a diagram, and whether it is the external-flow
@@ -1375,10 +1416,9 @@ fn routed_denominators(
 fn routed_denominator_frame(
     diagram: &FeynmanDiagram,
     model: &Model,
-    options: &GraphGroupingOptions,
     symmetrize_left_right: bool,
 ) -> Result<(RoutedDenominators, bool), GroupingError> {
-    let propagators = RoutedPropagators::of(diagram, model, options)?;
+    let propagators = RoutedPropagators::of(diagram, model)?;
     // Propagator denominators are even in their momentum.
     let even = |edges: Vec<RoutedPropagator>| {
         let mut even = edges
@@ -1429,11 +1469,7 @@ fn sign_fixed(loops: Vec<isize>, external: Vec<isize>) -> (Vec<isize>, Vec<isize
 }
 
 impl RoutedPropagators {
-    fn of(
-        diagram: &FeynmanDiagram,
-        model: &Model,
-        options: &GraphGroupingOptions,
-    ) -> Result<Self, GroupingError> {
+    fn of(diagram: &FeynmanDiagram, model: &Model) -> Result<Self, GroupingError> {
         let basis = diagram.loop_momentum_basis();
         let external_connections = diagram
             .edges()
@@ -1464,11 +1500,7 @@ impl RoutedPropagators {
                 .map(|&slot| slots.get(slot).copied().unwrap_or(0))
                 .collect();
             positions.insert(id, edges.len());
-            edges.push((
-                InternalParticleColor::of(model, edge.particle, options)?,
-                loops,
-                external,
-            ));
+            edges.push((PropagatorClass::of(model, edge.particle)?, loops, external));
         }
         let loop_edges = basis
             .loop_edges
@@ -4789,8 +4821,8 @@ mod tests {
                 .key
         );
         assert_ne!(
-            routed_denominators(&through_m, &model, &options, false).unwrap(),
-            routed_denominators(&through_n, &model, &options, false).unwrap()
+            routed_denominators(&through_m, &model, false).unwrap(),
+            routed_denominators(&through_n, &model, false).unwrap()
         );
         let grouped = group_diagrams(
             vec![through_m, through_n]
@@ -4809,6 +4841,56 @@ mod tests {
     }
 
     #[test]
+    fn propagators_with_equal_denominators_are_routed_alike() {
+        let model = Arc::new(model());
+        // A W/Goldstone bubble: a vector and a scalar line of the same mass M. The loop
+        // momentum runs through the vector in one frame and through the scalar in the
+        // other. Both frames have the denominators (k^2-M^2)((k-p)^2-M^2) and the numerator
+        // k.e, so the integrands are equal pointwise although the spins are swapped.
+        let through_vector = mass_routed_bubble(&model, "g0", 21, 25);
+        let through_scalar = mass_routed_bubble(&model, "g1", 25, 21);
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        assert_eq!(
+            canonical_topology(&through_vector, &model, &options, false)
+                .unwrap()
+                .key,
+            canonical_topology(&through_scalar, &model, &options, false)
+                .unwrap()
+                .key
+        );
+        assert_eq!(
+            routed_denominators(&through_vector, &model, false).unwrap(),
+            routed_denominators(&through_scalar, &model, false).unwrap()
+        );
+        for grouping in [
+            Grouping::Identical(options.clone()),
+            Grouping::UpToSign(options.clone()),
+            Grouping::UpToScalar(options.clone()),
+        ] {
+            let grouped = group_diagrams(
+                vec![through_vector.clone(), through_scalar.clone()]
+                    .into_iter()
+                    .map(DiagramPair::Shared)
+                    .collect(),
+                &model,
+                &grouping,
+                false,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.groups.len(), 1);
+            assert_eq!(grouped.groups[0].members.len(), 2);
+            assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
+        }
+    }
+
+    #[test]
     fn swapped_propagator_frames_group_after_loop_relabelling() {
         let model = Arc::new(model());
         // The same vacuum sunset in two loop frames: k_0 runs through the M propagator in
@@ -4824,12 +4906,12 @@ mod tests {
             ..GraphGroupingOptions::default()
         };
         assert_ne!(
-            routed_denominators(&through_m, &model, &options, false).unwrap(),
-            routed_denominators(&through_n, &model, &options, false).unwrap()
+            routed_denominators(&through_m, &model, false).unwrap(),
+            routed_denominators(&through_n, &model, false).unwrap()
         );
-        let relabellings = RoutedPropagators::of(&through_n, &model, &options)
+        let relabellings = RoutedPropagators::of(&through_n, &model)
             .unwrap()
-            .relabellings_onto(&RoutedPropagators::of(&through_m, &model, &options).unwrap());
+            .relabellings_onto(&RoutedPropagators::of(&through_m, &model).unwrap());
         // The two N lines can be exchanged and the loop momenta inverted.
         assert_eq!(relabellings.len(), 4);
         assert!(relabellings.iter().all(LoopRelabelling::is_unimodular));
@@ -4932,12 +5014,12 @@ mod tests {
                 let a = sewn_parity_bubble(&model, "a", false, 1);
                 let b = sewn_parity_bubble(&model, "b", true, reversed_sign);
                 assert_ne!(
-                    routed_denominators(&a, &model, &options, false).unwrap(),
-                    routed_denominators(&b, &model, &options, false).unwrap()
+                    routed_denominators(&a, &model, false).unwrap(),
+                    routed_denominators(&b, &model, false).unwrap()
                 );
                 assert_eq!(
-                    routed_denominators(&a, &model, &options, true).unwrap(),
-                    routed_denominators(&b, &model, &options, true).unwrap()
+                    routed_denominators(&a, &model, true).unwrap(),
+                    routed_denominators(&b, &model, true).unwrap()
                 );
                 group_diagrams(
                     vec![DiagramPair::Shared(a), DiagramPair::Shared(b)],
