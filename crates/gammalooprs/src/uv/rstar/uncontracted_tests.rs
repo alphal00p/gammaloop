@@ -2255,6 +2255,45 @@ fn k3_dirac_fixture() -> Result<()> {
     })
 }
 
+/// F27 (lane-taylor): the publishing route's ("on") root counterterm of the
+/// two K3 test diagrams equals its STORED reference
+/// (testdata/u7b/k3-on-reference-<entry>.txt, canonical form), written on
+/// main 5ac68c0aad (before D2) where the contracting route ("off") agreed with
+/// it. Since D2 the off route mixes its compensated root orders with the
+/// top-only IR outer step and carries M²/p² terms (the route lane-sites4
+/// removes); the reference stands in for it. `GAMMALOOP_U7B_WRITE_REFERENCE=1`
+/// writes the references instead of comparing.
+#[test]
+fn k3_on_matches_its_stored_reference() -> Result<()> {
+    with_production_piece_limit(|| -> Result<()> {
+        test_initialise()?;
+        let vakint = Vakint::new()?;
+        let write = std::env::var("GAMMALOOP_U7B_WRITE_REFERENCE").as_deref() == Ok("1");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/uv/rstar/testdata/u7b");
+        for (what, file, dot) in [
+            ("L3/36", "k3-on-reference-l3-036.txt", include_str!("testdata/u7a/l3-d036.dot")),
+            ("L4/4966", "k3-on-reference-l4-4966.txt", include_str!("testdata/u7b/l4-d4966.dot")),
+        ] {
+            let diagram = colour_factored(&load(dot)?)?;
+            let (value, _, _) = root_run_with(&diagram, Switch::new(Mode::On, &ALL_KINDS), &vakint)?;
+            let path = dir.join(file);
+            if write {
+                std::fs::write(&path, value.to_canonical_string())?;
+                eprintln!("K3_REFERENCE written {what} -> {}", path.display());
+                continue;
+            }
+            let text = std::fs::read_to_string(&path)?;
+            let reference = symbolica::try_parse!(text.trim())
+                .map_err(|e| eyre!("{what}: the stored reference does not parse: {e}"))?;
+            ensure!(
+                atoms_agree(&value, &reference),
+                "{what}: mode on differs from its stored reference\nreference {reference}\non        {value}"
+            );
+        }
+        Ok(())
+    })
+}
+
 /// The K3 factor test (U7a review I1): L3 36 and L4 4966 colour factored as
 /// they are, NO fixture factor injected, mode on with root, child and
 /// ir-hard records: every K3 record is taken and has the K3 shape; on ==
