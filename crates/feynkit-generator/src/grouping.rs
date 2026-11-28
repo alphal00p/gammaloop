@@ -1757,6 +1757,29 @@ mod search_trace {
     }
 }
 
+/// Test hook of [`SampleEvaluator`] on the calling thread: lower the Lorentz parts as
+/// written, without collecting their common factors first.
+#[cfg(test)]
+mod sample_lowering {
+    use std::cell::Cell;
+
+    thread_local! {
+        static AS_WRITTEN: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(super) fn as_written() -> bool {
+        AS_WRITTEN.with(Cell::get)
+    }
+
+    /// Run `body` with the Lorentz parts lowered as written.
+    pub(super) fn written<T>(body: impl FnOnce() -> T) -> T {
+        AS_WRITTEN.with(|flag| flag.set(true));
+        let result = body();
+        AS_WRITTEN.with(|flag| flag.set(false));
+        result
+    }
+}
+
 /// The canonical routed frame of a diagram's topology, which compares diagrams routed
 /// differently through shared sample points.
 ///
@@ -3192,6 +3215,23 @@ impl SampleEvaluator {
                             format!("color contraction: {error}"),
                         )
                     })?;
+                // Admission leaves the Lorentz part distributed over its couplings, so the
+                // same vertex factors recur in many terms of nested sums whose tensors share
+                // no index. Lowered as written, the contraction must form exterior products
+                // inside every such sum. Collecting the common factors first restores the
+                // product of vertex sums and propagators, which contracts pairwise; the
+                // value is unchanged.
+                #[cfg(test)]
+                let collect = !sample_lowering::as_written();
+                #[cfg(not(test))]
+                let collect = true;
+                let lorentz = if collect {
+                    lorentz
+                        .with_checked_expression(lorentz.expression().collect_factors())
+                        .map_err(|error| tensor_evaluation_error(diagram, sample, error))?
+                } else {
+                    lorentz
+                };
                 let lowered: Canonicalized<GroupingTensorNetwork> = lorentz
                     .into_network(&library, &functions, &settings, Some(&cooking))
                     .map_err(|error| {
@@ -3294,7 +3334,9 @@ impl SampleEvaluator {
                         )
                     })?
                     .into();
-                let scalar = normalized_sample_scalar(scalar);
+                // The contraction of collected factors keeps them in the scalar; expanded,
+                // its ratios cancel as cheaply as those of distributed samples.
+                let scalar = normalized_sample_scalar(scalar.expand());
                 color
                     .with_checked_expression(
                         (color.expression() * scalar).replace_multiple(&color_replacements),
@@ -5772,8 +5814,13 @@ mod tests {
         assert_eq!(sampled_zero.structure(), color.structure());
     }
 
+    /// Whether `sample` has the value `expected`, however each is written.
+    fn sample_has_value(sample: &Atom, expected: &Atom) -> bool {
+        (sample - expected).expand().is_zero()
+    }
+
     #[test]
-    fn tensor_samples_preserve_symbolic_factors_and_exact_component_values() {
+    fn tensor_samples_keep_symbolic_parameters_and_exact_component_values() {
         let _ = AGS.charge_conjugation;
         let model = Arc::new(model());
         let diagram = diagram(&model, "factored-sample", "1", 25, 25);
@@ -5783,10 +5830,10 @@ mod tests {
         );
         let numerator = &spectator * contracted;
         let options = GraphGroupingOptions::default();
-        assert_eq!(
-            evaluate_tensor_sample(&numerator, &diagram, &options, 0).unwrap(),
-            Atom::num(-4) * &spectator,
-        );
+        assert!(sample_has_value(
+            &evaluate_tensor_sample(&numerator, &diagram, &options, 0).unwrap(),
+            &(Atom::num(-4) * &spectator),
+        ));
         let options = GraphGroupingOptions {
             fully_numerical_substitution: true,
             ..options
@@ -6116,11 +6163,11 @@ mod tests {
                                             product
                                         }
                                     }));
-                                    assert_eq!(
-                                        evaluate_tensor_sample(&routed, &diagram, &options, 0)
+                                    assert!(sample_has_value(
+                                        &evaluate_tensor_sample(&routed, &diagram, &options, 0)
                                             .unwrap(),
-                                        &scalar * &spectator,
-                                    );
+                                        &(&scalar * &spectator),
+                                    ));
                                     let numeric_options = GraphGroupingOptions {
                                         fully_numerical_substitution: true,
                                         ..options
@@ -7897,6 +7944,114 @@ mod tests {
     }
 
     #[test]
+    fn collected_lowering_samples_as_the_written_numerator() {
+        // Lorentz parts are lowered from their collected factors. On numerators whose vertex
+        // factors recur in the terms of a coupling sum, as admission leaves them, the lowered
+        // network holds each factor once, as the factored numerator's does; on every numerator
+        // the samples equal those of the network lowered as written, at every self-map point.
+        let model = Arc::new(model());
+        let routed = |diagram: &FeynmanDiagram| {
+            let numerator = diagram
+                .numerator()
+                .unwrap()
+                .multiply(diagram.projector())
+                .unwrap();
+            super::normalize_momentum_routing(diagram, &numerator).unwrap()
+        };
+        let dummy = Minkowski {}
+            .new_rep(4)
+            .to_symbolic([Atom::var(symbol!("feynkit_grouping_test::d"))]);
+        let couplings = [test_atom("UFO::M"), test_atom("UFO::N")];
+        let vertex = |[m, n]: [EdgeId; 2]| edge_momentum(m, &dummy) * edge_momentum(n, &dummy);
+        let distributed = amplitude_bubble(&model, "g0", [25, 45], 1, true, |lines, index| {
+            let vertex = vertex(lines);
+            (&couplings[0] * &vertex + &couplings[1] * &vertex) * edge_momentum(lines[1], index)
+        });
+        let factored = amplitude_bubble(&model, "g1", [25, 45], 1, true, |lines, index| {
+            vertex(lines) * (&couplings[0] + &couplings[1]) * edge_momentum(lines[1], index)
+        });
+        let color = feynkit_graph::NumeratorInterface::admit(
+            test_atom("spenso::g(spenso::coad(8,a),spenso::coad(8,b))"),
+            None,
+        )
+        .unwrap();
+        let spectator =
+            feynkit_graph::NumeratorInterface::admit(test_atom("(UFO::M+UFO::N)^3+UFO::M"), None)
+                .unwrap();
+        let bubble = shifted_bubble(&model, "g2", false);
+        let sunset = mass_routed_sunset(&model, "g3", false);
+        let numerators = [
+            (distributed.clone(), routed(&distributed)),
+            (
+                distributed.clone(),
+                routed(&distributed).multiply(&color).unwrap(),
+            ),
+            (bubble.clone(), routed(&bubble)),
+            (sunset.clone(), routed(&sunset).multiply(&color).unwrap()),
+            (
+                bubble.clone(),
+                routed(&bubble).multiply(&spectator).unwrap(),
+            ),
+        ];
+        let nodes = |evaluator: &SampleEvaluator| {
+            evaluator
+                .sectors
+                .iter()
+                .map(|(_, network)| network.graph.graph.iter_node_ids().count())
+                .sum::<usize>()
+        };
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            ..GraphGroupingOptions::default()
+        };
+        let collected = SampleEvaluator::new(&numerators[0].1, &distributed, &options, 0).unwrap();
+        let written = sample_lowering::written(|| {
+            SampleEvaluator::new(&numerators[0].1, &distributed, &options, 0).unwrap()
+        });
+        let as_factored = sample_lowering::written(|| {
+            SampleEvaluator::new(&routed(&factored), &factored, &options, 0).unwrap()
+        });
+        assert_eq!(nodes(&collected), nodes(&as_factored));
+        assert!(nodes(&collected) < nodes(&written));
+        for fully_numerical in [false, true] {
+            let options = GraphGroupingOptions {
+                check_canonical_numerator: false,
+                fully_numerical_substitution: fully_numerical,
+                ..GraphGroupingOptions::default()
+            };
+            for (diagram, numerator) in &numerators {
+                let (_, frame, maps) = framed(&model, &options, diagram);
+                let connections = &frame.propagators.connections;
+                let collected = SampleEvaluator::new(numerator, diagram, &options, 0).unwrap();
+                let written = sample_lowering::written(|| {
+                    SampleEvaluator::new(numerator, diagram, &options, 0).unwrap()
+                });
+                for map in &maps {
+                    let to_candidate = frame.to_own.compose(map, connections.len());
+                    let moved = MovedPoint {
+                        relabelling: &to_candidate,
+                        connections,
+                    };
+                    for sample in 0..options.number_of_numerical_samples {
+                        let collected = collected
+                            .evaluate(diagram, &options, sample, Some(moved))
+                            .unwrap();
+                        let written = written
+                            .evaluate(diagram, &options, sample, Some(moved))
+                            .unwrap();
+                        assert_eq!(collected.structure(), written.structure());
+                        assert!(
+                            (collected.expression() - written.expression())
+                                .expand()
+                                .is_zero()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn zero_detection_stays_at_the_native_sample_points() {
         // The seed-3 case: a numerator can vanish at the canonical sample point of its
         // topology and not at its own. Zero detection and admission read the own points, so
@@ -9129,16 +9284,16 @@ mod tests {
                  *spenso::g(spenso::dind(spenso::cof({dimension},FeynKit::DummyIndex(1))),spenso::cof({dimension},FeynKit::DummyIndex(0)))"
             ));
             for sample in 0..3 {
-                assert_eq!(
-                    evaluate_tensor_sample(
+                assert!(sample_has_value(
+                    &evaluate_tensor_sample(
                         &source,
                         &diagram,
                         &GraphGroupingOptions::default(),
                         sample
                     )
                     .unwrap(),
-                    3 * &spectator
-                );
+                    &(3 * &spectator)
+                ));
             }
             assert!(source.contains(&spectator));
         }
