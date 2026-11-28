@@ -250,10 +250,25 @@ fn epsilon(settings: &VakintSettings) -> Symbol {
 }
 
 /// `reduced` per scale power, summed, zero sums dropped.
-fn by_scale_power(values: impl IntoIterator<Item = ReducedPropagatorValue>) -> BTreeMap<i64, Atom> {
+/// The reduced values by scale power, in the CANONICAL channel form
+/// (`Channel::canonical`, ANSWERS-18 C3): a term `(Q²)^n · rest` at scale
+/// power `w` is `(−1)^n · rest` at `w + n` (the same finalised value), so
+/// that Forcer's frozen values (Q² left in the coefficient) and RustRed's
+/// (Q² written as scale power) are compared in one representation.
+fn by_scale_power(values: impl IntoIterator<Item = ReducedPropagatorValue>, external: &str) -> BTreeMap<i64, Atom> {
+    let (head, _) = super::external_head(&parse(external)).unwrap();
     let mut sums = BTreeMap::<i64, Atom>::new();
     for value in values {
-        *sums.entry(value.scale_power).or_default() += value.reduced;
+        let expanded = value.value().expand();
+        let terms: Vec<Atom> = match expanded.as_view() {
+            symbolica::atom::AtomView::Add(sum) => sum.iter().map(|term| term.to_owned()).collect(),
+            _ => vec![expanded.clone()],
+        };
+        for term in terms {
+            let (n, rest) = crate::rustred_evaluation::p_integral::split_head_square(&term, &head);
+            let rest = if n % 2 != 0 { -rest } else { rest };
+            *sums.entry(value.scale_power + n).or_default() += rest;
+        }
     }
     sums.retain(|_, reduced| !reduced.expand().is_zero());
     sums
@@ -274,7 +289,7 @@ fn rustred_reduced(
     };
     let values = reduce_requests(engine, settings, &[request], None)?;
     assert!(values.len() <= 1, "{}: one external head", case.name);
-    Ok(by_scale_power(values.into_values().flatten()))
+    Ok(by_scale_power(values.into_values().flatten(), &case.external))
 }
 
 /// Whether two reduced values agree exactly: the same scale powers, and a
@@ -317,7 +332,7 @@ fn assert_reduced_exactly(
     let epsilon = epsilon(settings);
     let rustred =
         rustred_reduced(engine, settings, case).unwrap_or_else(|error| panic!("{name}: {error}"));
-    let forcer = by_scale_power(case.frozen(epsilon).unwrap());
+    let forcer = by_scale_power(case.frozen(epsilon).unwrap(), &case.external);
     assert_eq!(rustred.is_empty(), case.outputs.is_empty(), "{name}");
     reduced_agree(&rustred, &forcer, epsilon)
         .unwrap_or_else(|difference| panic!("{name}: RustRed vs Forcer: {difference}"));
@@ -730,9 +745,9 @@ fn rustred_carries_the_wick_sign_of_odd_cases_once() {
                     ..part.clone()
                 })
                 .collect::<Vec<_>>();
-            let signed = by_scale_power(case.frozen(epsilon).unwrap());
+            let signed = by_scale_power(case.frozen(epsilon).unwrap(), &case.external);
             let unsigned =
-                by_scale_power(combine_parts(&unsigned, &case.outputs, epsilon).unwrap());
+                by_scale_power(combine_parts(&unsigned, &case.outputs, epsilon).unwrap(), &case.external);
             if reduced_agree(&signed, &unsigned, epsilon).is_ok() {
                 continue;
             }

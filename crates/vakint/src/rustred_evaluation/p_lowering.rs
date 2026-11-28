@@ -54,7 +54,7 @@ use symbolica::domains::rational::Rational;
 use symbolica::function;
 
 use super::p_data::{PLibraryHandle, PTop};
-use super::p_integral::{Channel, FoldedInputs, spectator_terms};
+use super::p_integral::{Channel, FoldedInputs, spectator_terms, split_head_square};
 use super::p_zero::{ZeroPrune, ZeroSectors, zero_prune};
 use crate::p_integral::reciprocal::Bound;
 use crate::p_integral::{P_FAMILIES, PropagatorRequest, external_head, parts};
@@ -1590,15 +1590,19 @@ pub(crate) fn lower_frame(
     // Classify the canonical terms as the ordinary split does: the spectator
     // image of the ordinary numerator rewrites, split into
     // (monomial, ε-basis, value) terms, times `dot(head, head)^j`, merged per
-    // canonical loop monomial and symbolic part.
+    // canonical loop monomial and symbolic part. THE CANONICAL CHANNEL
+    // ([`Channel::canonical`], ANSWERS-18 C3): every power `n` of `Q² =
+    // dot(head, head)` — the packed `j` and any in the spectator image — is
+    // scale power with the sign `(−1)^n`, never spectator, so that a key the
+    // two spellings cancel meets in one bucket and is not emitted.
     let epsilon = vk_symbol!(&settings.epsilon_symbol);
-    let head_square = function!(S.dot, &frame.head, &frame.head);
     let mut images = HashMap::<u32, Rc<Vec<(Atom, Atom, Rational, bool)>>>::new();
     let mut monomials = Spectators::new();
     let mut bases = Spectators::new();
-    let mut powered = HashMap::<(u32, u32), u32>::new();
-    // (loop monomial, monomial id, basis id) -> (real, imaginary) value.
-    let mut merged = HashMap::<(u128, u32, u32), (Rational, Rational)>::new();
+    // (monomial id, j) -> (id of the monomial without Q², power n of Q²).
+    let mut powered = HashMap::<(u32, u32), (u32, i64)>::new();
+    // (loop monomial, monomial id, Q² power, basis id) -> (real, imaginary) value.
+    let mut merged = HashMap::<(u128, u32, i64, u32), (Rational, Rational)>::new();
     let loop_mask = (1u128 << J_SHIFT) - 1;
     for ((spectator, packed), value) in polynomial {
         let id = spectator & !IMAGINARY;
@@ -1620,20 +1624,17 @@ pub(crate) fn lower_frame(
         let loop_monomial = packed & loop_mask;
         for (monomial, basis, coefficient, unit) in image.iter() {
             let monomial_id = monomials.intern(monomial.clone());
-            let monomial_id = *powered.entry((monomial_id, j)).or_insert_with(|| {
-                if j == 0 {
-                    monomial_id
-                } else {
-                    let atom = &monomials.atoms[monomial_id as usize]
-                        * head_square.pow(Atom::num(j as i64));
-                    monomials.intern(atom)
-                }
+            let (monomial_id, n) = *powered.entry((monomial_id, j)).or_insert_with(|| {
+                let atom = monomials.atoms[monomial_id as usize].clone();
+                let (n, rest) = split_head_square(&atom, &frame.head);
+                (monomials.intern(rest), n + j as i64)
             });
             let basis_id = bases.intern(basis.clone());
             let entry = merged
-                .entry((loop_monomial, monomial_id, basis_id))
+                .entry((loop_monomial, monomial_id, n, basis_id))
                 .or_insert_with(|| (Rational::zero(), Rational::zero()));
             let contribution = &value * coefficient;
+            let contribution = if n % 2 != 0 { -contribution } else { contribution };
             // The phase `𝑖^imaginary · 𝑖^unit` ([`unit_phases`]): `𝑖·𝑖 = -1`.
             match (imaginary, *unit) {
                 (false, false) => entry.0 += &contribution,
@@ -1683,7 +1684,7 @@ pub(crate) fn lower_frame(
     let mut bucket_ids = HashMap::<(u32, bool, i64, u32), usize>::new();
     let mut bucket_terms = Vec::<Vec<(u128, Rational)>>::new();
     let mut distinct = ahash::AHashSet::<u128>::new();
-    for ((loop_monomial, monomial_id, basis_id), (real, imaginary)) in merged {
+    for ((loop_monomial, monomial_id, n, basis_id), (real, imaginary)) in merged {
         // lane vsr-a: a coefficient with real and imaginary parts `a + b𝑖`
         // goes to the buckets of `monomial` (a) and `𝑖·monomial` (b).
         for (value, phase) in [(real, false), (imaginary, true)] {
@@ -1695,7 +1696,7 @@ pub(crate) fn lower_frame(
             // returns None for large numbers; lane-rows2 refusal A), and
             // RustRed takes it at any size (R15-2)
             let r = degree(loop_monomial, count) as i64;
-            let scale_power = 2 * loops as i64 - total_power + r;
+            let scale_power = 2 * loops as i64 - total_power + r + n;
             distinct.insert(loop_monomial);
             let next = bucket_terms.len();
             let bucket = *bucket_ids
