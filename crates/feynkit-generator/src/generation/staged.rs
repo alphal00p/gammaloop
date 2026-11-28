@@ -1122,14 +1122,9 @@ impl BuiltDiagramSet {
         let Some(prepared) = self.prepared.clone() else {
             return Err(GenerationError::InvalidRequest("group an ungrouped built set; grouping a collapsed set would lose its source terms".into()));
         };
-        // Canonical comparison alone is an exact grouping mode without samples.
-        if matches!(
-            grouping,
-            Grouping::Identical(options) | Grouping::UpToSign(options) | Grouping::UpToScalar(options)
-                if options.number_of_numerical_samples == 0 && !options.check_canonical_numerator
-        ) {
-            return Err(GenerationError::InvalidNumericalSampleCount);
-        }
+        // Canonical comparison alone is an exact grouping mode without samples; scalar
+        // rescaling compares sample ratios, so it never decides from one sample.
+        grouping.validate_sample_count()?;
         let context = &prepared.context;
         let mut order = (0..self.len()).collect::<Vec<_>>();
         // This is the former pre-preparation ordering boundary, demanded only by grouping.

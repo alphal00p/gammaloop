@@ -9701,7 +9701,7 @@
           "value_names": [
             "NUMBER_OF_SAMPLES_FOR_NUMERATOR_COMPARISONS"
           ],
-          "help": "Number of phase-space samples used to decide whether two numerators are equivalent",
+          "help": "Number of phase-space samples used to decide whether two numerators are equivalent (default 5). Scalar rescaling requires at least two: with one sample any two nonzero numerators look proportional. Sign and identical grouping accept one with a warning",
           "required": false,
           "positional": false,
           "index": null,
@@ -9797,7 +9797,7 @@
           "value_names": [
             "COMPARE_CANONIZED_NUMERATOR"
           ],
-          "help": "Compare canonicalized numerators in addition to graph topology when grouping",
+          "help": "Compare canonicalized numerators in addition to graph topology when grouping. Pairs that this comparison does not match are still compared at the numerical samples",
           "required": false,
           "positional": false,
           "index": null,
@@ -11150,7 +11150,7 @@
           "value_names": [
             "NUMBER_OF_SAMPLES_FOR_NUMERATOR_COMPARISONS"
           ],
-          "help": "Number of phase-space samples used to decide whether two numerators are equivalent",
+          "help": "Number of phase-space samples used to decide whether two numerators are equivalent (default 5). Scalar rescaling requires at least two: with one sample any two nonzero numerators look proportional. Sign and identical grouping accept one with a warning",
           "required": false,
           "positional": false,
           "index": null,
@@ -11246,7 +11246,7 @@
           "value_names": [
             "COMPARE_CANONIZED_NUMERATOR"
           ],
-          "help": "Compare canonicalized numerators in addition to graph topology when grouping",
+          "help": "Compare canonicalized numerators in addition to graph topology when grouping. Pairs that this comparison does not match are still compared at the numerical samples",
           "required": false,
           "positional": false,
           "index": null,

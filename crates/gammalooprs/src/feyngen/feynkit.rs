@@ -8,6 +8,7 @@ use std::sync::Arc;
 use feynkit_generator::{BuiltDiagramSet, GenerationControl, GenerationReport, Run};
 use feynkit_graph::{EdgeId, FeynmanDiagram};
 use thiserror::Error;
+use tracing::warn;
 
 use super::FeynGenError;
 use crate::graph::{Graph, GroupId};
@@ -87,6 +88,11 @@ impl ProcessDefinition {
         model: &Model,
         settings: &GlobalSettings,
     ) -> Result<(Vec<Graph>, GenerationReport), FeynkitRuntimeError> {
+        // Refuse an uncertifiable grouping before generating the diagrams it would group.
+        self.grouping.validate_sample_count()?;
+        if let Some(warning) = self.grouping.single_sample_warning() {
+            warn!("{warning}");
+        }
         let result = (|| {
             let forced_cuts = settings
                 .generation

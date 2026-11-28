@@ -1663,13 +1663,16 @@ impl PyGrouping {
     /// numerical_sample_seed : int
     ///     Seed for deterministic numerical comparison samples.
     /// number_of_numerical_samples : int
-    ///     Number of comparison samples.
+    ///     Number of comparison samples. up_to_scalar needs at least two, since one sample
+    ///     makes any two nonzero numerators look proportional; identical and up_to_sign
+    ///     accept one with a warning.
     /// differentiate_particle_masses_only : bool
     ///     Distinguish particle masses while sharing other substitutions.
     /// fully_numerical_substitution : bool
     ///     Substitute all supported numerator variables numerically.
     /// check_canonical_numerator : bool
-    ///     Also compare canonicalized numerators.
+    ///     Also compare canonicalized numerators; pairs they do not match are still compared
+    ///     at the numerical samples.
     /// symmetric_polarizations : bool
     ///     Use symmetric external polarization treatment during comparison.
     #[new]

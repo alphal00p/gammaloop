@@ -155,6 +155,10 @@ pub enum GenerationError {
     InvalidThreadCount(usize),
     #[error("numerator grouping requires canonical comparison or at least one numerical sample")]
     InvalidNumericalSampleCount,
+    #[error(
+        "scalar-rescaling numerator grouping requires at least two numerical samples: with one, any two nonzero sampled numerators look proportional"
+    )]
+    SingleSampleScalarRescaling,
     #[error("arithmetic overflow while computing {0}")]
     ArithmeticOverflow(&'static str),
     #[error("forced cut edge set {edges:?} does not match any generated physical cut")]
@@ -9927,21 +9931,24 @@ mod tests {
         }
     }
 
+    /// The tree-level four-scalar amplitude, built and ready to group.
+    fn built_scalar_tree(run: &Run) -> BuiltDiagramSet {
+        Process::new(["phi", "phi"], ["phi", "phi"])
+            .amplitude(Loops::total(0..=0))
+            .with_topology(TopologyRules::new().with_self_loops(false))
+            .generate(scalar_model().into(), run)
+            .unwrap()
+            .build(
+                &NumeratorOptions::default().with_zero_color_filter(true),
+                run,
+            )
+            .unwrap()
+    }
+
     #[test]
     fn grouping_options_are_validated() {
         let run = Run::default().threads(1);
-        let built = || {
-            Process::new(["phi", "phi"], ["phi", "phi"])
-                .amplitude(Loops::total(0..=0))
-                .with_topology(TopologyRules::new().with_self_loops(false))
-                .generate(scalar_model().into(), &run)
-                .unwrap()
-                .build(
-                    &NumeratorOptions::default().with_zero_color_filter(true),
-                    &run,
-                )
-                .unwrap()
-        };
+        let built = || built_scalar_tree(&run);
         let invalid = Grouping::Identical(GraphGroupingOptions {
             number_of_numerical_samples: 0,
             ..GraphGroupingOptions::default()
@@ -9957,6 +9964,44 @@ mod tests {
             ..GraphGroupingOptions::default()
         });
         built().group(&canonical_only, &run).unwrap();
+    }
+
+    #[test]
+    fn scalar_rescaling_refuses_a_single_sample() {
+        let run = Run::default().threads(1);
+        let options = |samples, canonical| GraphGroupingOptions {
+            number_of_numerical_samples: samples,
+            check_canonical_numerator: canonical,
+            ..GraphGroupingOptions::default()
+        };
+        // Canonical comparison falls back to the samples for the pairs it does not match,
+        // so it does not lift the two-sample requirement.
+        for canonical in [false, true] {
+            let single = Grouping::UpToScalar(options(1, canonical));
+            assert!(single.single_sample_warning().is_none());
+            assert!(matches!(
+                built_scalar_tree(&run).group(&single, &run),
+                Err(GenerationError::SingleSampleScalarRescaling)
+            ));
+        }
+        for accepted in [options(2, false), options(0, true)] {
+            built_scalar_tree(&run)
+                .group(&Grouping::UpToScalar(accepted), &run)
+                .unwrap();
+        }
+        // Identical and sign grouping accept one sample with a warning for the caller.
+        for single in [
+            Grouping::Identical(options(1, false)),
+            Grouping::UpToSign(options(1, true)),
+        ] {
+            assert!(single.single_sample_warning().is_some());
+            built_scalar_tree(&run).group(&single, &run).unwrap();
+        }
+        assert!(
+            Grouping::UpToSign(options(2, false))
+                .single_sample_warning()
+                .is_none()
+        );
     }
 
     #[test]
