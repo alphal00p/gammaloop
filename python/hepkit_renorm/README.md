@@ -584,6 +584,37 @@ The model writer handles several generations, flavour matrices and complex param
   the stage A tree and renormalised files are byte-identical (fresh process, stored store in `tests/data`).
 - Sizes: three-family tree model 454 rules, 0.62 MB, HepKIT load 0.01 s (mass basis: 406 rules, 0.55 MB).
 
+### Stage D bases (step 2a): `classes`, `bases`, `baction` with flavour
+
+Flavour stays symbolic in the bases: every flavour-free candidate is multiplied by the admissible flavour
+structures of its class (module docstring of `bases`, section *Flavour*); with one generation nothing changes
+(names, bases, b-table and kernel analysis are those of stage A, `tests/data/stage_a_one_family_bases.json`).
+
+- **classes**: `flavour_multiplets(model, fields) -> (starts, ends)`; `flavour_admissible(model, fields)` (classes
+  without any spurion structure, e.g. a Majorana-type `f f`, are dropped); `structure_counts` and
+  `LegClass.structures` count per flavour structure (identical flavoured legs raise `NotImplementedError`).
+- **bases**: `FlavourStructures(model, order=1, fingerprinter=None)` with `by_degree(fields, grade) -> {degree:
+  [Structure]}` (independent structures, weight `<= 2 order - grade`, at most `order` traces; `fields = ()`: traces
+  only), `count`, `weight`, `grade`, `expression`, `attach(monomial, structure)`. `operator_basis(...,
+  order=1)`, `counterterm_basis`, `breaking_basis` and `singular_basis` use it; `BasisElement.flavour` (the
+  structure, `None` without flavour) and the name suffix `{structure}` (degree > 0), e.g.
+  `Q57[Q Qbar]{[y_u y_u^dag]_(0,0)}`; `OperatorBasis.order`. The selection uses the tensor product (reduce with one
+  reference structure, then multiply by all) with an exact fallback, and certifies completeness against
+  `structure_counts x number of structures`. `flavour_factorised_matrix` / `flavour_factorised_values`: fingerprints
+  with traces as numbers per sample (exactly `fp.matrix`, much faster); `OperatorBasis.matrix` is cached.
+- **baction**: `b_closure` rows scale with the structures; `spurion_charges(model, order=1)` (global symmetries as
+  polynomial charge matrices, e.g. `y_e y_e^dag` on the lepton doublet; `global_symmetries` is its order-0 part);
+  `charge_deformation` accepts charge matrices (`Charges`); `yukawa_direction(model, action, name, structure,
+  phase=False)` (`delta y = T` or `i T`, also for a complex scalar with `structure=None`); `invariant_directions`
+  adds the Yukawa-matrix directions, the trace copies of the coupling directions and the spurion charges.
+- **brst** (minimal fix): the sign of a source pair with `s X = 0` (a neutral field) is read off the gauge fermion
+  (`BRST._source_sign`); before, the neutral `L` of the toy had the wrong sign and the gauged fermion number was not
+  closed. No change for the Standard Model (all its fields with `s X = 0` are abelian ghosts).
+- Gates: `tests/test_bases_flavour.py` (toy, about 1 min: complete bases 126 / 175, kernel 57 = hand count,
+  spanned by the derived directions, spurion covariance, b b = 0) and `tests/test_bases_flavour_sm.py` (slow: three
+  families |Q| = 571, |N| = 2892, rank 450, kernel 121 = hand count, 13 spurion charges, covariance; one family
+  identical to stage A). Three families: Q 8 s, N 3.5 min, b-table 5 min on the loaded host.
+
 ### Stage D loops (step 2b): `graphs`, `diagrams`, `loops`, `class_results`, `loopdata` with flavour
 
 Graphs stay multiplet level (the three-family graphs are the one-family graphs, 655 + 2218); a graph's flavour
