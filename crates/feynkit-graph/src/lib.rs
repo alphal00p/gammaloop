@@ -3561,10 +3561,14 @@ mod tests {
         assert_eq!(diagram.numerator().unwrap().expression(), &Atom::num(6));
         assert_eq!(diagram.numerator_prefactor().expression(), &Atom::num(5));
         assert_eq!(diagram.loop_momentum_basis().loop_edges, vec![EdgeId(3)]);
-        assert!(
+        // `a` gives its numerator without naming an interaction, so it records none; the
+        // others take the interaction their particles match.
+        assert_eq!(
             diagram
                 .vertices()
-                .all(|(_, vertex)| vertex.interaction.is_some())
+                .map(|(_, vertex)| (vertex.name.as_str(), vertex.interaction.is_some()))
+                .collect::<BTreeMap<_, _>>(),
+            BTreeMap::from([("a", false), ("b", true), ("c", true)])
         );
         assert_eq!(
             diagram
