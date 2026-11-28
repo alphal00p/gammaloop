@@ -562,17 +562,43 @@ impl CrossSection {
         let graph_ids = (0..self.supergraphs.len())
             .filter(|&id| has_selected_cut[id])
             .collect_vec();
+        // A graph that only a spectator cut selected has no Cutkosky cut of the process, as
+        // on GammaLoop's main, so it is not built and contributes zero. Main preprocesses
+        // such a graph anyway and panics on its empty cut groups.
+        let (selection_only, skipped): (Vec<_>, Vec<_>) = (0..self.supergraphs.len())
+            .filter(|&id| !has_selected_cut[id])
+            .map(|id| &self.supergraphs[id].graph)
+            .partition(|graph| !graph.finalized_spectator_cuts.is_empty());
+        let selection_only = selection_only
+            .into_iter()
+            .map(|graph| graph.name.as_str())
+            .collect_vec();
+        let skipped = skipped
+            .into_iter()
+            .map(|graph| graph.name.as_str())
+            .collect_vec();
         if graph_ids.is_empty() {
             return Err(eyre!(
-                "No graph of cross section '{}' has a selected Cutkosky cut (global force_cuts: {:?}); the stored graphs and any previous integrand are unchanged",
+                "No graph of cross section '{}' has a selected Cutkosky cut (global force_cuts: {:?}){}; the stored graphs and any previous integrand are unchanged",
                 self.name,
-                settings.force_cuts
+                settings.force_cuts,
+                if selection_only.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        ": graphs {} were selected only through spectator cuts and have no physical cut",
+                        selection_only.join(", ")
+                    )
+                }
             ));
         }
-        let skipped = (0..self.supergraphs.len())
-            .filter(|&id| !has_selected_cut[id])
-            .map(|id| self.supergraphs[id].graph.name.as_str())
-            .collect_vec();
+        if !selection_only.is_empty() {
+            info!(
+                "Cross section '{}': graphs selected only through spectator cuts have no physical cut and contribute zero: {}",
+                self.name,
+                selection_only.join(", ")
+            );
+        }
         if !skipped.is_empty() {
             info!(
                 "Cross section '{}': graphs without a selected Cutkosky cut contribute zero: {}",
@@ -1913,10 +1939,17 @@ impl CrossSectionGraph {
         settings: &GenerationSettings,
     ) -> Result<TiVec<CutId, FinalizedCut>> {
         if self.finalized_cuts.is_empty() {
-            return Err(eyre!(
-                "cross-section graph '{}' has no finalized FeynKit cuts",
-                self.graph.name
-            ));
+            return Err(if self.graph.finalized_spectator_cuts.is_empty() {
+                eyre!(
+                    "cross-section graph '{}' has no finalized FeynKit cuts",
+                    self.graph.name
+                )
+            } else {
+                eyre!(
+                    "cross-section graph '{}' was selected only through spectator cuts and has no physical Cutkosky cut",
+                    self.graph.name
+                )
+            });
         }
         self.compute_process_valid_cuts(model, process_definition, settings)
             .map(|(_, cuts)| cuts)

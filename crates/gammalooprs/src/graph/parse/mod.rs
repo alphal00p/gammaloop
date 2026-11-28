@@ -282,6 +282,39 @@ impl Graph {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
+        // The canonical DOT export numbers the connections of the sewn initial-state edges
+        // by their rank in edge order, so the spectators are renamed to that numbering.
+        let export_connections = diagram
+            .edges()
+            .filter(|(_, endpoints, _)| endpoints.source.is_some() && endpoints.target.is_some())
+            .filter_map(|(_, _, edge)| edge.external.as_ref().map(|leg| leg.connection))
+            .enumerate()
+            .map(|(rank, connection)| (connection, rank))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut finalized_spectator_cuts = diagram
+            .spectator_cuts()
+            .iter()
+            .map(|cut| {
+                let rename = |connections: &[usize]| {
+                    let mut renamed = connections
+                        .iter()
+                        .map(|connection| {
+                            export_connections.get(connection).copied().ok_or_else(|| {
+                                eyre!("spectator connection {connection} has no initial-state edge")
+                            })
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    renamed.sort();
+                    Ok(renamed)
+                };
+                Ok(feynkit_graph::DiagramSpectatorCut {
+                    cut: cut.cut.clone(),
+                    left_spectators: rename(&cut.left_spectators)?,
+                    right_spectators: rename(&cut.right_spectators)?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        finalized_spectator_cuts.sort();
         let mut loop_momentum_basis: LoopMomentumBasis = diagram
             .loop_momentum_basis()
             .to_routing(diagram.underlying())
@@ -350,6 +383,7 @@ impl Graph {
             param_builder,
             finalized_cuts,
             finalized_topology_threshold_candidates,
+            finalized_spectator_cuts,
             threshold_counterterms: initial_data.threshold_counterterms,
         };
         // FeynKit orders a basis's externals by edge id; GammaLoop indexes
