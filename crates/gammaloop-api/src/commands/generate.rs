@@ -238,9 +238,11 @@ pub struct SpecArgs {
     pub number_of_fermion_loops: Option<Vec<usize>>,
 
     /// Inclusive minimum and maximum number of cut blobs on either side of a cross-section cut.
+    /// Cross sections default to `1 1`, as on GammaLoop main.
     #[arg(long = "n-cut-blobs", short = 'B', num_args = 2)]
     pub n_cut_blobs: Option<Vec<usize>>,
     /// Inclusive minimum and maximum number of spectators crossing a cross-section cut.
+    /// Cross sections default to `0 0`, as on GammaLoop main.
     #[arg(long = "n-cut-spectators", short = 'S', num_args = 2)]
     pub n_cut_spectators: Option<Vec<usize>>,
 
@@ -1074,8 +1076,16 @@ pub enum ParseError {
 
 impl SpecArgs {
     fn range(values: &Option<Vec<usize>>, name: &'static str) -> Result<Range, ParseError> {
+        Self::range_or(values, name, Range::Unrestricted)
+    }
+
+    fn range_or(
+        values: &Option<Vec<usize>>,
+        name: &'static str,
+        default: Range,
+    ) -> Result<Range, ParseError> {
         match values.as_deref() {
-            None => Ok(Range::Unrestricted),
+            None => Ok(default),
             Some([min, max]) if min <= max => Ok((*min..=*max).into()),
             Some(_) => Err(ParseError::InvalidRange(name)),
         }
@@ -1156,8 +1166,15 @@ pub fn parse_spec_with_model(
             .unwrap_or(false),
     };
     let mut cuts = request.cuts().clone();
-    cuts.blobs = SpecArgs::range(&args.n_cut_blobs, "--n-cut-blobs")?;
-    cuts.spectators = SpecArgs::range(&args.n_cut_spectators, "--n-cut-spectators")?;
+    // Cross sections default to main's cut ranges: one blob on each side and no spectators.
+    let (blobs, spectators) = if kind == GenerationType::CrossSection {
+        (Range::from(1..=1), Range::from(0..=0))
+    } else {
+        (Range::Unrestricted, Range::Unrestricted)
+    };
+    cuts.blobs = SpecArgs::range_or(&args.n_cut_blobs, "--n-cut-blobs", blobs)?;
+    cuts.spectators =
+        SpecArgs::range_or(&args.n_cut_spectators, "--n-cut-spectators", spectators)?;
     cuts.sewn_tadpoles = args.filter_cross_section_tadpoles.unwrap_or(false);
     cuts.symmetrize_left_right =
         kind == GenerationType::CrossSection && args.symmetrize_left_right_states.unwrap_or(false);
@@ -2167,9 +2184,15 @@ mod tests {
         let ps = parse_ok_xs("{} to {} [{{1}}]");
         let r = &ps.process_definition.request;
         assert_eq!(r.kind(), GenerationType::CrossSection);
-        // Vacuum requests use the same minimal defaults as other requests.
+        // Vacuum requests use the same defaults as other cross sections: main's one blob
+        // and no spectators, which their uncut generation does not apply.
         assert_eq!(r.topology(), &TopologyRules::default());
-        assert_eq!(r.cuts(), &feynkit_generator::Cuts::default());
+        assert_eq!(
+            r.cuts(),
+            &feynkit_generator::Cuts::new()
+                .with_blobs(1..=1)
+                .with_spectators(0..=0)
+        );
         assert_eq!(
             ps.process_definition.grouping,
             Grouping::UpToScalar(GraphGroupingOptions::default())
