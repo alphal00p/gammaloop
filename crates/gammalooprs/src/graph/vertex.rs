@@ -4,6 +4,7 @@ use linnet::{
     parser::DotVertexData,
 };
 
+use feynkit_graph::symbols;
 use idenso::tensor::SymbolicTensor;
 use spenso::structure::IndexedStructure;
 use symbolica::atom::Atom;
@@ -42,8 +43,19 @@ pub struct Vertex {
 }
 
 impl Vertex {
-    pub(crate) fn get_num(&self) -> SymbolicTensor<IndexedStructure> {
-        self.num.value.clone()
+    /// The numerator of the vertex `node`, owning its private indices.
+    ///
+    /// Vertex numerators are written independently of each other and of every
+    /// edge numerator and global prefactor, so the contractions each closes are
+    /// scoped to its own vertex before a graph numerator multiplies them. The
+    /// scope is FeynKit's, so the runtime and the converted diagram name these
+    /// contractions alike. The external interface and the retained numerator
+    /// stay as authored.
+    pub(crate) fn scoped_num(&self, node: NodeIndex) -> Result<SymbolicTensor<IndexedStructure>> {
+        Ok(self
+            .num
+            .value
+            .claim_private_indices(symbols::vertex_numerator_scope(node))?)
     }
 
     /// Vertex rules are written by model name rather than by their position

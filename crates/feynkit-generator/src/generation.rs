@@ -1495,6 +1495,7 @@ enum NumeratorTemplate {
     Admitted {
         tensor: Box<SymbolicTensor<PartialStructure>>,
         labels: NumeratorSourceLabels,
+        external_only_indices: bool,
     },
 }
 
@@ -1654,9 +1655,13 @@ impl NumeratorTemplate {
             .renamed_indices(&HashMap::new())
             .map_err(DiagramError::from)?;
         let source_labels = NumeratorInterface::source_labels(&tensor)?;
+        let external_only_indices = tensor
+            .has_only_external_factor_indices()
+            .map_err(DiagramError::from)?;
         Ok(Self::Admitted {
             tensor: Box::new(tensor),
             labels: source_labels,
+            external_only_indices,
         })
     }
 
@@ -1664,7 +1669,7 @@ impl NumeratorTemplate {
         &self,
         instantiation: &NumeratorInstantiation<'_>,
     ) -> Result<SymbolicTensor<PartialStructure>, GenerationError> {
-        let Self::Admitted { tensor, labels } = self else {
+        let Self::Admitted { tensor, labels, .. } = self else {
             unreachable!("dynamic rules are constructed at their actual owner")
         };
         instantiation.bind_tensor_with_labels(tensor, labels)
@@ -3937,11 +3942,25 @@ impl Generator {
                 None,
             )?,
             NumeratorTemplate::Admitted { .. } => template.instantiate(instantiation)?,
-        }
+        };
         // Raw rules declare no axis order. Named interfaces use the same
         // canonical convention after actual-owner admission and template
         // transport; leaf argument order continues to specify the tensor.
-        .canonicalize_named_interface();
+        let numerator = numerator.canonicalize_named_interface();
+        if matches!(
+            &*template,
+            NumeratorTemplate::Admitted {
+                tensor,
+                external_only_indices: true,
+                ..
+            } if numerator.rank() == tensor.rank() && !numerator.is_zero()
+        ) {
+            numerator.seed_external_only_factor_keys();
+        } else {
+            numerator
+                .warm_factor_index_keys()
+                .map_err(DiagramError::from)?;
+        }
         self.numerators
             .interactions
             .write()
@@ -3992,13 +4011,17 @@ impl Generator {
         let template = if let Some(base) = base {
             match &*base {
                 NumeratorTemplate::Dynamic => NumeratorTemplate::Dynamic,
-                NumeratorTemplate::Admitted { tensor, labels } => {
+                NumeratorTemplate::Admitted { tensor, labels, .. } => {
                     let specialized = instantiation.bind_tensor_with_labels(tensor, labels)?;
+                    let external_only_indices = specialized
+                        .has_only_external_factor_indices()
+                        .map_err(DiagramError::from)?;
                     // Momentum aliases can erase the payload. Keep the admitted
                     // rule's complete label universe for its retained metadata.
                     NumeratorTemplate::Admitted {
                         tensor: Box::new(specialized),
                         labels: labels.clone(),
+                        external_only_indices,
                     }
                 }
             }
@@ -4151,8 +4174,22 @@ impl Generator {
                 None,
             )?,
             NumeratorTemplate::Admitted { .. } => template.instantiate(&instantiation)?,
+        };
+        let numerator = numerator.canonicalize_named_interface();
+        if matches!(
+            &*template,
+            NumeratorTemplate::Admitted {
+                tensor,
+                external_only_indices: true,
+                ..
+            } if numerator.rank() == tensor.rank() && !numerator.is_zero()
+        ) {
+            numerator.seed_external_only_factor_keys();
+        } else {
+            numerator
+                .warm_factor_index_keys()
+                .map_err(DiagramError::from)?;
         }
-        .canonicalize_named_interface();
         self.numerators
             .propagators
             .write()

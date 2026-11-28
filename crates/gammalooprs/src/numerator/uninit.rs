@@ -1,9 +1,9 @@
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use color_eyre::Result;
+use feynkit_graph::expressions::GraphExpressions;
 use idenso::tensor::SymbolicTensor;
-use linnet::half_edge::subgraph::{ModifySubSet, SubGraphLike, SubSetOps};
-use symbolica::atom::Atom;
+use linnet::half_edge::subgraph::{ModifySubSet, SuBitGraph, SubGraphLike, SubSetOps};
 use symbolica_utils::AtomPrintExt;
 use tracing::debug;
 use tracing::instrument;
@@ -23,44 +23,11 @@ impl Numerator<UnInit> {
         subgraph: &S,
     ) -> Result<Numerator<AppliedFeynmanRule>> {
         for (_, eid, _) in graph.underlying.iter_edges_of(subgraph) {
-            let i = MAXEDGECOUNTER.fetch_max(eid.0, std::sync::atomic::Ordering::Relaxed);
-            if i == eid.0 {
-                // TENSORLIB.write().unwrap().insert_explicit(
-                //     ExplicitKey::<Aind>::from_iter(
-                //         [Minkowski {}.new_rep(4)],
-                //         GS.emr_vec,
-                //         Some(vec![Atom::num(eid.0 as i64)]),
-                //     )
-                //     .map_structure(|s| {
-                //         let mut a = ParamTensor::param(DenseTensor::fill(s, Atom::new()).into()).into();
-                //         a.set_flat(
-                //             FlatIndex(0),
-                //             GS.emr_vec(eid, Minkowski {}.new_rep(4).to_symbolic([])),
-                //         )
-                //         a
-                //     }),
-                // );
-            }
+            let _ = MAXEDGECOUNTER.fetch_max(eid.0, Ordering::Relaxed);
         }
-        let mut selected: linnet::half_edge::subgraph::SuBitGraph =
-            graph.underlying.empty_subgraph();
+        let mut selected: SuBitGraph = graph.underlying.empty_subgraph();
         selected.union_with_iter(subgraph.included_iter());
-        let num = feynkit_graph::expressions::GraphExpressions::try_fold_numerator(
-            &graph.underlying,
-            &selected,
-            &graph.underlying.empty_subgraph(),
-            SymbolicTensor::infer_indexed(Atom::one())?,
-            |_, vertex| vertex.get_num(),
-            |edge| edge.num.value.clone(),
-            |edge| edge.is_dummy,
-            |left, right| left.multiply(right),
-        )?;
-
-        debug!( numerator = %num.expression().to_bare_ordered_string(),"Numerator constructed",);
-
-        Ok(Numerator {
-            state: AppliedFeynmanRule::from_tensor(num),
-        })
+        self.fill_in_reduced(graph, &selected, &graph.underlying.empty_subgraph())
     }
     #[instrument(skip_all, fields(graph=%graph.name,debug_dot=%graph.debug_dot(),subgraph_dot=%graph.dot(subgraph)))]
     #[allow(clippy::wrong_self_convention)]
@@ -70,16 +37,15 @@ impl Numerator<UnInit> {
         subgraph: &S,
         ignore: &S,
     ) -> Result<Numerator<AppliedFeynmanRule>> {
-        let num = feynkit_graph::expressions::GraphExpressions::try_fold_numerator(
+        let fragments = GraphExpressions::collect_numerator_fragments(
             &graph.underlying,
             subgraph,
             ignore,
-            SymbolicTensor::infer_indexed(Atom::one())?,
-            |_, vertex| vertex.get_num(),
-            |edge| edge.num.value.clone(),
+            |node, vertex| vertex.scoped_num(node),
+            |edge_id, edge| edge.scoped_num(edge_id),
             |edge| edge.is_dummy,
-            |left, right| left.multiply(right),
         )?;
+        let num = SymbolicTensor::multiply_many_indexed(fragments)?;
 
         debug!( numerator = %num.expression().to_bare_ordered_string(),"Numerator constructed",);
 

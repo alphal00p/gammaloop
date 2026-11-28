@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::{
     collections::BTreeMap,
     hash::Hash,
@@ -34,6 +35,7 @@ use symbolica::{
 };
 
 use linnet::half_edge::involution::HedgePair;
+use linnet::half_edge::subgraph::{SuBitGraph, SubSetLike};
 
 // use vakint::{EvaluationOrder, LoopNormalizationFactor, Vakint, VakintSettings};
 
@@ -50,6 +52,50 @@ pub(crate) fn spenso_lor(
 #[cfg(test)]
 pub(crate) fn spenso_lor_atom(tag: i32, ind: impl Into<Aind>, dim: impl Into<Dimension>) -> Atom {
     spenso_lor(tag, ind, dim).to_symbolic(None).unwrap()
+}
+
+/// A UV producer whose output is multiplied with other pieces of the graph.
+///
+/// Each factor of a forest term derives from a disjoint piece of the graph and
+/// is reduced on its own, so dummies allocated by separate reductions coincide.
+/// Naming the producer of each factor keeps its private contractions apart.
+/// The scope is fixed by the subgraphs, so equal inputs give equal outputs.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PrivateIndexOwner<'a> {
+    /// The numerator of `reduced`, without the numerator of `without`.
+    Numerator {
+        reduced: &'a SuBitGraph,
+        without: &'a SuBitGraph,
+    },
+    /// The analytic integration of `current`, with `given` contracted.
+    Integration {
+        current: &'a SuBitGraph,
+        given: &'a SuBitGraph,
+    },
+}
+
+impl PrivateIndexOwner<'_> {
+    /// The scope symbol naming this producer.
+    fn scope(self) -> Symbol {
+        let (producer, first, second) = match self {
+            Self::Numerator { reduced, without } => ("numerator", reduced, without),
+            Self::Integration { current, given } => ("integration", current, given),
+        };
+        symbol!(&format!(
+            "gammalooprs::uv_{producer}_{}_{}",
+            first.string_label(),
+            second.string_label()
+        ))
+    }
+
+    /// `tensor` with the contractions it closes owned by this producer. Its
+    /// external interface is unchanged.
+    pub(crate) fn own(
+        self,
+        tensor: &SymbolicTensor<IndexedStructure>,
+    ) -> Result<SymbolicTensor<IndexedStructure>> {
+        Ok(tensor.claim_private_indices(self.scope())?)
+    }
 }
 
 /// Cut-indexed factorized integrands. UV markers and final tensor replacements
@@ -420,7 +466,53 @@ impl Integrands {
     }
 
     pub fn zip_mul(&self, other: &Integrands) -> Result<Integrands> {
-        self.checked_zip(other, |_, v1, v2| Ok(v1 * v2))
+        let atoms = self
+            .iter()
+            .merge_join_by(other.iter(), |(left_key, _), (right_key, _)| {
+                left_key.cmp(right_key)
+            })
+            .map(|pair| match pair {
+                EitherOrBoth::Both((key, left), (_, right)) => Ok((*key, left * right)),
+                EitherOrBoth::Left((key, _)) => {
+                    Err(eyre!("right integrands are missing key {key:?}"))
+                }
+                EitherOrBoth::Right((key, _)) => {
+                    Err(eyre!("left integrands are missing key {key:?}"))
+                }
+            })
+            .collect::<Result<_>>()?;
+        let left_refs = self
+            .numerators
+            .iter()
+            .map(|entry| &entry.rhs)
+            .collect::<Vec<_>>();
+        let right_refs = other
+            .numerators
+            .iter()
+            .map(|entry| &entry.rhs)
+            .collect::<Vec<_>>();
+        let (resolved_left, resolved_right) =
+            SymbolicTensor::resolve_private_collisions_between(&left_refs, &right_refs)?;
+        let combined_numerators = self
+            .numerators
+            .iter()
+            .zip(resolved_left)
+            .chain(other.numerators.iter().zip(resolved_right))
+            .map(|(entry, rhs)| match rhs {
+                Cow::Borrowed(_) => Arc::clone(entry),
+                Cow::Owned(rhs) => Arc::new(FnMapEntry {
+                    rhs,
+                    ..entry.as_ref().clone()
+                }),
+            })
+            .collect::<Vec<_>>();
+        Self {
+            atoms,
+            numerators: Vec::new(),
+            scalars: Vec::new(),
+        }
+        .with_numerators(combined_numerators)?
+        .with_scalar_definitions(self.scalars.iter().chain(&other.scalars).cloned())
     }
 
     /// Validate every cut-key shape, then merge each symbolic sum once. Pairwise

@@ -8,7 +8,7 @@ use super::inference::TensorInterface;
 use super::{SymbolicTensor, TensorProofs};
 use crate::tensor::inference::TensorInferenceError;
 use crate::{CookSettings, CookingError};
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 use linnet::half_edge::subgraph::ModifySubSet;
 use linnet::half_edge::subgraph::subset::SubSet;
 use spenso::network::library::symbolic::ETS;
@@ -19,17 +19,20 @@ use spenso::network::tags::{SPENSO_TAG, SpensoTags};
 use spenso::shadowing;
 use spenso::shadowing::{ANTISYM, CYCLIC, SYM};
 use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
-use spenso::structure::dimension::Dimension;
 use spenso::structure::partial::{
     PartialIndex, PartialSlot, PartialStructure, PartialStructureExt,
 };
 use spenso::structure::representation::{LibraryRep, LibrarySlot, RepName, Representation};
 use spenso::structure::slot::{IsAbstractSlot, Slot, SlotMatch, SlotMatcher};
 use spenso::structure::{Canonicalized, OrderedStructure, SlotIndex, TensorStructure};
+use std::borrow::Cow;
+#[cfg(test)]
+use std::cell::Cell;
 use std::cell::OnceCell;
-use std::cmp::Ordering as CmpOrdering;
-use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
+use std::cmp::{Ordering as CmpOrdering, Reverse};
+use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
+use std::convert::Infallible;
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::ops::Mul;
 use std::sync::Arc;
 use std::{iter, mem};
@@ -43,11 +46,17 @@ mod chain;
 mod expansion;
 mod product;
 
+#[cfg(test)]
+pub(crate) use expansion::WRITTEN_SLOT_VISITS;
 pub(super) use expansion::{CollectionRenaming, FreshDummies, ScopeRenaming};
 
 #[cfg(test)]
 thread_local! {
-    pub(crate) static DUMMY_RESERVATION_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static DUMMY_RESERVATION_WALKS: Cell<usize> = const { Cell::new(0) };
+    pub(crate) static SCOPED_DUMMIES_LEAF_MAPS: Cell<usize> = const { Cell::new(0) };
+    pub(crate) static SCOPED_DUMMIES_WORK_NODES: Cell<usize> = const { Cell::new(0) };
+    pub(crate) static SCOPED_DUMMIES_GRAPH_PROBES: Cell<usize> = const { Cell::new(0) };
+    pub(crate) static BOUNDS_PROD_MERGES: Cell<usize> = const { Cell::new(0) };
 }
 
 impl SymbolicTensor<PartialStructure> {
@@ -881,12 +890,326 @@ pub(crate) struct ExplicitIndexOccurrences {
     overflow: Option<Slot<LibraryRep, AbstractIndex>>,
     /// A queried pair may live in a closed power scope rather than the outer scope.
     pub(super) selected_pair: bool,
+    /// Factored series-parallel history (`Product` / `Alternatives` DAG of flat
+    /// leaves) when incomparable additive branches exist. `None` when `self`
+    /// itself is the unique maximal branch, avoiding Cartesian expansion.
+    pub(super) expr: Option<Arc<OccurrenceExpr>>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum OccurrenceExpr {
+    Leaf(ExplicitIndexOccurrences),
+    Product(Vec<Arc<Self>>),
+    Alternatives(Vec<Arc<Self>>),
+}
+
+impl Drop for OccurrenceExpr {
+    fn drop(&mut self) {
+        let mut stack = match self {
+            Self::Leaf(_) => return,
+            Self::Product(children) | Self::Alternatives(children) => mem::take(children),
+        };
+        while let Some(arc) = stack.pop() {
+            if let Ok(mut unique) = Arc::try_unwrap(arc) {
+                match &mut unique {
+                    Self::Leaf(_) => {}
+                    Self::Product(children) | Self::Alternatives(children) => {
+                        stack.append(children);
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
-enum OccurrenceMerge {
+struct OrientedKey(Slot<LibraryRep, AbstractIndex>);
+
+impl PartialEq for OrientedKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for OrientedKey {}
+
+impl PartialOrd for OrientedKey {
+    fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for OrientedKey {
+    fn cmp(&self, other: &Self) -> CmpOrdering {
+        ExplicitIndexOccurrences::compare(&self.0, &other.0)
+            .then_with(|| self.0.rep().rep.is_base().cmp(&other.0.rep().rep.is_base()))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum OccurrenceMerge {
     Product,
     Alternatives,
+}
+
+/// Intermediate occurrence DAG node that avoids materializing aggregate flat
+/// summaries at internal `Product` / `Alternatives` nodes during multi-step
+/// DAG construction, decoding, or transformation.
+#[derive(Clone, Debug)]
+pub(super) enum BuiltOccurrenceExpr {
+    Flat(ExplicitIndexOccurrences),
+    Complex {
+        expr: Arc<OccurrenceExpr>,
+        selected_pair: bool,
+        has_alternatives: bool,
+    },
+}
+
+impl BuiltOccurrenceExpr {
+    pub(super) fn from_flat(mut occurrences: ExplicitIndexOccurrences) -> Self {
+        occurrences.expr = None;
+        Self::Flat(occurrences)
+    }
+
+    fn from_occurrences(occurrences: ExplicitIndexOccurrences) -> Self {
+        let selected_pair = occurrences.selected_pair;
+        if let Some(expr) = occurrences.expr {
+            let has_alternatives = !matches!(expr.as_ref(), OccurrenceExpr::Leaf(_));
+            Self::Complex {
+                expr,
+                selected_pair,
+                has_alternatives,
+            }
+        } else {
+            Self::Flat(occurrences)
+        }
+    }
+
+    fn from_arc(node: &Arc<OccurrenceExpr>) -> Self {
+        let (selected_pair, has_alternatives) = match node.as_ref() {
+            OccurrenceExpr::Leaf(leaf) => (leaf.selected_pair, false),
+            OccurrenceExpr::Product(_) | OccurrenceExpr::Alternatives(_) => (false, true),
+        };
+        Self::Complex {
+            expr: Arc::clone(node),
+            selected_pair,
+            has_alternatives,
+        }
+    }
+
+    pub(super) fn share_if_needed(self, shared: bool) -> Self {
+        if !shared {
+            return self;
+        }
+        match self {
+            Self::Flat(leaf) if !leaf.is_empty() || leaf.overflow.is_some() => {
+                let selected_pair = leaf.selected_pair;
+                Self::Complex {
+                    expr: Arc::new(OccurrenceExpr::Leaf(leaf)),
+                    selected_pair,
+                    has_alternatives: false,
+                }
+            }
+            other => other,
+        }
+    }
+
+    pub(super) fn combine(mut parts: Vec<Self>, mode: OccurrenceMerge) -> Self {
+        match parts.len() {
+            0 => return Self::Flat(ExplicitIndexOccurrences::default()),
+            1 => return parts.pop().expect("singleton"),
+            _ => {}
+        }
+        match mode {
+            OccurrenceMerge::Product => {
+                let mut selected_pair = false;
+                let mut has_alternatives = false;
+                let mut flat_parts = Vec::new();
+                let mut complex_nodes = Vec::new();
+                for part in parts {
+                    match part {
+                        Self::Flat(leaf) => {
+                            selected_pair |= leaf.selected_pair;
+                            if !leaf.is_empty() || leaf.overflow.is_some() {
+                                flat_parts.push(leaf);
+                            }
+                        }
+                        Self::Complex {
+                            expr,
+                            selected_pair: sp,
+                            has_alternatives: ha,
+                        } => {
+                            selected_pair |= sp;
+                            has_alternatives |= ha;
+                            if Arc::strong_count(&expr) == 1
+                                && matches!(
+                                    expr.as_ref(),
+                                    OccurrenceExpr::Product(inner) if inner.len() <= 8
+                                )
+                            {
+                                let mut unwrapped =
+                                    Arc::try_unwrap(expr).expect("unique strong_count");
+                                let OccurrenceExpr::Product(inner) = &mut unwrapped else {
+                                    unreachable!("checked Product");
+                                };
+                                complex_nodes.extend(mem::take(inner));
+                            } else {
+                                complex_nodes.push(expr);
+                            }
+                        }
+                    }
+                }
+                if complex_nodes.is_empty() {
+                    let mut merged = ExplicitIndexOccurrences::merge_many_flat(
+                        flat_parts.iter(),
+                        OccurrenceMerge::Product,
+                    );
+                    merged.selected_pair |= selected_pair;
+                    return Self::Flat(merged);
+                }
+                if !flat_parts.is_empty() {
+                    let flat = ExplicitIndexOccurrences::merge_many_flat(
+                        flat_parts.iter(),
+                        OccurrenceMerge::Product,
+                    );
+                    complex_nodes.push(Arc::new(OccurrenceExpr::Leaf(flat)));
+                }
+                let expr = if complex_nodes.len() == 1 {
+                    complex_nodes.pop().expect("singleton")
+                } else {
+                    Arc::new(OccurrenceExpr::Product(complex_nodes))
+                };
+                Self::Complex {
+                    expr,
+                    selected_pair,
+                    has_alternatives,
+                }
+            }
+            OccurrenceMerge::Alternatives => {
+                let mut selected_pair = false;
+                let mut flat_leaves = Vec::<ExplicitIndexOccurrences>::new();
+                let mut complex_nodes = Vec::<Arc<OccurrenceExpr>>::new();
+                let mut seen_complex = AHashSet::<usize>::with_capacity(parts.len());
+                for part in parts {
+                    match part {
+                        Self::Flat(leaf) => {
+                            selected_pair |= leaf.selected_pair;
+                            flat_leaves.push(leaf);
+                        }
+                        Self::Complex {
+                            expr,
+                            selected_pair: sp,
+                            ..
+                        } => {
+                            selected_pair |= sp;
+                            if Arc::strong_count(&expr) == 1
+                                && matches!(
+                                    expr.as_ref(),
+                                    OccurrenceExpr::Alternatives(inner) if inner.len() <= 8
+                                )
+                            {
+                                let mut unwrapped =
+                                    Arc::try_unwrap(expr).expect("unique strong_count");
+                                let OccurrenceExpr::Alternatives(inner) = &mut unwrapped else {
+                                    unreachable!("checked Alternatives");
+                                };
+                                for child in mem::take(inner) {
+                                    match Arc::try_unwrap(child) {
+                                        Ok(mut unwrapped_child) => {
+                                            if let OccurrenceExpr::Leaf(leaf) = &mut unwrapped_child
+                                                && leaf.indices.len() <= 8
+                                            {
+                                                selected_pair |= leaf.selected_pair;
+                                                let mut taken = mem::take(leaf);
+                                                taken.expr = None;
+                                                flat_leaves.push(taken);
+                                            } else {
+                                                let arc = Arc::new(unwrapped_child);
+                                                if let OccurrenceExpr::Leaf(leaf) = arc.as_ref() {
+                                                    selected_pair |= leaf.selected_pair;
+                                                }
+                                                if seen_complex.insert(Arc::as_ptr(&arc) as usize) {
+                                                    complex_nodes.push(arc);
+                                                }
+                                            }
+                                        }
+                                        Err(shared_child) => {
+                                            if let OccurrenceExpr::Leaf(leaf) =
+                                                shared_child.as_ref()
+                                            {
+                                                selected_pair |= leaf.selected_pair;
+                                            }
+                                            if seen_complex
+                                                .insert(Arc::as_ptr(&shared_child) as usize)
+                                            {
+                                                complex_nodes.push(shared_child);
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if seen_complex.insert(Arc::as_ptr(&expr) as usize) {
+                                complex_nodes.push(expr);
+                            }
+                        }
+                    }
+                }
+                if flat_leaves.len() <= 16 {
+                    let mut pruned =
+                        Vec::<ExplicitIndexOccurrences>::with_capacity(flat_leaves.len());
+                    for candidate in flat_leaves {
+                        if pruned
+                            .iter()
+                            .any(|existing| candidate.is_bounded_by(existing))
+                        {
+                            continue;
+                        }
+                        pruned.retain(|existing| !existing.is_bounded_by(&candidate));
+                        pruned.push(candidate);
+                    }
+                    flat_leaves = pruned;
+                }
+                if complex_nodes.is_empty() && flat_leaves.len() <= 1 {
+                    let mut only = flat_leaves.pop().unwrap_or_default();
+                    only.selected_pair |= selected_pair;
+                    return Self::Flat(only);
+                }
+                let mut children = Vec::with_capacity(flat_leaves.len() + complex_nodes.len());
+                children.extend(
+                    flat_leaves
+                        .into_iter()
+                        .map(|leaf| Arc::new(OccurrenceExpr::Leaf(leaf))),
+                );
+                children.extend(complex_nodes);
+                let expr = if children.len() == 1 {
+                    children.pop().expect("singleton")
+                } else {
+                    Arc::new(OccurrenceExpr::Alternatives(children))
+                };
+                Self::Complex {
+                    expr,
+                    selected_pair,
+                    has_alternatives: true,
+                }
+            }
+        }
+    }
+
+    pub(super) fn into_occurrences(self) -> ExplicitIndexOccurrences {
+        match self {
+            Self::Flat(occurrences) => occurrences,
+            Self::Complex {
+                expr,
+                selected_pair,
+                has_alternatives,
+            } => {
+                let mut occurrences = ExplicitIndexOccurrences::summarize_expr(expr, selected_pair);
+                if !has_alternatives {
+                    occurrences.expr = None;
+                }
+                occurrences
+            }
+        }
+    }
 }
 
 impl Default for ExplicitIndexOccurrences {
@@ -897,6 +1220,7 @@ impl Default for ExplicitIndexOccurrences {
             orientations: Vec::new(),
             overflow: None,
             selected_pair: false,
+            expr: None,
         }
     }
 }
@@ -904,6 +1228,853 @@ impl Default for ExplicitIndexOccurrences {
 impl ExplicitIndexOccurrences {
     pub(super) fn from_atom(value: AtomView<'_>, slots: &mut SlotMatcher) -> Self {
         InterfaceInference::index_occurrences(value, slots, &mut AHashMap::new())
+    }
+
+    pub(super) fn without_expr(&self) -> Self {
+        Self {
+            indices: self.indices.clone(),
+            dummies: self.dummies.clone(),
+            orientations: self.orientations.clone(),
+            overflow: self.overflow,
+            selected_pair: self.selected_pair,
+            expr: None,
+        }
+    }
+
+    fn as_expr_arc(&self) -> Arc<OccurrenceExpr> {
+        self.expr.as_ref().map_or_else(
+            || Arc::new(OccurrenceExpr::Leaf(self.without_expr())),
+            Arc::clone,
+        )
+    }
+
+    pub(super) fn has_branch_expr(&self) -> bool {
+        self.expr.is_some()
+    }
+
+    pub(super) fn same_summary(&self, other: &Self) -> bool {
+        self.indices.len() == other.indices.len()
+            && match (self.overflow, other.overflow) {
+                (None, None) => true,
+                (Some(left), Some(right)) => Self::compare(&left, &right).is_eq(),
+                _ => false,
+            }
+            && self.oriented_entries().zip(other.oriented_entries()).all(
+                |((ls, lt, lb, ld), (rs, rt, rb, rd))| {
+                    Self::compare(&ls, &rs).is_eq() && lt == rt && lb == rb && ld == rd
+                },
+            )
+    }
+
+    pub(crate) fn has_same_expr(&self, other: &Self) -> bool {
+        match (&self.expr, &other.expr) {
+            (None, None) => true,
+            (Some(left), Some(right)) => Self::expr_eq(left, right),
+            _ => false,
+        }
+    }
+
+    fn raw_in_degree(root: &Arc<OccurrenceExpr>) -> AHashMap<usize, usize> {
+        let mut in_degree = AHashMap::<usize, usize>::new();
+        let mut expanded_raw = AHashSet::<usize>::new();
+        let mut raw_stack = vec![root];
+        *in_degree.entry(Arc::as_ptr(root) as usize).or_default() += 1;
+        while let Some(node) = raw_stack.pop() {
+            let ptr = Arc::as_ptr(node) as usize;
+            if !expanded_raw.insert(ptr) {
+                continue;
+            }
+            match node.as_ref() {
+                OccurrenceExpr::Leaf(_) => {}
+                OccurrenceExpr::Product(children) | OccurrenceExpr::Alternatives(children) => {
+                    for child in children.iter().rev() {
+                        *in_degree.entry(Arc::as_ptr(child) as usize).or_default() += 1;
+                        raw_stack.push(child);
+                    }
+                }
+            }
+        }
+        in_degree
+    }
+
+    fn expr_eq(left: &Arc<OccurrenceExpr>, right: &Arc<OccurrenceExpr>) -> bool {
+        if Arc::ptr_eq(left, right) {
+            return true;
+        }
+        let left_in = Self::raw_in_degree(left);
+        let right_in = Self::raw_in_degree(right);
+        let mut left_kids = AHashMap::<usize, Vec<&Arc<OccurrenceExpr>>>::new();
+        let mut right_kids = AHashMap::<usize, Vec<&Arc<OccurrenceExpr>>>::new();
+        let mut seen = AHashSet::<(usize, usize)>::new();
+        let mut stack = vec![(left, right)];
+        while let Some((left, right)) = stack.pop() {
+            if Arc::ptr_eq(left, right) {
+                continue;
+            }
+            let lptr = Arc::as_ptr(left) as usize;
+            let rptr = Arc::as_ptr(right) as usize;
+            if !seen.insert((lptr, rptr)) {
+                continue;
+            }
+            match (left.as_ref(), right.as_ref()) {
+                (OccurrenceExpr::Leaf(a), OccurrenceExpr::Leaf(b)) => {
+                    if !a.same_summary(b) {
+                        return false;
+                    }
+                }
+                (OccurrenceExpr::Product(_), OccurrenceExpr::Product(_))
+                | (OccurrenceExpr::Alternatives(_), OccurrenceExpr::Alternatives(_)) => {
+                    let lchildren = left_kids
+                        .entry(lptr)
+                        .or_insert_with(|| Self::flattened_children(left, &left_in));
+                    let rchildren = right_kids
+                        .entry(rptr)
+                        .or_insert_with(|| Self::flattened_children(right, &right_in));
+                    if lchildren.len() != rchildren.len() {
+                        return false;
+                    }
+                    stack.extend(
+                        lchildren
+                            .iter()
+                            .copied()
+                            .zip(rchildren.iter().copied())
+                            .rev(),
+                    );
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// Compute internal in-degrees within `root` and an iterative post-order
+    /// topological schedule that bypasses single-parent nested operators
+    /// (`Product`-in-`Product`, `Alternatives`-in-`Alternatives`), even when
+    /// external variables retain extra `Arc` clones along a spine.
+    pub(super) fn collect_flat_dag(
+        root: &Arc<OccurrenceExpr>,
+    ) -> (AHashMap<usize, usize>, Vec<&Arc<OccurrenceExpr>>) {
+        let in_degree = Self::raw_in_degree(root);
+        let mut topo = Vec::with_capacity(in_degree.len());
+        let mut visited = AHashSet::<usize>::with_capacity(in_degree.len());
+        let mut post_stack = vec![(root, false)];
+        while let Some((node, finished)) = post_stack.pop() {
+            let ptr = Arc::as_ptr(node) as usize;
+            if finished {
+                topo.push(node);
+            } else if visited.insert(ptr) {
+                post_stack.push((node, true));
+                for child in Self::flattened_children(node, &in_degree).into_iter().rev() {
+                    post_stack.push((child, false));
+                }
+            }
+        }
+        (in_degree, topo)
+    }
+
+    pub(super) fn flattened_children<'a>(
+        node: &'a Arc<OccurrenceExpr>,
+        in_degree: &AHashMap<usize, usize>,
+    ) -> Vec<&'a Arc<OccurrenceExpr>> {
+        match node.as_ref() {
+            OccurrenceExpr::Leaf(_) => Vec::new(),
+            OccurrenceExpr::Product(children) => {
+                let mut stack = children.iter().rev().collect::<Vec<_>>();
+                let mut out = Vec::with_capacity(children.len());
+                while let Some(child) = stack.pop() {
+                    let cptr = Arc::as_ptr(child) as usize;
+                    if in_degree.get(&cptr).copied().unwrap_or(0) <= 1
+                        && let OccurrenceExpr::Product(inner) = child.as_ref()
+                    {
+                        stack.extend(inner.iter().rev());
+                    } else {
+                        out.push(child);
+                    }
+                }
+                out
+            }
+            OccurrenceExpr::Alternatives(children) => {
+                let mut stack = children.iter().rev().collect::<Vec<_>>();
+                let mut out = Vec::with_capacity(children.len());
+                while let Some(child) = stack.pop() {
+                    let cptr = Arc::as_ptr(child) as usize;
+                    if in_degree.get(&cptr).copied().unwrap_or(0) <= 1
+                        && let OccurrenceExpr::Alternatives(inner) = child.as_ref()
+                    {
+                        stack.extend(inner.iter().rev());
+                    } else {
+                        out.push(child);
+                    }
+                }
+                out
+            }
+        }
+    }
+
+    /// Compute the root aggregate bounds of `root` using an arena-backed
+    /// persistent binary trie over dense collision keys, so shared DAG prefixes
+    /// copy only a `u32` handle rather than cloning growing `BTreeMap`s.
+    fn summarize_expr(root: Arc<OccurrenceExpr>, mut selected_pair: bool) -> Self {
+        type LeafSlotEntry = (u32, Slot<LibraryRep, AbstractIndex>, u8, u8, u8);
+
+        #[derive(Clone, Copy)]
+        enum SegNode {
+            Leaf {
+                rank: usize,
+                slot: Slot<LibraryRep, AbstractIndex>,
+                count: u8,
+                base: u8,
+                dual: u8,
+            },
+            Branch {
+                left: u32,
+                right: u32,
+                first_overflow: Option<Slot<LibraryRep, AbstractIndex>>,
+            },
+        }
+
+        #[derive(Clone, Copy)]
+        struct NodeSummary {
+            tree: u32,
+            overflow: Option<(usize, Slot<LibraryRep, AbstractIndex>)>,
+        }
+
+        struct SummaryArena {
+            nodes: Vec<SegNode>,
+            product_memo: AHashMap<(u32, u32), u32>,
+            alt_memo: AHashMap<(u32, u32), u32>,
+        }
+
+        impl SummaryArena {
+            fn new() -> Self {
+                Self {
+                    nodes: vec![SegNode::Branch {
+                        left: 0,
+                        right: 0,
+                        first_overflow: None,
+                    }],
+                    product_memo: AHashMap::new(),
+                    alt_memo: AHashMap::new(),
+                }
+            }
+
+            fn alloc(&mut self, node: SegNode) -> u32 {
+                let id = self.nodes.len() as u32;
+                self.nodes.push(node);
+                id
+            }
+
+            fn first_overflow(&self, id: u32) -> Option<Slot<LibraryRep, AbstractIndex>> {
+                if id == 0 {
+                    return None;
+                }
+                match self.nodes[id as usize] {
+                    SegNode::Leaf { slot, count, .. } => (count > 2).then_some(slot),
+                    SegNode::Branch { first_overflow, .. } => first_overflow,
+                }
+            }
+
+            fn build_leaf(
+                &mut self,
+                rank: usize,
+                entries: &[LeafSlotEntry],
+                depth: u32,
+                prefix: u32,
+            ) -> u32 {
+                if entries.is_empty() {
+                    return 0;
+                }
+                if depth == 0 {
+                    let (_, slot, count, base, dual) = entries[0];
+                    return self.alloc(SegNode::Leaf {
+                        rank,
+                        slot,
+                        count,
+                        base,
+                        dual,
+                    });
+                }
+                let mid = prefix | (1u32 << (depth - 1));
+                let split = entries.partition_point(|&(id, _, _, _, _)| id < mid);
+                let left = self.build_leaf(rank, &entries[..split], depth - 1, prefix);
+                let right = self.build_leaf(rank, &entries[split..], depth - 1, mid);
+                let first_overflow = self
+                    .first_overflow(left)
+                    .or_else(|| self.first_overflow(right));
+                self.alloc(SegNode::Branch {
+                    left,
+                    right,
+                    first_overflow,
+                })
+            }
+
+            fn merge_pair(&mut self, a: u32, b: u32, depth: u32, mode: OccurrenceMerge) -> u32 {
+                if a == 0 {
+                    return b;
+                }
+                if b == 0 {
+                    return a;
+                }
+                if matches!(mode, OccurrenceMerge::Alternatives) && a == b {
+                    return a;
+                }
+                let cached = match mode {
+                    OccurrenceMerge::Product => self.product_memo.get(&(a, b)).copied(),
+                    OccurrenceMerge::Alternatives => self.alt_memo.get(&(a, b)).copied(),
+                };
+                if let Some(id) = cached {
+                    return id;
+                }
+                let merged = if depth == 0 {
+                    let (
+                        SegNode::Leaf {
+                            rank: r1,
+                            slot: s1,
+                            count: c1,
+                            base: b1,
+                            dual: d1,
+                        },
+                        SegNode::Leaf {
+                            rank: r2,
+                            slot: s2,
+                            count: c2,
+                            base: b2,
+                            dual: d2,
+                        },
+                    ) = (self.nodes[a as usize], self.nodes[b as usize])
+                    else {
+                        unreachable!("zero depth holds leaves");
+                    };
+                    let (rank, slot) = if r2 < r1 { (r2, s2) } else { (r1, s1) };
+                    let (count, base, dual) = if matches!(mode, OccurrenceMerge::Alternatives) {
+                        (c1.max(c2), b1.max(b2), d1.max(d2))
+                    } else {
+                        (
+                            c1.saturating_add(c2).min(3),
+                            b1.saturating_add(b2).min(3),
+                            d1.saturating_add(d2).min(3),
+                        )
+                    };
+                    if matches!(mode, OccurrenceMerge::Alternatives) {
+                        if rank == r1 && slot == s1 && count == c1 && base == b1 && dual == d1 {
+                            self.alt_memo.insert((a, b), a);
+                            return a;
+                        }
+                        if rank == r2 && slot == s2 && count == c2 && base == b2 && dual == d2 {
+                            self.alt_memo.insert((a, b), b);
+                            return b;
+                        }
+                    }
+                    self.alloc(SegNode::Leaf {
+                        rank,
+                        slot,
+                        count,
+                        base,
+                        dual,
+                    })
+                } else {
+                    let (
+                        SegNode::Branch {
+                            left: al,
+                            right: ar,
+                            ..
+                        },
+                        SegNode::Branch {
+                            left: bl,
+                            right: br,
+                            ..
+                        },
+                    ) = (self.nodes[a as usize], self.nodes[b as usize])
+                    else {
+                        unreachable!("non-zero depth holds branches");
+                    };
+                    let left = self.merge_pair(al, bl, depth - 1, mode);
+                    let right = self.merge_pair(ar, br, depth - 1, mode);
+                    if matches!(mode, OccurrenceMerge::Alternatives) {
+                        if left == al && right == ar {
+                            self.alt_memo.insert((a, b), a);
+                            return a;
+                        }
+                        if left == bl && right == br {
+                            self.alt_memo.insert((a, b), b);
+                            return b;
+                        }
+                    }
+                    let first_overflow = self
+                        .first_overflow(left)
+                        .or_else(|| self.first_overflow(right));
+                    self.alloc(SegNode::Branch {
+                        left,
+                        right,
+                        first_overflow,
+                    })
+                };
+                match mode {
+                    OccurrenceMerge::Product => {
+                        self.product_memo.insert((a, b), merged);
+                    }
+                    OccurrenceMerge::Alternatives => {
+                        self.alt_memo.insert((a, b), merged);
+                    }
+                }
+                merged
+            }
+        }
+
+        let (in_degree, topo) = Self::collect_flat_dag(&root);
+        let mut key_slots = Vec::<Slot<LibraryRep, AbstractIndex>>::new();
+        let mut flat_kids = AHashMap::<usize, Vec<&Arc<OccurrenceExpr>>>::new();
+        let mut remaining_uses = AHashMap::<usize, usize>::with_capacity(topo.len());
+        remaining_uses.insert(Arc::as_ptr(&root) as usize, 1);
+        for &node in &topo {
+            match node.as_ref() {
+                OccurrenceExpr::Leaf(leaf) => {
+                    selected_pair |= leaf.selected_pair;
+                    key_slots.extend(leaf.indices.iter().copied());
+                }
+                OccurrenceExpr::Product(_) | OccurrenceExpr::Alternatives(_) => {
+                    let kids = Self::flattened_children(node, &in_degree);
+                    for &child in &kids {
+                        *remaining_uses
+                            .entry(Arc::as_ptr(child) as usize)
+                            .or_default() += 1;
+                    }
+                    flat_kids.insert(Arc::as_ptr(node) as usize, kids);
+                }
+            }
+        }
+        key_slots.sort_unstable_by(Self::compare);
+        key_slots.dedup_by(|left, right| Self::compare(left, right).is_eq());
+        if key_slots.is_empty() {
+            let overflow = topo.iter().find_map(|node| match node.as_ref() {
+                OccurrenceExpr::Leaf(leaf) => leaf.overflow,
+                _ => None,
+            });
+            return Self {
+                overflow,
+                selected_pair,
+                expr: Some(root),
+                ..Self::default()
+            };
+        }
+        let bit_depth = if key_slots.len() <= 1 {
+            0
+        } else {
+            usize::BITS - (key_slots.len() - 1).leading_zeros()
+        };
+
+        let mut arena = SummaryArena::new();
+        let mut next_rank = 0usize;
+        let mut summaries = AHashMap::<usize, NodeSummary>::with_capacity(topo.len());
+        for &node in &topo {
+            let ptr = Arc::as_ptr(node) as usize;
+            let summary = match node.as_ref() {
+                OccurrenceExpr::Leaf(leaf) => {
+                    let rank = next_rank;
+                    next_rank += 1;
+                    let entries = leaf
+                        .oriented_entries()
+                        .map(|(slot, total, base, dual)| {
+                            let key_id = key_slots
+                                .binary_search_by(|probe| Self::compare(probe, &slot))
+                                .expect("registered leaf key")
+                                as u32;
+                            (
+                                key_id,
+                                slot,
+                                total.min(3) as u8,
+                                base.min(3) as u8,
+                                dual.min(3) as u8,
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    let tree = arena.build_leaf(rank, &entries, bit_depth, 0);
+                    NodeSummary {
+                        tree,
+                        overflow: leaf.overflow.map(|slot| (rank, slot)),
+                    }
+                }
+                OccurrenceExpr::Product(_) | OccurrenceExpr::Alternatives(_) => {
+                    let mode = if matches!(node.as_ref(), OccurrenceExpr::Product(_)) {
+                        OccurrenceMerge::Product
+                    } else {
+                        OccurrenceMerge::Alternatives
+                    };
+                    let mut overflow: Option<(usize, Slot<LibraryRep, AbstractIndex>)> = None;
+                    let mut current_level = flat_kids[&ptr]
+                        .iter()
+                        .map(|child| {
+                            let cptr = Arc::as_ptr(child) as usize;
+                            let rem = remaining_uses.get_mut(&cptr).expect("counted child");
+                            *rem -= 1;
+                            let part = if *rem == 0 {
+                                summaries.remove(&cptr).expect("evaluated child")
+                            } else {
+                                summaries[&cptr]
+                            };
+                            if let Some((rank, slot)) = part.overflow
+                                && overflow.is_none_or(|(best_rank, _)| rank < best_rank)
+                            {
+                                overflow = Some((rank, slot));
+                            }
+                            part.tree
+                        })
+                        .collect::<Vec<_>>();
+                    while current_level.len() > 1 {
+                        let mut next_level = Vec::with_capacity(current_level.len().div_ceil(2));
+                        let mut iter = current_level.into_iter();
+                        while let Some(left) = iter.next() {
+                            if let Some(right) = iter.next() {
+                                next_level.push(arena.merge_pair(left, right, bit_depth, mode));
+                            } else {
+                                next_level.push(left);
+                            }
+                        }
+                        current_level = next_level;
+                    }
+                    let tree = current_level.pop().unwrap_or(0);
+                    let node_rank = next_rank;
+                    next_rank += 1;
+                    if overflow.is_none()
+                        && let Some(slot) = arena.first_overflow(tree)
+                    {
+                        overflow = Some((node_rank, slot));
+                    }
+                    NodeSummary { tree, overflow }
+                }
+            };
+            summaries.insert(ptr, summary);
+        }
+
+        let root_summary = summaries
+            .remove(&(Arc::as_ptr(&root) as usize))
+            .expect("evaluated root");
+        let mut indices = Vec::with_capacity(key_slots.len());
+        let mut dummies: SubSet<SlotIndex> = iter::empty().collect();
+        let mut orientations = Vec::with_capacity(key_slots.len());
+        let mut overflow = root_summary.overflow.map(|(_, slot)| slot);
+        if root_summary.tree != 0 {
+            let mut stack = vec![root_summary.tree];
+            while let Some(id) = stack.pop() {
+                if id == 0 {
+                    continue;
+                }
+                match arena.nodes[id as usize] {
+                    SegNode::Leaf {
+                        slot,
+                        count,
+                        base,
+                        dual,
+                        ..
+                    } => {
+                        indices.push(slot);
+                        dummies.push(count >= 2);
+                        orientations.push((base.min(3)) | ((dual.min(3)) << 2));
+                        if count > 2 {
+                            overflow.get_or_insert(slot);
+                        }
+                    }
+                    SegNode::Branch { left, right, .. } => {
+                        stack.push(right);
+                        stack.push(left);
+                    }
+                }
+            }
+        }
+        Self {
+            indices,
+            dummies,
+            orientations,
+            overflow,
+            selected_pair,
+            expr: Some(root),
+        }
+    }
+
+    pub(super) fn from_raw_entries(
+        mut entries: Vec<(Slot<LibraryRep, AbstractIndex>, usize, usize, usize)>,
+        mode: OccurrenceMerge,
+        mut overflow: Option<Slot<LibraryRep, AbstractIndex>>,
+        selected_pair: bool,
+    ) -> Self {
+        entries.retain(|&(_, count, base, dual)| count != 0 || base != 0 || dual != 0);
+        if entries.is_empty() {
+            return Self {
+                overflow,
+                selected_pair,
+                ..Self::default()
+            };
+        }
+        if !entries
+            .windows(2)
+            .all(|pair| Self::compare(&pair[0].0, &pair[1].0).is_lt())
+        {
+            entries.sort_by(|left, right| Self::compare(&left.0, &right.0));
+        }
+        let mut indices = Vec::with_capacity(entries.len());
+        let mut dummies: SubSet<SlotIndex> = iter::empty().collect();
+        let mut orientations = Vec::with_capacity(entries.len());
+        let mut iter = entries.into_iter().peekable();
+        while let Some((slot, mut count, mut base, mut dual)) = iter.next() {
+            while let Some(&(_, next_count, next_base, next_dual)) = iter
+                .peek()
+                .filter(|&&(next_slot, _, _, _)| Self::compare(&slot, &next_slot).is_eq())
+            {
+                let _ = iter.next();
+                if matches!(mode, OccurrenceMerge::Alternatives) {
+                    count = count.max(next_count);
+                    base = base.max(next_base);
+                    dual = dual.max(next_dual);
+                } else {
+                    count = count.saturating_add(next_count);
+                    base = base.saturating_add(next_base);
+                    dual = dual.saturating_add(next_dual);
+                }
+            }
+            indices.push(slot);
+            dummies.push(count >= 2);
+            orientations.push((base.min(3) as u8) | ((dual.min(3) as u8) << 2));
+            if count > 2 {
+                overflow.get_or_insert(slot);
+            }
+        }
+        Self {
+            indices,
+            dummies,
+            orientations,
+            overflow,
+            selected_pair,
+            expr: None,
+        }
+    }
+
+    fn build_product_expr<'a>(
+        factors: impl IntoIterator<Item = &'a Self>,
+    ) -> Option<Arc<OccurrenceExpr>> {
+        let factors = factors.into_iter().collect::<Vec<_>>();
+        if factors.iter().all(|factor| factor.expr.is_none()) {
+            return None;
+        }
+        let mut flat_factors = Vec::new();
+        let mut children = Vec::new();
+        for factor in factors {
+            if let Some(expr) = &factor.expr {
+                if Arc::strong_count(expr) == 1
+                    && let OccurrenceExpr::Product(inner) = expr.as_ref()
+                    && inner.len() <= 8
+                {
+                    children.extend(inner.iter().cloned());
+                } else {
+                    children.push(Arc::clone(expr));
+                }
+            } else if !factor.is_empty() || factor.overflow.is_some() {
+                flat_factors.push(factor);
+            }
+        }
+        if !flat_factors.is_empty() {
+            let flat = Self::merge_many_flat(flat_factors, OccurrenceMerge::Product);
+            children.push(Arc::new(OccurrenceExpr::Leaf(flat)));
+        }
+        match children.len() {
+            0 => None,
+            1 => {
+                let only = children.pop().expect("singleton");
+                if matches!(only.as_ref(), OccurrenceExpr::Leaf(_)) {
+                    None
+                } else {
+                    Some(only)
+                }
+            }
+            _ => Some(Arc::new(OccurrenceExpr::Product(children))),
+        }
+    }
+
+    fn build_alternatives_expr<'a>(
+        branches: impl IntoIterator<Item = &'a Self>,
+    ) -> Option<Arc<OccurrenceExpr>> {
+        let branches = branches.into_iter().collect::<Vec<_>>();
+        let mut flat_leaves = Vec::<Self>::new();
+        let mut complex_nodes = Vec::<Arc<OccurrenceExpr>>::new();
+        let mut seen_complex = AHashSet::<usize>::with_capacity(branches.len());
+        for branch in branches {
+            match branch.expr.as_ref() {
+                None => flat_leaves.push(branch.without_expr()),
+                Some(expr) => {
+                    if Arc::strong_count(expr) == 1
+                        && let OccurrenceExpr::Alternatives(inner) = expr.as_ref()
+                        && inner.len() <= 8
+                    {
+                        for child in inner {
+                            if Arc::strong_count(child) == 1
+                                && let OccurrenceExpr::Leaf(leaf) = child.as_ref()
+                                && leaf.indices.len() <= 8
+                            {
+                                flat_leaves.push(leaf.without_expr());
+                            } else if seen_complex.insert(Arc::as_ptr(child) as usize) {
+                                complex_nodes.push(Arc::clone(child));
+                            }
+                        }
+                    } else if seen_complex.insert(Arc::as_ptr(expr) as usize) {
+                        complex_nodes.push(Arc::clone(expr));
+                    }
+                }
+            }
+        }
+        if flat_leaves.len() <= 16 {
+            let mut pruned = Vec::<Self>::with_capacity(flat_leaves.len());
+            for candidate in flat_leaves {
+                if pruned
+                    .iter()
+                    .any(|existing| candidate.is_bounded_by(existing))
+                {
+                    continue;
+                }
+                pruned.retain(|existing| !existing.is_bounded_by(&candidate));
+                pruned.push(candidate);
+            }
+            flat_leaves = pruned;
+        }
+        if complex_nodes.is_empty() && flat_leaves.len() <= 1 {
+            return None;
+        }
+        let mut children = Vec::with_capacity(flat_leaves.len() + complex_nodes.len());
+        children.extend(
+            flat_leaves
+                .into_iter()
+                .map(|leaf| Arc::new(OccurrenceExpr::Leaf(leaf))),
+        );
+        children.extend(complex_nodes);
+        if children.len() == 1 {
+            let only = children.pop().expect("singleton");
+            if matches!(only.as_ref(), OccurrenceExpr::Leaf(_)) {
+                None
+            } else {
+                Some(only)
+            }
+        } else {
+            Some(Arc::new(OccurrenceExpr::Alternatives(children)))
+        }
+    }
+
+    pub(super) fn set_product_expr<'a>(&mut self, factors: impl IntoIterator<Item = &'a Self>) {
+        self.expr = Self::build_product_expr(factors);
+    }
+
+    fn merge_many_flat<'a>(
+        items: impl IntoIterator<Item = &'a Self>,
+        mode: OccurrenceMerge,
+    ) -> Self {
+        let mut entries = Vec::new();
+        let mut overflow = None;
+        let mut selected_pair = false;
+        for item in items {
+            overflow = overflow.or(item.overflow);
+            selected_pair |= item.selected_pair;
+            entries.extend(item.oriented_entries());
+        }
+        Self::from_raw_entries(entries, mode, overflow, selected_pair)
+    }
+
+    pub(super) fn merge_many(items: impl IntoIterator<Item = Self>, mode: OccurrenceMerge) -> Self {
+        let mut items = items.into_iter().collect::<Vec<_>>();
+        match items.len() {
+            0 => return Self::default(),
+            1 => return items.pop().expect("singleton"),
+            2 => {
+                let right = items.pop().expect("right");
+                let left = items.pop().expect("left");
+                return left.merge(&right, mode);
+            }
+            _ => {}
+        }
+        let mut result = Self::merge_many_flat(items.iter(), mode);
+        result.expr = match mode {
+            OccurrenceMerge::Product => Self::build_product_expr(items.iter()),
+            OccurrenceMerge::Alternatives => Self::build_alternatives_expr(items.iter()),
+        };
+        result
+    }
+
+    fn transform_expr<E>(
+        &self,
+        leaf_fn: &mut impl FnMut(&Self) -> Result<Self, E>,
+    ) -> Result<Self, E> {
+        let Some(root) = &self.expr else {
+            return leaf_fn(self);
+        };
+        let (in_degree, topo) = Self::collect_flat_dag(root);
+        let mut flat_kids = AHashMap::<usize, Vec<&Arc<OccurrenceExpr>>>::new();
+        let mut remaining_uses = AHashMap::<usize, usize>::with_capacity(topo.len());
+        remaining_uses.insert(Arc::as_ptr(root) as usize, 1);
+        for &node in &topo {
+            if matches!(
+                node.as_ref(),
+                OccurrenceExpr::Product(_) | OccurrenceExpr::Alternatives(_)
+            ) {
+                let kids = Self::flattened_children(node, &in_degree);
+                for &child in &kids {
+                    *remaining_uses
+                        .entry(Arc::as_ptr(child) as usize)
+                        .or_default() += 1;
+                }
+                flat_kids.insert(Arc::as_ptr(node) as usize, kids);
+            }
+        }
+        let mut values = AHashMap::<usize, BuiltOccurrenceExpr>::with_capacity(topo.len());
+        for &node in &topo {
+            let ptr = Arc::as_ptr(node) as usize;
+            let evaluated = match node.as_ref() {
+                OccurrenceExpr::Leaf(leaf) => BuiltOccurrenceExpr::from_occurrences(leaf_fn(leaf)?),
+                OccurrenceExpr::Product(_) | OccurrenceExpr::Alternatives(_) => {
+                    let mode = if matches!(node.as_ref(), OccurrenceExpr::Product(_)) {
+                        OccurrenceMerge::Product
+                    } else {
+                        OccurrenceMerge::Alternatives
+                    };
+                    let parts = flat_kids[&ptr]
+                        .iter()
+                        .map(|child| {
+                            let cptr = Arc::as_ptr(child) as usize;
+                            let rem = remaining_uses.get_mut(&cptr).expect("counted child");
+                            *rem -= 1;
+                            if *rem == 0 {
+                                values.remove(&cptr).expect("evaluated child")
+                            } else {
+                                values[&cptr].clone()
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    BuiltOccurrenceExpr::combine(parts, mode)
+                }
+            };
+            let shared = remaining_uses.get(&ptr).copied().unwrap_or(0) > 1;
+            values.insert(ptr, evaluated.share_if_needed(shared));
+        }
+        let mut result = values
+            .remove(&(Arc::as_ptr(root) as usize))
+            .expect("evaluated root")
+            .into_occurrences();
+        result.selected_pair |= self.selected_pair;
+        Ok(result)
+    }
+
+    fn without_open_ports(&self) -> Result<Self, TensorCompositionError> {
+        self.transform_expr(&mut |leaf| {
+            let mut entries = Vec::with_capacity(leaf.indices.len());
+            for (slot, count, base, dual) in leaf.oriented_entries() {
+                if !CookSettings::index_has_open_port(slot.aind())
+                    .map_err(TensorCompositionError::from)?
+                {
+                    entries.push((slot, count, base, dual));
+                }
+            }
+            Ok(Self::from_raw_entries(
+                entries,
+                OccurrenceMerge::Product,
+                None,
+                leaf.selected_pair,
+            ))
+        })
     }
 
     /// Combine admitted construction metadata without inspecting result syntax.
@@ -924,47 +2095,53 @@ impl ExplicitIndexOccurrences {
             result.validate()?;
             return Ok(result);
         }
-        let mut result = Self::default();
+        let mut factors = Vec::with_capacity(sources.len());
+        let mut owned = Vec::new();
         for source in sources {
-            let positional = source.structure.has_unresolved_ports();
-            let observed = source.explicit_index_occurrences()?;
-            if positional {
-                let mut explicit = Self {
-                    selected_pair: observed.selected_pair,
-                    ..Self::default()
-                };
-                for (slot, count, base, dual) in observed.oriented_entries() {
-                    if !CookSettings::index_has_open_port(slot.aind())
-                        .map_err(TensorCompositionError::from)?
-                    {
-                        explicit.add_oriented(slot, count, base, dual);
-                    }
-                }
-                result.append(&explicit);
-            } else {
-                result.append(observed);
+            if source.structure.has_unresolved_ports() {
+                owned.push(source.explicit_index_occurrences()?.without_open_ports()?);
             }
         }
+        let mut owned_iter = owned.into_iter();
+        for source in sources {
+            if source.structure.has_unresolved_ports() {
+                factors.push(owned_iter.next().expect("filtered positional factor"));
+            } else {
+                factors.push(source.explicit_index_occurrences()?.clone());
+            }
+        }
+        let result = Self::merge_many(factors, OccurrenceMerge::Product);
         result.validate()?;
         Ok(result)
     }
 
     /// Seed explicitly declared public ports, including the nominal ports of zero.
     pub(crate) fn from_interface(interface: &PartialStructure) -> Self {
-        let mut result = Self::default();
+        let mut entries = Vec::with_capacity(interface.logical_slots().len());
         for slot in interface.logical_slots() {
             if let PartialIndex::Explicit(index) = slot.aind {
-                result.add(slot.rep().slot(index), 1);
+                let explicit = slot.rep().slot(index);
+                let (base, dual) = if !explicit.rep().rep.is_base() {
+                    (0, 1)
+                } else {
+                    (1, 0)
+                };
+                entries.push((explicit, 1, base, dual));
             }
         }
-        result
+        Self::from_raw_entries(entries, OccurrenceMerge::Product, None, false)
     }
 
     /// Export only identities which can meet the surrounding multiplicative scope.
     pub(crate) fn scoped(&self, interface: &PartialStructure) -> Self {
         let boundary = Self::from_interface(interface);
-        let mut result = self.clone();
-        result.retain(|slot| boundary.count(*slot) != 0);
+        let mut result = self
+            .transform_expr(&mut |leaf| {
+                let mut filtered = leaf.without_expr();
+                filtered.retain_flat(&mut |slot| boundary.count(*slot) != 0);
+                Ok::<_, Infallible>(filtered)
+            })
+            .expect("infallible");
         result.branch_max(&boundary);
         result
     }
@@ -987,10 +2164,17 @@ impl ExplicitIndexOccurrences {
             Slot<LibraryRep, AbstractIndex>,
         ) -> Result<Slot<LibraryRep, AbstractIndex>, E>,
     ) -> Result<Self, E> {
-        let mut result = Self {
-            selected_pair: self.selected_pair,
-            ..Self::default()
-        };
+        self.transform_expr(&mut |leaf| leaf.mapped_flat(&mut map))
+    }
+
+    fn mapped_flat<E>(
+        &self,
+        map: &mut impl FnMut(
+            Slot<LibraryRep, AbstractIndex>,
+        ) -> Result<Slot<LibraryRep, AbstractIndex>, E>,
+    ) -> Result<Self, E> {
+        let mut fixed_entries = Vec::with_capacity(self.indices.len() * 2);
+        let mut slot_factors = Vec::<Self>::new();
         for (slot, total, base, dual) in self.oriented_entries() {
             let representation = slot.rep().base();
             let mapped_base = if base != 0 {
@@ -1006,33 +2190,2239 @@ impl ExplicitIndexOccurrences {
             match (mapped_base, mapped_dual) {
                 (Some(left), Some(right)) if Self::compare(&left, &right).is_eq() => {
                     let mut bounds = [0usize; 2];
-                    for (slot, count) in [(left, base), (right, dual)] {
-                        let orientation = usize::from(!slot.rep().rep.is_base());
+                    for (mapped_slot, count) in [(left, base), (right, dual)] {
+                        let orientation = usize::from(!mapped_slot.rep().rep.is_base());
                         bounds[orientation] = bounds[orientation].saturating_add(count).min(total);
                     }
-                    let representative = if !slot.rep().rep.is_base() {
-                        right
+                    let mapped_rep = left.rep().base();
+                    let representative = if bounds[0] != 0 {
+                        mapped_rep.slot(left.aind())
                     } else {
-                        left
+                        mapped_rep.dual().slot(left.aind())
                     };
-                    result.add_oriented(representative, total, bounds[0], bounds[1]);
+                    fixed_entries.push((representative, total, bounds[0], bounds[1]));
+                }
+                (Some(left), Some(right)) if base.saturating_add(dual) > total => {
+                    let target_sum = total.min(base.saturating_add(dual));
+                    let min_b = target_sum.saturating_sub(dual);
+                    let max_b = base.min(target_sum);
+                    let mut choices = Vec::with_capacity(max_b - min_b + 1);
+                    for u_b in min_b..=max_b {
+                        let u_d = target_sum - u_b;
+                        let mut branch_entries = Vec::with_capacity(2);
+                        for (mapped_slot, count) in [(left, u_b), (right, u_d)] {
+                            if count > 0 {
+                                let (b, d) = if !mapped_slot.rep().rep.is_base() {
+                                    (0, count)
+                                } else {
+                                    (count, 0)
+                                };
+                                branch_entries.push((mapped_slot, count, b, d));
+                            }
+                        }
+                        choices.push(Self::from_raw_entries(
+                            branch_entries,
+                            OccurrenceMerge::Product,
+                            None,
+                            false,
+                        ));
+                    }
+                    slot_factors.push(Self::merge_many(choices, OccurrenceMerge::Alternatives));
                 }
                 (left, right) => {
-                    if let Some(slot) = left {
-                        result.add(slot, base);
-                    }
-                    if let Some(slot) = right {
-                        result.add(slot, dual);
+                    for (mapped_slot, count) in [(left, base), (right, dual)] {
+                        if let Some(mapped_slot) = mapped_slot
+                            && count > 0
+                        {
+                            let (b, d) = if !mapped_slot.rep().rep.is_base() {
+                                (0, count)
+                            } else {
+                                (count, 0)
+                            };
+                            fixed_entries.push((mapped_slot, count, b, d));
+                        }
                     }
                 }
             }
         }
-        Ok(result)
+        let fixed = Self::from_raw_entries(
+            fixed_entries,
+            OccurrenceMerge::Product,
+            None,
+            self.selected_pair,
+        );
+        if slot_factors.is_empty() {
+            Ok(fixed)
+        } else {
+            if !fixed.is_empty() || fixed.selected_pair || fixed.overflow.is_some() {
+                slot_factors.push(fixed);
+            }
+            Ok(Self::merge_many(slot_factors, OccurrenceMerge::Product))
+        }
+    }
+
+    fn oriented_counts(&self, slot: Slot<LibraryRep, AbstractIndex>) -> (usize, usize, usize) {
+        self.indices
+            .binary_search_by(|candidate| Self::compare(candidate, &slot))
+            .ok()
+            .map_or((0, 0, 0), |position| {
+                let count = if self
+                    .overflow
+                    .is_some_and(|overflow| Self::compare(&overflow, &slot).is_eq())
+                {
+                    3
+                } else {
+                    1 + usize::from(self.dummies[SlotIndex(position)])
+                };
+                let bounds = self.orientations[position];
+                (
+                    count,
+                    usize::from(bounds & 3),
+                    usize::from((bounds >> 2) & 3),
+                )
+            })
+    }
+
+    /// Partition unwritten entries of a single branch over its surviving `written`
+    /// counterpart into multiplicative counts (`s_total > w_total`) and alternative
+    /// orientation bounds (`s_total == w_total`), scoping every unwritten dummy.
+    pub(crate) fn excess_over(
+        &self,
+        written: &Self,
+        scope: Symbol,
+        select: impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
+    ) -> (Self, Self) {
+        let mut product_entries = Vec::new();
+        let mut alt_entries = Vec::new();
+        for (slot, s_total, s_base, s_dual) in self.oriented_entries() {
+            let (w_total, w_base, w_dual) = written.oriented_counts(slot);
+            let extra_total = s_total.saturating_sub(w_total);
+            let mut extra_base = s_base.saturating_sub(w_base);
+            let extra_dual = s_dual.saturating_sub(w_dual);
+            if extra_total > 0 && extra_base == 0 && extra_dual == 0 {
+                extra_base = extra_total;
+            }
+            if extra_total == 0 && extra_base == 0 && extra_dual == 0 {
+                continue;
+            }
+            let representation = slot.rep().base();
+            let scoped_aind = if matches!(slot.aind(), AbstractIndex::Open { .. })
+                || !select(representation.slot(slot.aind()))
+            {
+                slot.aind()
+            } else {
+                slot.aind().scoped(scope)
+            };
+            let representative = if extra_base != 0 {
+                representation.slot(scoped_aind)
+            } else {
+                representation.dual().slot(scoped_aind)
+            };
+            if extra_total > 0 {
+                product_entries.push((
+                    representative,
+                    extra_total,
+                    extra_base.min(extra_total),
+                    extra_dual.min(extra_total),
+                ));
+                if extra_base > extra_total || extra_dual > extra_total {
+                    let alt_total = extra_total.max(extra_base).max(extra_dual);
+                    alt_entries.push((representative, alt_total, extra_base, extra_dual));
+                }
+            } else {
+                alt_entries.push((
+                    representative,
+                    extra_base.max(extra_dual),
+                    extra_base,
+                    extra_dual,
+                ));
+            }
+        }
+        (
+            Self::from_raw_entries(product_entries, OccurrenceMerge::Product, None, false),
+            Self::from_raw_entries(
+                alt_entries,
+                OccurrenceMerge::Product,
+                None,
+                self.selected_pair,
+            ),
+        )
+    }
+
+    /// Scope every non-external dummy use while preserving factored additive
+    /// choices across fibres (`Alternatives` / `Product` DAG structure), so
+    /// subsequent renamings or outer scope wrappings never conflate mutually
+    /// exclusive branch occurrences into simultaneous product occurrences.
+    #[cfg(all(test, feature = "bincode"))]
+    pub(crate) fn scoped_dummies<S: BuildHasher>(
+        &self,
+        external_counts: &HashMap<Slot<LibraryRep, AbstractIndex>, usize, S>,
+        scope: Symbol,
+    ) -> Self {
+        self.scoped_dummies_matching(external_counts, scope, |_| true)
+    }
+
+    pub(crate) fn scoped_dummies_matching<S: BuildHasher>(
+        &self,
+        external_counts: &HashMap<Slot<LibraryRep, AbstractIndex>, usize, S>,
+        scope: Symbol,
+        select: impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
+    ) -> Self {
+        let Some(root) = &self.expr else {
+            return self.scoped_dummies_with(
+                |slot| external_counts.get(&slot).copied().unwrap_or(0),
+                scope,
+                &select,
+            );
+        };
+        if external_counts.is_empty() {
+            return self
+                .mapped(|slot| {
+                    Ok::<_, Infallible>(
+                        if matches!(slot.aind(), AbstractIndex::Open { .. })
+                            || !select(slot.rep().base().slot(slot.aind()))
+                        {
+                            slot
+                        } else {
+                            slot.rep().slot(slot.aind().scoped(scope))
+                        },
+                    )
+                })
+                .expect("infallible");
+        }
+
+        let mut split_external = BTreeSet::<OrientedKey>::new();
+        for (&slot, &ext) in external_counts {
+            if ext == 0 || !select(slot.rep().base().slot(slot.aind())) {
+                continue;
+            }
+            let (_, agg_base, agg_dual) = self.oriented_counts(slot);
+            let agg = if !slot.rep().rep.is_base() {
+                agg_dual
+            } else {
+                agg_base
+            };
+            if agg > ext {
+                split_external.insert(OrientedKey(slot));
+            }
+        }
+        if split_external.is_empty() {
+            return self
+                .transform_expr(&mut |leaf| {
+                    Ok::<_, Infallible>(leaf.scoped_dummies_with(
+                        |slot| external_counts.get(&slot).copied().unwrap_or(0),
+                        scope,
+                        &select,
+                    ))
+                })
+                .expect("infallible");
+        }
+
+        let split_slots = split_external.into_iter().collect::<Vec<_>>();
+        let bit_depth = if split_slots.len() <= 1 {
+            0
+        } else {
+            usize::BITS - (split_slots.len() - 1).leading_zeros()
+        };
+
+        #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+        struct BoundsRef {
+            id: u32,
+            zero_min: bool,
+        }
+
+        impl BoundsRef {
+            const EMPTY: Self = Self {
+                id: 0,
+                zero_min: false,
+            };
+
+            fn with_zero_min(self) -> Self {
+                if self.id == 0 {
+                    Self::EMPTY
+                } else {
+                    Self {
+                        id: self.id,
+                        zero_min: true,
+                    }
+                }
+            }
+        }
+
+        #[derive(Clone, Copy, Eq, Hash, PartialEq)]
+        enum BoundsKey {
+            Leaf { min_u: u8, max_u: u8 },
+            Branch { left: BoundsRef, right: BoundsRef },
+        }
+
+        #[derive(Clone, Copy)]
+        enum BoundsNode {
+            Leaf {
+                min_u: u8,
+                max_u: u8,
+            },
+            Branch {
+                left: BoundsRef,
+                right: BoundsRef,
+                var_count: u32,
+                any_count: u32,
+            },
+        }
+
+        type BoundsPair = (BoundsRef, BoundsRef);
+
+        struct BoundsArena {
+            nodes: Vec<BoundsNode>,
+            interned: AHashMap<BoundsKey, u32>,
+            alt_memo: AHashMap<BoundsPair, BoundsRef>,
+            prod_memo: AHashMap<BoundsPair, BoundsRef>,
+            var_union_memo: AHashMap<BoundsPair, BoundsRef>,
+            mask_memo: AHashMap<BoundsPair, BoundsRef>,
+            overlap_memo: AHashMap<BoundsPair, bool>,
+        }
+
+        impl BoundsArena {
+            fn new() -> Self {
+                Self {
+                    nodes: vec![BoundsNode::Branch {
+                        left: BoundsRef::EMPTY,
+                        right: BoundsRef::EMPTY,
+                        var_count: 0,
+                        any_count: 0,
+                    }],
+                    interned: AHashMap::new(),
+                    alt_memo: AHashMap::new(),
+                    prod_memo: AHashMap::new(),
+                    var_union_memo: AHashMap::new(),
+                    mask_memo: AHashMap::new(),
+                    overlap_memo: AHashMap::new(),
+                }
+            }
+
+            fn var_count(&self, bref: BoundsRef) -> u32 {
+                if bref.id == 0 {
+                    return 0;
+                }
+                match self.nodes[bref.id as usize] {
+                    BoundsNode::Leaf { min_u, max_u } => {
+                        u32::from((if bref.zero_min { 0 } else { min_u }) < max_u)
+                    }
+                    BoundsNode::Branch {
+                        var_count,
+                        any_count,
+                        ..
+                    } => {
+                        if bref.zero_min {
+                            any_count
+                        } else {
+                            var_count
+                        }
+                    }
+                }
+            }
+
+            fn any_count(&self, bref: BoundsRef) -> u32 {
+                if bref.id == 0 {
+                    return 0;
+                }
+                match self.nodes[bref.id as usize] {
+                    BoundsNode::Leaf { .. } => 1,
+                    BoundsNode::Branch { any_count, .. } => any_count,
+                }
+            }
+
+            fn alloc_leaf(&mut self, min_u: u8, max_u: u8) -> BoundsRef {
+                if max_u == 0 {
+                    return BoundsRef::EMPTY;
+                }
+                let key = BoundsKey::Leaf { min_u, max_u };
+                if let Some(&id) = self.interned.get(&key) {
+                    return BoundsRef {
+                        id,
+                        zero_min: false,
+                    };
+                }
+                let id = self.nodes.len() as u32;
+                self.nodes.push(BoundsNode::Leaf { min_u, max_u });
+                self.interned.insert(key, id);
+                BoundsRef {
+                    id,
+                    zero_min: false,
+                }
+            }
+
+            fn alloc_branch(&mut self, left: BoundsRef, right: BoundsRef) -> BoundsRef {
+                if left.id == 0 && right.id == 0 {
+                    return BoundsRef::EMPTY;
+                }
+                let key = BoundsKey::Branch { left, right };
+                if let Some(&id) = self.interned.get(&key) {
+                    return BoundsRef {
+                        id,
+                        zero_min: false,
+                    };
+                }
+                let var_count = self.var_count(left) + self.var_count(right);
+                let any_count = self.any_count(left) + self.any_count(right);
+                let id = self.nodes.len() as u32;
+                self.nodes.push(BoundsNode::Branch {
+                    left,
+                    right,
+                    var_count,
+                    any_count,
+                });
+                self.interned.insert(key, id);
+                BoundsRef {
+                    id,
+                    zero_min: false,
+                }
+            }
+
+            fn leaf_bounds(&self, bref: BoundsRef) -> (u8, u8) {
+                let BoundsNode::Leaf { min_u, max_u } = self.nodes[bref.id as usize] else {
+                    unreachable!("zero depth holds leaves");
+                };
+                (if bref.zero_min { 0 } else { min_u }, max_u)
+            }
+
+            fn branch_children(&self, bref: BoundsRef) -> (BoundsRef, BoundsRef) {
+                let BoundsNode::Branch { left, right, .. } = self.nodes[bref.id as usize] else {
+                    unreachable!("non-zero depth holds branches");
+                };
+                if bref.zero_min {
+                    (left.with_zero_min(), right.with_zero_min())
+                } else {
+                    (left, right)
+                }
+            }
+
+            fn build_leaf(
+                &mut self,
+                entries: &[(u32, u8, u8)],
+                depth: u32,
+                prefix: u32,
+            ) -> BoundsRef {
+                if entries.is_empty() {
+                    return BoundsRef::EMPTY;
+                }
+                if depth == 0 {
+                    let (_, min_u, max_u) = entries[0];
+                    return self.alloc_leaf(min_u, max_u);
+                }
+                let mid = prefix | (1u32 << (depth - 1));
+                let split = entries.partition_point(|&(sid, _, _)| sid < mid);
+                let left = self.build_leaf(&entries[..split], depth - 1, prefix);
+                let right = self.build_leaf(&entries[split..], depth - 1, mid);
+                self.alloc_branch(left, right)
+            }
+
+            fn get_min_max(&self, mut bref: BoundsRef, sid: u32, mut depth: u32) -> (u8, u8) {
+                if bref.id == 0 {
+                    return (0, 0);
+                }
+                while depth > 0 {
+                    if bref.id == 0 {
+                        return (0, 0);
+                    }
+                    let (left, right) = self.branch_children(bref);
+                    depth -= 1;
+                    bref = if (sid >> depth) & 1 == 0 { left } else { right };
+                }
+                if bref.id == 0 {
+                    (0, 0)
+                } else {
+                    self.leaf_bounds(bref)
+                }
+            }
+
+            fn has_common_var(&mut self, a: BoundsRef, b: BoundsRef, depth: u32) -> bool {
+                if self.var_count(a) == 0 || self.var_count(b) == 0 {
+                    return false;
+                }
+                if a == b {
+                    return true;
+                }
+                let pair = if a <= b { (a, b) } else { (b, a) };
+                if let Some(&cached) = self.overlap_memo.get(&pair) {
+                    return cached;
+                }
+                let overlaps = if depth == 0 {
+                    true
+                } else {
+                    let (al, ar) = self.branch_children(a);
+                    let (bl, br) = self.branch_children(b);
+                    self.has_common_var(al, bl, depth - 1) || self.has_common_var(ar, br, depth - 1)
+                };
+                self.overlap_memo.insert(pair, overlaps);
+                overlaps
+            }
+
+            fn merge_var(&mut self, a: BoundsRef, b: BoundsRef, depth: u32) -> BoundsRef {
+                if self.var_count(a) == 0 {
+                    return if self.var_count(b) == 0 {
+                        BoundsRef::EMPTY
+                    } else {
+                        b
+                    };
+                }
+                if self.var_count(b) == 0 || a == b {
+                    return a;
+                }
+                let pair = if a <= b { (a, b) } else { (b, a) };
+                if let Some(&cached) = self.var_union_memo.get(&pair) {
+                    return cached;
+                }
+                let merged = if depth == 0 {
+                    self.alloc_leaf(0, 1)
+                } else {
+                    let (al, ar) = self.branch_children(a);
+                    let (bl, br) = self.branch_children(b);
+                    let left = self.merge_var(al, bl, depth - 1);
+                    let right = self.merge_var(ar, br, depth - 1);
+                    self.alloc_branch(left, right)
+                };
+                self.var_union_memo.insert(pair, merged);
+                merged
+            }
+
+            fn merge_var_many(&mut self, refs: &[BoundsRef], depth: u32) -> BoundsRef {
+                let mut current = refs.to_vec();
+                while current.len() > 1 {
+                    let mut next = Vec::with_capacity(current.len().div_ceil(2));
+                    let mut iter = current.into_iter();
+                    while let Some(left) = iter.next() {
+                        if let Some(right) = iter.next() {
+                            next.push(self.merge_var(left, right, depth));
+                        } else {
+                            next.push(left);
+                        }
+                    }
+                    current = next;
+                }
+                current
+                    .pop()
+                    .filter(|&bref| self.var_count(bref) > 0)
+                    .unwrap_or(BoundsRef::EMPTY)
+            }
+
+            fn mask_to(&mut self, a: BoundsRef, mask: BoundsRef, depth: u32) -> BoundsRef {
+                if a.id == 0 || mask.id == 0 {
+                    return BoundsRef::EMPTY;
+                }
+                let mask = BoundsRef {
+                    id: mask.id,
+                    zero_min: false,
+                };
+                if a.id == mask.id {
+                    return a;
+                }
+                if let Some(&cached) = self.mask_memo.get(&(a, mask)) {
+                    return cached;
+                }
+                let masked = if depth == 0 {
+                    a
+                } else {
+                    let (al, ar) = self.branch_children(a);
+                    let (ml, mr) = self.branch_children(mask);
+                    let left = self.mask_to(al, ml, depth - 1);
+                    let right = self.mask_to(ar, mr, depth - 1);
+                    if left == al && right == ar {
+                        self.mask_memo.insert((a, mask), a);
+                        return a;
+                    }
+                    self.alloc_branch(left, right)
+                };
+                self.mask_memo.insert((a, mask), masked);
+                masked
+            }
+
+            fn merge_alt(&mut self, a: BoundsRef, b: BoundsRef, depth: u32) -> BoundsRef {
+                if a.id == 0 {
+                    return b.with_zero_min();
+                }
+                if b.id == 0 {
+                    return a.with_zero_min();
+                }
+                if a == b {
+                    return a;
+                }
+                if let Some(&cached) = self.alt_memo.get(&(a, b)) {
+                    return cached;
+                }
+                let merged = if depth == 0 {
+                    let (lo1, hi1) = self.leaf_bounds(a);
+                    let (lo2, hi2) = self.leaf_bounds(b);
+                    let (lo, hi) = (lo1.min(lo2), hi1.max(hi2));
+                    if (lo, hi) == (lo1, hi1) {
+                        self.alt_memo.insert((a, b), a);
+                        return a;
+                    }
+                    if (lo, hi) == (lo2, hi2) {
+                        self.alt_memo.insert((a, b), b);
+                        return b;
+                    }
+                    self.alloc_leaf(lo, hi)
+                } else {
+                    let (al, ar) = self.branch_children(a);
+                    let (bl, br) = self.branch_children(b);
+                    let left = self.merge_alt(al, bl, depth - 1);
+                    let right = self.merge_alt(ar, br, depth - 1);
+                    if left == al && right == ar {
+                        self.alt_memo.insert((a, b), a);
+                        return a;
+                    }
+                    if left == bl && right == br {
+                        self.alt_memo.insert((a, b), b);
+                        return b;
+                    }
+                    self.alloc_branch(left, right)
+                };
+                self.alt_memo.insert((a, b), merged);
+                merged
+            }
+
+            fn merge_alt_many(&mut self, refs: &[BoundsRef], depth: u32) -> BoundsRef {
+                let mut current = refs.to_vec();
+                while current.len() > 1 {
+                    let mut next = Vec::with_capacity(current.len().div_ceil(2));
+                    let mut iter = current.into_iter();
+                    while let Some(left) = iter.next() {
+                        if let Some(right) = iter.next() {
+                            next.push(self.merge_alt(left, right, depth));
+                        } else {
+                            next.push(left);
+                        }
+                    }
+                    current = next;
+                }
+                current.pop().unwrap_or(BoundsRef::EMPTY)
+            }
+
+            fn merge_prod(&mut self, a: BoundsRef, b: BoundsRef, depth: u32) -> BoundsRef {
+                if a.id == 0 {
+                    return b;
+                }
+                if b.id == 0 {
+                    return a;
+                }
+                if let Some(&cached) = self.prod_memo.get(&(a, b)) {
+                    return cached;
+                }
+                #[cfg(test)]
+                BOUNDS_PROD_MERGES.with(|count| count.set(count.get() + 1));
+                let merged = if depth == 0 {
+                    let (lo1, hi1) = self.leaf_bounds(a);
+                    let (lo2, hi2) = self.leaf_bounds(b);
+                    self.alloc_leaf(
+                        lo1.saturating_add(lo2).min(3),
+                        hi1.saturating_add(hi2).min(3),
+                    )
+                } else {
+                    let (al, ar) = self.branch_children(a);
+                    let (bl, br) = self.branch_children(b);
+                    let left = self.merge_prod(al, bl, depth - 1);
+                    let right = self.merge_prod(ar, br, depth - 1);
+                    self.alloc_branch(left, right)
+                };
+                self.prod_memo.insert((a, b), merged);
+                merged
+            }
+        }
+
+        #[derive(Clone, Copy, Eq, Hash, PartialEq)]
+        enum ExtNode {
+            Leaf(u8),
+            Branch(u32, u32),
+        }
+
+        type SplitMemoKey = (u32, BoundsRef, BoundsRef);
+
+        struct ExtArena {
+            nodes: Vec<ExtNode>,
+            interned: AHashMap<ExtNode, u32>,
+            restrict_memo: AHashMap<(u32, u32), u32>,
+            split_memo: AHashMap<SplitMemoKey, (u32, u32)>,
+            ambig_memo: AHashMap<SplitMemoKey, Option<u32>>,
+        }
+
+        impl ExtArena {
+            fn new() -> Self {
+                Self {
+                    nodes: vec![ExtNode::Leaf(0)],
+                    interned: AHashMap::new(),
+                    restrict_memo: AHashMap::new(),
+                    split_memo: AHashMap::new(),
+                    ambig_memo: AHashMap::new(),
+                }
+            }
+
+            fn intern(&mut self, node: ExtNode) -> u32 {
+                if matches!(node, ExtNode::Leaf(0) | ExtNode::Branch(0, 0)) {
+                    return 0;
+                }
+                if let Some(&id) = self.interned.get(&node) {
+                    return id;
+                }
+                let id = self.nodes.len() as u32;
+                self.nodes.push(node);
+                self.interned.insert(node, id);
+                id
+            }
+
+            fn build(&mut self, entries: &[(u32, u8)], depth: u32, prefix: u32) -> u32 {
+                if entries.is_empty() {
+                    return 0;
+                }
+                if depth == 0 {
+                    return self.intern(ExtNode::Leaf(entries[0].1));
+                }
+                let mid = prefix | (1u32 << (depth - 1));
+                let split = entries.partition_point(|&(sid, _)| sid < mid);
+                let left = self.build(&entries[..split], depth - 1, prefix);
+                let right = self.build(&entries[split..], depth - 1, mid);
+                self.intern(ExtNode::Branch(left, right))
+            }
+
+            fn get(&self, mut id: u32, sid: u32, mut depth: u32) -> u8 {
+                while depth > 0 {
+                    if id == 0 {
+                        return 0;
+                    }
+                    let ExtNode::Branch(left, right) = self.nodes[id as usize] else {
+                        unreachable!("non-zero depth holds branches");
+                    };
+                    depth -= 1;
+                    id = if (sid >> depth) & 1 == 0 { left } else { right };
+                }
+                if id == 0 {
+                    0
+                } else if let ExtNode::Leaf(val) = self.nodes[id as usize] {
+                    val
+                } else {
+                    unreachable!("zero depth holds leaves")
+                }
+            }
+
+            /// Restrict `ext_id` to split keys actually present in `bounds_id`
+            /// (clamped by `max_u`), so shared DAG subtrees ignore unobservable
+            /// external-count differences on absent keys.
+            fn restrict(
+                &mut self,
+                ext_id: u32,
+                bounds_id: u32,
+                depth: u32,
+                bounds_nodes: &[BoundsNode],
+            ) -> u32 {
+                if ext_id == 0 || bounds_id == 0 {
+                    return 0;
+                }
+                if let Some(&cached) = self.restrict_memo.get(&(ext_id, bounds_id)) {
+                    return cached;
+                }
+                let restricted = if depth == 0 {
+                    let ExtNode::Leaf(ext_val) = self.nodes[ext_id as usize] else {
+                        unreachable!("zero depth holds leaves");
+                    };
+                    let BoundsNode::Leaf { max_u, .. } = bounds_nodes[bounds_id as usize] else {
+                        unreachable!("zero depth holds leaves");
+                    };
+                    self.intern(ExtNode::Leaf(ext_val.min(max_u)))
+                } else {
+                    let ExtNode::Branch(el, er) = self.nodes[ext_id as usize] else {
+                        unreachable!("non-zero depth holds branches");
+                    };
+                    let BoundsNode::Branch {
+                        left: bl,
+                        right: br,
+                        ..
+                    } = bounds_nodes[bounds_id as usize]
+                    else {
+                        unreachable!("non-zero depth holds branches");
+                    };
+                    let left = self.restrict(el, bl.id, depth - 1, bounds_nodes);
+                    let right = self.restrict(er, br.id, depth - 1, bounds_nodes);
+                    if left == el && right == er {
+                        self.restrict_memo.insert((ext_id, bounds_id), ext_id);
+                        return ext_id;
+                    }
+                    self.intern(ExtNode::Branch(left, right))
+                };
+                self.restrict_memo.insert((ext_id, bounds_id), restricted);
+                restricted
+            }
+
+            /// Return the subtree-relative offset of the first split key whose
+            /// external allowance `ext_id` cannot be assigned statically between
+            /// `left_bref` and `right_bref` because both factors vary across
+            /// branches (`lo < hi`) and `lo_l + lo_r < ext_val < hi_l + hi_r`.
+            fn find_first_ambig(
+                &mut self,
+                ext_id: u32,
+                left_bref: BoundsRef,
+                right_bref: BoundsRef,
+                depth: u32,
+                bounds_arena: &BoundsArena,
+            ) -> Option<u32> {
+                if ext_id == 0
+                    || bounds_arena.var_count(left_bref) == 0
+                    || bounds_arena.var_count(right_bref) == 0
+                {
+                    return None;
+                }
+                let key = (ext_id, left_bref, right_bref);
+                if let Some(&cached) = self.ambig_memo.get(&key) {
+                    return cached;
+                }
+                let found = if depth == 0 {
+                    let ExtNode::Leaf(ext_val) = self.nodes[ext_id as usize] else {
+                        unreachable!("zero depth holds leaves");
+                    };
+                    let (lo_l, hi_l) = bounds_arena.leaf_bounds(left_bref);
+                    let (lo_r, hi_r) = bounds_arena.leaf_bounds(right_bref);
+                    (lo_l < hi_l
+                        && lo_r < hi_r
+                        && lo_l.saturating_add(lo_r) < ext_val
+                        && ext_val < hi_l.saturating_add(hi_r))
+                    .then_some(0)
+                } else {
+                    let ExtNode::Branch(el, er) = self.nodes[ext_id as usize] else {
+                        unreachable!("non-zero depth holds branches");
+                    };
+                    let (ll, lr) = bounds_arena.branch_children(left_bref);
+                    let (rl, rr) = bounds_arena.branch_children(right_bref);
+                    self.find_first_ambig(el, ll, rl, depth - 1, bounds_arena)
+                        .or_else(|| {
+                            self.find_first_ambig(er, lr, rr, depth - 1, bounds_arena)
+                                .map(|rel| (1u32 << (depth - 1)) | rel)
+                        })
+                };
+                self.ambig_memo.insert(key, found);
+                found
+            }
+
+            fn split_pair(
+                &mut self,
+                ext_id: u32,
+                left_bref: BoundsRef,
+                right_bref: BoundsRef,
+                depth: u32,
+                bounds_arena: &BoundsArena,
+            ) -> (u32, u32) {
+                if ext_id == 0 {
+                    return (0, 0);
+                }
+                if left_bref.id == 0 {
+                    return (
+                        0,
+                        self.restrict(ext_id, right_bref.id, depth, &bounds_arena.nodes),
+                    );
+                }
+                if right_bref.id == 0 {
+                    return (
+                        self.restrict(ext_id, left_bref.id, depth, &bounds_arena.nodes),
+                        0,
+                    );
+                }
+                let key = (ext_id, left_bref, right_bref);
+                if let Some(&cached) = self.split_memo.get(&key) {
+                    return cached;
+                }
+                let pair = if depth == 0 {
+                    let ExtNode::Leaf(ext_val) = self.nodes[ext_id as usize] else {
+                        unreachable!("zero depth holds leaves");
+                    };
+                    let (lo_l, hi_l) = bounds_arena.leaf_bounds(left_bref);
+                    let (lo_r, hi_r) = bounds_arena.leaf_bounds(right_bref);
+                    let min_l = ext_val.min(lo_l);
+                    let mut rem = ext_val - min_l;
+                    let min_r = rem.min(lo_r);
+                    rem -= min_r;
+                    let extra_l = rem.min(hi_l.saturating_sub(min_l));
+                    rem -= extra_l;
+                    let extra_r = rem.min(hi_r.saturating_sub(min_r));
+                    (
+                        self.intern(ExtNode::Leaf(min_l + extra_l)),
+                        self.intern(ExtNode::Leaf(min_r + extra_r)),
+                    )
+                } else {
+                    let ExtNode::Branch(el, er) = self.nodes[ext_id as usize] else {
+                        unreachable!("non-zero depth holds branches");
+                    };
+                    let (ll, lr) = bounds_arena.branch_children(left_bref);
+                    let (rl, rr) = bounds_arena.branch_children(right_bref);
+                    let (out_ll, out_rl) = self.split_pair(el, ll, rl, depth - 1, bounds_arena);
+                    let (out_lr, out_rr) = self.split_pair(er, lr, rr, depth - 1, bounds_arena);
+                    (
+                        self.intern(ExtNode::Branch(out_ll, out_lr)),
+                        self.intern(ExtNode::Branch(out_rl, out_rr)),
+                    )
+                };
+                self.split_memo.insert(key, pair);
+                pair
+            }
+        }
+
+        enum WorkNode<'a> {
+            Leaf(Cow<'a, ExplicitIndexOccurrences>),
+            Alternatives(Vec<u32>),
+            BinaryProduct(u32, u32),
+        }
+
+        type VarGraphItem = (usize, BoundsRef);
+
+        struct WorkArena<'a> {
+            nodes: Vec<WorkNode<'a>>,
+            brefs: Vec<BoundsRef>,
+            shared: Vec<bool>,
+            prod_intern: AHashMap<(u32, u32), u32>,
+            grouped_prod_memo: AHashMap<(u32, u32), u32>,
+        }
+
+        impl<'a> WorkArena<'a> {
+            fn with_capacity(capacity: usize) -> Self {
+                Self {
+                    nodes: Vec::with_capacity(capacity),
+                    brefs: Vec::with_capacity(capacity),
+                    shared: Vec::with_capacity(capacity),
+                    prod_intern: AHashMap::new(),
+                    grouped_prod_memo: AHashMap::new(),
+                }
+            }
+
+            fn push(&mut self, node: WorkNode<'a>, bref: BoundsRef, is_shared: bool) -> u32 {
+                #[cfg(test)]
+                SCOPED_DUMMIES_WORK_NODES.with(|count| count.set(count.get() + 1));
+                let wid = self.nodes.len() as u32;
+                self.nodes.push(node);
+                self.brefs.push(bref);
+                self.shared.push(is_shared);
+                wid
+            }
+
+            fn mark_shared(&mut self, root_wid: u32) {
+                if self.shared[root_wid as usize] {
+                    return;
+                }
+                let mut stack = vec![root_wid];
+                while let Some(wid) = stack.pop() {
+                    if self.shared[wid as usize] {
+                        continue;
+                    }
+                    self.shared[wid as usize] = true;
+                    self.push_unshared_children(wid, &mut stack);
+                }
+            }
+
+            fn mark_children_shared(&mut self, wid: u32) {
+                let mut stack = Vec::new();
+                self.push_unshared_children(wid, &mut stack);
+                while let Some(cur) = stack.pop() {
+                    if self.shared[cur as usize] {
+                        continue;
+                    }
+                    self.shared[cur as usize] = true;
+                    self.push_unshared_children(cur, &mut stack);
+                }
+            }
+
+            fn push_unshared_children(&self, wid: u32, stack: &mut Vec<u32>) {
+                match &self.nodes[wid as usize] {
+                    WorkNode::Leaf(_) => {}
+                    WorkNode::Alternatives(kids) => {
+                        for &kid in kids {
+                            if !self.shared[kid as usize] {
+                                stack.push(kid);
+                            }
+                        }
+                    }
+                    &WorkNode::BinaryProduct(left, right) => {
+                        if !self.shared[left as usize] {
+                            stack.push(left);
+                        }
+                        if !self.shared[right as usize] {
+                            stack.push(right);
+                        }
+                    }
+                }
+            }
+
+            fn intern_product(
+                &mut self,
+                left: u32,
+                right: u32,
+                depth: u32,
+                bounds_arena: &mut BoundsArena,
+            ) -> u32 {
+                if let Some(&wid) = self.prod_intern.get(&(left, right)) {
+                    self.shared[wid as usize] = true;
+                    return wid;
+                }
+                let bref = bounds_arena.merge_prod(
+                    self.brefs[left as usize],
+                    self.brefs[right as usize],
+                    depth,
+                );
+                let wid = self.push(WorkNode::BinaryProduct(left, right), bref, false);
+                self.prod_intern.insert((left, right), wid);
+                wid
+            }
+
+            fn build_binary_product(
+                &mut self,
+                left: u32,
+                right: u32,
+                depth: u32,
+                max_unpack: usize,
+                bounds_arena: &mut BoundsArena,
+            ) -> u32 {
+                if let Some(&wid) = self.grouped_prod_memo.get(&(left, right)) {
+                    self.shared[wid as usize] = true;
+                    return wid;
+                }
+                let has_nested_prod =
+                    matches!(self.nodes[left as usize], WorkNode::BinaryProduct(..))
+                        || matches!(self.nodes[right as usize], WorkNode::BinaryProduct(..));
+                let wid = if has_nested_prod
+                    && bounds_arena.has_common_var(
+                        self.brefs[left as usize],
+                        self.brefs[right as usize],
+                        depth,
+                    ) {
+                    self.build_product(vec![left, right], false, depth, max_unpack, bounds_arena)
+                } else {
+                    self.intern_product(left, right, depth, bounds_arena)
+                };
+                self.grouped_prod_memo.insert((left, right), wid);
+                wid
+            }
+
+            fn balanced_product(
+                &mut self,
+                mut current: Vec<u32>,
+                depth: u32,
+                bounds_arena: &mut BoundsArena,
+            ) -> Option<u32> {
+                if current.is_empty() {
+                    return None;
+                }
+                while current.len() > 1 {
+                    let mut next = Vec::with_capacity(current.len().div_ceil(2));
+                    let mut iter = current.into_iter();
+                    while let Some(left) = iter.next() {
+                        if let Some(right) = iter.next() {
+                            next.push(self.intern_product(left, right, depth, bounds_arena));
+                        } else {
+                            next.push(left);
+                        }
+                    }
+                    current = next;
+                }
+                current.pop()
+            }
+
+            fn build_alternatives(
+                &mut self,
+                kids: Vec<u32>,
+                is_shared: bool,
+                depth: u32,
+                bounds_arena: &mut BoundsArena,
+            ) -> u32 {
+                if kids.len() == 1 {
+                    let only = kids[0];
+                    self.shared[only as usize] |= is_shared;
+                    return only;
+                }
+                let mut active_kids = Vec::with_capacity(kids.len());
+                let mut zero_kids = Vec::new();
+                for wid in kids {
+                    if self.brefs[wid as usize].id == 0 {
+                        zero_kids.push(wid);
+                    } else {
+                        active_kids.push(wid);
+                    }
+                }
+                if active_kids.is_empty() {
+                    return self.push(
+                        WorkNode::Alternatives(zero_kids),
+                        BoundsRef::EMPTY,
+                        is_shared,
+                    );
+                }
+                if zero_kids.len() == 1 {
+                    active_kids.push(zero_kids[0]);
+                } else if zero_kids.len() > 1 {
+                    let zero_wid = self.push(
+                        WorkNode::Alternatives(zero_kids),
+                        BoundsRef::EMPTY,
+                        is_shared,
+                    );
+                    active_kids.push(zero_wid);
+                }
+                let kid_refs = active_kids
+                    .iter()
+                    .map(|&wid| self.brefs[wid as usize])
+                    .collect::<Vec<_>>();
+                let bref = bounds_arena.merge_alt_many(&kid_refs, depth);
+                self.push(WorkNode::Alternatives(active_kids), bref, is_shared)
+            }
+
+            fn collect_var_graph(
+                &self,
+                var_factors: &[u32],
+                depth: u32,
+                bounds_arena: &mut BoundsArena,
+            ) -> (Vec<usize>, Vec<Vec<usize>>) {
+                fn uf_find(parent: &mut [usize], mut x: usize) -> usize {
+                    while parent[x] != x {
+                        parent[x] = parent[parent[x]];
+                        x = parent[x];
+                    }
+                    x
+                }
+
+                let n = var_factors.len();
+                let mut parent = (0..n).collect::<Vec<_>>();
+                let mut adj = vec![Vec::<usize>::new(); n];
+                let mut seen_edges = AHashSet::<(usize, usize)>::with_capacity(n * 2);
+                let add_edge =
+                    |u: usize,
+                     v: usize,
+                     parent: &mut [usize],
+                     adj: &mut [Vec<usize>],
+                     seen_edges: &mut AHashSet<(usize, usize)>| {
+                        #[cfg(test)]
+                        SCOPED_DUMMIES_GRAPH_PROBES.with(|count| count.set(count.get() + 1));
+                        if u == v {
+                            return;
+                        }
+                        let edge = if u < v { (u, v) } else { (v, u) };
+                        if seen_edges.insert(edge) {
+                            adj[u].push(v);
+                            adj[v].push(u);
+                        }
+                        let ru = uf_find(parent, u);
+                        let rv = uf_find(parent, v);
+                        if ru != rv {
+                            parent[rv] = ru;
+                        }
+                    };
+
+                let root_items = var_factors
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, &wid)| (idx, self.brefs[wid as usize]))
+                    .collect::<Vec<_>>();
+                let mut stack = vec![(depth, root_items)];
+                while let Some((cur_depth, items)) = stack.pop() {
+                    #[cfg(test)]
+                    SCOPED_DUMMIES_GRAPH_PROBES.with(|count| count.set(count.get() + 1));
+                    if items.len() <= 1 {
+                        continue;
+                    }
+                    if items.len() == 2 {
+                        let (i0, b0) = items[0];
+                        let (i1, b1) = items[1];
+                        if bounds_arena.has_common_var(b0, b1, cur_depth) {
+                            add_edge(i0, i1, &mut parent, &mut adj, &mut seen_edges);
+                        }
+                        continue;
+                    }
+                    if cur_depth == 0 {
+                        if items.len() <= 8 {
+                            for (pos, &(u, _)) in items.iter().enumerate() {
+                                for &(v, _) in &items[pos + 1..] {
+                                    add_edge(u, v, &mut parent, &mut adj, &mut seen_edges);
+                                }
+                            }
+                        } else {
+                            let head = items[0].0;
+                            for &(other, _) in &items[1..] {
+                                add_edge(head, other, &mut parent, &mut adj, &mut seen_edges);
+                            }
+                        }
+                        continue;
+                    }
+                    let mut left_items = Vec::<VarGraphItem>::new();
+                    let mut right_items = Vec::<VarGraphItem>::new();
+                    for (idx, bref) in items {
+                        #[cfg(test)]
+                        SCOPED_DUMMIES_GRAPH_PROBES.with(|count| count.set(count.get() + 1));
+                        let (bl, br) = bounds_arena.branch_children(bref);
+                        if bounds_arena.var_count(bl) > 0 {
+                            left_items.push((idx, bl));
+                        }
+                        if bounds_arena.var_count(br) > 0 {
+                            right_items.push((idx, br));
+                        }
+                    }
+                    if right_items.len() >= 2 {
+                        stack.push((cur_depth - 1, right_items));
+                    }
+                    if left_items.len() >= 2 {
+                        stack.push((cur_depth - 1, left_items));
+                    }
+                }
+                let roots = (0..n)
+                    .map(|idx| uf_find(&mut parent, idx))
+                    .collect::<Vec<_>>();
+                (roots, adj)
+            }
+
+            /// Lower a multi-factor `Product` by separating passive and fixed-bound
+            /// factors from variable-bound factors, unpacking overlapping product
+            /// sub-factors, and grouping connected components over shared variable
+            /// split keys so independent ambiguous pairs never cross-multiply.
+            fn build_product(
+                &mut self,
+                raw_factors: Vec<u32>,
+                is_shared: bool,
+                depth: u32,
+                max_unpack: usize,
+                bounds_arena: &mut BoundsArena,
+            ) -> u32 {
+                let mut passive = Vec::new();
+                let mut fixed_split = Vec::new();
+                let mut var_factors = Vec::new();
+                for wid in raw_factors {
+                    let bref = self.brefs[wid as usize];
+                    if bref.id == 0 {
+                        passive.push(wid);
+                    } else if bounds_arena.var_count(bref) == 0 {
+                        fixed_split.push(wid);
+                    } else {
+                        var_factors.push(wid);
+                    }
+                }
+
+                let var_wid = match var_factors.len() {
+                    0 => None,
+                    1 => Some(var_factors[0]),
+                    2 if !matches!(
+                        self.nodes[var_factors[0] as usize],
+                        WorkNode::BinaryProduct(..)
+                    ) && !matches!(
+                        self.nodes[var_factors[1] as usize],
+                        WorkNode::BinaryProduct(..)
+                    ) =>
+                    {
+                        Some(self.intern_product(
+                            var_factors[0],
+                            var_factors[1],
+                            depth,
+                            bounds_arena,
+                        ))
+                    }
+                    _ => {
+                        let (mut comp_root, mut adj) =
+                            self.collect_var_graph(&var_factors, depth, bounds_arena);
+                        let mut unpacked = 0usize;
+                        if var_factors.len() <= max_unpack
+                            && var_factors.iter().enumerate().any(|(idx, &wid)| {
+                                !adj[idx].is_empty()
+                                    && matches!(
+                                        self.nodes[wid as usize],
+                                        WorkNode::BinaryProduct(..)
+                                    )
+                            })
+                        {
+                            let mut expanded_vars = Vec::with_capacity(var_factors.len() * 2);
+                            for (idx, &wid) in var_factors.iter().enumerate() {
+                                if !adj[idx].is_empty()
+                                    && matches!(
+                                        self.nodes[wid as usize],
+                                        WorkNode::BinaryProduct(..)
+                                    )
+                                {
+                                    let nbr_refs = adj[idx]
+                                        .iter()
+                                        .map(|&nbr| self.brefs[var_factors[nbr] as usize])
+                                        .collect::<Vec<_>>();
+                                    let nbr_union = bounds_arena.merge_var_many(&nbr_refs, depth);
+                                    let mut stack = vec![wid];
+                                    while let Some(cur) = stack.pop() {
+                                        if unpacked < max_unpack
+                                            && let WorkNode::BinaryProduct(left, right) =
+                                                self.nodes[cur as usize]
+                                            && bounds_arena.has_common_var(
+                                                self.brefs[cur as usize],
+                                                nbr_union,
+                                                depth,
+                                            )
+                                        {
+                                            unpacked += 1;
+                                            stack.push(right);
+                                            stack.push(left);
+                                        } else {
+                                            let cbref = self.brefs[cur as usize];
+                                            if cbref.id == 0 {
+                                                passive.push(cur);
+                                            } else if bounds_arena.var_count(cbref) == 0 {
+                                                fixed_split.push(cur);
+                                            } else {
+                                                expanded_vars.push(cur);
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    expanded_vars.push(wid);
+                                }
+                            }
+                            var_factors = expanded_vars;
+                            if var_factors.len() >= 2 {
+                                (comp_root, adj) =
+                                    self.collect_var_graph(&var_factors, depth, bounds_arena);
+                            }
+                        }
+
+                        if var_factors.len() <= 1 {
+                            var_factors.pop()
+                        } else {
+                            let mut comp_map = AHashMap::<usize, usize>::new();
+                            let mut components = Vec::<Vec<usize>>::new();
+                            for (idx, &root_id) in comp_root.iter().enumerate() {
+                                let slot_idx = *comp_map.entry(root_id).or_insert_with(|| {
+                                    let next = components.len();
+                                    components.push(Vec::new());
+                                    next
+                                });
+                                components[slot_idx].push(idx);
+                            }
+
+                            let mut comp_wids = Vec::with_capacity(components.len());
+                            let mut active_in_comp = vec![true; var_factors.len()];
+                            let mut visited = vec![false; var_factors.len()];
+                            let mut rem_deg = adj.iter().map(Vec::len).collect::<Vec<_>>();
+
+                            for comp in components {
+                                match comp.len() {
+                                    0 => {}
+                                    1 => comp_wids.push(var_factors[comp[0]]),
+                                    2 => comp_wids.push(self.intern_product(
+                                        var_factors[comp[0]],
+                                        var_factors[comp[1]],
+                                        depth,
+                                        bounds_arena,
+                                    )),
+                                    _ => {
+                                        // Contract pendant leaf twins sharing a single hub so
+                                        // star-like components form `balanced(leaves) * hub`.
+                                        let mut hub_pendants = AHashMap::<usize, Vec<usize>>::new();
+                                        for &u in &comp {
+                                            if adj[u].len() == 1 {
+                                                hub_pendants.entry(adj[u][0]).or_default().push(u);
+                                            }
+                                        }
+                                        let mut star_done = None;
+                                        for (hub, pendants) in hub_pendants {
+                                            if pendants.len() < 2 {
+                                                continue;
+                                            }
+                                            let leaf_wids = pendants
+                                                .iter()
+                                                .map(|&u| var_factors[u])
+                                                .collect::<Vec<_>>();
+                                            let leaves_prod = self
+                                                .balanced_product(leaf_wids, depth, bounds_arena)
+                                                .expect("non-empty pendants");
+                                            let combined_hub = self.intern_product(
+                                                leaves_prod,
+                                                var_factors[hub],
+                                                depth,
+                                                bounds_arena,
+                                            );
+                                            if pendants.len() + 1 == comp.len() {
+                                                star_done = Some(combined_hub);
+                                                break;
+                                            }
+                                            var_factors[hub] = combined_hub;
+                                            for u in pendants {
+                                                active_in_comp[u] = false;
+                                                rem_deg[hub] = rem_deg[hub].saturating_sub(1);
+                                            }
+                                        }
+                                        if let Some(done_wid) = star_done {
+                                            comp_wids.push(done_wid);
+                                            continue;
+                                        }
+
+                                        let Some(&start) = comp
+                                            .iter()
+                                            .filter(|&&u| active_in_comp[u])
+                                            .min_by_key(|&&u| {
+                                                (
+                                                    rem_deg[u],
+                                                    bounds_arena.var_count(
+                                                        self.brefs[var_factors[u] as usize],
+                                                    ),
+                                                    u,
+                                                )
+                                            })
+                                        else {
+                                            continue;
+                                        };
+
+                                        let mut ordered = Vec::with_capacity(comp.len());
+                                        let mut heap =
+                                            BinaryHeap::<Reverse<(usize, u32, usize)>>::new();
+                                        heap.push(Reverse((
+                                            rem_deg[start],
+                                            bounds_arena
+                                                .var_count(self.brefs[var_factors[start] as usize]),
+                                            start,
+                                        )));
+                                        while let Some(Reverse((_, _, u))) = heap.pop() {
+                                            if visited[u] || !active_in_comp[u] {
+                                                continue;
+                                            }
+                                            visited[u] = true;
+                                            ordered.push(var_factors[u]);
+                                            for &nbr in &adj[u] {
+                                                if active_in_comp[nbr] && !visited[nbr] {
+                                                    rem_deg[nbr] = rem_deg[nbr].saturating_sub(1);
+                                                    heap.push(Reverse((
+                                                        rem_deg[nbr],
+                                                        bounds_arena.var_count(
+                                                            self.brefs[var_factors[nbr] as usize],
+                                                        ),
+                                                        nbr,
+                                                    )));
+                                                }
+                                            }
+                                        }
+                                        for &u in &comp {
+                                            if active_in_comp[u] && !visited[u] {
+                                                visited[u] = true;
+                                                ordered.push(var_factors[u]);
+                                            }
+                                        }
+                                        let mut iter = ordered.into_iter();
+                                        let mut acc = iter.next().expect("non-empty component");
+                                        for next_wid in iter {
+                                            acc = self.intern_product(
+                                                acc,
+                                                next_wid,
+                                                depth,
+                                                bounds_arena,
+                                            );
+                                        }
+                                        comp_wids.push(acc);
+                                    }
+                                }
+                            }
+                            self.balanced_product(comp_wids, depth, bounds_arena)
+                        }
+                    }
+                };
+
+                let fixed_wid = self.balanced_product(fixed_split, depth, bounds_arena);
+                let passive_wid = self.balanced_product(passive, depth, bounds_arena);
+                let active_wid = match (fixed_wid, var_wid) {
+                    (Some(f), Some(v)) => Some(self.intern_product(f, v, depth, bounds_arena)),
+                    (left, right) => left.or(right),
+                };
+                let top = match (active_wid, passive_wid) {
+                    (Some(a), Some(p)) => self.intern_product(a, p, depth, bounds_arena),
+                    (Some(a), None) => a,
+                    (None, Some(p)) => p,
+                    (None, None) => self.push(
+                        WorkNode::Leaf(Cow::Owned(ExplicitIndexOccurrences::default())),
+                        BoundsRef::EMPTY,
+                        false,
+                    ),
+                };
+                self.shared[top as usize] |= is_shared;
+                top
+            }
+        }
+
+        let leaf_bounds_for = |leaf: &Self, bounds_arena: &mut BoundsArena| {
+            let mut entries = Vec::new();
+            for (slot, total, base, dual) in leaf.oriented_entries() {
+                let representation = slot.rep().base();
+                let base_key = OrientedKey(representation.slot(slot.aind()));
+                if base > 0
+                    && let Ok(pos) = split_slots.binary_search(&base_key)
+                {
+                    let min_b = if dual == 0 || base + dual <= total {
+                        base
+                    } else {
+                        0
+                    };
+                    entries.push((pos as u32, min_b.min(3) as u8, base.min(3) as u8));
+                }
+                if !representation.rep.is_self_dual() && dual > 0 {
+                    let dual_key = OrientedKey(representation.dual().slot(slot.aind()));
+                    if let Ok(pos) = split_slots.binary_search(&dual_key) {
+                        let min_d = if base == 0 || base + dual <= total {
+                            dual
+                        } else {
+                            0
+                        };
+                        entries.push((pos as u32, min_d.min(3) as u8, dual.min(3) as u8));
+                    }
+                }
+            }
+            entries.sort_unstable_by_key(|&(sid, _, _)| sid);
+            bounds_arena.build_leaf(&entries, bit_depth, 0)
+        };
+
+        let leaf_has_var_split_slot =
+            |slot: Slot<LibraryRep, AbstractIndex>, total: usize, base: usize, dual: usize| {
+                if slot.rep().rep.is_self_dual() || base.saturating_add(dual) <= total {
+                    return false;
+                }
+                let representation = slot.rep().base();
+                split_slots
+                    .binary_search(&OrientedKey(representation.slot(slot.aind())))
+                    .is_ok()
+                    || split_slots
+                        .binary_search(&OrientedKey(representation.dual().slot(slot.aind())))
+                        .is_ok()
+            };
+
+        let max_unpack = if self.overflow.is_none() {
+            usize::MAX
+        } else {
+            split_slots.len().saturating_mul(4).saturating_add(16)
+        };
+        let (in_degree, topo) = Self::collect_flat_dag(root);
+        let mut bounds_arena = BoundsArena::new();
+        let mut work_arena = WorkArena::with_capacity(topo.len());
+        let mut ptr_to_wid = AHashMap::<usize, u32>::with_capacity(topo.len());
+        for &node in &topo {
+            let ptr = Arc::as_ptr(node) as usize;
+            let node_shared = in_degree.get(&ptr).copied().unwrap_or(0) > 1;
+            let wid = match node.as_ref() {
+                OccurrenceExpr::Leaf(leaf) => {
+                    if leaf.oriented_entries().any(|(slot, total, base, dual)| {
+                        leaf_has_var_split_slot(slot, total, base, dual)
+                    }) {
+                        let mut fixed_entries = Vec::with_capacity(leaf.indices.len());
+                        let mut factor_wids = Vec::new();
+                        for (slot, total, base, dual) in leaf.oriented_entries() {
+                            if leaf_has_var_split_slot(slot, total, base, dual) {
+                                let representation = slot.rep().base();
+                                let base_slot = representation.slot(slot.aind());
+                                let dual_slot = representation.dual().slot(slot.aind());
+                                let target_sum = total.min(base.saturating_add(dual));
+                                let min_b = target_sum.saturating_sub(dual);
+                                let max_b = base.min(target_sum);
+                                let mut choice_wids = Vec::with_capacity(max_b - min_b + 1);
+                                for u_b in min_b..=max_b {
+                                    let u_d = target_sum - u_b;
+                                    let rep_slot = if u_b != 0 { base_slot } else { dual_slot };
+                                    let pure = Self::from_raw_entries(
+                                        vec![(rep_slot, target_sum, u_b, u_d)],
+                                        OccurrenceMerge::Product,
+                                        None,
+                                        false,
+                                    );
+                                    let bref = leaf_bounds_for(&pure, &mut bounds_arena);
+                                    choice_wids.push(work_arena.push(
+                                        WorkNode::Leaf(Cow::Owned(pure)),
+                                        bref,
+                                        false,
+                                    ));
+                                }
+                                factor_wids.push(work_arena.build_alternatives(
+                                    choice_wids,
+                                    false,
+                                    bit_depth,
+                                    &mut bounds_arena,
+                                ));
+                            } else {
+                                fixed_entries.push((slot, total, base, dual));
+                            }
+                        }
+                        if !fixed_entries.is_empty()
+                            || leaf.overflow.is_some()
+                            || leaf.selected_pair
+                        {
+                            let fixed_leaf = Self::from_raw_entries(
+                                fixed_entries,
+                                OccurrenceMerge::Product,
+                                leaf.overflow,
+                                leaf.selected_pair,
+                            );
+                            let fixed_bref = leaf_bounds_for(&fixed_leaf, &mut bounds_arena);
+                            factor_wids.push(work_arena.push(
+                                WorkNode::Leaf(Cow::Owned(fixed_leaf)),
+                                fixed_bref,
+                                false,
+                            ));
+                        }
+                        work_arena.build_product(
+                            factor_wids,
+                            node_shared,
+                            bit_depth,
+                            max_unpack,
+                            &mut bounds_arena,
+                        )
+                    } else {
+                        let bref = leaf_bounds_for(leaf, &mut bounds_arena);
+                        work_arena.push(WorkNode::Leaf(Cow::Borrowed(leaf)), bref, node_shared)
+                    }
+                }
+                OccurrenceExpr::Alternatives(_) => {
+                    let kids = Self::flattened_children(node, &in_degree)
+                        .into_iter()
+                        .map(|child| ptr_to_wid[&(Arc::as_ptr(child) as usize)])
+                        .collect::<Vec<_>>();
+                    work_arena.build_alternatives(kids, node_shared, bit_depth, &mut bounds_arena)
+                }
+                OccurrenceExpr::Product(_) => {
+                    let kids = Self::flattened_children(node, &in_degree)
+                        .into_iter()
+                        .map(|child| ptr_to_wid[&(Arc::as_ptr(child) as usize)])
+                        .collect::<Vec<_>>();
+                    work_arena.build_product(
+                        kids,
+                        node_shared,
+                        bit_depth,
+                        max_unpack,
+                        &mut bounds_arena,
+                    )
+                }
+            };
+            ptr_to_wid.insert(ptr, wid);
+        }
+
+        enum SliceStep {
+            Enter(u32),
+            Finish(u32),
+        }
+
+        type SliceMemo = AHashMap<(u32, u32), [Option<u32>; 4]>;
+
+        let mut slice_memo = SliceMemo::new();
+        let slice_wid = |target_wid: u32,
+                         sid: u32,
+                         work_arena: &mut WorkArena<'_>,
+                         bounds_arena: &mut BoundsArena,
+                         slice_memo: &mut SliceMemo|
+         -> [Option<u32>; 4] {
+            if let Some(&cached) = slice_memo.get(&(target_wid, sid)) {
+                return cached;
+            }
+            let mut stack = vec![SliceStep::Enter(target_wid)];
+            while let Some(step) = stack.pop() {
+                match step {
+                    SliceStep::Enter(wid) => {
+                        if slice_memo.contains_key(&(wid, sid)) {
+                            continue;
+                        }
+                        let (lo, hi) = bounds_arena.get_min_max(
+                            work_arena.brefs[wid as usize],
+                            sid,
+                            bit_depth,
+                        );
+                        if lo == hi {
+                            let mut out = [None; 4];
+                            out[usize::from(lo.min(3))] = Some(wid);
+                            slice_memo.insert((wid, sid), out);
+                            continue;
+                        }
+                        stack.push(SliceStep::Finish(wid));
+                        match &work_arena.nodes[wid as usize] {
+                            WorkNode::Leaf(_) => {}
+                            WorkNode::Alternatives(kids) => {
+                                for &kid in kids.iter().rev() {
+                                    if !slice_memo.contains_key(&(kid, sid)) {
+                                        stack.push(SliceStep::Enter(kid));
+                                    }
+                                }
+                            }
+                            &WorkNode::BinaryProduct(lwid, rwid) => {
+                                if !slice_memo.contains_key(&(rwid, sid)) {
+                                    stack.push(SliceStep::Enter(rwid));
+                                }
+                                if !slice_memo.contains_key(&(lwid, sid)) {
+                                    stack.push(SliceStep::Enter(lwid));
+                                }
+                            }
+                        }
+                    }
+                    SliceStep::Finish(wid) => {
+                        if slice_memo.contains_key(&(wid, sid)) {
+                            continue;
+                        }
+                        let (lo, hi) = bounds_arena.get_min_max(
+                            work_arena.brefs[wid as usize],
+                            sid,
+                            bit_depth,
+                        );
+                        let is_shared = work_arena.shared[wid as usize];
+                        let out = match &work_arena.nodes[wid as usize] {
+                            WorkNode::Leaf(leaf) => {
+                                let leaf_clone = leaf.as_ref().without_expr();
+                                let target_slot = split_slots[sid as usize].0;
+                                let target_is_base = target_slot.rep().rep.is_base();
+                                let mut built = [None; 4];
+                                for uses in lo..=hi.min(3) {
+                                    let u_usize = usize::from(uses);
+                                    let mut raw = Vec::with_capacity(leaf_clone.indices.len());
+                                    for (slot, total, base, dual) in leaf_clone.oriented_entries() {
+                                        if Self::compare(&slot, &target_slot).is_eq() {
+                                            let representation = slot.rep().base();
+                                            let (fixed_b, fixed_d) = if target_is_base {
+                                                (u_usize, total.saturating_sub(u_usize).min(dual))
+                                            } else {
+                                                (total.saturating_sub(u_usize).min(base), u_usize)
+                                            };
+                                            let new_total = fixed_b + fixed_d;
+                                            if new_total > 0 {
+                                                let rep_slot = if fixed_b != 0 {
+                                                    representation.slot(slot.aind())
+                                                } else {
+                                                    representation.dual().slot(slot.aind())
+                                                };
+                                                raw.push((rep_slot, new_total, fixed_b, fixed_d));
+                                            }
+                                        } else {
+                                            raw.push((slot, total, base, dual));
+                                        }
+                                    }
+                                    let sliced = Self::from_raw_entries(
+                                        raw,
+                                        OccurrenceMerge::Product,
+                                        leaf_clone.overflow,
+                                        leaf_clone.selected_pair,
+                                    );
+                                    let bref = leaf_bounds_for(&sliced, bounds_arena);
+                                    built[u_usize] = Some(work_arena.push(
+                                        WorkNode::Leaf(Cow::Owned(sliced)),
+                                        bref,
+                                        is_shared,
+                                    ));
+                                }
+                                built
+                            }
+                            WorkNode::Alternatives(kids) => {
+                                let kids = kids.clone();
+                                let mut buckets: [Vec<u32>; 4] = Default::default();
+                                for kid in kids {
+                                    let ks = slice_memo[&(kid, sid)];
+                                    for (u_idx, item) in ks.into_iter().enumerate() {
+                                        if let Some(kw) = item {
+                                            buckets[u_idx].push(kw);
+                                        }
+                                    }
+                                }
+                                let mut built = [None; 4];
+                                for (u_idx, bucket) in buckets.into_iter().enumerate() {
+                                    if !bucket.is_empty() {
+                                        built[u_idx] = Some(work_arena.build_alternatives(
+                                            bucket,
+                                            is_shared,
+                                            bit_depth,
+                                            bounds_arena,
+                                        ));
+                                    }
+                                }
+                                built
+                            }
+                            &WorkNode::BinaryProduct(lwid, rwid) => {
+                                let ls = slice_memo[&(lwid, sid)];
+                                let rs = slice_memo[&(rwid, sid)];
+                                let l_count = ls.iter().flatten().count();
+                                let r_count = rs.iter().flatten().count();
+                                if r_count > 1 {
+                                    for lw in ls.into_iter().flatten() {
+                                        work_arena.mark_shared(lw);
+                                    }
+                                }
+                                if l_count > 1 {
+                                    for rw in rs.into_iter().flatten() {
+                                        work_arena.mark_shared(rw);
+                                    }
+                                }
+                                let mut buckets: [Vec<u32>; 4] = Default::default();
+                                for (a_idx, lw_opt) in ls.into_iter().enumerate() {
+                                    let Some(lw) = lw_opt else { continue };
+                                    for (b_idx, rw_opt) in rs.into_iter().enumerate() {
+                                        let Some(rw) = rw_opt else { continue };
+                                        let prod_w = work_arena.build_binary_product(
+                                            lw,
+                                            rw,
+                                            bit_depth,
+                                            max_unpack,
+                                            bounds_arena,
+                                        );
+                                        buckets[(a_idx + b_idx).min(3)].push(prod_w);
+                                    }
+                                }
+                                let mut built = [None; 4];
+                                for (u_idx, bucket) in buckets.into_iter().enumerate() {
+                                    if !bucket.is_empty() {
+                                        built[u_idx] = Some(work_arena.build_alternatives(
+                                            bucket,
+                                            is_shared,
+                                            bit_depth,
+                                            bounds_arena,
+                                        ));
+                                    }
+                                }
+                                built
+                            }
+                        };
+                        slice_memo.insert((wid, sid), out);
+                    }
+                }
+            }
+            slice_memo[&(target_wid, sid)]
+        };
+
+        let try_distribute_alternatives = |alt_wid: u32,
+                                           other_wid: u32,
+                                           alt_on_left: bool,
+                                           work_arena: &mut WorkArena<'_>,
+                                           bounds_arena: &mut BoundsArena|
+         -> Option<Vec<u32>> {
+            let WorkNode::Alternatives(kids) = &work_arena.nodes[alt_wid as usize] else {
+                return None;
+            };
+            if kids.len() < 2 {
+                return None;
+            }
+            let kids = kids.clone();
+            let other_bref = work_arena.brefs[other_wid as usize];
+            let mut group_index = AHashMap::<BoundsRef, usize>::new();
+            let mut groups = Vec::<Vec<u32>>::new();
+            for kid in kids {
+                let masked =
+                    bounds_arena.mask_to(work_arena.brefs[kid as usize], other_bref, bit_depth);
+                if bounds_arena.var_count(masked) > 0 {
+                    groups.push(vec![kid]);
+                } else {
+                    let idx = *group_index.entry(masked).or_insert_with(|| {
+                        let next = groups.len();
+                        groups.push(Vec::new());
+                        next
+                    });
+                    groups[idx].push(kid);
+                }
+            }
+            if groups.len() < 2 {
+                return None;
+            }
+            work_arena.mark_shared(other_wid);
+            let mut out = Vec::with_capacity(groups.len());
+            for bucket in groups {
+                let sub_alt = work_arena.build_alternatives(bucket, false, bit_depth, bounds_arena);
+                let prod = if alt_on_left {
+                    work_arena.build_binary_product(
+                        sub_alt,
+                        other_wid,
+                        bit_depth,
+                        max_unpack,
+                        bounds_arena,
+                    )
+                } else {
+                    work_arena.build_binary_product(
+                        other_wid,
+                        sub_alt,
+                        bit_depth,
+                        max_unpack,
+                        bounds_arena,
+                    )
+                };
+                out.push(prod);
+            }
+            Some(out)
+        };
+
+        type MemoKey = (u32, u32);
+        enum ScopedFrame {
+            Enter(u32, u32),
+            Combine(Option<MemoKey>, usize, OccurrenceMerge),
+        }
+
+        let root_wid = ptr_to_wid[&(Arc::as_ptr(root) as usize)];
+        let root_bref = work_arena.brefs[root_wid as usize];
+        let mut ext_arena = ExtArena::new();
+        let root_ext_entries = split_slots
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, okey)| {
+                let sid = pos as u32;
+                let (_, max_u) = bounds_arena.get_min_max(root_bref, sid, bit_depth);
+                let ext = external_counts
+                    .get(&okey.0)
+                    .copied()
+                    .unwrap_or(0)
+                    .min(usize::from(max_u));
+                (ext > 0).then_some((sid, ext.min(3) as u8))
+            })
+            .collect::<Vec<_>>();
+        let root_ext = ext_arena.build(&root_ext_entries, bit_depth, 0);
+
+        let mut entered_once = vec![false; work_arena.nodes.len()];
+        let mut memo = AHashMap::<MemoKey, BuiltOccurrenceExpr>::new();
+        let mut results = Vec::<BuiltOccurrenceExpr>::new();
+        let mut frames = vec![ScopedFrame::Enter(root_wid, root_ext)];
+        while let Some(frame) = frames.pop() {
+            match frame {
+                ScopedFrame::Enter(wid, node_ext) => {
+                    if wid as usize >= entered_once.len() {
+                        entered_once.resize(work_arena.nodes.len(), false);
+                    }
+                    let shared = work_arena.shared[wid as usize];
+                    let node_ext = if shared {
+                        ext_arena.restrict(
+                            node_ext,
+                            work_arena.brefs[wid as usize].id,
+                            bit_depth,
+                            &bounds_arena.nodes,
+                        )
+                    } else {
+                        node_ext
+                    };
+                    let memo_key = shared.then_some((wid, node_ext));
+                    if let Some(key) = &memo_key
+                        && let Some(cached) = memo.get(key)
+                    {
+                        results.push(cached.clone());
+                        continue;
+                    }
+                    if entered_once[wid as usize] {
+                        work_arena.mark_children_shared(wid);
+                    } else {
+                        entered_once[wid as usize] = true;
+                    }
+                    match &work_arena.nodes[wid as usize] {
+                        WorkNode::Leaf(leaf) => {
+                            let mapped =
+                                BuiltOccurrenceExpr::from_occurrences(leaf.scoped_dummies_with(
+                                    |slot| {
+                                        if let Ok(pos) =
+                                            split_slots.binary_search(&OrientedKey(slot))
+                                        {
+                                            usize::from(
+                                                ext_arena.get(node_ext, pos as u32, bit_depth),
+                                            )
+                                        } else {
+                                            external_counts.get(&slot).copied().unwrap_or(0)
+                                        }
+                                    },
+                                    scope,
+                                    &select,
+                                ))
+                                .share_if_needed(shared);
+                            if let Some(key) = memo_key {
+                                memo.insert(key, mapped.clone());
+                            }
+                            results.push(mapped);
+                        }
+                        WorkNode::Alternatives(kids) => {
+                            let kids = kids.clone();
+                            frames.push(ScopedFrame::Combine(
+                                memo_key,
+                                kids.len(),
+                                OccurrenceMerge::Alternatives,
+                            ));
+                            for kid in kids.into_iter().rev() {
+                                frames.push(ScopedFrame::Enter(kid, node_ext));
+                            }
+                        }
+                        &WorkNode::BinaryProduct(lwid, rwid) => {
+                            let lbref = work_arena.brefs[lwid as usize];
+                            let rbref = work_arena.brefs[rwid as usize];
+                            if let Some(ambig_sid) = ext_arena.find_first_ambig(
+                                node_ext,
+                                lbref,
+                                rbref,
+                                bit_depth,
+                                &bounds_arena,
+                            ) {
+                                let (left_is_leaf, left_alt_len) =
+                                    match &work_arena.nodes[lwid as usize] {
+                                        WorkNode::Leaf(_) => (true, None),
+                                        WorkNode::Alternatives(kids) => (false, Some(kids.len())),
+                                        WorkNode::BinaryProduct(..) => (false, None),
+                                    };
+                                let (right_is_leaf, right_alt_len) =
+                                    match &work_arena.nodes[rwid as usize] {
+                                        WorkNode::Leaf(_) => (true, None),
+                                        WorkNode::Alternatives(kids) => (false, Some(kids.len())),
+                                        WorkNode::BinaryProduct(..) => (false, None),
+                                    };
+
+                                let distributed =
+                                    if left_is_leaf || right_is_leaf {
+                                        None
+                                    } else {
+                                        match (left_alt_len, right_alt_len) {
+                                            (Some(_), None) => try_distribute_alternatives(
+                                                lwid,
+                                                rwid,
+                                                true,
+                                                &mut work_arena,
+                                                &mut bounds_arena,
+                                            ),
+                                            (None, Some(_)) => try_distribute_alternatives(
+                                                rwid,
+                                                lwid,
+                                                false,
+                                                &mut work_arena,
+                                                &mut bounds_arena,
+                                            ),
+                                            (Some(llen), Some(rlen)) => {
+                                                let first_left = llen <= rlen;
+                                                let (a1, o1, on_left_1, a2, o2, on_left_2) =
+                                                    if first_left {
+                                                        (lwid, rwid, true, rwid, lwid, false)
+                                                    } else {
+                                                        (rwid, lwid, false, lwid, rwid, true)
+                                                    };
+                                                try_distribute_alternatives(
+                                                    a1,
+                                                    o1,
+                                                    on_left_1,
+                                                    &mut work_arena,
+                                                    &mut bounds_arena,
+                                                )
+                                                .or_else(|| {
+                                                    try_distribute_alternatives(
+                                                        a2,
+                                                        o2,
+                                                        on_left_2,
+                                                        &mut work_arena,
+                                                        &mut bounds_arena,
+                                                    )
+                                                })
+                                            }
+                                            (None, None) => None,
+                                        }
+                                    };
+
+                                let branch_wids = if let Some(branches) = distributed {
+                                    branches
+                                } else {
+                                    let slice_left = if left_is_leaf != right_is_leaf {
+                                        left_is_leaf
+                                    } else {
+                                        bounds_arena.var_count(lbref)
+                                            <= bounds_arena.var_count(rbref)
+                                    };
+                                    if slice_left {
+                                        let ls = slice_wid(
+                                            lwid,
+                                            ambig_sid,
+                                            &mut work_arena,
+                                            &mut bounds_arena,
+                                            &mut slice_memo,
+                                        );
+                                        work_arena.mark_shared(rwid);
+                                        ls.into_iter()
+                                            .flatten()
+                                            .map(|lw| {
+                                                work_arena.build_binary_product(
+                                                    lw,
+                                                    rwid,
+                                                    bit_depth,
+                                                    max_unpack,
+                                                    &mut bounds_arena,
+                                                )
+                                            })
+                                            .collect::<Vec<_>>()
+                                    } else {
+                                        let rs = slice_wid(
+                                            rwid,
+                                            ambig_sid,
+                                            &mut work_arena,
+                                            &mut bounds_arena,
+                                            &mut slice_memo,
+                                        );
+                                        work_arena.mark_shared(lwid);
+                                        rs.into_iter()
+                                            .flatten()
+                                            .map(|rw| {
+                                                work_arena.build_binary_product(
+                                                    lwid,
+                                                    rw,
+                                                    bit_depth,
+                                                    max_unpack,
+                                                    &mut bounds_arena,
+                                                )
+                                            })
+                                            .collect::<Vec<_>>()
+                                    }
+                                };
+
+                                frames.push(ScopedFrame::Combine(
+                                    memo_key,
+                                    branch_wids.len(),
+                                    OccurrenceMerge::Alternatives,
+                                ));
+                                for bwid in branch_wids.into_iter().rev() {
+                                    frames.push(ScopedFrame::Enter(bwid, node_ext));
+                                }
+                            } else {
+                                let (lext, rext) = ext_arena.split_pair(
+                                    node_ext,
+                                    lbref,
+                                    rbref,
+                                    bit_depth,
+                                    &bounds_arena,
+                                );
+                                frames.push(ScopedFrame::Combine(
+                                    memo_key,
+                                    2,
+                                    OccurrenceMerge::Product,
+                                ));
+                                frames.push(ScopedFrame::Enter(rwid, rext));
+                                frames.push(ScopedFrame::Enter(lwid, lext));
+                            }
+                        }
+                    }
+                }
+                ScopedFrame::Combine(memo_key, count, mode) => {
+                    let parts = results.split_off(results.len() - count);
+                    let combined = BuiltOccurrenceExpr::combine(parts, mode)
+                        .share_if_needed(memo_key.is_some());
+                    if let Some(key) = memo_key {
+                        memo.insert(key, combined.clone());
+                    }
+                    results.push(combined);
+                }
+            }
+        }
+        let mut result = results.pop().expect("evaluated root").into_occurrences();
+        if result.overflow.is_none() && self.overflow.is_some() {
+            result.overflow = self.overflow;
+        }
+        result.selected_pair |= self.selected_pair;
+        result
+    }
+
+    fn scoped_dummies_with(
+        &self,
+        external_count: impl Fn(Slot<LibraryRep, AbstractIndex>) -> usize,
+        scope: Symbol,
+        select: impl Fn(Slot<LibraryRep, AbstractIndex>) -> bool,
+    ) -> Self {
+        #[cfg(test)]
+        SCOPED_DUMMIES_LEAF_MAPS.with(|count| count.set(count.get() + 1));
+        let mut fixed_entries = Vec::with_capacity(self.indices.len() * 2);
+        let mut slot_factors = Vec::<Self>::new();
+        for (slot, s_total, s_base, s_dual) in self.oriented_entries() {
+            let representation = slot.rep().base();
+            let base_slot = representation.slot(slot.aind());
+            let dual_slot = representation.dual().slot(slot.aind());
+            let scoped_aind =
+                if matches!(slot.aind(), AbstractIndex::Open { .. }) || !select(base_slot) {
+                    slot.aind()
+                } else {
+                    slot.aind().scoped(scope)
+                };
+            if scoped_aind == slot.aind() {
+                fixed_entries.push((slot, s_total, s_base, s_dual));
+                continue;
+            }
+            let scoped_base = representation.slot(scoped_aind);
+            let scoped_dual = representation.dual().slot(scoped_aind);
+            if representation.rep.is_self_dual() {
+                let ext_base = external_count(base_slot);
+                let prot_b = s_total.min(ext_base);
+                let int_b = s_total.saturating_sub(prot_b);
+                if prot_b > 0 {
+                    fixed_entries.push((base_slot, prot_b, prot_b, 0));
+                }
+                if int_b > 0 {
+                    fixed_entries.push((scoped_base, int_b, int_b, 0));
+                }
+                continue;
+            }
+
+            let ext_base = external_count(base_slot);
+            let ext_dual = external_count(dual_slot);
+            if ext_base == 0 && ext_dual == 0 {
+                let rep = if s_base != 0 {
+                    scoped_base
+                } else {
+                    scoped_dual
+                };
+                fixed_entries.push((rep, s_total, s_base, s_dual));
+                continue;
+            }
+            if ext_base >= s_base && ext_dual >= s_dual {
+                let rep = if s_base != 0 { base_slot } else { dual_slot };
+                fixed_entries.push((rep, s_total, s_base, s_dual));
+                continue;
+            }
+
+            let target_sum = s_total.min(s_base.saturating_add(s_dual));
+            let min_b = target_sum.saturating_sub(s_dual);
+            let max_b = s_base.min(target_sum);
+            if min_b >= max_b {
+                let u_b = min_b;
+                let u_d = target_sum.saturating_sub(u_b);
+                let p_b = u_b.min(ext_base);
+                let p_d = u_d.min(ext_dual);
+                let p_tot = p_b + p_d;
+                if p_tot > 0 {
+                    let rep = if p_b != 0 { base_slot } else { dual_slot };
+                    fixed_entries.push((rep, p_tot, p_b, p_d));
+                }
+                let i_b = u_b - p_b;
+                let i_d = u_d - p_d;
+                let i_tot = i_b + i_d;
+                if i_tot > 0 {
+                    let rep = if i_b != 0 { scoped_base } else { scoped_dual };
+                    fixed_entries.push((rep, i_tot, i_b, i_d));
+                }
+            } else {
+                let mut choices = Vec::with_capacity(max_b - min_b + 1);
+                for u_b in min_b..=max_b {
+                    let u_d = target_sum - u_b;
+                    let p_b = u_b.min(ext_base);
+                    let p_d = u_d.min(ext_dual);
+                    let p_tot = p_b + p_d;
+                    let i_b = u_b - p_b;
+                    let i_d = u_d - p_d;
+                    let i_tot = i_b + i_d;
+                    let mut branch_entries = Vec::with_capacity(2);
+                    if p_tot > 0 {
+                        let rep = if p_b != 0 { base_slot } else { dual_slot };
+                        branch_entries.push((rep, p_tot, p_b, p_d));
+                    }
+                    if i_tot > 0 {
+                        let rep = if i_b != 0 { scoped_base } else { scoped_dual };
+                        branch_entries.push((rep, i_tot, i_b, i_d));
+                    }
+                    choices.push(Self::from_raw_entries(
+                        branch_entries,
+                        OccurrenceMerge::Product,
+                        None,
+                        false,
+                    ));
+                }
+                slot_factors.push(Self::merge_many(choices, OccurrenceMerge::Alternatives));
+            }
+        }
+        let fixed = Self::from_raw_entries(
+            fixed_entries,
+            OccurrenceMerge::Product,
+            None,
+            self.selected_pair,
+        );
+        let mut result = if slot_factors.is_empty() {
+            fixed
+        } else {
+            if !fixed.is_empty() || fixed.selected_pair || fixed.overflow.is_some() {
+                slot_factors.insert(0, fixed);
+            }
+            Self::merge_many(slot_factors, OccurrenceMerge::Product)
+        };
+        if result.overflow.is_none() && self.overflow.is_some() {
+            result.overflow = self.overflow;
+        }
+        result
     }
 
     /// Exact base-representation, dimension and index ordering for collision keys.
     /// Opposite orientations share a key while retaining independent use bounds.
-    fn compare(
+    pub(super) fn compare(
         left: &Slot<LibraryRep, AbstractIndex>,
         right: &Slot<LibraryRep, AbstractIndex>,
     ) -> CmpOrdering {
@@ -1040,12 +4430,7 @@ impl ExplicitIndexOccurrences {
             .base()
             .rep
             .cmp(&right.rep().base().rep)
-            .then_with(|| match (left.rep().dim, right.rep().dim) {
-                (Dimension::Concrete(left), Dimension::Concrete(right)) => left.cmp(&right),
-                (Dimension::Concrete(_), Dimension::Symbolic(_)) => CmpOrdering::Less,
-                (Dimension::Symbolic(_), Dimension::Concrete(_)) => CmpOrdering::Greater,
-                (Dimension::Symbolic(left), Dimension::Symbolic(right)) => left.cmp(&right),
-            })
+            .then_with(|| left.rep().dim.cmp(&right.rep().dim))
             .then_with(|| left.aind().cmp(&right.aind()))
     }
 
@@ -1092,17 +4477,18 @@ impl ExplicitIndexOccurrences {
     /// A replacement may remove internal pairs, but cannot introduce a new
     /// encoded index or increase its maximum count in an additive branch.
     pub(super) fn is_bounded_by(&self, source: &Self) -> bool {
-        self.oriented_entries().all(|(slot, count, base, dual)| {
-            let Ok(position) = source
-                .indices
-                .binary_search_by(|candidate| Self::compare(candidate, &slot))
-            else {
-                return false;
-            };
-            count <= source.count(slot)
-                && base <= usize::from(source.orientations[position] & 3)
-                && dual <= usize::from((source.orientations[position] >> 2) & 3)
-        })
+        (self.overflow.is_none() || source.overflow.is_some())
+            && self.oriented_entries().all(|(slot, count, base, dual)| {
+                let Ok(position) = source
+                    .indices
+                    .binary_search_by(|candidate| Self::compare(candidate, &slot))
+                else {
+                    return false;
+                };
+                count <= source.count(slot)
+                    && base <= usize::from(source.orientations[position] & 3)
+                    && dual <= usize::from((source.orientations[position] >> 2) & 3)
+            })
     }
 
     pub(super) fn count(&self, target: Slot<LibraryRep, AbstractIndex>) -> usize {
@@ -1133,6 +4519,25 @@ impl ExplicitIndexOccurrences {
     }
 
     pub(super) fn add_oriented(
+        &mut self,
+        slot: Slot<LibraryRep, AbstractIndex>,
+        count: usize,
+        base: usize,
+        dual: usize,
+    ) {
+        if count == 0 {
+            return;
+        }
+        if self.expr.is_none() {
+            self.add_oriented_flat(slot, count, base, dual);
+        } else {
+            let mut extra = Self::default();
+            extra.add_oriented_flat(slot, count, base, dual);
+            *self = self.merge(&extra, OccurrenceMerge::Product);
+        }
+    }
+
+    pub(super) fn add_oriented_flat(
         &mut self,
         slot: Slot<LibraryRep, AbstractIndex>,
         count: usize,
@@ -1187,8 +4592,155 @@ impl ExplicitIndexOccurrences {
         *self = self.merge(other, OccurrenceMerge::Product);
     }
 
+    fn has_orientation_flat(&self, slot: Slot<LibraryRep, AbstractIndex>) -> bool {
+        let orientation = u32::from(!slot.rep().rep.is_base()) * 2;
+        let target = slot.rep().base().slot(slot.aind());
+        self.indices
+            .binary_search_by(|candidate| Self::compare(candidate, &target))
+            .ok()
+            .is_some_and(|position| ((self.orientations[position] >> orientation) & 3) != 0)
+    }
+
     /// Remove one selected public occurrence before simultaneous relabelling.
     fn remove(
+        &mut self,
+        slot: Slot<LibraryRep, AbstractIndex>,
+    ) -> Result<(), TensorCompositionError> {
+        let Some(root) = self.expr.clone() else {
+            return self.remove_flat(slot);
+        };
+        self.without_expr().remove_flat(slot)?;
+        let (in_degree, topo) = Self::collect_flat_dag(&root);
+        let mut flat_kids = AHashMap::<usize, Vec<&Arc<OccurrenceExpr>>>::new();
+        let mut coverage = AHashMap::<usize, (bool, bool)>::with_capacity(topo.len());
+        for &node in &topo {
+            let ptr = Arc::as_ptr(node) as usize;
+            let entry = match node.as_ref() {
+                OccurrenceExpr::Leaf(leaf) => {
+                    let has = leaf.has_orientation_flat(slot);
+                    (has, has)
+                }
+                OccurrenceExpr::Product(_) => {
+                    let kids = Self::flattened_children(node, &in_degree);
+                    let all_have = kids
+                        .iter()
+                        .any(|child| coverage[&(Arc::as_ptr(child) as usize)].0);
+                    let any_have = kids
+                        .iter()
+                        .any(|child| coverage[&(Arc::as_ptr(child) as usize)].1);
+                    flat_kids.insert(ptr, kids);
+                    (all_have, any_have)
+                }
+                OccurrenceExpr::Alternatives(_) => {
+                    let kids = Self::flattened_children(node, &in_degree);
+                    let all_have = kids
+                        .iter()
+                        .all(|child| coverage[&(Arc::as_ptr(child) as usize)].0);
+                    let any_have = kids
+                        .iter()
+                        .any(|child| coverage[&(Arc::as_ptr(child) as usize)].1);
+                    flat_kids.insert(ptr, kids);
+                    (all_have, any_have)
+                }
+            };
+            coverage.insert(ptr, entry);
+        }
+
+        enum RemoveFrame<'a> {
+            Enter(&'a Arc<OccurrenceExpr>),
+            PushUntouched(&'a Arc<OccurrenceExpr>),
+            Combine(usize, usize, OccurrenceMerge),
+        }
+
+        let mut removed_memo = AHashMap::<usize, BuiltOccurrenceExpr>::new();
+        let mut results = Vec::<BuiltOccurrenceExpr>::new();
+        let mut frames = vec![RemoveFrame::Enter(&root)];
+        while let Some(frame) = frames.pop() {
+            match frame {
+                RemoveFrame::PushUntouched(node) => {
+                    results.push(BuiltOccurrenceExpr::from_arc(node));
+                }
+                RemoveFrame::Enter(node) => {
+                    let ptr = Arc::as_ptr(node) as usize;
+                    if in_degree.get(&ptr).copied().unwrap_or(0) > 1
+                        && let Some(cached) = removed_memo.get(&ptr)
+                    {
+                        results.push(cached.clone());
+                        continue;
+                    }
+                    match node.as_ref() {
+                        OccurrenceExpr::Leaf(leaf) => {
+                            let mut updated = leaf.without_expr();
+                            if updated.has_orientation_flat(slot) {
+                                updated.remove_flat(slot)?;
+                            }
+                            let shared = in_degree.get(&ptr).copied().unwrap_or(0) > 1;
+                            let built =
+                                BuiltOccurrenceExpr::from_flat(updated).share_if_needed(shared);
+                            if shared {
+                                removed_memo.insert(ptr, built.clone());
+                            }
+                            results.push(built);
+                        }
+                        OccurrenceExpr::Product(_) => {
+                            let kids = &flat_kids[&ptr];
+                            let target = kids
+                                .iter()
+                                .position(|child| coverage[&(Arc::as_ptr(child) as usize)].0)
+                                .or_else(|| {
+                                    kids.iter().position(|child| {
+                                        coverage[&(Arc::as_ptr(child) as usize)].1
+                                    })
+                                });
+                            frames.push(RemoveFrame::Combine(
+                                ptr,
+                                kids.len(),
+                                OccurrenceMerge::Product,
+                            ));
+                            for (index, &child) in kids.iter().enumerate().rev() {
+                                if Some(index) == target {
+                                    frames.push(RemoveFrame::Enter(child));
+                                } else {
+                                    frames.push(RemoveFrame::PushUntouched(child));
+                                }
+                            }
+                        }
+                        OccurrenceExpr::Alternatives(_) => {
+                            let kids = &flat_kids[&ptr];
+                            frames.push(RemoveFrame::Combine(
+                                ptr,
+                                kids.len(),
+                                OccurrenceMerge::Alternatives,
+                            ));
+                            for &child in kids.iter().rev() {
+                                if coverage[&(Arc::as_ptr(child) as usize)].1 {
+                                    frames.push(RemoveFrame::Enter(child));
+                                } else {
+                                    frames.push(RemoveFrame::PushUntouched(child));
+                                }
+                            }
+                        }
+                    }
+                }
+                RemoveFrame::Combine(ptr, count, mode) => {
+                    let parts = results.split_off(results.len() - count);
+                    let shared = in_degree.get(&ptr).copied().unwrap_or(0) > 1;
+                    let combined =
+                        BuiltOccurrenceExpr::combine(parts, mode).share_if_needed(shared);
+                    if shared {
+                        removed_memo.insert(ptr, combined.clone());
+                    }
+                    results.push(combined);
+                }
+            }
+        }
+        let selected_pair = self.selected_pair;
+        *self = results.pop().expect("removed root").into_occurrences();
+        self.selected_pair |= selected_pair;
+        Ok(())
+    }
+
+    fn remove_flat(
         &mut self,
         slot: Slot<LibraryRep, AbstractIndex>,
     ) -> Result<(), TensorCompositionError> {
@@ -1243,6 +4795,34 @@ impl ExplicitIndexOccurrences {
     }
 
     fn merge(&self, other: &Self, mode: OccurrenceMerge) -> Self {
+        let mut result = self.merge_flat(other, mode);
+        result.expr = match mode {
+            OccurrenceMerge::Product => {
+                if self.expr.is_none() && other.expr.is_none() {
+                    None
+                } else {
+                    Self::build_product_expr([self, other])
+                }
+            }
+            OccurrenceMerge::Alternatives => {
+                if self.expr.is_none() && other.expr.is_none() {
+                    if self.is_bounded_by(other) || other.is_bounded_by(self) {
+                        None
+                    } else {
+                        Some(Arc::new(OccurrenceExpr::Alternatives(vec![
+                            self.as_expr_arc(),
+                            other.as_expr_arc(),
+                        ])))
+                    }
+                } else {
+                    Self::build_alternatives_expr([self, other])
+                }
+            }
+        };
+        result
+    }
+
+    fn merge_flat(&self, other: &Self, mode: OccurrenceMerge) -> Self {
         let mut indices = Vec::with_capacity(self.indices.len() + other.indices.len());
         let mut dummies: SubSet<SlotIndex> = iter::empty().collect();
         let mut orientations = Vec::with_capacity(self.indices.len() + other.indices.len());
@@ -1308,6 +4888,7 @@ impl ExplicitIndexOccurrences {
             orientations,
             overflow,
             selected_pair: self.selected_pair || other.selected_pair,
+            expr: None,
         }
     }
 
@@ -1315,6 +4896,20 @@ impl ExplicitIndexOccurrences {
         &mut self,
         mut keep: impl FnMut(&Slot<LibraryRep, AbstractIndex>) -> bool,
     ) {
+        if self.expr.is_none() {
+            self.retain_flat(&mut keep);
+        } else {
+            *self = self
+                .transform_expr(&mut |leaf| {
+                    let mut filtered = leaf.without_expr();
+                    filtered.retain_flat(&mut keep);
+                    Ok::<_, Infallible>(filtered)
+                })
+                .expect("infallible");
+        }
+    }
+
+    fn retain_flat(&mut self, keep: &mut impl FnMut(&Slot<LibraryRep, AbstractIndex>) -> bool) {
         let mut position = 0;
         let mut dummies: SubSet<SlotIndex> = iter::empty().collect();
         let mut orientations = Vec::new();
@@ -1332,6 +4927,27 @@ impl ExplicitIndexOccurrences {
     }
 
     pub(super) fn repeat(&mut self, repetitions: usize) {
+        if repetitions == 0 {
+            self.indices.clear();
+            self.dummies = iter::empty().collect();
+            self.orientations.clear();
+            self.expr = None;
+        } else if repetitions > 1 {
+            if self.expr.is_none() {
+                self.repeat_flat(repetitions);
+            } else {
+                *self = self
+                    .transform_expr(&mut |leaf| {
+                        let mut repeated = leaf.without_expr();
+                        repeated.repeat_flat(repetitions);
+                        Ok::<_, Infallible>(repeated)
+                    })
+                    .expect("infallible");
+            }
+        }
+    }
+
+    fn repeat_flat(&mut self, repetitions: usize) {
         if repetitions == 0 {
             self.indices.clear();
             self.dummies = iter::empty().collect();
@@ -1429,7 +5045,7 @@ impl PortRewriteState<'_> {
 
     /// Regroup exact arithmetic only when rebuilding cannot invoke user code.
     /// Metric normalization is intrinsic; callbacks in its operands are checked too.
-    fn exact_arithmetic(value: AtomView<'_>) -> bool {
+    pub(super) fn exact_arithmetic(value: AtomView<'_>) -> bool {
         let mut exact = true;
         let mut slots = SlotMatcher::default();
         value.visitor(&mut |node| {
@@ -3886,16 +7502,26 @@ impl SymbolicTensor<PartialStructure> {
                 ExplicitIndexOccurrences::product(&[source])?;
             }
         }
-        let plan = self.product_plan(right)?;
+        let has_private_owners =
+            self.proofs.private_owners.is_some() || right.proofs.private_owners.is_some();
+        let resolved;
+        let (left, right, merged_owners) = if has_private_owners {
+            let (factors, owners) = Self::resolve_private_collisions_for_product(&[self, right])?;
+            resolved = factors;
+            (resolved[0].as_ref(), resolved[1].as_ref(), owners)
+        } else {
+            (self, right, None)
+        };
+        let plan = left.product_plan(right)?;
         let compact_dot = matches!(&plan, ProductPlan::Contract(_))
-            && self.rank() == 1
+            && left.rank() == 1
             && right.rank() == 1
-            && [self, right].into_iter().all(|operand| {
+            && [left, right].into_iter().all(|operand| {
                 matches!(operand.expression.as_view(), AtomView::Fun(vector)
                     if vector.get_symbol().has_tag(&SPENSO_TAG.rank1))
             });
         if !matches!(&plan, ProductPlan::Compose(..))
-            && self.borrowed_parts().product_is_normalized()
+            && left.borrowed_parts().product_is_normalized()
             && right.borrowed_parts().product_is_normalized()
         {
             // The plan already checked pairing and ambiguity. Named free
@@ -3903,10 +7529,10 @@ impl SymbolicTensor<PartialStructure> {
             // zero and scalar operations.
             let interface = match &plan {
                 ProductPlan::Scalar | ProductPlan::Outer => {
-                    ProductPlan::free_interface(&self.structure, &right.structure, &[])
+                    ProductPlan::free_interface(&left.structure, &right.structure, &[])
                 }
                 ProductPlan::Contract(pairs) => {
-                    ProductPlan::free_interface(&self.structure, &right.structure, pairs)
+                    ProductPlan::free_interface(&left.structure, &right.structure, pairs)
                 }
                 ProductPlan::Compose(..) => unreachable!(),
             };
@@ -3914,7 +7540,7 @@ impl SymbolicTensor<PartialStructure> {
             // Only the literal unit with neutral history leaves its partner's
             // occurrence counts and pair selection unchanged.
             let unit_product =
-                [(self, right), (right, self)]
+                [(left, right), (right, left)]
                     .into_iter()
                     .find_map(|(unit, source)| {
                         if !unit.is_scalar() || unit.expression != Atom::one() {
@@ -3930,13 +7556,13 @@ impl SymbolicTensor<PartialStructure> {
                 history.validate()?;
                 Arc::clone(history)
             } else {
-                Arc::new(ExplicitIndexOccurrences::product(&[self, right])?)
+                Arc::new(ExplicitIndexOccurrences::product(&[left, right])?)
             };
             let generated = TensorProofs::default();
             let expression = if compact_dot {
-                self.compact_dot_expression(right, &generated)?
+                left.compact_dot_expression(right, &generated)?
             } else {
-                &self.expression * &right.expression
+                &left.expression * &right.expression
             };
             if let Some(source) = unit_product
                 && expression == source.expression
@@ -3945,25 +7571,32 @@ impl SymbolicTensor<PartialStructure> {
                     .proofs
                     .owns_published_interface(expression.as_view(), &interface)
             {
+                let mut proofs = source.proofs.clone();
+                if has_private_owners {
+                    proofs.private_owners = merged_owners;
+                }
                 return Ok(Self {
                     is_metric: matches!(expression.as_view(), AtomView::Fun(fun) if fun.get_symbol() == ETS.metric),
                     is_composite: !matches!(expression.as_view(), AtomView::Fun(_)),
                     expression,
                     structure: interface,
-                    proofs: source.proofs.clone(),
+                    proofs,
                     work: Default::default(),
                 });
             }
             let mut value = Self::from_validated_parts(expression, interface, occurrences);
             value
                 .proofs
-                .inherit_interfaces([&generated, &self.proofs, &right.proofs]);
+                .inherit_interfaces([&generated, &left.proofs, &right.proofs]);
+            if has_private_owners {
+                value.proofs.private_owners = merged_owners;
+            }
             let _ = value.proofs.normalized_product.set(true);
             #[cfg(debug_assertions)]
             if compact_dot {
                 TensorProofs::assert_normalization_preserves_interface(
                     "multiply",
-                    &[&self.expression, &right.expression],
+                    &[&left.expression, &right.expression],
                     &value.expression,
                     Ok(&value.structure),
                     None,
@@ -3971,7 +7604,11 @@ impl SymbolicTensor<PartialStructure> {
             }
             return Ok(value);
         }
-        plan.apply(self, right)
+        let mut value = plan.apply(left, right)?;
+        if has_private_owners {
+            value.proofs.private_owners = merged_owners;
+        }
+        Ok(value)
     }
 
     /// See the [example](Self::compose).
@@ -9295,5 +12932,63 @@ mod tests {
             .scalar_mul(&scalar)
             .expect("indexed scalar multiplication must succeed");
         assert_eq!(scaled.structure(), indexed.structure());
+
+        let q = SPENSO_TAG.rank_one_tensor_symbol("scalar_scope_dot_q");
+        let scalar_weight = symbol!("scalar_scope_dot_weight"; Scalar);
+        let slot_atom = port_atom(port);
+        let outside = SymbolicTensor::infer(function!(q, 2i64, &slot_atom)).unwrap();
+        let opaque = function!(scalar_weight, &slot_atom);
+        let dot_scalar = &opaque
+            * function!(
+                SPENSO_TAG.dot,
+                function!(q, 0i64, &slot_atom),
+                function!(q, 1i64, &slot_atom)
+            );
+        let dot_product = outside.try_scalar_mul(&dot_scalar).unwrap();
+        assert_eq!(dot_product.structure, outside.structure);
+        SymbolicTensor::validate_interface(&dot_product.expression, &dot_product.structure)
+            .unwrap();
+        let readmitted = SymbolicTensor::infer(dot_product.expression.clone()).unwrap();
+        assert_eq!(readmitted.structure, outside.structure);
+
+        let mut dot_slots = Vec::new();
+        dot_product.expression.as_view().visitor(&mut |node| {
+            if let AtomView::Fun(fun) = node
+                && fun.get_symbol() == SPENSO_TAG.dot
+            {
+                for operand in fun.iter() {
+                    let AtomView::Fun(vec) = operand else {
+                        panic!("expected vector operand in dot: {operand}");
+                    };
+                    let arg = vec.iter().nth(1).expect("momentum vector slot");
+                    dot_slots.push(Slot::<LibraryRep, AbstractIndex>::try_from(arg).unwrap());
+                }
+                return false;
+            }
+            true
+        });
+        assert_eq!(dot_slots.len(), 2);
+        assert_eq!(dot_slots[0], dot_slots[1]);
+        assert_ne!(dot_slots[0].aind(), index);
+        assert!(
+            dot_product
+                .expression
+                .contains(&function!(q, 2i64, &slot_atom))
+        );
+        assert!(dot_product.expression.contains(&opaque));
+        assert_eq!(
+            dot_product
+                .explicit_index_occurrences()
+                .unwrap()
+                .count(rep().slot(index)),
+            1
+        );
+        assert_eq!(
+            dot_product
+                .explicit_index_occurrences()
+                .unwrap()
+                .count(dot_slots[0]),
+            2
+        );
     }
 }

@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use feynkit_generator::FeynmanDiagramRulesExt;
 use feynkit_graph::expressions::{GraphExpressions, PropagatorSymbols};
+use feynkit_graph::symbols;
 use feynkit_graph::{
-    DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramHalfEdge,
+    DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge,
     DiagramThresholdCandidate, DiagramVertex, FeynmanDiagram, LoopMomentumBasis, MomentumSignature,
     NumeratorInterface,
 };
@@ -2658,26 +2659,26 @@ impl PyFeynmanDiagram {
         );
         let isolated = self.isolated_nodes();
         let one = NumeratorInterface::admit(Atom::one(), None).map_err(error::diagram)?;
-        graph
-            .try_fold_numerator(
+        let fragments = graph
+            .collect_numerator_fragments(
                 &self.selection(),
                 &excluded,
-                one.clone(),
                 |node, vertex| {
                     if graph.iter_crown(node).next().is_none()
                         && (!isolated.contains(&node.0)
                             || without.is_some_and(|region| region.isolated.contains(&node.0)))
                     {
-                        one.clone()
+                        Ok(one.clone())
                     } else {
-                        vertex.numerator.clone()
+                        vertex.scoped_numerator(node)
                     }
                 },
-                |edge| edge.numerator.clone(),
+                |edge_id, edge| edge.scoped_numerator(edge_id),
                 |edge| edge.is_dummy,
-                |left, right| left.multiply(&right),
             )
-            .map_err(|error| crate::error::DiagramError::new_err(error.to_string()))
+            .map_err(error::diagram)?;
+        SymbolicTensor::multiply_many(&fragments)
+            .map_err(|err| error::diagram(DiagramError::from(err)))
     }
 
     fn is_complete(&self) -> bool {
@@ -3810,10 +3811,15 @@ impl PyFeynmanDiagram {
         };
         let expression = match expression {
             Some(expression) => expression,
-            None => self
-                .local_numerator(None)?
-                .multiply(&projector)
-                .map_err(|error| crate::error::DiagramError::new_err(error.to_string()))?,
+            None => {
+                // The projector is written independently of the fragments.
+                let projector = projector
+                    .claim_private_indices(symbols::projector_scope())
+                    .map_err(|error| crate::error::DiagramError::new_err(error.to_string()))?;
+                self.local_numerator(None)?
+                    .multiply(&projector)
+                    .map_err(|error| crate::error::DiagramError::new_err(error.to_string()))?
+            }
         };
         let reduction = self
             .inner

@@ -1141,7 +1141,7 @@ fn longitudinal_gluon_mass_trace_has_only_an_odd_vacuum_remainder() -> Result<()
             vectors: vec![("k".into(), 1)],
         };
         even.tensor_reduce(vakint, &settings)?;
-        let reduced = integrator.simplify_projected_numerator(&even.numerator, 0)?;
+        let reduced = integrator.simplify_projected_numerator(&even.numerator)?;
         assert!(!reduced.is_zero());
         assert!(
             reduced

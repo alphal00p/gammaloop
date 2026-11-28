@@ -31,7 +31,7 @@ use spenso::network::store::NetworkStore;
 use spenso::network::{MinResultRank, Network, Sequential};
 use spenso::shadowing::{Collectable, TensorCollectFilter};
 use spenso::structure::Canonicalized;
-use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex};
+use spenso::structure::abstract_index::{AIND_SYMBOLS, AbstractIndex, ScopedIndex};
 use spenso::structure::partial::{PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
 use spenso::structure::slot::{AbsInd, DummyAind, IsAbstractSlot, ParseableAind, SlotError};
@@ -139,6 +139,9 @@ enum GroupingIndex {
     Vertex(usize, usize),
     Edge(usize, usize),
     Dummy(usize),
+    /// A contraction closed by one numerator piece, owned by its scope; see
+    /// [`symbols::vertex_numerator_scope`].
+    Scoped(ScopedIndex),
 }
 
 static GROUPING_DUMMY_COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -154,8 +157,9 @@ impl DummyAind for GroupingIndex {
         Self::Dummy(index)
     }
 
+    /// Scoped indices are the private contractions of their owner.
     fn is_dummy(&self) -> bool {
-        matches!(self, Self::Dummy(_))
+        matches!(self, Self::Dummy(_) | Self::Scoped(_))
     }
 }
 
@@ -168,6 +172,7 @@ impl fmt::Display for GroupingIndex {
             Self::Vertex(owner, local) => write!(formatter, "vertex({owner},{local})"),
             Self::Edge(owner, local) => write!(formatter, "edge({owner},{local})"),
             Self::Dummy(index) => write!(formatter, "dummy({index})"),
+            Self::Scoped(scoped) => AbstractIndex::Scoped(*scoped).fmt(formatter),
         }
     }
 }
@@ -231,6 +236,11 @@ impl ParseableAind for GroupingIndex {
                     owned_index(function, "gammalooprs::vertex", Self::Vertex)
                 } else if head == symbols::edge_index() {
                     owned_index(function, "gammalooprs::edge", Self::Edge)
+                } else if head == AbstractIndex::scope_symbol() {
+                    match AbstractIndex::try_from(view) {
+                        Ok(AbstractIndex::Scoped(scoped)) => Ok(Self::Scoped(scoped)),
+                        _ => Err(GroupingIndexError::Unsupported(view.to_string())),
+                    }
                 } else if head == symbol!("FeynKit::DummyIndex") {
                     if function.get_nargs() != 1 {
                         return Err(GroupingIndexError::InvalidArity {
@@ -271,6 +281,7 @@ impl From<GroupingIndex> for Atom {
             GroupingIndex::Dummy(index) => {
                 function!(symbol!("FeynKit::DummyIndex"), index as i64)
             }
+            GroupingIndex::Scoped(scoped) => AbstractIndex::Scoped(scoped).to_atom(),
         }
     }
 }
@@ -906,11 +917,21 @@ pub(crate) fn group_diagrams(
             diagram: diagram.name().to_owned(),
             message: error.to_string(),
         };
+        // The prefactor and projector are written independently of the
+        // numerator fragments and of each other.
+        let prefactor = diagram
+            .numerator_prefactor()
+            .claim_private_indices(symbols::numerator_prefactor_scope())
+            .map_err(&color_error)?;
+        let projector = diagram
+            .projector()
+            .claim_private_indices(symbols::projector_scope())
+            .map_err(&color_error)?;
         let complete = diagram
             .numerator()
-            .multiply(diagram.numerator_prefactor())
+            .multiply(&prefactor)
             .map_err(|error| color_error(error.into()))?
-            .multiply(diagram.projector())
+            .multiply(&projector)
             .map_err(|error| color_error(error.into()))?;
         let complete = complete
             .with_checked_expression(model.expand_couplings(complete.expression()))
@@ -7064,5 +7085,61 @@ mod tests {
         ];
         let accepted = [[(2, 1)].to_vec(), Vec::new(), [(2, 1)].to_vec(), Vec::new()].to_vec();
         assert_eq!(shapes, [accepted.clone(), accepted]);
+    }
+
+    #[test]
+    fn grouping_scopes_independent_prefactor_projector_and_fragment_contractions() {
+        let model = Arc::new(model());
+        let slot = Minkowski {}.new_rep(4).to_symbolic([Atom::num(1)]);
+        let closed = feynkit_graph::NumeratorInterface::admit(
+            symbolica::function!(symbols::momentum(), 0, &slot)
+                * symbolica::function!(symbols::momentum(), 1, &slot),
+            None,
+        )
+        .unwrap();
+        assert!(closed.multiply(&closed).is_err());
+
+        let build = |name: &str| {
+            let interaction = model.vertex_rule_id("V").unwrap();
+            let mut left = DiagramVertex::interaction("left", interaction);
+            left.numerator = closed.clone();
+            let mut builder = FeynmanDiagram::builder(Arc::clone(&model), name)
+                .numerator_prefactor(closed.clone())
+                .projector(closed.clone());
+            let incoming = builder.add_generation_external("in", 0, ExternalState::Incoming, 0);
+            let left = builder.add_vertex(left);
+            let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+            let outgoing = builder.add_generation_external("out", 1, ExternalState::Outgoing, 1);
+            builder
+                .add_edge(
+                    incoming,
+                    left,
+                    DiagramEdge::new(particle(&model, 25), false),
+                )
+                .unwrap();
+            builder
+                .add_edge(left, right, DiagramEdge::new(particle(&model, 25), false))
+                .unwrap();
+            builder
+                .add_edge(
+                    right,
+                    outgoing,
+                    DiagramEdge::new(particle(&model, 25), false),
+                )
+                .unwrap();
+            builder.build().unwrap()
+        };
+
+        for options in [exact_options(), GraphGroupingOptions::default()] {
+            assert_eq!(
+                group_shapes(
+                    &model,
+                    vec![build("first"), build("second")],
+                    &NumeratorGrouping::Identical(options),
+                    true,
+                ),
+                [(2, 0)],
+            );
+        }
     }
 }

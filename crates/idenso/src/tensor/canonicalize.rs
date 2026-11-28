@@ -6,7 +6,7 @@
 //! callers carry source leaf facts through those known dummy substitutions.
 use super::composition::{self, ExplicitIndexOccurrences};
 use super::inference::{InterfaceInference, LeafInference, TensorInferenceError};
-use super::{SymbolicNet, SymbolicNetExt, SymbolicTensor, TensorProofs};
+use super::{PrivateIndexOwners, SymbolicNet, SymbolicNetExt, SymbolicTensor, TensorProofs};
 use crate::{CanonicalizationError, IndexTooling, NetworkToolingError};
 use ahash::{AHashMap, AHashSet, AHasher};
 use linnet::half_edge::NodeIndex;
@@ -75,7 +75,16 @@ impl SymbolicTensor<PartialStructure> {
         })?;
         let (expression, proofs) =
             Self::canonize_parsed(network, new_dummy, Some((self.structure.clone(), proofs)))?;
-        let proofs = proofs.expect("admitted canonicalization retains its producer facts");
+        let mut proofs = proofs.expect("admitted canonicalization retains its producer facts");
+        proofs.private_owners = proofs
+            .private_owners
+            .and_then(|owners| owners.default_owner)
+            .map(|owner| {
+                Arc::new(PrivateIndexOwners {
+                    default_owner: Some(owner),
+                    slots: AHashMap::new(),
+                })
+            });
         Ok(self
             .borrowed_with_proofs(&proofs)
             .with_materialized_expression("canonize", expression)?)

@@ -32,7 +32,7 @@ use crate::{
     integrands::process::param_builder::FnMapEntry,
     utils::{GS, W_},
     uv::{
-        Integrands, UVgenerationSettings, UltravioletGraph,
+        Integrands, PrivateIndexOwner, UVgenerationSettings, UltravioletGraph,
         approx::{
             ForestNodeLike, UVCtx,
             integrated::IntegratedCts,
@@ -333,21 +333,31 @@ impl DirectOnShellPreparation {
         lmb: &LoopMomentumBasis,
         velocity: [Atom; 4],
     ) -> Result<Self> {
+        let reduced = current.reduced_subgraph(given);
         let numerator = graph
-            .numerator(&current.reduced_subgraph(given), given.subgraph())?
+            .numerator(&reduced, given.subgraph())?
             .state
             .expr
             .simplify_algebra(&idenso::tensor::AlgebraSettings {
                 color: Some(ColorSimplifySettings::default()),
                 ..Default::default()
             })?;
-        let branches = graph.on_shell_branches(
+        // Color simplification and the projector insertion close dummies
+        // private to this component. Own the numerator as `apply_taylor` owns
+        // its U numerator, then each branch, before a branch meets another
+        // component's coefficient or the surrounding cograph.
+        let owner = PrivateIndexOwner::Numerator {
+            reduced: &reduced,
+            without: given.subgraph(),
+        };
+        let [positive, negative] = graph.on_shell_branches(
             &graph.model,
-            &numerator,
+            &owner.own(&numerator)?,
             current.subgraph(),
             lmb,
             &velocity,
         )?;
+        let branches = [owner.own(&positive)?, owner.own(&negative)?];
         let crown = graph.dummy_stripped_external_flows_of(current.subgraph());
         let incoming = crown
             .included_iter()
