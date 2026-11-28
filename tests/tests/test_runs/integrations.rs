@@ -1210,6 +1210,7 @@ mod slow {
         )?;
 
         let integrate_command = Integrate {
+            n_cores: None,
             ..default_integrate_for("scalar_mercedes_with_extra_loop")
         };
 
@@ -1229,10 +1230,12 @@ mod slow {
         // For m=2,3 add the vacuum forest (Laporta V5 and lower-loop masters)
         // and Q*ln(m^2/m_uv^2)*P, where P=(16*pi^2)^-4 integral(V/U^3).
         // This independent forest also reproduces the old m_uv=5,p=0 targets.
-        for (mass, target) in [
-            ("1.0", 6.88106e-09),
-            ("2.0", 2.38360e-07),
-            ("3.0", 6.46503e-07),
+        // The matched mass and subtraction scale leave the smallest signal.
+        // Size each integration to its own precision requirement.
+        for (mass, target, sample_budget) in [
+            ("1.0", 6.88106e-09, 480_000_000),
+            ("2.0", 2.38360e-07, 4_800_000),
+            ("3.0", 6.46503e-07, 2_400_000),
         ] {
             cli.run_command(&format!("set model mass_scalar_1={mass}"))?;
             if mass == "1.0" {
@@ -1241,11 +1244,23 @@ mod slow {
                     .unwrap_uv();
                 assert_eq!(profile.pass_fail(-0.9).failed, 0);
             }
+            let max_standard_error = MAX_RELATIVE_ERROR * target;
+            // Stop inside the precision gate while leaving headroom for heavy weights.
+            let integration_accuracy = 0.9 * max_standard_error;
+            cli.run_command(&format!(
+                "set process kv integrator.n_max={sample_budget} integrator.target_absolute_accuracy={integration_accuracy:e}"
+            ))?;
             let output = integrate_command.run(&mut cli.state, &cli.cli_settings)?;
             let integral = output.single_slot_integral().expect("one integrated slot");
             let estimate = integral.result.im.0;
             let standard_error = integral.error.im.0;
-            let max_standard_error = MAX_RELATIVE_ERROR * target;
+            info!(
+                mass,
+                samples = integral.neval,
+                estimate,
+                standard_error,
+                "Scalar Mercedes integration result"
+            );
             assert!(
                 standard_error > 0.0 && standard_error <= max_standard_error,
                 "Mass {mass}: expected a positive standard error at most {max_standard_error:e}, got {standard_error:e} for estimate {estimate:e} and target {target:e}",
