@@ -21,6 +21,7 @@
 //! for the rows of the next level.
 use super::*;
 use eyre::bail;
+use symbolica::id::Replacement;
 use feynkit_graph::{DiagramEndpoint, DiagramHalfEdge};
 use spenso::{
     network::{library::symbolic::ETS, tags::SPENSO_TAG},
@@ -218,8 +219,18 @@ impl TwoPointRow {
     /// `0..=depth - N + j - 1` only (no pole, nothing beyond what the depth
     /// certifies). A row cannot state more than it holds beyond that: its
     /// producer (vakint) refuses unknown master orders.
+    ///
+    /// Review 16 finding 4: every coefficient is read, and stored, after the
+    /// scalar dimension is continued, D → 4 − 2ε ([`continued`]: lane-sink2's
+    /// `sink::continue_dimension`, a representation slot stays a label), so a
+    /// pole spelled in D (`−2/(D−4)` = 1/ε) is refused like 1/ε; a row without
+    /// D (every row the ladder computes) is unchanged byte for byte.
     pub fn new(field: HoleField, depth: usize, coefficients: Vec<Vec<Atom>>) -> Result<Self> {
         ensure!(!coefficients.is_empty(), "a {} two-point row needs at least e_0", field.label());
+        let coefficients = coefficients
+            .into_iter()
+            .map(|row| row.iter().map(continued).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
         let n = coefficients.len() as i64 - 1;
         ensure!(
             depth as i64 >= n,
@@ -244,7 +255,14 @@ impl TwoPointRow {
             );
             let top = depth as i64 - n + j as i64 - 1;
             for value in row {
-                for power in eps_powers(value)? {
+                let powers = eps_powers(value).wrap_err_with(|| {
+                    format!(
+                        "{n}-loop {} row: e_{j} after D → 4 − 2ε is not a polynomial in ε (ε valuation {})",
+                        field.label(),
+                        valuation_text(value)
+                    )
+                })?;
+                for power in powers {
                     ensure!(
                         (0..=top).contains(&power),
                         "{n}-loop {} row: e_{j} has an ε^{power} term outside ε^0..ε^{top} (depth {depth})",
@@ -314,15 +332,17 @@ impl TwoPointRow {
         .expect("a list of strings serialises")
     }
 
-    /// Every coefficient mapped by `f` ε-COEFFICIENT BY ε-COEFFICIENT: `f` sees
-    /// the ε-free coefficient of each ε^k and must return an ε-free value, so
-    /// the map cannot move a term across the declared range and the depth label
-    /// stays true (review 14 finding 6: an ε-dependent map, e.g. a factor 1/ε,
-    /// turned e_1 = ε and its completion ε + ε^7 into 1 and 1 + ε^6, which differ
-    /// inside depth 7, while both kept D7). Depth and identity kept; the certified
-    /// range checked again.
-    pub fn map_coefficients(&self, mut f: impl FnMut(&Atom) -> Result<Atom>) -> Result<Self> {
-        let mut map = |value: &Atom| -> Result<Atom> {
+    /// Every coefficient mapped by the substitution `rules` (a fixed list:
+    /// deterministic, the same for every coefficient and every call — review 16
+    /// finding 4 removed the stateful closure) ε-COEFFICIENT BY ε-COEFFICIENT:
+    /// the ε-free coefficient of each ε^k is substituted and must stay ε-free
+    /// after D → 4 − 2ε, so the map cannot move a term across the declared range
+    /// and the depth label stays true (review 14 finding 6: a factor 1/ε turned
+    /// e_1 = ε and its completion ε + ε^7 into 1 and 1 + ε^6, which differ inside
+    /// depth 7, while both kept D7; review 16 finding 4: the same with the factor
+    /// spelled −2/(D−4)). Depth and identity kept; the certified range checked again.
+    pub fn map_coefficients(&self, rules: &[Replacement]) -> Result<Self> {
+        let map = |value: &Atom| -> Result<Atom> {
             if value.is_zero() {
                 return Ok(Atom::Zero);
             }
@@ -330,11 +350,12 @@ impl TwoPointRow {
                 .wrap_err_with(|| format!("a two-point row coefficient that is not a polynomial in ε: {value}"))?;
             let mut out = Vec::with_capacity(parts.len());
             for (k, c) in parts {
-                let mapped = f(&c)?;
+                let mapped = continued(&c.replace_multiple(rules).expand());
                 ensure!(
                     !mapped.contains_symbol(GS.dim_epsilon),
-                    "a two-point row map must keep ε-free coefficients ε-free (it would change what the depth label \
-                     certifies): {c} -> {mapped}"
+                    "a two-point row map must keep ε-free coefficients ε-free after D → 4 − 2ε (it would change what \
+                     the depth label certifies): {c} -> {mapped} (ε valuation {})",
+                    valuation_text(&mapped)
                 );
                 out.push(mapped * Atom::var(GS.dim_epsilon).pow(Atom::num(k as i64)));
             }
@@ -343,7 +364,7 @@ impl TwoPointRow {
         let coefficients = self
             .coefficients
             .iter()
-            .map(|row| row.iter().map(&mut map).collect::<Result<Vec<_>>>())
+            .map(|row| row.iter().map(map).collect::<Result<Vec<_>>>())
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             origin: self.origin.clone(),
@@ -372,11 +393,15 @@ impl TwoPointRow {
         // review 14 finding 6: the depth label survives a sum only with ε-free
         // weights (an ε-dependent weight moves known and unknown orders across
         // the declared range); an ε-dependent weight is a hard error
+        // review 16 finding 4: the weight is read after D → 4 − 2ε (a pole spelled
+        // −2/(D−4) is 1/ε) and used in that form
+        let weight = &continued(weight);
         ensure!(
             !weight.contains_symbol(GS.dim_epsilon),
-            "adding the two-point row {} with an ε-dependent weight {weight}: refused (the depth label would not \
-             survive it)",
-            other.identity()
+            "adding the two-point row {} with an ε-dependent weight {weight} after D → 4 − 2ε (ε valuation {}): \
+             refused (the depth label would not survive it)",
+            other.identity(),
+            valuation_text(weight)
         );
         ensure!(
             other.coefficients.len() <= self.coefficients.len(),
@@ -428,6 +453,29 @@ impl TwoPointRow {
             coefficients,
             origin: self.origin.clone(),
         })
+    }
+}
+
+/// `value` after the scalar dimension is continued, D → 4 − 2ε, expanded
+/// (review 16 finding 4; lane-sink2's `sink::continue_dimension`, the rule of
+/// the certificate producer, R16-1: a representation slot `mink(D, i)` stays a
+/// label). The identity for a value without D.
+fn continued(value: &Atom) -> Atom {
+    if value.contains_symbol(GS.dim) {
+        crate::uv::rstar::sink::continue_dimension(value.as_view(), GS.dim, GS.dim_epsilon).expand()
+    } else {
+        value.clone()
+    }
+}
+
+/// lane-sink2's exact ε valuation (`sink::eps_valuation`, rational normal
+/// form) of a refused value, for the refusal text.
+fn valuation_text(value: &Atom) -> String {
+    match crate::uv::rstar::sink::eps_valuation(value, GS.dim_epsilon, "two-point row") {
+        Ok(Some(v)) if v < 0 => format!("{v}: a pole"),
+        Ok(Some(v)) => v.to_string(),
+        Ok(None) => "none (zero)".into(),
+        Err(e) => format!("not valued: {e}"),
     }
 }
 
@@ -1670,17 +1718,44 @@ mod row_depth_tests {
         // ... and agrees with the shallow row on every order the label certifies
         let completion_at_8 = TwoPointRow::new(HoleField::Ghost, 8, vec![vec![Atom::Zero], vec![eps() + eps().pow(Atom::num(7))]]).unwrap();
         assert_eq!(completion_at_8.truncated(7).unwrap(), shallow);
-        let inverse = Atom::num(1) / eps();
-        let error = shallow.map_coefficients(|v| Ok(v * &inverse)).unwrap_err().to_string();
-        assert!(error.contains("ε-free"), "{error}");
+        // review 16 finding 4: the pole in BOTH spellings, 1/ε and −2/(D−4), refused
+        // by both operations (a map: a substitution of the symbol x carried by the rows)
+        let x = Atom::var(symbol!("rowmap_x"));
+        let with_x = |depth: usize, e1: Atom| TwoPointRow::new(HoleField::Ghost, depth, vec![vec![Atom::Zero], vec![(&x * e1).expand()]]).unwrap();
+        let (shallow_x, completion_x) = (with_x(7, eps()), with_x(8, eps() + eps().pow(Atom::num(7))));
+        let d_pole = Atom::num(-2) / (Atom::var(GS.dim) - Atom::num(4));
+        for pole in [Atom::num(1) / eps(), d_pole.clone()] {
+            let rule = [Replacement::new(x.to_pattern(), pole.clone())];
+            for row in [&shallow_x, &completion_x] {
+                let error = row.map_coefficients(&rule).unwrap_err().to_string();
+                assert!(error.contains("ε-free after D → 4 − 2ε") && error.contains("a pole"), "{error}");
+            }
+            let mut sum = TwoPointRow::zero(HoleField::Ghost, 1, 7);
+            let error = sum.add_scaled(&shallow, &pole).unwrap_err().to_string();
+            assert!(error.contains("ε-dependent weight") && error.contains("a pole"), "{error}");
+            let mut sum = TwoPointRow::zero(HoleField::Ghost, 1, 8);
+            assert!(sum.add_scaled(&completion_at_8, &pole).is_err());
+        }
+        // ε-free factors (a weight, a substitution; D-free after continuation too): allowed,
+        // and they commute with truncation
+        let three = [Replacement::new(x.to_pattern(), Atom::num(3))];
+        assert_eq!(completion_x.map_coefficients(&three).unwrap().truncated(7).unwrap(), shallow_x.map_coefficients(&three).unwrap());
+        assert_eq!(shallow_x.map_coefficients(&three).unwrap().coefficients()[1][0], (Atom::num(3) * eps()).expand());
         let mut sum = TwoPointRow::zero(HoleField::Ghost, 1, 7);
-        let error = sum.add_scaled(&shallow, &inverse).unwrap_err().to_string();
-        assert!(error.contains("ε-dependent weight"), "{error}");
-        // ε-free factors: allowed, and they commute with truncation
-        let scaled = completion_at_8.map_coefficients(|v| Ok((v * Atom::num(3)).expand())).unwrap();
-        assert_eq!(scaled.truncated(7).unwrap(), shallow.map_coefficients(|v| Ok((v * Atom::num(3)).expand())).unwrap());
         sum.add_scaled(&shallow, &Atom::num(2)).unwrap();
         assert_eq!(sum.coefficients()[1][0], (Atom::num(2) * eps()).expand());
+        let d_one = (Atom::var(GS.dim) - Atom::num(2)) / (Atom::var(GS.dim) - Atom::num(2));
+        sum.add_scaled(&shallow, &d_one).unwrap();
+        assert_eq!(sum.coefficients()[1][0], (Atom::num(3) * eps()).expand());
+        // the constructor: e_1 = −2/(D−4) is a pole (refused like 1/ε); e_1 = (4−D)/2 is ε
+        // (stored as ε), and its depth-8 completion spelled in D truncates to the same row
+        let error = row(d_pole).unwrap_err().to_string();
+        assert!(error.contains("not a polynomial in ε") && error.contains("a pole"), "{error}");
+        let eps_in_d = (Atom::num(4) - Atom::var(GS.dim)) / Atom::num(2);
+        assert_eq!(row(eps_in_d.clone()).unwrap(), shallow);
+        let completion_in_d = TwoPointRow::new(HoleField::Ghost, 8, vec![vec![Atom::Zero], vec![&eps_in_d + eps_in_d.pow(Atom::num(7))]]).unwrap();
+        assert_eq!(completion_in_d, completion_at_8);
+        assert_eq!(completion_in_d.truncated(7).unwrap(), shallow);
     }
 
     #[test]
