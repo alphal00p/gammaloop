@@ -73,7 +73,8 @@ impl Graph {
 
         if !settings.split_xs_by_initial_states
             && (!self.finalized_cuts.is_empty()
-                || !self.finalized_topology_threshold_candidates.is_empty())
+                || !self.finalized_topology_threshold_candidates.is_empty()
+                || !self.finalized_spectator_cuts.is_empty())
         {
             return self.to_canonical_dot_graph(dotgraph);
         }
@@ -194,19 +195,25 @@ impl Graph {
         let partition = |side: &linnet::half_edge::subgraph::SuBitGraph| {
             side.included_iter().map(endpoint).collect::<Vec<_>>()
         };
-        diagram = diagram
-            .with_cut_partitions(
-                self.finalized_cuts
-                    .iter()
-                    .map(|cut| (partition(&cut.left), partition(&cut.right)))
-                    .collect(),
-            )?
-            .with_topology_threshold_partitions(
-                self.finalized_topology_threshold_candidates
-                    .iter()
-                    .map(|cut| (partition(&cut.left), partition(&cut.right)))
-                    .collect(),
-            )?;
+        // A selection-only graph carries its spectator cuts in place of physical cuts and
+        // threshold candidates, already in the FeynKit edge frame and export numbering.
+        diagram = if self.finalized_spectator_cuts.is_empty() {
+            diagram
+                .with_cut_partitions(
+                    self.finalized_cuts
+                        .iter()
+                        .map(|cut| (partition(&cut.left), partition(&cut.right)))
+                        .collect(),
+                )?
+                .with_topology_threshold_partitions(
+                    self.finalized_topology_threshold_candidates
+                        .iter()
+                        .map(|cut| (partition(&cut.left), partition(&cut.right)))
+                        .collect(),
+                )?
+        } else {
+            diagram.with_spectator_cuts(self.finalized_spectator_cuts.clone())?
+        };
         let mut canonical: DotGraph =
             DotGraph::from_string(&diagram.to_dot()?).map_err(|error| eyre::eyre!("{error}"))?;
         // Parse the rendered metadata once so quoted runtime strings enter the

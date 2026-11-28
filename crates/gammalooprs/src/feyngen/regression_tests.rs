@@ -244,10 +244,14 @@ fn sm_dis() -> color_eyre::Result<crate::model::Model> {
 /// main's `nlo_fs_dis`, e- p > e- X at NLO in QCD for every one- and two-parton initial state,
 /// with `X` a single parton, through the staged request. Also checks that no two diagrams share
 /// one payload, the defect the stack fixed by combining them.
+///
+/// Main's request admits one spectator per cut side (`--n-cut-spectators 0 1`). The graphs that
+/// only such a cut selects are generated as selection-only diagrams, as on main; GammaLoop's
+/// default range `0 0` excludes them and leaves the physical diagrams unchanged.
 #[test]
 fn nlo_dis_cross_section_counts_match_main() -> color_eyre::Result<()> {
     use feynkit_generator::{CutAmplitude, NumeratorOptions, Orders, Range, Run, Symmetrize, Veto};
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::ops::RangeInclusive;
     use std::sync::Arc;
 
@@ -272,6 +276,8 @@ fn nlo_dis_cross_section_counts_match_main() -> color_eyre::Result<()> {
     let mut duplicates = Vec::new();
     let mut fallbacks = BTreeMap::new();
     let mut spectator_only = BTreeMap::new();
+    let mut selection_only = BTreeMap::new();
+    let mut physical_ids = BTreeMap::new();
     for initial in initial_states {
         let loops = 3 - initial.len();
         let request = |symmetrize: Symmetrize, spectators: RangeInclusive<usize>| {
@@ -365,13 +371,30 @@ fn nlo_dis_cross_section_counts_match_main() -> color_eyre::Result<()> {
                 name.clone(),
                 built.report().spectator_only_count.to_string(),
             );
+            selection_only.insert(
+                name.clone(),
+                built
+                    .diagrams()
+                    .iter()
+                    .filter(|diagram| diagram.is_selection_only())
+                    .count(),
+            );
+            physical_ids.insert(
+                name.clone(),
+                built
+                    .diagrams()
+                    .iter()
+                    .filter(|diagram| !diagram.is_selection_only())
+                    .map(|diagram| diagram.id())
+                    .collect::<Result<BTreeSet<_>, _>>()?,
+            );
             counts.insert(name, built.len());
         } else {
             fallbacks.insert(format!("{name} ({label})"), built.len());
         }
     }
     eprintln!(
-        "DIS fallback counts: {fallbacks:?}\nDIS spectator-only (dropped): {spectator_only:?}"
+        "DIS fallback counts: {fallbacks:?}\nDIS spectator-only (generated as selection-only): {spectator_only:?}\nDIS selection-only diagrams: {selection_only:?}"
     );
     eprintln!("DIS counts: {counts:?}\nrefused: {refused:?}\nduplicate payloads: {duplicates:?}");
     let main = BTreeMap::<String, usize>::from(
@@ -388,23 +411,81 @@ fn nlo_dis_cross_section_counts_match_main() -> color_eyre::Result<()> {
         ]
         .map(|(name, count)| (name.to_owned(), count)),
     );
-    // Every generated count is main's, with two documented gaps recorded rather than failed:
-    // fewer graphs when the port dropped graphs selected only through a spectator cut (main
-    // listed them without a physical cut), and a refused beam exchange of identical incoming
-    // species beyond 2 -> X.
+    // Every generated count is main's, with one documented gap recorded rather than failed: a
+    // refused beam exchange of identical incoming species beyond 2 -> X.
     let mut mismatches = Vec::new();
     for (name, count) in &main {
-        let dropped = spectator_only
-            .get(name)
-            .is_some_and(|dropped| dropped != "0");
         match (counts.get(name), refused.get(name)) {
-            (Some(generated), None) if generated == count || (generated < count && dropped) => {}
+            (Some(generated), None) if generated == count => {}
             (None, Some(error)) if error.contains("which no Lorentz transformation permutes") => {}
             other => mismatches.push(format!("{name}: main {count}, port {other:?}")),
         }
     }
     assert!(mismatches.is_empty(), "{mismatches:#?}");
     assert!(duplicates.is_empty(), "{duplicates:?}");
+
+    // Main with GammaLoop's default cut-shape ranges (`--n-cut-blobs 1 1 --n-cut-spectators
+    // 0 0`), measured on main 227e3534: the seven d g e- graphs that only a spectator cut
+    // selects are excluded, and d e- has none. The physical diagrams are those of main's
+    // request.
+    for (name, initial, expected_default, expected_selection_only) in
+        [("d,e-", vec![1_i64], 6, 0), ("d,g,e-", vec![1, 21], 4, 7)]
+    {
+        assert_eq!(
+            selection_only.get(name),
+            Some(&expected_selection_only),
+            "{name}: selection-only diagrams under main's spectator range"
+        );
+        let loops = 3 - initial.len();
+        let defaults = GenerationProcess::new(initial.iter().copied().chain([11]), [11_i64, -1])
+            .with_final_state_alternatives(partons.map(|parton| [11, parton]))?
+            .cross_section(Loops::forward(loops..=loops))
+            .with_symmetrize(Symmetrize::INITIAL)
+            .with_restrict(Restrict::new().exclude_particles(vetoed))
+            .with_topology(
+                TopologyRules::new()
+                    .with_self_loops(false)
+                    .with_tadpoles(Veto::all())
+                    .with_snails(Veto {
+                        massive: false,
+                        massless: true,
+                    }),
+            )
+            .with_orders(Orders::new().exact("QCD", 2).perturbative("QCD", 1))
+            .with_cuts(
+                Cuts::new()
+                    .with_blobs(1..=1)
+                    .with_spectators(0..=0)
+                    .with_sewn_tadpoles(true)
+                    .with_cut_amplitude(CutAmplitude {
+                        orders: Orders::new().exact("QED", 2).exact("LT", 1),
+                        loops: Range::Unrestricted,
+                    }),
+            )
+            .generate(Arc::new(model.clone()), &run)?
+            .build(&numerators, &run)?;
+        assert_eq!(
+            defaults.len(),
+            expected_default,
+            "{name} with default ranges"
+        );
+        assert_eq!(defaults.report().spectator_only_count.to_string(), "0");
+        assert!(
+            defaults
+                .diagrams()
+                .iter()
+                .all(|diagram| !diagram.is_selection_only())
+        );
+        assert_eq!(
+            defaults
+                .diagrams()
+                .iter()
+                .map(|diagram| diagram.id())
+                .collect::<Result<BTreeSet<_>, _>>()?,
+            physical_ids[name],
+            "{name}: the default range keeps exactly main's physical diagrams"
+        );
+    }
     Ok(())
 }
 
