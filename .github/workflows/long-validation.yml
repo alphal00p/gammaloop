@@ -1,10 +1,10 @@
 name: Long validation
 
-# Integration cases whose budgets exceed a long partition's two-hour deadline
-# run here instead of in main's four long partitions: GL262's three-route
-# comparison (#334) and the Mercedes graph with one extra loop (#328). Each case
-# is a separate job with its own budget. The runners reuse the integration
-# archive that main's Nix workflow publishes; see docs/architecture/ci.typ.
+# Integration cases whose budgets exceed or nearly exhaust a long partition's
+# two-hour deadline run here instead of in main's four long partitions: GL262's
+# three-route comparison (#334) and the photonic amplitudes. Each case is a
+# separate job with its own budget. The runners reuse the integration archive
+# that main's Nix workflow publishes; see docs/architecture/ci.typ.
 on:
   schedule:
     - cron: '47 2 * * 6'
@@ -18,7 +18,7 @@ on:
         options:
           - all
           - gl262
-          - mercedes-extra-loop
+          - photonic-amplitudes
 
 permissions:
   contents: read
@@ -50,10 +50,9 @@ jobs:
           CASE: ${{ inputs.case || 'all' }}
         run: |
           set -euo pipefail
-          # The Mercedes timeout is a PLACEHOLDER until #328's sampling is measured.
           cases='[
             {"case": "gl262", "timeout-minutes": 355},
-            {"case": "mercedes-extra-loop", "timeout-minutes": 325}
+            {"case": "photonic-amplitudes", "timeout-minutes": 185}
           ]'
           if [ "$CASE" != all ]; then
             cases=$(jq -c --arg case "$CASE" 'map(select(.case == $case))' <<< "$cases")
