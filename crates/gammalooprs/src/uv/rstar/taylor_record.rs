@@ -357,6 +357,21 @@ fn pieces(factor: &Atom, w: u32) -> Vec<Atom> {
     out
 }
 
+/// Whether a factor polynomial in λ has λ-degree at most `w`: its (w+1)-th
+/// λ-derivative is zero (then the factor equals Σ_{k ≤ w} λ^k F^(k)
+/// exactly). Not recognised as zero: false (the graded pieces are used).
+fn degree_at_most(factor: &Atom, w: u32) -> bool {
+    let l = lambda();
+    let mut derivative = factor.clone();
+    for _ in 0..=w {
+        derivative = derivative.derivative(l);
+        if derivative.is_zero() {
+            return true;
+        }
+    }
+    derivative.expand().is_zero()
+}
+
 /// `n!` exact (R16-13: arbitrary precision; the i64 product overflowed at 21).
 fn factorial(n: i64) -> Atom {
     (1..=n).fold(Atom::num(1), |f, k| f * Atom::num(k))
@@ -460,7 +475,7 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
     // the (grade, units) keys they carry; a location is LISTED when it has a
     // piece of positive grade or a tagged unit, else the record's own factor
     // (its grade-0 piece) stands for it
-    let mut table: Vec<(FactorLocation, bool, Vec<Atom>)> = Vec::new();
+    let mut table: Vec<(FactorLocation, bool, Vec<Atom>, Option<Atom>)> = Vec::new();
     let mut keys: Vec<(u32, BTreeMap<usize, i64>)> = vec![(0, BTreeMap::new())];
     for (location, factor) in &locations {
         let f = substituted(record, factor, &reference, &mass_image)?;
@@ -513,7 +528,10 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
             }
             keys = next;
         }
-        table.push((*location, listed, graded));
+        // a factor of λ-degree ≤ w IS its truncated graded sum: written as
+        // itself with λ -> τ (compact, the record's own momentum sums)
+        let compact = (listed && degree_at_most(&f, w)).then(|| f.replace(lam.clone()).with(Atom::var(grade_tag())));
+        table.push((*location, listed, graded, compact));
     }
     // The numerator of the listed locations: the PRODUCT of their graded
     // sums Σ_{k ≤ w} τ^k F^(k), one factor per location (grade tagged by τ,
@@ -523,11 +541,20 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
     // with vakint's λ (INBOX 269: the merged node of a six-loop root's four
     // p-carrying vertices, 8.2 KB as factors, was 49.6 KB and stage a ≥ 5×
     // slower). vakint drops the contracted grades above w (a tag power above
-    // every block's) and splits the rest by the blocks.
+    // every block's) and splits the rest by the blocks. A factor of λ-degree
+    // ≤ w (every factor linear in the momenta when w ≥ 1) is written as
+    // ITSELF with λ -> τ, exactly its graded sum: one sum per momentum slot
+    // as in the record (the pieces F^(0) + τ F^(1) double a vertex's terms;
+    // T282 142717 cut 14: idenso 503 -> 277 s, g42 239 s), τ beside each
+    // external momentum, which vakint then contracts at τ = 1 (expanded.rs).
     let tau = Atom::var(grade_tag());
     let mut numerator = Atom::num(1);
-    for (_, listed, graded) in &table {
+    for (_, listed, graded, compact) in &table {
         if !*listed {
+            continue;
+        }
+        if let Some(compact) = compact {
+            numerator = numerator * compact;
             continue;
         }
         let mut sum = Atom::Zero;
@@ -556,8 +583,8 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
         .collect::<Vec<_>>();
     let listed_locations = table
         .iter()
-        .filter(|(_, listed, _)| *listed)
-        .map(|(location, _, _)| *location)
+        .filter(|(_, listed, _, _)| *listed)
+        .map(|(location, _, _, _)| *location)
         .collect::<Vec<_>>();
     // the denominators' series; a moving line at the symbolic exponent ν_e
     let dimension = record.dimension;
@@ -708,7 +735,7 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
     let at_one = |atom: &Atom| -> Result<Atom, Decline> { Ok(atom.replace(reference.clone()).with(mass.clone())) };
     let implicit = table
         .iter()
-        .map(|(location, listed, _)| (*location, !*listed))
+        .map(|(location, listed, _, _)| (*location, !*listed))
         .collect::<BTreeMap<_, _>>();
     let own = |location: FactorLocation, atom: &Atom| {
         if implicit[&location] { at_zero(atom) } else { at_one(atom) }

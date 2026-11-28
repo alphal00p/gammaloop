@@ -15,9 +15,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Instant;
 
-use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 
-use super::super::{ClosureSpec, Expansion, FactorLocation, FactorizedKind, FactorizedNumerator, Result};
+use super::super::vacuum::momentum_parts;
+use super::super::{ClosureSpec, Expansion, FactorLocation, FactorizedKind, FactorizedNumerator, Result, names};
 use super::{
     Prepared, VacuumBackend, VacuumLine, closure_inputs, graded_split, internal, lambda_symbol,
     map_to_vakint_vacuum, mapping_view, marked_lines, marker_survivors, mentions, monomial_power, placeholder,
@@ -83,7 +84,40 @@ pub(super) fn prepare(
     let view = mapping_view(value)?;
     // step 1: ONE contraction of the whole network
     let network = network(value, spec, expansion)?;
-    let contracted = super::super::oracle::contract_with_idenso_unexpanded(&network, false)?;
+    if let Ok(path) = std::env::var("VAKINT_CLOSURE_DUMP_NETWORK") {
+        let _ = std::fs::write(path, network.to_canonical_string());
+    }
+    let network_seconds = started.elapsed().as_secs_f64();
+    // a tag that every factor carries exactly with its external momenta
+    // (R*'s grade tag τ: (external momenta) − (τ power) the same in every
+    // term) is no coefficient of the contraction: contracted at τ = 1 and
+    // restored after by the external momenta of each term, τ^(n − c)
+    let external = |id: i64| usize::try_from(id).ok().and_then(|e| value.edge(e)).is_some_and(|e| e.is_external());
+    let carried = expansion
+        .tags
+        .iter()
+        .filter(|t| network.contains_symbol(**t))
+        .find_map(|t| carried_degree(network.as_view(), *t, &external).map(|c| (*t, c)));
+    let input = match carried {
+        Some((t, _)) => network.replace(Atom::var(t)).with(Atom::num(1)),
+        None => network.clone(),
+    };
+    let contracted = super::super::oracle::contract_with_idenso_unexpanded(&input, false)?;
+    let idenso_seconds = started.elapsed().as_secs_f64() - network_seconds;
+    let contracted = match carried {
+        Some((t, c)) => regrade(&contracted, t, &external).map_err(|detail| refuse(format!("{}: {detail}", value.label)))?
+            * Atom::var(t).pow(Atom::num(-c)),
+        None => contracted,
+    };
+    if std::env::var("VAKINT_CLOSURE_PROFILE").is_ok() {
+        eprintln!(
+            "EXPANDED_PROFILE label=\"{}\" carried={carried:?} network_bytes={} network_s={network_seconds:.4} idenso_s={idenso_seconds:.4} contracted_terms={} contracted_bytes={}",
+            value.label,
+            network.as_view().get_byte_size(),
+            crate::census::summands(contracted.as_view()),
+            contracted.as_view().get_byte_size()
+        );
+    }
     let contracted = map_to_vakint_vacuum(&view, &contracted)?;
     // split by the blocks' tag monomials (the record's data)
     let used = expansion
@@ -359,6 +393,130 @@ pub(super) fn prepare(
         idenso_calls: 1,
         survivors: marker_survivors(value),
     })
+}
+
+/// Whether `view` holds an external momentum (`external` edge) or the tag.
+fn graded_atom(view: AtomView<'_>, tag: Symbol, external: &impl Fn(i64) -> bool) -> bool {
+    let mut found = false;
+    view.visitor(&mut |part| {
+        found |= match part {
+            AtomView::Var(v) => v.get_symbol() == tag,
+            AtomView::Fun(_) => momentum_parts(part).is_some_and(|(e, _)| external(e)),
+            _ => false,
+        };
+        !found
+    });
+    found
+}
+
+/// A scalar product (or metric) of two momenta: its argument views.
+fn momentum_pair<'a>(view: AtomView<'a>) -> Option<[AtomView<'a>; 2]> {
+    let AtomView::Fun(f) = view else { return None };
+    let symbol = f.get_symbol();
+    let name = symbol.get_name();
+    if (name != "spenso::dot" && name != names::METRIC) || f.get_nargs() != 2 {
+        return None;
+    }
+    let mut args = f.iter();
+    Some([args.next()?, args.next()?])
+}
+
+/// `Some(c)` when every term of the expansion of `view` has (number of
+/// external momenta) − (power of `tag`) = c, read WITHOUT expanding: a sum
+/// needs the same degree in every summand, a product adds, an integer power
+/// multiplies; an external momentum counts one (also as an argument of a
+/// scalar product), the tag −1; any other function, or a power with another
+/// exponent, holding a momentum or the tag: `None` (not carried).
+fn carried_degree(view: AtomView<'_>, tag: Symbol, external: &impl Fn(i64) -> bool) -> Option<i64> {
+    match view {
+        AtomView::Num(_) => Some(0),
+        AtomView::Var(v) => Some(if v.get_symbol() == tag { -1 } else { 0 }),
+        AtomView::Fun(_) => {
+            if let Some((e, _)) = momentum_parts(view) {
+                return Some(i64::from(external(e)));
+            }
+            if let Some(args) = momentum_pair(view) {
+                return args
+                    .iter()
+                    .try_fold(0, |d, a| Some(d + carried_degree(*a, tag, external)?));
+            }
+            (!graded_atom(view, tag, external)).then_some(0)
+        }
+        AtomView::Mul(m) => m.iter().try_fold(0, |d, x| Some(d + carried_degree(x, tag, external)?)),
+        AtomView::Add(a) => {
+            let mut degree = None;
+            for term in a.iter() {
+                let d = carried_degree(term, tag, external)?;
+                if degree.is_some_and(|x| x != d) {
+                    return None;
+                }
+                degree = Some(d);
+            }
+            Some(degree.unwrap_or(0))
+        }
+        AtomView::Pow(p) => {
+            let (base, exponent) = p.get_base_exp();
+            if !graded_atom(base, tag, external) {
+                return Some(0);
+            }
+            let n = i64::try_from(exponent).ok()?;
+            Some(n * carried_degree(base, tag, external)?)
+        }
+    }
+}
+
+/// The contracted scalar of the network at tag = 1 with the tag restored:
+/// every external momentum (an open-port vector, or an argument of a scalar
+/// product of two momenta) gains one power of the tag, powers included. An
+/// external momentum anywhere else is an error (the contraction's output is
+/// dots and port vectors only).
+fn regrade(contracted: &Atom, tag: Symbol, external: &impl Fn(i64) -> bool) -> std::result::Result<Atom, String> {
+    let t = Atom::var(tag);
+    let count = |view: AtomView<'_>| -> Option<i64> {
+        if let Some((e, _)) = momentum_parts(view) {
+            return Some(i64::from(external(e)));
+        }
+        let args = momentum_pair(view)?;
+        let mut n = 0;
+        for a in args {
+            match momentum_parts(a) {
+                Some((e, _)) => n += i64::from(external(e)),
+                None if graded_atom(a, tag, external) => return None,
+                None => {}
+            }
+        }
+        Some(n)
+    };
+    let failure = std::cell::Cell::new(None::<String>);
+    let restored = contracted.replace_map(|part, _, out| match part {
+        AtomView::Pow(p) => {
+            let (base, exponent) = p.get_base_exp();
+            if let Some(n) = count(base)
+                && n > 0
+            {
+                match i64::try_from(exponent) {
+                    Ok(k) => **out = t.pow(Atom::num(n * k)) * part.to_owned(),
+                    Err(_) => failure.set(Some(format!("an external momentum under a non-integer power: {}", part.to_owned()))),
+                }
+            }
+        }
+        AtomView::Fun(_) => match count(part) {
+            Some(n) if n > 0 => **out = t.pow(Atom::num(n)) * part.to_owned(),
+            Some(_) => {}
+            None if graded_atom(part, tag, external) => {
+                failure.set(Some(format!(
+                    "an external momentum outside a scalar product or port vector: {}",
+                    part.to_owned()
+                )));
+            }
+            None => {}
+        },
+        _ => {}
+    });
+    match failure.take() {
+        Some(detail) => Err(format!("the tag-free contraction: {detail}")),
+        None => Ok(restored),
+    }
 }
 
 /// The power of the tag `t` in a monomial of tags.
