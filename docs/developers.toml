@@ -70,9 +70,9 @@ anchor = "load_state_manifest(&save_path)?"
 # inventory and generated fixed OS frames. The version guard rejects both
 # version-23 predecessors before positional process decoding.
 # Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
-# No-impact attestation 2026-11-24: the symbol replay test now asserts the
-# current manifest version constant. Production persistence behavior is unchanged.
-digest = "4fa5b5940a547408643d5480450928f2d836f2c0"
+# No-impact attestation 2026-11-24: the symbol replay test pins manifest
+# version 24. Production persistence behavior is unchanged.
+digest = "c95ae5fb27c5eae1a846e9ab61cab34869528f9d"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/integrate.rs"
