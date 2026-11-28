@@ -1,10 +1,12 @@
 #[cfg(test)]
 use crate::generation::cp_merge_diagnostic;
 use feynkit_kinematics::symbols as kinematics_symbols;
+use feynkit_kinematics::{MomentumSignature, SignOrZero, Signature};
 #[cfg(test)]
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::ops::Neg;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -330,6 +332,32 @@ enum InternalParticleColor {
     MassAndSpin { mass: ParameterId, spin: i64 },
     Exact(ParticleId),
 }
+
+impl InternalParticleColor {
+    /// The propagator class of an internal edge carrying `particle`.
+    fn of(
+        model: &Model,
+        particle: ParticleId,
+        options: &GraphGroupingOptions,
+    ) -> Result<Self, ModelError> {
+        // Spin remains part of the reduced internal color so massless
+        // fermions and vectors cannot be interchanged by canonicalization.
+        Ok(if options.differentiate_particle_masses_only {
+            let data = model.particle_by_id(particle)?;
+            Self::MassAndSpin {
+                mass: data.mass,
+                spin: data.spin,
+            }
+        } else {
+            Self::Exact(particle)
+        })
+    }
+}
+
+/// The propagators of a comparison diagram: each internal edge's class with its
+/// momentum in the diagram's own loop basis, external momenta in connection
+/// order and the overall sign fixed, sorted.
+type RoutedDenominators = Vec<(InternalParticleColor, MomentumSignature)>;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum TopologyEdge {
@@ -880,13 +908,15 @@ pub(crate) fn group_diagrams(
                 }
             }
             sampling_progress.complete(index, zero_samples, generation_options);
-            Ok::<_, GroupingError>((canonical, zero_samples))
+            let denominators = routed_denominators(diagram, model, options, symmetrize_left_right)?;
+            Ok::<_, GroupingError>((canonical, denominators, zero_samples))
         },
     );
-    let mut buckets = BTreeMap::<(Option<usize>, TopologyKey), Vec<usize>>::new();
+    let mut buckets =
+        BTreeMap::<(Option<usize>, TopologyKey, RoutedDenominators), Vec<usize>>::new();
     let mut canonical_frames = Vec::with_capacity(retained.len());
     for (index, sample) in samples.into_iter().enumerate() {
-        let (canonical, zero_samples) = sample?;
+        let (canonical, denominators, zero_samples) = sample?;
         if zero_samples {
             zero_numerator_count += 1;
         } else {
@@ -894,6 +924,7 @@ pub(crate) fn group_diagrams(
                 .entry((
                     classes.map(|classes| classes[source_diagrams[index]]),
                     canonical.key.clone(),
+                    denominators,
                 ))
                 .or_default()
                 .push(index);
@@ -1082,6 +1113,75 @@ fn normalize_momentum_routing(
         }
         Ok(None)
     })
+}
+/// The propagators that [`normalize_momentum_routing`] pairs with the routed
+/// numerator, in the same loop-basis and external-connection labels.
+///
+/// Numerator samples identify loop momenta by basis position. Equal samples
+/// imply equal integrands only if the same routed momenta also flow through
+/// propagators of the same class. Equal topology keys do not ensure this: the
+/// loop basis and edge directions follow each diagram's own comparison frame.
+/// The global left/right exchange of a sewn diagram reverses every external
+/// flow, so its partners are compared up to that common sign.
+fn routed_denominators(
+    diagram: &FeynmanDiagram,
+    model: &Model,
+    options: &GraphGroupingOptions,
+    symmetrize_left_right: bool,
+) -> Result<RoutedDenominators, GroupingError> {
+    let basis = diagram.loop_momentum_basis();
+    let external_connections = diagram
+        .edges()
+        .filter_map(|(id, _, edge)| edge.external.as_ref().map(|leg| (id, leg.connection)))
+        .collect::<BTreeMap<_, _>>();
+    // External basis slots in physical-connection order, as in the numerator.
+    let mut external_order = (0..basis.external_edges.len()).collect::<Vec<_>>();
+    external_order.sort_by_key(|&slot| {
+        (
+            external_connections
+                .get(&basis.external_edges[slot])
+                .copied(),
+            slot,
+        )
+    });
+    let mut denominators = Vec::new();
+    for (id, _, edge) in diagram.edges() {
+        if edge.external.is_some() || edge.is_dummy {
+            continue;
+        }
+        let signature = basis.edge_signatures.get(&id).ok_or_else(|| {
+            GroupingError::TopologyConstruction(format!("edge {id:?} has no routed momentum"))
+        })?;
+        let external = external_order
+            .iter()
+            .map(|&slot| signature.external.get(slot).unwrap_or(SignOrZero::Zero))
+            .collect::<Signature>();
+        denominators.push((
+            InternalParticleColor::of(model, edge.particle, options)?,
+            MomentumSignature::new(signature.loops.clone(), external),
+        ));
+    }
+    // Propagator denominators are even in their momentum.
+    let even = |denominators: &[(InternalParticleColor, MomentumSignature)]| {
+        let mut even = denominators
+            .iter()
+            .map(|(color, momentum)| (color.clone(), momentum.canonicalized()))
+            .collect::<RoutedDenominators>();
+        even.sort();
+        even
+    };
+    let routed = even(&denominators);
+    if !(symmetrize_left_right && is_sewn(diagram)) {
+        return Ok(routed);
+    }
+    let reversed = denominators
+        .into_iter()
+        .map(|(color, momentum)| {
+            let external = momentum.external.iter().map(Neg::neg).collect();
+            (color, MomentumSignature::new(momentum.loops, external))
+        })
+        .collect::<Vec<_>>();
+    Ok(routed.min(even(&reversed)))
 }
 /// Give left/right partners the same symbolic polarization tensor for exact
 /// numerator comparisons, matching the shared numerical samples selected by
@@ -1988,27 +2088,32 @@ fn compare_atoms(
             }
         })
         .collect_factors();
-    if expression_is_scalar(&ratio, scalar_names) {
-        return Ok(ratio.is_finite().then(|| ratio.together()));
-    }
-    // Completed component samples can place exact numerical content differently
-    // in equivalent colour-sector sums. Pull content only from existing sums
-    // in the quotient, as canonical preparation already does. This neither
-    // distributes a numerator nor changes either admitted operand or its history.
-    let ratio = ratio
-        .replace_map_bottom_up(|part, _, out| {
-            if matches!(part, AtomView::Add(_)) {
-                **out = part.collect_numeric_content();
-            }
-        })
-        .collect_factors();
+    let ratio = if expression_is_scalar(&ratio, scalar_names) {
+        ratio
+    } else {
+        // Completed component samples can place exact numerical content differently
+        // in equivalent colour-sector sums. Pull content only from existing sums
+        // in the quotient, as canonical preparation already does. This neither
+        // distributes a numerator nor changes either admitted operand or its history.
+        ratio
+            .replace_map_bottom_up(|part, _, out| {
+                if matches!(part, AtomView::Add(_)) {
+                    **out = part.collect_numeric_content();
+                }
+            })
+            .collect_factors()
+    };
     // Polynomial conversion of a graph numerator is deliberately excluded.
     // Dummy indices can be alpha-equivalent across separately prepared graphs;
     // accept an exact quotient only after every tensor head has disappeared.
-    // A sampled quotient of parameter polynomials can still be a constant:
-    // store its rational normalization, so that a constant ratio is a literal
-    // and a parameter-dependent one is a reduced rational function.
-    Ok((expression_is_scalar(&ratio, scalar_names) && ratio.is_finite()).then(|| ratio.together()))
+    if !expression_is_scalar(&ratio, scalar_names) || !ratio.is_finite() {
+        return Ok(None);
+    }
+    // The quotient now depends on model scalars only. A sampled quotient still
+    // carries the sample-dependent polynomial factors that its numerator and
+    // denominator share; cancel them so the recorded ratio is the exact scalar,
+    // independent of the sampled coordinates and the seed.
+    Ok(Some(ratio.cancel()))
 }
 
 fn expressions_equal(
@@ -2129,17 +2234,7 @@ fn topology_key_variant(
                 },
             )
         } else {
-            let particle = model.particle_by_id(edge.particle)?;
-            // Spin remains part of the reduced internal color so massless
-            // fermions and vectors cannot be interchanged by canonicalization.
-            let color = if options.differentiate_particle_masses_only {
-                InternalParticleColor::MassAndSpin {
-                    mass: particle.mass,
-                    spin: particle.spin,
-                }
-            } else {
-                InternalParticleColor::Exact(edge.particle)
-            };
+            let color = InternalParticleColor::of(model, edge.particle, options)?;
             (Orientation::Undirected, TopologyEdge::Internal(color))
         };
         let (mut source, mut target) = (endpoints.source, endpoints.target);
@@ -2663,6 +2758,64 @@ mod tests {
         let diagram = diagram.with_loop_momentum_edges(&[loop_edge]).unwrap();
         assert_eq!(diagram.loop_momentum_basis().loop_edges, vec![loop_edge]);
         diagram
+    }
+
+    /// A bubble whose numerator is its loop momentum, routed through the
+    /// `loop_pdg` propagator, while the `tree_pdg` propagator closes the loop.
+    fn mass_routed_bubble(
+        model: &Arc<Model>,
+        name: &str,
+        loop_pdg: i64,
+        tree_pdg: i64,
+    ) -> FeynmanDiagram {
+        let mut builder = FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(model), name));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let left = builder.add_vertex(DiagramVertex::interaction("left", interaction));
+        let right = builder.add_vertex(DiagramVertex::interaction("right", interaction));
+        let vector = || DiagramEdge::new(particle(model, 21), false);
+        let incoming = builder.add_leg(
+            left,
+            Flow::Sink,
+            vector(),
+            leg("in", 0, ExternalState::Incoming, 0),
+        );
+        let loop_edge = builder.add_edge(
+            left,
+            right,
+            DiagramEdge::new(particle(model, loop_pdg), false),
+        );
+        builder.add_edge(
+            left,
+            right,
+            DiagramEdge::new(particle(model, tree_pdg), false),
+        );
+        builder.add_leg(
+            right,
+            Flow::Source,
+            vector(),
+            leg("out", 1, ExternalState::Outgoing, 1),
+        );
+        let endpoint = feynkit_graph::symbols::hedge_index().call(((2 * incoming.0 + 1) as i64, 1));
+        let index = Minkowski {}.new_rep(4).to_symbolic([endpoint]);
+        let numerator = FunctionBuilder::new(kinematics_symbols::momentum())
+            .add_arg(loop_edge.0 as i64)
+            .add_arg(index.clone())
+            .finish();
+        let projector = FunctionBuilder::new(feynkit_graph::symbols::epsilon())
+            .add_arg(incoming.0 as i64)
+            .add_arg(index)
+            .finish();
+        let diagram = builder
+            .builder
+            .numerator(feynkit_graph::NumeratorInterface::admit(numerator, None).unwrap())
+            .projector(feynkit_graph::NumeratorInterface::admit(projector, None).unwrap())
+            .build()
+            .unwrap();
+        let AtomView::Fun(momentum) = diagram.numerator().unwrap().expression().as_view() else {
+            panic!("the fixture numerator is one edge momentum");
+        };
+        let loop_edge = EdgeId(usize::try_from(momentum.iter().next().unwrap()).unwrap());
+        diagram.with_loop_momentum_edges(&[loop_edge]).unwrap()
     }
 
     fn cut_diagram(model: &Arc<Model>, mirrored: bool) -> FeynmanDiagram {
@@ -4046,6 +4199,47 @@ mod tests {
     }
 
     #[test]
+    fn equal_samples_group_only_with_equal_routed_propagators() {
+        let model = Arc::new(model());
+        // Same topology and the same loop-momentum numerator, but the loop
+        // momentum flows through the M propagator of one bubble and through the
+        // N propagator of the other, so the two integrands differ.
+        let through_m = mass_routed_bubble(&model, "g0", 25, 45);
+        let through_n = mass_routed_bubble(&model, "g1", 45, 25);
+        let options = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        assert_eq!(
+            canonical_topology(&through_m, &model, &options, false)
+                .unwrap()
+                .key,
+            canonical_topology(&through_n, &model, &options, false)
+                .unwrap()
+                .key
+        );
+        assert_ne!(
+            routed_denominators(&through_m, &model, &options, false).unwrap(),
+            routed_denominators(&through_n, &model, &options, false).unwrap()
+        );
+        let grouped = group_diagrams(
+            vec![through_m, through_n]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+            &model,
+            &Grouping::UpToScalar(options),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 2);
+    }
+
+    #[test]
     fn groups_numerators_up_to_sign() {
         let model = Arc::new(model());
         let grouped = group_diagrams(
@@ -4692,7 +4886,8 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert!((ratio - test_atom("M+N")).together().is_zero());
+        // The first sample's quotient shares the factor M-N; the stored ratio is reduced.
+        assert_eq!(ratio, test_atom("M+N"));
         candidate.samples[1] = SymbolicTensor::infer(test_atom("3*(M+N+1)")).unwrap();
         assert!(
             compare(
@@ -6191,11 +6386,8 @@ mod tests {
                 let Grouping::UpToScalar(options) = &grouping else {
                     unreachable!()
                 };
-                assert_eq!(
-                    stored.together(),
-                    ratio,
-                    "seed={seed}, canonical={canonical}"
-                );
+                // The stored ratio is the exact 7/2, not a seed-dependent quotient.
+                assert_eq!(*stored, ratio, "seed={seed}, canonical={canonical}");
                 // Check the accepted stored ratio against both original sources at unused points.
                 for sample in [7, 13] {
                     let candidate = super::evaluate_tensor_sample(
@@ -6215,7 +6407,7 @@ mod tests {
                     assert!(
                         PreparedNumerator::finite_samples_equal(
                             candidate.expression(),
-                            &(stored.together() * master.expression())
+                            &(stored * master.expression())
                         ),
                         "seed={seed}, sample={sample}, canonical={canonical}"
                     );
