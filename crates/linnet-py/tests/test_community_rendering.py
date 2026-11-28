@@ -12,14 +12,16 @@ from symbolica import E
 from symbolica.community import graph, hepkit, tensor
 
 
-class SvgParser(HTMLParser):
-    def __init__(self):
+class NativeSvgPages(HTMLParser):
+    def __init__(self, source):
         super().__init__()
-        self.count = 0
+        self.pages = []
+        self.feed(source)
 
     def handle_starttag(self, tag, attrs):
-        if tag == "svg":
-            self.count += 1
+        attrs = dict(attrs)
+        if tag == "svg" and attrs.get("data-linnet-renderer") == "native":
+            self.pages.append(attrs)
 
 
 class CommunityRenderingTests(unittest.TestCase):
@@ -27,7 +29,9 @@ class CommunityRenderingTests(unittest.TestCase):
         diagram = (
             hepkit.Model.phi3()
             .process(["phi"], ["phi", "phi"])
-            .generate_diagrams(loops=0, progress=None)
+            .amplitude(loops=hepkit.Loops.total(0))
+            .generate()
+            .build()
             .diagrams[0]
         )
         network = tensor.TensorNetwork(E("x+2"))
@@ -73,7 +77,9 @@ class CommunityRenderingTests(unittest.TestCase):
         diagrams = (
             hepkit.Model.phi3()
             .process(["phi", "phi"], ["phi", "phi"])
-            .generate_diagrams(loops=0, progress=None)
+            .amplitude(loops=hepkit.Loops.total(0))
+            .generate()
+            .build()
             .diagrams
         )
         diagram = diagrams[0]
@@ -83,7 +89,7 @@ class CommunityRenderingTests(unittest.TestCase):
             (generic.full_subgraph(), 1),
             (diagram, 1),
             (tensor.TensorNetwork(E("x+2")), 1),
-            (hepkit.Amplitude(diagrams[:2]), 2),
+            (hepkit.Amplitude([diagrams[0], diagrams[1]]), 2),
         )
         self.assertFalse(hasattr(hepkit, "AmplitudeRender"))
         with TemporaryDirectory() as directory:
@@ -98,12 +104,20 @@ class CommunityRenderingTests(unittest.TestCase):
             for index, (result, count) in enumerate(results):
                 with self.subTest(owner=type(owners[index][0]).__name__):
                     self.assertIs(type(result), graph.DiagramRender)
-                    self.assertEqual(len(result.to_svg_pages()), count)
-                    # SVG mentions inside embedded scripts are not diagram pages.
-                    html = SvgParser()
-                    html.feed(result.to_html())
-                    html.close()
-                    self.assertEqual(html.count, count)
+                    pages = result.to_svg_pages()
+                    self.assertEqual(len(pages), count)
+                    # Script comments can contain "<svg". Match the ordered native
+                    # roots and their viewport attributes to the standalone pages.
+                    html_pages = NativeSvgPages(result.to_html()).pages
+                    self.assertEqual(len(html_pages), count)
+                    self.assertEqual(
+                        html_pages,
+                        [
+                            attrs
+                            for page in pages
+                            for attrs in NativeSvgPages(page).pages
+                        ],
+                    )
                     if count == 1:
                         self.assertIn("<svg", result._repr_svg_())
                     else:
@@ -132,7 +146,9 @@ class CommunityRenderingTests(unittest.TestCase):
         diagram = (
             hepkit.Model.phi3()
             .process(["phi"], ["phi", "phi"])
-            .generate_diagrams(loops=0, progress=None)
+            .amplitude(loops=hepkit.Loops.total(0))
+            .generate()
+            .build()
             .diagrams[0]
         )
         seen = []
