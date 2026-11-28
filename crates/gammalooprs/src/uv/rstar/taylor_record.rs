@@ -808,3 +808,186 @@ mod exact_coefficient_tests {
         }
     }
 }
+
+/// Tests only: the IR closure probe (review 16, "Taylor and mass
+/// rearrangement": one fixed-mass IR hard record times its soft quotient,
+/// old route against new). Inside [`ir_closure::run`] with
+/// [`ir_closure::Route::Old`] the K3 records keep every grade at the fixed
+/// mass ([`Mode::Compensated`], which for a fixed-mass record is all orders,
+/// no compensation) and the soft side keeps every outer order with the
+/// compensation factor; with [`ir_closure::Route::New`] the K3 records keep
+/// the top grade and the soft side only the top outer order (factor 1).
+/// Outside a run nothing changes. The probe records every soft outer order
+/// it sees (per forest, before the forests are summed) and every K3 term's
+/// value (hard record times its soft side).
+#[cfg(test)]
+pub(crate) mod ir_closure {
+    use std::cell::RefCell;
+
+    use symbolica::atom::{Atom, AtomCore};
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Route {
+        Old,
+        New,
+    }
+
+    /// One non-zero outer order `[λ^order] z` of one forest `z = closure ·
+    /// Z̃_F(E)` for an insertion structure of mass power `power`.
+    #[derive(Clone, Debug)]
+    pub(crate) struct SoftOrder {
+        pub(crate) correction: usize,
+        pub(crate) insertion: Atom,
+        pub(crate) power: i64,
+        pub(crate) loops: usize,
+        pub(crate) weight: u32,
+        pub(crate) forest: usize,
+        pub(crate) order: usize,
+        pub(crate) degree: usize,
+        /// the lowest ε power of the order (`None`: no pole and no ε)
+        pub(crate) pole: Option<i64>,
+        pub(crate) value: Atom,
+    }
+
+    /// One K3 term's value: the hard record times its soft side.
+    #[derive(Clone, Debug)]
+    pub(crate) struct HardTerm {
+        pub(crate) correction: usize,
+        pub(crate) term: usize,
+        pub(crate) attempt: usize,
+        pub(crate) value: Atom,
+    }
+
+    #[derive(Debug, Default)]
+    pub(crate) struct Probe {
+        pub(crate) soft: Vec<SoftOrder>,
+        pub(crate) hard: Vec<HardTerm>,
+        /// K3 records expanded under the old route, and how many of them
+        /// differ from their top-grade expansion
+        pub(crate) old_records: usize,
+        pub(crate) old_records_with_lower_grades: usize,
+        /// the correction whose soft side is being computed, and its
+        /// structure's (a, H, m)
+        pub(crate) correction: usize,
+        pub(crate) context: (i64, usize, u32),
+        /// every structure the soft side computed: (mass power a, weight m,
+        /// its coefficient is zero)
+        pub(crate) structures: Vec<(i64, u32, bool)>,
+    }
+
+    pub(crate) fn structure(power: i64, weight: u32, zero: bool) {
+        STATE.with(|s| {
+            if let Some((_, probe)) = s.borrow_mut().as_mut() {
+                probe.structures.push((power, weight, zero));
+            }
+        });
+    }
+
+    pub(crate) fn old_record(differs: bool) {
+        STATE.with(|s| {
+            if let Some((_, probe)) = s.borrow_mut().as_mut() {
+                probe.old_records += 1;
+                probe.old_records_with_lower_grades += usize::from(differs);
+            }
+        });
+    }
+
+    /// The soft side's context of the structure being computed: its
+    /// correction, mass power a, remainder loops H and analytic weight m.
+    pub(crate) fn set_context(correction: usize, power: i64, loops: usize, weight: u32) {
+        STATE.with(|s| {
+            if let Some((_, probe)) = s.borrow_mut().as_mut() {
+                probe.correction = correction;
+                probe.context = (power, loops, weight);
+            }
+        });
+    }
+
+    /// The outer orders `orders` (`[λ^b] z`, b = 0..=degree) of one forest:
+    /// every non-zero one is recorded; under the old route the kept terms
+    /// are every order times its compensation factor (`None`: not in a run,
+    /// or the new route: production's top order stands).
+    pub(crate) fn outer_orders(
+        orders: &[Atom],
+        degree: usize,
+        insertion: &Atom,
+        forest: usize,
+        pole: &dyn Fn(&Atom) -> Option<i64>,
+    ) -> Option<Vec<Atom>> {
+        let (route, correction, (power, loops, weight)) =
+            STATE.with(|s| s.borrow().as_ref().map(|(r, p)| (*r, p.correction, p.context)))?;
+        let mut kept = Vec::new();
+        for (order, value) in orders.iter().enumerate() {
+            if value.is_zero() {
+                continue;
+            }
+            soft(SoftOrder {
+                correction,
+                insertion: insertion.clone(),
+                power,
+                loops,
+                weight,
+                forest,
+                order,
+                degree,
+                pole: pole(value),
+                value: value.clone(),
+            });
+            // review 12 finding 6: the block's mass exponent is a − (H + m) ε
+            let factor = compensation_factor(power, loops + weight as usize, order, degree);
+            if !factor.is_zero() {
+                kept.push(factor * value);
+            }
+        }
+        (route == Route::Old).then_some(kept)
+    }
+
+    /// The old route's analytic compensated outer factor of the order `b`
+    /// of an integral `∝ (M²)^{a−εL}` at total degree `degree`:
+    /// `Σ_{k ≤ (degree−b)/2} (−1)^k binom(a − εL, k)` (production's
+    /// `top_mass::compensation_factor` before D2, mode keep).
+    pub(crate) fn compensation_factor(a: i64, loops: usize, order: usize, degree: usize) -> Atom {
+        let x = Atom::num(a) - Atom::num(loops as i64) * Atom::var(crate::utils::GS.dim_epsilon);
+        let mut sum = Atom::Zero;
+        let mut binomial = Atom::num(1);
+        let mut k = 0;
+        while order + 2 * k <= degree {
+            sum += Atom::num(if k % 2 == 0 { 1 } else { -1 }) * &binomial;
+            binomial = binomial * (&x - Atom::num(k as i64)) / Atom::num(k as i64 + 1);
+            k += 1;
+        }
+        sum
+    }
+
+    thread_local! {
+        static STATE: RefCell<Option<(Route, Probe)>> = const { RefCell::new(None) };
+    }
+
+    /// `f` under `route`, and what the probe saw.
+    pub(crate) fn run<T>(route: Route, f: impl FnOnce() -> T) -> (T, Probe) {
+        STATE.with(|s| *s.borrow_mut() = Some((route, Probe::default())));
+        let out = f();
+        let probe = STATE.with(|s| s.borrow_mut().take()).map(|(_, p)| p).unwrap_or_default();
+        (out, probe)
+    }
+
+    pub(crate) fn route() -> Option<Route> {
+        STATE.with(|s| s.borrow().as_ref().map(|(r, _)| *r))
+    }
+
+    pub(crate) fn soft(order: SoftOrder) {
+        STATE.with(|s| {
+            if let Some((_, probe)) = s.borrow_mut().as_mut() {
+                probe.soft.push(order);
+            }
+        });
+    }
+
+    pub(crate) fn hard(correction: usize, term: usize, attempt: usize, value: &Atom) {
+        STATE.with(|s| {
+            if let Some((_, probe)) = s.borrow_mut().as_mut() {
+                probe.hard.push(HardTerm { correction, term, attempt, value: value.clone() });
+            }
+        });
+    }
+}

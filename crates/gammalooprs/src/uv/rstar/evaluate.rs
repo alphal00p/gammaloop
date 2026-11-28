@@ -3384,6 +3384,8 @@ impl<'a> Evaluation<'a> {
         )
         .log(self.graph, id, term.remainder.loops, "uncontracted");
         finish_hook(hook, &attempt.outcome_name());
+        #[cfg(test)]
+        super::taylor_record::ir_closure::hard(call.correction_index, call.term_index, call.attempt, &value);
         Ok((value, remainder.routed_bytes(), linear))
     }
 
@@ -3595,11 +3597,13 @@ impl<'a> Evaluation<'a> {
     /// `loops` remainder loops and analytic weight `weight` (the blocks' total
     /// line-marker power `m`): `Σ_F` the outer integration of `Z̃_F(G/γ; E)`
     /// times the root closure ([`Self::ir_outer_coefficient`]), cached per
-    /// `(E, loops + weight)`. The blocks scale as `(M²)^(a-(H+m)ε)`: their
-    /// mass power is the dimension, `a = (ω - grade(E))/2` (the hard part has
-    /// degree ω), and the ε part of the exponent counts the loops AND the
-    /// marker power (review 12 finding 6): nothing of the hard part's value
-    /// is read. The largest pole order of the coefficients is the measured need.
+    /// `(E, loops + weight)`. The grade of `E` is checked against the hard
+    /// part's degree ω (`a = (ω - grade(E))/2` a non-negative integer); since
+    /// lane-taylor's D2 the coefficient is the TOP outer order alone, at the
+    /// fixed mass (DESIGN §0: the classes with an M² power cancel in the sum
+    /// over a graph's records), so it reads neither `a` nor the exponent
+    /// `a-(H+m)ε`: nothing of the hard part's value is read. The largest pole
+    /// order of the coefficients is the measured need.
     fn ir_soft_coefficient(
         &mut self,
         soft: &mut IrSoft,
@@ -3634,11 +3638,17 @@ impl<'a> Evaluation<'a> {
             .hard
             .take()
             .ok_or_else(|| eyre!("the IR hard remainder is gone"))?;
-        let outcome = self.ir_outer_coefficient(&hard, forests, twice / 2, insertion, loops, weight);
+        // tests: the IR closure probe's context (the old route's
+        // compensation factor reads a, H and m; production reads none)
+        #[cfg(test)]
+        super::taylor_record::ir_closure::set_context(soft.correction_index, twice / 2, loops, weight);
+        let outcome = self.ir_outer_coefficient(&hard, forests, insertion);
         soft.hard = Some(hard);
         soft.seconds += started.elapsed().as_secs_f64();
         match outcome? {
             Ok((coefficient, valuation, uses)) => {
+                #[cfg(test)]
+                super::taylor_record::ir_closure::structure(twice / 2, weight, coefficient.is_zero());
                 soft.needed = soft
                     .needed
                     .max(usize::try_from(-valuation.min(0)).unwrap_or(0));
@@ -3650,11 +3660,14 @@ impl<'a> Evaluation<'a> {
         }
     }
 
-    /// The analytic outer step for ONE insertion `E` of an IR hard part
-    /// `∝ (M²)^{a-εL}` (the auxiliary mass): for every forest `z =
-    /// closure · Z̃_F(E)` (the quotient's R* with this evaluation's closure
-    /// attached to its root's records: a closed scalar from vakint), its
-    /// outer orders `[λ^b] z`, times `Σ_k (-1)^k binom(a-εL, k)`; then the
+    /// The analytic outer step for ONE insertion `E` of an IR hard part (at
+    /// the fixed auxiliary mass): for every forest `z = closure · Z̃_F(E)`
+    /// (the quotient's R* with this evaluation's closure attached to its
+    /// root's records: a closed scalar from vakint), its TOP outer order
+    /// `[λ^ω] z` (ω the root's Taylor degree; lane-taylor D2: the top grade
+    /// at the fixed mass, DESIGN §0 — the lower orders and the mass
+    /// compensation `Σ_k (-1)^k binom(a-εL, k)` belong to the classes with an
+    /// M² power, which cancel in the sum over the graph's records); then the
     /// root normalisation and regulation.
     /// `Err(reason)` declines the correction. Besides the coefficient: its
     /// lowest `ε` power (quotient factors and the finished coefficient; 0
@@ -3664,10 +3677,7 @@ impl<'a> Evaluation<'a> {
         &mut self,
         hard: &RStarIntegrand,
         forests: &[IrForestTerm],
-        power: i64,
         insertion: &Atom,
-        loops: usize,
-        weight: u32,
     ) -> Result<std::result::Result<(Atom, i64, usize), String>> {
         let _kind = idenso::strict::kind_guard("ir-outer");
         let _site = idenso::strict::site_guard("outer");
@@ -3743,7 +3753,7 @@ impl<'a> Evaluation<'a> {
         } else {
             "ir_outer:open_owner"
         });
-        for forest in forests {
+        for (_forest_index, forest) in forests.iter().enumerate() {
             let z = self.ir_forest(forest, insertion, root.as_ref())?;
             if z.is_zero() {
                 continue;
@@ -3757,34 +3767,31 @@ impl<'a> Evaluation<'a> {
                 Ok(orders) => orders,
                 Err(reason) => return Ok(Err(reason)),
             };
-            for (order, value) in orders.iter().enumerate() {
-                if value.is_zero() {
-                    continue;
-                }
-                // review 12 finding 6: the block's mass exponent is
-                // a - (H + m) ε, m its analytic weight
-                let analytic = loops + weight as usize;
-                let factor =
-                    top_mass::compensation_factor(mode, power, analytic, order, degree, GS.dim_epsilon);
-                if weight > 0 {
-                    // census: a marked hard block whose compensation reads its
-                    // weight (and whether the weight changes the factor)
-                    super::strict::route(&format!("ir_mass_weight:a{power}:h{loops}:m{weight}:b{order}:d{degree}"));
-                    let unweighted =
-                        top_mass::compensation_factor(mode, power, loops, order, degree, GS.dim_epsilon);
-                    if !(&factor - &unweighted).expand().is_zero() {
-                        super::strict::route("ir_mass_weight:changed");
-                    }
-                }
-                if factor.is_zero() {
-                    continue;
-                }
+            // lane-taylor D2: the TOP outer order only, at the fixed mass (no
+            // compensation factor; review 12 finding 6's weighted exponent has
+            // nothing left to read); the top-mass mode's own order filter
+            // still applies to it
+            let mut kept: Vec<Atom> = orders
+                .get(degree)
+                .filter(|value| !value.is_zero() && mode.keeps_order(degree))
+                .into_iter()
+                .cloned()
+                .collect();
+            // tests: the IR closure probe records every non-zero outer order;
+            // its old route keeps them all with the compensation factor
+            #[cfg(test)]
+            if let Some(old) = super::taylor_record::ir_closure::outer_orders(&orders, degree, insertion, _forest_index, &|v| {
+                measure(v).ok().flatten()
+            }) {
+                kept = old;
+            }
+            for value in &kept {
                 match measure(value) {
                     Ok(Some(pole)) => valuation = valuation.min(pole),
                     Ok(None) => {}
                     Err(reason) => return Ok(Err(reason)),
                 }
-                assembled.push(factor * value);
+                assembled.push(value.clone());
             }
             uses += 1;
         }

@@ -504,34 +504,6 @@ pub(super) fn mass_power(integral: &Atom, mass: Symbol) -> Option<i64> {
     }
 }
 
-/// The analytic compensated outer Taylor factor of a `p`-order `b` of an
-/// integral `∝ (M²)^{a-εL}` at total degree `degree` under `mode`:
-/// `Σ_k (-1)^k binom(a-εL, k)` over the `k ≤ (degree-b)/2` the mode keeps
-/// (`keep`: all; `drop`/`drop-odd`: `k = 0` when the order `b` is kept).
-pub(super) fn compensation_factor(
-    mode: TopMassTerms,
-    a: i64,
-    loops: usize,
-    order: usize,
-    degree: usize,
-    epsilon: Symbol,
-) -> Atom {
-    let x = Atom::num(a) - Atom::num(loops as i64) * Atom::var(epsilon);
-    let mut sum = Atom::Zero;
-    let mut binomial = Atom::one();
-    let mut k = 0;
-    while order + 2 * k <= degree {
-        if mode.keeps_order(order + 2 * k) && (k == 0 || mode.compensates()) {
-            let sign = if k % 2 == 0 { 1 } else { -1 };
-            sum += Atom::num(sign) * &binomial;
-        }
-        // binom(x, k+1) = binom(x, k) (x-k)/(k+1)
-        binomial = binomial * (&x - Atom::num(k as i64)) / Atom::num(k as i64 + 1);
-        k += 1;
-    }
-    sum
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,71 +551,6 @@ mod tests {
 mod ir_outer_tests {
     use super::*;
     use symbolica::{parse, symbol};
-
-    #[test]
-    fn compensation_factor_is_the_truncated_binomial_series() {
-        let eps = symbol!("top_mass_test_eps");
-        // keep, D = 2: b = 0 -> 1 - (a - εL); b = 1, 2 -> 1.
-        let x = Atom::num(1) - Atom::num(3) * Atom::var(eps);
-        assert_eq!(
-            compensation_factor(TopMassTerms::Keep, 1, 3, 0, 2, eps),
-            Atom::one() - &x
-        );
-        assert_eq!(
-            compensation_factor(TopMassTerms::Keep, 1, 3, 1, 2, eps),
-            Atom::one()
-        );
-        assert_eq!(
-            compensation_factor(TopMassTerms::Keep, 1, 3, 2, 2, eps),
-            Atom::one()
-        );
-        // drop: no b = 0 term and no compensation; drop-odd: no odd b.
-        assert!(compensation_factor(TopMassTerms::Drop, 1, 3, 0, 2, eps).is_zero());
-        assert_eq!(
-            compensation_factor(TopMassTerms::Drop, 1, 3, 1, 2, eps),
-            Atom::one()
-        );
-        assert!(compensation_factor(TopMassTerms::DropOdd, 1, 3, 1, 2, eps).is_zero());
-        // D = 4, b = 0: 1 - x + x(x-1)/2.
-        let expected = (Atom::one() - &x + &x * (&x - Atom::one()) / Atom::num(2)).expand();
-        assert_eq!(
-            compensation_factor(TopMassTerms::Keep, 1, 3, 0, 4, eps).expand(),
-            expected
-        );
-    }
-
-    /// Review 12 finding 6, the reviewer's exact witness (probes
-    /// `ir/weighted-mass.py`): the marked one-loop tadpole
-    /// `I_m = ∫dᴰk (k²)^(-mε)/(k²+M²) ∝ (M²)^(1-(1+m)ε) Γ(-1+(1+m)ε)` (a = 1,
-    /// H = 1, analytic weight m, Taylor degree 2, outer order 0). The keep
-    /// mode's λ⁰ + λ² terms are `(1 - M²∂_{M²}) I_m = (1 - x) I_m`, x the
-    /// mass exponent, so the compensation factor must be read with H + m:
-    /// it is `(1+m)ε`, and with Γ's simple pole `-1/((1+m)ε)` the product is
-    /// `-1` for every m. Read with H alone it is `ε` and the product
-    /// `-1/(1+m)` (the reviewer's −1/2, −1/3 for m = 1, 2).
-    #[test]
-    fn the_compensation_of_a_marked_block_reads_loops_plus_weight() {
-        let eps = symbol!("top_mass_test_eps_w");
-        let e = Atom::var(eps);
-        for m in 0..3_i64 {
-            let exponent = Atom::num(1) - Atom::num(1 + m) * &e;
-            let weighted = compensation_factor(TopMassTerms::Keep, 1, 1 + m as usize, 0, 2, eps);
-            assert_eq!(
-                (&weighted - (Atom::num(1) - &exponent)).expand(),
-                Atom::Zero,
-                "m={m}: the factor is 1 - x for x = 1-(1+m)ε"
-            );
-            // simple pole of factor x Γ(-1+(1+m)ε) ~ factor x (-1/((1+m)ε))
-            let pole = |factor: &Atom| (factor * Atom::num(-1) / (Atom::num(1 + m) * &e)).expand();
-            assert_eq!(pole(&weighted), Atom::num(-1), "m={m}: weighted residue");
-            let unweighted = compensation_factor(TopMassTerms::Keep, 1, 1, 0, 2, eps);
-            assert_eq!(
-                pole(&unweighted),
-                Atom::num(-1) / Atom::num(1 + m),
-                "m={m}: the loop count alone gives the reviewer's -1/(1+m)"
-            );
-        }
-    }
 
     #[test]
     fn mass_power_reads_the_unique_power_beside_logarithms() {
