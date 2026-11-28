@@ -4525,7 +4525,10 @@ pub(super) fn row_record(
 /// reassembly), `open` when it has free slots, `scalar` otherwise. A slot
 /// inside the base of a power counts as repeated (review 12 finding 7: the
 /// canonical form of two equal indexed momenta `Q(e, mink(D, a))²` is a
-/// power, which the visitor sees once; it needs a contraction).
+/// power, which the visitor sees once; it needs a contraction). The backend
+/// dummy is looked for everywhere, inside representation payloads too
+/// (review 16 finding 12: `Q(1, mink(D, dot_dummy_ind(7)))` is `dummy`, not
+/// `open`).
 pub(super) fn record_value_shape(value: &Atom) -> &'static str {
     let dummy_symbol = vakint::symbols::S.dot_dummy_ind(Atom::num(0));
     let dummy_head = match dummy_symbol.as_view() {
@@ -4536,6 +4539,16 @@ pub(super) fn record_value_shape(value: &Atom) -> &'static str {
     let bis = symbolica::symbol!("spenso::bis");
     let mut counts = BTreeMap::<String, usize>::new();
     let mut dummy = false;
+    // every subexpression, slot payloads included (the slot count below does
+    // not descend into a slot)
+    if let Some(head) = dummy_head {
+        value.as_view().visitor(&mut |view| {
+            if matches!(view, AtomView::Fun(f) if f.get_symbol() == head) {
+                dummy = true;
+            }
+            !dummy
+        });
+    }
     // per summand: a repeated slot inside one term is a contraction
     let terms = match value.as_view() {
         AtomView::Add(sum) => sum.iter().map(|t| t.to_owned()).collect::<Vec<_>>(),
@@ -4613,6 +4626,30 @@ mod record_value_shape_tests {
         assert_eq!(record_value_shape(&slotted(1, "a")), "open");
         let scalar = Atom::var(symbol!("x")).pow(Atom::num(2)) + Atom::num(1);
         assert_eq!(record_value_shape(&scalar), "scalar");
+    }
+
+    /// Review 16 finding 12 (the reviewer's probe routes/shape.out): vakint's
+    /// backend dummy is a dummy wherever it sits — naked, in the payload of
+    /// one slot (`Q(1, mink(D, dot_dummy_ind(7)))`, was `open`), in two, in a
+    /// nested representation payload, in one summand of a sum.
+    #[test]
+    fn a_backend_dummy_inside_a_representation_payload_is_a_dummy() {
+        let dummy = vakint::symbols::S.dot_dummy_ind(Atom::num(7));
+        let mink = |index: &Atom| function!(symbol!("spenso::mink"), Atom::var(symbol!("D")), index);
+        let q = |momentum: i64, index: &Atom| function!(symbol!("test_shape::Q"), Atom::num(momentum), mink(index));
+        assert_eq!(record_value_shape(&dummy), "dummy");
+        assert_eq!(record_value_shape(&q(1, &dummy)), "dummy");
+        assert_eq!(record_value_shape(&(q(1, &dummy) * q(2, &dummy))), "dummy");
+        let nested = function!(
+            symbol!("test_shape::T"),
+            function!(symbol!("spenso::dind"), function!(symbol!("spenso::cof"), Atom::num(3), &dummy))
+        );
+        assert_eq!(record_value_shape(&nested), "dummy");
+        assert_eq!(record_value_shape(&(q(1, &dummy) + Atom::var(symbol!("x")))), "dummy");
+        // controls: an ordinary free index is open, a scalar is a scalar
+        let free = Atom::var(symbol!("a"));
+        assert_eq!(record_value_shape(&q(1, &free)), "open");
+        assert_eq!(record_value_shape(&(q(1, &free) + Atom::var(symbol!("x")))), "open");
     }
 }
 

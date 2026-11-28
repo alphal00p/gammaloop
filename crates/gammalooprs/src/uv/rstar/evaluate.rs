@@ -3566,6 +3566,23 @@ impl<'a> Evaluation<'a> {
         loops: usize,
         weight: u32,
     ) -> Result<std::result::Result<Atom, String>> {
+        // Review 16 finding 12: the restored callback input (vakint's T_j,
+        // renamed back) is guarded BEFORE either consumer (finish_tensor, the
+        // IR Dirac reassembly): a repeated or backend dummy index in it would
+        // be contracted on the GammaLoop side (the owners' rule), so it is a
+        // hard error that fails the diagram (error:value_dummy, as the guard
+        // on a record's final value), never a decline.
+        #[cfg(test)]
+        let injected = test_structure_factor().map(|factor| structure * &factor);
+        #[cfg(test)]
+        let structure = injected.as_ref().unwrap_or(structure);
+        if super::uncontracted::record_value_shape(structure) == "dummy" {
+            return Err(eyre!(
+                "graph {}: error:value_dummy — the structure vakint hands to the linear IR callback holds a repeated or dummy index ({} bytes), which GammaLoop would contract; vakint must hand it over contracted",
+                self.graph.name,
+                structure.as_view().get_byte_size()
+            ));
+        }
         let mut soft = self
             .ir_soft
             .take()
@@ -6023,4 +6040,32 @@ mod typed_root_tests {
         assert_eq!(census.get("route:closed_root_callback:metric"), Some(&1));
         assert_eq!(census.get("fallback:closed_root_callback"), Some(&6));
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only (review 16 finding 12, the negative control): a factor
+    /// multiplied onto every structure a linear IR callback hands to
+    /// [`Evaluation::ir_structure_coefficient`], before its guard.
+    static TEST_STRUCTURE_FACTOR: std::cell::RefCell<Option<Atom>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn test_structure_factor() -> Option<Atom> {
+    TEST_STRUCTURE_FACTOR.with(|slot| slot.borrow().clone())
+}
+
+/// Tests only: run `f` with `factor` multiplied onto every linear IR
+/// callback structure (see [`TEST_STRUCTURE_FACTOR`]).
+#[cfg(test)]
+pub(crate) fn with_structure_factor<T>(factor: Atom, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Atom>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            TEST_STRUCTURE_FACTOR.with(|slot| *slot.borrow_mut() = previous);
+        }
+    }
+    let _restore = Restore(TEST_STRUCTURE_FACTOR.with(|slot| slot.replace(Some(factor))));
+    f()
 }
