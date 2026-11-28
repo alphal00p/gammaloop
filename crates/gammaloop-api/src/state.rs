@@ -1844,13 +1844,16 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // velocities and axis-angle rotations to the shared-model graph layout.
 // States from both version-23 branches require regeneration.
 // Version 25 stores regional tensor interfaces and raw leaf ports in tensor
-// archive v2, staged generation requests, and checked graph numerator data;
-// field-class search remains an execution policy. Older positional archives
-// must be regenerated.
+// archive v2.
 // Version 26 keeps those tensor proofs and moves to tensor archive v3, which adds
 // native composite tensor dimensions (`Dimension::Expr`) and producer-scoped private
 // indices (`AbstractIndex::Scoped`), replacing the retired topology-local UV index family.
-const CURRENT_STATE_MANIFEST_VERSION: u32 = 26;
+// Version 27 combines version-26 tensor archive v3 and the version-24 fixed
+// on-shell graph layout with staged generation requests, checked graph
+// numerator data, and amplitude left/right symmetrization (process layout 5);
+// field-class search remains an execution policy. States through version 26
+// require regeneration.
+const CURRENT_STATE_MANIFEST_VERSION: u32 = 27;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -4475,7 +4478,7 @@ mod tests {
         let manifest = load_state_manifest(temp.path()).unwrap();
         // The load guard accepts only the current constant; pin its value so a
         // layout bump must revisit this replay fixture.
-        assert_eq!(manifest.version, 24);
+        assert_eq!(manifest.version, 27);
         assert!(manifest
             .ufo_print_symbols
             .contains(&"orphan_ufo_printer".to_owned()));

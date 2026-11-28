@@ -772,6 +772,73 @@ fn grouping_keeps_the_weight_of_massive_multi_loop_requests() -> Result<()> {
 }
 
 #[test]
+fn left_right_amplitude_symmetrization_permutes_bosons_across_states() -> Result<()> {
+    let _serial_guard = SERIAL_TEST_LOCK.lock();
+    let test_name = "left_right_amplitude_symmetrization_permutes_bosons_across_states";
+    let mut cli = get_test_cli(
+        Some("sm_load.toml".into()),
+        get_tests_workspace_path().join(test_name),
+        Some(test_name.to_string()),
+        true,
+    )?;
+    // Tree-level g g > g g: the s, t and u channels and the contact graph,
+    // each of unit weight when every leg is labelled.
+    let process = "g g > g g | g QED==0 [{0}]";
+    assert_snapshot!(
+        feyngen_str(&mut cli, "amp", &format!("{process} --numerator-grouping no_grouping"), false)?,
+        @"4 | 4 = 4"
+    );
+    // Initial- and final-state permutations merge only the t and u channels.
+    assert_snapshot!(
+        feyngen_str(&mut cli, "amp", &format!("{process} --symmetrize-initial-states true --symmetrize-final-states true --numerator-grouping no_grouping"), false)?,
+        @"3 | 4 = 4"
+    );
+    // As on main, left/right symmetrization of an amplitude also permutes the
+    // gluons across the two states, merging all three exchange channels. It
+    // implies both state options and keeps the total.
+    assert_snapshot!(
+        feyngen_str(&mut cli, "amp", &format!("{process} --symmetrize-left-right-states true --numerator-grouping no_grouping"), false)?,
+        @"2 | 4 = 4"
+    );
+    assert_snapshot!(
+        feyngen_str(&mut cli, "amp", &format!("{process} --symmetrize-left-right-states true --numerator-grouping group_identical_graphs_up_to_sign"), false)?,
+        @"2 | 4 = 4"
+    );
+    // The two labelled ghost-chain pairings carry opposite signs.
+    let ghosts = "ghG ghG~ > ghG ghG~ | g ghG QED==0 [{0}] --symmetrize-left-right-states true --numerator-grouping no_grouping";
+    assert_snapshot!(feyngen_str(&mut cli, "amp", ghosts, false)?, @"2 | 0 = 0");
+    assert_snapshot!(
+        feyngen_str(&mut cli, "amp", &format!("{ghosts} --allow-symmetrization-of-external-fermions-in-amplitudes true"), false)?,
+        @"1 | 2 = 2"
+    );
+    let one_sided = feyngen_str(
+        &mut cli,
+        "amp",
+        &format!("{process} --symmetrize-left-right-states true --symmetrize-final-states false"),
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        format!("{one_sided:?}").contains("requires initial- and final-state symmetrization"),
+        "{one_sided:?}"
+    );
+    // Cross sections keep their CP-based left/right identification.
+    let (count, factor) = generate_graphs_and_count(
+        &mut cli,
+        "xs",
+        "a > d d~ g [{{2}}] | d g a --symmetrize-left-right-states true",
+        false,
+    )?;
+    assert_eq!(count, 2);
+    assert_eq!(
+        evaluate_overall_factor(factor.as_view()).expand(),
+        Atom::num(-3)
+    );
+    clean_test(&cli.cli_settings.state.folder);
+    Ok(())
+}
+
+#[test]
 fn amplitude_ghost_symmetrization_needs_the_external_fermion_opt_in() -> Result<()> {
     let _serial_guard = SERIAL_TEST_LOCK.lock();
     let test_name = "amplitude_ghost_symmetrization_needs_the_external_fermion_opt_in";
@@ -801,7 +868,8 @@ fn amplitude_ghost_symmetrization_needs_the_external_fermion_opt_in() -> Result<
         feyngen_str(&mut cli, "amp", &format!("{process} {sides} {opt_in}"), false)?,
         @"1 | 2 = 2"
     );
-    // The amplitude left/right shorthand symmetrizes both sides.
+    // Left/right symmetrization crosses legs entering as the same particle; an incoming
+    // and an outgoing ghG enter as ghG and ghG~, so the rows equal the side-only ones.
     assert_snapshot!(
         feyngen_str(&mut cli, "amp", &format!("{process} {left_right}"), false)?,
         @"2 | 0 = 0"
@@ -1639,12 +1707,9 @@ fn test_generate_amplitude_1l_sm_jets_with_grouping() -> Result<()> {
     // so the 2!*3! gluon orderings keep the unsymmetrized total 171/2, as on main.
     let symmetrized_summary = feyngen_str(&mut cli, "amp", "g g > g g g | g ghg a QED==0 [{1}] --symmetrize-initial-states true --symmetrize-final-states true --numerator-grouping group_identical_graphs_up_to_sign --filter-selfenergies true --filter-snails true --filter-tadpoles true",false)?;
     assert_snapshot!(&symmetrized_summary,@"109 | 171/2 = 171/2");
-    // The amplitude left/right shorthand is redundant when both side flags are explicit.
-    let symmetrized_definition = cli.state.process_list.processes[0].definition.clone();
-    let shorthand_summary = feyngen_str(&mut cli, "amp", "g g > g g g | g ghg a QED==0 [{1}] --symmetrize-left-right-states true --symmetrize-initial-states true --symmetrize-final-states true --numerator-grouping group_identical_graphs_up_to_sign --filter-selfenergies true --filter-snails true --filter-tadpoles true",false)?;
-    assert_eq!(shorthand_summary, symmetrized_summary);
-    assert_eq!(cli.state.process_list.processes[0].definition, symmetrized_definition,
-        "explicit side symmetries and the amplitude shorthand must give the same definition");
+    // As on main, the left/right option also permutes the gluons across the two states:
+    // S5 replaces S2 x S3, so 25 crossing orbits carry the same total.
+    assert_snapshot!(feyngen_str(&mut cli, "amp", "g g > g g g | g ghg a QED==0 [{1}] --symmetrize-left-right-states true --symmetrize-initial-states true --symmetrize-final-states true --numerator-grouping group_identical_graphs_up_to_sign --filter-selfenergies true --filter-snails true --filter-tadpoles true",false)?,@"25 | 171/2 = 171/2");
     assert_snapshot!(feyngen_str(&mut cli, "amp", "g g > g g g | u d g ghg a QED==0 [{1}] --numerator-grouping group_identical_graphs_up_to_sign --filter-selfenergies true --filter-snails true --filter-tadpoles true",false)?,@"905 | 171/2+Group(1019,1,-1)+Group(1020,1,-1)+Group(1021,1,-1)+Group(1022,1,-1)+Group(1023,1,-1)+Group(1024,1,-1)+Group(1025,1,-1)+Group(1026,1,-1)+Group(1027,1,-1)+Group(1028,1,-1)+Group(1029,1,-1)+Group(1030,1,-1)+Group(1031,1,-1)+Group(1032,1,-1)+Group(1033,1,-1)+Group(1034,1,-1)+Group(1035,1,-1)+Group(1036,1,-1)+Group(1037,1,-1)+Group(1038,1,-1)+Group(1039,1,-1)+Group(1040,1,-1)+Group(1041,1,-1)+Group(1042,1,-1)+Group(1043,1,-1)+Group(1044,1,-1)+Group(1045,1,-1)+Group(1046,1,-1)+Group(1047,1,-1)+Group(1048,1,-1)+Group(1049,1,-1)+Group(1050,1,-1)+Group(1051,1,-1)+Group(1052,1,-1)+Group(1053,1,-1)+Group(1054,1,-1)+Group(1055,1,-1)+Group(1056,1,-1)+Group(1057,1,-1)+Group(1058,1,-1)+Group(1059,1,-1)+Group(1060,1,-1)+Group(1061,1,-1)+Group(1062,1,-1)+Group(1063,1,-1)+Group(1064,1,-1)+Group(1065,1,-1)+Group(1066,1,-1)+Group(1067,1,-1)+Group(1068,1,-1)+Group(1069,1,-1)+Group(1070,1,-1)+Group(1071,1,-1)+Group(1072,1,-1)+Group(1073,1,-1)+Group(1074,1,-1)+Group(1075,1,-1)+Group(1076,1,-1)+Group(1077,1,-1)+Group(1078,1,-1)+Group(1079,1,-1)+Group(1080,1,-1)+Group(1081,1,-1)+Group(1082,1,-1)+Group(1083,1,-1)+Group(1084,1,-1)+Group(1085,1,-1)+Group(1086,1,-1)+Group(1087,1,-1)+Group(1088,1,-1)+Group(1089,1,-1)+Group(1090,1,-1)+Group(1091,1,-1)+Group(1092,1,-1)+Group(1093,1,-1)+Group(1094,1,-1)+Group(1095,1,-1)+Group(1096,1,-1)+Group(1097,1,-1)+Group(1098,1,-1)+Group(1099,1,-1)+Group(1100,1,-1)+Group(1101,1,-1)+Group(1102,1,-1)+Group(1103,1,-1)+Group(1104,1,-1)+Group(1105,1,-1)+Group(1106,1,-1)+Group(1107,1,-1)+Group(1108,1,-1)+Group(1109,1,-1)+Group(1110,1,-1)+Group(1111,1,-1)+Group(1112,1,-1)+Group(1113,1,-1)+Group(1114,1,-1)+Group(1115,1,-1)+Group(1116,1,-1)+Group(1117,1,-1)+Group(1118,1,-1)+Group(1119,1,-1)+Group(1120,1,-1)+Group(1121,1,-1)+Group(1122,1,-1)+Group(1123,1,-1)+Group(1124,1,-1)+Group(1125,1,-1)+Group(1126,1,-1)+Group(1127,1,-1)+Group(1128,1,-1)+Group(1129,1,-1)+Group(1130,1,-1)+Group(1131,1,-1)+Group(1132,1,-1)+Group(1133,1,-1)+Group(1134,1,-1)+Group(1135,1,-1)+Group(1136,1,-1)+Group(1137,1,-1)+Group(1138,1,-1)+Group(350,1,-1)+Group(351,1,-1)+Group(352,1,-1)+Group(353,1,-1)+Group(354,1,-1)+Group(355,1,-1)+Group(356,1,-1)+Group(357,1,-1)+Group(358,1,-1)+Group(359,1,-1)+Group(360,1,-1)+Group(361,1,-1)+Group(362,1,-1)+Group(363,1,-1)+Group(364,1,-1)+Group(365,1,-1)+Group(366,1,-1)+Group(367,1,-1)+Group(368,1,-1)+Group(369,1,-1)+Group(370,1,-1)+Group(371,1,-1)+Group(372,1,-1)+Group(373,1,-1)+Group(374,1,-1)+Group(375,1,-1)+Group(376,1,-1)+Group(377,1,-1)+Group(378,1,-1)+Group(379,1,-1)+Group(380,1,-1)+Group(381,1,-1)+Group(382,1,-1)+Group(383,1,-1)+Group(384,1,-1)+Group(385,1,-1)+Group(386,1,-1)+Group(387,1,-1)+Group(388,1,-1)+Group(389,1,-1)+Group(390,1,-1)+Group(391,1,-1)+Group(392,1,-1)+Group(393,1,-1)+Group(394,1,-1)+Group(395,1,-1)+Group(396,1,-1)+Group(397,1,-1)+Group(398,1,-1)+Group(399,1,-1)+Group(400,1,-1)+Group(401,1,-1)+Group(402,1,-1)+Group(403,1,-1)+Group(404,1,-1)+Group(405,1,-1)+Group(406,1,-1)+Group(407,1,-1)+Group(408,1,-1)+Group(409,1,-1)+Group(528,1,-1)+Group(529,1,-1)+Group(531,1,-1)+Group(532,1,-1)+Group(534,1,-1)+Group(535,1,-1)+Group(537,1,-1)+Group(538,1,-1)+Group(540,1,-1)+Group(541,1,-1)+Group(543,1,-1)+Group(544,1,-1)+Group(546,1,-1)+Group(547,1,-1)+Group(549,1,-1)+Group(550,1,-1)+Group(552,1,-1)+Group(553,1,-1)+Group(555,1,-1)+Group(556,1,-1)+Group(558,1,-1)+Group(559,1,-1)+Group(561,1,-1)+Group(562,1,-1)+Group(564,1,-1)+Group(565,1,-1)+Group(567,1,-1)+Group(568,1,-1)+Group(570,1,-1)+Group(571,1,-1)+Group(573,1,-1)+Group(574,1,-1)+Group(576,1,-1)+Group(577,1,-1)+Group(579,1,-1)+Group(580,1,-1)+Group(582,1,-1)+Group(583,1,-1)+Group(585,1,-1)+Group(586,1,-1)+Group(588,1,-1)+Group(589,1,-1)+Group(591,1,-1)+Group(592,1,-1)+Group(594,1,-1)+Group(595,1,-1)+Group(597,1,-1)+Group(598,1,-1)+Group(659,1,-1)+Group(660,1,-1)+Group(661,1,-1)+Group(662,1,-1)+Group(663,1,-1)+Group(664,1,-1)+Group(665,1,-1)+Group(666,1,-1)+Group(667,1,-1)+Group(668,1,-1)+Group(669,1,-1)+Group(670,1,-1)+Group(671,1,-1)+Group(672,1,-1)+Group(673,1,-1)+Group(674,1,-1)+Group(675,1,-1)+Group(676,1,-1)+Group(677,1,-1)+Group(678,1,-1)+Group(679,1,-1)+Group(680,1,-1)+Group(681,1,-1)+Group(682,1,-1)+Group(683,1,-1)+Group(684,1,-1)+Group(685,1,-1)+Group(686,1,-1)+Group(687,1,-1)+Group(688,1,-1)+Group(689,1,-1)+Group(690,1,-1)+Group(691,1,-1)+Group(692,1,-1)+Group(693,1,-1)+Group(694,1,-1)+Group(695,1,-1)+Group(696,1,-1)+Group(705,1,-1)+Group(706,1,-1)+Group(707,1,-1)+Group(708,1,-1)+Group(709,1,-1)+Group(710,1,-1)+Group(711,1,-1)+Group(712,1,-1)+Group(713,1,-1)+Group(714,1,-1)+Group(715,1,-1)+Group(716,1,-1)+Group(717,1,-1)+Group(718,1,-1)+Group(719,1,-1)+Group(720,1,-1)+Group(721,1,-1)+Group(722,1,-1)+Group(723,1,-1)+Group(724,1,-1)+Group(725,1,-1)+Group(726,1,-1)+Group(809,1,-1)+Group(810,1,-1)+Group(811,1,-1)+Group(812,1,-1)+Group(813,1,-1)+Group(814,1,-1)+Group(815,1,-1)+Group(816,1,-1)+Group(817,1,-1)+Group(818,1,-1)+Group(819,1,-1)+Group(820,1,-1)+Group(821,1,-1)+Group(822,1,-1)+Group(823,1,-1)+Group(824,1,-1)+Group(825,1,-1)+Group(826,1,-1)+Group(827,1,-1)+Group(828,1,-1)+Group(829,1,-1)+Group(830,1,-1)+Group(831,1,-1)+Group(832,1,-1)+Group(833,1,-1)+Group(834,1,-1)+Group(835,1,-1)+Group(836,1,-1)+Group(837,1,-1)+Group(838,1,-1)+Group(839,1,-1)+Group(840,1,-1)+Group(841,1,-1)+Group(842,1,-1)+Group(843,1,-1)+Group(844,1,-1)+Group(845,1,-1)+Group(846,1,-1)+Group(847,1,-1)+Group(848,1,-1)+Group(849,1,-1)+Group(850,1,-1)+Group(851,1,-1)+Group(852,1,-1)+Group(853,1,-1)+Group(854,1,-1)+Group(855,1,-1)+Group(856,1,-1)+Group(857,1,-1)+Group(858,1,-1)+Group(859,1,-1)+Group(860,1,-1)+Group(861,1,-1)+Group(862,1,-1)+Group(863,1,-1)+Group(864,1,-1)+Group(865,1,-1)+Group(866,1,-1)+Group(867,1,-1)+Group(868,1,-1)+Group(869,1,-1)+Group(870,1,-1)+Group(871,1,-1)+Group(872,1,-1)+Group(873,1,-1)+Group(874,1,-1)+Group(875,1,-1)+Group(876,1,-1)+Group(877,1,-1)+Group(878,1,-1)+Group(879,1,-1)+Group(880,1,-1)+Group(881,1,-1)+Group(882,1,-1)+Group(883,1,-1)+Group(884,1,-1)+Group(885,1,-1)+Group(886,1,-1)+Group(887,1,-1)+Group(888,1,-1)+Group(889,1,-1)+Group(890,1,-1)+Group(891,1,-1)+Group(892,1,-1)+Group(893,1,-1)+Group(894,1,-1)+Group(895,1,-1)+Group(896,1,-1)+Group(897,1,-1)+Group(898,1,-1)+Group(899,1,-1)+Group(900,1,-1)+Group(901,1,-1)+Group(902,1,-1)+Group(903,1,-1)+Group(904,1,-1)+Group(905,1,-1)+Group(906,1,-1)+Group(907,1,-1)+Group(908,1,-1)+Group(909,1,-1)+Group(910,1,-1)+Group(911,1,-1)+Group(912,1,-1)+Group(913,1,-1)+Group(914,1,-1)+Group(915,1,-1)+Group(916,1,-1)+Group(917,1,-1)+Group(918,1,-1)+Group(919,1,-1)+Group(920,1,-1)+Group(921,1,-1)+Group(922,1,-1)+Group(923,1,-1)+Group(924,1,-1)+Group(925,1,-1)+Group(926,1,-1)+Group(927,1,-1)+Group(928,1,-1)+Group(929,1,-1)+Group(930,1,-1)+Group(931,1,-1)+Group(932,1,-1)+Group(933,1,-1)+Group(934,1,-1)+Group(935,1,-1)+Group(936,1,-1)+Group(937,1,-1)+Group(938,1,-1)+Group(939,1,-1)+Group(940,1,-1)+Group(941,1,-1)+Group(942,1,-1)+Group(943,1,-1)+Group(944,1,-1)+Group(945,1,-1)+Group(946,1,-1)+Group(947,1,-1)+Group(948,1,-1)+Group(949,1,-1)+Group(950,1,-1)+Group(951,1,-1)+Group(952,1,-1)+Group(962,1,-1)+Group(963,1,-1)+Group(964,1,-1)+Group(965,1,-1)+Group(966,1,-1)+Group(967,1,-1)+Group(968,1,-1)+Group(969,1,-1)+Group(970,1,-1)+Group(971,1,-1)+Group(972,1,-1)+Group(973,1,-1)+Group(974,1,-1)+Group(975,1,-1)+Group(976,1,-1)+Group(977,1,-1)+Group(978,1,-1)+Group(979,1,-1)+Group(980,1,-1)+Group(981,1,-1)+Group(982,1,-1)+Group(983,1,-1)+Group(984,1,-1)+Group(985,1,-1)+Group(986,1,-1)+Group(987,1,-1)+Group(988,1,-1)+Group(989,1,-1)+Group(990,1,-1)+Group(991,1,-1)+Group(992,1,-1)+Group(993,1,-1)+Group(994,1,-1)+Group(995,1,-1)+Group(996,1,-1)+Group(997,1,-1) = -765/2");
 
     Ok(())

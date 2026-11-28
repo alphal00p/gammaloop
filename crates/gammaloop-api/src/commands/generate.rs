@@ -281,9 +281,17 @@ pub struct SpecArgs {
     /// cross sections reject it, their identical final states being cut edges.
     #[arg(long = "symmetrize-final-states")]
     pub symmetrize_final_states: Option<bool>,
-    /// Identify cross-section graphs under CP-based left/right exchange; requires CP symmetry.
-    /// From two loops on the physical cuts can depend on which side is searched, so the total
-    /// can differ from the unsymmetrized one.
+    /// Identify graphs under left/right exchange; cross sections require CP symmetry.
+    ///
+    /// Cross sections identify graphs under CP-based exchange of their two forward sides. From
+    /// two loops on the physical cuts can depend on which side is searched, so the total can
+    /// differ from the unsymmetrized one. For amplitudes, the option sets unspecified initial-
+    /// and final-state symmetrization to true and rejects an explicit false. Identical bosons,
+    /// and fermions and ghosts only with the external-fermion option, are then permuted within
+    /// and across the two states, an outgoing leg counting as its incoming antiparticle. Where
+    /// separate side symmetrization admits the same legs with the same sign convention, this
+    /// crossing identification keeps the sum of combinatorial graph weights; it does not equate
+    /// amplitudes at a fixed point.
     #[arg(long = "symmetrize-left-right-states")]
     pub symmetrize_left_right_states: Option<bool>,
 
@@ -1181,6 +1189,7 @@ pub fn parse_spec_with_model(
         external_fermions: args
             .allow_symmetrization_of_external_fermions_in_amplitudes
             .unwrap_or(false),
+        left_right: amplitude_lr,
     };
     let mut cuts = request.cuts().clone();
     // Cross sections default to main's cut ranges: one blob on each side and no spectators.
@@ -2272,7 +2281,8 @@ enable_thresholds = false
                 ),
                 expected
             );
-            // The amplitude shorthand is represented by the two external-state settings.
+            // The amplitude option is stored as such; generation refuses it one-sided.
+            assert_eq!(request.symmetrization().left_right, lr.unwrap_or(false));
             assert!(!request.cuts().symmetrize_left_right);
         }
     }

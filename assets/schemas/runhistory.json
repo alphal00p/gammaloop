@@ -5682,7 +5682,7 @@
           ]
         },
         "symmetrize_left_right_states": {
-          "description": "Identify cross-section graphs under CP-based left/right exchange; requires CP symmetry.\nFrom two loops on the physical cuts can depend on which side is searched, so the total\ncan differ from the unsymmetrized one.",
+          "description": "Identify graphs under left/right exchange; cross sections require CP symmetry.\n\nCross sections identify graphs under CP-based exchange of their two forward sides. From\ntwo loops on the physical cuts can depend on which side is searched, so the total can\ndiffer from the unsymmetrized one. For amplitudes, the option sets unspecified initial-\nand final-state symmetrization to true and rejects an explicit false. Identical bosons,\nand fermions and ghosts only with the external-fermion option, are then permuted within\nand across the two states, an outgoing leg counting as its incoming antiparticle. Where\nseparate side symmetrization admits the same legs with the same sign convention, this\ncrossing identification keeps the sum of combinatorial graph weights; it does not equate\namplitudes at a fixed point.",
           "type": [
             "boolean",
             "null"

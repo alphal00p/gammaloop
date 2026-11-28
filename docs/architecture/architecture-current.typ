@@ -1788,13 +1788,19 @@ cross-section version 20.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 26` currently).
-- Version 26 keeps the version-25 tensor proofs and stores native composite
-  tensor dimensions, such as `Nc^2-1`, and producer-scoped private indices in
-  place of the retired topology-local UV index family, in Idenso tensor archive
-  v3. The manifest check rejects full states through version 25 before model
-  parsing, Symbolica import or process decoding. Regenerate those states from
-  their source recipes.
+- State format is versioned with `state_manifest.toml` (`version = 27` currently).
+- Version 27 combines version-26 tensor archive v3 (native composite tensor
+  dimensions such as `Nc^2-1` and producer-scoped private indices in place of
+  the retired topology-local UV index family) and the version-24 fixed on-shell
+  graph layout with staged generation requests, checked graph numerator data
+  and amplitude left/right symmetrization (process layout 5). Field-class search
+  belongs to execution-only `Run` settings. States through version 26 are
+  incompatible predecessors and are rejected before model parsing, Symbolica
+  import or process decoding; regenerate states from their run cards or source
+  recipes.
+- Version 26 kept the version-25 tensor proofs and moved to Idenso tensor
+  archive v3 with native composite tensor dimensions and producer-scoped private
+  indices.
 - Version 25 stored authoritative regional interfaces and raw leaf ports in
   Idenso tensor archive v2, with encoded composite dimensions and unscoped
   private indices.
@@ -1806,11 +1812,6 @@ cross-section version 20.
   the generated fixed OS frames. Regenerate states from either predecessor
   using their source recipes. The loader checks the manifest before parsing
   the model, importing symbols or decoding the process.
-- Version 25 also persists staged generation requests and checked graph numerator
-  data on top of the version-24 graph layout. Field-class search belongs to
-  execution-only `Run` settings. Regenerate earlier states from their run cards
-  or source recipes. The loader checks the manifest version before model or
-  process decoding.
 - Version 22 on FeynKit stored indexed tensors with the ordered CFF/LTD
   expressions, evaluators and denominator catalogues. The earlier
   counterterms version 22 stored fixed OS frames with explicit indexed
