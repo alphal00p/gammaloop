@@ -3,9 +3,9 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use feynkit_model::{
     ComplexValue, Coupling, CouplingId, EvaluatedValues, EvaluationRequest, LorentzStructure,
     LorentzStructureId, Model, ModelEvaluator, ModelExpression, ModelFormFactor, ModelFormFactorId,
-    ModelFunction, ModelFunctionId, OperatorId, Parameter, ParameterCard, ParameterId,
-    ParameterNature, ParameterType, Particle, ParticleId, Propagator, PropagatorId, VertexRule,
-    VertexRuleId,
+    ModelFunction, ModelFunctionId, NativeIndexSpace, OperatorId, Parameter, ParameterCard,
+    ParameterId, ParameterNature, ParameterType, Particle, ParticleId, Propagator, PropagatorId,
+    VertexRule, VertexRuleId,
 };
 use pyo3::{
     exceptions::PyValueError,
@@ -3448,7 +3448,12 @@ impl PyModel {
                             .clone()
                     }),
                 )?;
-                record.set_item("native", group.native.map(|_| "color"))?;
+                record.set_item(
+                    "native",
+                    group.native.map(|space| match space {
+                        NativeIndexSpace::Color => "color",
+                    }),
+                )?;
                 Ok(record)
             })
             .collect()
