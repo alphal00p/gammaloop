@@ -48,6 +48,10 @@ pub enum AmplitudeError {
     DifferentExternals(String),
     #[error("diagram '{0}' is already sewn; construct an amplitude from unsewn diagrams")]
     SewnDiagram(String),
+    #[error(
+        "diagram '{0}' is a selection-only cross-section diagram: a spectator cut selected it, and it has no physical cut to construct an amplitude from"
+    )]
+    SelectionOnlyDiagram(String),
     #[error("cannot identify external tensor ports in diagram '{0}': {1}")]
     ExternalPorts(String, String),
     #[error("external leg {0} does not exist")]
@@ -524,6 +528,11 @@ impl Amplitude {
         diagram: &FeynmanDiagram,
         options: &AmplitudeOptions,
     ) -> Result<(SymbolicTensor<PartialStructure>, Vec<AmplitudeLeg>), AmplitudeError> {
+        if diagram.is_selection_only() {
+            return Err(AmplitudeError::SelectionOnlyDiagram(
+                diagram.name().unwrap_or("<unnamed>").to_owned(),
+            ));
+        }
         if !diagram.cuts().is_empty() {
             return Err(AmplitudeError::SewnDiagram(
                 diagram.name().unwrap_or("<unnamed>").to_owned(),

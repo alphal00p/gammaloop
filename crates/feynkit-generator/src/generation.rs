@@ -37,8 +37,8 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 use feynkit_graph::{
     DiagramCut, DiagramCutSide, DiagramEdge, DiagramEndpoint, DiagramError, DiagramHalfEdge,
-    DiagramId, DiagramThresholdCandidate, DiagramVertex, DotDiagram, EdgeId, ExternalLeg,
-    ExternalState, FeynmanDiagram, FeynmanDiagramBuilder, NumeratorInterface,
+    DiagramId, DiagramSpectatorCut, DiagramThresholdCandidate, DiagramVertex, DotDiagram, EdgeId,
+    ExternalLeg, ExternalState, FeynmanDiagram, FeynmanDiagramBuilder, NumeratorInterface,
     NumeratorSourceLabels, VertexId, VertexSlot,
 };
 #[cfg(test)]
@@ -329,9 +329,9 @@ pub struct GenerationReport {
     /// Sources removed as zeros by numerator filtering/grouping stages that have run. Sources
     /// rejected by routed selection are never constructed and do not contribute to this count.
     pub zero_numerator_count: BigUint,
-    /// Cross-section graphs that only a spectator cut selects, before numerator filtering.
-    /// Main listed them without a physical cut; a FeynKit cross-section diagram needs one, so
-    /// they are dropped from the output and counted here.
+    /// Cross-section graphs that only a spectator cut selects, before numerator filtering. As on
+    /// main they are generated, here as selection-only diagrams
+    /// ([`FeynmanDiagram::is_selection_only`]), when the spectator range admits spectators.
     #[serde(default)]
     pub spectator_only_count: BigUint,
     pub completed: bool,
@@ -2043,6 +2043,7 @@ impl Generator {
             symmetry,
             cut_partitions: Vec::new(),
             topology_threshold_candidates: Vec::new(),
+            spectator_cuts: Vec::new(),
         };
         let mut spectator_only = false;
         // Vacuum graphs have no s-channel cut; as on main, they are kept without cut filtering.
@@ -2072,7 +2073,19 @@ impl Generator {
                 );
                 return Ok(None);
             }
+            // A graph that only a spectator cut selects becomes a selection-only diagram: it
+            // records the spectator cuts in place of physical cuts and threshold candidates.
             spectator_only = !has_physical_cut;
+            if spectator_only {
+                topology.topology_threshold_candidates.clear();
+                topology.spectator_cuts = spectator_cuts
+                    .iter()
+                    .map(|cut| resolved.spectator_cut(&topology.graph, cut))
+                    .collect();
+                // Equal graphs need equally ordered records for orbit and mirror keys.
+                topology.spectator_cuts.sort();
+                topology.spectator_cuts.dedup();
+            }
             if !resolved.passes_sewn_filter(&topology.graph, options) {
                 #[cfg(test)]
                 cp_merge_diagnostic::record(|| json!({"stage": "reject", "reason": "sewn_filter"}));
@@ -2087,16 +2100,12 @@ impl Generator {
             );
             return Ok(None);
         }
-        // Main listed a graph that only a spectator cut selects, with no physical cut. A
-        // FeynKit cross-section diagram needs one, so the graph is dropped here and counted in
-        // `GenerationReport::spectator_only_count`; numerator filters have not run yet.
+        // As on main, a graph that only a spectator cut selects is generated. It is counted in
+        // `GenerationReport::spectator_only_count` before numerator filtering.
         if spectator_only {
             resolved
                 .spectator_only
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            #[cfg(test)]
-            cp_merge_diagnostic::record(|| json!({"stage": "reject", "reason": "spectator_only"}));
-            return Ok(None);
         }
         let grassmann_loop_count = self.closed_fermion_loop_count(&topology.graph, true)?;
         // Canonicalization fixes the stable vertex/edge-ID frame used by
@@ -2115,6 +2124,10 @@ impl Generator {
             ),
             topology_threshold_candidates: transport_threshold_candidate_metadata(
                 &topology.topology_threshold_candidates,
+                &normalized.reversed_edges,
+            ),
+            spectator_cuts: transport_spectator_cut_metadata(
+                &topology.spectator_cuts,
                 &normalized.reversed_edges,
             ),
         };
@@ -2357,7 +2370,8 @@ impl Generator {
             .canonical_routing_cache(Arc::clone(&self.cache.routing))
             .symmetry_factor(topology.symmetry)
             .cuts(topology.cut_partitions.clone())
-            .topology_threshold_candidates(topology.topology_threshold_candidates.clone());
+            .topology_threshold_candidates(topology.topology_threshold_candidates.clone())
+            .spectator_cuts(topology.spectator_cuts.clone());
         // Every external state with the connection of the leg that carries it.
         let mut external_states = Vec::new();
         let mut endpoint_slots = vec![[VertexSlot(0); 2]; graph.n_edges()];
@@ -3097,6 +3111,8 @@ struct ColoredTopology {
     symmetry: u128,
     cut_partitions: Vec<DiagramCut>,
     topology_threshold_candidates: Vec<DiagramThresholdCandidate>,
+    /// Spectator cuts of a selection-only topology, which then has no physical cuts.
+    spectator_cuts: Vec<DiagramSpectatorCut>,
 }
 
 /// A canonicalized diagram ready for finalization: the frame used for numerator comparisons,
@@ -3210,6 +3226,16 @@ impl DiagramPair {
                     .collect(),
             )?;
         }
+        // A selection-only master keeps the spectator cuts that selected its group; physical
+        // cuts installed above have already superseded them.
+        let spectator_cuts =
+            transport_spectator_cut_metadata(comparison.spectator_cuts(), &reversed_edges);
+        if representative.cuts().is_empty()
+            && !spectator_cuts.is_empty()
+            && spectator_cuts != representative.spectator_cuts()
+        {
+            representative = representative.with_spectator_cuts(spectator_cuts)?;
+        }
         if representative.loop_momentum_basis().loop_edges
             != comparison.loop_momentum_basis().loop_edges
         {
@@ -3280,6 +3306,24 @@ fn transport_cut_metadata(
                 coupling_orders: cut.right.coupling_orders.clone(),
                 loop_count: cut.right.loop_count,
             },
+        })
+        .collect()
+}
+
+fn transport_spectator_cut_metadata(
+    cuts: &[DiagramSpectatorCut],
+    reversed_edges: &BTreeSet<EdgeId>,
+) -> Vec<DiagramSpectatorCut> {
+    cuts.iter()
+        .map(|cut| DiagramSpectatorCut {
+            cut: cut
+                .cut
+                .iter()
+                .copied()
+                .map(|half_edge| transport_cut_half_edge(half_edge, reversed_edges))
+                .collect(),
+            left_spectators: cut.left_spectators.clone(),
+            right_spectators: cut.right_spectators.clone(),
         })
         .collect()
 }
@@ -3623,7 +3667,7 @@ struct ResolvedProcess {
     symmetrize_final: bool,
     symmetrize_left_right: bool,
     symmetrize_external_fermions: bool,
-    /// Prepared graphs that only a spectator cut selects, dropped for want of a physical cut.
+    /// Prepared graphs that only a spectator cut selects, generated as selection-only diagrams.
     spectator_only: Arc<std::sync::atomic::AtomicUsize>,
 }
 
@@ -4845,6 +4889,37 @@ impl ResolvedProcess {
             inventory.topology_threshold_candidates.sort();
         }
         Ok(inventory)
+    }
+
+    /// Record a spectator cut found by [`Self::cut_partitions`] for a selection-only diagram.
+    /// Crossed initial-state legs become spectators named by their external connection, as the
+    /// diagram builder assigns it; every other crossed edge keeps its left half-edge.
+    fn spectator_cut(&self, graph: &GeneratedGraph, cut: &DiagramCut) -> DiagramSpectatorCut {
+        let incoming_count = self.incoming.len();
+        let mut record = DiagramSpectatorCut {
+            cut: Vec::new(),
+            left_spectators: Vec::new(),
+            right_spectators: Vec::new(),
+        };
+        for half_edge in &cut.cut {
+            let edge = graph.edge(half_edge.edge.0);
+            match edge.source.external().or(edge.sink.external()) {
+                Some(external) if external.state == ExternalState::Incoming => {
+                    record.left_spectators.push(external.index);
+                }
+                Some(external) => record
+                    .right_spectators
+                    .push(external.index - incoming_count),
+                None => record.cut.push(*half_edge),
+            }
+        }
+        record.cut.sort();
+        record.cut.dedup();
+        record.left_spectators.sort();
+        record.left_spectators.dedup();
+        record.right_spectators.sort();
+        record.right_spectators.dedup();
+        record
     }
 
     fn matches_cut_content(
@@ -8528,6 +8603,7 @@ mod tests {
                     symmetry: 1,
                     cut_partitions: Vec::new(),
                     topology_threshold_candidates: Vec::new(),
+                    spectator_cuts: Vec::new(),
                 },
                 FermionSigns {
                     internal_loop_negative: true,
@@ -9866,6 +9942,7 @@ mod tests {
                     symmetry: 3,
                     cut_partitions: Vec::new(),
                     topology_threshold_candidates: Vec::new(),
+                    spectator_cuts: Vec::new(),
                 },
                 FermionSigns {
                     internal_loop_negative: loop_count % 2 == 1,
@@ -10188,6 +10265,7 @@ mod tests {
                     symmetry: 1,
                     cut_partitions: Vec::new(),
                     topology_threshold_candidates: Vec::new(),
+                    spectator_cuts: Vec::new(),
                 },
                 FermionSigns {
                     internal_loop_negative: false,
@@ -11230,6 +11308,7 @@ mod tests {
                     symmetry: 1,
                     cut_partitions: Vec::new(),
                     topology_threshold_candidates: Vec::new(),
+                    spectator_cuts: Vec::new(),
                 },
                 FermionSigns {
                     internal_loop_negative: true,
@@ -11471,6 +11550,7 @@ mod tests {
                     symmetry: 1,
                     cut_partitions: vec![],
                     topology_threshold_candidates: vec![],
+                    spectator_cuts: Vec::new(),
                 },
                 FermionSigns::default(),
                 1,
