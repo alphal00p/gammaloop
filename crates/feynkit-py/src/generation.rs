@@ -10,9 +10,9 @@ use symbolica::atom::Atom;
 use feynkit_generator::{
     CancellationToken, DiagramGroup, EdgeColor, FilterScope, GenerationControl, GenerationFilter,
     GenerationOptions, GenerationProgress, GenerationReport, GenerationResult, GenerationType,
-    GraphGroupingOptions, GroupMember, ModelProcessExt, NodeColor, NumeratorGrouping,
-    ParticleSelector, Process, SelfEnergyFilterOptions, SewnFilterOptions, SnailFilterOptions,
-    TadpoleFilterOptions, VertexSelector,
+    GraphGroupingOptions, GrassmannSignMode, GroupMember, ModelProcessExt, NodeColor,
+    NumeratorGrouping, ParticleSelector, Process, SelfEnergyFilterOptions, SewnFilterOptions,
+    SnailFilterOptions, TadpoleFilterOptions, VertexSelector,
 };
 use feynkit_graph::{DiagramId, EdgeId};
 use feynkit_model::Model;
@@ -991,9 +991,22 @@ impl PyProcess {
     ///     Shared token for cancelling a running generation task. Token cancellation
     ///     returns an incomplete result; Python signal-handler exceptions, including
     ///     KeyboardInterrupt, stop generation and propagate to the caller.
-    #[pyo3(signature = (*, loops=OrderRangeInput::default(), symmetrize_initial=false, symmetrize_final=None, symmetrize_left_right=false, symmetrize_external_fermions=false, threads=None, max_vertices=None, allow_self_loops=true, allow_zero_flow_edges=false, graph_prefix=None, maximum_bridges=Some(Python::attach(|py| py.Ellipsis())), self_energy=Some(Python::attach(|py| py.Ellipsis())), tadpoles=Some(Python::attach(|py| py.Ellipsis())), zero_snails=Some(Python::attach(|py| py.Ellipsis())), coupling_orders=None, fermion_loop_count_range=None, factorized_loop_topologies_count_range=Some(Python::attach(|py| py.Ellipsis())), blob_range=Some(Python::attach(|py| py.Ellipsis())), spectator_range=Some(Python::attach(|py| py.Ellipsis())), perturbative_orders=None, sewn_tadpoles=None, cut_amplitude_coupling_orders=None, cut_amplitude_loop_count_range=None, select_diagrams=None, veto_diagrams=None, loop_momentum_bases=None, numerator_prefactor=None, projector=None, numerator_grouping=None, filter_zero_color=false, cancel_closed_loop_orientations=false, cancellation_token=None, progress=Some(Python::attach(|py| PyString::new(py, "auto").into_any().unbind())), filter=None))]
+    /// grassmann_signs : {"auto", "wick", "chain"} or None, optional
+    ///     How Grassmann signs enter the overall factors. None or "auto" keeps the chain
+    ///     factors InternalFermionLoopSign and ExternalFermionOrderingSign where they are
+    ///     defined and agree with the global Wick sign (so standard models are unchanged)
+    ///     and writes GrassmannSign(+-1) otherwise, for example for ghost-fermion-antifermion
+    ///     insertions and BRST sources; "wick" always writes the Wick sign of the report's
+    ///     convention (vertex odd fields in their declared order, propagator pairs, then
+    ///     the external legs); "chain" always writes the chain factors and fails where
+    ///     they are undefined.
+    /// grassmann_leg_order : list[int] or None, optional
+    ///     Order of the external legs in the Wick sign, as process leg indices (incoming
+    ///     legs first, from zero); a permutation of all legs. None uses the process order.
+    ///     Giving an order selects the Wick sign under "auto".
+    #[pyo3(signature = (*, loops=OrderRangeInput::default(), symmetrize_initial=false, symmetrize_final=None, symmetrize_left_right=false, symmetrize_external_fermions=false, threads=None, max_vertices=None, allow_self_loops=true, allow_zero_flow_edges=false, graph_prefix=None, maximum_bridges=Some(Python::attach(|py| py.Ellipsis())), self_energy=Some(Python::attach(|py| py.Ellipsis())), tadpoles=Some(Python::attach(|py| py.Ellipsis())), zero_snails=Some(Python::attach(|py| py.Ellipsis())), coupling_orders=None, fermion_loop_count_range=None, factorized_loop_topologies_count_range=Some(Python::attach(|py| py.Ellipsis())), blob_range=Some(Python::attach(|py| py.Ellipsis())), spectator_range=Some(Python::attach(|py| py.Ellipsis())), perturbative_orders=None, sewn_tadpoles=None, cut_amplitude_coupling_orders=None, cut_amplitude_loop_count_range=None, select_diagrams=None, veto_diagrams=None, loop_momentum_bases=None, numerator_prefactor=None, projector=None, numerator_grouping=None, filter_zero_color=false, cancel_closed_loop_orientations=false, cancellation_token=None, progress=Some(Python::attach(|py| PyString::new(py, "auto").into_any().unbind())), filter=None, grassmann_signs=None, grassmann_leg_order=None))]
     #[pyo3(
-        text_signature = "($self, *, loops=0, symmetrize_initial=False, symmetrize_final=None, symmetrize_left_right=False, symmetrize_external_fermions=False, threads=None, max_vertices=None, allow_self_loops=True, allow_zero_flow_edges=False, graph_prefix=None, maximum_bridges=..., self_energy=..., tadpoles=..., zero_snails=..., coupling_orders=None, fermion_loop_count_range=None, factorized_loop_topologies_count_range=..., blob_range=..., spectator_range=..., perturbative_orders=None, sewn_tadpoles=None, cut_amplitude_coupling_orders=None, cut_amplitude_loop_count_range=None, select_diagrams=None, veto_diagrams=None, loop_momentum_bases=None, numerator_prefactor=None, projector=None, numerator_grouping=None, filter_zero_color=False, cancel_closed_loop_orientations=False, cancellation_token=None, progress='auto', filter=None)"
+        text_signature = "($self, *, loops=0, symmetrize_initial=False, symmetrize_final=None, symmetrize_left_right=False, symmetrize_external_fermions=False, threads=None, max_vertices=None, allow_self_loops=True, allow_zero_flow_edges=False, graph_prefix=None, maximum_bridges=..., self_energy=..., tadpoles=..., zero_snails=..., coupling_orders=None, fermion_loop_count_range=None, factorized_loop_topologies_count_range=..., blob_range=..., spectator_range=..., perturbative_orders=None, sewn_tadpoles=None, cut_amplitude_coupling_orders=None, cut_amplitude_loop_count_range=None, select_diagrams=None, veto_diagrams=None, loop_momentum_bases=None, numerator_prefactor=None, projector=None, numerator_grouping=None, filter_zero_color=False, cancel_closed_loop_orientations=False, cancellation_token=None, progress='auto', filter=None, grassmann_signs=None, grassmann_leg_order=None)"
     )]
     #[allow(clippy::too_many_arguments)]
     fn generate_diagrams(
@@ -1042,6 +1055,9 @@ impl PyProcess {
         progress: Option<Py<PyAny>>,
         #[gen_stub(override_type(type_repr = "collections.abc.Callable[[symbolica.core.Graph, int], bool] | None", imports = ("collections.abc", "symbolica.core")))]
         filter: Option<Py<PyAny>>,
+        #[gen_stub(override_type(type_repr = "typing.Literal['auto', 'wick', 'chain'] | None", imports = ("typing")))]
+        grassmann_signs: Option<String>,
+        grassmann_leg_order: Option<Vec<usize>>,
     ) -> PyResult<PyGenerationResult> {
         let generation_type = GenerationType::Amplitude;
         let process = self.inner.clone();
@@ -1083,6 +1099,7 @@ impl PyProcess {
             cancellation_token,
         )?
         .inner;
+        let options = grassmann_options(options, grassmann_signs, grassmann_leg_order)?;
         run_generation(
             py,
             self.model.clone(),
@@ -1212,9 +1229,22 @@ impl PyProcess {
     ///     Shared token for cancelling a running generation task. Token cancellation
     ///     returns an incomplete result; Python signal-handler exceptions, including
     ///     KeyboardInterrupt, stop generation and propagate to the caller.
-    #[pyo3(signature = (*, dimension=None, real=None, loops=OrderRangeInput::default(), symmetrize_initial=false, symmetrize_final=None, symmetrize_left_right=false, symmetrize_external_fermions=false, threads=None, max_vertices=None, allow_self_loops=true, allow_zero_flow_edges=false, graph_prefix=None, maximum_bridges=Some(Python::attach(|py| py.Ellipsis())), self_energy=Some(Python::attach(|py| py.Ellipsis())), tadpoles=Some(Python::attach(|py| py.Ellipsis())), zero_snails=Some(Python::attach(|py| py.Ellipsis())), coupling_orders=None, fermion_loop_count_range=None, factorized_loop_topologies_count_range=Some(Python::attach(|py| py.Ellipsis())), blob_range=Some(Python::attach(|py| py.Ellipsis())), spectator_range=Some(Python::attach(|py| py.Ellipsis())), perturbative_orders=None, sewn_tadpoles=None, cut_amplitude_coupling_orders=None, cut_amplitude_loop_count_range=None, select_diagrams=None, veto_diagrams=None, loop_momentum_bases=None, numerator_prefactor=None, projector=None, numerator_grouping=None, filter_zero_color=false, cancel_closed_loop_orientations=false, cancellation_token=None, progress=Some(Python::attach(|py| PyString::new(py, "auto").into_any().unbind())), filter=None))]
+    /// grassmann_signs : {"auto", "wick", "chain"} or None, optional
+    ///     How Grassmann signs enter the overall factors. None or "auto" keeps the chain
+    ///     factors InternalFermionLoopSign and ExternalFermionOrderingSign where they are
+    ///     defined and agree with the global Wick sign (so standard models are unchanged)
+    ///     and writes GrassmannSign(+-1) otherwise, for example for ghost-fermion-antifermion
+    ///     insertions and BRST sources; "wick" always writes the Wick sign of the report's
+    ///     convention (vertex odd fields in their declared order, propagator pairs, then
+    ///     the external legs); "chain" always writes the chain factors and fails where
+    ///     they are undefined.
+    /// grassmann_leg_order : list[int] or None, optional
+    ///     Order of the external legs in the Wick sign, as process leg indices (incoming
+    ///     legs first, from zero); a permutation of all legs. None uses the process order.
+    ///     Giving an order selects the Wick sign under "auto".
+    #[pyo3(signature = (*, dimension=None, real=None, loops=OrderRangeInput::default(), symmetrize_initial=false, symmetrize_final=None, symmetrize_left_right=false, symmetrize_external_fermions=false, threads=None, max_vertices=None, allow_self_loops=true, allow_zero_flow_edges=false, graph_prefix=None, maximum_bridges=Some(Python::attach(|py| py.Ellipsis())), self_energy=Some(Python::attach(|py| py.Ellipsis())), tadpoles=Some(Python::attach(|py| py.Ellipsis())), zero_snails=Some(Python::attach(|py| py.Ellipsis())), coupling_orders=None, fermion_loop_count_range=None, factorized_loop_topologies_count_range=Some(Python::attach(|py| py.Ellipsis())), blob_range=Some(Python::attach(|py| py.Ellipsis())), spectator_range=Some(Python::attach(|py| py.Ellipsis())), perturbative_orders=None, sewn_tadpoles=None, cut_amplitude_coupling_orders=None, cut_amplitude_loop_count_range=None, select_diagrams=None, veto_diagrams=None, loop_momentum_bases=None, numerator_prefactor=None, projector=None, numerator_grouping=None, filter_zero_color=false, cancel_closed_loop_orientations=false, cancellation_token=None, progress=Some(Python::attach(|py| PyString::new(py, "auto").into_any().unbind())), filter=None, grassmann_signs=None, grassmann_leg_order=None))]
     #[pyo3(
-        text_signature = "($self, *, dimension=None, real=None, loops=0, symmetrize_initial=False, symmetrize_final=None, symmetrize_left_right=False, symmetrize_external_fermions=False, threads=None, max_vertices=None, allow_self_loops=True, allow_zero_flow_edges=False, graph_prefix=None, maximum_bridges=..., self_energy=..., tadpoles=..., zero_snails=..., coupling_orders=None, fermion_loop_count_range=None, factorized_loop_topologies_count_range=..., blob_range=..., spectator_range=..., perturbative_orders=None, sewn_tadpoles=None, cut_amplitude_coupling_orders=None, cut_amplitude_loop_count_range=None, select_diagrams=None, veto_diagrams=None, loop_momentum_bases=None, numerator_prefactor=None, projector=None, numerator_grouping=None, filter_zero_color=False, cancel_closed_loop_orientations=False, cancellation_token=None, progress='auto', filter=None)"
+        text_signature = "($self, *, dimension=None, real=None, loops=0, symmetrize_initial=False, symmetrize_final=None, symmetrize_left_right=False, symmetrize_external_fermions=False, threads=None, max_vertices=None, allow_self_loops=True, allow_zero_flow_edges=False, graph_prefix=None, maximum_bridges=..., self_energy=..., tadpoles=..., zero_snails=..., coupling_orders=None, fermion_loop_count_range=None, factorized_loop_topologies_count_range=..., blob_range=..., spectator_range=..., perturbative_orders=None, sewn_tadpoles=None, cut_amplitude_coupling_orders=None, cut_amplitude_loop_count_range=None, select_diagrams=None, veto_diagrams=None, loop_momentum_bases=None, numerator_prefactor=None, projector=None, numerator_grouping=None, filter_zero_color=False, cancel_closed_loop_orientations=False, cancellation_token=None, progress='auto', filter=None, grassmann_signs=None, grassmann_leg_order=None)"
     )]
     #[allow(clippy::too_many_arguments)]
     fn generate_amplitude(
@@ -1265,6 +1295,9 @@ impl PyProcess {
         progress: Option<Py<PyAny>>,
         #[gen_stub(override_type(type_repr = "collections.abc.Callable[[symbolica.core.Graph, int], bool] | None", imports = ("collections.abc", "symbolica.core")))]
         filter: Option<Py<PyAny>>,
+        #[gen_stub(override_type(type_repr = "typing.Literal['auto', 'wick', 'chain'] | None", imports = ("typing")))]
+        grassmann_signs: Option<String>,
+        grassmann_leg_order: Option<Vec<usize>>,
     ) -> PyResult<PyAmplitude> {
         let generation_type = GenerationType::Amplitude;
         let process = self.inner.clone();
@@ -1306,6 +1339,7 @@ impl PyProcess {
             cancellation_token,
         )?
         .inner;
+        let options = grassmann_options(options, grassmann_signs, grassmann_leg_order)?;
         let result = run_generation(
             py,
             self.model.clone(),
@@ -2170,6 +2204,24 @@ impl GenerationSettings {
         }
         Ok(Self { inner })
     }
+}
+
+/// Apply the Grassmann sign keywords of the amplitude entry points.
+fn grassmann_options(
+    mut options: GenerationOptions,
+    signs: Option<String>,
+    leg_order: Option<Vec<usize>>,
+) -> PyResult<GenerationOptions> {
+    if let Some(signs) = signs {
+        let mode = signs
+            .parse::<GrassmannSignMode>()
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        options = options.grassmann_signs(mode);
+    }
+    if let Some(leg_order) = leg_order {
+        options = options.grassmann_leg_order(leg_order);
+    }
+    Ok(options)
 }
 
 /// A progress snapshot delivered on the Python thread running generation.
