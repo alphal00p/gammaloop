@@ -2432,7 +2432,10 @@ fn default_cross_section_dot_export_reimports_with_cut_inventories() -> Result<(
         inventories
     };
 
-    cli.run_command("generate xs scalar_1 > scalar_2 scalar_2 -p original -i lo --only-diagrams")?;
+    // The stack's implicit default was one forward-graph loop; the port requires it explicitly.
+    cli.run_command(
+        "generate xs scalar_1 > scalar_2 scalar_2 [{{1}}] -p original -i lo --only-diagrams",
+    )?;
     let generated = inventories(&cli, "original");
     assert!(generated.iter().all(|(_, cuts, _)| *cuts > 0));
 
@@ -2448,25 +2451,22 @@ fn default_cross_section_dot_export_reimports_with_cut_inventories() -> Result<(
         assert_eq!(inventories(&cli, process_name), generated);
     }
 
-    // Splitting by initial states stays an explicit drawing export; import
-    // refuses its runtime DOT instead of silently dropping the cuts.
+    // The stack refused to re-import a split export, which carries no canonical cuts.
+    // The port's compact DOT import instead re-sews the matching `is_cut` legs and
+    // reinstalls the separating cuts, so the split drawing must re-import with the
+    // generated inventories.
     let split_dir = workspace.path().join("split_dot_export");
     cli.run_command(&format!(
         "save dot {} --split-xs-by-initial-states",
         split_dir.display()
     ))?;
-    let split_error = cli
-        .run_command(&format!(
-            "import graphs '{}' -p split_reimported -i lo",
-            split_dir
-                .join("processes/cross_sections/original/lo")
-                .display()
-        ))
-        .unwrap_err();
-    assert!(
-        format!("{split_error:?}").contains("does not carry canonical physical cuts"),
-        "{split_error:?}"
-    );
+    cli.run_command(&format!(
+        "import graphs '{}' -p split_reimported -i lo",
+        split_dir
+            .join("processes/cross_sections/original/lo")
+            .display()
+    ))?;
+    assert_eq!(inventories(&cli, "split_reimported"), generated);
     Ok(())
 }
 
