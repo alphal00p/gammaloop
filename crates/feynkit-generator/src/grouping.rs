@@ -9265,6 +9265,33 @@ mod tests {
     }
 
     #[test]
+    fn canonical_scalars_treat_function_atoms_as_opaque() {
+        // A function atom is one variable, compared
+        // as Symbolica writes it after the radicals are combined: a radical or a complex
+        // coefficient among its arguments is part of that variable, not a root or the imaginary
+        // unit of the scalar. Each row writes one value in several ways.
+        let rows = [
+            &["F(2^(1/2))*(M+N)^2", "F(2^(1/2))*(M^2+2*M*N+N^2)"][..],
+            &["F(1+2𝑖)*𝑖*(M-𝑖*N)", "F(1+2𝑖)*(N+𝑖*M)"],
+            &[
+                "conj(2^(1/2)*M)*(2^(1/2)+1)^(-1)",
+                "conj(2^(1/2)*M)*(2^(1/2)-1)",
+            ],
+            &["F((1/2)^(1/2))*𝑖", "F(2^(-1/2))*𝑖"],
+        ];
+        for row in rows {
+            let canonical = row
+                .iter()
+                .map(|value| canonical_scalar(&test_atom(value)).unwrap())
+                .collect::<Vec<_>>();
+            for (value, written) in row.iter().zip(&canonical) {
+                assert_eq!(written, &canonical[0], "{value} against {}", row[0]);
+                assert_eq!(&canonical_scalar(written).unwrap(), written);
+            }
+        }
+    }
+
+    #[test]
     fn canonical_scalars_keep_symbols_named_like_their_placeholders() {
         // Input symbols that carry the names the
         // writer would give the roots and the imaginary unit, also inside an opaque function,
