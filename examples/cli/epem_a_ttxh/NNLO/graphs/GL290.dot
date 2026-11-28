@@ -3,7 +3,7 @@ digraph GL290{
     num = "1";
     overall_factor = "NumeratorDependentGrouping(290,1,(AutG(1))^(-1)*AntiFermionSpinSumSign(-1)*ExternalFermionOrderingSign(-1)*InternalFermionLoopSign(-1))+NumeratorDependentGrouping(291,1,(AutG(1))^(-1)*AntiFermionSpinSumSign(-1)*ExternalFermionOrderingSign(-1)*InternalFermionLoopSign(-1))";
     overall_factor_evaluated = "-2";
-    projector = "u(1,spenso::bis(4,hedge(1)))*ubar(1,spenso::bis(4,hedge(29)))*v(0,spenso::bis(4,hedge(28)))*vbar(0,spenso::bis(4,hedge(0)))";
+    projector = "u(1,spenso::bis(4,hedge(1,1)))*ubar(1,spenso::bis(4,hedge(29,1)))*v(0,spenso::bis(4,hedge(28,1)))*vbar(0,spenso::bis(4,hedge(0,1)))";
     // Shared one-loop cycles control the soft limits. Complementary maximal
     // variants retain hard dual cancellation; the vertex gate vanishes on
     // thresholds absent from its one-loop chart.

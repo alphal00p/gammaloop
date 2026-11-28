@@ -3,7 +3,7 @@ digraph GL558{
     num = "1";
     overall_factor = "NumeratorDependentGrouping(558,1,(AutG(1))^(-1)*AntiFermionSpinSumSign(-1)*ExternalFermionOrderingSign(-1)*NumeratorIndependentSymmetryGrouping(2))+NumeratorDependentGrouping(559,1,(AutG(1))^(-1)*AntiFermionSpinSumSign(-1)*ExternalFermionOrderingSign(-1)*NumeratorIndependentSymmetryGrouping(2))+NumeratorDependentGrouping(560,1,(AutG(1))^(-1)*AntiFermionSpinSumSign(-1)*ExternalFermionOrderingSign(-1)*NumeratorIndependentSymmetryGrouping(2))+NumeratorDependentGrouping(561,1,(AutG(1))^(-1)*AntiFermionSpinSumSign(-1)*ExternalFermionOrderingSign(-1)*NumeratorIndependentSymmetryGrouping(2))";
     overall_factor_evaluated = "8";
-    projector = "u(1,spenso::bis(4,hedge(1)))*ubar(1,spenso::bis(4,hedge(29)))*v(0,spenso::bis(4,hedge(28)))*vbar(0,spenso::bis(4,hedge(0)))";
+    projector = "u(1,spenso::bis(4,hedge(1,1)))*ubar(1,spenso::bis(4,hedge(29,1)))*v(0,spenso::bis(4,hedge(28,1)))*vbar(0,spenso::bis(4,hedge(0,1)))";
 
     // Explicit maximal cut-side threshold spaces preserve the physical cut.
     // Shared one-loop cycles use the same defining edge and signed routing.
