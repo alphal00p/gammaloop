@@ -20,6 +20,10 @@ const CORPUS: &[&str] = &[
     "examples/notebooks/fixtures",
     "tests/resources/graphs",
 ];
+const MODEL_PROJECTOR_CORPORA: &[&str] = &[
+    "examples/cli/epem_a_ttxh/NNLO/graphs",
+    "tests/resources/graphs/ir_safe_thresholds",
+];
 
 fn dot_files(dir: &Path, files: &mut Vec<PathBuf>) {
     let entries = fs::read_dir(dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
@@ -46,6 +50,31 @@ fn content(graph: &DotGraph) -> (Vec<String>, Vec<String>) {
     (nodes, edges)
 }
 
+fn check_model_projector_slots(graph: &DotGraph, path: &str) {
+    let projector = graph
+        .global_data
+        .statements
+        .get("projector")
+        .unwrap_or_else(|| panic!("{path}: missing model projector"));
+    for call in projector
+        .split("hedge")
+        .skip(1)
+        .filter_map(|tail| tail.trim_start().strip_prefix('('))
+    {
+        let valid = call
+            .split_once(')')
+            .and_then(|(arguments, _)| arguments.split_once(','))
+            .is_some_and(|(half_edge, slot)| {
+                half_edge.trim().parse::<usize>().is_ok()
+                    && slot.trim().parse::<u16>().is_ok_and(|slot| slot > 0)
+            });
+        assert!(
+            valid,
+            "{path}: expected a one-based local slot in hedge({call}"
+        );
+    }
+}
+
 #[test]
 fn repository_dot_files_parse_and_round_trip_through_both_writers() {
     let root = env::var_os("GAMMALOOP_WORKSPACE_ROOT")
@@ -67,8 +96,14 @@ fn repository_dot_files_parse_and_round_trip_through_both_writers() {
         let name = file.strip_prefix(&root).unwrap().to_str().unwrap();
         let parsed = DotGraphSet::from_file(file);
         let set = parsed.unwrap_or_else(|error| panic!("{name}: {error}"));
+        let uses_model_projector = MODEL_PROJECTOR_CORPORA
+            .iter()
+            .any(|directory| Path::new(name).starts_with(directory));
         write!(counts, "{name}").unwrap();
         for graph in set {
+            if uses_model_projector {
+                check_model_projector_slots(&graph, name);
+            }
             graphs += 1;
             let sizes = (graph.n_live(), graph.n_edges(), graph.n_hedges());
             write!(counts, " {}/{}/{}", sizes.0, sizes.1, sizes.2).unwrap();
