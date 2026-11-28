@@ -173,9 +173,11 @@ commuting spinor, the source of a scalar is an anticommuting scalar.
   `antighost` a negative one.
 - A `brst_source` has `propagating: false`. `source_of` is allowed only on a
   `brst_source` and names a particle that is not a source; the source has the
-  opposite statistics, the ghost numbers of source and field add to `-1`, and
-  the antiparticle of the source is the source of the antiparticle of the
-  field.
+  opposite statistics, and the ghost numbers of source and field add to `-1`.
+  A source that is not self-conjugate has as antiparticle the source of the
+  antiparticle of its field (`R`, `Rbar`); a self-conjugate source may belong
+  to a field that is not (the source of the ghost `c`, since the antighost has
+  no source).
 - `representations` and `multiplet` are checked as described in
   see "Gauge groups, multiplets and flavour".
 
@@ -321,7 +323,7 @@ is `4 - 2 eps`, `hat_dimension_value()` is `-2 eta` or `-2 eps`.
 == Gauge groups, multiplets and flavour
 
 A gauge group is `{"name", "kind", "n", "coupling", "native"}`: `kind` is
-`"SU"` (with `n >= 2`) or `"U1"` (without `n`); `coupling` names the parameter
+`"SU"` (with `n >= 2`) or `"U1"` (without `n`, or `n = 1`); `coupling` names the parameter
 of the gauge coupling; `native: "color"` marks the SU(3) factor that is the
 generator's colour space (the UFO `color` of the particles). At most one group
 is native, and only an SU(3) group. Every other group is written in

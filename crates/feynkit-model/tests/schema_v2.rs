@@ -677,6 +677,23 @@ fn rejects_particle_semantics_that_break_conjugation_or_brst_structure() {
         ModelValidationError::InvalidSource { particle, .. } if particle == "G"
     ));
 
+    // The source of the ghost is self-conjugate although the ghost is not.
+    let mut value = example();
+    let mut zeta = entry(&mut value, "particles", "rhoG").clone();
+    zeta["pdg_code"] = 9031.into();
+    zeta["name"] = "zetaG".into();
+    zeta["antiname"] = "zetaG".into();
+    zeta["spin"] = 1.into();
+    zeta["ghost_number"] = (-2).into();
+    zeta["statistics"] = "bosonic".into();
+    zeta["source_of"] = "ghG".into();
+    value["particles"].as_array_mut().unwrap().push(zeta);
+    let model = load(&value).unwrap();
+    assert_eq!(
+        model.particle("zetaG").unwrap().source_of,
+        Some(model.particle_id("ghG").unwrap())
+    );
+
     let mut value = example();
     entry(&mut value, "particles", "rhoG")["source_of"] = "gluon".into();
     assert!(matches!(
@@ -710,7 +727,7 @@ fn rejects_invalid_group_multiplet_and_flavour_metadata() {
 
     for group in [
         json!({"name": "SU1", "kind": "SU", "n": 1}),
-        json!({"name": "U1X", "kind": "U1", "n": 1}),
+        json!({"name": "U1X", "kind": "U1", "n": 2}),
         json!({"name": "SU2L", "kind": "SU", "n": 2, "native": "color"}),
         json!({"name": "flavour", "kind": "U1"}),
     ] {

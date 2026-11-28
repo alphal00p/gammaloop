@@ -426,7 +426,7 @@ pub struct GaugeGroup {
     pub name: String,
     /// SU(n) or U(1).
     pub kind: GaugeGroupKind,
-    /// `n` of SU(n); `None` for U(1).
+    /// `n` of SU(n); `None` or 1 for U(1).
     pub n: Option<u32>,
     /// The parameter holding the gauge coupling, if declared.
     pub coupling: Option<ParameterId>,

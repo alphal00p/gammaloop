@@ -57,8 +57,8 @@ impl Model {
             match (group.kind, group.n) {
                 (GaugeGroupKind::Su, Some(n)) if n >= 2 => {}
                 (GaugeGroupKind::Su, _) => return Err(invalid("SU(n) needs n >= 2")),
-                (GaugeGroupKind::U1, None) => {}
-                (GaugeGroupKind::U1, Some(_)) => return Err(invalid("U(1) takes no 'n'")),
+                (GaugeGroupKind::U1, None | Some(1)) => {}
+                (GaugeGroupKind::U1, Some(_)) => return Err(invalid("U(1) has n = 1 or no 'n'")),
             }
             if let Some(space) = group.native {
                 match space {
@@ -172,7 +172,11 @@ impl Model {
                     ))
                     .into());
                 }
-                if antiparticle.source_of != Some(field.antiparticle) {
+                // A self-conjugate source (for example that of the ghost, whose
+                // antighost has no source) constrains no conjugate field.
+                if antiparticle.name != particle.name
+                    && antiparticle.source_of != Some(field.antiparticle)
+                {
                     return Err(invalid_source(format!(
                         "its antiparticle '{}' must be the source of '{}'",
                         antiparticle.name,
