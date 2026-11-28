@@ -2486,6 +2486,9 @@ impl Generator {
     /// A requested projector in finalized indices. Process-level expressions name external
     /// legs by their process index: an edge index or carrier names the edge of that leg and a
     /// half-edge index the half-edge where it attaches. Native local UFO slots are unchanged.
+    /// The finalized external edge runs along its leg's process direction, so `Q(leg, …)` is
+    /// the leg's momentum and `Q3(leg, …)` its spatial part; a cross-section leg's outgoing
+    /// copy names the sewn edge of the initial state it copies.
     fn supplied_external_state_projector(
         supplied: &Atom,
         positions: &[ExternalStatePosition],
@@ -11198,6 +11201,83 @@ mod tests {
             Err(GenerationError::UnknownProjectorExternalIndex { index: 1 })
         ));
     }
+
+    /// `Q(leg)` and `Q3(leg)` of an incoming and an outgoing leg in a supplied projector,
+    /// alone and contracted with each other.
+    fn supplied_leg_momenta(legs: [usize; 2]) -> Atom {
+        let [incoming, outgoing] = legs;
+        let q = |edge: usize, index: Atom| kinematics_symbols::momentum().call((edge, index));
+        let q3 = |edge: usize, index: Atom| {
+            feynkit_graph::symbols::spatial_momentum().call((edge, index))
+        };
+        let cind = |i: i64| function!(AIND_SYMBOLS.cind, i);
+        let mink = || Minkowski {}.new_rep(4).to_symbolic([Atom::num(7)]);
+        q(incoming, cind(0))
+            + Atom::num(2) * q(outgoing, cind(0))
+            + Atom::num(3) * q3(incoming, mink()) * q(outgoing, mink())
+            + Atom::num(5) * q(incoming, mink()) * q3(outgoing, mink())
+    }
+
+    #[test]
+    fn finalized_supplied_projector_momenta_are_the_external_edge_momenta() {
+        let model = Arc::new(standard_model());
+        let run = Run::default().threads(1);
+        let amplitude = photon_process()
+            .amplitude(Loops::total(1..=1))
+            .with_topology(
+                TopologyRules::new()
+                    .with_self_loops(false)
+                    .with_max_vertices(2),
+            );
+        let cross_section = Process::new([1_i64], [1_i64, 21])
+            .cross_section(Loops::forward(1..=1))
+            .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(0..=0))
+            .with_topology(
+                TopologyRules::new()
+                    .with_self_loops(false)
+                    .with_max_vertices(2),
+            );
+        // Leg 1 is the outgoing photon of the amplitude, and in the cross section the
+        // outgoing copy of the initial quark, which shares the sewn edge of leg 0.
+        for (request, connections) in [(amplitude, [0, 1]), (cross_section, [0, 0])] {
+            let generated = request
+                .generate(model.clone(), &run)
+                .and_then(|prepared| {
+                    prepared.build(
+                        &NumeratorOptions::default().with_projector(supplied_leg_momenta([0, 1])),
+                        &run,
+                    )
+                })
+                .unwrap();
+            assert!(!generated.diagrams().is_empty());
+            for diagram in generated.diagrams() {
+                // The finalized external edge of each leg runs along its process direction,
+                // so its momentum is the leg's momentum.
+                let leg_edge = |leg: usize| {
+                    diagram
+                        .edges()
+                        .find_map(|(id, _, edge)| {
+                            edge.external
+                                .as_ref()
+                                .is_some_and(|external| external.connection == connections[leg])
+                                .then_some(id.0)
+                        })
+                        .unwrap()
+                };
+                assert_eq!(
+                    diagram.projector(),
+                    &NumeratorInterface::admit(
+                        supplied_leg_momenta([leg_edge(0), leg_edge(1)]),
+                        None
+                    )
+                    .unwrap(),
+                    "{:?}",
+                    diagram.name()
+                );
+            }
+        }
+    }
+
     #[test]
     fn bundled_rule_ports_preserve_actual_owner_rejection() {
         let head = tensor_symbol!("UFO::generation_template_bundle_tensor");
