@@ -650,3 +650,44 @@ the loop cost is that of one family (module docstrings of `graphs`, section *Fla
   sector): one generation (single pieces, stage A cache keys), enumeration = one family, flavour pieces = brute force
   (pole D = 6, `P N1` D = 4, random complex matrices), diagonal matrices = sum over families of the one-family graphs,
   spurion covariance, resolved data (values, parametric, by structure, supports).
+
+### Stage D solve (step 3): `matching`, `st_solve`, `orders` with flavour
+
+The algebraic end of the recipe for flavoured models: renormalisation constants as flavour tensors, the breaking and
+the restoring counterterm with the flavour-covariant normalisation (module docstrings of `matching`, section
+*Directions*, and `st_solve`; design note `SCRATCHPAD/automation/stageD/DESIGN.md` sec. 18).
+
+- **matching**: `field_directions(model, action, order=1)`: per flavoured multiplet `f` one direction `O_f[M]` per
+  hermitian matrix `M = (W + W^dag)/2` or `i (W - W^dag)/2` over the independent structures `W` from `f` to `f`
+  (`bases.FlavourStructures`; `Z_f` hermitian, `flavour.FIELD_RENORMALISATION`), every other multiplet with its trace
+  copies; `parameter_directions(model, action, order=1)`: scalar parameters with their trace copies, per flavour
+  matrix and structure `T` the two real directions `T . dS_0/dy + h.c.` and `i T . dS_0/dy + h.c.`
+  (`baction.yukawa_direction`), complex scalar parameters (one generation) `y dS_0/dy + h.c.`, `i y dS_0/dy + h.c.`.
+  `Direction` gains `constant` (`"Z[Q]"`, `"d[y_u]"`), `structure`, `part` (`+1`, `-1`). Names: the stage A name plus
+  `{W}` / `{i W}` for a structure of degree > 0 (unchanged with one generation).
+- `SingularResult.matrices() -> {constant: {str(W): polynomial}}` (`constant_matrices(directions, constants)`): `delta
+  Z_f` hermitian, `delta y = sum_W c_W W` complex, `delta p` with trace copies; keys `"1"` for the trivial structure,
+  coefficients `(re, im)` where the imaginary part is non-zero. `beta_functions(singular)` (`2 l delta p`) and
+  `anomalous_dimensions(singular)` (`-l delta Z`) in the same form.
+- `OrderContext`: the bases of the order (`order=` passed to `counterterm_basis`, `breaking_basis`), `flavour`
+  (`FlavourStructures`), `n_structures(leg_class)` (Lorentz/group structures x independent flavour structures: the row
+  counts of every solve), `directions()` (cached), `complex_parameters` and `reconstruct(...)`: complex
+  reconstruction (both embeddings of `i`) for a model with complex or matrix parameters, a coefficient real
+  (`Fraction`) where its imaginary part vanishes; one generation with real parameters takes the stage A path.
+- **parametric**: `parametric_rows` evaluates classes without flavour legs with `bases.flavour_factorised_values`
+  (trace factors per sample; exactly `fp.functional`, unchanged without flavour).
+- **st_solve**: the conditions are class predicates (every flavour structure of a class is removed); the projected
+  conditions (N2, N3) keep the samples' flavour matrices. `ConditionReport.fixed`: the closed directions a condition
+  removes after the ones before it, `RestoringResult.closed` (kernel of `b` on the basis): uniqueness as a rank
+  statement `sum(fixed) + kernel == closed`.
+- **orders**: unchanged (the store entries are symbolic in the matrices).
+- Gates: `tests/test_solve_flavour.py` (toy, default, about 30 s: directions hermitian, b-closed, independent; constants
+  as flavour tensors; `b X = 0`; restoring counterterm unique with the 57 closed directions removed as 45 / 3 / 3 / 6 by
+  N1 / N2 / N3 / N4, every spurion charge removed by N4; spurion covariance of `deltaS`, `X_1`, `DeltaS`; the
+  literature reference verified at one family against the report; the diagonal-reduction helper on `S_0`) and
+  `tests/test_solve_flavour_sm.py` (slow, three families: literature beta functions of the gauge couplings, of `y_u,
+  y_d, y_e`, `lambda`, `m2`; 121 closed directions removed as 76 / 12 / 20 / 13; covariance; `DeltaS` on diagonal
+  matrices = sum over the families of the report's `DeltaS1`). The literature reference (`tests/literature_rge.py`)
+  evaluates the general one-loop formulas of Luo, Wang and Xiao (hep-ph/0211440) on explicit Weyl and real-scalar
+  components with the dictionary derived from the specification's Lagrangian (their Yukawa tensor is built from
+  `conj(y)`).
