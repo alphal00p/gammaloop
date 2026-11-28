@@ -1468,10 +1468,11 @@ impl FeynmanDiagram {
         }
 
         // Threshold normalization removes complete initial-state attachment
-        // crowns from the side sets, but their internal bridge crossings remain.
-        // Recover their side from the surviving paired initial endpoints. A
-        // generated candidate uses incoming/target on the left; a globally
-        // mirrored partition uses the opposite convention.
+        // crowns from the side sets. Recover their side from the paired initial
+        // endpoints that anchor them, so that only edges into a crown on the
+        // opposite side can cross. A generated candidate uses incoming/target on
+        // the left; a globally mirrored partition uses the opposite convention.
+        // `partition_check::PartitionCheck::crossing` applies the same rule.
         let mut ignored_left = BTreeSet::new();
         let mut ignored_right = BTreeSet::new();
         if ignored.is_some() {
@@ -1567,6 +1568,16 @@ impl FeynmanDiagram {
                 edge,
                 endpoint: DiagramEndpoint::Target,
             };
+            // A fixed-momentum edge into a removed crown contributes no crossing. A
+            // loop-carrying one crosses when the crown's recovered side is opposite.
+            if (is_ignored(&source) || is_ignored(&target))
+                && self.loop_momentum_basis.edge_signatures[&edge]
+                    .loops
+                    .iter()
+                    .all(|sign| sign.is_zero())
+            {
+                continue;
+            }
             let source_to_target = (left.contains(&source) || ignored_left.contains(&source))
                 && (right.contains(&target) || ignored_right.contains(&target));
             let target_to_source = (left.contains(&target) || ignored_left.contains(&target))
@@ -5713,6 +5724,7 @@ mod tests {
             endpoints[4] = (4, 0);
         }
         let mut cut = Vec::new();
+        let mut threshold_cut = Vec::new();
         let mut left = Vec::new();
         let mut right = Vec::new();
         let on_left = |vertex| (1..=3).contains(&vertex) || vertex == 0 && !same_side;
@@ -5746,11 +5758,17 @@ mod tests {
                 }
             }
             if index >= 3 && on_left(source) != on_left(target) {
-                cut.push(if on_left(source) {
+                let crossing = if on_left(source) {
                     source_half
                 } else {
                     target_half
-                });
+                };
+                cut.push(crossing);
+                // The fixed bridge (index 4) into the removed crown crosses the physical
+                // cut but is no threshold crossing.
+                if index != 4 {
+                    threshold_cut.push(crossing);
+                }
             }
         }
         let side = |half_edges| DiagramCutSide {
@@ -5767,15 +5785,17 @@ mod tests {
             .build()
             .unwrap()
             .with_topology_threshold_candidates(vec![DiagramThresholdCandidate {
-                cut,
+                cut: threshold_cut,
                 left,
                 right,
             }])
             .unwrap()
     }
 
+    /// Removed crowns take the side of their initial endpoints, and a
+    /// fixed bridge into a removed crown contributes no crossing (the port's convention).
     #[test]
-    fn threshold_crossings_recover_fixed_bridges_to_initial_crowns() {
+    fn threshold_crossings_recover_crown_sides_and_exclude_fixed_bridges() {
         for reverse_bridge in [false, true] {
             let diagram = initial_crown_bridge(reverse_bridge, false);
             let expected = diagram.topology_threshold_candidates()[0].clone();
@@ -5787,8 +5807,8 @@ mod tests {
                     DiagramEndpoint::Source
                 },
             };
-            assert_eq!(expected.cut.len(), 3);
-            assert!(expected.cut.contains(&bridge));
+            assert_eq!(expected.cut.len(), 2);
+            assert!(expected.cut.iter().all(|half| half.edge != EdgeId(4)));
             assert!(
                 diagram.loop_momentum_basis.edge_signatures[&EdgeId(4)]
                     .loops
@@ -5838,29 +5858,26 @@ mod tests {
                 mirrored.topology_threshold_candidates()[0].cut,
                 mirrored_crossings
             );
+            // With two crossings left, a missing one also falls below the two-edge minimum.
             for missing in 0..expected.cut.len() {
                 let mut wrong = expected.clone();
                 wrong.cut.remove(missing);
                 assert!(
                     matches!(diagram.clone().with_topology_threshold_candidates(vec![wrong]),
+                    Err(DiagramError::InvalidThresholdCandidate { message, .. })
+                        if message.contains("crossing edges") || message.contains("at least two"))
+                );
+            }
+            // The fixed bridge is rejected as a crossing in either orientation.
+            for endpoint in [DiagramEndpoint::Source, DiagramEndpoint::Target] {
+                let mut wrong = expected.clone();
+                wrong.cut.push(DiagramHalfEdge { endpoint, ..bridge });
+                wrong.cut.sort();
+                assert!(
+                    matches!(diagram.clone().with_topology_threshold_candidates(vec![wrong]),
                     Err(DiagramError::InvalidThresholdCandidate { message, .. }) if message.contains("crossing edges"))
                 );
             }
-            let mut wrong = expected;
-            let half = wrong
-                .cut
-                .iter_mut()
-                .find(|half| half.edge == EdgeId(4))
-                .unwrap();
-            half.endpoint = if reverse_bridge {
-                DiagramEndpoint::Source
-            } else {
-                DiagramEndpoint::Target
-            };
-            assert!(
-                matches!(diagram.with_topology_threshold_candidates(vec![wrong]),
-                Err(DiagramError::InvalidThresholdCandidate { message, .. }) if message.contains("crossing edges"))
-            );
 
             let same_side = initial_crown_bridge(reverse_bridge, true);
             assert!(
