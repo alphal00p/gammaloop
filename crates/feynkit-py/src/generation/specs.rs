@@ -1243,14 +1243,18 @@ impl PySymmetrize {
     ///     Symmetrize outgoing external states.
     /// external_fermions : bool
     ///     Apply external-fermion symmetrization.
+    /// left_right : bool
+    ///     For amplitudes, also permute the symmetrized legs across the two states, an outgoing
+    ///     leg counting as its incoming antiparticle. Generation requires both states.
     #[new]
-    #[pyo3(signature = (*, initial=false, final_state=false, external_fermions=false))]
-    fn new(initial: bool, final_state: bool, external_fermions: bool) -> Self {
+    #[pyo3(signature = (*, initial=false, final_state=false, external_fermions=false, left_right=false))]
+    fn new(initial: bool, final_state: bool, external_fermions: bool, left_right: bool) -> Self {
         Self {
             inner: Symmetrize {
                 initial,
                 final_state,
                 external_fermions,
+                left_right,
             },
         }
     }
@@ -1294,6 +1298,20 @@ impl PySymmetrize {
         }
     }
 
+    /// Enable only the amplitude left/right symmetry; generation also needs both state symmetries.
+    ///
+    /// Examples
+    /// --------
+    /// >>> symmetry = hep.Symmetrize.INITIAL | hep.Symmetrize.FINAL | hep.Symmetrize.LEFT_RIGHT
+    /// >>> assert symmetry.left_right
+    #[classattr]
+    #[pyo3(name = "LEFT_RIGHT")]
+    fn left_right_symmetry() -> PySymmetrize {
+        Self {
+            inner: Symmetrize::LEFT_RIGHT,
+        }
+    }
+
     /// Whether initial symmetrization is enabled.
     ///
     /// Examples
@@ -1322,6 +1340,16 @@ impl PySymmetrize {
     #[getter]
     fn external_fermions(&self) -> bool {
         self.inner.external_fermions
+    }
+
+    /// Whether amplitude left/right symmetrization is enabled.
+    ///
+    /// Examples
+    /// --------
+    /// >>> assert hep.Symmetrize(left_right=True).left_right
+    #[getter]
+    fn left_right(&self) -> bool {
+        self.inner.left_right
     }
 
     /// Combine enabled symmetry flags.

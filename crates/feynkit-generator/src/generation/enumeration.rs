@@ -41,10 +41,14 @@ use crate::{Classes, Request};
 
 /// The label of an external leg during generation. Legs with equal labels and stubs are
 /// interchangeable: symmetrized legs of one state share a label, all others are exact.
+/// Under amplitude left/right symmetrization every symmetrized leg is labelled
+/// [`Self::AcrossStates`]; its stub, the particle it enters with, then keys its class, so
+/// incoming and outgoing legs of one crossed species are interchangeable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ExternalLabel {
     Exact { state: ExternalState, index: usize },
     WithinState(ExternalState),
+    AcrossStates,
 }
 
 /// A partial or complete untyped process topology. Fields identify particle/antiparticle pairs.
@@ -459,7 +463,8 @@ impl ProcessExternals {
     }
 
     /// The order of the group permuting interchangeable legs: one symmetric group per class of
-    /// legs sharing a [`ExternalLabel::WithinState`] label and stub.
+    /// legs sharing a [`ExternalLabel::WithinState`] or [`ExternalLabel::AcrossStates`] label
+    /// and a stub.
     ///
     /// The generator enumerates one diagram per orbit of this group, with the automorphism
     /// count of the graph whose interchangeable legs are identical. The orbit representative
@@ -468,7 +473,7 @@ impl ProcessExternals {
     pub(crate) fn interchangeable_leg_permutations(&self) -> Result<u64, GenerationError> {
         self.classes
             .iter()
-            .filter(|((label, _), _)| matches!(label, ExternalLabel::WithinState(_)))
+            .filter(|((label, _), _)| !matches!(label, ExternalLabel::Exact { .. }))
             .flat_map(|(_, externals)| 1..=externals.len() as u64)
             .try_fold(1_u64, |order, factor| order.checked_mul(factor))
             .ok_or(GenerationError::ArithmeticOverflow(

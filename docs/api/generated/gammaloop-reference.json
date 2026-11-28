@@ -9574,7 +9574,7 @@
           "value_names": [
             "SYMMETRIZE_LEFT_RIGHT_STATES"
           ],
-          "help": "Identify cross-section graphs under CP-based left/right exchange; requires CP symmetry. From two loops on the physical cuts can depend on which side is searched, so the total can differ from the unsymmetrized one",
+          "help": "Identify graphs under left/right exchange; cross sections require CP symmetry.\n\nCross sections identify graphs under CP-based exchange of their two forward sides. From two loops on the physical cuts can depend on which side is searched, so the total can differ from the unsymmetrized one. For amplitudes, the option sets unspecified initial- and final-state symmetrization to true and rejects an explicit false. Identical bosons, and fermions and ghosts only with the external-fermion option, are then permuted within and across the two states, an outgoing leg counting as its incoming antiparticle. Where separate side symmetrization admits the same legs with the same sign convention, this crossing identification keeps the sum of combinatorial graph weights; it does not equate amplitudes at a fixed point.",
           "required": false,
           "positional": false,
           "index": null,
@@ -11023,7 +11023,7 @@
           "value_names": [
             "SYMMETRIZE_LEFT_RIGHT_STATES"
           ],
-          "help": "Identify cross-section graphs under CP-based left/right exchange; requires CP symmetry. From two loops on the physical cuts can depend on which side is searched, so the total can differ from the unsymmetrized one",
+          "help": "Identify graphs under left/right exchange; cross sections require CP symmetry.\n\nCross sections identify graphs under CP-based exchange of their two forward sides. From two loops on the physical cuts can depend on which side is searched, so the total can differ from the unsymmetrized one. For amplitudes, the option sets unspecified initial- and final-state symmetrization to true and rejects an explicit false. Identical bosons, and fermions and ghosts only with the external-fermion option, are then permuted within and across the two states, an outgoing leg counting as its incoming antiparticle. Where separate side symmetrization admits the same legs with the same sign convention, this crossing identification keeps the sum of combinatorial graph weights; it does not equate amplitudes at a fixed point.",
           "required": false,
           "positional": false,
           "index": null,

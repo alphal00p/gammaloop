@@ -125,7 +125,8 @@ pub(crate) fn saved_child_dirs(
 }
 
 // Version 4 removes the execution-only class policy from the persisted Request.
-const PROCESS_DEFINITION_MAGIC: &[u8] = b"GLPROC\x04\0";
+// Version 5 adds amplitude left/right symmetrization to the persisted Request.
+const PROCESS_DEFINITION_MAGIC: &[u8] = b"GLPROC\x05\0";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, bincode::Encode, bincode::Decode)]
 pub struct ProcessDefinition {
@@ -1308,12 +1309,13 @@ mod tests {
             error.contains("symmetrize_final does not apply to cross sections"),
             "{error}"
         );
-        // Legacy positional definitions and the v2/v3 Request layouts must not reach
+        // Legacy positional definitions and the v2 to v4 Request layouts must not reach
         // bincode/model decoding. Keep the invalid payload intact on rejection.
         for bytes in [
             vec![0_u8; 128],
             [b"GLPROC\x02\0".as_slice(), &[0xff; 128]].concat(),
             [b"GLPROC\x03\0".as_slice(), &[0xff; 128]].concat(),
+            [b"GLPROC\x04\0".as_slice(), &[0xff; 128]].concat(),
         ] {
             fs::write(temp.join("def.bin"), &bytes).unwrap();
             let error = format!("{:?}", ProcessDefinition::load(&temp, context).unwrap_err());

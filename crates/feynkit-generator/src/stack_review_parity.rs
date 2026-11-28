@@ -10,7 +10,7 @@ use std::ops::RangeInclusive;
 use feynkit_graph::expressions::evaluate_overall_factor;
 use symbolica::function;
 
-use super::tests::{scalar_cross_section_process, scalar_model, standard_model};
+use super::tests::{fermion_model, scalar_cross_section_process, scalar_model, standard_model};
 use super::*;
 use crate::{
     CutAmplitude, Cuts, Grouping, Loops, Naming, NumeratorOptions, Orders, Range, Restrict, Run,
@@ -260,6 +260,7 @@ fn symmetrized_amplitude_weights_sum_to_the_labelled_weights() {
                 initial,
                 final_state,
                 external_fermions: fermions,
+                left_right: false,
             });
             assert!(count <= labelled_count);
             assert_eq!(
@@ -290,6 +291,7 @@ fn external_orbits_merge_mixed_cubic_rules_only_when_the_states_permit() {
                 initial: symmetrize,
                 final_state: symmetrize,
                 external_fermions: false,
+                left_right: false,
             });
         let built = build(&request, &model);
         let mut orbits = BTreeMap::<usize, (usize, Atom)>::new();
@@ -752,4 +754,290 @@ fn no_two_staged_diagrams_share_a_payload() {
         }
         eprintln!("{label}: {} diagrams, all payloads distinct", built.len());
     }
+}
+
+// ----- Amplitude left/right symmetrization (#347) permutes identical legs across the states.
+
+/// The generation label of every external leg of `request`, with the stub it enters with.
+fn external_labels(model: &Model, request: &Request) -> Vec<(ExternalLabel, ParticleStub)> {
+    ResolvedProcess::new(model, request.process(), request.kind(), request)
+        .unwrap()
+        .externals(model)
+        .unwrap()
+        .legs()
+        .collect()
+}
+
+#[test]
+fn stack_347_left_right_amplitude_labels_cross_symmetrized_legs_between_states() {
+    let model = fermion_model();
+    let stub = |name: &str| {
+        incoming_stub(
+            &model,
+            model
+                .particle_by_id(model.particle_id(name).unwrap())
+                .unwrap(),
+        )
+    };
+    let labels = |external_fermions| {
+        let request = Process::new([1_i64, 22], [1_i64, 22])
+            .amplitude(Loops::total(0..=0))
+            .with_symmetrize(Symmetrize {
+                initial: true,
+                final_state: true,
+                external_fermions,
+                left_right: true,
+            });
+        external_labels(&model, &request)
+    };
+    let exact = |state, index| ExternalLabel::Exact { state, index };
+    let crossed = ExternalLabel::AcrossStates;
+    // Fermions stay labelled unless external fermion symmetrization is on.
+    assert_eq!(
+        labels(false),
+        vec![
+            (exact(ExternalState::Incoming, 0), stub("f")),
+            (crossed, stub("a")),
+            (exact(ExternalState::Outgoing, 2), stub("f~")),
+            (crossed, stub("a")),
+        ]
+    );
+    // An outgoing fermion enters as its antiparticle, so it is not interchangeable with
+    // the incoming fermion.
+    assert_eq!(
+        labels(true),
+        vec![
+            (crossed, stub("f")),
+            (crossed, stub("a")),
+            (crossed, stub("f~")),
+            (crossed, stub("a")),
+        ]
+    );
+}
+
+#[test]
+fn stack_347_left_right_amplitude_symmetrization_permutes_identical_legs_across_states() {
+    // Tree-level phi phi > phi phi in phi^3 theory: s, t and u channels.
+    let model = Arc::new(scalar_model());
+    let run = run();
+    let weights = |symmetrize: Symmetrize, grouping: &Grouping| {
+        let request = Process::new(["phi", "phi"], ["phi", "phi"])
+            .amplitude(Loops::total(0..=0))
+            .with_symmetrize(symmetrize);
+        let grouped = build(&request, &model).group(grouping, &run).unwrap();
+        grouped.validate_groups().unwrap();
+        let mut weights = grouped
+            .diagrams()
+            .iter()
+            .map(|diagram| evaluate_overall_factor(diagram.overall_factor().as_view()))
+            .collect::<Vec<_>>();
+        weights.sort();
+        weights
+    };
+    let sides = Symmetrize::INITIAL | Symmetrize::FINAL;
+    for grouping in [Grouping::None, Grouping::UpToSign(Default::default())] {
+        assert_eq!(
+            weights(Symmetrize::default(), &grouping),
+            vec![Atom::num(1); 3]
+        );
+        // S2 x S2 merges the t and u channels only.
+        assert_eq!(weights(sides, &grouping), vec![Atom::num(1), Atom::num(2)]);
+        // S4 also exchanges incoming and outgoing legs, merging all three channels into one
+        // orbit; the total weight is unchanged.
+        assert_eq!(
+            weights(sides | Symmetrize::LEFT_RIGHT, &grouping),
+            vec![Atom::num(3)]
+        );
+    }
+}
+
+#[test]
+fn stack_347_left_right_amplitude_symmetrization_requires_both_states() {
+    let model = Arc::new(scalar_model());
+    for (initial, final_state) in [(false, false), (true, false), (false, true)] {
+        let request = Process::new(["phi", "phi"], ["phi", "phi"])
+            .amplitude(Loops::total(0..=0))
+            .with_symmetrize(Symmetrize {
+                initial,
+                final_state,
+                external_fermions: false,
+                left_right: true,
+            });
+        // The request itself is valid, so it can be parsed, named and stored.
+        request.validate_in(&model).unwrap();
+        let error = match request.generate(Arc::clone(&model), &run()) {
+            Ok(_) => panic!("initial={initial}, final={final_state}: generation must refuse it"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(
+                error,
+                GenerationError::OneSidedLeftRightAmplitudeSymmetrization {
+                    initial: i,
+                    final_state: f,
+                } if i == initial && f == final_state
+            ),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn stack_347_external_permutation_order_overflow_is_an_error() {
+    // One crossed class of 21 legs: 21! exceeds u64 and is refused before enumeration,
+    // while 11! * 10! for separate sides would still fit.
+    let model = Arc::new(scalar_model());
+    let request = Process::new(vec!["phi"; 11], vec!["phi"; 10])
+        .amplitude(Loops::total(0..=0))
+        .with_symmetrize(Symmetrize::INITIAL | Symmetrize::FINAL | Symmetrize::LEFT_RIGHT);
+    let error = match request.generate(model, &run()) {
+        Ok(_) => panic!("a 21-leg crossed class must be refused"),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(error, GenerationError::ArithmeticOverflow(_)),
+        "{error}"
+    );
+}
+
+/// One finalized external leg as attached to its interaction vertex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct ExternalAttachment {
+    label: usize,
+    state: ExternalState,
+    pdg: i64,
+    /// Whether the leg's momentum flows into the diagram.
+    incoming_flow: bool,
+    edge: EdgeId,
+    vertex: VertexId,
+    slot: VertexSlot,
+    /// The all-incoming field that the interaction expects at `slot`.
+    slot_pdg: i64,
+}
+
+fn external_attachments(model: &Model, diagram: &FeynmanDiagram) -> Vec<ExternalAttachment> {
+    let mut attachments = diagram
+        .edges()
+        .filter_map(|(edge_id, endpoints, edge)| {
+            let leg = edge.external.as_ref()?;
+            let (vertex, slot, incoming_flow) = match (endpoints.source, endpoints.target) {
+                (None, Some(vertex)) => (vertex, edge.target_slot(), true),
+                (Some(vertex), None) => (vertex, edge.source_slot(), false),
+                _ => panic!("an external edge has exactly one vertex"),
+            };
+            let rule = diagram.vertex(vertex).unwrap().interaction.unwrap();
+            let slot_particle = model.vertex_rule_by_id(rule).unwrap().particles[slot.0];
+            Some(ExternalAttachment {
+                label: leg.index,
+                state: leg.state,
+                pdg: model.particle_by_id(edge.particle).unwrap().pdg_code,
+                incoming_flow,
+                edge: edge_id,
+                vertex,
+                slot,
+                slot_pdg: model.particle_by_id(slot_particle).unwrap().pdg_code,
+            })
+        })
+        .collect::<Vec<_>>();
+    attachments.sort();
+    attachments
+}
+
+/// The DOT export with the attachment slots of two external legs that occupy slots of the
+/// same field at one vertex exchanged, if there are such legs.
+fn swap_same_field_external_slots(dot: &str, attachments: &[ExternalAttachment]) -> Option<String> {
+    let (first, second) = attachments
+        .iter()
+        .enumerate()
+        .find_map(|(position, first)| {
+            attachments[position + 1..]
+                .iter()
+                .find(|second| second.vertex == first.vertex && second.slot_pdg == first.slot_pdg)
+                .map(|second| (first, second))
+        })?;
+    let retarget = |line: &str, attachment: &ExternalAttachment, slot: VertexSlot| {
+        let attribute = if attachment.incoming_flow {
+            "target_slot"
+        } else {
+            "source_slot"
+        };
+        line.replacen(
+            &format!("{attribute}={}", attachment.slot.0),
+            &format!("{attribute}={}", slot.0),
+            1,
+        )
+    };
+    let swapped = dot
+        .lines()
+        .map(|line| {
+            if line.contains(&format!("[id={}, ", first.edge.0)) {
+                retarget(line, first, second.slot)
+            } else if line.contains(&format!("[id={}, ", second.edge.0)) {
+                retarget(line, second, first.slot)
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(swapped)
+}
+
+#[test]
+fn stack_347_crossed_charged_amplitude_legs_keep_their_labels_through_finalization_and_dot() {
+    let model = Arc::new(standard_model());
+    let run = run();
+    let declared = [24_i64, -24, 24, -24];
+    let generate = |left_right: bool| {
+        let request = Process::new([24_i64, -24], [24_i64, -24])
+            .amplitude(Loops::total(0..=0))
+            .with_symmetrize(Symmetrize {
+                initial: true,
+                final_state: true,
+                external_fermions: false,
+                left_right,
+            });
+        build(&request, &model)
+            .group(&Grouping::UpToSign(Default::default()), &run)
+            .unwrap()
+    };
+    let crossed = generate(true);
+    // Fewer representatives than without crossing: some stand for orbits whose members
+    // attach an incoming W+ where another has the outgoing W-.
+    assert!(crossed.diagrams().len() < generate(false).diagrams().len());
+    let mut same_field_pairs = 0;
+    for diagram in crossed.diagrams() {
+        let finalized = external_attachments(&model, diagram);
+        assert_eq!(finalized.len(), 4);
+        for (position, attachment) in finalized.iter().enumerate() {
+            let expected_incoming = position < 2;
+            assert_eq!(attachment.label, position);
+            assert_eq!(
+                attachment.state == ExternalState::Incoming,
+                expected_incoming
+            );
+            assert_eq!(attachment.pdg, declared[position]);
+            // Momentum direction follows the declared state; the UFO slot holds the
+            // all-incoming field of the attached leg.
+            assert_eq!(attachment.incoming_flow, expected_incoming);
+            let field = if expected_incoming {
+                attachment.pdg
+            } else {
+                -attachment.pdg
+            };
+            assert_eq!(attachment.slot_pdg, field);
+        }
+        // The exact attached slot, not only its field, survives DOT.
+        let dot = diagram.to_dot().unwrap();
+        let reloaded = FeynmanDiagram::from_dot(Arc::clone(&model), &dot).unwrap();
+        assert_eq!(external_attachments(&model, &reloaded), finalized);
+        // A W+ W+ W- W- contact vertex has two slots per charge. Exchanging the slots of two
+        // same-field legs is a different attachment.
+        if let Some(swapped) = swap_same_field_external_slots(&dot, &finalized) {
+            same_field_pairs += 1;
+            let corrupted = FeynmanDiagram::from_dot(Arc::clone(&model), &swapped).unwrap();
+            assert_ne!(external_attachments(&model, &corrupted), finalized);
+        }
+    }
+    assert!(same_field_pairs > 0, "no vertex with two same-field legs");
 }

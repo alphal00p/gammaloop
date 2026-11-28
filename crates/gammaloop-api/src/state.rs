@@ -1843,10 +1843,15 @@ const INTEGRAND_GENERATION_SUMMARY_FILE: &str = "generation_summary.json";
 // Version 24 adds the fixed on-shell spatial references, exact subtraction
 // velocities and axis-angle rotations to the shared-model graph layout.
 // States from both version-23 branches require regeneration.
-// Version 25 additionally stores staged generation requests and checked graph
-// numerator data; field-class search remains an execution policy. Older
-// positional archives must be regenerated.
-const CURRENT_STATE_MANIFEST_VERSION: u32 = 25;
+// Version 25 on the pre-merge staged-generation branch stored staged generation
+// requests and amplitude left/right symmetrization without the version-24 OS
+// graph layout.
+// Version 26 combines the version-24 fixed on-shell graph layout with staged
+// generation requests, checked graph numerator data, and amplitude left/right
+// symmetrization (process layout 5); field-class search remains an execution
+// policy. States from both version-24 and pre-merge version-25 branches require
+// regeneration.
+const CURRENT_STATE_MANIFEST_VERSION: u32 = 26;
 const GENERATION_THREAD_STACK_SIZE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -4471,7 +4476,7 @@ mod tests {
         let manifest = load_state_manifest(temp.path()).unwrap();
         // The load guard accepts only the current constant; pin its value so a
         // layout bump must revisit this replay fixture.
-        assert_eq!(manifest.version, 24);
+        assert_eq!(manifest.version, 26);
         assert!(manifest
             .ufo_print_symbols
             .contains(&"orphan_ufo_printer".to_owned()));
@@ -5820,7 +5825,7 @@ commands = ["quit -n"]
 
     #[test]
     fn state_load_rejects_previous_branch_layouts_before_deserialization() {
-        for version in [20, 21, 22, 23, 24] {
+        for version in [20, 21, 22, 23, 24, 25] {
             let temp = tempdir().unwrap();
             fs::write(
                 temp.path().join(STATE_MANIFEST_FILE),

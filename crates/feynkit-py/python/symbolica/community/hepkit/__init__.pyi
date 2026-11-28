@@ -12741,6 +12741,15 @@ class Symmetrize:
     --------
     >>> assert hep.Symmetrize.EXTERNAL_FERMIONS.external_fermions
     """
+    LEFT_RIGHT: Symmetrize
+    r"""
+    Enable only the amplitude left/right symmetry; generation also needs both state symmetries.
+
+    Examples
+    --------
+    >>> symmetry = hep.Symmetrize.INITIAL | hep.Symmetrize.FINAL | hep.Symmetrize.LEFT_RIGHT
+    >>> assert symmetry.left_right
+    """
     @property
     def initial(self) -> builtins.bool:
         r"""
@@ -12768,7 +12777,16 @@ class Symmetrize:
         --------
         >>> assert hep.Symmetrize(external_fermions=True).external_fermions
         """
-    def __new__(cls, *, initial: builtins.bool = False, final_state: builtins.bool = False, external_fermions: builtins.bool = False) -> Symmetrize:
+    @property
+    def left_right(self) -> builtins.bool:
+        r"""
+        Whether amplitude left/right symmetrization is enabled.
+
+        Examples
+        --------
+        >>> assert hep.Symmetrize(left_right=True).left_right
+        """
+    def __new__(cls, *, initial: builtins.bool = False, final_state: builtins.bool = False, external_fermions: builtins.bool = False, left_right: builtins.bool = False) -> Symmetrize:
         r"""
         Choose independent external-state symmetries.
 
@@ -12785,6 +12803,9 @@ class Symmetrize:
             Symmetrize outgoing external states.
         external_fermions : bool
             Apply external-fermion symmetrization.
+        left_right : bool
+            For amplitudes, also permute the symmetrized legs across the two states, an outgoing
+            leg counting as its incoming antiparticle. Generation requires both states.
         """
     def __or__(self, other: Symmetrize) -> Symmetrize:
         r"""

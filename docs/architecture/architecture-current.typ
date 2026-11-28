@@ -1768,7 +1768,14 @@ their independent amplitude version 17 and cross-section version 20 unchanged.
 
 === Persistence Compatibility Contract
 <persistence-compatibility-contract>
-- State format is versioned with `state_manifest.toml` (`version = 25` currently).
+- State format is versioned with `state_manifest.toml` (`version = 26` currently).
+- Version 26 combines the version-24 fixed on-shell graph layout with staged
+  generation requests, checked graph numerator data and amplitude left/right
+  symmetrization (process layout 5). Field-class search belongs to
+  execution-only `Run` settings. Both the version-24 on-shell layout and the
+  pre-merge version-25 staged-generation layout are incompatible predecessors
+  and are rejected before model parsing, Symbolica import or process decoding;
+  regenerate states from their run cards or source recipes.
 - Version 24 stores the full physical cut inventory, ordered CFF/LTD
   representation payloads and generated fixed OS frames together. Graphs carry
   a structural fingerprint and rebind to the state’s `model.json` on load. Cross sections select cuts from the full inventory on each
@@ -1777,11 +1784,6 @@ their independent amplitude version 17 and cross-section version 20 unchanged.
   the generated fixed OS frames. Regenerate states from either predecessor
   using their source recipes. The loader checks the manifest before parsing
   the model, importing symbols or decoding the process.
-- Version 25 also persists staged generation requests and checked graph numerator
-  data on top of the version-24 graph layout. Field-class search belongs to
-  execution-only `Run` settings. Regenerate earlier states from their run cards
-  or source recipes. The loader checks the manifest version before model or
-  process decoding.
 - Version 22 on FeynKit stored indexed tensors with the ordered CFF/LTD
   expressions, evaluators and denominator catalogues. The earlier
   counterterms version 22 stored fixed OS frames with explicit indexed

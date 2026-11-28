@@ -153,6 +153,10 @@ pub enum GenerationError {
     )]
     CrossSectionFinalStateSymmetrization,
     #[error(
+        "left/right symmetrization of an amplitude permutes legs across both states, so it requires initial- and final-state symmetrization (initial: {initial}, final: {final_state})"
+    )]
+    OneSidedLeftRightAmplitudeSymmetrization { initial: bool, final_state: bool },
+    #[error(
         "symmetrize_initial exchanges the two identical beams of a 2 -> X cross section, but this process has {incoming} incoming particles with a repeated species, which no Lorentz transformation permutes"
     )]
     UnsupportedBeamSymmetrization { incoming: usize },
@@ -1864,6 +1868,7 @@ impl Generator {
     ) -> Result<PreparedSearch, GenerationError> {
         request.validate_in(&self.model)?;
         request.validate_cross_section_states(&self.model)?;
+        request.validate_amplitude_symmetrization()?;
         let restrictions = request.restrictions.resolve(&self.model)?;
         let expanded = request.process.clone().with_final_state_alternatives(
             request
@@ -1873,6 +1878,9 @@ impl Generator {
         let resolved = ResolvedProcess::new(&self.model, &expanded, request.kind, request)?;
         let signatures = VertexSignatures::new(&self.model, request)?;
         let externals = resolved.externals(&self.model)?;
+        // Every member of an orbit carries the order of the leg permutations; refuse an order
+        // beyond u64 before enumeration, for instance a large class crossed between the states.
+        externals.interchangeable_leg_permutations()?;
         let pruner = Arc::new(Pruner::new(&self.model, request));
         let skeleton_pruner = Arc::clone(&pruner);
         let observe = request.deferred_hooks.is_none();
@@ -3585,6 +3593,9 @@ struct ResolvedProcess {
     symmetrize_initial: bool,
     symmetrize_final: bool,
     symmetrize_left_right: bool,
+    /// Amplitude left/right symmetrization: symmetrized legs are interchangeable across the
+    /// two states, keyed by the particle they enter the graph with.
+    symmetrize_across_states: bool,
     symmetrize_external_fermions: bool,
     /// Prepared graphs that only a spectator cut selects, generated as selection-only diagrams.
     spectator_only: Arc<std::sync::atomic::AtomicUsize>,
@@ -3616,6 +3627,7 @@ impl ResolvedProcess {
             symmetrize_initial: options.symmetrization.initial,
             symmetrize_final: options.symmetrization.final_state,
             symmetrize_left_right: options.cuts.symmetrize_left_right,
+            symmetrize_across_states: options.symmetrization.left_right,
             symmetrize_external_fermions: options.symmetrization.external_fermions,
             spectator_only: Arc::default(),
         })
@@ -3687,14 +3699,16 @@ impl ResolvedProcess {
             ExternalState::Incoming => particle,
             ExternalState::Outgoing => model.antiparticle(particle)?,
         };
-        let symmetrized_within_state = self.symmetrizes_within_state(particle, state);
-        // Left/right symmetry is one global transformation of a sewn graph,
-        // not an independent automorphism of every external pair. It is
-        // applied after generation when canonical diagram keys are built.
-        let label = if symmetrized_within_state {
-            ExternalLabel::WithinState(state)
-        } else {
+        // Cross-section left/right symmetry is one global transformation of a sewn graph,
+        // not an independent automorphism of every external pair. It is applied after
+        // generation when canonical diagram keys are built. The amplitude option instead
+        // labels every interchangeable leg across states, so its entering stub alone keys it.
+        let label = if !self.is_interchangeable_leg(particle, state) {
             ExternalLabel::Exact { state, index }
+        } else if self.symmetrize_across_states {
+            ExternalLabel::AcrossStates
+        } else {
+            ExternalLabel::WithinState(state)
         };
         Ok((
             label,
@@ -3707,20 +3721,43 @@ impl ResolvedProcess {
         ))
     }
 
-    /// Whether this amplitude leg is interchangeable with the other legs of its species and
-    /// state, which then share one [`ExternalLabel::WithinState`] label.
+    /// Whether this amplitude leg is interchangeable with the other symmetrized legs of its
+    /// class: those of its species and state, which share one [`ExternalLabel::WithinState`]
+    /// label, or under left/right symmetrization those entering as the same particle on either
+    /// side, labelled [`ExternalLabel::AcrossStates`]; see [`Self::interchangeable_class`].
     ///
     /// Commuting legs are eligible when their side is symmetrized. As on main, every
     /// anticommuting field, Faddeev-Popov ghosts included, also needs the external-fermion
     /// opt-in: exchanging Grassmann legs would otherwise merge oppositely signed attachments
     /// into one orbit while their external ordering sign is kept.
-    fn symmetrizes_within_state(&self, particle: &Particle, state: ExternalState) -> bool {
+    fn is_interchangeable_leg(&self, particle: &Particle, state: ExternalState) -> bool {
         self.generation_type == GenerationType::Amplitude
             && match state {
                 ExternalState::Incoming => self.symmetrize_initial,
                 ExternalState::Outgoing => self.symmetrize_final,
             }
             && (!particle.is_anticommutating() || self.symmetrize_external_fermions)
+    }
+
+    /// The interchangeability class of a leg of a generated graph, `None` for an exact leg: its
+    /// state and particle, or across states the incoming state and the particle the leg enters
+    /// the graph with, which for an outgoing leg is its antiparticle.
+    fn interchangeable_class(
+        &self,
+        model: &Model,
+        external: ExternalNode,
+    ) -> Result<Option<(ExternalState, ParticleId)>, GenerationError> {
+        let particle = model.particle_by_id(external.particle)?;
+        if !self.is_interchangeable_leg(particle, external.state) {
+            return Ok(None);
+        }
+        Ok(Some(
+            match (self.symmetrize_across_states, external.state) {
+                (false, state) => (state, external.particle),
+                (true, ExternalState::Incoming) => (ExternalState::Incoming, external.particle),
+                (true, ExternalState::Outgoing) => (ExternalState::Incoming, particle.antiparticle),
+            },
+        ))
     }
 
     /// The classes of at least two interchangeable amplitude legs of `graph`, each with the
@@ -3732,12 +3769,8 @@ impl ResolvedProcess {
     ) -> Result<BTreeMap<(ExternalState, ParticleId), i64>, GenerationError> {
         let mut sizes = BTreeMap::<_, usize>::new();
         for (_, external, _) in graph.externals() {
-            if self
-                .symmetrizes_within_state(model.particle_by_id(external.particle)?, external.state)
-            {
-                *sizes
-                    .entry((external.state, external.particle))
-                    .or_default() += 1;
+            if let Some(class) = self.interchangeable_class(model, external)? {
+                *sizes.entry(class).or_default() += 1;
             }
         }
         sizes.retain(|_, size| *size > 1);
@@ -3757,7 +3790,8 @@ impl ResolvedProcess {
     /// different skeleton positions, and their numerators then do not compare in one external
     /// frame. Each class keeps its sorted labels, assigned in order of the canonical vertex of
     /// the leg; legs at one vertex keep their relative order, so every orbit is labelled
-    /// deterministically and no permutation is enumerated.
+    /// deterministically and no permutation is enumerated. A label is the whole external leg:
+    /// across states a crossed leg takes the index, state and particle of its position.
     fn frame_interchangeable_legs(
         &self,
         graph: &GeneratedGraph,
@@ -3785,10 +3819,10 @@ impl ResolvedProcess {
                 | (Endpoint::Vertex(vertex), Endpoint::External(external)) => (external, vertex),
                 _ => continue,
             };
-            if classes.contains_key(&(external.state, external.particle)) {
-                legs.entry((external.state, external.particle))
-                    .or_default()
-                    .push((vertex, external));
+            if let Some(class) = self.interchangeable_class(model, external)?
+                && classes.contains_key(&class)
+            {
+                legs.entry(class).or_default().push((vertex, external));
             }
         }
         let mut relabel = BTreeMap::new();
@@ -3796,11 +3830,11 @@ impl ResolvedProcess {
             class.sort();
             let mut labels = class
                 .iter()
-                .map(|(_, external)| external.index)
+                .map(|(_, external)| *external)
                 .collect::<Vec<_>>();
             labels.sort_unstable();
-            for ((_, external), index) in class.into_iter().zip(labels) {
-                relabel.insert(external, ExternalNode { index, ..external });
+            for ((_, external), label) in class.into_iter().zip(labels) {
+                relabel.insert(external, label);
             }
         }
         Ok(Some(
@@ -3990,7 +4024,10 @@ impl ResolvedProcess {
             externals[&index]
         };
         let external_color = |external: ExternalNode| -> Result<i64, GenerationError> {
-            if let Some(&class) = interchangeable.get(&(external.state, external.particle)) {
+            if !interchangeable.is_empty()
+                && let Some(key) = self.interchangeable_class(model, external)?
+                && let Some(&class) = interchangeable.get(&key)
+            {
                 return Ok(class);
             }
             let overflow = || GenerationError::ArithmeticOverflow("an external canonical color");

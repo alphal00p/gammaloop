@@ -214,6 +214,7 @@ impl PySkeleton {
                 label.map(|label| match label {
                     ExternalLabel::Exact { state, index } => (state.as_str(), Some(index)),
                     ExternalLabel::WithinState(state) => (state.as_str(), None),
+                    ExternalLabel::AcrossStates => ("crossed", None),
                 })
             }),
         )?;
@@ -276,6 +277,7 @@ impl PySkeleton {
                     .map(|label| match label {
                         ExternalLabel::Exact { state, index } => (state.as_str(), Some(index)),
                         ExternalLabel::WithinState(state) => (state.as_str(), None),
+                        ExternalLabel::AcrossStates => ("crossed", None),
                     })
                     .into_bound_py_any(py)
                     .map(Bound::unbind)
