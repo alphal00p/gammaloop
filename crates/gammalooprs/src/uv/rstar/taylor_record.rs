@@ -114,6 +114,38 @@ fn decline(detail: impl Into<String>) -> Decline {
     Decline::new("rstar_taylor", detail.into())
 }
 
+/// The prefix of lane-rows2's opaque static insertion scalars
+/// (`insertions/skeleton.rs` STATIC_SCALAR_PREFIX).
+const STATIC_SCALAR_PREFIX: &str = "gammalooprs::rsigma_";
+
+/// Whether a hole factor is on the OPAQUE form (R16-2): every summand of its
+/// expansion carries an opaque static insertion scalar; a hole with one
+/// written-out coefficient beside static scalars is written out.
+fn fully_opaque(factor: &Atom) -> bool {
+    let mentions = |view: AtomView<'_>| {
+        let mut found = false;
+        view.visitor(&mut |part| {
+            if let AtomView::Var(v) = part
+                && v.get_symbol().get_name().starts_with(STATIC_SCALAR_PREFIX)
+            {
+                found = true;
+            }
+            !found
+        });
+        found
+    };
+    let expanded = factor.expand();
+    match expanded.as_view() {
+        AtomView::Add(sum) => sum.iter().all(mentions),
+        view => !expanded.is_zero() && mentions(view),
+    }
+}
+
+/// The refusal of a zero that may come from a truncated coefficient (R16-2).
+fn bounded_zero(detail: String) -> Decline {
+    Decline::new("rstar_taylor_bounded_zero", detail)
+}
+
 /// The namespace of R*'s own Taylor symbols (λ, the grade tag, the per-edge
 /// unit tags and exponents): `gammalooprs::rstar_taylor_*`.
 const RESERVED: &str = "gammalooprs::rstar_taylor_";
@@ -348,7 +380,11 @@ pub(crate) fn applies(record: &FactorizedNumerator) -> bool {
 /// is the evaluation's ε (the exponent `n + mε` of a moving marked line).
 /// `Ok(false)`: no term of the kept grades survives, the record is an EXACT
 /// zero (top mode: its whole value lies in the classes with an M² power,
-/// DESIGN §0) and is not handed to vakint.
+/// DESIGN §0) and is not handed to vakint — decided only independently of
+/// every truncated coefficient (R16-2): a skeleton hole that reads zero, or
+/// an empty result of a record with a hole written out as its truncated
+/// series (not the owner's opaque form), is the refusal
+/// `rstar_taylor_bounded_zero`.
 pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symbol) -> Result<bool, Decline> {
     let FactorizedKind::Closure(spec) = &record.kind else {
         return Ok(true);
@@ -399,6 +435,24 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
             &insertion.coefficient * &insertion.factor,
         ));
     }
+    // R16-2 (review 16 finding 2): the skeleton holes' factors (the `ins:`
+    // vertex and its insertion) hold the TRUNCATED two-point row; a hole
+    // written out as its series (no opaque static scalar, gammalooprs::rsigma_*)
+    // can read zero only through its truncation
+    // (the insertion at an `ins:` vertex; the vertex's own factor only where
+    // no insertion sits on it)
+    let is_hole = |location: &FactorLocation| {
+        let (vertex, insertion) = match location {
+            FactorLocation::Insertion(v) => (*v, true),
+            FactorLocation::Vertex(v) => (*v, false),
+            FactorLocation::Edge(_) => return false,
+        };
+        record.vertex(vertex).is_some_and(|x| x.rule.starts_with("ins:"))
+            && (insertion || record.insertion(vertex).is_none())
+    };
+    let written_out_hole = locations
+        .iter()
+        .any(|(location, factor)| is_hole(location) && !fully_opaque(factor));
     // a marker on the closing line is its radial weight (vakint): it may not
     // move (vakint refuses it as well)
     let closing_tag = units_tag(spec.edge);
@@ -415,9 +469,17 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
                 "a marker on the closing line whose routed momentum carries an external momentum",
             ));
         }
+        if f.is_zero() && is_hole(location) {
+            // R16-2: a hole that reads zero is a BOUNDED zero (its truncated
+            // series), never an exact one: refused, not dropped
+            return Err(bounded_zero(format!(
+                "the truncated hole factor at {location:?} reads zero: a bounded zero, not an exact one (R16-2: refused, never dropped)"
+            )));
+        }
         let graded = pieces(&f, w);
         if graded.iter().all(|piece| piece.is_zero()) {
-            // a vanishing factor: the record is zero
+            // a vanishing factor (an exact zero factor, or a factor whose
+            // momentum structure starts above the degree): the record is zero
             return Ok(false);
         }
         let mut own = Vec::<(u32, BTreeMap<usize, i64>)>::new();
@@ -613,6 +675,20 @@ pub(crate) fn expand(record: &mut FactorizedNumerator, mode: Mode, epsilon: Symb
         .filter(|p| !p.terms.is_empty())
         .collect::<Vec<_>>();
     if patterns.is_empty() {
+        // R16-2: an exact zero only INDEPENDENTLY of every truncated
+        // coefficient. On the owner's opaque form (every summand of every hole
+        // carries a static scalar, lane-rows2's only form since 381aeed837;
+        // a static scalar is never zero and never outside its hole) the
+        // emptiness of the kept grades reads no truncated value. A hole written
+        // out as its truncated series has no such guarantee: its empty result
+        // is refused (the contact and uniform-support exemptions of the
+        // written-out form are gone with that form)
+        if written_out_hole {
+            return Err(bounded_zero(
+                "no term of the kept grades survives in a record whose hole is written out as its truncated series (not the opaque static form): the zero may come from a truncated coefficient, a bounded zero (R16-2: refused, never dropped)"
+                    .into(),
+            ));
+        }
         return Ok(false);
     }
     // the record's own atoms at λ = 0 (the base pieces; tags removed): an
