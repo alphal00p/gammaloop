@@ -2336,7 +2336,7 @@ fn external_edge(external: &Atom) -> Option<i64> {
 /// would have added it: `−K[finish_tensor(value)]` with GammaLoop's pole
 /// projection (`d = 4 − 2ε`, `series(ε, 0, −1)`), `epsilon` vakint's ε.
 pub fn terminal_counterterm(value: &Atom, epsilon: Symbol) -> Result<Atom> {
-    let finished = super::expression::RStarIntegrand::finish_tensor(value.clone(), 0)?;
+    let finished = super::expression::RStarIntegrand::finish_record_value(value.clone(), 0)?;
     let regulated =
         Integrated::regulated_for_expansion_in(&finished, epsilon, "sink_terminal_poles")?;
     Ok(-regulated.series(epsilon, 0, -1)?.to_atom().expand())

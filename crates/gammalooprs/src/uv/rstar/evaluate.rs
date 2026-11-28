@@ -3588,7 +3588,7 @@ impl<'a> Evaluation<'a> {
             .take()
             .ok_or_else(|| eyre!("an IR structure coefficient outside an IR correction"))?;
         let outcome = (|| -> Result<std::result::Result<(Atom, Atom), String>> {
-            let finished = RStarIntegrand::finish_tensor(structure.clone(), soft.id)?;
+            let finished = RStarIntegrand::finish_record_value(structure.clone(), soft.id)?;
             Ok(match &soft.closure {
                 None => Ok((Atom::num(1), finished)),
                 Some(boundary) => {
@@ -3848,8 +3848,8 @@ impl<'a> Evaluation<'a> {
         let finished = if root.is_some() {
             regulated
         } else {
-            // notation only (no repeated index): counted as reassembly
-            RStarIntegrand::finish_tensor(regulated, id)?
+            // notation only (no repeated index; asserted, no idenso contraction)
+            RStarIntegrand::finish_record_value(regulated, id)?
         };
         // IRH-DEPTH (MATRIX-R45 review): the need is also read on the
         // complete coefficient, after the root projection, the regulation and

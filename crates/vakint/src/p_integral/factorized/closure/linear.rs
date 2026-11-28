@@ -115,7 +115,7 @@ fn linear_record(
     let mut structures = Vec::with_capacity(prepared.tensors.len());
     let mut coefficients = Vec::with_capacity(prepared.tensors.len());
     for ((placeholder, tensor), weight) in prepared.tensors.iter().zip(&prepared.weights) {
-        let caller = vacuum::to_caller_notation(&view, tensor).expand();
+        let caller = vacuum::to_caller_notation_checked(&view, tensor)?.expand();
         let c = coefficient(&caller, *weight).map_err(|detail| FactorizedError::Evaluation {
             detail: format!("{}: the coefficient of a structure: {detail}", value.label),
         })?;

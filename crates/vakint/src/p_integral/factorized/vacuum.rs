@@ -1291,7 +1291,7 @@ pub fn to_caller_notation(value: &FactorizedNumerator, vakint_value: &Atom) -> A
             None => constant.get(j - value.externals()).copied(),
         }
     };
-    vakint_value.replace_map(|part, _, out| {
+    let mapped = vakint_value.replace_map(|part, _, out| {
         let AtomView::Fun(function) = part else {
             return;
         };
@@ -1320,7 +1320,160 @@ pub fn to_caller_notation(value: &FactorizedNumerator, vakint_value: &Atom) -> A
                 );
             }
         }
-    })
+    });
+    close_caller_metrics(&mapped, &port)
+}
+
+/// THE CLOSED FORM of a value vakint hands back (lane-sites4's finding, INBOX
+/// 185/190): vakint's own metric is never left contracted with a caller
+/// tensor. A factor `g(x, port)` of vakint's tensor reduction whose other
+/// index `x` is the slot `mink(D, x)` of exactly one caller tensor in the same
+/// product (the open Dirac structure's `gamma(.., mink(D, x))`) becomes that
+/// tensor with the port's slot: `g(x, p)·T(.., mink(D, x))` -> `T(.., slot_p)`,
+/// an index rename (exact). Anything else stays as it is, and
+/// [`check_caller_value`] refuses it where the value is returned.
+fn close_caller_metrics(value: &Atom, port: &dyn Fn(AtomView<'_>) -> Option<Atom>) -> Atom {
+    fn close(view: AtomView<'_>, port: &dyn Fn(AtomView<'_>) -> Option<Atom>) -> Atom {
+        match view {
+            AtomView::Add(sum) => {
+                let terms = sum.iter().map(|t| close(t, port)).collect::<Vec<_>>();
+                Atom::add_many(terms.iter())
+            }
+            AtomView::Mul(product) => {
+                let mut factors = product.iter().map(|f| close(f, port)).collect::<Vec<_>>();
+                'renames: loop {
+                    for g in 0..factors.len() {
+                        let AtomView::Fun(f) = factors[g].as_view() else { continue };
+                        if f.get_symbol() != S.g || f.get_nargs() != 2 {
+                            continue;
+                        }
+                        let args = f.iter().map(|a| a.to_owned()).collect::<Vec<_>>();
+                        let (index, slot) = match (port(args[0].as_view()), port(args[1].as_view())) {
+                            (None, Some(slot)) => (args[0].clone(), slot),
+                            (Some(slot), None) => (args[1].clone(), slot),
+                            _ => continue,
+                        };
+                        // the partner: exactly one Lorentz slot `mink(D, index)` among the other factors
+                        let mut partners = Vec::new();
+                        for (j, factor) in factors.iter().enumerate() {
+                            if j == g {
+                                continue;
+                            }
+                            // a partner inside a power is a contraction already: no rename
+                            if matches!(factor.as_view(), AtomView::Pow(_)) {
+                                continue;
+                            }
+                            factor.as_view().visitor(&mut |part| {
+                                if let AtomView::Fun(s) = part
+                                    && s.get_symbol().get_name() == names::MINK
+                                    && s.get_nargs() == 2
+                                    && s.iter().nth(1) == Some(index.as_view())
+                                {
+                                    partners.push((j, part.to_owned()));
+                                    return false;
+                                }
+                                true
+                            });
+                        }
+                        let [(j, partner)] = partners.as_slice() else { continue };
+                        let same_rep = match (partner.as_view(), slot.as_view()) {
+                            (AtomView::Fun(a), AtomView::Fun(b)) => {
+                                a.get_symbol() == b.get_symbol() && a.iter().next() == b.iter().next()
+                            }
+                            _ => false,
+                        };
+                        if !same_rep {
+                            continue;
+                        }
+                        let j = *j;
+                        factors[j] = factors[j].replace(partner.clone()).with(slot.clone());
+                        factors.remove(g);
+                        continue 'renames;
+                    }
+                    break;
+                }
+                Atom::mul_many(factors.iter())
+            }
+            other => other.to_owned(),
+        }
+    }
+    close(value.as_view(), port)
+}
+
+/// [`to_caller_notation`] and the check that nothing is left for the caller
+/// to contract ([`check_caller_value`]): the form in which vakint returns a
+/// closure record's value and the structures of its linear form.
+pub fn to_caller_notation_checked(value: &FactorizedNumerator, vakint_value: &Atom) -> Result<Atom> {
+    let caller = to_caller_notation(value, vakint_value);
+    check_caller_value(&caller).map_err(|detail| FactorizedError::Evaluation {
+        detail: format!("{}: the value vakint returns is not closed: {detail}", value.label),
+    })?;
+    Ok(caller)
+}
+
+/// What a value vakint returns may not hold (the caller's finish restores
+/// notation only, lane-sites4's finding): a metric of vakint's tensor
+/// reduction (contracted with a caller tensor, or without a port), a vakint
+/// vector whose index is no port, a loop momentum, an indexed tensor inside a
+/// power (an inverse, or a square: a contraction), or a Lorentz or spinor slot
+/// repeated inside one term. `Err` names the first.
+pub fn check_caller_value(value: &Atom) -> std::result::Result<(), String> {
+    let mut problem = None;
+    value.as_view().visitor(&mut |part| {
+        if problem.is_some() {
+            return false;
+        }
+        match part {
+            AtomView::Fun(f) if f.get_symbol() == S.g => problem = Some(format!("a vakint metric left: {part}")),
+            AtomView::Fun(f) if f.get_symbol() == S.k => problem = Some(format!("a loop momentum: {part}")),
+            AtomView::Fun(f) if f.get_symbol() == S.p && f.get_nargs() == 2 => {
+                problem = Some(format!("a vakint vector with an index the caller does not own: {part}"))
+            }
+            AtomView::Pow(p) => {
+                let (base, _) = p.get_base_exp();
+                let mut indexed = false;
+                base.visitor(&mut |inner| {
+                    if let AtomView::Fun(f) = inner {
+                        let symbol = f.get_symbol();
+                        let name = symbol.get_name();
+                        indexed |= ((name == names::MINK || name == names::BIS) && f.get_nargs() == 2)
+                            || (f.get_symbol() == S.p && f.get_nargs() == 2);
+                    }
+                    !indexed
+                });
+                if indexed {
+                    problem = Some(format!("an indexed tensor inside a power (a contraction or an inverse): {part}"));
+                }
+            }
+            _ => {}
+        }
+        problem.is_none()
+    });
+    if let Some(problem) = problem {
+        return Err(problem);
+    }
+    let terms = match value.as_view() {
+        AtomView::Add(sum) => sum.iter().collect::<Vec<_>>(),
+        other => vec![other],
+    };
+    for term in terms {
+        let mut seen = std::collections::BTreeMap::<String, usize>::new();
+        term.visitor(&mut |part| {
+            if let AtomView::Fun(f) = part {
+                let symbol = f.get_symbol();
+                let name = symbol.get_name();
+                if (name == names::MINK || name == names::BIS) && f.get_nargs() == 2 {
+                    *seen.entry(part.to_canonical_string()).or_default() += 1;
+                    return false;
+                }
+            }
+            true
+        });
+        if let Some((slot, _)) = seen.iter().find(|(_, n)| **n > 1) {
+            return Err(format!("the slot {slot} repeated in one term (a contraction left to the caller)"));
+        }
+    }
+    Ok(())
 }
 
 /// Evaluate a single-scale VACUUM value (module documentation) times
@@ -1650,3 +1803,88 @@ fn to_caller_notation_v1(value: &FactorizedNumerator, vakint_value: &Atom) -> At
 
 #[cfg(test)]
 mod tests;
+
+/// lane-sites4's finding (INBOX 185/190): the closed form of a returned value.
+#[cfg(test)]
+mod closed_value_tests {
+    use symbolica::atom::{Atom, AtomCore, AtomView};
+    use symbolica::{function, symbol};
+
+    use super::{check_caller_value, close_caller_metrics, names};
+    use crate::symbols::S;
+
+    fn slot(rep: &str, dim: &Atom, index: Atom) -> Atom {
+        function!(symbol!(rep), dim, index)
+    }
+
+    /// `g(x, port)·gamma(.., mink(D, x))` (the open Dirac structure beside
+    /// vakint's metric, as GammaLoop's recursive tests produced it) is
+    /// `gamma(.., port slot)`; a metric without a partner, with two
+    /// partners or of another representation stays and is refused by the check.
+    #[test]
+    fn vakint_metrics_are_renamed_into_the_callers_slots() {
+        crate::Vakint::initialize_vakint_symbols();
+        let dim = Atom::var(symbol!(names::DIMENSION));
+        let x = function!(symbol!("gammalooprs::dummy"), 1000000);
+        let port_slot = slot(names::MINK, &dim, function!(symbol!(names::HEDGE), 0, 1));
+        let raw_port = Atom::num(1_000_000_001i64);
+        let port = |index: AtomView<'_>| (index == raw_port.as_view()).then(|| port_slot.clone());
+        let gamma = |lorentz: Atom| {
+            function!(
+                symbol!(names::GAMMA),
+                slot(names::BIS, &Atom::num(4), Atom::num(2)),
+                slot(names::BIS, &Atom::num(4), Atom::num(5)),
+                lorentz
+            )
+        };
+        let metric = function!(S.g, &x, &raw_port);
+        let value = Atom::num(3) * &metric * gamma(slot(names::MINK, &dim, x.clone())) * Atom::var(symbol!("cr_test_c"))
+            + Atom::var(symbol!("cr_test_d")) * gamma(port_slot.clone());
+        let closed = close_caller_metrics(&value, &port);
+        let expected = (Atom::num(3) * Atom::var(symbol!("cr_test_c")) + Atom::var(symbol!("cr_test_d"))) * gamma(port_slot.clone());
+        assert!((closed.clone() - expected).expand().is_zero(), "{closed}");
+        assert!(check_caller_value(&closed).is_ok());
+        // no partner: the metric stays and the check refuses it
+        let lone = &metric * Atom::var(symbol!("cr_test_c"));
+        let kept = close_caller_metrics(&lone, &port);
+        assert!(kept.contains_symbol(S.g));
+        assert!(check_caller_value(&kept).unwrap_err().contains("vakint metric"));
+        // two partners (the index already contracted between caller tensors): untouched, refused
+        let other = function!(
+            symbol!(names::GAMMA),
+            slot(names::BIS, &Atom::num(4), Atom::num(6)),
+            slot(names::BIS, &Atom::num(4), Atom::num(7)),
+            slot(names::MINK, &dim, x.clone())
+        );
+        let two = &metric * gamma(slot(names::MINK, &dim, x.clone())) * other;
+        assert!(check_caller_value(&close_caller_metrics(&two, &port)).is_err());
+    }
+
+    /// The check: what a returned value may not hold (the two refusals of the
+    /// former GammaLoop contraction move here), and closed forms it accepts.
+    #[test]
+    fn a_returned_value_with_something_to_contract_is_refused() {
+        crate::Vakint::initialize_vakint_symbols();
+        let dim = Atom::var(symbol!(names::DIMENSION));
+        let q = |e: i64, index: Atom| function!(symbol!(names::MOMENTUM), e, slot(names::MINK, &dim, index));
+        let qd = |e: i64| function!(symbol!(names::MOMENTUM), e, function!(symbol!(names::MINK), &dim));
+        let dot = |a: i64, b: i64| function!(symbol!(names::DOT), qd(a), qd(b));
+        for (value, why) in [
+            (q(0, Atom::num(77)).pow(Atom::num(-1)), "inside a power"),
+            (q(0, Atom::num(77)).pow(Atom::num(2)), "inside a power"),
+            (function!(S.dot, function!(S.k, 1), function!(S.p, 0)).pow(Atom::num(-1)), "loop momentum"),
+            (q(0, Atom::num(5)) * q(1, Atom::num(5)), "repeated"),
+            (function!(S.p, 1, 7) * q(1, Atom::num(7)), "index the caller does not own"),
+        ] {
+            let error = check_caller_value(&value).unwrap_err();
+            assert!(error.contains(why), "{value}: {error}");
+        }
+        for value in [
+            dot(0, 0).pow(Atom::num(-1)) * q(0, Atom::num(3)),
+            (dot(0, 0) + dot(0, 1)).pow(Atom::num(-2)),
+            q(0, Atom::num(3)) * q(1, Atom::num(4)) + dot(0, 1) * function!(symbol!(names::METRIC), slot(names::MINK, &dim, Atom::num(3)), slot(names::MINK, &dim, Atom::num(4))),
+        ] {
+            assert!(check_caller_value(&value).is_ok(), "{value}");
+        }
+    }
+}

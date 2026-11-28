@@ -1432,7 +1432,7 @@ pub(super) fn attempt_evaluate(
     let finished = if !finish {
         Ok(value_back)
     } else {
-        RStarIntegrand::finish_tensor(value_back, id)
+        RStarIntegrand::finish_record_value(value_back, id)
     };
     let finished = match finished {
         Ok(finished) => finished,

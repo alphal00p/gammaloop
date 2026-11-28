@@ -4279,14 +4279,66 @@ impl RStarIntegrand {
 
     /// Use exactly the ordinary R operation's tensor and dimension restoration.
     pub fn finish_tensor(expression: Atom, unique_id: usize) -> Result<Atom> {
-        // lane nocontract: a value without repeated or dummy indices (every
-        // record value vakint returns, census `route:record_value:*`) is only
+        // lane nocontract: a value without repeated or dummy indices is only
         // REASSEMBLED here (notation, canonical form, d = 4 - 2 eps): counted
         // as `gl_reassembly`; anything else stays a GammaLoop-side contraction
+        // (the record route's values take finish_record_value instead)
         if super::uncontracted::record_value_shape(&expression) != "dummy" {
             return idenso::strict::as_reassembly(|| Self::finish_tensor_inner(expression, unique_id));
         }
         Self::finish_tensor_inner(expression, unique_id)
+    }
+
+    /// THE FINISH OF A RECORD VALUE (lane-stages/cr2 on lane-sites4's
+    /// finding, INBOX 185/190): vakint returns a record's value and the
+    /// structures of its linear form CLOSED (its own metrics renamed into the
+    /// caller's slots, external dots as dots; vakint's check_caller_value), so
+    /// nothing is contracted here: only the notation is restored, and that
+    /// nothing is left to fold is asserted. A value with a repeated or dummy
+    /// index is refused (the record finish refuses it before, error:value_dummy).
+    pub fn finish_record_value(expression: Atom, unique_id: usize) -> Result<Atom> {
+        ensure!(
+            super::uncontracted::record_value_shape(&expression) != "dummy",
+            "finish_record_value: a record value with a repeated or dummy index ({} bytes); vakint returns values closed",
+            expression.as_view().get_byte_size()
+        );
+        Self::restore_notation(expression, unique_id)
+    }
+
+    /// The notation of a value vakint returned, restored: compact external
+    /// scalar products, vakint's dot notation opened, the numerator's momenta
+    /// and indices restored, `d = 4 - 2 eps`; refused (fail closed) when the
+    /// value holds anything to contract: a loop momentum, a repeated or dummy
+    /// index or an indexed tensor inside a power after the
+    /// restore (a metric of vakint's notation restored onto a caller tensor's
+    /// index shows as such a repeated index).
+    fn restore_notation(expression: Atom, unique_id: usize) -> Result<Atom> {
+        let _stage = StageSpan::new("gamma.tensor_restoration");
+        ensure!(
+            !expression.contains_symbol(S.k),
+            "finish_tensor: a value with a loop momentum left ({} bytes); vakint integrates every loop momentum",
+            expression.as_view().get_byte_size()
+        );
+        let minkowski = Minkowski {}.new_rep(GS.dim).to_symbolic([]);
+        let expression = expression
+            .replace(function!(
+                S.dot,
+                function!(S.p, W_.i_),
+                function!(S.p, W_.j_)
+            ))
+            .with(function!(
+                SPENSO_TAG.dot,
+                function!(S.p, W_.i_, &minkowski),
+                function!(S.p, W_.j_, &minkowski)
+            ));
+        let indexed = Vakint::convert_from_dot_notation(expression.as_view());
+        let restored = Integrated::restore_numerator(indexed, unique_id);
+        ensure!(
+            super::uncontracted::record_value_shape(&restored) != "dummy",
+            "finish_tensor: the value holds something to contract after its notation is restored ({} bytes): a repeated or dummy index, or an indexed tensor inside a power; vakint returns values closed",
+            restored.as_view().get_byte_size()
+        );
+        Ok(Integrated::dimensionally_regularized(&restored))
     }
 
     fn finish_tensor_inner(expression: Atom, unique_id: usize) -> Result<Atom> {
@@ -4860,6 +4912,42 @@ mod tests {
             function!(S.dot, function!(S.k, 1), function!(S.p, 0)).pow(-1),
         ] {
             assert!(RStarIntegrand::finish_tensor(invalid, 9912).is_err());
+        }
+        Ok(())
+    }
+
+    /// The record route's finish (lane-stages/cr2, INBOX 185/190): a closed
+    /// value has its notation restored as finish_tensor restores it (the
+    /// external scalar denominators stay compact), and a value holding
+    /// something to contract is refused, not folded.
+    #[test]
+    fn finish_record_value_restores_notation_and_refuses_what_it_would_fold() -> Result<()> {
+        use crate::uv::rstar::tests::assert_same_counterterm;
+
+        test_initialise()?;
+        let minkowski = Minkowski {}.new_rep(GS.dim);
+        let mu = minkowski.to_symbolic([Atom::var(symbol!("rstar_scalar_exit::mu"))]);
+        let nu = minkowski.to_symbolic([Atom::var(symbol!("rstar_scalar_exit::nu"))]);
+        let spectator = function!(ETS.metric, &mu, &nu);
+        let source = |a, b| function!(S.dot, function!(S.p, a), function!(S.p, b));
+        for input in [
+            source(0, 0).pow(-1),
+            source(0, 1).pow(-2),
+            (source(0, 0) + source(0, 1)).pow(-2),
+        ] {
+            let expected = RStarIntegrand::finish_tensor(input.clone() * &spectator, 9921)?;
+            let actual = RStarIntegrand::finish_record_value(input * &spectator, 9922)?;
+            assert_same_counterterm(&actual, &expected)?;
+        }
+        let alpha = minkowski.to_symbolic([Atom::var(symbol!("rstar_scalar_exit::alpha"))]);
+        for invalid in [
+            function!(S.p, 0, 77).pow(-1),
+            function!(S.dot, function!(S.k, 1), function!(S.p, 0)).pow(-1),
+            // a metric of vakint's notation on a caller tensor's index: a fold
+            function!(S.g, Atom::var(symbol!("rstar_scalar_exit::alpha")), Atom::var(symbol!("rstar_scalar_exit::mu")))
+                * function!(ETS.metric, &alpha, &nu),
+        ] {
+            assert!(RStarIntegrand::finish_record_value(invalid, 9923).is_err());
         }
         Ok(())
     }
