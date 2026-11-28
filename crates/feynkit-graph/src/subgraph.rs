@@ -30,9 +30,10 @@ impl FeynmanDiagram {
     /// vertex are rejected rather than assigned to an arbitrary leg.
     ///
     /// A proper region has unit overall factor, numerator prefactor, projector
-    /// and symmetry factor, and does not inherit whole-diagram cuts. Selecting
-    /// every half-edge and isolated vertex returns an exact independent clone,
-    /// including the original routing and global metadata.
+    /// and symmetry factor, and does not inherit whole-diagram physical or
+    /// spectator cuts: it is never selection-only. Selecting every half-edge
+    /// and isolated vertex returns an exact independent clone, including the
+    /// original routing, global metadata and any selection-only state.
     pub fn excise(
         &self,
         subgraph: &SuBitGraph,
