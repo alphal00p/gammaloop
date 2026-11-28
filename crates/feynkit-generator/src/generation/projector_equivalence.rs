@@ -17,7 +17,10 @@ use super::*;
 /// state between its incoming leg and its outgoing copy.
 fn supplied_projector(generator: &Generator, graph: &GeneratedGraph, kind: GenerationType) -> Atom {
     let mut projector = Atom::one();
-    let externals = graph.externals().map(|(_, external, _)| external).collect::<Vec<_>>();
+    let externals = graph
+        .externals()
+        .map(|(_, external, _)| external)
+        .collect::<Vec<_>>();
     let incoming = externals
         .iter()
         .filter(|external| external.state == ExternalState::Incoming)
@@ -36,7 +39,10 @@ fn supplied_projector(generator: &Generator, graph: &GeneratedGraph, kind: Gener
         }
         if kind == GenerationType::CrossSection && external.state == ExternalState::Incoming {
             projector *= generator
-                .external_color_sum(external.particle, [external.index + incoming, external.index])
+                .external_color_sum(
+                    external.particle,
+                    [external.index + incoming, external.index],
+                )
                 .unwrap();
         }
     }

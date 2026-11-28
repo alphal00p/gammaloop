@@ -313,13 +313,18 @@ impl<'a> PartitionCheck<'a> {
                         _ => None,
                     };
                     if let Some(side) = side
-                        && incoming_on_left.replace(side).is_some_and(|old| old != side)
+                        && incoming_on_left
+                            .replace(side)
+                            .is_some_and(|old| old != side)
                     {
                         return None;
                     }
                     if is_ignored(index) {
                         let (_, vertex) = self.existing[index]?;
-                        if anchors[vertex].replace(endpoint).is_some_and(|old| old != endpoint) {
+                        if anchors[vertex]
+                            .replace(endpoint)
+                            .is_some_and(|old| old != endpoint)
+                        {
                             return None;
                         }
                     }

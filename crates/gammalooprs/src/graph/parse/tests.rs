@@ -2462,14 +2462,20 @@ fn many_rule_bindings(model: &crate::model::Model, graph: &Graph) -> ModelBindin
 fn runtime_dot_round_trip_keeps_many_distinct_standard_model_rules() {
     test_initialise().unwrap();
     let model = crate::utils::load_generic_model("sm");
-    let graph = Graph::from_dot(MANY_RULE_AMPLITUDE, &model).unwrap().remove(0);
+    let graph = Graph::from_dot(MANY_RULE_AMPLITUDE, &model)
+        .unwrap()
+        .remove(0);
     let expected = many_rule_bindings(&model, &graph);
     let rules = expected
         .0
         .values()
         .map(String::as_str)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(rules.len(), 10, "each vertex must bind a distinct rule: {rules:?}");
+    assert_eq!(
+        rules.len(),
+        10,
+        "each vertex must bind a distinct rule: {rules:?}"
+    );
     let exported = graph.dot_serialize(&crate::processes::DotExportSettings::default());
     assert!(
         !exported.contains("particle_id") && !exported.contains("vertex_rule_id"),

@@ -2038,7 +2038,9 @@ impl Generator {
         // FeynKit cross-section diagram needs one, so the graph is dropped here and counted in
         // `GenerationReport::spectator_only_count`; numerator filters have not run yet.
         if spectator_only {
-            resolved.spectator_only.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            resolved
+                .spectator_only
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             #[cfg(test)]
             cp_merge_diagnostic::record(|| json!({"stage": "reject", "reason": "spectator_only"}));
             return Ok(None);
@@ -3680,9 +3682,12 @@ impl ResolvedProcess {
     ) -> Result<BTreeMap<(ExternalState, ParticleId), i64>, GenerationError> {
         let mut sizes = BTreeMap::<_, usize>::new();
         for (_, external, _) in graph.externals() {
-            if self.symmetrizes_within_state(model.particle_by_id(external.particle)?, external.state)
+            if self
+                .symmetrizes_within_state(model.particle_by_id(external.particle)?, external.state)
             {
-                *sizes.entry((external.state, external.particle)).or_default() += 1;
+                *sizes
+                    .entry((external.state, external.particle))
+                    .or_default() += 1;
             }
         }
         sizes.retain(|_, size| *size > 1);
@@ -3748,14 +3753,16 @@ impl ResolvedProcess {
                 relabel.insert(external, ExternalNode { index, ..external });
             }
         }
-        Ok(Some(reduced.reframed(
-            &(0..reduced.n_vertices()).collect::<Vec<_>>(),
-            reduced
-                .edges()
-                .enumerate()
-                .map(|(edge, data)| (edge, false, data.particle)),
-            |external| relabel.get(&external).copied().unwrap_or(external),
-        )))
+        Ok(Some(
+            reduced.reframed(
+                &(0..reduced.n_vertices()).collect::<Vec<_>>(),
+                reduced
+                    .edges()
+                    .enumerate()
+                    .map(|(edge, data)| (edge, false, data.particle)),
+                |external| relabel.get(&external).copied().unwrap_or(external),
+            ),
+        ))
     }
 
     /// Whether a sewn graph and its mirror image, which exchanges the amplitude sides, are
