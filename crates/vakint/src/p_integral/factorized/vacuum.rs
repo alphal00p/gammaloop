@@ -193,7 +193,7 @@ fn momentum(value: &FactorizedNumerator, id: i64, index: Option<i64>) -> Option<
 }
 
 /// `(edge id, its mink argument)` of `Q(e, mink(D, ..))` / `Q(e, mink(D))`.
-fn momentum_parts(view: AtomView<'_>) -> Option<(i64, AtomView<'_>)> {
+pub(super) fn momentum_parts(view: AtomView<'_>) -> Option<(i64, AtomView<'_>)> {
     let AtomView::Fun(function) = view else {
         return None;
     };
