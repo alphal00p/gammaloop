@@ -3588,7 +3588,7 @@ impl<'a> Evaluation<'a> {
             .take()
             .ok_or_else(|| eyre!("an IR structure coefficient outside an IR correction"))?;
         let outcome = (|| -> Result<std::result::Result<(Atom, Atom), String>> {
-            let finished = RStarIntegrand::finish_tensor(structure.clone(), soft.id)?;
+            let finished = RStarIntegrand::finish_record_value(structure.clone(), soft.id)?;
             Ok(match &soft.closure {
                 None => Ok((Atom::num(1), finished)),
                 Some(boundary) => {
