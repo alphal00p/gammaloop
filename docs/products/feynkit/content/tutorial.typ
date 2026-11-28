@@ -139,8 +139,9 @@ Evaluating only retained graphs is exact after integration when observables and 
 respect beam exchange and beam helicities are summed or equal; exchange-fixed graphs are
 exact in every event. Fewer graphs need not lower the integration error: for
 $Z Z -> e^+ e^-$ it was 19 times larger at equal sample counts. For amplitudes,
-`Symmetrize.INITIAL` and `Symmetrize.FINAL` make the corresponding identical legs unlabelled,
-and the caller sums their permutations.
+`Symmetrize.INITIAL` and `Symmetrize.FINAL` make the corresponding identical legs unlabelled.
+Each retained orbit representative carries the order of their permutation group as its
+multiplicity, so the weights sum to those of the labelled diagrams.
 
 External states are validated in `Model.process`. Request restrictions resolve against the
 same model: allow clauses intersect, exclusions unite, and `.only_vertices([])` permits no
