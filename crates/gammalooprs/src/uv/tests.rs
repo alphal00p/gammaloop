@@ -39,6 +39,7 @@ use crate::settings::RuntimeSettings;
 use crate::settings::global::GenerationSettings;
 use crate::utils::load_generic_model;
 use symbolica::atom::{Atom, AtomCore};
+use symbolica::evaluate::InliningPolicy;
 use symbolica::{function, parse};
 
 #[test]
@@ -685,6 +686,62 @@ fn integrands_reject_conflicting_hidden_and_invalid_scalar_definitions() -> Resu
     assert_eq!(resolve(&function!(head, &scope, 2))?, Atom::num(3));
     assert!(resolve(&function!(head, &scope, 1)).is_err());
     assert_eq!(resolve(&function!(head, &scope, 2))?, Atom::num(3));
+    Ok(())
+}
+
+#[test]
+fn integrands_row_products_match_per_row_products_with_shared_stores() -> Result<(), eyre::Report> {
+    test_initialise()?;
+    let head = Integrands::scalar_symbol();
+    let parameter = symbol!("uv_scalar_test::row_parameter");
+    let p = Atom::var(parameter);
+    let scalar = |scope: Symbol, rhs: Atom| {
+        let scope = Atom::var(scope);
+        Arc::new(FnMapEntry {
+            lhs: function!(head, &scope, &p),
+            rhs,
+            args: vec![parameter.into()],
+            tags: vec![scope],
+            inlining: InliningPolicy::Always,
+            is_alias: false,
+        })
+    };
+    let shared = scalar(symbol!("uv_scalar_test::row_shared"), &p + Atom::one());
+    let own = scalar(symbol!("uv_scalar_test::row_own"), &p + Atom::num(2));
+    let frozen = scalar(symbol!("uv_scalar_test::row_frozen"), &p + Atom::num(3));
+    let conflict = Arc::new(FnMapEntry {
+        rhs: &p + Atom::num(4),
+        ..frozen.as_ref().clone()
+    });
+    let cut = CutCFFIndex::new_all_none();
+    let row = |value: i64, store: Vec<Arc<FnMapEntry>>| {
+        Integrands::from_iter([(cut, Atom::num(value))]).with_scalar_definitions(store)
+    };
+    let other = row(7, vec![Arc::clone(&frozen)])?;
+    // Two rows share one store through distinct handles; a third row differs.
+    let rows = [
+        row(2, vec![Arc::clone(&shared)])?,
+        row(3, vec![Arc::clone(&shared)])?,
+        row(5, vec![Arc::clone(&shared), own])?,
+    ];
+    let products = Integrands::zip_mul_rows(&rows, &other)?;
+    assert_eq!(products.len(), rows.len());
+    for (product, row) in products.iter().zip(&rows) {
+        assert_eq!(product, &row.zip_mul(&other)?);
+    }
+    assert!(
+        products[0]
+            .scalar_definitions()
+            .iter()
+            .zip(products[1].scalar_definitions())
+            .all(|(first, second)| Arc::ptr_eq(first, second))
+    );
+    assert_eq!(products[2].scalar_definitions().len(), 3);
+
+    // A conflicting store still fails, including after a shared store was merged.
+    let invalid = [rows[0].clone(), row(11, vec![conflict])?];
+    assert!(invalid[1].zip_mul(&other).is_err());
+    assert!(Integrands::zip_mul_rows(&invalid, &other).is_err());
     Ok(())
 }
 
