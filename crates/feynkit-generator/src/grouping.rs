@@ -911,8 +911,8 @@ pub(crate) fn group_diagrams_with_beam_images(
         }
         let sample_source = if compares_numerators {
             let routed = normalize_momentum_routing(diagram, &simplified).map_err(&color_error)?;
-            // A sewn diagram keyed by its external-flow reversal is compared at -k, in the
-            // frame of that key; exact and sampled comparisons both start from here.
+            // A sewn diagram keyed by its loop inversion is compared at -k, in the frame of
+            // that key; exact and sampled comparisons both start from here.
             if routed_denominator_frame(diagram, model, symmetrize_left_right)?.1 {
                 LoopRelabelling::inversion(diagram.loop_momentum_basis().loop_edges.len())
                     .apply(&routed, &[])
@@ -2087,42 +2087,45 @@ fn routed_denominators(
     Ok(routed_denominator_frame(diagram, model, symmetrize_left_right)?.0)
 }
 
-/// The [`routed_denominators`] key of a diagram, and whether it is the external-flow
-/// reversal of the diagram's own routing.
+/// The [`routed_denominators`] key of a diagram, and whether it is the loop inversion of the
+/// diagram's own routing.
 ///
-/// Up to the sign of each propagator momentum, which a quadratic denominator ignores,
-/// reversing every external flow is the loop inversion k -> -k. A diagram keyed by its
-/// reversal is therefore compared through its routed numerator at -k: equal samples
-/// then imply equal integrands, and the ratio is unchanged by the unit-Jacobian
-/// inversion of the diagram's own integral.
+/// The global left/right exchange of a sewn diagram reverses every external flow. Up to the
+/// sign of each propagator momentum, which an even denominator ignores, that reversal is the
+/// loop inversion k -> -k. A diagram keyed by its inversion is compared through its routed
+/// numerator at -k, so the key is the inversion itself: every loop coefficient negated, then
+/// the sign rule of each propagator class applied. Even classes are keyed alike either way;
+/// an oriented class keeps the sign that the inversion gives it. Equal samples then imply
+/// equal integrands, and the ratio is unchanged by the unit-Jacobian inversion of the
+/// diagram's own integral.
 fn routed_denominator_frame(
     diagram: &FeynmanDiagram,
     model: &Model,
     symmetrize_left_right: bool,
 ) -> Result<(RoutedDenominators, bool), GroupingError> {
     let propagators = RoutedPropagators::of(diagram, model)?;
-    // Propagator denominators are even in their momentum.
-    let even = |edges: Vec<RoutedPropagator>| {
-        let mut even = edges
+    // Each momentum under the sign rule of its propagator class.
+    let keyed = |edges: Vec<RoutedPropagator>| {
+        let mut keyed = edges
             .into_iter()
             .map(|(color, loops, external)| {
                 let (loops, external) = color.matched(loops, external);
                 (color, loops, external)
             })
             .collect::<RoutedDenominators>();
-        even.sort();
-        even
+        keyed.sort();
+        keyed
     };
-    let routed = even(propagators.edges.clone());
+    let routed = keyed(propagators.edges.clone());
     if !(symmetrize_left_right && is_sewn(diagram)) {
         return Ok((routed, false));
     }
-    let reversed = even(
+    let reversed = keyed(
         propagators
             .edges
             .into_iter()
             .map(|(color, loops, external)| {
-                (color, loops, external.into_iter().map(Neg::neg).collect())
+                (color, loops.into_iter().map(Neg::neg).collect(), external)
             })
             .collect(),
     );
@@ -8190,6 +8193,99 @@ mod tests {
             assert_eq!(grouped.groups.len(), 1);
             assert_eq!(grouped.groups[0].members.len(), 2);
             assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
+        }
+    }
+
+    #[test]
+    fn sewn_reversal_keeps_oriented_loop_lines_apart() {
+        // The sewn reversal is compared through
+        // the loop inversion k -> -k of the numerator, which also inverts the loop-basis line.
+        // With the oriented propagator D(q) = q^2 - M^2 + M q on that line, the reversed bubble
+        // with numerator `1 - k.p` has D(-k) after the inversion, where the bubble `1 + k.p`
+        // has D(k): the two integrands differ and must keep different keys.
+        let oriented = Arc::new(model_with_propagators(
+            r#"{"name":"phi_prop","particle":"phi","numerator":"1","denominator":"(UFO::{}::P(UFO::{}::idx(1,1)))^2+-1*UFO::{}::M^2+UFO::{}::M*UFO::{}::P(UFO::{}::idx(1,1))"}"#,
+        ));
+        assert!(matches!(
+            PropagatorClass::of(&oriented, particle(&oriented, 25)).unwrap(),
+            PropagatorClass::Denominator(_, false)
+        ));
+        let sampled = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..Default::default()
+        };
+        for options in [sampled, exact_options()] {
+            let a = sewn_parity_bubble(&oriented, "a", false, 1);
+            let b = sewn_parity_bubble(&oriented, "b", true, -1);
+            let grouped = group_diagrams(
+                vec![
+                    DiagramPair::Shared(a.clone()),
+                    DiagramPair::Shared(b.clone()),
+                ],
+                &oriented,
+                &Grouping::UpToScalar(options),
+                true,
+                &Run::default(),
+                false,
+                DiagramLabels::default(),
+            )
+            .unwrap();
+            assert_eq!(grouped.groups.len(), 2);
+            assert_ne!(
+                routed_denominators(&a, &oriented, true).unwrap(),
+                routed_denominators(&b, &oriented, true).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn sewn_reversal_keeps_every_oriented_line_apart() {
+        // Variants: the oriented propagator on the shifted line
+        // only (the N line, which carries the external momentum), and on both lines. The loop
+        // inversion of the reversed bubble reverses each oriented line against the bubble's, so
+        // the reversal has another key and stays apart for either numerator sign, in sampled
+        // and in exact mode. The identical bubble shares the key and groups.
+        let phi = r#"{"name":"phi_prop","particle":"phi","numerator":"1","denominator":"(UFO::{}::P(UFO::{}::idx(1,1)))^2+-1*UFO::{}::M^2+UFO::{}::M*UFO::{}::P(UFO::{}::idx(1,1))"}"#;
+        let eta = r#"{"name":"eta_prop","particle":"eta","numerator":"1","denominator":"(UFO::{}::P(UFO::{}::idx(1,1)))^2+-1*UFO::{}::N^2+UFO::{}::N*UFO::{}::P(UFO::{}::idx(1,1))"}"#;
+        let sampled = GraphGroupingOptions {
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..Default::default()
+        };
+        for propagators in [eta.to_owned(), format!("{phi},{eta}")] {
+            let oriented = Arc::new(model_with_propagators(&propagators));
+            assert!(matches!(
+                PropagatorClass::of(&oriented, particle(&oriented, 45)).unwrap(),
+                PropagatorClass::Denominator(_, false)
+            ));
+            let a = sewn_parity_bubble(&oriented, "a", false, 1);
+            for (reverse, sign) in [(true, -1), (true, 1), (false, 1)] {
+                let b = sewn_parity_bubble(&oriented, "b", reverse, sign);
+                let case = format!("{propagators}, reversed: {reverse}, sign: {sign}");
+                assert_eq!(
+                    routed_denominators(&a, &oriented, true).unwrap()
+                        == routed_denominators(&b, &oriented, true).unwrap(),
+                    !reverse,
+                    "{case}"
+                );
+                for options in [sampled.clone(), exact_options()] {
+                    let grouped = group_diagrams(
+                        vec![
+                            DiagramPair::Shared(a.clone()),
+                            DiagramPair::Shared(b.clone()),
+                        ],
+                        &oriented,
+                        &Grouping::UpToScalar(options),
+                        true,
+                        &Run::default(),
+                        false,
+                        DiagramLabels::default(),
+                    )
+                    .unwrap();
+                    assert_eq!(grouped.groups.len(), if reverse { 2 } else { 1 }, "{case}");
+                }
+            }
         }
     }
 
