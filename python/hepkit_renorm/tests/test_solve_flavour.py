@@ -272,3 +272,84 @@ def test_order_entries(ctx, brst, singular, restoring):
     assert set(entries) >= {"deltaS1", "DeltaS1", "bd_DeltaS1"}
     text = entries["DeltaS1"].laurent[0].expr.to_canonical_string()
     assert "y_a" in text and "y_b" in text
+
+
+def test_diagonal_reduction_helper_on_the_tree_action(sm):
+    """``flavour_reduction.compare`` (used by the three-family gate of ``DeltaS``): the three-family ``S_0`` on
+    diagonal Yukawa matrices equals the one-family ``S_0`` per family on every class with fermion legs; a wrong
+    one-family Yukawa coupling is detected in its classes."""
+    from flavour_reduction import compare
+
+    sm3 = builtin_model("sm")
+    s3, s1 = BRST(sm3).action, BRST(sm).action
+    classes = [c for c in s3.leg_classes() if any(sm3.fields[n].kind in ("fermion", "fermion_bar") for n in c)]
+    scalars = {"g_s": 2, "g": 3, "gp": 5, "lambda": 7, "m2": 11, "xi": 1}
+    fams = [{"y_u": 3, "y_d": 5, "y_e": 7}, {"y_u": 11, "y_d": 13, "y_e": 17}, {"y_u": 19, "y_d": 23, "y_e": 29}]
+    assert compare(sm, sm3, s1, s3, classes, scalars, fams) == []
+    yu = sm.param("y_u")
+    wrong = LocalFunctional.integrate(s1.map_coefficients(lambda c: c.replace(yu, 2 * yu).expand()))
+    assert compare(sm, sm3, wrong, s3, classes, scalars, fams) == [("Q", "Ubar", "H"), ("Qbar", "U", "Hdag")]
+
+
+def test_literature_dictionary_at_one_family(golden_counterterms):
+    """The general one-loop formulas with the dictionary of ``literature_rge`` reproduce the report's beta functions
+    at one family (the dictionary is verified before it is used for three families)."""
+    import random
+
+    from literature_rge import P, sm_one_loop
+
+    report = golden_counterterms["delta_S"]["beta_functions"]["beta_times_16pi2"]
+    rng = random.Random(3)
+    for _ in range(2):
+        v = {k: rng.randrange(2, 1000) for k in ("g_s", "g", "gp", "lambda", "m2", "y_u", "y_d", "y_e")}
+        env = {k.replace("lambda", "lam"): Fraction(x) for k, x in v.items()}
+        y = {k: np.array([[v[k]]], dtype=object) for k in ("y_u", "y_d", "y_e")}
+        lit = sm_one_loop(1, y, y, v["g_s"], v["g"], v["gp"], v["lambda"], v["m2"])
+        assert lit["tensor_consistent"]
+        for key, text in report.items():
+            name = key.replace("g'", "gp").replace("m^2", "m2")
+            want = eval(text.replace("^", "**").replace("lambda", "lam"), {}, env)
+            got = lit["conj:" + name][0, 0] if name.startswith("y_") else lit[name]
+            assert int(got) % P == want.numerator % P * pow(want.denominator, P - 2, P) % P, name
+
+
+def test_literature_matrix_beta_functions_of_the_design_note():
+    """The three-family matrix beta functions stated in DESIGN.md sec. 11 equal the general formulas (exact, random
+    independent matrices and conjugates)."""
+    from literature_rge import P, frac, mm, sm_one_loop
+
+    rng = np.random.default_rng(5)
+    nf = 3
+    y = {k: rng.integers(1, 1000, size=(nf, nf)).astype(object) for k in ("y_u", "y_d", "y_e")}
+    yb = {k: rng.integers(1, 1000, size=(nf, nf)).astype(object) for k in ("y_u", "y_d", "y_e")}
+    gs, g, gp, lam, m2 = 3, 5, 7, 11, 13
+    lit = sm_one_loop(nf, y, yb, gs, g, gp, lam, m2)
+    # conj(beta_y) is the formula with y -> conj(y), y^dag -> y^T
+    u, ud, d, dd, e, ed = yb["y_u"], y["y_u"].T, yb["y_d"], y["y_d"].T, yb["y_e"], y["y_e"].T
+    y2 = (3 * np.trace(mm(u, ud)) + 3 * np.trace(mm(d, dd)) + np.trace(mm(e, ed))) % P
+    bu = (
+        frac(3, 2) * mm((mm(u, ud) - mm(d, dd)) % P, u)
+        + y2 * u
+        - (8 * gs**2 + frac(9, 4) * g**2 + frac(17, 12) * gp**2) * u
+    )
+    bd = (
+        frac(3, 2) * mm((mm(d, dd) - mm(u, ud)) % P, d)
+        + y2 * d
+        - (8 * gs**2 + frac(9, 4) * g**2 + frac(5, 12) * gp**2) * d
+    )
+    be = frac(3, 2) * mm(e, ed, e) + y2 * e - (frac(9, 4) * g**2 + frac(15, 4) * gp**2) * e
+    t4 = (3 * np.trace(mm(u, ud, u, ud)) + 3 * np.trace(mm(d, dd, d, dd)) + np.trace(mm(e, ed, e, ed))) % P
+    bl = (
+        24 * lam**2
+        + 4 * lam * y2
+        - 2 * t4
+        - 3 * lam * (3 * g**2 + gp**2)
+        + frac(3, 8) * (2 * g**4 + (g**2 + gp**2) ** 2)
+    )
+    bm = m2 * (12 * lam + 2 * y2 - frac(9, 2) * g**2 - frac(3, 2) * gp**2)
+    for ours, name in ((bu, "conj:y_u"), (bd, "conj:y_d"), (be, "conj:y_e")):
+        assert not np.any((ours - lit[name]) % P), name
+    assert (bl - lit["lambda"]) % P == 0 and (bm - lit["m2"]) % P == 0
+    assert lit["g_s"] == (-(gs**3) * (11 - frac(4, 3) * nf)) % P
+    assert lit["g"] == (-(g**3) * (frac(22, 3) - frac(4, 3) * nf - frac(1, 6))) % P
+    assert lit["gp"] == (gp**3 * (frac(20, 9) * nf + frac(1, 6))) % P
