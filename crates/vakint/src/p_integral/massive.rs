@@ -3093,10 +3093,15 @@ impl MassiveClosure {
                             (Outcome::Rows, String::new())
                         };
                         let zero_input = matches!(outcome, Outcome::Zero(ZeroReason::ZeroInput));
+                        // a nonzero input whose rows all cancel (e.g. the two
+                        // spellings of Q², Channel::canonical) has no channel
+                        // left to carry its precision witness: its truncated
+                        // tail still multiplies the cut's integral
+                        let cancelled = lowered.folded.is_empty() && matches!(outcome, Outcome::Rows);
                         builder.record(InputPath::unit(index), outcome, None, detail)?;
                         let (closure, head, folded) = lowered.into_parts();
                         let context = TerminalContext::closure(&closure, head);
-                        if zero_input {
+                        if zero_input || cancelled {
                             builder.witness_zero_input(
                                 context.clone(),
                                 terms,
