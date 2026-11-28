@@ -5447,7 +5447,7 @@
           "type": "boolean"
         },
         "compare_canonized_numerator": {
-          "description": "Compare canonicalized numerators in addition to graph topology when grouping.",
+          "description": "Compare canonicalized numerators in addition to graph topology when grouping. Pairs\nthat this comparison does not match are still compared at the numerical samples.",
           "type": [
             "boolean",
             "null"
@@ -5610,7 +5610,7 @@
           }
         },
         "number_of_samples_for_numerator_comparisons": {
-          "description": "Number of phase-space samples used to decide whether two numerators are equivalent.",
+          "description": "Number of phase-space samples used to decide whether two numerators are equivalent\n(default 5). Scalar rescaling requires at least two: with one sample any two nonzero\nnumerators look proportional. Sign and identical grouping accept one with a warning.",
           "type": [
             "integer",
             "null"

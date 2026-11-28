@@ -31,9 +31,12 @@ use symbolica::atom::{Atom, AtomCore};
 )]
 pub struct GraphGroupingOptions {
     pub numerical_sample_seed: u16,
+    /// Points at which numerators are compared; see [`Grouping::validate_sample_count`].
     pub number_of_numerical_samples: usize,
     pub differentiate_particle_masses_only: bool,
     pub fully_numerical_substitution: bool,
+    /// Compare canonicalized numerators first. Pairs they do not match are still compared at
+    /// the numerical samples.
     pub check_canonical_numerator: bool,
     /// Reuse external wavefunction samples for the two sides of a sewn state.
     pub symmetric_polarizations: bool,
@@ -72,6 +75,82 @@ pub enum Grouping {
     UpToScalar(GraphGroupingOptions),
 }
 impl_borrow_decode!(Grouping);
+
+impl Grouping {
+    /// Check that the numerical samples can certify the requested relation.
+    ///
+    /// Numerators not matched by the optional canonical comparison are compared at the
+    /// numerical samples, so without canonical comparison at least one sample is required.
+    /// Scalar rescaling accepts a pair whose sample ratio is the same at every sample. A
+    /// fully contracted sample is a single number, so with one sample any two nonzero
+    /// numerators would pass: that mode requires two samples whenever it compares any,
+    /// canonical comparison included.
+    ///
+    /// ```
+    /// use feynkit_generator::{GenerationError, GraphGroupingOptions, Grouping};
+    /// let one_sample = GraphGroupingOptions {
+    ///     number_of_numerical_samples: 1,
+    ///     ..GraphGroupingOptions::default()
+    /// };
+    /// assert!(Grouping::UpToSign(one_sample.clone()).validate_sample_count().is_ok());
+    /// assert!(matches!(
+    ///     Grouping::UpToScalar(one_sample).validate_sample_count(),
+    ///     Err(GenerationError::SingleSampleScalarRescaling)
+    /// ));
+    /// ```
+    ///
+    /// # Errors
+    /// [`GenerationError::InvalidNumericalSampleCount`] for a sampled mode without samples or
+    /// canonical comparison, and [`GenerationError::SingleSampleScalarRescaling`] for scalar
+    /// rescaling with one sample.
+    pub fn validate_sample_count(&self) -> Result<(), GenerationError> {
+        let (options, scalar) = match self {
+            Grouping::None => return Ok(()),
+            Grouping::Identical(options) | Grouping::UpToSign(options) => (options, false),
+            Grouping::UpToScalar(options) => (options, true),
+        };
+        match options.number_of_numerical_samples {
+            0 if !options.check_canonical_numerator => {
+                Err(GenerationError::InvalidNumericalSampleCount)
+            }
+            1 if scalar => Err(GenerationError::SingleSampleScalarRescaling),
+            _ => Ok(()),
+        }
+    }
+
+    /// The warning for identical or sign grouping that certifies pairs by a single numerical
+    /// sample, or `None` when the sample count needs no warning.
+    ///
+    /// Generation accepts that setting, unlike scalar rescaling with one sample: one sample
+    /// still requires equal or opposite values, but cannot tell an identity from a coincidence
+    /// at that point. Callers present the warning.
+    ///
+    /// ```
+    /// use feynkit_generator::{GraphGroupingOptions, Grouping};
+    /// let one_sample = GraphGroupingOptions {
+    ///     number_of_numerical_samples: 1,
+    ///     ..GraphGroupingOptions::default()
+    /// };
+    /// assert!(Grouping::UpToSign(one_sample).single_sample_warning().is_some());
+    /// let default = Grouping::UpToSign(GraphGroupingOptions::default());
+    /// assert!(default.single_sample_warning().is_none());
+    /// ```
+    pub fn single_sample_warning(&self) -> Option<&'static str> {
+        match self {
+            Grouping::Identical(options) | Grouping::UpToSign(options)
+                if options.number_of_numerical_samples == 1 =>
+            {
+                Some(
+                    "numerator grouping compares a single numerical sample: it accepts only equal or opposite numerators, but cannot tell an identity from a coincidence at that point; use at least two samples",
+                )
+            }
+            Grouping::None
+            | Grouping::Identical(_)
+            | Grouping::UpToSign(_)
+            | Grouping::UpToScalar(_) => None,
+        }
+    }
+}
 
 /// An explicit unrestricted or inclusive interval. A missing upper bound means infinity.
 #[derive(
