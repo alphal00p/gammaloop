@@ -2917,10 +2917,66 @@ fn compare_atoms(
     // softly: a quotient outside that domain, such as one with a decimal model
     // coupling, is kept as it is.
     Ok(Some(if cancels_polynomially(ratio.as_view()) {
-        ratio.cancel()
+        canonical_ratio_content(&ratio.cancel())
     } else {
         ratio
     }))
+}
+
+/// Writes a cancelled ratio with canonical numerical content. A quotient of sampled
+/// numerators can keep a constant of the samples in both its numerator and denominator
+/// polynomials, and a sign that follows the order of the variables. Every sum among its
+/// factors is therefore divided by the coefficient of its term of greatest monomial, in the
+/// canonical (registration-independent) form, and these coefficients, raised to the integer
+/// powers of their sums, are collected in the numerical factor. The value is unchanged.
+fn canonical_ratio_content(ratio: &Atom) -> Atom {
+    let normalize = |sum: AtomView<'_>| {
+        let AtomView::Add(terms) = sum else {
+            return None;
+        };
+        let split = |term: AtomView<'_>| match term {
+            AtomView::Num(_) => (term.to_owned(), Atom::one()),
+            AtomView::Mul(product) => product.iter().fold(
+                (Atom::one(), Atom::one()),
+                |(coefficient, monomial), factor| {
+                    if matches!(factor, AtomView::Num(_)) {
+                        (coefficient * factor.to_owned(), monomial)
+                    } else {
+                        (coefficient, monomial * factor.to_owned())
+                    }
+                },
+            ),
+            _ => (Atom::one(), term.to_owned()),
+        };
+        let (scale, _) = terms
+            .iter()
+            .map(split)
+            .max_by_key(|(_, monomial)| monomial.to_canonical_string())?;
+        Some(((sum.to_owned() / &scale).expand_num(), scale))
+    };
+    let factors = match ratio.as_view() {
+        AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+        other => vec![other],
+    };
+    let mut content = Atom::one();
+    let mut rest = Atom::one();
+    for factor in factors {
+        let (base, exponent) = match factor {
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                (base, i64::try_from(exponent).ok())
+            }
+            other => (other, Some(1)),
+        };
+        match (exponent, normalize(base)) {
+            (Some(exponent), Some((sum, scale))) => {
+                content = content * scale.pow(Atom::num(exponent));
+                rest = rest * sum.pow(Atom::num(exponent));
+            }
+            _ => rest = rest * factor.to_owned(),
+        }
+    }
+    content * rest
 }
 
 /// Writes every power of a positive rational with a fractional exponent as powers of primes
@@ -6747,6 +6803,42 @@ mod tests {
         assert_eq!(
             ratio(["M^2-N^2", "3*(M+N)"], ["M-N", "3"]),
             test_atom("M+N")
+        );
+    }
+
+    #[test]
+    fn sampled_ratios_do_not_keep_constants_of_the_samples() {
+        // Two numerators whose ratio 3*M^2/(M-N)^2 shares no polynomial factor: the sampled
+        // quotient keeps the samples' common constant in its numerator and denominator,
+        // which cancellation alone does not remove. The stored ratio must not depend on it.
+        let model = model();
+        let numerator = |samples: &[String]| PreparedNumerator {
+            exact: SymbolicTensor::infer(Atom::one()).unwrap(),
+            sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
+            samples: samples
+                .iter()
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .collect(),
+        };
+        let ratio = |constants: [&str; 2]| {
+            compare(
+                &numerator(&constants.map(|c| format!("({c})*3*M^2"))),
+                &numerator(&constants.map(|c| format!("({c})*(M^2-2*M*N+N^2)"))),
+                ComparisonMode::UpToScalar,
+                &GraphGroupingOptions::default(),
+                &scalar_names(&model),
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let expected = canonical_ratio_content(&test_atom("3*M^2*(M^2-2*M*N+N^2)^(-1)"));
+        assert_eq!(ratio(["-629-278𝑖", "2-5𝑖"]), expected);
+        assert_eq!(ratio(["-715-136𝑖", "7+𝑖"]), expected);
+        assert_eq!(expected, test_atom("3*M^2*(M^2-2*M*N+N^2)^(-1)"));
+        // A sum and its negative are written alike, whichever variable leads.
+        assert_eq!(
+            canonical_ratio_content(&test_atom("(-1*N^2+M^2)*-1*M^(-2)")),
+            canonical_ratio_content(&test_atom("(-1*M^2+N^2)*M^(-2)"))
         );
     }
 
