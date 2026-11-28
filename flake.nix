@@ -231,6 +231,7 @@
         allChecks
         hestiaChecks
         mainTestChecks
+        validationTestChecks
         gammaloop-cli
         clinnet-cli
         gammaloop-python-module
@@ -402,6 +403,9 @@
       hydraJobs = hestiaChecks;
 
       hydraJobsMain = mainTestChecks;
+
+      # Scheduled validations outside the main push matrix; see docs/architecture/ci.typ.
+      hydraJobsValidation = validationTestChecks;
 
       # Keep `packages.${system}` focused on user-facing CLIs, CI `onlyBuild`
       # jobs, and workflow/docs-referenced outputs so `nix-ci-eval` avoids
