@@ -261,7 +261,7 @@ pub struct SpecArgs {
     #[arg(long = "n-cut-spectators", short = 'S', num_args = 2)]
     pub n_cut_spectators: Option<Vec<usize>>,
 
-    /// Permit external fermion permutations when identifying equivalent amplitudes.
+    /// Permit permutations of external fermions and ghosts when identifying equivalent amplitudes.
     #[arg(
         long = "allow-symmetrization-of-external-fermions-in-amplitudes",
         alias = "symferm"

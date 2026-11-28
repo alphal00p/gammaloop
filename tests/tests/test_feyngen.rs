@@ -772,6 +772,49 @@ fn grouping_keeps_the_weight_of_massive_multi_loop_requests() -> Result<()> {
 }
 
 #[test]
+fn amplitude_ghost_symmetrization_needs_the_external_fermion_opt_in() -> Result<()> {
+    let _serial_guard = SERIAL_TEST_LOCK.lock();
+    let test_name = "amplitude_ghost_symmetrization_needs_the_external_fermion_opt_in";
+    let mut cli = get_test_cli(
+        Some("sm_load.toml".into()),
+        get_tests_workspace_path().join(test_name),
+        Some(test_name.to_string()),
+        true,
+    )?;
+    // Two tree-level attachments of opposite Grassmann sign. As on main,
+    // identical external ghosts are permuted only with the external-fermion
+    // opt-in, which also drops the external ordering sign.
+    let process = "ghG ghG > ghG ghG | g ghG QED==0 [{0}] --numerator-grouping no_grouping";
+    let opt_in = "--allow-symmetrization-of-external-fermions-in-amplitudes true";
+    let sides = "--symmetrize-initial-states true --symmetrize-final-states true";
+    let left_right = "--symmetrize-left-right-states true";
+    assert_snapshot!(feyngen_str(&mut cli, "amp", process, false)?, @"2 | 0 = 0");
+    assert_snapshot!(
+        feyngen_str(&mut cli, "amp", &format!("{process} {opt_in}"), false)?,
+        @"2 | 0 = 0"
+    );
+    assert_snapshot!(
+        feyngen_str(&mut cli, "amp", &format!("{process} {sides}"), false)?,
+        @"2 | 0 = 0"
+    );
+    assert_snapshot!(
+        feyngen_str(&mut cli, "amp", &format!("{process} {sides} {opt_in}"), false)?,
+        @"1 | 2 = 2"
+    );
+    // The amplitude left/right shorthand symmetrizes both sides.
+    assert_snapshot!(
+        feyngen_str(&mut cli, "amp", &format!("{process} {left_right}"), false)?,
+        @"2 | 0 = 0"
+    );
+    assert_snapshot!(
+        feyngen_str(&mut cli, "amp", &format!("{process} {left_right} {opt_in}"), false)?,
+        @"1 | 2 = 2"
+    );
+    clean_test(&cli.cli_settings.state.folder);
+    Ok(())
+}
+
+#[test]
 fn numerator_grouping_preserves_values_across_worker_counts() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
     use gammaloop_api::commands::inspect::Inspect;

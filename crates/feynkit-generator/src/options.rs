@@ -649,6 +649,8 @@ impl Cuts {
 pub struct Symmetrize {
     pub initial: bool,
     pub final_state: bool,
+    /// Include amplitude fermions and ghosts, the anticommuting legs, in the enabled
+    /// external-state symmetry classes. Cross-section symmetry does not use it.
     pub external_fermions: bool,
 }
 impl Symmetrize {

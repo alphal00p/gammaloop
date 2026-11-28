@@ -3709,13 +3709,18 @@ impl ResolvedProcess {
 
     /// Whether this amplitude leg is interchangeable with the other legs of its species and
     /// state, which then share one [`ExternalLabel::WithinState`] label.
+    ///
+    /// Commuting legs are eligible when their side is symmetrized. As on main, every
+    /// anticommuting field, Faddeev-Popov ghosts included, also needs the external-fermion
+    /// opt-in: exchanging Grassmann legs would otherwise merge oppositely signed attachments
+    /// into one orbit while their external ordering sign is kept.
     fn symmetrizes_within_state(&self, particle: &Particle, state: ExternalState) -> bool {
         self.generation_type == GenerationType::Amplitude
             && match state {
                 ExternalState::Incoming => self.symmetrize_initial,
                 ExternalState::Outgoing => self.symmetrize_final,
             }
-            && (!particle.is_fermion() || self.symmetrize_external_fermions)
+            && (!particle.is_anticommutating() || self.symmetrize_external_fermions)
     }
 
     /// The classes of at least two interchangeable amplitude legs of `graph`, each with the
