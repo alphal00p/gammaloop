@@ -4473,7 +4473,9 @@ mod tests {
         }
         state.save(temp.path(), true, false).unwrap();
         let manifest = load_state_manifest(temp.path()).unwrap();
-        assert_eq!(manifest.version, CURRENT_STATE_MANIFEST_VERSION);
+        // The load guard accepts only the current constant; pin its value so a
+        // layout bump must revisit this replay fixture.
+        assert_eq!(manifest.version, 24);
         assert!(manifest
             .ufo_print_symbols
             .contains(&"orphan_ufo_printer".to_owned()));
