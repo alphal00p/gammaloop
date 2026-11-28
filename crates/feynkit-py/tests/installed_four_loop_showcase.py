@@ -38,13 +38,16 @@ def main():
     selected["quark"] = next(
         i
         for i, diagram in enumerate(result.diagrams)
-        if diagram.name == "D2881" and counts[i] == {"d": 2, "g": 9}
+        if diagram.name == "D2762" and counts[i] == {"d": 2, "g": 9}
     )
-    selected["contract-regression"] = next(
-        i
-        for i, diagram in enumerate(result.diagrams)
-        if diagram.name == "D2830" and counts[i] == {"g": 10}
-    )
+    # The ten-gluon contraction regression uses its staged topology ID.
+    contract_id = "bec79f2acff2e6ad50d324cafe077610"
+    regression = [
+        i for i, diagram in enumerate(result.diagrams) if diagram.id == contract_id
+    ]
+    assert len(regression) == 1, f"expected one diagram with ID {contract_id}"
+    selected["contract-regression"] = regression[0]
+    assert counts[regression[0]] == {"g": 10}
     for label, index in selected.items():
         _, values = notebook.app.run(
             defs={
