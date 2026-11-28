@@ -257,7 +257,9 @@ pub struct SpecArgs {
     /// of graphs it stands for; this assumes observables, selectors and beam helicities
     /// symmetric under the exchange, and can raise the integration error at equal sample counts.
     /// With left/right symmetrization the weights inherit its deviations and can differ from
-    /// its total too.
+    /// its total too. A cross section with more than two incoming particles and a repeated
+    /// species is refused: no Lorentz transformation permutes those particles. This is an
+    /// intentional difference from GammaLoop main, which accepted the request.
     #[arg(long = "symmetrize-initial-states")]
     pub symmetrize_initial_states: Option<bool>,
     /// Identify amplitude graphs related by permutations of identical final-state particles;

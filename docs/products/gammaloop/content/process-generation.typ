@@ -150,7 +150,11 @@ names, IDs and LMB keys are errors. A pin mismatch reports where its diagram mov
 Generation flags control topology filters, loop ranges, cut blobs and spectators,
 symmetrization, and numerator-aware grouping. These choices are physics-significant. In
 particular, grouping can combine graph multiplicities and numerator ratios; external-fermion
-symmetrization requires the caller to retain the associated ordering signs. Run
+symmetrization requires the caller to retain the associated ordering signs. For a cross
+section, `--symmetrize-initial-states` exchanges its two identical beams. With more than two
+incoming particles and a repeated species, for example DIS `d d e-`, the request is refused,
+because no Lorentz transformation permutes those particles; this is an intentional difference
+from GammaLoop main, which accepted it. Run
 `generate help <mode>` before choosing filters to see the available aliases, defaults, values,
 and argument counts.
 
