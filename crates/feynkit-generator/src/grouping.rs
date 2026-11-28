@@ -2638,6 +2638,12 @@ fn compare_samples(
     {
         return Ok(None);
     }
+    // A scalar ratio read off one sample proves nothing: any two nonzero sampled numerators
+    // have one. It is accepted only when another sample confirms it. Identical and sign
+    // comparisons fix the ratio to +-1 and test it at every sample they have.
+    if matches!(mode, ComparisonMode::UpToScalar) && candidate.len().min(master.len()) < 2 {
+        return Ok(None);
+    }
     let mut first: Option<Atom> = None;
     for (candidate, master) in candidate.iter().zip(master) {
         if !InterfaceInference::additive_interfaces_match(candidate.structure(), master.structure())
@@ -6273,6 +6279,51 @@ mod tests {
     }
 
     #[test]
+    fn sampled_scalar_ratios_need_a_confirming_sample() {
+        let model = model();
+        let numerator = |samples: &[&str]| PreparedNumerator {
+            exact: SymbolicTensor::infer(Atom::one()).unwrap(),
+            sample_source: SymbolicTensor::infer(Atom::one()).unwrap(),
+            samples: samples
+                .iter()
+                .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
+                .collect(),
+        };
+        let options = GraphGroupingOptions::default();
+        let compare_in = |mode, candidate: &[&str], master: &[&str]| {
+            compare(
+                &numerator(candidate),
+                &numerator(master),
+                mode,
+                &options,
+                &scalar_names(&model),
+            )
+            .unwrap()
+        };
+        // One sample of two unrelated numerators has a quotient; it is no proportionality.
+        assert_eq!(compare_in(ComparisonMode::UpToScalar, &["3"], &["7"]), None);
+        assert_eq!(compare_in(ComparisonMode::UpToScalar, &["M"], &["M"]), None);
+        // A second sample confirms or refutes the ratio read off the first.
+        assert_eq!(
+            compare_in(ComparisonMode::UpToScalar, &["3", "6"], &["7", "14"]),
+            Some(test_atom("3/7"))
+        );
+        assert_eq!(
+            compare_in(ComparisonMode::UpToScalar, &["3", "6"], &["7", "13"]),
+            None
+        );
+        // Identical and sign comparisons test their fixed ratio at the one sample.
+        assert_eq!(
+            compare_in(ComparisonMode::Identical, &["M"], &["M"]),
+            Some(Atom::one())
+        );
+        assert_eq!(
+            compare_in(ComparisonMode::UpToSign, &["-M"], &["M"]),
+            Some(-Atom::one())
+        );
+    }
+
+    #[test]
     fn radical_ratios_are_stored_as_the_rationals_they_are() {
         // One coupling writes 1/sqrt(2) as (1/2)^(1/2), another as 2^(-1/2). Their quotient is
         // the rational 4/3; a census that evaluates the stored ratio needs it in that form.
@@ -6285,10 +6336,11 @@ mod tests {
                 .map(|value| SymbolicTensor::infer(test_atom(value)).unwrap())
                 .collect(),
         };
-        let ratio = |candidate, master| {
+        // The second sample is the first scaled by 2, which confirms the same ratio.
+        let ratio = |candidate: &str, master: &str| {
             compare(
-                &numerator(&[candidate]),
-                &numerator(&[master]),
+                &numerator(&[candidate, &format!("2*({candidate})")]),
+                &numerator(&[master, &format!("2*({master})")]),
                 ComparisonMode::UpToScalar,
                 &GraphGroupingOptions::default(),
                 &scalar_names(&model),
@@ -6349,8 +6401,8 @@ mod tests {
                 .collect(),
         };
         let ratio = compare(
-            &numerator(&["1.25*M*N"]),
-            &numerator(&["M"]),
+            &numerator(&["1.25*M*N", "2.5*M*N"]),
+            &numerator(&["M", "2*M"]),
             ComparisonMode::UpToScalar,
             &GraphGroupingOptions::default(),
             &scalar_names(&model),
@@ -6360,8 +6412,8 @@ mod tests {
         assert_eq!(ratio, test_atom("1.25*N"));
         // Rational quotients are still reduced.
         let ratio = compare(
-            &numerator(&["5/4*(M^2-N^2)"]),
-            &numerator(&["M-N"]),
+            &numerator(&["5/4*(M^2-N^2)", "5/2*(M^2-N^2)"]),
+            &numerator(&["M-N", "2*(M-N)"]),
             ComparisonMode::UpToScalar,
             &GraphGroupingOptions::default(),
             &scalar_names(&model),
