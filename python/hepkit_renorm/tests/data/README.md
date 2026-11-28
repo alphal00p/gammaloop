@@ -39,3 +39,9 @@ Stage D bases (generated 2026-11-28):
 | file | origin | content |
 |---|---|---|
 | `stage_a_one_family_bases.json` | generated on the integration branch `bmhv` (commit `33894917f`, stage A code) by `SCRATCHPAD/automation/stageD/bases/gen_names.py` (origin also in the file, key `_origin`) | the stage A names of Q (109), N (353) and the evanescent operators (8), the rank (84) and kernel (25) of the b-table and the derived kernel description; the one-generation regression target of `test_bases_flavour_sm.py` |
+
+Stage D solve (generated 2026-11-28):
+
+| file | origin | sha256 of the origin | content |
+|---|---|---|---|
+| `toy_flavour_order_data.json.gz` | `toy_flavour_order_data.json` of a driver run `renormalise("toy_flavour")` on branch `bmhv-flavour` (stage D solve agent, script `SCRATCHPAD/automation/stageD/solve/run_toy.py`; gzip -9 -n of a verbatim copy) | `6e1bde44cd50014e28f7d9bc11d58b8293be99c17fcaa5c71296875579c0e900` | the matched loop data of the two-generation toy: `C` (ghost-number-0 poles, `deltaS^(1) = C/(16 pi^2 eps)`) and `X_1`, canonical Symbolica strings; read by `test_solve_flavour.py` |
