@@ -1292,7 +1292,15 @@ fn prepare(
     // factor like any other, contracted with the rest
     for insertion in &value.insertions {
         let product = marked_lines(value, &(&insertion.coefficient * &insertion.factor), spec.edge)?;
-        network *= routed_factor(value, &product);
+        let routed = routed_factor(value, &product);
+        // a counterterm insertion that vanishes once routed (by momentum
+        // conservation at its vertex): the record is an exact zero (as in the
+        // pre-expanded network, closure/expanded.rs)
+        if routed.expand().is_zero() {
+            network = Atom::Zero;
+            break;
+        }
+        network *= routed;
     }
     let routing_seconds = started.elapsed().as_secs_f64();
     if let Ok(path) = std::env::var("VAKINT_CLOSURE_DUMP_NETWORK") {
