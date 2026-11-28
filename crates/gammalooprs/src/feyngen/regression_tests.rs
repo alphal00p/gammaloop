@@ -246,9 +246,7 @@ fn sm_dis() -> color_eyre::Result<crate::model::Model> {
 /// one payload, the defect the stack fixed by combining them.
 #[test]
 fn nlo_dis_cross_section_counts_match_main() -> color_eyre::Result<()> {
-    use feynkit_generator::{
-        CutAmplitude, NumeratorOptions, Orders, Range, Run, Symmetrize, Veto,
-    };
+    use feynkit_generator::{CutAmplitude, NumeratorOptions, Orders, Range, Run, Symmetrize, Veto};
     use std::collections::BTreeMap;
     use std::ops::RangeInclusive;
     use std::sync::Arc;
@@ -321,7 +319,11 @@ fn nlo_dis_cross_section_counts_match_main() -> color_eyre::Result<()> {
             ("main", Symmetrize::INITIAL, 0..=1),
             ("unsymmetrized", Symmetrize::default(), 0..=1),
             ("spectator-free", Symmetrize::INITIAL, 0..=0),
-            ("unsymmetrized, spectator-free", Symmetrize::default(), 0..=0),
+            (
+                "unsymmetrized, spectator-free",
+                Symmetrize::default(),
+                0..=0,
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -343,36 +345,48 @@ fn nlo_dis_cross_section_counts_match_main() -> color_eyre::Result<()> {
         let mut seen = BTreeMap::new();
         for diagram in built.diagrams() {
             let payload = (
-                diagram.numerator().unwrap().expression().to_canonical_string(),
+                diagram
+                    .numerator()
+                    .unwrap()
+                    .expression()
+                    .to_canonical_string(),
                 diagram.projector().expression().to_canonical_string(),
                 format!("{:?}", diagram.canonical_key()?),
             );
             if let Some(previous) = seen.insert(payload, diagram.name().unwrap().to_owned()) {
-                duplicates.push(format!("{name} ({label}): {previous} = {}", diagram.name().unwrap()));
+                duplicates.push(format!(
+                    "{name} ({label}): {previous} = {}",
+                    diagram.name().unwrap()
+                ));
             }
         }
         if index == 0 {
-            spectator_only.insert(name.clone(), built.report().spectator_only_count.to_string());
+            spectator_only.insert(
+                name.clone(),
+                built.report().spectator_only_count.to_string(),
+            );
             counts.insert(name, built.len());
         } else {
             fallbacks.insert(format!("{name} ({label})"), built.len());
         }
     }
-    eprintln!("DIS fallback counts: {fallbacks:?}\nDIS spectator-only (dropped): {spectator_only:?}");
+    eprintln!(
+        "DIS fallback counts: {fallbacks:?}\nDIS spectator-only (dropped): {spectator_only:?}"
+    );
     eprintln!("DIS counts: {counts:?}\nrefused: {refused:?}\nduplicate payloads: {duplicates:?}");
     let main = BTreeMap::<String, usize>::from(
-            [
-                ("d,e-", 6),
-                ("d~,e-", 6),
-                ("g,e-", 4),
-                ("d,d,e-", 12),
-                ("d~,d,e-", 12),
-                ("d~,d~,e-", 12),
-                ("d,g,e-", 11),
-                ("d~,g,e-", 11),
-                ("g,g,e-", 0),
-            ]
-            .map(|(name, count)| (name.to_owned(), count)),
+        [
+            ("d,e-", 6),
+            ("d~,e-", 6),
+            ("g,e-", 4),
+            ("d,d,e-", 12),
+            ("d~,d,e-", 12),
+            ("d~,d~,e-", 12),
+            ("d,g,e-", 11),
+            ("d~,g,e-", 11),
+            ("g,g,e-", 0),
+        ]
+        .map(|(name, count)| (name.to_owned(), count)),
     );
     // Every generated count is main's, with two documented gaps recorded rather than failed:
     // fewer graphs when the port dropped graphs selected only through a spectator cut (main
@@ -380,7 +394,9 @@ fn nlo_dis_cross_section_counts_match_main() -> color_eyre::Result<()> {
     // species beyond 2 -> X.
     let mut mismatches = Vec::new();
     for (name, count) in &main {
-        let dropped = spectator_only.get(name).is_some_and(|dropped| dropped != "0");
+        let dropped = spectator_only
+            .get(name)
+            .is_some_and(|dropped| dropped != "0");
         match (counts.get(name), refused.get(name)) {
             (Some(generated), None) if generated == count || (generated < count && dropped) => {}
             (None, Some(error)) if error.contains("which no Lorentz transformation permutes") => {}
@@ -395,8 +411,7 @@ fn nlo_dis_cross_section_counts_match_main() -> color_eyre::Result<()> {
 /// An automatically projected cross section with a coloured
 /// initial state must reach GammaLoop with its paired initial colours contracted.
 #[test]
-fn generated_cross_section_numerators_close_initial_colours() -> color_eyre::Result<()>
-{
+fn generated_cross_section_numerators_close_initial_colours() -> color_eyre::Result<()> {
     test_initialise()?;
     let model = load_generic_model("sm");
     let settings = GlobalSettings {

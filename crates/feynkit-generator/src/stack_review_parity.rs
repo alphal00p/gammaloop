@@ -50,12 +50,7 @@ fn cut_edge_sets(diagram: &FeynmanDiagram) -> BTreeSet<BTreeSet<EdgeId>> {
 fn identities(set: &BuiltDiagramSet) -> BTreeMap<String, DiagramId> {
     set.diagrams()
         .iter()
-        .map(|diagram| {
-            (
-                diagram.name().unwrap().to_owned(),
-                diagram.id().unwrap(),
-            )
-        })
+        .map(|diagram| (diagram.name().unwrap().to_owned(), diagram.id().unwrap()))
         .collect()
 }
 
@@ -116,9 +111,18 @@ fn forced_cut_naming_case(loops: usize, max_vertices: usize, min_cuts: usize) {
     let target_id = target.id().unwrap();
     // The stack accepts the original and the cut-restricted ID of a survivor.
     for (label, selection) in [
-        ("name", forced_selection.clone().select_names([target_name.clone()])),
-        ("original id", forced_selection.clone().select_ids([target_id])),
-        ("restricted id", forced_selection.clone().select_ids([survivor_id])),
+        (
+            "name",
+            forced_selection.clone().select_names([target_name.clone()]),
+        ),
+        (
+            "original id",
+            forced_selection.clone().select_ids([target_id]),
+        ),
+        (
+            "restricted id",
+            forced_selection.clone().select_ids([survivor_id]),
+        ),
     ] {
         let selected = unforced
             .select(&selection, &run())
@@ -132,9 +136,18 @@ fn forced_cut_naming_case(loops: usize, max_vertices: usize, min_cuts: usize) {
     let mut remaining = survivors;
     remaining.remove(&target_name);
     for (label, selection) in [
-        ("name", forced_selection.clone().veto_names([target_name.clone()])),
-        ("original id", forced_selection.clone().veto_ids([target_id])),
-        ("restricted id", forced_selection.clone().veto_ids([survivor_id])),
+        (
+            "name",
+            forced_selection.clone().veto_names([target_name.clone()]),
+        ),
+        (
+            "original id",
+            forced_selection.clone().veto_ids([target_id]),
+        ),
+        (
+            "restricted id",
+            forced_selection.clone().veto_ids([survivor_id]),
+        ),
     ] {
         let vetoed = unforced
             .select(&selection, &run())
@@ -194,10 +207,30 @@ fn symmetrized_amplitude_weights_sum_to_the_labelled_weights() {
     .to_pattern();
     let qed = Arc::new(Model::qed());
     let cases = [
-        (Arc::new(Model::phi4()), Process::new(["phi", "phi"], ["phi", "phi"]), 2, false),
-        (Arc::clone(&qed), Process::new(["a", "a"], ["e-", "e+"]), 1, false),
-        (Arc::clone(&qed), Process::new(["e-", "e-"], ["e-", "e-", "a", "a"]), 0, false),
-        (Arc::clone(&qed), Process::new(["e-", "e-"], ["e-", "e-", "a", "a"]), 0, true),
+        (
+            Arc::new(Model::phi4()),
+            Process::new(["phi", "phi"], ["phi", "phi"]),
+            2,
+            false,
+        ),
+        (
+            Arc::clone(&qed),
+            Process::new(["a", "a"], ["e-", "e+"]),
+            1,
+            false,
+        ),
+        (
+            Arc::clone(&qed),
+            Process::new(["e-", "e-"], ["e-", "e-", "a", "a"]),
+            0,
+            false,
+        ),
+        (
+            Arc::clone(&qed),
+            Process::new(["e-", "e-"], ["e-", "e-", "a", "a"]),
+            0,
+            true,
+        ),
     ];
     for (model, process, loops, fermions) in cases {
         let labelled_symmetrize = Symmetrize {
@@ -291,7 +324,10 @@ fn external_orbits_merge_mixed_cubic_rules_only_when_the_states_permit() {
     let symmetrized = inventory(true);
     for (incoming_at_a, labelled_count) in [(0, 1), (1, 4), (2, 1)] {
         assert_eq!(labelled[&incoming_at_a].0, labelled_count);
-        assert_eq!(symmetrized[&incoming_at_a].0, 1, "incoming legs at A: {incoming_at_a}");
+        assert_eq!(
+            symmetrized[&incoming_at_a].0, 1,
+            "incoming legs at A: {incoming_at_a}"
+        );
         assert_eq!(symmetrized[&incoming_at_a].1, labelled[&incoming_at_a].1);
     }
 }
@@ -334,21 +370,54 @@ fn spectator_ranges_do_not_filter_physical_cuts_as_on_main() {
     // in0 -> a -> {c, d}, in1 -> c, c - d - e, e -> {out0, out1}.
     let one_sided = scalar_forward_graph(
         &model,
-        &[(0, 4), (1, 5), (4, 5), (4, 6), (5, 6), (6, 7), (7, 2), (7, 3)],
+        &[
+            (0, 4),
+            (1, 5),
+            (4, 5),
+            (4, 6),
+            (5, 6),
+            (6, 7),
+            (7, 2),
+            (7, 3),
+        ],
     );
     // in1 -> a, a - {b, c}, b - d, b -> out1, in0 -> c, c - d, d -> out0.
     let two_sided = scalar_forward_graph(
         &model,
-        &[(1, 4), (4, 6), (4, 5), (5, 7), (5, 3), (0, 6), (6, 7), (7, 2)],
+        &[
+            (1, 4),
+            (4, 6),
+            (4, 5),
+            (5, 7),
+            (5, 3),
+            (0, 6),
+            (6, 7),
+            (7, 2),
+        ],
     );
     // (graph, final-state phis, [(range, physical cuts, spectator cuts)]), counted by hand
     // with main's rule: only the external vertices are fixed, a singleton cut
     // side is a spectator, and the blob and spectator ranges apply to each side. Physical
     // (spectator-free) cuts never depend on the spectator range.
     for (label, graph, final_phis, expected) in [
-        ("one-sided", &one_sided, 3, [(0..=0, 0, 0), (0..=1, 0, 2), (1..=1, 0, 0)]),
-        ("two-sided", &two_sided, 4, [(0..=0, 0, 0), (0..=1, 0, 2), (1..=1, 0, 2)]),
-        ("two-sided", &two_sided, 2, [(0..=0, 1, 0), (0..=1, 1, 0), (1..=1, 1, 0)]),
+        (
+            "one-sided",
+            &one_sided,
+            3,
+            [(0..=0, 0, 0), (0..=1, 0, 2), (1..=1, 0, 0)],
+        ),
+        (
+            "two-sided",
+            &two_sided,
+            4,
+            [(0..=0, 0, 0), (0..=1, 0, 2), (1..=1, 0, 2)],
+        ),
+        (
+            "two-sided",
+            &two_sided,
+            2,
+            [(0..=0, 1, 0), (0..=1, 1, 0), (1..=1, 1, 0)],
+        ),
     ] {
         let process = Process::new(["phi", "phi"], vec!["phi"; final_phis]);
         let request_for = |range: RangeInclusive<usize>| {
@@ -434,7 +503,10 @@ fn vacuum_cross_sections_are_generated_without_cut_filtering() {
         .with_cuts(Cuts::new().with_blobs(1..=1).with_spectators(0..=0));
     let built = build(&request, &model);
     assert!(built.report().completed);
-    assert!(!built.diagrams().is_empty(), "a vacuum cross section has diagrams");
+    assert!(
+        !built.diagrams().is_empty(),
+        "a vacuum cross section has diagrams"
+    );
     assert!(built.diagrams().iter().all(|diagram| {
         diagram.cuts().is_empty() && diagram.topology_threshold_candidates().is_empty()
     }));
@@ -444,7 +516,10 @@ fn vacuum_cross_sections_are_generated_without_cut_filtering() {
         .cross_section(Loops::forward(2..=2))
         .with_topology(TopologyRules::new().with_max_vertices(2))
         .generate(Arc::clone(&model), &run);
-    assert!(final_state.is_err(), "a vacuum final state must be rejected");
+    assert!(
+        final_state.is_err(),
+        "a vacuum final state must be rejected"
+    );
     let cut_filter = request
         .clone()
         .with_cuts(
@@ -457,7 +532,10 @@ fn vacuum_cross_sections_are_generated_without_cut_filtering() {
                 }),
         )
         .generate(Arc::clone(&model), &run);
-    assert!(cut_filter.is_err(), "a vacuum cut-amplitude filter must be rejected");
+    assert!(
+        cut_filter.is_err(),
+        "a vacuum cut-amplitude filter must be rejected"
+    );
 }
 
 #[test]
@@ -474,7 +552,10 @@ fn cross_sections_reject_empty_final_states_without_unresolved_content() {
     let run = run();
     for (case, orders) in [
         ("no perturbative orders", Orders::new()),
-        ("zero perturbative orders", Orders::new().perturbative("QED", 0)),
+        (
+            "zero perturbative orders",
+            Orders::new().perturbative("QED", 0),
+        ),
     ] {
         let result = request(orders).generate(Arc::clone(&model), &run);
         assert!(
@@ -484,7 +565,10 @@ fn cross_sections_reject_empty_final_states_without_unresolved_content() {
         );
     }
     let admitted = request(Orders::new().perturbative("QED", 2)).generate(Arc::clone(&model), &run);
-    assert!(admitted.is_ok(), "a non-zero order admits unresolved content");
+    assert!(
+        admitted.is_ok(),
+        "a non-zero order admits unresolved content"
+    );
 }
 
 // ----- Interchangeable legs share one external frame under grouping.
@@ -568,7 +652,11 @@ fn cross_section_initial_colours_are_closed() {
         .unwrap();
     eprintln!("amplitude numerator x projector rank {}", open.rank());
     assert_eq!(open.rank(), 3, "amplitude colour ports stay open");
-    assert_eq!(closed.rank(), 0, "cross-section initial colours must be closed");
+    assert_eq!(
+        closed.rank(),
+        0,
+        "cross-section initial colours must be closed"
+    );
 }
 
 // ----- Equal normalized payloads are combined with their signed weights.
@@ -602,15 +690,24 @@ fn no_two_staged_diagrams_share_a_payload() {
         let mut seen = BTreeMap::new();
         for diagram in built.diagrams() {
             let payload = (
-                diagram.numerator().unwrap().expression().to_canonical_string(),
+                diagram
+                    .numerator()
+                    .unwrap()
+                    .expression()
+                    .to_canonical_string(),
                 diagram.projector().expression().to_canonical_string(),
-                diagram.canonical_key().map(|key| format!("{key:?}")).unwrap(),
+                diagram
+                    .canonical_key()
+                    .map(|key| format!("{key:?}"))
+                    .unwrap(),
             );
             if let Some(previous) = seen.insert(payload, diagram.name().unwrap().to_owned()) {
-                panic!("{label}: {previous} and {} share one payload", diagram.name().unwrap());
+                panic!(
+                    "{label}: {previous} and {} share one payload",
+                    diagram.name().unwrap()
+                );
             }
         }
         eprintln!("{label}: {} diagrams, all payloads distinct", built.len());
     }
 }
-
