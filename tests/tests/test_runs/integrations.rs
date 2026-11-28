@@ -309,17 +309,21 @@ seed = 20260929
     let result = command.run(&mut cli.state, &cli.cli_settings)?;
     assert_eq!(result.slots.len(), 2);
     for (process, name) in ["cff", "ltd"].into_iter().enumerate() {
-        let ProcessIntegrand::Amplitude(amplitude) = cli
+        let source = cli
             .state
             .process_list
-            .get_integrand_mut(process, "scalar")?
-        else {
+            .get_integrand(process, "scalar")?
+            .require_generated()?;
+        let selected = source.get_settings().sampling.selected_graph_names();
+        let mut integrand = source.clone_with_selected_graph_groups(&cli.state.model, selected)?;
+        integrand.warm_up(&cli.state.model)?;
+        let ProcessIntegrand::Amplitude(amplitude) = &integrand else {
             panic!("expected the scalar Box4E amplitude")
         };
         let [graph] = amplitude.data.graph_terms.as_slice() else {
             panic!("expected one box graph")
         };
-        // These are the warmed owners used by Integrate. Four maximal two-surface
+        // Use the same selection and warmup as Integrate. Four maximal two-surface
         // groups, each with a nonempty complement, exclude a common center.
         // Their prefactor evaluators implement E-surface multichanneling in the
         // counterterm group loop, independently of the disabled LMB sampling above.
