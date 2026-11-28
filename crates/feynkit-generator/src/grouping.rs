@@ -15,7 +15,7 @@ use feynkit_graph::expressions;
 use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_graph::symbols;
 use feynkit_graph::{
-    DiagramEndpoint, DiagramError, DiagramHalfEdge, DiagramSpectatorCut, EdgeId, ExternalLeg,
+    DiagramEndpoint, DiagramHalfEdge, DiagramSpectatorCut, EdgeEndpoints, EdgeId, ExternalLeg,
     ExternalState, FeynmanDiagram, VertexId,
 };
 use feynkit_model::{Model, ModelError, ParameterId, ParticleId};
@@ -82,33 +82,6 @@ pub enum GroupingError {
     TopologyConstruction(String),
     #[error("source diagram index {0} does not fit in a symbolic integer")]
     SourceDiagramIndexOverflow(usize),
-    #[error(
-        "failed to merge physical cuts from group members {members:?} into master diagram {master:?}: {source}"
-    )]
-    CutMerge {
-        master: Option<String>,
-        members: Vec<Option<String>>,
-        #[source]
-        source: Box<DiagramError>,
-    },
-    #[error(
-        "failed to merge spectator cuts from group members {members:?} into selection-only master diagram {master:?}: {source}"
-    )]
-    SpectatorCutMerge {
-        master: Option<String>,
-        members: Vec<Option<String>>,
-        #[source]
-        source: Box<DiagramError>,
-    },
-    #[error(
-        "failed to merge topology threshold candidates from group members {members:?} into master diagram {master:?}: {source}"
-    )]
-    ThresholdCandidateMerge {
-        master: Option<String>,
-        members: Vec<Option<String>>,
-        #[source]
-        source: Box<DiagramError>,
-    },
     #[error(
         "failed to transport grouped partition from member diagram {member:?} to master diagram {master:?}: {message}"
     )]
@@ -1239,8 +1212,12 @@ pub(crate) fn group_diagrams_with_beam_images(
         Some(total),
         zero_numerator_count,
     );
-    // The first group in `groups` whose master `numerator` matches, with its ratio.
-    let find = |groups: &[DiagramGroup], numerator: &NativeSamples<'_>, diagram: usize| {
+    // The first group in `groups` whose master `numerator` matches, with its ratio, and
+    // whose cut records the candidate, compared through `candidate`, also carries.
+    let find = |groups: &[DiagramGroup],
+                numerator: &NativeSamples<'_>,
+                diagram: usize,
+                candidate: (&FeynmanDiagram, &CanonicalTopology)| {
         for (group_index, group) in groups.iter().enumerate() {
             if let Some(ratio) = compare(
                 numerator,
@@ -1256,6 +1233,13 @@ pub(crate) fn group_diagrams_with_beam_images(
                         .map(str::to_owned),
                     source: Box::new(source),
                 },
+            )? && records_agree(
+                candidate,
+                (
+                    retained[group.master].comparison(),
+                    &canonical_frames[group.master],
+                ),
+                model,
             )? {
                 return Ok::<_, GroupingError>(Some((group_index, ratio)));
             }
@@ -1426,7 +1410,6 @@ pub(crate) fn group_diagrams_with_beam_images(
     let mut odd_masters = BTreeMap::<usize, bool>::new();
     let mut current_topology = None;
     let mut formed = BTreeMap::<BucketKey, Vec<DiagramGroup>>::new();
-    let mut through_image = BTreeSet::new();
     for (key, indices) in buckets {
         if current_topology
             .as_ref()
@@ -1442,15 +1425,23 @@ pub(crate) fn group_diagrams_with_beam_images(
             .unwrap_or(false);
         formed.entry(key.clone()).or_default();
         for diagram in indices {
-            let mut matching_group = find(&formed[&key], &native[diagram], diagram)?
+            let own = (retained[diagram].comparison(), &canonical_frames[diagram]);
+            let mut matching_group = find(&formed[&key], &native[diagram], diagram, own)?
                 .map(|(group_index, ratio)| (key.clone(), group_index, ratio));
             if matching_group.is_none()
-                && let (Some(image), Some((image_key, _))) =
-                    (&image_native[diagram], &image_frames[diagram])
+                && let (Some(image), Some((image_key, image_frame)), Some((image_pair, _))) = (
+                    &image_native[diagram],
+                    &image_frames[diagram],
+                    &images[diagram],
+                )
                 && let Some(groups) = formed.get(image_key)
-                && let Some((group_index, ratio)) = find(groups, image, diagram)?
+                && let Some((group_index, ratio)) = find(
+                    groups,
+                    image,
+                    diagram,
+                    (image_pair.comparison(), image_frame),
+                )?
             {
-                through_image.insert(diagram);
                 matching_group = Some((image_key.clone(), group_index, ratio));
             }
             if matching_group.is_none()
@@ -1720,18 +1711,7 @@ pub(crate) fn group_diagrams_with_beam_images(
         None,
         zero_numerator_count,
     );
-    let image_comparisons = through_image
-        .into_iter()
-        .map(|diagram| {
-            let (Some((pair, _)), Some((_, frame))) = (&images[diagram], &image_frames[diagram])
-            else {
-                unreachable!("a member matched through its image has a prepared image")
-            };
-            (diagram, (pair.comparison(), frame))
-        })
-        .collect::<BTreeMap<_, _>>();
-    let (diagrams, groups) =
-        collapse_groups(retained, &canonical_frames, &image_comparisons, groups)?;
+    let (diagrams, groups) = collapse_groups(retained, groups)?;
     Ok(GroupingOutcome {
         diagrams,
         groups,
@@ -2786,95 +2766,312 @@ fn member_to_master_edges(
         .collect()
 }
 
-/// Transport a member's spectator cut onto the master. One edge map, built once, serves
-/// every crossed edge and every spectator of the record, so a member edge always has the
+/// One edge as cut records see it: its endpoints, the external connection of a carrier, and
+/// its particle.
+#[derive(Clone, Copy)]
+struct RecordEdge {
+    endpoints: EdgeEndpoints,
+    connection: Option<usize>,
+    particle: ParticleId,
+}
+
+fn record_edges(diagram: &FeynmanDiagram) -> BTreeMap<EdgeId, RecordEdge> {
+    diagram
+        .edges()
+        .map(|(edge, endpoints, data)| {
+            (
+                edge,
+                RecordEdge {
+                    endpoints,
+                    connection: data.external.as_ref().map(|leg| leg.connection),
+                    particle: data.particle,
+                },
+            )
+        })
+        .collect()
+}
+
+/// The maps that carry a member's cut records onto its group master. One vertex map and one
+/// edge map, built once, serve every record of the member, so a member edge always has the
 /// same image and a connection named on both sides maps to the same master connection. A
 /// global left/right swap exchanges the spectator sides and moves each crossed half-edge to
 /// its opposite endpoint.
-fn remap_spectator_cut(
-    member: &FeynmanDiagram,
-    member_frame: &CanonicalTopology,
-    master: &FeynmanDiagram,
-    master_frame: &CanonicalTopology,
-    spectator_cut: &DiagramSpectatorCut,
-) -> Result<DiagramSpectatorCut, GroupingError> {
-    let error = |message: String| GroupingError::PartitionTransport {
-        member: member.name().map(str::to_owned),
-        master: master.name().map(str::to_owned),
-        message,
-    };
-    let vertex_map = member_to_master_vertices(member, member_frame, master, master_frame)?;
-    let edge_map = member_to_master_edges(member, member_frame, master, master_frame)?;
-    let swapped = member_frame.left_right_swapped != master_frame.left_right_swapped;
-    let edge_data = |diagram: &FeynmanDiagram| {
-        diagram
-            .edges()
-            .map(|(edge, endpoints, data)| {
-                (
-                    edge,
-                    (endpoints, data.external.as_ref().map(|leg| leg.connection)),
-                )
-            })
-            .collect::<BTreeMap<_, _>>()
-    };
-    let member_edges = edge_data(member);
-    let master_edges = edge_data(master);
-    let image = |edge: EdgeId| {
-        edge_map
-            .get(&edge)
-            .and_then(|image| master_edges.get(image).map(|data| (*image, *data)))
-            .ok_or_else(|| error(format!("edge {} has no master image", edge.0)))
-    };
+struct RecordTransport<'a> {
+    member: &'a FeynmanDiagram,
+    master: &'a FeynmanDiagram,
+    vertex_map: BTreeMap<VertexId, VertexId>,
+    edge_map: BTreeMap<EdgeId, EdgeId>,
+    member_edges: BTreeMap<EdgeId, RecordEdge>,
+    master_edges: BTreeMap<EdgeId, RecordEdge>,
+    swapped: bool,
+}
 
-    let mut cut = Vec::with_capacity(spectator_cut.cut.len());
-    for half_edge in &spectator_cut.cut {
-        let (endpoints, _) = member_edges
-            .get(&half_edge.edge)
-            .ok_or_else(|| error(format!("unknown source edge {}", half_edge.edge.0)))?;
-        let (near, far) = match half_edge.endpoint {
-            DiagramEndpoint::Source => (endpoints.source, endpoints.target),
-            DiagramEndpoint::Target => (endpoints.target, endpoints.source),
-        };
-        let anchor = (if swapped { far } else { near }).map(|vertex| vertex_map[&vertex]);
-        let (edge, (master_endpoints, _)) = image(half_edge.edge)?;
-        cut.push(DiagramHalfEdge {
-            edge,
-            endpoint: if master_endpoints.source == anchor {
-                DiagramEndpoint::Source
-            } else {
-                DiagramEndpoint::Target
-            },
-        });
+impl<'a> RecordTransport<'a> {
+    fn new(
+        member: &'a FeynmanDiagram,
+        member_frame: &CanonicalTopology,
+        master: &'a FeynmanDiagram,
+        master_frame: &CanonicalTopology,
+    ) -> Result<Self, GroupingError> {
+        Ok(Self {
+            member,
+            master,
+            vertex_map: member_to_master_vertices(member, member_frame, master, master_frame)?,
+            edge_map: member_to_master_edges(member, member_frame, master, master_frame)?,
+            member_edges: record_edges(member),
+            master_edges: record_edges(master),
+            swapped: member_frame.left_right_swapped != master_frame.left_right_swapped,
+        })
     }
-    let carriers = member_edges
-        .iter()
-        .filter_map(|(edge, (_, connection))| connection.map(|connection| (connection, *edge)))
-        .collect::<BTreeMap<_, _>>();
-    let transport_side = |connections: &[usize]| {
-        connections
+
+    fn error(&self, message: String) -> GroupingError {
+        GroupingError::PartitionTransport {
+            member: self.member.name().map(str::to_owned),
+            master: self.master.name().map(str::to_owned),
+            message,
+        }
+    }
+
+    /// The master image of a member edge, with its master data.
+    fn image(&self, edge: EdgeId) -> Result<(EdgeId, RecordEdge), GroupingError> {
+        self.edge_map
+            .get(&edge)
+            .and_then(|image| self.master_edges.get(image).map(|data| (*image, *data)))
+            .ok_or_else(|| self.error(format!("edge {} has no master image", edge.0)))
+    }
+
+    /// The left half-edges of crossed member edges carried to the master, each with the
+    /// particle of its member edge.
+    fn crossings(
+        &self,
+        half_edges: &[DiagramHalfEdge],
+    ) -> Result<Vec<(DiagramHalfEdge, ParticleId)>, GroupingError> {
+        half_edges
             .iter()
-            .map(|connection| {
-                let carrier = carriers
-                    .get(connection)
-                    .ok_or_else(|| error(format!("unknown source connection {connection}")))?;
-                let (_, (_, master_connection)) = image(*carrier)?;
-                master_connection
-                    .ok_or_else(|| error(format!("connection {connection} has no master image")))
+            .map(|half_edge| {
+                let member = self.member_edges.get(&half_edge.edge).ok_or_else(|| {
+                    self.error(format!("unknown source edge {}", half_edge.edge.0))
+                })?;
+                let (near, far) = match half_edge.endpoint {
+                    DiagramEndpoint::Source => (member.endpoints.source, member.endpoints.target),
+                    DiagramEndpoint::Target => (member.endpoints.target, member.endpoints.source),
+                };
+                let anchor =
+                    (if self.swapped { far } else { near }).map(|vertex| self.vertex_map[&vertex]);
+                let (edge, master) = self.image(half_edge.edge)?;
+                let endpoint = if master.endpoints.source == anchor {
+                    DiagramEndpoint::Source
+                } else {
+                    DiagramEndpoint::Target
+                };
+                Ok((DiagramHalfEdge { edge, endpoint }, member.particle))
             })
-            .collect::<Result<Vec<_>, _>>()
+            .collect()
+    }
+
+    fn spectator_cut(
+        &self,
+        spectator_cut: &DiagramSpectatorCut,
+    ) -> Result<DiagramSpectatorCut, GroupingError> {
+        let cut = self
+            .crossings(&spectator_cut.cut)?
+            .into_iter()
+            .map(|(half_edge, _)| half_edge)
+            .collect();
+        let carriers = self
+            .member_edges
+            .iter()
+            .filter_map(|(edge, data)| data.connection.map(|connection| (connection, *edge)))
+            .collect::<BTreeMap<_, _>>();
+        let transport_side = |connections: &[usize]| {
+            connections
+                .iter()
+                .map(|connection| {
+                    let carrier = carriers.get(connection).ok_or_else(|| {
+                        self.error(format!("unknown source connection {connection}"))
+                    })?;
+                    let (_, master) = self.image(*carrier)?;
+                    master.connection.ok_or_else(|| {
+                        self.error(format!("connection {connection} has no master image"))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()
+        };
+        let left = transport_side(&spectator_cut.left_spectators)?;
+        let right = transport_side(&spectator_cut.right_spectators)?;
+        let (left_spectators, right_spectators) = if self.swapped {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        Ok(DiagramSpectatorCut {
+            cut,
+            left_spectators,
+            right_spectators,
+        })
+    }
+}
+
+/// A physical cut carried to the group master: its partition, and the particles it crosses,
+/// each on its master edge and oriented from the left to the right side.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct TransportedCut {
+    left: Vec<DiagramHalfEdge>,
+    right: Vec<DiagramHalfEdge>,
+    final_state: Vec<(EdgeId, ParticleId)>,
+}
+
+/// The cut records of a diagram carried to its group master, each kind sorted.
+#[derive(Debug, PartialEq, Eq)]
+struct TransportedRecords {
+    cuts: Vec<TransportedCut>,
+    thresholds: Vec<(Vec<DiagramHalfEdge>, Vec<DiagramHalfEdge>)>,
+    spectators: Vec<DiagramSpectatorCut>,
+}
+
+impl TransportedRecords {
+    fn of(
+        source: &FeynmanDiagram,
+        source_frame: &CanonicalTopology,
+        master: &FeynmanDiagram,
+        master_frame: &CanonicalTopology,
+        model: &Model,
+    ) -> Result<Self, GroupingError> {
+        let transport = RecordTransport::new(source, source_frame, master, master_frame)?;
+        let partition = |left: &[DiagramHalfEdge], right: &[DiagramHalfEdge]| {
+            let (mut left, mut right) =
+                remap_partitions(source, source_frame, master, master_frame, left, right)?;
+            left.sort();
+            right.sort();
+            Ok::<_, GroupingError>((left, right))
+        };
+        let mut cuts = source
+            .cuts()
+            .iter()
+            .map(|cut| {
+                let (left, right) = partition(&cut.left.half_edges, &cut.right.half_edges)?;
+                let mut final_state = transport
+                    .crossings(&cut.cut)?
+                    .into_iter()
+                    .map(|(half_edge, particle)| {
+                        let particle = match half_edge.endpoint {
+                            DiagramEndpoint::Source => particle,
+                            DiagramEndpoint::Target => model.particle_by_id(particle)?.antiparticle,
+                        };
+                        Ok::<_, GroupingError>((half_edge.edge, particle))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                final_state.sort();
+                Ok(TransportedCut {
+                    left,
+                    right,
+                    final_state,
+                })
+            })
+            .collect::<Result<Vec<_>, GroupingError>>()?;
+        cuts.sort();
+        let mut thresholds = source
+            .topology_threshold_candidates()
+            .iter()
+            .map(|candidate| partition(&candidate.left, &candidate.right))
+            .collect::<Result<Vec<_>, _>>()?;
+        thresholds.sort();
+        let mut spectators = source
+            .spectator_cuts()
+            .iter()
+            .map(|spectator_cut| {
+                transport
+                    .spectator_cut(spectator_cut)
+                    .map(|mut transported| {
+                        transported.cut.sort();
+                        transported.left_spectators.sort();
+                        transported.right_spectators.sort();
+                        transported
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        spectators.sort();
+        Ok(Self {
+            cuts,
+            thresholds,
+            spectators,
+        })
+    }
+}
+
+/// Whether a candidate whose numerator matches a group master also carries the master's cut
+/// records: physical cuts with the same partitions and final states, the same threshold
+/// partitions and the same spectator cuts, each carried to the master frame through the frame
+/// in which the numerators matched. The group weight multiplies every record of the master,
+/// so a member with other records would change the sum the group stands for. Left/right
+/// images and loop inversions take part through those frames; only the records must agree.
+fn records_agree(
+    candidate: (&FeynmanDiagram, &CanonicalTopology),
+    master: (&FeynmanDiagram, &CanonicalTopology),
+    model: &Model,
+) -> Result<bool, GroupingError> {
+    let has_records = |diagram: &FeynmanDiagram| {
+        !diagram.cuts().is_empty()
+            || !diagram.spectator_cuts().is_empty()
+            || !diagram.topology_threshold_candidates().is_empty()
     };
-    let left = transport_side(&spectator_cut.left_spectators)?;
-    let right = transport_side(&spectator_cut.right_spectators)?;
-    let (left_spectators, right_spectators) = if swapped {
-        (right, left)
-    } else {
-        (left, right)
+    match (has_records(candidate.0), has_records(master.0)) {
+        (false, false) => return Ok(true),
+        (true, true) => {}
+        _ => return Ok(false),
+    }
+    let member = TransportedRecords::of(candidate.0, candidate.1, master.0, master.1, model)?;
+    let own = TransportedRecords::of(master.0, master.1, master.0, master.1, model)?;
+    if member.thresholds != own.thresholds
+        || member.spectators != own.spectators
+        || member.cuts.len() != own.cuts.len()
+    {
+        return Ok(false);
+    }
+    for (member_cut, own_cut) in member.cuts.iter().zip(&own.cuts) {
+        if (&member_cut.left, &member_cut.right) != (&own_cut.left, &own_cut.right)
+            || !final_states_agree(model, &member_cut.final_state, &own_cut.final_state)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether two cuts with one partition cross the same particles, as main decides (#351):
+/// line by line, or with the same particle multiset and the same charge family on every
+/// line, so that they differ only by exchanging particles and antiparticles. The two flows of
+/// a closed fermion loop crossed by a cut differ in this way.
+///
+/// The exception is charge-blind: the exchanges on different lines are independent. The group
+/// evaluates the representative's event `F` with the summed weight, so a member whose event
+/// is the relabeling `F'` and whose weight is the same `a` contributes `2 a O(F)` instead of
+/// `a (O(F) + O(F'))`, and one with the opposite weight cancels `a (O(F) - O(F'))`. Such a
+/// group equals its members for every observable and selector that the relabeling leaves
+/// unchanged, the inclusive rate and every charge-blind quantity among them.
+fn final_states_agree(
+    model: &Model,
+    member: &[(EdgeId, ParticleId)],
+    master: &[(EdgeId, ParticleId)],
+) -> Result<bool, ModelError> {
+    if member == master {
+        return Ok(true);
+    }
+    let charge_blind = |final_state: &[(EdgeId, ParticleId)]| {
+        let mut particles = Vec::with_capacity(final_state.len());
+        let mut families = Vec::with_capacity(final_state.len());
+        for &(edge, particle) in final_state {
+            particles.push(particle);
+            families.push((
+                edge,
+                particle.min(model.particle_by_id(particle)?.antiparticle),
+            ));
+        }
+        particles.sort();
+        families.sort();
+        Ok::<_, ModelError>((particles, families))
     };
-    Ok(DiagramSpectatorCut {
-        cut,
-        left_spectators,
-        right_spectators,
-    })
+    Ok(charge_blind(member)? == charge_blind(master)?)
 }
 
 fn remap_partitions(
@@ -2893,72 +3090,20 @@ fn remap_partitions(
     Ok((left, right))
 }
 
-/// `image_comparisons` holds the comparison diagram and frame of every member that joined
-/// its group through its beam image; its cut partitions are transported from that frame.
+/// Collapse every group onto its master with the summed weight of its members. Each member
+/// carries its master's cut records, as [`records_agree`] requires, so the master keeps its
+/// own records.
 fn collapse_groups(
     diagrams: Vec<DiagramPair>,
-    canonical_frames: &[CanonicalTopology],
-    image_comparisons: &BTreeMap<usize, (&FeynmanDiagram, &CanonicalTopology)>,
     groups: Vec<DiagramGroup>,
 ) -> Result<(Vec<FeynmanDiagram>, Vec<DiagramGroup>), GenerationError> {
-    // Compute merged partitions while all inputs are borrowed. Afterwards each sorted master
-    // has one consumer; nonmasters can be dropped.
+    // Compute the weights while all inputs are borrowed. Afterwards each sorted master has
+    // one consumer; nonmasters can be dropped.
     let plans = groups
         .into_iter()
         .map(|group| {
-            let topology_master = diagrams[group.master].comparison();
-            let master_frame = &canonical_frames[group.master];
-            let mut cut_partitions = Vec::new();
-            let mut threshold_partitions = Vec::new();
-            let mut spectator_cuts = Vec::new();
-            let mut members = Vec::with_capacity(group.members.len());
-            for member in &group.members {
-                let (source, source_frame) = image_comparisons
-                    .get(&member.diagram)
-                    .copied()
-                    .unwrap_or_else(|| {
-                        (
-                            diagrams[member.diagram].comparison(),
-                            &canonical_frames[member.diagram],
-                        )
-                    });
-                members.push(source.name().map(str::to_owned));
-                for cut in source.cuts() {
-                    cut_partitions.push(remap_partitions(
-                        source,
-                        source_frame,
-                        topology_master,
-                        master_frame,
-                        &cut.left.half_edges,
-                        &cut.right.half_edges,
-                    )?);
-                }
-                for candidate in source.topology_threshold_candidates() {
-                    threshold_partitions.push(remap_partitions(
-                        source,
-                        source_frame,
-                        topology_master,
-                        master_frame,
-                        &candidate.left,
-                        &candidate.right,
-                    )?);
-                }
-                for spectator_cut in source.spectator_cuts() {
-                    spectator_cuts.push(remap_spectator_cut(
-                        source,
-                        source_frame,
-                        topology_master,
-                        master_frame,
-                        spectator_cut,
-                    )?);
-                }
-            }
-            cut_partitions.sort();
-            cut_partitions.dedup();
-            threshold_partitions.sort();
-            threshold_partitions.dedup();
             let factor = if group.members.len() == 1 {
-                topology_master.overall_factor().clone()
+                diagrams[group.master].comparison().overall_factor().clone()
             } else {
                 let mut factor = Atom::Zero;
                 for member in &group.members {
@@ -2974,70 +3119,25 @@ fn collapse_groups(
                 }
                 factor
             };
-            Ok::<_, GenerationError>((
-                group,
-                cut_partitions,
-                threshold_partitions,
-                spectator_cuts,
-                factor,
-                members,
-            ))
+            Ok::<_, GenerationError>((group, factor))
         })
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut masters = Vec::with_capacity(plans.len());
     let mut collapsed_groups = Vec::with_capacity(plans.len());
     let mut inputs = diagrams.into_iter().enumerate();
-    for (group, cut_partitions, threshold_partitions, spectator_cuts, factor, members) in plans {
+    for (group, factor) in plans {
         let (_, pair) = inputs
             .find(|(index, _)| *index == group.master)
             .expect("group masters are unique and sorted by input index");
-        let merge = |mut master: FeynmanDiagram| -> Result<_, GroupingError> {
-            if !cut_partitions.is_empty() || !master.cuts().is_empty() {
-                let master_name = master.name().map(str::to_owned);
-                master = master
-                    .with_cut_partitions(cut_partitions)
-                    .map_err(|source| GroupingError::CutMerge {
-                        master: master_name,
-                        members: members.clone(),
-                        source: Box::new(source),
-                    })?;
-            }
-            // A master without physical cuts is selection-only: it carries the union of its
-            // members' spectator cuts, transported like the physical partitions above.
-            // Physical cuts from any member supersede them.
-            if master.cuts().is_empty() && !spectator_cuts.is_empty() {
-                let master_name = master.name().map(str::to_owned);
-                master = master
-                    .with_spectator_cuts(spectator_cuts)
-                    .map_err(|source| GroupingError::SpectatorCutMerge {
-                        master: master_name,
-                        members: members.clone(),
-                        source: Box::new(source),
-                    })?;
-            }
-            if !threshold_partitions.is_empty()
-                || !master.topology_threshold_candidates().is_empty()
-            {
-                let master_name = master.name().map(str::to_owned);
-                master = master
-                    .with_topology_threshold_partitions(threshold_partitions)
-                    .map_err(|source| GroupingError::ThresholdCandidateMerge {
-                        master: master_name,
-                        members,
-                        source: Box::new(source),
-                    })?;
-            }
-            Ok(master.with_overall_factor(factor))
-        };
         let pair = match pair {
-            DiagramPair::Shared(master) => DiagramPair::Shared(merge(master)?),
+            DiagramPair::Shared(master) => DiagramPair::Shared(master.with_overall_factor(factor)),
             DiagramPair::Distinct {
                 comparison,
                 representative,
                 reversed_edges,
             } => DiagramPair::Distinct {
-                comparison: merge(comparison)?,
+                comparison: comparison.with_overall_factor(factor),
                 representative,
                 reversed_edges,
             },
@@ -4885,7 +4985,11 @@ mod tests {
                     {"pdg_code":25,"name":"phi","antiname":"phi","spin":1,"color":1,"mass":"M","width":"ZERO","texname":"phi","antitexname":"phi","charge":0.0,"ghost_number":0,"lepton_number":0,"y_charge":0},
                     {"pdg_code":35,"name":"chi","antiname":"chi","spin":1,"color":1,"mass":"M","width":"ZERO","texname":"chi","antitexname":"chi","charge":0.0,"ghost_number":0,"lepton_number":0,"y_charge":0},
                     {"pdg_code":45,"name":"eta","antiname":"eta","spin":1,"color":1,"mass":"N","width":"ZERO","texname":"eta","antitexname":"eta","charge":0.0,"ghost_number":0,"lepton_number":0,"y_charge":0},
-                    {"pdg_code":21,"name":"A","antiname":"A","spin":3,"color":1,"mass":"M","width":"ZERO","texname":"A","antitexname":"A","charge":0.0,"ghost_number":0,"lepton_number":0,"y_charge":0}
+                    {"pdg_code":21,"name":"A","antiname":"A","spin":3,"color":1,"mass":"M","width":"ZERO","texname":"A","antitexname":"A","charge":0.0,"ghost_number":0,"lepton_number":0,"y_charge":0},
+                    {"pdg_code":37,"name":"hp","antiname":"hm","spin":1,"color":1,"mass":"M","width":"ZERO","texname":"hp","antitexname":"hm","charge":1.0,"ghost_number":0,"lepton_number":0,"y_charge":0},
+                    {"pdg_code":-37,"name":"hm","antiname":"hp","spin":1,"color":1,"mass":"M","width":"ZERO","texname":"hm","antitexname":"hp","charge":-1.0,"ghost_number":0,"lepton_number":0,"y_charge":0},
+                    {"pdg_code":38,"name":"kp","antiname":"km","spin":1,"color":1,"mass":"N","width":"ZERO","texname":"kp","antitexname":"km","charge":1.0,"ghost_number":0,"lepton_number":0,"y_charge":0},
+                    {"pdg_code":-38,"name":"km","antiname":"kp","spin":1,"color":1,"mass":"N","width":"ZERO","texname":"km","antitexname":"kp","charge":-1.0,"ghost_number":0,"lepton_number":0,"y_charge":0}
                 ],
                 "propagators":[],
                 "lorentz_structures":[
@@ -10653,61 +10757,375 @@ mod tests {
         assert_eq!(grouped.groups.len(), 4);
     }
 
-    #[test]
-    fn distinct_cut_metadata_is_merged_into_the_denominator_master() {
-        let model = Arc::new(model());
-        let diagrams = vec![cut_diagram(&model, false), cut_diagram(&model, true)];
-        let ids = diagrams
-            .iter()
-            .map(|diagram| diagram.id().unwrap())
-            .collect::<Vec<_>>();
-        let source_cuts = diagrams
-            .iter()
-            .flat_map(|diagram| diagram.cuts().iter().cloned())
-            .collect::<BTreeSet<_>>();
+    /// Two bubbles in series, A-B and B-C, sewn by two beam carriers from C to A, or
+    /// from A to C if `reverse`. The A-B lines are an M and an N scalar, the B-C lines
+    /// two M scalars; `flip_internal` reverses every internal line. The cut crosses the
+    /// A-B lines if `cut_at_a` and the B-C lines otherwise, with the carriers' target
+    /// on the left.
+    fn serial_bubbles(
+        model: &Arc<Model>,
+        reverse: bool,
+        flip_internal: bool,
+        cut_at_a: bool,
+        numerator: Atom,
+    ) -> FeynmanDiagram {
+        let mut builder = FeynmanDiagram::builder(Arc::clone(model), "serial-bubbles");
+        let mut vertex = |name: &str| {
+            builder.add_vertex(DiagramVertex {
+                name: name.to_owned(),
+                interaction: None,
+                numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
+            })
+        };
+        let (a, b, c) = (vertex("A"), vertex("B"), vertex("C"));
+        let (source, target) = if reverse { (a, c) } else { (c, a) };
+        for connection in 0..2 {
+            let mut carrier = DiagramEdge::new(particle(model, 21), false);
+            carrier.external = Some(ExternalLeg {
+                name: format!("incoming{connection}"),
+                index: connection,
+                state: ExternalState::Incoming,
+                connection,
+            });
+            builder.add_edge(source, target, carrier).unwrap();
+        }
+        for (from, to, pdgs) in [(a, b, [25, 45]), (b, c, [25, 25])] {
+            let (from, to) = if flip_internal {
+                (to, from)
+            } else {
+                (from, to)
+            };
+            for pdg in pdgs {
+                builder
+                    .add_edge(from, to, DiagramEdge::new(particle(model, pdg), false))
+                    .unwrap();
+            }
+        }
+        let diagram = builder.build().unwrap();
+        let loops = [(a, b), (b, c)].map(|(from, to)| {
+            let (from, to) = if flip_internal {
+                (to, from)
+            } else {
+                (from, to)
+            };
+            diagram
+                .edges()
+                .find(|(_, endpoints, edge)| {
+                    edge.external.is_none()
+                        && edge.particle == particle(model, 25)
+                        && endpoints.source == Some(from)
+                        && endpoints.target == Some(to)
+                })
+                .unwrap()
+                .0
+        });
+        let left_vertices = if cut_at_a == reverse {
+            [target, b].to_vec()
+        } else {
+            [target].to_vec()
+        };
+        let (left, right) = diagram.half_edges().partition(|half_edge| {
+            let vertex = diagram
+                .underlying()
+                .node_id(diagram.half_edge_id(*half_edge).unwrap());
+            left_vertices.contains(&VertexId(vertex.0))
+        });
+        diagram
+            .with_loop_momentum_edges(&loops)
+            .unwrap()
+            .with_cut_partitions(vec![(left, right)])
+            .unwrap()
+            .with_numerator(SymbolicTensor::infer(numerator).unwrap())
+            .unwrap()
+            .with_overall_factor(Atom::one())
+    }
+
+    /// The groups of `sources`, as (members, number of cuts) each.
+    fn group_shapes(
+        model: &Arc<Model>,
+        sources: Vec<FeynmanDiagram>,
+        grouping: &Grouping,
+        symmetrize_left_right: bool,
+    ) -> Vec<(usize, usize)> {
         let grouped = group_diagrams(
-            diagrams.into_iter().map(DiagramPair::Shared).collect(),
-            &model,
-            &Grouping::Identical(exact_options()),
-            false,
+            sources.into_iter().map(DiagramPair::Shared).collect(),
+            model,
+            grouping,
+            symmetrize_left_right,
             &Run::default(),
             false,
             DiagramLabels::default(),
         )
         .unwrap();
-
-        assert_eq!(grouped.groups.len(), 1);
-        assert_eq!(grouped.groups[0].members.len(), 2);
-        assert_eq!(grouped.diagrams.len(), 1);
-        // The staged set reads source identities from its ungrouped diagrams: the merged
-        // cuts give the master a new identity.
-        assert!(
-            ids.iter()
-                .all(|id| *id != grouped.diagrams[0].id().unwrap())
-        );
-        grouped.diagrams[0].validate().unwrap();
-        assert_eq!(
-            grouped.diagrams[0]
-                .cuts()
-                .iter()
-                .cloned()
-                .collect::<BTreeSet<_>>(),
-            source_cuts,
-            "every source cut must survive on the grouped denominator master"
-        );
+        grouped
+            .groups
+            .iter()
+            .map(|group| {
+                (
+                    group.members.len(),
+                    grouped.diagrams[group.master].cuts().len(),
+                )
+            })
+            .collect()
     }
 
     #[test]
-    fn distinct_spectator_cuts_are_merged_into_the_selection_only_master() {
+    fn numerator_matches_require_the_same_physical_cut_inventory() {
         let model = Arc::new(model());
-        let diagrams = vec![spectator_diagram(&model, 1), spectator_diagram(&model, 2)];
-        let source_spectator_cuts = diagrams
-            .iter()
-            .flat_map(|diagram| diagram.spectator_cuts().iter().cloned())
-            .collect::<BTreeSet<_>>();
-        assert_eq!(source_spectator_cuts.len(), 2);
+        // Identical propagators, but cut filtering left the first diagram only the A-B cut
+        // and the second only the B-C cut. Between the thresholds 2M and M+N only the second
+        // contributes, so neither a cancellation nor a doubled union of both cuts is the sum
+        // of the two. Scalar rescaling certifies the same ratios.
+        let mut shapes = Vec::new();
+        for grouping in [
+            Grouping::UpToSign(exact_options()),
+            Grouping::UpToScalar(exact_options()),
+        ] {
+            for symmetrize_left_right in [false, true] {
+                for sign in [1, -1] {
+                    shapes.push(group_shapes(
+                        &model,
+                        vec![
+                            serial_bubbles(&model, false, false, true, Atom::one()),
+                            serial_bubbles(&model, false, false, false, Atom::num(sign)),
+                        ],
+                        &grouping,
+                        symmetrize_left_right,
+                    ));
+                }
+            }
+        }
+        assert!(
+            shapes.iter().all(|shape| *shape == [(1, 1), (1, 1)]),
+            "{shapes:?}"
+        );
+        // The same cut in both still groups, and opposite signs still cancel.
+        let same_cut = |sign| {
+            group_shapes(
+                &model,
+                vec![
+                    serial_bubbles(&model, false, false, true, Atom::one()),
+                    serial_bubbles(&model, false, false, true, Atom::num(sign)),
+                ],
+                &Grouping::UpToSign(exact_options()),
+                true,
+            )
+        };
+        assert_eq!((same_cut(1), same_cut(-1)), ([(2, 1)].to_vec(), Vec::new()));
+    }
+
+    #[test]
+    fn numerator_matches_require_the_same_threshold_records() {
+        // The same physical cut in both diagrams; only the first records it as a topology
+        // threshold candidate as well.
+        let model = Arc::new(model());
+        let with_threshold = |diagram: FeynmanDiagram| {
+            let cut = diagram.cuts()[0].clone();
+            diagram
+                .with_topology_threshold_partitions(vec![(
+                    cut.left.half_edges,
+                    cut.right.half_edges,
+                )])
+                .unwrap()
+        };
+        let plain = || serial_bubbles(&model, false, false, true, Atom::one());
+        let grouping = Grouping::UpToSign(exact_options());
+        assert_eq!(
+            group_shapes(
+                &model,
+                vec![with_threshold(plain()), plain()],
+                &grouping,
+                false
+            ),
+            [(1, 1), (1, 1)]
+        );
+        assert_eq!(
+            group_shapes(
+                &model,
+                vec![with_threshold(plain()), with_threshold(plain())],
+                &grouping,
+                false
+            ),
+            [(2, 1)]
+        );
+    }
+
+    /// Two vertices sewn by one carrier from A to B, joined by one closed loop of each of
+    /// `loops`: a line of that particle from A to B and one from B to A. Numerator one,
+    /// the cut through every loop line with B on the left.
+    fn closed_loops_bubble(model: &Arc<Model>, loops: &[i64]) -> FeynmanDiagram {
+        let mut builder = FeynmanDiagram::builder(Arc::clone(model), "closed-loops");
+        let mut vertex = |name: &str| {
+            builder.add_vertex(DiagramVertex {
+                name: name.to_owned(),
+                interaction: None,
+                numerator: SymbolicTensor::infer(Atom::one()).unwrap().into(),
+            })
+        };
+        let (a, b) = (vertex("A"), vertex("B"));
+        let mut carrier = DiagramEdge::new(particle(model, 21), false);
+        carrier.external = Some(ExternalLeg {
+            name: "incoming".into(),
+            index: 0,
+            state: ExternalState::Incoming,
+            connection: 0,
+        });
+        builder.add_edge(a, b, carrier).unwrap();
+        for pdg in loops {
+            let directed = !model.particle_is_self_conjugate(particle(model, *pdg));
+            for (from, to) in [(a, b), (b, a)] {
+                builder
+                    .add_edge(from, to, DiagramEdge::new(particle(model, *pdg), directed))
+                    .unwrap();
+            }
+        }
+        let diagram = builder.build().unwrap();
+        let (left, right) = diagram.half_edges().partition(|half_edge| {
+            diagram
+                .underlying()
+                .node_id(diagram.half_edge_id(*half_edge).unwrap())
+                .0
+                == b.0
+        });
+        let mut internal = diagram
+            .edges()
+            .filter(|(_, _, edge)| edge.external.is_none())
+            .map(|(edge, _, _)| edge)
+            .collect::<Vec<_>>();
+        internal.pop();
+        diagram
+            .with_cut_partitions(vec![(left, right)])
+            .unwrap()
+            .with_loop_momentum_edges(&internal)
+            .unwrap()
+            .with_numerator(SymbolicTensor::infer(Atom::one()).unwrap())
+            .unwrap()
+            .with_overall_factor(Atom::one())
+    }
+
+    /// `diagram` with every line of particle `from` carrying `to` instead.
+    fn with_particle(
+        model: &Model,
+        diagram: &FeynmanDiagram,
+        from: i64,
+        to: i64,
+    ) -> FeynmanDiagram {
+        diagram
+            .map_data(
+                |_, vertex| vertex.clone(),
+                |_, _, edge| {
+                    let mut edge = edge.clone();
+                    if edge.particle == particle(model, from) {
+                        edge.particle = particle(model, to);
+                    }
+                    edge
+                },
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn numerator_matches_require_the_same_final_state_particles() {
+        // phi and chi have the same mass and spin, so under the mass/spin grouping class the
+        // topology and numerator of the two closed loops agree; only the particles crossing
+        // the cut tell them apart, and observables and selectors see the particle.
+        let model = Arc::new(model());
+        let sources = vec![
+            closed_loops_bubble(&model, &[25]),
+            closed_loops_bubble(&model, &[35]),
+        ];
+        let mut shapes = Vec::new();
+        for differentiate_particle_masses_only in [false, true] {
+            let options = GraphGroupingOptions {
+                differentiate_particle_masses_only,
+                ..exact_options()
+            };
+            for symmetrize_left_right in [false, true] {
+                shapes.push(group_shapes(
+                    &model,
+                    sources.clone(),
+                    &Grouping::Identical(options.clone()),
+                    symmetrize_left_right,
+                ));
+            }
+        }
+        assert!(
+            shapes.iter().all(|shape| *shape == [(1, 1), (1, 1)]),
+            "{shapes:?}"
+        );
+    }
+
+    /// The groups of `master` with `member`, whose numerator is one or minus one, in sign
+    /// and in scalar mode.
+    fn charge_exchange_shapes(
+        model: &Arc<Model>,
+        master: &FeynmanDiagram,
+        member: &FeynmanDiagram,
+    ) -> Vec<Vec<(usize, usize)>> {
+        let options = GraphGroupingOptions {
+            differentiate_particle_masses_only: true,
+            ..exact_options()
+        };
+        let mut shapes = Vec::new();
+        for grouping in [
+            Grouping::UpToSign(options.clone()),
+            Grouping::UpToScalar(options),
+        ] {
+            for sign in [1, -1] {
+                let member = member
+                    .clone()
+                    .with_numerator(SymbolicTensor::infer(Atom::num(sign)).unwrap())
+                    .unwrap();
+                shapes.push(group_shapes(
+                    model,
+                    vec![master.clone(), member],
+                    &grouping,
+                    false,
+                ));
+            }
+        }
+        shapes
+    }
+
+    #[test]
+    fn charge_blind_cut_labels_are_grouped_as_on_main() {
+        // Known behaviour (#351). The member's closed loops are reversed: at the same lines,
+        // it puts the antiparticle where the representative puts the particle. The final
+        // states agree only up to these exchanges, which the agreement check accepts as main
+        // does, in every mode and for both weight signs: equal weights give one group with
+        // the representative's labels, opposite weights cancel. An observable that the
+        // relabeling changes can therefore differ.
+        let model = Arc::new(model());
+        let master = closed_loops_bubble(&model, &[37]);
+        let reversed = with_particle(&model, &master, 37, -37);
+        master.validate().unwrap();
+        reversed.validate().unwrap();
+        // With two charged loops, reversing only the second keeps an observable that is even
+        // under a global charge conjugation, such as the product of the two charge
+        // asymmetries, from being the same for the two diagrams.
+        let two_loops = closed_loops_bubble(&model, &[37, 38]);
+        let one_reversed = with_particle(&model, &two_loops, 38, -38);
+        two_loops.validate().unwrap();
+        one_reversed.validate().unwrap();
+        let shapes = [
+            charge_exchange_shapes(&model, &master, &reversed),
+            charge_exchange_shapes(&model, &two_loops, &one_reversed),
+        ];
+        let accepted = [[(2, 1)].to_vec(), Vec::new(), [(2, 1)].to_vec(), Vec::new()].to_vec();
+        assert_eq!(shapes, [accepted.clone(), accepted]);
+    }
+
+    #[test]
+    fn distinct_cut_inventories_keep_their_own_groups() {
+        // Bookkeeping only: both diagrams have numerator one and identical propagators, but
+        // each keeps a cut through a different single line. The group weight multiplies every
+        // cut of the representative, so one group would carry both cuts with weight two.
+        // Production cut filtering discards one-line cuts; the physics witness is the
+        // two-particle cut pair of `numerator_matches_require_the_same_physical_cut_inventory`.
+        let model = Arc::new(model());
+        let diagrams = [cut_diagram(&model, false), cut_diagram(&model, true)];
         let grouped = group_diagrams(
-            diagrams.into_iter().map(DiagramPair::Shared).collect(),
+            diagrams.iter().cloned().map(DiagramPair::Shared).collect(),
             &model,
             &Grouping::Identical(exact_options()),
             false,
@@ -10716,23 +11134,41 @@ mod tests {
             DiagramLabels::default(),
         )
         .unwrap();
+        assert_eq!(grouped.groups.len(), 2);
+        assert_eq!(grouped.diagrams.len(), 2);
+        for ((source, output), group) in diagrams.iter().zip(&grouped.diagrams).zip(&grouped.groups)
+        {
+            output.validate().unwrap();
+            assert_eq!(group.members.len(), 1);
+            assert_eq!(output.cuts(), source.cuts());
+        }
+    }
 
-        assert_eq!(grouped.groups.len(), 1);
-        assert_eq!(grouped.groups[0].members.len(), 2);
-        let master = &grouped.diagrams[0];
-        master.validate().unwrap();
-        assert!(master.is_selection_only());
-        assert!(master.cuts().is_empty());
-        assert_eq!(
-            master
-                .spectator_cuts()
-                .iter()
-                .cloned()
-                .collect::<BTreeSet<_>>(),
-            source_spectator_cuts,
-            "every member's spectator cut must survive on the selection-only master"
-        );
-        assert!(master.spectator_cuts().is_sorted());
+    #[test]
+    fn distinct_spectator_inventories_keep_their_own_groups() {
+        // Selection provenance: a merged selection-only representative would be selected by
+        // a spectator cut that one of its sources never had.
+        let model = Arc::new(model());
+        let diagrams = [spectator_diagram(&model, 1), spectator_diagram(&model, 2)];
+        assert_ne!(diagrams[0].spectator_cuts(), diagrams[1].spectator_cuts());
+        let grouped = group_diagrams(
+            diagrams.iter().cloned().map(DiagramPair::Shared).collect(),
+            &model,
+            &Grouping::Identical(exact_options()),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 2);
+        for ((source, output), group) in diagrams.iter().zip(&grouped.diagrams).zip(&grouped.groups)
+        {
+            output.validate().unwrap();
+            assert!(output.is_selection_only());
+            assert_eq!(group.members.len(), 1);
+            assert_eq!(output.spectator_cuts(), source.spectator_cuts());
+        }
     }
 
     #[test]
