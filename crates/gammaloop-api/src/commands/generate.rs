@@ -1354,6 +1354,7 @@ mod tests {
             settings::global::{MediumMode, RepresentationMode},
         };
         let temp = tempfile::tempdir()?;
+        let model = load_generic_model("sm");
         for mode in [
             MediumMode::ThermodynamicEquilibrium,
             MediumMode::ZeroTemperatureEquilibrium,
@@ -1367,7 +1368,7 @@ mod tests {
                 let definition = ProcessDefinition {
                     folder_name: "preserved".to_owned(),
                     ..ProcessDefinition::new(Request::parse(
-                        &state.model,
+                        &model,
                         GenerationType::Amplitude,
                         "a > d d~",
                         Some(Loops::total(0..=0)),
@@ -1441,13 +1442,14 @@ mod tests {
         use gammalooprs::settings::global::RepresentationMode;
 
         let temp = tempfile::tempdir()?;
+        let model = load_generic_model("sm");
         for amplitude in [true, false] {
             for invalid_generation in [true, false] {
                 let mut state = State::new_test();
                 let definition = ProcessDefinition {
                     folder_name: "preserved".to_owned(),
                     ..ProcessDefinition::new(Request::parse(
-                        &state.model,
+                        &model,
                         GenerationType::Amplitude,
                         "a > d d~",
                         Some(Loops::total(0..=0)),
