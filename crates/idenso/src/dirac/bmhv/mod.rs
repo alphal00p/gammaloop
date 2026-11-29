@@ -109,40 +109,50 @@ pub enum LorentzSpace {
 ///
 /// # Canonical form and the order of operations
 ///
-/// Only words (chains and traces) that need the scheme are rewritten: a word
-/// with matrices of two different spaces, or with `gamma5` or a projector and a
-/// matrix that is not barred. Words of one space keep the exact algebra of that
-/// space, in particular a word of full matrices without `gamma5` keeps the
-/// `d`-dimensional Clifford algebra. A rewritten word is processed in this order:
+/// Every Dirac matrix lives in the space of dimension `4 + dh` (rule alpha of
+/// the report's tag, sec:m-K): a full matrix is `gbar + ghat`, also in a word
+/// without `gamma5`, so no Dirac word gives `d`. The words (chains and traces)
+/// that need the scheme are rewritten: a word with a full matrix, with
+/// matrices of two different spaces, or with `gamma5` or a projector and a
+/// hatted matrix. Words of barred matrices alone, or of hatted matrices alone
+/// without `gamma5`, keep the exact algebra of their space (dimension `4` or
+/// `dh`). A rewritten word is processed in this order:
 ///
 /// 1. every full matrix is split: a contracted pair into a barred and a hatted
 ///    pair (`g = gbar + ghat`, the mixed terms vanish), a slashed vector `k` into
 ///    `kbar + khat`, and an index that is free in the word through the embedding
 ///    tensors, `gamma^mu = PiBar(mu, x) gammabar^x + PiHat(mu, y) gammahat^y`;
-///    no full pair of such a word is contracted in `d`;
+///    no full pair is contracted in `d`;
 /// 2. the word is ordered: barred matrices, then hatted matrices, then at most
 ///    one `gamma5` or projector;
 /// 3. a trace is factorised.
 ///
+/// Step 1 is also a tensor-level rule applied before every round of the
+/// algebra, to words and to separate gamma matrices with spinor indices
+/// (through the embeddings, or `kslash = kbar-slash + khat-slash`), so a word
+/// of full matrices is split before any kernel of one space sees it, and a
+/// trace that the algebra joins from chains or separate matrices carries no
+/// full matrix.
+///
 /// The order fixes where `dh` appears, and `dh` is the evanescent tag of the
 /// report's rule (each closed hatted cycle gives `dh = -2 eta`; `d` is never
 /// tagged): a closed hatted cycle (from a split pair, a hatted pair or a hatted
-/// trace) always gives `dh`, and `d` survives only in words of full matrices
-/// without `gamma5` and in the caller's scalars. Because every word that needs
-/// the scheme is evaluated in the split algebra, where barred matrices are
-/// four-dimensional, hatted ones `dh`-dimensional and `g = gbar + ghat` holds
-/// identically, the result, `dh` included, is the same for every writing of the
-/// word that this algebra identifies: a rotated trace, renamed dummies, a full
-/// matrix written as `gbar + ghat` (or a hatted one as `g - gbar`, as split
-/// vertex rules do), `gamma5` or a projector moved with the rules of eq:g5comm,
-/// a projector written as `(1 ± gamma5)/2`. A word of full matrices without
-/// `gamma5` keeps the `d`-dimensional algebra, so rewriting one of its matrices
-/// as `gbar + ghat` turns it into a split word and can move terms between `d`
-/// and `4 + dh` (same value at `dh = d - 4`). With a tensor reduction in `d`
-/// dimensions done *before* this algebra (the report's rule, as in
-/// `feynkit-counterterm`), a slashed loop-momentum pair and its reduced form
-/// give the same tag. The substitutions `dh -> -2 eta` and `d -> 4 - 2 eps`
-/// belong to the caller.
+/// trace) always gives `dh`, and `d` survives only in the full port of an
+/// embedding (a free full index of the word) and in the caller's scalars.
+/// Because every word with a full matrix is evaluated in the split algebra,
+/// where barred matrices are four-dimensional, hatted ones `dh`-dimensional and
+/// `g = gbar + ghat` holds identically, the result, `dh` included, is the same
+/// for every writing of the word that this algebra identifies: a rotated trace,
+/// renamed dummies, a full matrix written as `gbar + ghat` (or a hatted one as
+/// `g - gbar`, as split vertex rules do), `gamma5` or a projector moved with the
+/// rules of eq:g5comm, a projector written as `(1 ± gamma5)/2`. It is also the
+/// same for a sub-word simplified alone and inside a larger word: a chain of
+/// full matrices gives the tag it has inside a chiral trace. With a tensor
+/// reduction in `d` dimensions done *before* this algebra (the report's rule,
+/// as in `feynkit-counterterm`), a slashed loop-momentum pair and its reduced
+/// form give the same tag; a bosonic `k^2` or `g^mu_mu` outside a Dirac word
+/// stays in `d`. The substitutions `dh -> -2 eta` and `d -> 4 - 2 eps` belong
+/// to the caller.
 ///
 /// # Embedding tensors
 ///
@@ -452,7 +462,10 @@ impl BmhvSpaces {
                 }
             }
             AtomView::Fun(_) => {
-                if let Some(rewritten) = self.rewrite_factors(&[node], dummies) {
+                if let Some(rewritten) = self
+                    .split_full_word(node, dummies)
+                    .or_else(|| self.rewrite_factors(&[node], dummies))
+                {
                     **out = rewritten;
                 }
             }
@@ -576,6 +589,9 @@ impl BmhvSpaces {
         factor: AtomView<'_>,
         dummies: &ParseState<AbstractIndex>,
     ) -> Option<Atom> {
+        if let Some(split) = self.split_full_gamma(factor, dummies) {
+            return Some(split);
+        }
         if let Some((space, full, sub)) = self.embedding_parts(factor) {
             // PiBar(k(mink(d)), mink(4, x)) = kbar_x, the form a rank-one
             // contraction leaves behind.

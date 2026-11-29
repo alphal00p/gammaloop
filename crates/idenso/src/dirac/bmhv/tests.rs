@@ -344,6 +344,17 @@ impl Kinematics {
     /// The value of a simplified scalar: metrics and Levi-Civita tensors of
     /// compact vectors, `d` and `dh`.
     fn scalar(&self, expression: AtomView<'_>) -> Atom {
+        let value = self.evaluate(expression, true);
+        assert!(
+            matches!(value.as_view(), AtomView::Num(_)),
+            "not a number after evaluation: {value}\nfrom {expression}"
+        );
+        value
+    }
+
+    /// Metrics and Levi-Civita tensors of compact vectors replaced by their
+    /// values, and `d`, `dh` by `D`, `D - 4` when `dimensions` is set.
+    fn evaluate(&self, expression: AtomView<'_>, dimensions: bool) -> Atom {
         let spaces = spaces();
         let d = self.dimension as i64;
         let components = |vector: AtomView<'_>| -> Vec<i64> {
@@ -363,10 +374,10 @@ impl Kinematics {
             project(&self.vectors[n], space)
         };
         let value = expression.replace_map(|node, _, out| match node {
-            AtomView::Var(variable) if variable.get_symbol() == spaces.full() => {
+            AtomView::Var(variable) if dimensions && variable.get_symbol() == spaces.full() => {
                 **out = Atom::num(d);
             }
-            AtomView::Var(variable) if variable.get_symbol() == spaces.hat() => {
+            AtomView::Var(variable) if dimensions && variable.get_symbol() == spaces.hat() => {
                 **out = Atom::num(d - 4);
             }
             AtomView::Fun(function)
@@ -386,12 +397,7 @@ impl Kinematics {
             }
             _ => {}
         });
-        let value = value.expand();
-        assert!(
-            matches!(value.as_view(), AtomView::Num(_)),
-            "not a number after evaluation: {value}\nfrom {expression}"
-        );
-        value
+        value.expand()
     }
 
     /// The value of a simplified open chain: `sum c_k chain_k` as a multivector
@@ -778,10 +784,15 @@ fn projector_identities() {
 #[test]
 fn contraction_identities_and_the_order_of_operations() {
     test_initialize();
-    let (d, dh) = (Atom::var(spaces().full()), Atom::var(spaces().hat()));
+    let dh = Atom::var(spaces().hat());
     let g = |space, name| gamma!(slot(space, name));
-    // eq:contr1.
-    for (space, value) in [(Full, d.clone()), (Bar, Atom::num(4)), (Hat, dh.clone())] {
+    // eq:contr1; a full pair is split (rule alpha: every Dirac matrix is in
+    // 4 + dh dimensions), so it gives 4 + dh, never d.
+    for (space, value) in [
+        (Full, &dh + Atom::num(4)),
+        (Bar, Atom::num(4)),
+        (Hat, dh.clone()),
+    ] {
         assert_same(
             &simplify(&open(vec![g(space, "a"), g(space, "a")])),
             &(value * identity_matrix()),
@@ -789,20 +800,25 @@ fn contraction_identities_and_the_order_of_operations() {
     }
     // eq:contr2, every combination of spaces.
     let cases = [
-        (Full, Full, -(&d - Atom::num(2))),
+        (Full, Full, -(&dh + Atom::num(2))),
         (Bar, Bar, Atom::num(-2)),
         (Bar, Hat, Atom::num(-4)),
         (Hat, Bar, -dh.clone()),
         (Hat, Hat, -(&dh - Atom::num(2))),
-        // A full pair in a word that needs the scheme is split (g = gbar +
-        // ghat): gbar^a gbar^nu gbar_a + ghat^a gbar^nu ghat_a, never d.
+        // A full pair is split (g = gbar + ghat): gbar^a gbar^nu gbar_a +
+        // ghat^a gbar^nu ghat_a, never d.
         (Full, Bar, -(&dh + Atom::num(2))),
         (Full, Hat, -(&dh + Atom::num(2))),
     ];
+    // A free full index (inner Full) is itself split, through the embeddings.
     for (outer, inner, value) in cases {
         assert_same(
-            &simplify(&open(vec![g(outer, "a"), g(inner, "nu"), g(outer, "a")])),
-            &(value * open(vec![g(inner, "nu")])),
+            &canonical(&simplify(&open(vec![
+                g(outer, "a"),
+                g(inner, "nu"),
+                g(outer, "a"),
+            ]))),
+            &canonical(&simplify(&(value * open(vec![g(inner, "nu")])))),
         );
     }
     // A full pair across gamma5 is split (step 2): (-4 + dh) gamma5.
@@ -1396,4 +1412,395 @@ fn full_pair_results_do_not_depend_on_rotation_or_dummy_names() {
             }
         }
     }
+}
+
+// -------------------------------------------------------------- rule alpha
+
+// Rule alpha (report sec:m-K, "the tag at any loop order"): every Dirac
+// matrix lives in the space of dimension `4 + dh`, also in a word made only of
+// full matrices without gamma5, so no Dirac word leaves the full dimension `d`
+// and the value of a word is a polynomial in `dh` alone. The oracle gives that
+// polynomial: the Clifford algebra in `D` dimensions is exact BMHV with
+// `dh = D - 4`, and a word of `n` matrices has degree at most `n / 2` in `dh`,
+// so the interpolation through `D = 4, ..., 9` is exact for `n <= 10`.
+
+/// The oracle dimensions of the polynomials in `dh`.
+const ALPHA_DIMENSIONS: [usize; 6] = [4, 5, 6, 7, 8, 9];
+
+/// Oracle kinematics in each of `dimensions` whose vectors share their
+/// components on the common axes, so that a barred scalar product or
+/// Levi-Civita tensor has one value in all of them.
+fn shared_kinematics(dimensions: &[usize], count: usize, seed: &mut u64) -> Vec<Kinematics> {
+    let largest = *dimensions.iter().max().unwrap();
+    let common = Kinematics::new(largest, count, seed);
+    dimensions
+        .iter()
+        .map(|&dimension| Kinematics {
+            dimension,
+            vectors: common
+                .vectors
+                .iter()
+                .map(|components| components[..dimension].to_vec())
+                .collect(),
+        })
+        .collect()
+}
+
+/// The value of the product of the traces of `words` under rule alpha, from
+/// the oracle alone: the polynomial in `dh` through its values in the
+/// dimensions of `family`. Only barred slashes may occur in `words`.
+fn oracle_polynomial(family: &[Kinematics], words: &[Vec<Spec>]) -> Atom {
+    assert!(
+        words
+            .iter()
+            .flatten()
+            .all(|spec| !matches!(spec, Spec::Slash(Hat | Full, _) | Spec::Shared(_))),
+        "only barred slashes have a value independent of D: {words:?}"
+    );
+    let dh = Atom::var(spaces().hat());
+    let scale = Atom::num(1i64 << projector_count(words));
+    let points: Vec<(i64, Atom)> = family
+        .iter()
+        .map(|kinematics| {
+            (
+                kinematics.dimension as i64 - 4,
+                Atom::num(kinematics.oracle_trace_product(words)) / &scale,
+            )
+        })
+        .collect();
+    points
+        .iter()
+        .enumerate()
+        .fold(Atom::Zero, |sum, (i, (at, value))| {
+            let basis = points
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .fold(Atom::one(), |product, (_, (node, _))| {
+                    product * (&dh - Atom::num(*node)) / Atom::num(at - node)
+                });
+            sum + value * basis
+        })
+        .expand()
+}
+
+/// `expression` (a product of traces equal to that of `words`) simplifies to
+/// the oracle polynomial in `dh`, without `d`; returns the simplified form.
+#[track_caller]
+fn assert_alpha_value(family: &[Kinematics], expression: &Atom, words: &[Vec<Spec>]) -> Atom {
+    let result = simplify(expression);
+    assert!(
+        !leaves_full_dimension(&result),
+        "a Dirac word left the full dimension: {result}\nfrom {expression}"
+    );
+    let expected = oracle_polynomial(family, words);
+    assert_same(&family[0].evaluate(result.as_view(), false), &expected);
+    result
+}
+
+/// Whether `expression` mentions the full dimension `d` outside the full port
+/// of an embedding tensor (the only place rule alpha leaves it in a Dirac
+/// result: a free full index of the word).
+fn leaves_full_dimension(expression: &Atom) -> bool {
+    let spaces = spaces();
+    let mut found = false;
+    expression.visitor(&mut |node| {
+        if found || spaces.embedding_parts(node).is_some() {
+            return false;
+        }
+        found |= matches!(node, AtomView::Var(variable) if variable.get_symbol() == spaces.full());
+        true
+    });
+    found
+}
+
+fn trace_of(word: &[Spec]) -> Atom {
+    closed(word.iter().map(|spec| Kinematics::atom(*spec)).collect())
+}
+
+/// W3 of the stage-E tag scout: a word of full matrices without gamma5 is in
+/// `4 + dh` dimensions, `tr(g^a g^c g_a g_c) = -4 (2 + dh) (4 + dh)`, not the
+/// `d`-dimensional `-4 (d - 2) d` (the same value at `dh = d - 4`, another tag).
+#[test]
+fn alpha_pure_full_trace_is_a_polynomial_in_dh() {
+    test_initialize();
+    let family = shared_kinematics(&ALPHA_DIMENSIONS, 0, &mut 1);
+    let word = vec![
+        Spec::Summed(Full, 0),
+        Spec::Summed(Full, 1),
+        Spec::Summed(Full, 0),
+        Spec::Summed(Full, 1),
+    ];
+    let result = assert_alpha_value(&family, &trace_of(&word), &[word]);
+    // The oracle polynomial is the Clifford algebra of dimension D = 4 + dh:
+    // g^a g^c g_a = -(D - 2) g^c and g^c g_c = D.
+    let dh = Atom::var(spaces().hat());
+    assert_same(
+        &result,
+        &(Atom::num(-4) * (&dh + Atom::num(2)) * (&dh + Atom::num(4))),
+    );
+}
+
+/// Context independence (W7 against W7' of the tag scout): the chain
+/// `g^a g^c g_a` simplified alone and then closed with `gbar_c P_L` gives the
+/// trace simplified at once, `-8 (2 + dh)`. Before rule alpha the chain alone
+/// kept `d` and the trace did not, so a subgraph integrated first carried
+/// another tag than inside the whole graph.
+#[test]
+fn alpha_a_chain_has_the_same_tag_alone_and_inside_a_chiral_trace() {
+    test_initialize();
+    let family = shared_kinematics(&ALPHA_DIMENSIONS, 0, &mut 1);
+    let g = |space, name| gamma!(slot(space, name));
+    let alone = simplify(&open(vec![g(Full, "a"), g(Full, "c"), g(Full, "a")]));
+    assert!(
+        !leaves_full_dimension(&alone),
+        "the chain alone left the full dimension: {alone}"
+    );
+    // The rest of the trace runs from the chain's end back to its start; the
+    // full index c meets the barred gamma through the embedding.
+    let rest = chain!(
+        bis!(4, symbol!("bmhv_test::j")),
+        bis!(4, symbol!("bmhv_test::i"));
+        vec![g(Bar, "x"), projector(false)]
+    ) * embedding(Bar, "c", "x");
+    let inserted = simplify(&(alone * rest));
+    let at_once = closed(vec![
+        g(Full, "a"),
+        g(Full, "c"),
+        g(Full, "a"),
+        g(Bar, "x"),
+        projector(false),
+    ]) * embedding(Bar, "c", "x");
+    // g^c PiBar(c, x) gbar^x is gbar^c gbar_c.
+    let words = [vec![
+        Spec::Summed(Full, 0),
+        Spec::Summed(Bar, 1),
+        Spec::Summed(Full, 0),
+        Spec::Summed(Bar, 1),
+        Spec::Projector(false),
+    ]];
+    let at_once = assert_alpha_value(&family, &at_once, &words);
+    assert_same(&inserted, &at_once);
+}
+
+/// The seven words W1-W7 of the stage-E tag scout (table 1d) under rule alpha:
+/// each simplifies to the oracle polynomial in `dh`. W6 is a hatted pair
+/// written as full minus barred (as split vertex rules do), compared with the
+/// oracle of the hatted pair; W7 is the pure-full chain inside a chiral trace.
+#[test]
+fn alpha_scout_words_are_the_oracle_polynomials() {
+    test_initialize();
+    let mut seed = 0x5eed_00a1;
+    let family = shared_kinematics(&ALPHA_DIMENSIONS, 4, &mut seed);
+    let g = |space, name| gamma!(slot(space, name));
+    let (right, left) = (projector(true), projector(false));
+    let from_specs = |word: Vec<Spec>| (trace_of(&word), word);
+    let cases: Vec<(&str, Atom, Vec<Spec>)> = vec![
+        {
+            let (expression, word) = from_specs(vec![
+                Spec::Projector(true),
+                Spec::Summed(Full, 0),
+                Spec::Projector(false),
+                Spec::Summed(Full, 0),
+            ]);
+            ("W1 tr(PR g^a PL g_a)", expression, word)
+        },
+        {
+            let (expression, word) = from_specs(vec![
+                Spec::Summed(Full, 0),
+                Spec::Summed(Bar, 1),
+                Spec::Summed(Full, 0),
+                Spec::Summed(Bar, 1),
+            ]);
+            ("W2 tr(g^a gb^m g_a gb_m)", expression, word)
+        },
+        {
+            let (expression, word) = from_specs(vec![
+                Spec::Summed(Full, 0),
+                Spec::Summed(Full, 1),
+                Spec::Summed(Full, 0),
+                Spec::Summed(Full, 1),
+            ]);
+            ("W3 tr(g^a g^c g_a g_c)", expression, word)
+        },
+        {
+            let (expression, word) = from_specs(vec![
+                Spec::Summed(Full, 0),
+                Spec::Slash(Bar, 0),
+                Spec::Slash(Bar, 1),
+                Spec::Summed(Full, 0),
+                Spec::Slash(Bar, 2),
+                Spec::Slash(Bar, 3),
+                Spec::Gamma5,
+            ]);
+            ("W4 tr(g^a pb0 pb1 g_a pb2 pb3 g5)", expression, word)
+        },
+        {
+            let (expression, word) = from_specs(vec![
+                Spec::Summed(Full, 0),
+                Spec::Projector(false),
+                Spec::Summed(Full, 0),
+                Spec::Slash(Bar, 0),
+                Spec::Slash(Bar, 1),
+            ]);
+            ("W5 tr(g^a PL g_a pb0 pb1)", expression, word)
+        },
+        (
+            "W6 tr((g^a - gb^a) g_a PL gb^m PR gb_m)",
+            closed(vec![
+                g(Full, "a"),
+                g(Full, "a"),
+                left.clone(),
+                g(Bar, "m"),
+                right.clone(),
+                g(Bar, "m"),
+            ]) - closed(vec![
+                g(Bar, "x"),
+                g(Full, "a"),
+                left.clone(),
+                g(Bar, "m"),
+                right.clone(),
+                g(Bar, "m"),
+            ]) * embedding(Bar, "a", "x"),
+            vec![
+                Spec::Summed(Hat, 0),
+                Spec::Summed(Hat, 0),
+                Spec::Projector(false),
+                Spec::Summed(Bar, 1),
+                Spec::Projector(true),
+                Spec::Summed(Bar, 1),
+            ],
+        ),
+        (
+            "W7 tr(g^a g^c g_a gb_c PL)",
+            closed(vec![
+                g(Full, "a"),
+                g(Full, "c"),
+                g(Full, "a"),
+                g(Bar, "x"),
+                left.clone(),
+            ]) * embedding(Bar, "c", "x"),
+            vec![
+                Spec::Summed(Full, 0),
+                Spec::Summed(Bar, 1),
+                Spec::Summed(Full, 0),
+                Spec::Summed(Bar, 1),
+                Spec::Projector(false),
+            ],
+        ),
+    ];
+    for (label, expression, word) in cases {
+        let result = simplify(&expression);
+        assert!(
+            !leaves_full_dimension(&result),
+            "{label}: left the full dimension: {result}"
+        );
+        assert_same(
+            &family[0].evaluate(result.as_view(), false),
+            &oracle_polynomial(&family, &[word]),
+        );
+    }
+}
+
+/// No Dirac word leaves the full dimension `d`, with or without gamma5: random
+/// traces and open chains (words of every space, pure full words included)
+/// are free of `d` and agree with the oracle.
+#[test]
+fn alpha_no_dirac_word_leaves_the_full_dimension() {
+    test_initialize();
+    let mut seed = 0x5eed_00a2;
+    for dimension in [6, 8] {
+        let kinematics = Kinematics::new(dimension, 4, &mut seed);
+        for (gamma5s, projectors) in [(0, 0), (0, 0), (1, 0), (0, 1), (2, 0)] {
+            for length in [1, 2, 3, 4, 5, 6] {
+                let word = random_word(&mut seed, length, gamma5s, projectors, 0);
+                let atoms = || word.iter().map(|spec| Kinematics::atom(*spec)).collect();
+                for result in [simplify(&closed(atoms())), simplify(&open(atoms()))] {
+                    assert!(
+                        !leaves_full_dimension(&result),
+                        "word {word:?} left the full dimension: {result}"
+                    );
+                }
+                assert_trace_matches(&kinematics, std::slice::from_ref(&word));
+                assert_chain_matches(&kinematics, &word);
+            }
+        }
+    }
+}
+
+/// Two open chains of full matrices that close into one trace: the closed
+/// word is split like a trace written at once, `-4 (2 + dh) (4 + dh)`, so a
+/// trace formed by the contraction of chains never reaches a kernel in `d`.
+#[test]
+fn alpha_chains_closing_into_a_pure_full_trace_are_split() {
+    test_initialize();
+    let family = shared_kinematics(&ALPHA_DIMENSIONS, 0, &mut 1);
+    let g = |space, name| gamma!(slot(space, name));
+    let (i, j) = (
+        bis!(4, symbol!("bmhv_test::i")),
+        bis!(4, symbol!("bmhv_test::j")),
+    );
+    let closing = chain!(i.clone(), j.clone(); vec![g(Full, "a"), g(Full, "c")])
+        * chain!(j, i; vec![g(Full, "a"), g(Full, "c")]);
+    let word = vec![
+        Spec::Summed(Full, 0),
+        Spec::Summed(Full, 1),
+        Spec::Summed(Full, 0),
+        Spec::Summed(Full, 1),
+    ];
+    let at_once = assert_alpha_value(&family, &trace_of(&word), std::slice::from_ref(&word));
+    let closed_from_chains = assert_alpha_value(&family, &closing, &[word]);
+    assert_same(&closed_from_chains, &at_once);
+}
+
+/// The same pure-full trace written as separate matrices with explicit spinor
+/// indices, as a vertex-and-propagator numerator is: the algebra joins them
+/// into a trace only after each full matrix is split.
+#[test]
+fn alpha_separate_full_matrices_joined_into_a_trace_are_split() {
+    test_initialize();
+    let family = shared_kinematics(&ALPHA_DIMENSIONS, 0, &mut 1);
+    let spin = |n: usize| bis!(4, symbol!(&format!("bmhv_test::s{}", n % 4)));
+    let labels = ["a", "c", "a", "c"];
+    let separate = labels
+        .iter()
+        .enumerate()
+        .fold(Atom::one(), |product, (n, label)| {
+            product
+                * FunctionBuilder::new(AGS.gamma)
+                    .add_arg(spin(n))
+                    .add_arg(spin(n + 1))
+                    .add_arg(slot(Full, label))
+                    .finish()
+        });
+    let word = vec![
+        Spec::Summed(Full, 0),
+        Spec::Summed(Full, 1),
+        Spec::Summed(Full, 0),
+        Spec::Summed(Full, 1),
+    ];
+    let at_once = assert_alpha_value(&family, &trace_of(&word), std::slice::from_ref(&word));
+    let joined = assert_alpha_value(&family, &separate, &[word]);
+    assert_same(&joined, &at_once);
+}
+
+/// The physical projection of an even trace of full matrices with free
+/// indices is the four-dimensional trace (the installed Python test
+/// `crates/spynso3/tests/installed_bmhv_scheme.py` checks the same through the
+/// binding): the split word's hatted part leaves with its hatted ports.
+#[test]
+fn alpha_projection_of_an_even_full_trace_is_the_barred_trace() {
+    test_initialize();
+    let g = |space, name| gamma!(slot(space, name));
+    let names = ["mu", "nu", "rho", "sigma"];
+    let full = simplify(&closed(names.iter().map(|name| g(Full, name)).collect()));
+    let projected = spaces()
+        .physical_projection(&SymbolicTensor::infer(full).unwrap())
+        .unwrap()
+        .into_expression();
+    let barred = simplify_with(
+        &closed(names.iter().map(|name| g(Bar, name)).collect()),
+        &default_settings(),
+    );
+    assert_same(&canonical(&projected), &canonical(&barred));
 }

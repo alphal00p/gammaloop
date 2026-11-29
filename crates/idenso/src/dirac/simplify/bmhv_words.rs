@@ -7,12 +7,13 @@
 
 use spenso::{
     network::{parsing::ParseState, tags::SPENSO_TAG},
+    shadowing,
     structure::{
         abstract_index::{AIND_SYMBOLS, AbstractIndex},
         slot::ParseableAind,
     },
 };
-use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder};
 
 use super::{
     DiracFactor, DiracWord, endpoint_factor, gamma_factor, has_four_dimensional_spin_endpoints,
@@ -111,6 +112,101 @@ struct Term {
 }
 
 impl BmhvSpaces {
+    /// Rule alpha ahead of the algebra: a chain or trace node with a full
+    /// matrix, in its canonical BMHV form (split, ordered, factorised), or
+    /// `None` for any other node. The tensor-level pass of the scheme applies it
+    /// before every scheduler round, because the scheduler's direct trace
+    /// kernels evaluate a word of one space in that space's own dimension
+    /// without reaching `normalize_word`, which for full matrices would
+    /// be `d`. Splitting the open chains too means that no trace the scheduler
+    /// closes from chains can carry a full matrix.
+    pub(crate) fn split_full_word(
+        &self,
+        node: AtomView<'_>,
+        dummies: &ParseState<AbstractIndex>,
+    ) -> Option<Atom> {
+        let AtomView::Fun(function) = node else {
+            return None;
+        };
+        let symbol = function.get_symbol();
+        let (word, factors) = if symbol == SPENSO_TAG.chain {
+            let mut arguments = function.iter();
+            let (start, end) = (arguments.next()?, arguments.next()?);
+            (DiracWord::Chain(start, end), arguments.collect::<Vec<_>>())
+        } else if symbol == SPENSO_TAG.trace {
+            let (rep, factors) = shadowing::trace_parts(function)?;
+            (DiracWord::Trace(rep), factors)
+        } else {
+            return None;
+        };
+        let full = factors.iter().any(|factor| {
+            self.parse_factor(*factor).is_some_and(|letters| {
+                letters
+                    .iter()
+                    .any(|(_, letter)| letter.space() == Some(LorentzSpace::Full))
+            })
+        });
+        if !full {
+            return None;
+        }
+        self.normalize_word(word, &factors, dummies)
+    }
+
+    /// Rule alpha for a gamma matrix outside a word: a full matrix with
+    /// four-dimensional spinor slots, `gamma^mu = PiBar(mu, x) gammabar^x +
+    /// PiHat(mu, y) gammahat^y` or `kslash = kbar-slash + khat-slash`, or `None`
+    /// for any other factor. Separate matrices that the scheduler would join
+    /// into a word (a trace written with explicit spinor indices) are split
+    /// before it does, so the joined word carries no full matrix either.
+    pub(crate) fn split_full_gamma(
+        &self,
+        factor: AtomView<'_>,
+        dummies: &ParseState<AbstractIndex>,
+    ) -> Option<Atom> {
+        let AtomView::Fun(function) = factor else {
+            return None;
+        };
+        if function.get_symbol() != AGS.gamma || function.get_nargs() != 3 {
+            return None;
+        }
+        let mut arguments = function.iter();
+        let (start, end, argument) = (arguments.next()?, arguments.next()?, arguments.next()?);
+        if !has_four_dimensional_spin_endpoints(start, end) {
+            return None;
+        }
+        let slot = match self.slot_parts(argument) {
+            Some((Some(LorentzSpace::Full), index)) => {
+                if matches!(index, AtomView::Fun(function)
+                    if [AIND_SYMBOLS.cind, AIND_SYMBOLS.find].contains(&function.get_symbol()))
+                {
+                    // A concrete component has no barred-hatted split here.
+                    return None;
+                }
+                true
+            }
+            Some(_) => return None,
+            None if self.vector_space(argument) == Some(LorentzSpace::Full) => false,
+            None => return None,
+        };
+        let gamma = |argument: Atom| {
+            FunctionBuilder::new(AGS.gamma)
+                .add_arg(start)
+                .add_arg(end)
+                .add_arg(argument)
+                .finish()
+        };
+        let parts = [LorentzSpace::Bar, LorentzSpace::Hat].map(|space| {
+            if slot {
+                let sub = self.slot(space, dummies.fresh_index().to_atom());
+                Self::embedding(space, argument.to_owned(), sub.clone()) * gamma(sub)
+            } else {
+                gamma(self.compact_vector_in(argument, space))
+            }
+        });
+        let [bar, hat] = parts;
+        Some(bar + hat)
+    }
+
     /// Rewrite a word into its canonical BMHV form, or `None` if the word does
     /// not need the scheme, contains a factor the scheme does not know (charge
     /// conjugation, transposed matrices, matrices of an unrelated dimension),
@@ -142,8 +238,13 @@ impl BmhvSpaces {
                 None => chiral = true,
             }
         }
-        let needs_scheme =
-            spaces.len() > 1 || (chiral && spaces.iter().any(|space| *space != LorentzSpace::Bar));
+        // Rule alpha: every Dirac matrix lives in the space of dimension
+        // `4 + dh`, so a word with a full matrix is split even without a
+        // chiral letter; words of barred or of hatted matrices alone keep the
+        // algebra of their space (with a chiral letter, hatted ones need it).
+        let needs_scheme = spaces.contains(&LorentzSpace::Full)
+            || spaces.len() > 1
+            || (chiral && spaces.contains(&LorentzSpace::Hat));
         if !needs_scheme {
             return None;
         }

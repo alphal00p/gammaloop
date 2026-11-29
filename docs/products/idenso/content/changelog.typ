@@ -18,6 +18,17 @@ handling, canonicalization, and Dirac, metric, and color conventions. A rewrite 
 the shape or ordering of a symbolic result without changing the mathematical intent, so callers
 that persist or compare printed expressions should verify their chosen canonical form.
 
+== Changes after 0.2.5
+
+The BMHV scheme (`GammaScheme::Bmhv`, Python `gamma_scheme="bmhv"`) puts every gamma matrix in
+the space of dimension `4 + dh`, also in a word of full gammas without gamma5: such a word is
+now split into barred and hatted gammas like every other word with a full gamma, before any
+kernel evaluates it, so no Dirac word gives `d` (`tr(gamma^a gamma^c gamma_a gamma_c)` is
+`-4 (2 + dh) (4 + dh)`, formerly `-4 d (d - 2)`; the value at `dh = d - 4` is unchanged). A
+chain then carries the same tag alone and inside a larger word. Results of such words change
+their printed form: a free full index appears through the embedding tensors
+`spenso::PiBar` and `spenso::PiHat`, and a full slash as its barred and hatted parts.
+
 == Upgrade checklist
 
 Re-run representative identities and verify initialization, dummy-index allocation,
