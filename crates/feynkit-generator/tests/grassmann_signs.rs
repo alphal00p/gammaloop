@@ -563,6 +563,24 @@ fn two_point_counterterms_are_bounded_automatically() {
     }
 }
 
+/// Without any budget the two-point counterterms chain without bound on a
+/// line, so the topology search cannot end: generation fails with a clean
+/// error instead of overflowing its stack (the crash B9).
+#[test]
+fn unbounded_two_point_chains_are_an_error() {
+    let model = counterterm_model();
+    for loops in [0, 1] {
+        let error = generate(&model, &["G"], &["G"], &options(loops)).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                GenerationError::UnboundedLowValentVertices { points: 2, .. }
+            ),
+            "{error}"
+        );
+    }
+}
+
 /// The reversed-propagator fallback (an antiparticle without a propagator of
 /// its own) negates the edge momentum in every model, so leaving out either
 /// fermion propagator changes no numerator, in version 1 as in version 2.
