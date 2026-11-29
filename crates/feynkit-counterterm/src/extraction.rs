@@ -8,14 +8,15 @@ use feynkit_graph::{DiagramError, EdgeId, FeynmanDiagram};
 use feynkit_model::Model;
 use feynkit_tensor::TensorReducer;
 use idenso::color::ColorSimplifySettings;
-use idenso::dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings};
+use idenso::dirac::{AGS, BmhvSpaces, GammaScheme, GammaSimplifySettings};
 use idenso::tensor::{AlgebraSettings, SymbolicTensor};
 use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
+use spenso::structure::abstract_index::AbstractIndex;
 use spenso::structure::partial::PartialStructure;
-use spenso::structure::representation::{Minkowski, RepName};
+use spenso::structure::representation::{LibrarySlot, Minkowski, RepName};
+use spenso::structure::slot::IsAbstractSlot;
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
-use symbolica::id::Replacement;
 use symbolica::{function, symbol};
 
 use crate::symbols::{SYMBOLS, power_of};
@@ -260,6 +261,9 @@ impl CountertermExtractor {
         let basis = diagram.momentum_basis_of(&selected)?;
         let loops = basis.loop_edges.len();
         request.check_implemented(loops)?;
+        if let Some(numerator) = request.numerator() {
+            check_numerator(numerator)?;
+        }
         let max_eps_power = request.max_eps_power(loops);
         let empty = || {
             CountertermLaurent::from_coefficients(loops, self.epsilon, self.tag, max_eps_power, [])
@@ -284,6 +288,7 @@ impl CountertermExtractor {
             &declared_masses(diagram)?,
         )?;
         let expanded = self.to_full_dimension(&expanded);
+        self.check_dimensions(&expanded)?;
         let integrand = self.vacuum_propagators(&expanded, &loop_momentum)?;
         let integrand = match request.overall_factor() {
             OverallFactor::Included => {
@@ -304,11 +309,12 @@ impl CountertermExtractor {
             .spaces
             .embed_in_full_space(&integrand, [loop_momentum.clone()])?;
         let reduced = self.reduce(&embedded, &loop_momentum)?;
+        let reduced = SymbolicTensor::infer(reduced.expression().expand())?;
+        check_split_cost(reduced.expression(), d, request.max_split_gammas())?;
 
         // 3. The algebra in the BMHV scheme, once (the reduced integrand is
         // expanded: it simplifies several times faster than nested sums).
-        let reduced =
-            SymbolicTensor::infer(reduced.expression().expand())?.simplify_algebra(&settings)?;
+        let reduced = reduced.simplify_algebra(&settings)?;
 
         // 4. and 5. Vacuum integrals, substitutions on scalars, Laurent series.
         let integrated = self.integrate(reduced.expression(), &loop_momentum, request)?;
@@ -369,6 +375,47 @@ impl CountertermExtractor {
                     .finish()
                     .to_pattern(),
             )
+    }
+
+    /// Refuse an integrand with a Minkowski representation whose dimension is
+    /// neither `4` nor one of the scheme's symbols, with the full names: the
+    /// symbols passed are then not the model's own, and the reduction or the
+    /// scheme would fail later with a misleading message.
+    fn check_dimensions(&self, expression: &Atom) -> Result<(), ExtractionError> {
+        let head = minkowski_head();
+        let allowed = [
+            Atom::num(4),
+            Atom::var(self.spaces.full()),
+            Atom::var(self.spaces.hat()),
+        ];
+        let mut foreign = None;
+        expression.as_view().visitor(&mut |node| {
+            if foreign.is_some() {
+                return false;
+            }
+            if let AtomView::Fun(function) = node
+                && function.get_symbol() == head
+            {
+                if let Some(dimension) = function.iter().next()
+                    && !allowed.iter().any(|known| known.as_view() == dimension)
+                {
+                    foreign = Some(match dimension {
+                        AtomView::Var(var) => var.get_symbol().get_name().to_string(),
+                        other => other.to_string(),
+                    });
+                }
+                return false;
+            }
+            true
+        });
+        match foreign {
+            Some(found) => Err(ExtractionError::ForeignDimension {
+                found,
+                full: self.spaces.full().get_name().to_string(),
+                hat: self.spaces.hat().get_name().to_string(),
+            }),
+            None => Ok(()),
+        }
     }
 
     /// Replace every `denom(edge, k, M^2, k^2 - M^2)` by the scalar
@@ -448,7 +495,7 @@ impl CountertermExtractor {
                     reduced
                 }
             };
-            terms.push(spectators * reduced.replace_multiple(&renaming));
+            terms.push(spectators * replace_literally(&reduced, &renaming));
         }
         Ok(SymbolicTensor::infer(Atom::add_many(&terms))?)
     }
@@ -461,7 +508,7 @@ impl CountertermExtractor {
         monomial: &Atom,
         head: Symbol,
         loop_momentum: &Atom,
-    ) -> (Atom, Vec<Replacement>) {
+    ) -> (Atom, Vec<(Atom, Atom)>) {
         let mut indices: Vec<Atom> = Vec::new();
         monomial.as_view().visitor(&mut |node| {
             if let AtomView::Fun(function) = node
@@ -485,19 +532,11 @@ impl CountertermExtractor {
             .collect::<Vec<_>>();
         let forward = indices
             .iter()
-            .zip(&placeholders)
-            .map(|(index, placeholder)| {
-                Replacement::new(index.to_pattern(), placeholder.to_pattern())
-            })
+            .cloned()
+            .zip(placeholders.iter().cloned())
             .collect::<Vec<_>>();
-        let backward = indices
-            .iter()
-            .zip(&placeholders)
-            .map(|(index, placeholder)| {
-                Replacement::new(placeholder.to_pattern(), index.to_pattern())
-            })
-            .collect::<Vec<_>>();
-        (monomial.replace_multiple(&forward), backward)
+        let backward = placeholders.into_iter().zip(indices).collect::<Vec<_>>();
+        (replace_literally(monomial, &forward), backward)
     }
 
     /// Replace `(k^2)^a vacuum_propagator^b` by the rational factor of
@@ -517,21 +556,19 @@ impl CountertermExtractor {
         let metric_square = ETS.metric_literal(loop_momentum, loop_momentum);
         let head = function_symbol(loop_momentum);
         let mass_squared = self.uv_mass.pow(Atom::num(2));
+        // Literal replacements, never patterns: a symbol named `g_` would be a
+        // wildcard.
         let scalar_replacements = [
-            Replacement::new(
-                Atom::var(self.spaces.full()).to_pattern(),
-                (Atom::num(4) - Atom::num(2) * Atom::var(self.epsilon)).to_pattern(),
+            (
+                Atom::var(self.spaces.full()),
+                Atom::num(4) - Atom::num(2) * Atom::var(self.epsilon),
             ),
-            Replacement::new(
-                Atom::var(self.spaces.hat()).to_pattern(),
-                (Atom::num(-2) * Atom::var(self.tag)).to_pattern(),
+            (
+                Atom::var(self.spaces.hat()),
+                Atom::num(-2) * Atom::var(self.tag),
             ),
         ];
-        let couplings = request
-            .coupling_values()
-            .iter()
-            .map(|(coupling, value)| Replacement::new(coupling.to_pattern(), value.to_pattern()))
-            .collect::<Vec<_>>();
+        let couplings = request.coupling_values().to_vec();
         let mut terms = Vec::new();
         for term in sum_terms(&expression.expand()) {
             let (mut a, mut b) = (0u32, 0u32);
@@ -579,9 +616,10 @@ impl CountertermExtractor {
                 continue;
             }
             let rational = VacuumIntegral::new(a, b)?.rational_factor(self.epsilon, &mass_squared);
-            let scalar = scalar
-                .replace_multiple(&scalar_replacements)
-                .replace_multiple(&couplings);
+            let scalar = replace_literally(
+                &replace_literally(&scalar, &scalar_replacements),
+                &couplings,
+            );
             terms.push(scalar * rational * tensor);
         }
         Ok(Atom::add_many(&terms))
@@ -705,6 +743,165 @@ fn declared_masses(diagram: &FeynmanDiagram) -> Result<BTreeMap<EdgeId, Atom>, E
         }
     }
     Ok(masses)
+}
+
+/// Replace every occurrence of each `from` by its `to`, matching atoms
+/// literally (a symbol whose name ends in `_` is not a wildcard here). The
+/// replacements are simultaneous: a replaced part is not visited again.
+fn replace_literally(expression: &Atom, replacements: &[(Atom, Atom)]) -> Atom {
+    if replacements.is_empty() {
+        return expression.clone();
+    }
+    expression.replace_map(|node, _, out| {
+        if let Some((_, to)) = replacements.iter().find(|(from, _)| from.as_view() == node) {
+            **out = to.clone();
+        }
+    })
+}
+
+/// Refuse a supplied numerator whose index slots cannot form a tensor
+/// network: per term of its expansion, a slot (representation, dimension,
+/// index and orientation) that occurs more than twice, or twice in a
+/// representation that is not self-dual (e.g. two upper colour indices
+/// `cof(3, i)`; the contraction is `cof(3, i)` with `dind(cof(3, i))`).
+/// Spenso panics on such a structure; the check turns it into an error.
+fn check_numerator(numerator: &Atom) -> Result<(), ExtractionError> {
+    for term in sum_terms(&numerator.expand()) {
+        let mut slots: Vec<(Atom, bool, usize)> = Vec::new();
+        let mut visit = |node: AtomView<'_>| -> bool {
+            let AtomView::Fun(_) = node else {
+                return true;
+            };
+            let Ok(slot) = LibrarySlot::<AbstractIndex>::try_from(node) else {
+                return true;
+            };
+            let self_dual = slot.rep_name().is_self_dual();
+            match slots.iter_mut().find(|(known, ..)| known.as_view() == node) {
+                Some((_, _, count)) => *count += 1,
+                None => slots.push((node.to_owned(), self_dual, 1)),
+            }
+            false
+        };
+        for factor in product_factors(term) {
+            match factor {
+                AtomView::Pow(power) => {
+                    let (base, exponent) = power.get_base_exp();
+                    let copies = i64::try_from(exponent).unwrap_or(1).max(1);
+                    for _ in 0..copies {
+                        base.visitor(&mut visit);
+                    }
+                }
+                view => view.visitor(&mut visit),
+            }
+        }
+        if let Some((slot, self_dual, count)) = slots
+            .iter()
+            .find(|(_, self_dual, count)| *count > 2 || (*count == 2 && !self_dual))
+        {
+            let reason = if *self_dual {
+                format!("occurs {count} times")
+            } else {
+                format!(
+                    "occurs {count} times with the same orientation in a representation that \
+                     is not self-dual (contract an index with its dual, dind(...))"
+                )
+            };
+            return Err(ExtractionError::InvalidNumerator(format!(
+                "the index slot {} {reason} in the term {}",
+                slot.to_canonical_string(),
+                truncated(term)
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a term of the reduced integrand that would split more than `limit`
+/// full gamma matrices into barred and hatted parts: a term that needs the
+/// scheme (a `gamma5`, a projector, or a barred or hatted gamma next to a full
+/// one) with more full gamma matrices (a contracted pair counted once, a slash
+/// once) than `limit`. Conservative: the count is per term, not per word.
+fn check_split_cost(expression: &Atom, full: Symbol, limit: usize) -> Result<(), ExtractionError> {
+    for term in sum_terms(expression) {
+        let mut full_indices: Vec<Atom> = Vec::new();
+        let mut full_slashes = 0usize;
+        let mut other_spaces = false;
+        let mut chiral = false;
+        term.visitor(&mut |node| {
+            let AtomView::Fun(function) = node else {
+                return true;
+            };
+            let symbol = function.get_symbol();
+            if [AGS.gamma5, AGS.projp, AGS.projm].contains(&symbol) {
+                chiral = true;
+                return false;
+            }
+            if symbol != AGS.gamma {
+                return true;
+            }
+            let Some(argument) = function.iter().last() else {
+                return false;
+            };
+            match minkowski_slot(argument) {
+                Some((dimension, index)) if dimension == Atom::var(full).as_view() => match index {
+                    Some(index) => {
+                        if !full_indices.iter().any(|known| known.as_view() == index) {
+                            full_indices.push(index.to_owned());
+                        }
+                    }
+                    None => full_slashes += 1,
+                },
+                Some(_) => other_spaces = true,
+                None => {}
+            }
+            false
+        });
+        let units = full_indices.len() + full_slashes;
+        if (chiral || other_spaces) && units > limit {
+            return Err(ExtractionError::SplitLimit {
+                units,
+                limit,
+                term: truncated(term),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The head of FeynKit's Minkowski representation `mink`.
+fn minkowski_head() -> Symbol {
+    let mink = Minkowski {}.new_rep(symbols::dimension()).to_symbolic([]);
+    match mink.as_view() {
+        AtomView::Fun(mink) => mink.get_symbol(),
+        _ => unreachable!("a representation is a function"),
+    }
+}
+
+/// The dimension of the Minkowski slot `mink(D, i)` or of the compact vector
+/// `p(..., mink(D))` that is the argument of a gamma matrix, with the index of
+/// a slot.
+fn minkowski_slot(argument: AtomView<'_>) -> Option<(AtomView<'_>, Option<AtomView<'_>>)> {
+    let head = minkowski_head();
+    let (slot, is_slot) = match argument {
+        AtomView::Fun(function) if function.get_symbol() == head => (function, true),
+        AtomView::Fun(vector) => match vector.iter().last()? {
+            AtomView::Fun(slot) if slot.get_symbol() == head => (slot, false),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let dimension = slot.iter().next()?;
+    Some((dimension, if is_slot { slot.iter().nth(1) } else { None }))
+}
+
+/// At most 200 characters of a term, for error messages.
+fn truncated(term: AtomView<'_>) -> String {
+    let text = term.to_canonical_string();
+    if text.chars().count() > 200 {
+        format!("{}...", text.chars().take(200).collect::<String>())
+    } else {
+        text
+    }
 }
 
 /// The head of a rank-one vector.

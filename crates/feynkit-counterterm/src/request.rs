@@ -110,6 +110,7 @@ pub struct CountertermRequest {
     coupling_values: Vec<(Atom, Atom)>,
     max_eps_power: Option<i32>,
     overall_factor: OverallFactor,
+    max_split_gammas: usize,
 }
 
 impl Default for CountertermRequest {
@@ -120,6 +121,12 @@ impl Default for CountertermRequest {
 }
 
 impl CountertermRequest {
+    /// The default of [`Self::with_max_split_gammas`]: twelve full gamma
+    /// matrices to split in one term (measured: a trace of `gamma5` and twelve
+    /// full slashes takes about 3 s in the scheme, fourteen about a minute,
+    /// sixteen more than half an hour).
+    pub const DEFAULT_MAX_SPLIT_GAMMAS: usize = 12;
+
     /// A request at total loop order `loop_order`.
     ///
     /// # Examples
@@ -135,6 +142,7 @@ impl CountertermRequest {
             coupling_values: Vec::new(),
             max_eps_power: None,
             overall_factor: OverallFactor::Included,
+            max_split_gammas: Self::DEFAULT_MAX_SPLIT_GAMMAS,
         }
     }
 
@@ -300,6 +308,39 @@ impl CountertermRequest {
     /// See [`CountertermRequest`] and [`Self::max_eps_power`].
     pub fn overall_factor(&self) -> OverallFactor {
         self.overall_factor
+    }
+
+    /// Allow at most `limit` full gamma matrices to be split into barred and
+    /// hatted parts in one term of the reduced integrand (a contracted pair
+    /// counts once); a term with more gives [`ExtractionError::SplitLimit`]
+    /// instead of an exponential computation. The count is per term, not per
+    /// Dirac word, so it is conservative.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_counterterm::CountertermRequest;
+    ///
+    /// let request = CountertermRequest::one_loop().with_max_split_gammas(14);
+    /// assert_eq!(request.max_split_gammas(), 14);
+    /// assert_eq!(
+    ///     CountertermRequest::one_loop().max_split_gammas(),
+    ///     CountertermRequest::DEFAULT_MAX_SPLIT_GAMMAS
+    /// );
+    /// ```
+    #[must_use]
+    pub fn with_max_split_gammas(mut self, limit: usize) -> Self {
+        self.max_split_gammas = limit;
+        self
+    }
+
+    /// The limit of [`Self::with_max_split_gammas`].
+    ///
+    /// # Examples
+    ///
+    /// See [`Self::with_max_split_gammas`].
+    pub fn max_split_gammas(&self) -> usize {
+        self.max_split_gammas
     }
 
     /// The highest power of `eps` kept for a forest element with `loops` loops.
