@@ -2,11 +2,12 @@
 //! the version-2 example model and the validation of every declaration.
 
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 
 use feynkit_model::{
-    EntityKind, FieldKind, GaugeGroupKind, IndexSpace, LoopFactorConvention, Model, ModelError,
-    ModelValidationError, NativeIndexSpace, OrderKind, RegularizationScheme, RenormalizationScheme,
-    SchemaVersion, Statistics, VertexRole,
+    ComplexValue, EntityKind, EvaluatedValues, FieldKind, GaugeGroupKind, IndexSpace,
+    LoopFactorConvention, Model, ModelError, ModelValidationError, NativeIndexSpace, OrderKind,
+    RegularizationScheme, RenormalizationScheme, SchemaVersion, Statistics, VertexRole,
 };
 use serde_json::{Value, json};
 use symbolica::atom::{Atom, AtomCore};
@@ -372,6 +373,53 @@ fn version_two_example_round_trips_canonically() {
     let mut changed = example();
     entry(&mut changed, "particles", "RQ")["texname"] = "R".into();
     assert_ne!(load(&changed).unwrap().fingerprint(), model.fingerprint());
+}
+
+#[test]
+fn laurent_coefficient_values_persist_like_coupling_values() {
+    let mut model = Model::from_json(V2_EXAMPLE).unwrap();
+    assert!(!model.to_json().unwrap().contains("\"values\""));
+    // An evaluator gives the coefficients of the pole couplings instead of a
+    // value, and values for the others.
+    let pole = ComplexValue::new(0.0, -0.03);
+    let mut evaluated = EvaluatedValues::default();
+    for coupling in model.couplings() {
+        if coupling.laurent.is_some() {
+            evaluated
+                .laurent_couplings
+                .insert(coupling.name.clone(), BTreeMap::from([(-1, pole)]));
+        } else {
+            evaluated
+                .couplings
+                .insert(coupling.name.clone(), ComplexValue::new(1.0, 0.0));
+        }
+    }
+    model
+        .recompute_with(&mut |_| Ok::<_, Infallible>(evaluated.clone()))
+        .unwrap();
+    let coupling = model.coupling("GC_CT1_GG_T").unwrap();
+    assert_eq!(coupling.value, None);
+    assert_eq!(coupling.laurent_values, BTreeMap::from([(-1, pole)]));
+
+    // They are written as the `values` of the Laurent block and survive every
+    // rebuild of the model from its definition.
+    let json = model.to_json().unwrap();
+    let mut written: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        entry(&mut written, "couplings", "GC_CT1_GG_T")["laurent"]["values"],
+        json!({"-1": [0.0, -0.03]})
+    );
+    let restored = Model::from_json(&json).unwrap();
+    assert_eq!(restored.to_json().unwrap(), json);
+    assert_eq!(
+        restored.coupling("GC_CT1_GG_T").unwrap().laurent_values,
+        coupling.laurent_values
+    );
+    model.simplify_zero_values().unwrap();
+    assert_eq!(
+        model.coupling("GC_CT1_GG_T").unwrap().laurent_values,
+        BTreeMap::from([(-1, pole)])
+    );
 }
 
 #[test]

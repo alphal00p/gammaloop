@@ -42,10 +42,17 @@ pub struct EvaluationRequest {
 }
 
 /// Owned values returned by a model evaluator.
+///
+/// A coupling with a Laurent series in the regulator (format version 2) has
+/// no finite value: an evaluator may omit it from `couplings` and give the
+/// values of its regulator-free coefficients in `laurent_couplings`, keyed by
+/// coupling name and power.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct EvaluatedValues {
     pub internal_parameters: BTreeMap<String, ComplexValue>,
     pub couplings: BTreeMap<String, ComplexValue>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub laurent_couplings: BTreeMap<String, BTreeMap<i32, ComplexValue>>,
 }
 
 /// Expression-evaluation boundary for a [`crate::Model`].
