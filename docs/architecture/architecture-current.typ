@@ -301,6 +301,22 @@ their legs have no wavefunction. Without an explicit vertex limit, one- and
 two-point signatures receive the exact Euler bound. Version-2 models read a
 reversed propagator template with the edge momentum negated.
 
+The generation option `LorentzSpaces` owns the lowering of the version-2 index
+spaces. The default keeps every slot four-dimensional (and rejects hatted
+slots); the split mode lowers full slots to `mink(d)`, barred to `mink(4)` and
+hatted to `mink(dh)` with the model's regularisation symbols, embedding wrapped
+leg indices through the opaque tensors `PiBar` and `PiHat`. A generator's
+numerator caches belong to one lowering. Split numerators are final: amplitude
+dimension promotion and numerator grouping reject them, and GammaLoop refuses
+them because its numerator and UV stages promote every `mink(4)` slot. The
+filters `TotalLoopOrderRange` and `RoleCounts` select on the rules' loop order
+and role, prune rules before enumeration, cap the enumerated loop count at the
+maximum total loop order and bound the low-valent vertices;
+GammaLoop's physical-process generation excludes breaking and source rules
+unless the options bound the role counts. Couplings with a Laurent block are
+evaluated coefficient by coefficient (`Coupling::laurent_values`, persisted as
+the block's `values` like a coupling's `value`).
+
 Python diagram, edge, and vertex numerators use Spenso's `TensorExpression`
 directly, wrapping their retained tensors without re-inferring their interfaces
 or discarding scoped index history. Diagram

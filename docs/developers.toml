@@ -233,7 +233,8 @@ anchor = "pub fn generate("
 # renamed is_grassmann_odd (declared statistics, version-1 default unchanged);
 # generation ownership is unchanged.
 # Reviewed 2026-11-28: generation follows fermion chains on spinor lines, chooses the chain or global Wick Grassmann sign (GrassmannSignMode), keeps external-only particles off internal lines, bounds one- and two-point vertices by Euler's formula and negates reversed version-2 propagator momenta; the current architecture records each.
-digest = "18a5e1cffbe1d993facabd0d619925184b140e51"
+# Reviewed 2026-11-28: generation lowers the version-2 Bar/Hat index spaces under LorentzSpaces (split mode: mink(d), mink(4), mink(dh), wrapped legs through PiBar/PiHat; caches per lowering; split results refuse promotion and grouping) and selects on TotalLoopOrderRange and RoleCounts with pruning, a loop cap and Euler budgets; the current architecture records each.
+digest = "16f2580eb7e57c3617ba410498b8a253fbd4a35c"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -273,7 +274,8 @@ anchor = "pub struct Model {"
 # version-2 files and omitted at their defaults; version-1 JSON, fingerprints
 # and states are unchanged. The architecture records it; the FeynKit model-
 # format page specifies it.
-digest = "6b9d1d6c55d9ec1c8ce9e3e5e0661d0444499274"
+# Reviewed 2026-11-28: VertexRole parses from its file name; couplings with a Laurent block take coefficient values from EvaluatedValues::laurent_couplings (Coupling::laurent_values, written as the block's values); the current architecture records the coefficient-wise evaluation.
+digest = "7eb873cf2e9a80976f87fac450fc6a78a1763b84"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

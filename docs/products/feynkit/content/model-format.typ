@@ -226,9 +226,44 @@ product. The rules, checked in version-2 models:
 A vertex rule is *evanescent* if one of its structures has a hatted index
 (`VertexRule::is_evanescent`); this is derived, not declared. The index-space
 API is `IndexSpace` (`of_argument`, `wrap`, `lorentz_positions`,
-`occurs_in`). Which representation each space is lowered to (for instance
-`mink(4)`, `mink(dh)` and `mink(d)`) is a generation option; by default the
-generator lowers structures without wrappers as in version 1.
+`occurs_in`).
+
+*Lowering.* The generation option `lorentz_spaces` (`LorentzSpaces` in Rust,
+the keyword `lorentz_spaces` of `generate_diagrams` and `generate_amplitude`
+in Python) chooses the Spenso representation of each space:
+
+#table(
+  columns: (1.2fr, 1.6fr, 1.6fr),
+  table.header([Space], [`"four_dimensional"` (default)], [`"split"`]),
+  [unwrapped (full)], [`mink(4)`], [`mink(d)`],
+  [`Bar(i)`], [`mink(4)`], [`mink(4)`],
+  [`Hat(i)`], [error], [`mink(dh)`],
+)
+
+`d` and `dh` are the `dimension` and `hat_dimension` symbols of the
+`regularization` block. The split mode needs a version-2 model that declares
+`dimension`; a hatted slot needs `hat_dimension`, and in the default mode a
+hatted slot is an error (it has no four-dimensional value). In version-1
+files the default mode lowers exactly as before version 2 (wrappers are
+opaque functions there). In the split mode:
+- a wrapped *leg* index is contracted with a propagator or an external state
+  in the full space, so the vertex keeps the full slot and an opaque
+  embedding tensor carries it into the subspace: `Bar(idx(1,k))` becomes
+  `feynkit_generator::PiBar(mink(d, leg), mink(4, x))` with a fresh vertex
+  dummy `x` at the wrapped position, `Hat(idx(1,k))` uses
+  `feynkit_generator::PiHat(mink(d, leg), mink(dh, y))`
+  (`LorentzSpaces::embedding`). A wrapped dummy is lowered in place;
+- propagators, the slash of `PSlash` and external polarisation vectors are
+  full;
+- a `Metric` or `IdentityL` between two different spaces is rejected (it has
+  no admissible Spenso form): wrap both indices in the same space;
+- `Epsilon` takes no hatted index;
+- the lowered numerators are the faithful representation of the structures
+  and are never promoted to `d` dimensions afterwards: an amplitude of a
+  split result with a dimension other than 4 is rejected, numerator grouping
+  (which samples four-dimensional components) is rejected, and GammaLoop
+  refuses split options. Evaluating split numerators needs a BMHV-aware
+  Dirac algebra, which is not part of FeynKit.
 
 == Couplings
 
@@ -248,7 +283,11 @@ zero; if the model declares a `regularization`, the variable is its
 `laurent` block. A coupling without the regulator needs none (finite
 counterterms). Zero coefficients are dropped, so the output is canonical.
 `Coupling.laurent` gives the coefficients (`LaurentSeries`: `coefficient`,
-`pole_order`, `to_expression`).
+`pole_order`, `to_expression`). After a numerical evaluation the block also
+holds `"values": {power: [re, im]}`, the values of the coefficients with the
+evanescent tag read as the regulator (see "Status of the consumers"); like
+`value`, it is an evaluation cache, absent until then, and a coupling with a
+`laurent` block keeps `value` null.
 
 == Vertex rules
 
@@ -405,13 +444,25 @@ A renormalised model up to loop order `L` contains:
 - *Finite symmetry-restoring counterterms* are four-dimensional: every
   metric, momentum and gamma matrix of a `"ct_finite"` rule is barred.
 
-Diagram selection uses the orders. With an order `CT` of kind
-`loop_counterterm`, an order `DELTA` of kind `insertion` and an order `SRC` of
-kind `source`, the diagrams of loop order `l` are those with
+Diagram selection uses the orders or the declared semantics. With an order
+`CT` of kind `loop_counterterm`, an order `DELTA` of kind `insertion` and an
+order `SRC` of kind `source`, the diagrams of loop order `l` are those with
 `loops + CT = l`; Green's functions of the breaking insertion take
 `DELTA = 1`, and Green's functions with `n` external sources `SRC = n`. Orders
 of kind `role` (for example `CTPOLE` for `"ct_singular"` and `CTFIN` for
 `"ct_finite"`) separate the singular and finite counterterm insertions.
+Without naming orders, the generation filters `TotalLoopOrderRange` (Python
+keyword `total_loop_order`) and `RoleCounts` (`role_counts`) select on the
+rules' `loop_order` and `role` directly: the total loop order of a diagram is
+its number of loops plus the `loop_order` of its vertices, and `RoleCounts`
+bounds the number of vertices of each role. With `loops = (0, l)` and
+`total_loop_order = l`, a two-point function gives its `l`-loop graphs and the
+lower-loop graphs with counterterm insertions of the missing orders;
+`role_counts = {"breaking": 1}` selects the graphs with exactly one breaking
+insertion. Rules of a higher loop order than the range allows, and rules of a
+role with maximum 0, are removed before enumeration, graphs with more loops
+than the maximum total loop order are not enumerated, and both bounds enter
+the automatic vertex bound of one- and two-point vertices.
 
 == Worked example
 
@@ -582,7 +633,26 @@ it in Rust and Python. Diagram generation uses the declarations as follows.
   negated in version-2 files (version-1 files keep the historical slot swap
   without the sign, so writers of version-1 files list both propagators).
 
-The lowering of `Bar` and `Hat` to separate index spaces is not implemented
-yet. Numerical evaluation of couplings with a regulator (GammaLoop's parameter
-recomputation) does not evaluate Laurent coefficients separately yet.
+- *Index spaces.* `Bar` and `Hat` are lowered under the generation option
+  `lorentz_spaces` (see "Lorentz structures and index spaces").
+- *Selection.* `TotalLoopOrderRange` and `RoleCounts` select on `loop_order`
+  and `role` (see "Encoding the renormalised action at each loop order");
+  the coupling-order selection is unchanged.
+- *Numerical evaluation.* An evaluator may give a coupling with a `laurent`
+  block the values of its coefficients instead of a value
+  (`EvaluatedValues::laurent_couplings`); they are stored in
+  `Coupling::laurent_values` and written as the block's `values`, and `value`
+  stays empty. GammaLoop's parameter recomputation (`import model` with a
+  parameter card, with or without `--simplify-model`) does so, reading the
+  evanescent tag as the regulator (`LaurentSeries::with_tag_identified`):
+  powers are regrouped, so `eta / eps` counts towards the power zero. Code
+  that reads only `value` (for instance GammaLoop's integrand parameters)
+  does not see these couplings yet.
+- *GammaLoop.* Physical-process generation excludes the rules of roles
+  `"breaking"` and `"source"` unless the generation options bound the role
+  counts themselves (`RoleCounts`), and refuses split Lorentz spaces, because
+  its numerator pipeline promotes every four-dimensional slot to `d`
+  dimensions. External-only particles never appear on internal lines (as in
+  FeynKit). Counterterm bookkeeping in GammaLoop's UV subtraction is not
+  connected to `loop_order` or `role` yet.
 ]
