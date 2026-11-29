@@ -14,13 +14,15 @@
 //! three is at most `2L − 2 + E + N_1`, and the number of all vertices is at
 //! most `2L − 2 + E + 2 N_1 + N_2`, with `N_k` the number of `k`-point
 //! vertices. One- and two-point vertices are bounded by the external-only legs
-//! they must carry, or by the upper coupling-order bounds of their rules.
+//! they must carry, or by a budget of their rules: an upper coupling-order
+//! bound, the upper bound of the total loop order (loops plus vertex loop
+//! orders) or the maximum count of their role.
 //! Without one- or two-point vertices nothing is bounded here: the loop bound
 //! of the enumeration already terminates the search.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use feynkit_model::{Model, ParticleId};
+use feynkit_model::{Model, ParticleId, VertexRole};
 use symbolica::graph::{Graph, HalfEdge};
 
 use super::{EdgeColor, GenerationError, InteractionSignatures, NodeColor};
@@ -129,6 +131,19 @@ pub(super) fn internal_external_only_line(
         .map(|edge| edge.data.particle)
 }
 
+/// A quantity that bounds the number of vertices of the rules counted
+/// against it: each rule spends a positive cost of it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum VertexBudget<'a> {
+    /// An upper coupling-order bound; the cost is the rule's power.
+    Order(&'a str),
+    /// The loop orders left by the total-loop-order bound; the cost is the
+    /// rule's loop order.
+    LoopOrder,
+    /// The maximum count of a role; the cost is one.
+    Role(VertexRole),
+}
+
 /// An upper bound on the number of interaction vertices of every graph that
 /// can pass the filters, when the signatures contain one- or two-point
 /// vertices and no explicit bound is given (module documentation). `None`
@@ -140,14 +155,28 @@ pub(super) fn automatic_vertex_bound(
     external_legs: usize,
     external_only: &ExternalOnlyLegs,
 ) -> Result<Option<usize>, GenerationError> {
-    let maxima = coupling_order_maxima(options);
+    let mut budgets: BTreeMap<VertexBudget<'_>, usize> = coupling_order_maxima(options)
+        .into_iter()
+        .map(|(name, maximum)| (VertexBudget::Order(name), maximum))
+        .collect();
+    if let Some(total) = options.total_loop_order() {
+        budgets.insert(
+            VertexBudget::LoopOrder,
+            total.end().saturating_sub(*options.loop_count().start()),
+        );
+    }
+    for (role, (_, maximum)) in options.role_counts().into_iter().flatten() {
+        if let Some(maximum) = maximum {
+            budgets.insert(VertexBudget::Role(*role), *maximum);
+        }
+    }
     // Weighted counts of the low-valent vertices: a one-point vertex counts
     // twice in the Euler bound.
     let mut sourced_weight = 0;
     let mut ordered_weight = 0;
-    // For each bounded order, the smallest positive power of a low-valent rule
-    // counted against it.
-    let mut minimal_powers: BTreeMap<&str, usize> = BTreeMap::new();
+    // For each budget, the smallest cost of a low-valent rule counted
+    // against it.
+    let mut minimal_costs: BTreeMap<VertexBudget<'_>, usize> = BTreeMap::new();
     let mut low_valent = false;
     for (signature, rules) in &signatures.0 {
         if signature.len() > 2 {
@@ -161,39 +190,46 @@ pub(super) fn automatic_vertex_bound(
         }
         ordered_weight = ordered_weight.max(weight);
         for rule in rules {
-            let orders = model.vertex_rule_by_id(*rule)?.coupling_orders(model);
-            // Count the rule against the bounded order that allows the
-            // fewest of its vertices.
-            let Some((name, power)) = orders
+            let rule = model.vertex_rule_by_id(*rule)?;
+            let orders = rule.coupling_orders(model);
+            let mut costs: Vec<(VertexBudget<'_>, usize)> = orders
                 .iter()
                 .filter(|(_, power)| **power > 0)
                 .filter_map(|(name, power)| {
-                    maxima
-                        .get(name.as_str())
-                        .map(|maximum| (name.as_str(), *power, maximum / power))
+                    budgets
+                        .keys()
+                        .find(|budget| matches!(budget, VertexBudget::Order(bounded) if bounded == name))
+                        .map(|budget| (*budget, *power))
                 })
-                .min_by_key(|(_, _, count)| *count)
-                .map(|(name, power, _)| (name, power))
+                .collect();
+            if rule.loop_order > 0 && budgets.contains_key(&VertexBudget::LoopOrder) {
+                costs.push((VertexBudget::LoopOrder, rule.loop_order as usize));
+            }
+            if budgets.contains_key(&VertexBudget::Role(rule.role)) {
+                costs.push((VertexBudget::Role(rule.role), 1));
+            }
+            // Count the rule against the budget that allows the fewest of its
+            // vertices.
+            let Some((budget, cost)) = costs
+                .into_iter()
+                .min_by_key(|(budget, cost)| budgets[budget] / cost)
             else {
                 return Ok(None);
             };
-            let (name, _) = maxima
-                .get_key_value(name)
-                .expect("the order was found among the bounded orders");
-            minimal_powers
-                .entry(name)
-                .and_modify(|minimum| *minimum = (*minimum).min(power))
-                .or_insert(power);
+            minimal_costs
+                .entry(budget)
+                .and_modify(|minimum| *minimum = (*minimum).min(cost))
+                .or_insert(cost);
         }
     }
     if !low_valent {
         return Ok(None);
     }
-    let ordered_vertices = minimal_powers
+    let ordered_vertices = minimal_costs
         .iter()
-        .map(|(name, power)| maxima[name] / power)
+        .map(|(budget, cost)| budgets[budget] / cost)
         .sum::<usize>();
-    let loops = *options.loop_count().end();
+    let loops = options.maximum_enumerated_loops();
     let base = (2 * loops + external_legs).saturating_sub(2);
     Ok(Some(
         base + sourced_weight * external_only.total() + ordered_weight * ordered_vertices,
@@ -221,7 +257,7 @@ fn coupling_order_maxima(options: &GenerationOptions) -> BTreeMap<&str, usize> {
 
 #[cfg(test)]
 mod tests {
-    use feynkit_model::Model;
+    use feynkit_model::{Model, VertexRole};
     use serde_json::{Value, json};
 
     use super::super::{InteractionSignatures, ResolvedProcess};
@@ -326,6 +362,33 @@ mod tests {
             bound(&model, &one_loop.with_graph_filter(ct_at_most(4))),
             Some(2 + 8)
         );
+    }
+
+    #[test]
+    fn euler_bound_counts_counterterms_against_the_total_loop_order() {
+        // The two-point vertex as a version-2 counterterm of loop order 1.
+        let mut definition: Value = serde_json::to_value(scalar_counterterm_model()).unwrap();
+        definition["schema_version"] = json!(2);
+        definition["orders"][1]["kind"] = json!("loop_counterterm");
+        definition["couplings"][1]["orders"] = json!([["CT", 1]]);
+        definition["vertex_rules"][1]["loop_order"] = json!(1);
+        definition["vertex_rules"][1]["role"] = json!("ct_singular");
+        let model = Model::from_json(&definition.to_string()).unwrap();
+        let loops = GenerationOptions::default().with_loop_count(0, 1).unwrap();
+        // Neither CT nor the total loop order is bounded.
+        assert_eq!(bound(&model, &loops), None);
+        // 2 L - 2 + E = 2 at one loop, plus one counterterm vertex: the loop
+        // orders left above the minimum loop count 0 are 1.
+        let total = loops.with_graph_filter(GenerationFilter::TotalLoopOrderRange((0, 1)));
+        assert_eq!(bound(&model, &total), Some(3));
+        // A role maximum is a budget too: at most two singular counterterms.
+        let roles = GenerationOptions::default()
+            .with_loop_count(1, 1)
+            .unwrap()
+            .with_graph_filter(GenerationFilter::RoleCounts(
+                [(VertexRole::CtSingular, (0, Some(2)))].into(),
+            ));
+        assert_eq!(bound(&model, &roles), Some(4));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::{
 };
 
 use feynkit_graph::{DiagramId, EdgeId, FeynmanDiagram};
-use feynkit_model::Model;
+use feynkit_model::{Model, VertexRole};
 use serde::{Deserialize, Serialize};
 use symbolica::{
     atom::{Atom, AtomCore},
@@ -181,6 +181,119 @@ impl FromStr for GrassmannSignMode {
     }
 }
 
+/// How the Lorentz indices of the model's structures are lowered to Spenso
+/// representations.
+///
+/// A version-2 model declares the space of a vertex index with the wrappers
+/// `Bar(i)` (four-dimensional) and `Hat(i)` (`d - 4`-dimensional); an
+/// unwrapped index is full (`d`-dimensional). This option chooses the
+/// representations:
+///
+/// | space | `four_dimensional` (default) | `split` |
+/// |---|---|---|
+/// | full (unwrapped) | `mink(4)` | `mink(d)` |
+/// | `Bar(i)` | `mink(4)` | `mink(4)` |
+/// | `Hat(i)` | error | `mink(dh)` |
+///
+/// `d` and `dh` are the `dimension` and `hat_dimension` symbols of the model's
+/// `regularization` block; `split` needs a version-2 model that declares
+/// `dimension`, and a hatted slot needs `hat_dimension`. Version-1 models keep
+/// their lowering in the default mode (wrappers are opaque functions there).
+///
+/// In the split mode a wrapped *leg* index, which a propagator or an external
+/// state contracts in the full space, is embedded through an opaque projector:
+/// `Bar(idx(1,k))` becomes `PiBar(mink(d, leg), mink(4, x))` times the
+/// structure with the vertex dummy `x`, and `Hat` uses `PiHat(mink(d, leg),
+/// mink(dh, y))`. A wrapped vertex dummy is lowered directly. Propagators,
+/// the slash of `PSlash` and external polarisation vectors are full. The
+/// lowered numerator is the faithful representation of the structures; it is
+/// not promoted to `d` dimensions afterwards, and evaluating it needs a
+/// BMHV-aware Dirac algebra.
+///
+/// # Examples
+///
+/// ```
+/// use feynkit_generator::{GenerationOptions, LorentzSpaces};
+///
+/// let spaces: LorentzSpaces = "split".parse()?;
+/// assert_eq!(spaces, LorentzSpaces::Split);
+/// assert_eq!(LorentzSpaces::default().to_string(), "four_dimensional");
+/// let options = GenerationOptions::default().lorentz_spaces(spaces);
+/// assert_eq!(options.lorentz_space_mode(), LorentzSpaces::Split);
+/// # Ok::<(), feynkit_generator::UnknownLorentzSpaces>(())
+/// ```
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    bincode_trait_derive::Encode,
+    bincode_trait_derive::Decode,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LorentzSpaces {
+    /// Every Lorentz slot is four-dimensional; hatted slots are rejected.
+    #[default]
+    FourDimensional,
+    /// Full slots in `d`, barred slots in 4 and hatted slots in `d - 4`
+    /// dimensions.
+    Split,
+}
+
+impl LorentzSpaces {
+    const NAMES: [(Self, &'static str); 2] = [
+        (Self::FourDimensional, "four_dimensional"),
+        (Self::Split, "split"),
+    ];
+
+    fn is_four_dimensional(&self) -> bool {
+        *self == Self::FourDimensional
+    }
+}
+
+impl fmt::Display for LorentzSpaces {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (_, name) = Self::NAMES
+            .iter()
+            .find(|(mode, _)| mode == self)
+            .expect("every mode has a name");
+        formatter.write_str(name)
+    }
+}
+
+/// A name that is not one of `four_dimensional` or `split`.
+///
+/// # Examples
+///
+/// ```
+/// use feynkit_generator::LorentzSpaces;
+///
+/// let error = "bmhv".parse::<LorentzSpaces>().unwrap_err();
+/// assert!(error.to_string().contains("bmhv"));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("unknown Lorentz index spaces '{0}'; expected 'four_dimensional' or 'split'")]
+pub struct UnknownLorentzSpaces(pub String);
+
+impl FromStr for LorentzSpaces {
+    type Err = UnknownLorentzSpaces;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::NAMES
+            .iter()
+            .find(|(_, known)| *known == name)
+            .map(|(mode, _)| *mode)
+            .ok_or_else(|| UnknownLorentzSpaces(name.to_owned()))
+    }
+}
+
 #[derive(
     Debug,
     Clone,
@@ -315,6 +428,17 @@ pub enum GenerationFilter {
     /// Require positive-loop diagrams to be one-particle irreducible. Tree
     /// exchange diagrams are retained; external legs never count as bridges.
     LoopOneParticleIrreducible,
+    /// Keep diagrams whose total loop order, the number of loops plus the
+    /// declared `loop_order` of every vertex, lies in the inclusive range.
+    /// Vertex rules of a higher loop order than the range allows are removed
+    /// before enumeration, and graphs with more loops than its maximum are not
+    /// enumerated. The loop range itself is the separate `LoopCountRange`:
+    /// include lower loop counts there to keep counterterm insertions.
+    TotalLoopOrderRange((usize, usize)),
+    /// Bound the number of vertices of each declared role, as inclusive
+    /// `(minimum, maximum)` ranges; roles not listed are unrestricted. Rules of
+    /// a role with maximum zero are removed before enumeration.
+    RoleCounts(BTreeMap<VertexRole, (usize, Option<usize>)>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -352,6 +476,8 @@ pub enum GenerationFilterKind {
     FermionLoopCountRange,
     FactorizedLoopTopologiesCountRange,
     LoopOneParticleIrreducible,
+    TotalLoopOrderRange,
+    RoleCounts,
 }
 
 impl fmt::Display for GenerationFilterKind {
@@ -373,6 +499,8 @@ impl fmt::Display for GenerationFilterKind {
             Self::PerturbativeOrders => "perturbative_orders",
             Self::FermionLoopCountRange => "fermion_loop_count_range",
             Self::FactorizedLoopTopologiesCountRange => "factorized_loop_topologies_count_range",
+            Self::TotalLoopOrderRange => "total_loop_order_range",
+            Self::RoleCounts => "role_counts",
         })
     }
 }
@@ -398,6 +526,8 @@ impl GenerationFilter {
             Self::FactorizedLoopTopologiesCountRange(_) => {
                 GenerationFilterKind::FactorizedLoopTopologiesCountRange
             }
+            Self::TotalLoopOrderRange(_) => GenerationFilterKind::TotalLoopOrderRange,
+            Self::RoleCounts(_) => GenerationFilterKind::RoleCounts,
         }
     }
 }
@@ -484,6 +614,7 @@ pub struct GenerationOptions {
     pub(crate) projector: Option<Atom>,
     pub(crate) grassmann_signs: GrassmannSignMode,
     pub(crate) grassmann_leg_order: Option<Vec<usize>>,
+    pub(crate) lorentz_spaces: LorentzSpaces,
     pub(crate) cancellation: CancellationToken,
     pub(crate) cancellation_check: Option<CancellationCheck>,
     pub(crate) progress: Option<ProgressCallback>,
@@ -533,6 +664,8 @@ struct GenerationOptionsPersistent {
     grassmann_signs: GrassmannSignMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grassmann_leg_order: Option<Vec<usize>>,
+    #[serde(default, skip_serializing_if = "LorentzSpaces::is_four_dimensional")]
+    lorentz_spaces: LorentzSpaces,
 }
 
 impl From<&GenerationOptions> for GenerationOptionsPersistent {
@@ -586,6 +719,7 @@ impl From<&GenerationOptions> for GenerationOptionsPersistent {
                 .map(AtomCore::to_canonical_string),
             grassmann_signs: options.grassmann_signs,
             grassmann_leg_order: options.grassmann_leg_order.clone(),
+            lorentz_spaces: options.lorentz_spaces,
         }
     }
 }
@@ -666,6 +800,7 @@ impl Default for GenerationOptions {
             projector: None,
             grassmann_signs: GrassmannSignMode::Auto,
             grassmann_leg_order: None,
+            lorentz_spaces: LorentzSpaces::FourDimensional,
             cancellation: CancellationToken::new(),
             cancellation_check: None,
             progress: None,
@@ -803,6 +938,7 @@ impl GenerationOptions {
                 .transpose()?,
             grassmann_signs: persistent.grassmann_signs,
             grassmann_leg_order: persistent.grassmann_leg_order,
+            lorentz_spaces: persistent.lorentz_spaces,
             cancellation: CancellationToken::new(),
             cancellation_check: None,
             progress: None,
@@ -883,6 +1019,7 @@ impl fmt::Debug for GenerationOptions {
             .field("projector", &self.projector)
             .field("grassmann_signs", &self.grassmann_signs)
             .field("grassmann_leg_order", &self.grassmann_leg_order)
+            .field("lorentz_spaces", &self.lorentz_spaces)
             .field("cancelled", &self.cancellation.is_cancelled())
             .field("cancellation_check", &self.cancellation_check.is_some())
             .field("progress", &self.progress.is_some())
@@ -959,7 +1096,9 @@ impl GenerationOptions {
                     | GenerationFilter::LoopCountRange(_)
                     | GenerationFilter::PerturbativeOrders(_) => false,
                     GenerationFilter::VertexAllow(_)
-                    | GenerationFilter::LoopOneParticleIrreducible => true,
+                    | GenerationFilter::LoopOneParticleIrreducible
+                    | GenerationFilter::TotalLoopOrderRange(_)
+                    | GenerationFilter::RoleCounts(_) => true,
                     GenerationFilter::VertexVeto(vertices) => !vertices.is_empty(),
                     GenerationFilter::ParticleVeto(particles) => !particles.is_empty(),
                     GenerationFilter::FermionLoopCountRange((minimum, maximum))
@@ -1183,6 +1322,92 @@ impl GenerationOptions {
     /// ```
     pub fn grassmann_legs(&self) -> Option<&[usize]> {
         self.grassmann_leg_order.as_deref()
+    }
+
+    /// Select the representations of the Lorentz index spaces; see
+    /// [`LorentzSpaces`]. The default is [`LorentzSpaces::FourDimensional`].
+    ///
+    /// # Examples
+    ///
+    /// See [`LorentzSpaces`].
+    ///
+    /// ```
+    /// use feynkit_generator::{GenerationOptions, LorentzSpaces};
+    ///
+    /// let options = GenerationOptions::default().lorentz_spaces(LorentzSpaces::Split);
+    /// assert_eq!(options.lorentz_space_mode(), LorentzSpaces::Split);
+    /// ```
+    pub fn lorentz_spaces(mut self, spaces: LorentzSpaces) -> Self {
+        self.lorentz_spaces = spaces;
+        self
+    }
+
+    /// The selected representations of the Lorentz index spaces.
+    ///
+    /// # Examples
+    ///
+    /// See [`GenerationOptions::lorentz_spaces`].
+    ///
+    /// ```
+    /// use feynkit_generator::{GenerationOptions, LorentzSpaces};
+    ///
+    /// assert_eq!(
+    ///     GenerationOptions::default().lorentz_space_mode(),
+    ///     LorentzSpaces::FourDimensional
+    /// );
+    /// ```
+    pub fn lorentz_space_mode(&self) -> LorentzSpaces {
+        self.lorentz_spaces
+    }
+
+    /// The inclusive range of the total loop order, loops plus the vertex
+    /// loop orders, if a [`GenerationFilter::TotalLoopOrderRange`] is set.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_generator::{GenerationFilter, GenerationOptions};
+    ///
+    /// let options = GenerationOptions::default()
+    ///     .with_graph_filter(GenerationFilter::TotalLoopOrderRange((1, 1)));
+    /// assert_eq!(options.total_loop_order(), Some(1..=1));
+    /// assert_eq!(GenerationOptions::default().total_loop_order(), None);
+    /// ```
+    pub fn total_loop_order(&self) -> Option<RangeInclusive<usize>> {
+        self.graph_filters.iter().find_map(|filter| match filter {
+            GenerationFilter::TotalLoopOrderRange((minimum, maximum)) => Some(*minimum..=*maximum),
+            _ => None,
+        })
+    }
+
+    /// The largest loop count worth enumerating: the end of the loop range,
+    /// lowered to the end of the total-loop-order range, since vertex loop
+    /// orders are not negative and a graph with more loops cannot pass.
+    pub(crate) fn maximum_enumerated_loops(&self) -> usize {
+        let maximum = *self.loop_count().end();
+        self.total_loop_order()
+            .map_or(maximum, |total| maximum.min(*total.end()))
+    }
+
+    /// The role-count bounds of a [`GenerationFilter::RoleCounts`] filter, if
+    /// one is set.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_generator::{GenerationFilter, GenerationOptions};
+    /// use feynkit_model::VertexRole;
+    ///
+    /// let options = GenerationOptions::default().with_graph_filter(GenerationFilter::RoleCounts(
+    ///     [(VertexRole::Breaking, (1, Some(1)))].into(),
+    /// ));
+    /// assert_eq!(options.role_counts().unwrap()[&VertexRole::Breaking], (1, Some(1)));
+    /// ```
+    pub fn role_counts(&self) -> Option<&BTreeMap<VertexRole, (usize, Option<usize>)>> {
+        self.graph_filters.iter().find_map(|filter| match filter {
+            GenerationFilter::RoleCounts(counts) => Some(counts),
+            _ => None,
+        })
     }
 
     pub fn cancellation_token(mut self, token: CancellationToken) -> Self {

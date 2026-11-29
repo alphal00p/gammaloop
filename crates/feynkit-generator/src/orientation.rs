@@ -528,6 +528,7 @@ impl Generator {
             self.interaction_expression(
                 rule_id,
                 &NumeratorInstantiation {
+                    lowering: self.lowering,
                     owner: NumeratorOwner::Vertex(0),
                     legs,
                     reversed: false,

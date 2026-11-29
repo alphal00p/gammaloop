@@ -17,9 +17,9 @@ pub use generation::{
 pub use grouping::GroupingError;
 pub use options::{
     CancellationToken, FilterScope, GenerationControl, GenerationFilter, GenerationFilterKind,
-    GenerationOptions, GenerationProgress, GraphGroupingOptions, GrassmannSignMode,
+    GenerationOptions, GenerationProgress, GraphGroupingOptions, GrassmannSignMode, LorentzSpaces,
     NumeratorGrouping, SelfEnergyFilterOptions, SewnFilterOptions, SnailFilterOptions,
-    TadpoleFilterOptions, UnknownGrassmannSignMode,
+    TadpoleFilterOptions, UnknownGrassmannSignMode, UnknownLorentzSpaces,
 };
 pub use process::{
     GenerationType, ModelProcessExt, ParticleSelector, Process, ProcessError, SelectorError,

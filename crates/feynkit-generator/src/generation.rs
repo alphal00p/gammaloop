@@ -10,7 +10,9 @@ use feynkit_graph::{
     DiagramHalfEdge, DiagramId, DiagramThresholdCandidate, DiagramVertex, EdgeId, ExternalState,
     FeynmanDiagram, NumeratorInterface, VertexSlot,
 };
-use feynkit_model::{Model, ModelError, Particle, ParticleId, VertexRule, VertexRuleId};
+use feynkit_model::{
+    IndexSpace, Model, ModelError, Particle, ParticleId, VertexRule, VertexRuleId,
+};
 use idenso::{
     color::CS, dirac::AGS, epsilon::EPSILON_SYMBOL, representations::Bispinor,
     tensor::SymbolicTensor,
@@ -25,10 +27,7 @@ use rayon::{ThreadPoolBuilder, prelude::*};
 use serde::{Deserialize, Serialize};
 use spenso::{
     network::library::symbolic::ETS,
-    structure::{
-        partial::PartialStructure,
-        representation::{Minkowski, RepName},
-    },
+    structure::{partial::PartialStructure, representation::RepName},
 };
 use symbolica::{
     atom::{Atom, AtomCore, AtomView, FunctionBuilder},
@@ -41,18 +40,20 @@ use feynkit_amplitude::ColorRepresentation;
 
 use crate::{
     FilterScope, GenerationFilter, GenerationFilterKind, GenerationOptions, GenerationType,
-    GroupingError, NumeratorGrouping, ParticleSelector, Process, ProcessError, SelectorError,
-    SelfEnergyFilterOptions, SewnFilterOptions, SnailFilterOptions, TadpoleFilterOptions,
-    VertexSelector, grouping, momentum_symbol,
+    GroupingError, LorentzSpaces, NumeratorGrouping, ParticleSelector, Process, ProcessError,
+    SelectorError, SelfEnergyFilterOptions, SewnFilterOptions, SnailFilterOptions,
+    TadpoleFilterOptions, VertexSelector, grouping, momentum_symbol,
 };
 
 mod grassmann;
+mod lorentz_spaces;
 #[cfg(test)]
 #[path = "main_generation_regressions.rs"]
 mod main_generation_regressions;
 mod topology_bounds;
 
 use grassmann::GrassmannContext;
+use lorentz_spaces::LorentzLowering;
 use topology_bounds::ExternalOnlyLegs;
 
 #[path = "orientation.rs"]
@@ -154,6 +155,12 @@ pub enum GenerationError {
         "internal error: the external-only particle '{particle}' was generated on an internal line"
     )]
     InternalExternalOnlyLine { particle: String },
+    #[error(
+        "split Lorentz spaces need a version-2 model whose regularization declares a 'dimension' symbol; model '{model}' does not"
+    )]
+    SplitLorentzSpacesWithoutDimension { model: String },
+    #[error("split Lorentz spaces are not supported {context}")]
+    UnsupportedSplitLorentzSpaces { context: &'static str },
     #[error("spanning-tree edge between nodes {node} and {parent} is missing")]
     MissingSpanningTreeEdge { node: usize, parent: usize },
     #[error("external node {node} has no incident edge")]
@@ -273,6 +280,8 @@ pub struct GenerationResult {
     pub diagrams: Vec<FeynmanDiagram>,
     pub groups: Vec<DiagramGroup>,
     pub report: GenerationReport,
+    /// The Lorentz index spaces the numerators were lowered with.
+    pub lorentz_spaces: LorentzSpaces,
 }
 
 impl GenerationResult {
@@ -283,6 +292,13 @@ impl GenerationResult {
     ) -> Result<feynkit_amplitude::Amplitude, GenerationError> {
         if !self.report.completed {
             return Err(GenerationError::IncompleteAmplitude);
+        }
+        // Promoting the four-dimensional slots would turn barred slots into
+        // full ones; split numerators already carry their dimensions.
+        if self.lorentz_spaces == LorentzSpaces::Split && options.dimension != 4 {
+            return Err(GenerationError::UnsupportedSplitLorentzSpaces {
+                context: "with an amplitude dimension other than 4: the numerators already carry their dimensions and are not promoted",
+            });
         }
         Ok(
             feynkit_amplitude::Amplitude::new(self.diagrams.into_iter().map(Arc::new), options)
@@ -414,6 +430,7 @@ struct NumeratorInstantiation<'a> {
     /// direction, so every `Q(edge)` the template produces is `-Q(edge)`.
     /// The `flow` of each leg still names the stored edge's endpoint.
     reversed: bool,
+    lowering: LorentzLowering,
 }
 
 impl NumeratorInstantiation<'_> {
@@ -592,6 +609,7 @@ impl NumeratorInstantiation<'_> {
         );
 
         let mut next_dummy = self.maximum_local_dummy(&atom)?;
+        let mut embeddings = Vec::new();
         let mut error = None;
         atom = atom.replace_map(|term, _, out| {
             if error.is_some() {
@@ -605,6 +623,7 @@ impl NumeratorInstantiation<'_> {
             if !Self::is_model_symbol(symbol, name) {
                 return;
             }
+            embeddings.clear();
             let arguments = function
                 .iter()
                 .map(|argument| argument.to_owned())
@@ -616,18 +635,27 @@ impl NumeratorInstantiation<'_> {
                         self.bispinor(args[1].clone()),
                     )
                 }),
-                "IdentityL" | "Metric" => self.exact_arguments(term, &arguments, 2).map(|args| {
-                    ETS.metric(
-                        self.minkowski(args[0].clone()),
-                        self.minkowski(args[1].clone()),
-                    )
-                }),
-                "Gamma" => self.exact_arguments(term, &arguments, 3).map(|args| {
-                    FunctionBuilder::new(AGS.gamma)
+                "IdentityL" | "Metric" => {
+                    self.exact_arguments(term, &arguments, 2).and_then(|args| {
+                        let spaces = [0, 1].map(|slot| self.lowering.space_of(args[slot].as_view()).0);
+                        if self.lowering.is_split() && spaces[0] != spaces[1] {
+                            return Err(self.invalid_tensor(
+                                term,
+                                "a metric between different index spaces has no split form; wrap both indices in the same space",
+                            ));
+                        }
+                        let first = self.lorentz_slot(term, &args[0], &mut next_dummy, &mut embeddings)?;
+                        let second = self.lorentz_slot(term, &args[1], &mut next_dummy, &mut embeddings)?;
+                        Ok(ETS.metric(first, second))
+                    })
+                }
+                "Gamma" => self.exact_arguments(term, &arguments, 3).and_then(|args| {
+                    let lorentz = self.lorentz_slot(term, &args[0], &mut next_dummy, &mut embeddings)?;
+                    Ok(FunctionBuilder::new(AGS.gamma)
                         .add_arg(self.bispinor(args[1].clone()))
                         .add_arg(self.bispinor(args[2].clone()))
-                        .add_arg(self.minkowski(args[0].clone()))
-                        .finish()
+                        .add_arg(lorentz)
+                        .finish())
                 }),
                 "Gamma5" => self.exact_arguments(term, &arguments, 2).map(|args| {
                     FunctionBuilder::new(AGS.gamma5)
@@ -647,20 +675,22 @@ impl NumeratorInstantiation<'_> {
                         .add_arg(self.bispinor(args[1].clone()))
                         .finish()
                 }),
-                "Sigma" => self.exact_arguments(term, &arguments, 4).map(|args| {
-                    FunctionBuilder::new(AGS.sigma)
+                "Sigma" => self.exact_arguments(term, &arguments, 4).and_then(|args| {
+                    let first = self.lorentz_slot(term, &args[0], &mut next_dummy, &mut embeddings)?;
+                    let second = self.lorentz_slot(term, &args[1], &mut next_dummy, &mut embeddings)?;
+                    Ok(FunctionBuilder::new(AGS.sigma)
                         .add_arg(self.bispinor(args[2].clone()))
                         .add_arg(self.bispinor(args[3].clone()))
-                        .add_arg(self.minkowski(args[0].clone()))
-                        .add_arg(self.minkowski(args[1].clone()))
-                        .finish()
+                        .add_arg(first)
+                        .add_arg(second)
+                        .finish())
                 }),
                 "PSlash" => {
                     self.exact_arguments(term, &arguments, 3).and_then(|args| {
                         next_dummy = next_dummy.checked_add(1).ok_or(
                             GenerationError::ArithmeticOverflow("a symbolic slash dummy index"),
                         )?;
-                        let index = self.minkowski(self.dummy(next_dummy)?);
+                        let index = self.lowering.full_slot(self.dummy(next_dummy)?);
                         let momentum = self.index_momentum(args[2].as_view(), index.clone())?;
                         Ok(FunctionBuilder::new(AGS.gamma)
                             .add_arg(self.bispinor(args[0].clone()))
@@ -674,15 +704,19 @@ impl NumeratorInstantiation<'_> {
                 // matching FeynRules), so Tr[γ5 γ^μ γ^ν γ^ρ γ^σ] = 4i ε^{μνρσ}
                 // for the same γ5 = diag(−1,−1,1,1). Idenso's epsilon is
                 // normalized by Tr[…] = 4 ε^{μνρσ}, i.e. ε^{0123} = −i.
-                "Epsilon" => self.exact_arguments(term, &arguments, 4).map(|args| {
-                    let epsilon = args
-                        .iter()
-                        .fold(
-                            FunctionBuilder::new(*EPSILON_SYMBOL),
-                            |builder, argument| builder.add_arg(self.minkowski(argument.clone())),
-                        )
-                        .finish();
-                    -Atom::i() * epsilon
+                "Epsilon" => self.exact_arguments(term, &arguments, 4).and_then(|args| {
+                    let mut epsilon = FunctionBuilder::new(*EPSILON_SYMBOL);
+                    for argument in args {
+                        if self.lowering.space_of(argument.as_view()).0 == IndexSpace::Hat {
+                            return Err(self.invalid_tensor(
+                                term,
+                                "Epsilon is four-dimensional and takes no hatted index",
+                            ));
+                        }
+                        epsilon = epsilon
+                            .add_arg(self.lorentz_slot(term, argument, &mut next_dummy, &mut embeddings)?);
+                    }
+                    Ok(-Atom::i() * epsilon.finish())
                 }),
                 "C" => self.exact_arguments(term, &arguments, 2).map(|args| {
                     FunctionBuilder::new(AGS.charge_conjugation)
@@ -696,7 +730,11 @@ impl NumeratorInstantiation<'_> {
                 _ => return,
             };
             match lowered {
-                Ok(replacement) => **out = replacement,
+                Ok(replacement) => {
+                    **out = embeddings
+                        .drain(..)
+                        .fold(replacement, |product, embedding| product * embedding);
+                }
                 Err(lowering_error) => error = Some(lowering_error),
             }
         });
@@ -708,6 +746,9 @@ impl NumeratorInstantiation<'_> {
         // Attach the Minkowski representation after all UFO indices have been
         // localized. PSlash momenta already carry the freshly allocated slot.
         atom = atom.replace_map(|term, _, out| {
+            if error.is_some() {
+                return;
+            }
             let AtomView::Fun(function) = term else {
                 return;
             };
@@ -720,11 +761,23 @@ impl NumeratorInstantiation<'_> {
             if Self::is_representation(index, "mink") {
                 return;
             }
-            **out = FunctionBuilder::new(momentum_symbol())
-                .add_arg(edge)
-                .add_arg(self.minkowski(index.to_owned()))
-                .finish();
+            embeddings.clear();
+            match self.lorentz_slot(term, &index.to_owned(), &mut next_dummy, &mut embeddings) {
+                Ok(slot) => {
+                    let momentum = FunctionBuilder::new(momentum_symbol())
+                        .add_arg(edge)
+                        .add_arg(slot)
+                        .finish();
+                    **out = embeddings
+                        .drain(..)
+                        .fold(momentum, |product, embedding| product * embedding);
+                }
+                Err(lowering_error) => error = Some(lowering_error),
+            }
         });
+        if let Some(error) = error {
+            return Err(error);
+        }
         self.reject_residual_tensors(&atom)?;
         Ok(atom)
     }
@@ -1134,8 +1187,36 @@ impl NumeratorInstantiation<'_> {
         Bispinor {}.new_rep(4).to_symbolic([index])
     }
 
-    fn minkowski(&self, index: Atom) -> Atom {
-        Minkowski {}.new_rep(4).to_symbolic([index])
+    /// Lower a localized Lorentz argument of `tensor` to its slot. A wrapped
+    /// leg index in the split mode gets a fresh vertex dummy in the subspace
+    /// and pushes its embedding from the full leg slot onto `embeddings`.
+    fn lorentz_slot(
+        &self,
+        tensor: AtomView<'_>,
+        argument: &Atom,
+        next_dummy: &mut usize,
+        embeddings: &mut Vec<Atom>,
+    ) -> Result<Atom, GenerationError> {
+        let (space, index) = self.lowering.space_of(argument.as_view());
+        let invalid = |message| self.invalid_tensor(tensor, message);
+        if !self.lowering.embeds(space, index) {
+            return self.lowering.slot(space, index.to_owned()).map_err(invalid);
+        }
+        *next_dummy = next_dummy
+            .checked_add(1)
+            .ok_or(GenerationError::ArithmeticOverflow(
+                "a symbolic subspace dummy index",
+            ))?;
+        let subspace = self
+            .lowering
+            .slot(space, self.dummy(*next_dummy)?)
+            .map_err(invalid)?;
+        embeddings.push(
+            self.lowering
+                .embedding(space, index.to_owned(), subspace.clone())
+                .map_err(invalid)?,
+        );
+        Ok(subspace)
     }
 
     fn is_representation(index: AtomView<'_>, name: &str) -> bool {
@@ -1252,6 +1333,13 @@ impl NumeratorInstantiation<'_> {
             if Self::is_model_symbol(function.get_symbol(), "dummy") {
                 return self.localize_dummy_function(argument);
             }
+        }
+        // A version-2 index-space wrapper keeps its space around the
+        // localized index; the slot is chosen when the tensor is lowered.
+        if let (space @ (IndexSpace::Bar | IndexSpace::Hat), index) =
+            self.lowering.space_of(argument)
+        {
+            return Ok(space.wrap(self.localize_index_argument(index)?));
         }
         Ok(argument.to_owned())
     }
@@ -1402,6 +1490,9 @@ impl NumeratorInstantiation<'_> {
 pub(crate) struct Generator {
     model: Arc<Model>,
     numerators: Arc<NumeratorCache>,
+    /// The Lorentz-space lowering of every numerator this generator builds;
+    /// its caches hold numerators of this lowering only.
+    lowering: LorentzLowering,
 }
 
 /// Localized factors depend on the immutable model and their index assignment,
@@ -1524,9 +1615,13 @@ impl FeynmanDiagramRulesExt for FeynmanDiagram {
 
 impl Generator {
     pub fn new(model: impl Into<Arc<Model>>) -> Self {
+        let model = model.into();
+        let lowering = LorentzLowering::new(LorentzSpaces::FourDimensional, &model)
+            .expect("the four-dimensional lowering needs no declarations");
         Self {
-            model: model.into(),
+            model,
             numerators: Arc::default(),
+            lowering,
         }
     }
 
@@ -1536,6 +1631,16 @@ impl Generator {
         options: &GenerationOptions,
         generation_type: GenerationType,
     ) -> Result<GenerationResult, GenerationError> {
+        let lowering = LorentzLowering::new(options.lorentz_space_mode(), &self.model)?;
+        if lowering != self.lowering {
+            // The numerator caches belong to one lowering.
+            return Self {
+                model: Arc::clone(&self.model),
+                numerators: Arc::default(),
+                lowering,
+            }
+            .generate(process, options, generation_type);
+        }
         process.validate()?;
         if generation_type == GenerationType::Amplitude
             && process.outgoing_alternatives().len() != 1
@@ -1578,7 +1683,7 @@ impl Generator {
         // Fast cut filter switch multiplicity is no longer a separate CLI option;
         // FeynKit owns the physical-cut filtering strategy.
         let mut settings = GenerationSettings::new()
-            .max_loops(*options.loop_count().end())
+            .max_loops(options.maximum_enumerated_loops())
             .allow_self_loops(options.allow_self_loops)
             .allow_zero_flow_edges(options.allow_zero_flow_edges)
             .progress_fn(Box::new(move |_| {
@@ -1892,6 +1997,7 @@ impl Generator {
                 },
                 diagrams: Vec::new(),
                 groups: Vec::new(),
+                lorentz_spaces: options.lorentz_space_mode(),
             });
         }
         let total = diagram_inputs.len();
@@ -2291,6 +2397,7 @@ impl Generator {
             },
             diagrams,
             groups,
+            lorentz_spaces: options.lorentz_space_mode(),
         };
         result.validate_groups()?;
         options.report_progress_with_zero_count(
@@ -2309,6 +2416,14 @@ impl Generator {
     ) -> Result<(), GenerationError> {
         if options.threads == Some(0) {
             return Err(GenerationError::InvalidThreadCount(0));
+        }
+        // Numerator comparisons sample four-dimensional components.
+        if self.lowering.is_split()
+            && !matches!(options.numerator_grouping, NumeratorGrouping::None)
+        {
+            return Err(GenerationError::UnsupportedSplitLorentzSpaces {
+                context: "with numerator grouping, whose comparisons sample four-dimensional components",
+            });
         }
         if matches!(
             &options.numerator_grouping,
@@ -2380,7 +2495,9 @@ impl Generator {
                     | GenerationFilter::CouplingOrders(_)
                     | GenerationFilter::LoopCountRange(_)
                     | GenerationFilter::FermionLoopCountRange(_)
-                    | GenerationFilter::FactorizedLoopTopologiesCountRange(_) => {}
+                    | GenerationFilter::FactorizedLoopTopologiesCountRange(_)
+                    | GenerationFilter::TotalLoopOrderRange(_)
+                    | GenerationFilter::RoleCounts(_) => {}
                     GenerationFilter::BlobRange(_) | GenerationFilter::SpectatorRange(_)
                         if generation_type == GenerationType::CrossSection => {}
                     GenerationFilter::BlobRange(_) | GenerationFilter::SpectatorRange(_) => {
@@ -2424,7 +2541,9 @@ impl Generator {
                         | GenerationFilter::SpectatorRange(_)
                         | GenerationFilter::PerturbativeOrders(_)
                         | GenerationFilter::FermionLoopCountRange(_)
-                        | GenerationFilter::FactorizedLoopTopologiesCountRange(_) => {
+                        | GenerationFilter::FactorizedLoopTopologiesCountRange(_)
+                        | GenerationFilter::TotalLoopOrderRange(_)
+                        | GenerationFilter::RoleCounts(_) => {
                             return Err(GenerationError::InvalidFilterScope {
                                 scope,
                                 filter: kind,
@@ -2468,7 +2587,9 @@ impl Generator {
                 | GenerationFilter::BlobRange(_)
                 | GenerationFilter::SpectatorRange(_)
                 | GenerationFilter::FermionLoopCountRange(_)
-                | GenerationFilter::FactorizedLoopTopologiesCountRange(_) => {}
+                | GenerationFilter::FactorizedLoopTopologiesCountRange(_)
+                | GenerationFilter::TotalLoopOrderRange(_)
+                | GenerationFilter::RoleCounts(_) => {}
             }
         }
         Ok(())
@@ -2488,9 +2609,18 @@ impl Generator {
                         _ => None,
                     })
             }
+            GenerationFilter::RoleCounts(required) => {
+                required
+                    .values()
+                    .find_map(|(minimum, maximum)| match maximum {
+                        Some(maximum) if minimum > maximum => Some((*minimum, *maximum)),
+                        _ => None,
+                    })
+            }
             GenerationFilter::LoopCountRange((minimum, maximum))
             | GenerationFilter::FermionLoopCountRange((minimum, maximum))
-            | GenerationFilter::FactorizedLoopTopologiesCountRange((minimum, maximum)) => {
+            | GenerationFilter::FactorizedLoopTopologiesCountRange((minimum, maximum))
+            | GenerationFilter::TotalLoopOrderRange((minimum, maximum)) => {
                 (minimum > maximum).then_some((*minimum, *maximum))
             }
             GenerationFilter::BlobRange(range) | GenerationFilter::SpectatorRange(range) => {
@@ -2680,7 +2810,9 @@ impl Generator {
                 | GenerationFilter::BlobRange(_)
                 | GenerationFilter::SpectatorRange(_)
                 | GenerationFilter::FactorizedLoopTopologiesCountRange(_)
-                | GenerationFilter::PerturbativeOrders(_) => {}
+                | GenerationFilter::PerturbativeOrders(_)
+                | GenerationFilter::TotalLoopOrderRange(_)
+                | GenerationFilter::RoleCounts(_) => {}
             }
         }
         Ok(true)
@@ -3041,6 +3173,33 @@ impl Generator {
                             node.data,
                             ColoredNode::Interaction(rule) if vetoed.contains(&rule)
                         )
+                    }) {
+                        return Ok(false);
+                    }
+                }
+                GenerationFilter::TotalLoopOrderRange((minimum, maximum)) => {
+                    let mut total = graph.num_loops();
+                    for node in graph.nodes() {
+                        if let ColoredNode::Interaction(rule) = node.data {
+                            total += self.model.vertex_rule_by_id(rule)?.loop_order as usize;
+                        }
+                    }
+                    if !(*minimum..=*maximum).contains(&total) {
+                        return Ok(false);
+                    }
+                }
+                GenerationFilter::RoleCounts(required) => {
+                    let mut counts = BTreeMap::new();
+                    for node in graph.nodes() {
+                        if let ColoredNode::Interaction(rule) = node.data {
+                            *counts
+                                .entry(self.model.vertex_rule_by_id(rule)?.role)
+                                .or_insert(0_usize) += 1;
+                        }
+                    }
+                    if !required.iter().all(|(role, (minimum, maximum))| {
+                        let count = counts.get(role).copied().unwrap_or(0);
+                        count >= *minimum && maximum.is_none_or(|maximum| count <= maximum)
                     }) {
                         return Ok(false);
                     }
@@ -3412,6 +3571,7 @@ impl Generator {
                 .map(|leg| leg.expect("assigned interaction slot"))
                 .collect::<Vec<_>>();
             let instantiation = NumeratorInstantiation {
+                lowering: self.lowering,
                 owner: NumeratorOwner::Vertex(vertex.0),
                 legs: &legs,
                 reversed: false,
@@ -3549,7 +3709,8 @@ impl Generator {
                     ExternalState::Incoming => feynkit_graph::symbols::epsilon(),
                     ExternalState::Outgoing => feynkit_graph::symbols::epsilonbar(),
                 };
-                (head, Minkowski {}.new_rep(4).to_symbolic([index]))
+                // In the split mode the vertex slot of the leg is full.
+                (head, self.lowering.full_slot(index))
             }
             _ => return Ok(Atom::one()),
         };
@@ -3691,6 +3852,7 @@ impl Generator {
             color: particle.color,
         });
         let instantiation = NumeratorInstantiation {
+            lowering: self.lowering,
             owner: NumeratorOwner::Edge(edge),
             legs: &legs,
             reversed,
@@ -4394,6 +4556,17 @@ impl InteractionSignatures {
                     if required.iter().any(|(name, (_, maximum))|
                         maximum.is_some_and(|maximum| orders.get(name).copied().unwrap_or(0) > maximum)))
             }) {
+                continue;
+            }
+            // Likewise for the total loop order (every graph has at least the
+            // minimum loop count) and for roles excluded by their count.
+            if options.total_loop_order().is_some_and(|total| {
+                rule.loop_order as usize + *options.loop_count().start() > *total.end()
+            }) || options
+                .role_counts()
+                .and_then(|counts| counts.get(&rule.role))
+                .is_some_and(|(_, maximum)| *maximum == Some(0))
+            {
                 continue;
             }
             let mut signature = Vec::new();
@@ -7436,6 +7609,7 @@ mod tests {
             },
         ];
         let localized = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Edge(internal_edge),
             legs: &legs,
             reversed: used_antiparticle_fallback,
@@ -7651,6 +7825,7 @@ mod tests {
                 color: 1,
             });
             NumeratorInstantiation {
+                lowering: LorentzLowering::default(),
                 owner: NumeratorOwner::Edge(0),
                 legs: &legs,
                 reversed: false,
@@ -7781,6 +7956,7 @@ mod tests {
         let generator = Generator::new(model.clone());
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs[..3],
             reversed: false,
@@ -7808,6 +7984,7 @@ mod tests {
         let generator = Generator::new(model.clone());
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs[..3],
             reversed: false,
@@ -7832,6 +8009,7 @@ mod tests {
     fn lowers_ufo_lorentz_tensors_to_spenso_structures() {
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs,
             reversed: false,
@@ -7874,6 +8052,7 @@ mod tests {
 
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Edge(30),
             legs: &legs[2..],
             reversed: false,
@@ -7931,6 +8110,7 @@ mod tests {
             leg.spin = 3;
         }
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs,
             reversed: false,
@@ -8027,6 +8207,7 @@ mod tests {
             color: 1,
         });
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs,
             reversed: false,
@@ -8070,6 +8251,7 @@ mod tests {
     fn lowers_ufo_charge_conjugation_and_rejects_invalid_arity() {
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs,
             reversed: false,
@@ -8106,6 +8288,7 @@ mod tests {
     fn lowers_ufo_color_tensors_with_dual_representations() {
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs,
             reversed: false,
@@ -8141,6 +8324,7 @@ mod tests {
             },
         ];
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Edge(5),
             legs: &legs,
             reversed: false,
@@ -8191,6 +8375,7 @@ mod tests {
             color: 8,
         });
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(0),
             legs: &legs,
             reversed: false,
@@ -8231,6 +8416,7 @@ mod tests {
         );
         legs[0].color = 3;
         let incompatible = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(0),
             legs: &legs,
             reversed: false,
@@ -8268,6 +8454,7 @@ mod tests {
                 color,
             });
             let instantiation = NumeratorInstantiation {
+                lowering: LorentzLowering::default(),
                 owner: NumeratorOwner::Vertex(0),
                 legs: &legs,
                 reversed: false,
@@ -8321,6 +8508,7 @@ mod tests {
             assert_eq!(sum, Atom::num(2) * tensor);
         }
         let closed = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(3),
             legs: &[],
             reversed: false,
@@ -8360,6 +8548,7 @@ mod tests {
             color: 8,
         });
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(2),
             legs: &legs,
             reversed: false,
@@ -8415,6 +8604,7 @@ mod tests {
             },
         ];
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(9),
             legs: &legs,
             reversed: false,
