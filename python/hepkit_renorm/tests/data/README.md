@@ -32,7 +32,7 @@ Stage D writer (copied 2026-11-28):
 | file | origin | sha256 of the origin | content |
 |---|---|---|---|
 | `sm_one_family_store.json.gz` | `SCRATCHPAD/automation/ms27_driver/run_sm_one_family/sm_one_family_store.json` (gzip -9 -n of a verbatim copy) | `27bb91f685e6a87bc8f8aceb998a17476d14098b539fa99e7a88a8922a347f4f` | the order store of the stage A run of `python -m hepkit_renorm sm_one_family`; input of the one-generation regression of `test_output_flavour.py` |
-| `stage_a_one_family_outputs.json` | sha256 and sizes of `sm_one_family_tree.json`, `sm_one_family_renormalised.json`, `sm_one_family_store.json` of the same run | in the file | the byte-identity targets of the one-generation regression |
+| `stage_a_one_family_outputs.json` | sha256 and sizes of `sm_one_family_tree.json`, `sm_one_family_renormalised.json`, `sm_one_family_store.json` of the same run; `after_colour_fix` (added 2026-11-29 at the integration of stages B to D): the sha256 of the two model files after the writer's colour fix, i.e. of stage A's files with every `f(a,b,c)` written `f(a,c,b)` and no other byte changed (checked with `SCRATCHPAD/automation/integration/v1_colour_identity.py`) | in the file | the byte-identity targets of the one-generation regression |
 
 Stage D bases (generated 2026-11-28):
 
