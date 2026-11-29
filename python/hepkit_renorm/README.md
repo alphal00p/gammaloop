@@ -75,11 +75,11 @@ python/hepkit_renorm/
 
 ```
 cd python/hepkit_renorm
-SYMBOLICA_LICENSE=... python -m pytest   # 388 passed, 83 skipped (slow); 9-12 min
+SYMBOLICA_LICENSE=... python -m pytest   # wheel of this branch: 540 passed, 175 skipped (slow); 13-16 min
 ```
 
-With the PyPI HepKIT wheel the 6 tests of `tests/test_native_v2.py` that need a reader of the model format version 2 are
-skipped with a message (382 passed, 89 skipped).
+With the PyPI HepKIT wheel the tests that need a reader of the model format version 2 or the symbolic counterterm
+extraction are skipped with a message (509 passed, 206 skipped).
 
 The runner is pytest (installed into the venv with `uv pip install --python <venv>/bin/python pytest`; the
 repository's own dev group also uses pytest). `SYMBOLICA_LICENSE` is read from the environment only (pass it
