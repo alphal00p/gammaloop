@@ -486,7 +486,10 @@ lower-loop graphs with counterterm insertions of the missing orders;
 insertion. Rules of a higher loop order than the range allows, and rules of a
 role with maximum 0, are removed before enumeration, graphs with more loops
 than the maximum total loop order are not enumerated, and both bounds enter
-the automatic vertex bound of one- and two-point vertices.
+the automatic vertex bound of one- and two-point vertices. That bound is the
+largest over the enumerated loop counts `L` of `2L - 2 + E` plus the
+low-valent vertices allowed at `L` (a graph with `L` loops has `l - L` loop
+orders left for its counterterm vertices).
 
 == Worked example
 
