@@ -116,8 +116,10 @@ pub enum LorentzSpace {
 /// `d`-dimensional Clifford algebra. A rewritten word is processed in this order:
 ///
 /// 1. a contracted pair of full matrices whose interior (along either arc, for a
-///    trace) contains no `gamma5` or projector is contracted in `d` dimensions,
-///    `gamma^a S gamma_a`, with every matrix of `S` kept in its own space;
+///    trace) contains no `gamma5` is contracted in `d` dimensions,
+///    `gamma^a S gamma_a`, with every matrix of `S` kept in its own space; a
+///    projector on that arc is first expanded as `P± = (1 ± gamma5)/2`, so only
+///    its `gamma5` half forces the split (the toolkit's convention);
 /// 2. every other full matrix is split: a contracted pair (separated by
 ///    `gamma5`) into a barred and a hatted pair, a slashed vector `k` into
 ///    `kbar + khat`, and an index that is free in the word through the

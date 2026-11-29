@@ -1088,3 +1088,18 @@ fn projection_reads_a_barred_vector_with_a_full_index_as_its_component() {
         .finish();
     assert_same(&projected, &component);
 }
+
+#[test]
+fn projectors_inside_full_pairs_count_as_their_gamma5_half() {
+    test_initialize();
+    let (d, dh) = (Atom::var(spaces().full()), Atom::var(spaces().hat()));
+    let g = |space, name| gamma!(slot(space, name));
+    // gamma^a PL gamma_a = (1/2) gamma^a gamma_a - (1/2) gamma^a gamma5 gamma_a
+    //                    = d/2 - (dh - 4)/2 gamma5: the identity half stays untagged.
+    let expected = &d / Atom::num(2) * identity_matrix()
+        - (&dh - Atom::num(4)) / Atom::num(2) * open(vec![gamma5!()]);
+    assert_same(
+        &simplify(&open(vec![g(Full, "a"), projector(false), g(Full, "a")])),
+        &expected,
+    );
+}

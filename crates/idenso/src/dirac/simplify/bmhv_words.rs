@@ -102,6 +102,18 @@ impl Letter {
     }
 }
 
+/// One step of the `d`-dimensional contraction of full pairs.
+enum FullPairStep {
+    /// Contract the pair at `first`, `second` of `letters` (chiral-free interior).
+    Contract {
+        letters: Vec<Letter>,
+        first: usize,
+        second: usize,
+    },
+    /// Expand the projector at this position as `(1 ± gamma5)/2`.
+    Expand(usize),
+}
+
 /// `coefficient * tensors * word(letters)`.
 #[derive(Debug, Clone)]
 struct Term {
@@ -282,35 +294,64 @@ impl BmhvSpaces {
         })
     }
 
-    /// Step 1: contract full pairs whose interior (along either arc of a
-    /// trace) has no chiral letter, in `d` dimensions.
+    /// Step 1: contract full pairs in `d` along an arc without `gamma5` (either
+    /// arc of a trace). A projector on such an arc is first expanded as
+    /// `P± = (1 ± gamma5)/2`, so that only its `gamma5` half forces a split.
     fn contract_full_pairs(&self, term: Term, trace: bool, changed: &mut bool) -> Vec<Term> {
         let mut done = Vec::new();
         let mut work = vec![term];
         while let Some(term) = work.pop() {
-            let Some((letters, first, second)) = Self::contractible_pair(&term.letters, trace)
-            else {
-                done.push(term);
-                continue;
-            };
-            *changed = true;
-            for (coefficient, interior) in self.d_contraction(&letters[first + 1..second]) {
-                let mut word = letters[..first].to_vec();
-                word.extend(interior);
-                word.extend_from_slice(&letters[second + 1..]);
-                work.push(Term {
-                    coefficient: &term.coefficient * coefficient,
-                    tensors: term.tensors.clone(),
-                    letters: word,
-                });
+            match Self::next_full_pair_step(&term.letters, trace) {
+                None => done.push(term),
+                Some(FullPairStep::Expand(position)) => {
+                    *changed = true;
+                    let Letter::Chiral(projector) = term.letters[position] else {
+                        unreachable!("only projectors are expanded");
+                    };
+                    let sign = if projector == Chirality::Plus { 1 } else { -1 };
+                    let half = Atom::num(1) / Atom::num(2);
+                    let mut without = term.letters.clone();
+                    without.remove(position);
+                    let mut axial = term.letters.clone();
+                    axial[position] = Letter::Chiral(Chirality::Gamma5);
+                    work.push(Term {
+                        coefficient: &term.coefficient * &half,
+                        tensors: term.tensors.clone(),
+                        letters: without,
+                    });
+                    work.push(Term {
+                        coefficient: &term.coefficient * half * Atom::num(sign),
+                        tensors: term.tensors,
+                        letters: axial,
+                    });
+                }
+                Some(FullPairStep::Contract {
+                    letters,
+                    first,
+                    second,
+                }) => {
+                    *changed = true;
+                    for (coefficient, interior) in self.d_contraction(&letters[first + 1..second]) {
+                        let mut word = letters[..first].to_vec();
+                        word.extend(interior);
+                        word.extend_from_slice(&letters[second + 1..]);
+                        work.push(Term {
+                            coefficient: &term.coefficient * coefficient,
+                            tensors: term.tensors.clone(),
+                            letters: word,
+                        });
+                    }
+                }
             }
         }
         done
     }
 
-    /// The first full pair with a chiral-free interior, with the letters rotated
-    /// (for a trace) so that this interior lies between the returned positions.
-    fn contractible_pair(letters: &[Letter], trace: bool) -> Option<(Vec<Letter>, usize, usize)> {
+    /// The next step of step 1 for the first full pair that admits one: its
+    /// contraction along a chiral-free arc (the letters rotated, for a trace,
+    /// so that this arc lies between the returned positions), or the expansion
+    /// of a projector on an arc without `gamma5`.
+    fn next_full_pair_step(letters: &[Letter], trace: bool) -> Option<FullPairStep> {
         for (first, letter) in letters.iter().enumerate() {
             let (Some(LorentzSpace::Full), Some(slot)) = (letter.space(), letter.slot()) else {
                 continue;
@@ -322,16 +363,44 @@ impl BmhvSpaces {
                 continue;
             };
             let second = first + 1 + offset;
-            if Self::chiral_free(&letters[first + 1..second]) {
-                return Some((letters.to_vec(), first, second));
+            let inner = &letters[first + 1..second];
+            let outer = [&letters[second + 1..], &letters[..first]];
+            if Self::chiral_free(inner) {
+                return Some(FullPairStep::Contract {
+                    letters: letters.to_vec(),
+                    first,
+                    second,
+                });
             }
-            if trace
-                && Self::chiral_free(&letters[second + 1..])
-                && Self::chiral_free(&letters[..first])
-            {
+            if trace && outer.iter().all(|arc| Self::chiral_free(arc)) {
                 let mut rotated = letters[second..].to_vec();
                 rotated.extend_from_slice(&letters[..second]);
-                return Some((rotated, 0, letters.len() - second + first));
+                return Some(FullPairStep::Contract {
+                    letters: rotated,
+                    first: 0,
+                    second: letters.len() - second + first,
+                });
+            }
+            if !inner.contains(&Letter::Chiral(Chirality::Gamma5)) {
+                let projector = inner.iter().position(Letter::is_chiral)?;
+                return Some(FullPairStep::Expand(first + 1 + projector));
+            }
+            if trace
+                && outer
+                    .iter()
+                    .all(|arc| !arc.contains(&Letter::Chiral(Chirality::Gamma5)))
+            {
+                return Some(FullPairStep::Expand(
+                    if let Some(position) = letters[second + 1..].iter().position(Letter::is_chiral)
+                    {
+                        second + 1 + position
+                    } else {
+                        letters[..first]
+                            .iter()
+                            .position(Letter::is_chiral)
+                            .expect("a chiral letter lies on the outer arc")
+                    },
+                ));
             }
         }
         None
@@ -490,7 +559,10 @@ impl BmhvSpaces {
             .iter()
             .partition(|letter| letter.space() == Some(LorentzSpace::Hat));
         let gammas = barred.iter().filter(|letter| !letter.is_chiral()).count();
-        if hats.len() % 2 == 1 || gammas % 2 == 1 {
+        let axial = barred.contains(&&Letter::Chiral(Chirality::Gamma5));
+        // Odd blocks vanish, and so does tr(B gamma5) with fewer than four
+        // barred gammas: the hatted trace need not be evaluated then.
+        if hats.len() % 2 == 1 || gammas % 2 == 1 || (axial && gammas < 4) {
             return Atom::Zero;
         }
         if hats.is_empty() || barred.is_empty() {
