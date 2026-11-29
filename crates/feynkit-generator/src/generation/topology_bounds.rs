@@ -155,15 +155,45 @@ pub(super) fn automatic_vertex_bound(
     external_legs: usize,
     external_only: &ExternalOnlyLegs,
 ) -> Result<Option<usize>, GenerationError> {
+    // A graph with L loops spends at most `total - L` loop orders on its
+    // vertices, so the bound is the largest over the enumerated loop counts
+    // rather than the Euler term of the most loops plus the budget of the
+    // fewest, which would let the low-loop searches explode.
+    let maximum = options.maximum_enumerated_loops();
+    let minimum = (*options.loop_count().start()).min(maximum);
+    let mut bound = None;
+    for loops in minimum..=maximum {
+        let Some(at_loops) = vertex_bound_at(
+            model,
+            signatures,
+            options,
+            external_legs,
+            external_only,
+            loops,
+        )?
+        else {
+            return Ok(None);
+        };
+        bound = Some(bound.map_or(at_loops, |bound: usize| bound.max(at_loops)));
+    }
+    Ok(bound)
+}
+
+/// The bound of [`automatic_vertex_bound`] for graphs with `loops` loops.
+fn vertex_bound_at(
+    model: &Model,
+    signatures: &InteractionSignatures,
+    options: &GenerationOptions,
+    external_legs: usize,
+    external_only: &ExternalOnlyLegs,
+    loops: usize,
+) -> Result<Option<usize>, GenerationError> {
     let mut budgets: BTreeMap<VertexBudget<'_>, usize> = coupling_order_maxima(options)
         .into_iter()
         .map(|(name, maximum)| (VertexBudget::Order(name), maximum))
         .collect();
     if let Some(total) = options.total_loop_order() {
-        budgets.insert(
-            VertexBudget::LoopOrder,
-            total.end().saturating_sub(*options.loop_count().start()),
-        );
+        budgets.insert(VertexBudget::LoopOrder, total.end().saturating_sub(loops));
     }
     for (role, (_, maximum)) in options.role_counts().into_iter().flatten() {
         if let Some(maximum) = maximum {
@@ -229,7 +259,6 @@ pub(super) fn automatic_vertex_bound(
         .iter()
         .map(|(budget, cost)| budgets[budget] / cost)
         .sum::<usize>();
-    let loops = options.maximum_enumerated_loops();
     let base = (2 * loops + external_legs).saturating_sub(2);
     Ok(Some(
         base + sourced_weight * external_only.total() + ordered_weight * ordered_vertices,
@@ -489,10 +518,17 @@ mod tests {
         let loops = GenerationOptions::default().with_loop_count(0, 1).unwrap();
         // Neither CT nor the total loop order is bounded.
         assert_eq!(bound(&model, &loops), None);
-        // 2 L - 2 + E = 2 at one loop, plus one counterterm vertex: the loop
-        // orders left above the minimum loop count 0 are 1.
+        // 2 L - 2 + E = 2 at one loop with no loop order left for a
+        // counterterm, 0 + 1 at tree level with one: the larger bound is 2.
         let total = loops.with_graph_filter(GenerationFilter::TotalLoopOrderRange((0, 1)));
-        assert_eq!(bound(&model, &total), Some(3));
+        assert_eq!(bound(&model, &total), Some(2));
+        // Up to two loops at total order 2: 0 + 2, 2 + 1 and 4 + 0 vertices at
+        // zero, one and two loops, not 4 + 2.
+        let two_loops = GenerationOptions::default()
+            .with_loop_count(0, 2)
+            .unwrap()
+            .with_graph_filter(GenerationFilter::TotalLoopOrderRange((0, 2)));
+        assert_eq!(bound(&model, &two_loops), Some(4));
         // A role maximum is a budget too: at most two singular counterterms.
         let roles = GenerationOptions::default()
             .with_loop_count(1, 1)
