@@ -85,6 +85,43 @@ pub enum ExtractionError {
     /// `1/(k^2 - M_UV^2)` of the forest element's loop momentum.
     #[error("unexpected denominator after the Taylor operator: {0}")]
     UnexpectedDenominator(String),
+    /// A supplied numerator is not a valid tensor expression: an index slot
+    /// occurs more than twice in a term, or twice with the same orientation in
+    /// a representation that is not self-dual (two upper colour indices).
+    #[error("invalid numerator: {0}")]
+    InvalidNumerator(String),
+    /// The integrand has Minkowski slots of a dimension that is neither `4` nor
+    /// one of the scheme's symbols (typically symbols that are not the model's
+    /// own).
+    #[error(
+        "the integrand has Minkowski slots of dimension {found}, which is neither 4 nor the \
+         scheme's full dimension {full} or hat dimension {hat}; pass the symbols of the \
+         model's regularization block"
+    )]
+    ForeignDimension {
+        /// The dimension found, with its namespace.
+        found: String,
+        /// The scheme's full dimension, with its namespace.
+        full: String,
+        /// The scheme's hat dimension, with its namespace.
+        hat: String,
+    },
+    /// A term needs more splits of full gamma matrices into barred and hatted
+    /// parts than the request allows (the cost grows like `2^n`; see
+    /// [`CountertermRequest::with_max_split_gammas`](crate::CountertermRequest::with_max_split_gammas)).
+    #[error(
+        "a term of the reduced integrand has {units} full gamma matrices to split into barred \
+         and hatted parts, more than the limit {limit} (the cost grows like 2^n; raise the \
+         limit with max_split_gammas if the cost is acceptable): {term}"
+    )]
+    SplitLimit {
+        /// The full gamma matrices of the term (a contracted pair counts once).
+        units: usize,
+        /// The limit of the request.
+        limit: usize,
+        /// The term, truncated.
+        term: String,
+    },
     /// The loop momentum survived the tensor reduction outside `k^2`.
     #[error("the loop momentum is left after the tensor reduction in {0}")]
     LoopMomentumLeft(String),
