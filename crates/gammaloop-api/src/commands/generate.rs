@@ -33,7 +33,7 @@ use feynkit_generator::{
 };
 use feynkit_graph::{symbols, EdgeId};
 use gammalooprs::model::Model;
-use gammalooprs::numerator::aind::Aind;
+use gammalooprs::numerator::aind::{Aind, CompactSlotSpelling};
 use gammalooprs::processes::amplitude::Amplitude;
 use gammalooprs::processes::{
     merge_generated_graph_reports, CrossSection, GeneratedGraphReport, GenerationTimings,
@@ -346,7 +346,8 @@ pub struct SpecArgs {
     pub graph_prefix: Option<String>,
 
     /// Global prefactor projector (Symbolica atom string). The k-th model index
-    /// of half-edge h is `hedge(h, k)`, counted from one
+    /// of half-edge h is `hedge(h, k)`, counted from one; a projector written only
+    /// with one-argument indices `hedge(h)` names the first index with each
     #[arg(
         long = "global-prefactor-projector",
         value_name = "ATOM",
@@ -1237,6 +1238,8 @@ pub fn parse_spec_with_model(
     if let Some(projector) = &args.global_prefactor_projector {
         let projector = symbols::parse_expression(projector, namespace!(), Some(model))
             .map_err(|error| ParseError::InvalidProjector(error.to_string()))?;
+        let projector = CompactSlotSpelling::normalize(projector)
+            .map_err(|error| ParseError::InvalidProjector(error.to_string()))?;
         Aind::validate_model_projector_slots(projector.as_view())
             .map_err(|error| ParseError::InvalidProjector(error.to_string()))?;
         definition.numerators.projector = Some(projector);
@@ -2014,18 +2017,30 @@ enable_thresholds = false
         };
         let model = load_generic_model("sm");
         let spec = parse_spec_with_model(&args, GenerationType::Amplitude, &model).unwrap();
-        let projector = args.global_prefactor_projector.as_ref().unwrap();
+        // The card keeps the one-argument slots of earlier compact input; each names
+        // model slot one.
+        let compact = args.global_prefactor_projector.clone().unwrap();
+        assert!(compact.contains("hedge(0)") && !compact.contains(",1)"));
+        let model_slots = compact
+            .replace("hedge(0)", "hedge(0,1)")
+            .replace("hedge(1)", "hedge(1,1)");
         assert_eq!(
             spec.process_definition.numerators.projector,
-            Some(parse!(projector))
+            Some(parse!(&model_slots))
         );
-        args.global_prefactor_projector = Some(projector.replace(",1)", ")"));
+        args.global_prefactor_projector = Some(model_slots);
+        let explicit = parse_spec_with_model(&args, GenerationType::Amplitude, &model).unwrap();
+        assert_eq!(
+            explicit.process_definition.numerators.projector,
+            spec.process_definition.numerators.projector
+        );
+        args.global_prefactor_projector = Some(compact.replacen("hedge(0)", "hedge(0,1)", 1));
         assert!(matches!(
             parse_spec_with_model(&args, GenerationType::Amplitude, &model),
             Err(ParseError::InvalidProjector(_))
         ));
         args.global_prefactor_projector =
-            Some("ϵ(0,mink(4,hedge(0,1))) * g(cof(3,hedge(1,1)),cof(3,hedge(2,1)))".into());
+            Some("ϵ(0,mink(4,hedge(0))) * g(cof(3,hedge(1)),cof(3,hedge(2)))".into());
         args.global_prefactor_num = Some("MT * Q(0,cind(0))^2".into());
         let shorthand_spec =
             parse_spec_with_model(&args, GenerationType::Amplitude, &model).unwrap();
@@ -2100,7 +2115,7 @@ enable_thresholds = false
     }
 
     #[test]
-    fn supplied_projector_keeps_model_hedge_slots_and_rejects_index_zero() {
+    fn supplied_projector_keeps_model_slots_renames_compact_ones_and_rejects_index_zero() {
         let model = load_generic_model("sm");
         let mut args = base_args("d d~ > a [{0}]");
         let projector = "gammalooprs::u(0,spenso::bis(4,gammalooprs::hedge(0,1))) * \
@@ -2117,8 +2132,31 @@ enable_thresholds = false
                 .unwrap(),
             &parse!(projector),
         );
+        // A projector written only with one-argument slots names model slot one.
+        args.global_prefactor_projector =
+            Some("gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(0)))".into());
+        assert_eq!(
+            parse_spec_with_model(&args, GenerationType::Amplitude, &model)
+                .unwrap()
+                .process_definition
+                .numerators
+                .projector,
+            Some(parse!(
+                "gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(0,1)))"
+            ))
+        );
+        args.global_prefactor_projector = Some(
+            "gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(0)))\
+             *gammalooprs::ϵbar(1,spenso::mink(4,gammalooprs::hedge(1,1)))"
+                .into(),
+        );
+        assert!(matches!(
+            parse_spec_with_model(&args, GenerationType::Amplitude, &model),
+            Err(ParseError::InvalidProjector(
+                AindError::MixedCompactSlots { .. }
+            ))
+        ));
         for zero in [
-            "gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(0)))",
             "gammalooprs::ϵ(0,spenso::mink(4,gammalooprs::hedge(0,0)))",
             "spenso::g(spenso::dind(spenso::cof(3,gammalooprs::hedge(1,0))),spenso::cof(3,gammalooprs::hedge(2,1)))",
         ] {

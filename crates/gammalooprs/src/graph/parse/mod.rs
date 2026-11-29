@@ -844,6 +844,7 @@ pub(crate) fn complete_group_parsing(graphs: &mut [Graph]) -> Result<TiVec<Group
         .collect::<Result<TiVec<GroupId, GraphGroup>>>()
 }
 
+mod compact_slots;
 pub mod from_dot;
 pub use from_dot::*;
 #[cfg(test)]
