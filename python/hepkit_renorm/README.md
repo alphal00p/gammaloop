@@ -55,6 +55,8 @@ python/hepkit_renorm/
     models/sm_one_family.toml the one-family Standard Model of the report
     flavour.py                flavour (generations > 1): words and structures in the flavour matrices,
                               flavour-blind evaluation, spurion rotations, the field-renormalisation convention
+    flavour_checks.py         run checks with flavour: spurion covariance, reduction on diagonal matrices to the
+                              one-generation result
     models/sm.toml            the full Standard Model: three families, complex Yukawa matrices
     models/toy_flavour.toml   a U(1) toy with two generations and two Yukawa matrices (fast test bed)
   tests/                      pytest suite; tests/data holds frozen golden data (see tests/data/README.md);
@@ -100,7 +102,9 @@ those of every order (sec:m-beyond).
 A specification file in TOML (format: the `spec` module docstring; example: `hepkit_renorm/models/sm_one_family.toml`):
 gauge factors (`SU(N)` or `U(1)` with a coupling), chiral fermion multiplets with their representations and
 hypercharges, scalar multiplets, parameters, the scalar potential, the Yukawa terms, the gauge fixing (linear
-covariant; the run uses Feynman gauge) and the regularisation choices. A built-in name (`sm_one_family`) also works.
+covariant; the run uses Feynman gauge) and the regularisation choices. A built-in name (`sm_one_family`, `sm`,
+`toy_flavour`) also works. `generations = N_f` and `flavour = true` parameters make Yukawa matrices (section "Running
+the full Standard Model").
 
 ### Running the one-family Standard Model
 
@@ -124,6 +128,68 @@ confirmation at a second prime) 5 min and the ghost-number-0 poles 1 min; with a
 minutes (the algebra). `run_report.json` records every step's time. The per-graph cache of the SM takes about
 50 MB.
 
+### Running the full Standard Model (three families, general complex Yukawa matrices, CKM)
+
+```
+cd python/hepkit_renorm
+SYMBOLICA_LICENSE=... python -m hepkit_renorm sm -o /path/outside/the/repository/run_sm -j 56 \
+    --mass-basis --reference /path/to/a/finished/run_sm_one_family
+```
+
+`sm` is `hepkit_renorm/models/sm.toml`: `generations = 3` and `y_u, y_d, y_e = { flavour = true, real = false }`
+(general complex `3 x 3` matrices); everything else is the content of `sm_one_family.toml`, which is `sm.toml` with
+`generations = 1` and real Yukawa couplings. Flavour stays symbolic in every step (graphs, bases and the algebra are
+those of the multiplets; a graph or a basis element carries a word in the matrices): the components appear only in
+the written model files. `--reference DIR` (optional) names the output directory of a finished one-generation run
+of the same specification (`python -m hepkit_renorm sm_one_family -o DIR`, or stage A's run): the run then checks
+`S_0`, `Delta_1`, every entry of order 1 and `X_1` on diagonal matrices against it. `--mass-basis` (optional) also
+writes the models in the mass basis. Both are refused (exit status 2, nothing computed) for a model without
+flavour matrices.
+
+Conventions (binding; `stageD/DESIGN.md` secs. 1, 3, 11):
+
+- **Index order**: `L` contains `-y_u(i,j) Qbar_i Htilde P_R U_j - y_d(i,j) Qbar_i H P_R D_j - y_e(i,j) Lbar_i H P_R E_j
+  + h.c.`, `Htilde_a = eps_ab H^*_b`, `eps_12 = +1`: the first index of a Yukawa matrix is the doublet (`fermion_bar`,
+  the row multiplet), the second the singlet (`fermion`, the column multiplet), `fbar y f` is a matrix product.
+- **Flavour tensors in the results**: `{structure: coefficient}`; `[W]_(0,0)` is the word `W` between the flavour
+  index of the `fbar`-like leg and that of the `f`-like leg (`Qbar (y_u y_u^dag) Q`, `Qbar (y_d y_d^dag y_u) U`),
+  `Tr(W)` a trace, `"1"` the identity. `y^dag` is the formal conjugate (independent of `y` in the calculation).
+- **Renormalisation constants**: `f_0 = Z_f^(1/2) f`, `fbar_0 = fbar Z_f^(1/2)` with `delta Z_f` an `N_f x N_f`
+  **hermitian** matrix (the antihermitian part, a unitary field rotation equivalent to a Yukawa direction, is set to
+  zero: `flavour.FIELD_RENORMALISATION = "hermitian"`, the one switch); `y_0 = mu^eps (y + delta y)` with `delta y` a
+  complex matrix polynomial; scalar parameters get trace terms. `beta_y = 2 l delta y^(l)`, `gamma_f = -l delta
+  Z_f^(l)` as matrices (`matching.beta_functions`, `anomalous_dimensions`).
+- **Components in the written model** (general matrices): external real parameters `Re_y_u_i_j`, `Im_y_u_i_j` (LHA
+  blocks `Y_U`, `IMY_U`, code `[i, j]`, 1-based, first index the doublet), internal `y_u_i_j = Re + i Im`; the
+  conjugate entries are `complexconjugate(y_u_i_j)`. Particles: the field name, its group components, then `_g` for
+  the generation (`Q1_2_3`, `U_3~`), PDG codes sequential from 9000001; the metadata block `flavour` records the
+  matrices, the index convention, the field-renormalisation convention and the mass-basis restriction.
+- **Mass basis** (`--mass-basis`; an output restriction, never an assumption of the calculation; derived from the
+  specification by `output.mass_basis`): `y_u = diag(y_u_1, y_u_2, y_u_3)`, `y_e = diag(y_e_1, ...)`, `y_d = V
+  diag(y_d_1, y_d_2, y_d_3)` with `V` the CKM matrix acting on the doublet index. With `<H> = (0, v/sqrt2)` the down
+  mass eigenstates are `d'_L = V^dag d_L` and the charged current is `ubar_L gamma^mu V d'_L W^+_mu`: `V` is the CKM
+  matrix in the standard convention, written in the PDG parametrisation: external `CKM_s12`, `CKM_s23`, `CKM_s13`,
+  `CKM_delta` (block `CKM`), internal `CKM_cij = (1 - CKM_sij^2)^(1/2)`, `CKM_phase = exp(i CKM_delta)`, `CKM_i_j`
+  (`V_ud = c12 c13`, `V_us = s12 c13`, `V_ub = s13 e^(-i delta)`, ...); eigenvalues `y_u_k` etc. (block `Y_U`, code
+  `[k, k]`). Couplings are not simplified with unitarity: some contain CKM entries that cancel numerically
+  (`Tr(y_d y_d^dag) = sum_ij |V_ij|^2 y_d_j^2`).
+
+What the outputs contain (three families): the same files as for one family. `sm_renormalised.json`
+(4.4 MB, 2876 vertex rules, 1342 couplings) holds `S_0`, `Delta_1`, `deltaS1`, `DeltaS1`, `bd_deltaS1`, `bd_DeltaS1` per flavour component
+with general complex matrices; `sm_renormalised_mass_basis.json` (3.4 MB, 2414 vertex rules) the same in the mass basis;
+`sm_summary.txt` the constants, beta functions and anomalous dimensions as matrices, the evanescent coefficients and
+the 59 non-zero restoring coefficients with their flavour structures. A readable account of the result in the
+report's notation: `SCRATCHPAD/automation/stageD/run_sm/RESULTS.md`.
+
+Cost (three families, 56 worker processes, shared host, final code): about 1 h without a cache (3648 s: bases
+5 min, poles with the singular matching 5 min, pole identity 5 min, breaking with its loop pass and the breaking
+analysis 30 min, restoring counterterm 11 min; the graph evaluations themselves about 11 min of worker time) and
+35 min with a warm cache (2122 s; the single-process algebra: bases, matching, solving). The algebra is sensitive to
+memory pressure on the host: the same cold run took 3 h 43 min while the host was swapping. The per-graph cache takes
+about 53 MB (the loops cost what one family costs: one flavour-blind piece per graph). One family: 18 min cold with
+48 workers, 5 min warm with 8. The three-family outputs are reproducible byte for byte between runs (cold, warm and
+an independent earlier run).
+
 ### Outputs (in the output directory)
 
 | file | content |
@@ -133,6 +199,8 @@ minutes (the algebra). `run_report.json` records every step's time. The per-grap
 | `<name>_store.json` | the order store (exact; `OrderStore.from_json(model, text)`), the input of the next order |
 | `<name>_order_data.json` | per order the matched loop data as exact local functionals: `C` (`deltaS^(l) = (1/(16 pi^2))^l C/eps`) and `X_l` |
 | `run_report.json`, `run_report.txt` | the run report (below) |
+| `<name>_summary.txt` | the results alone, readable: constants, beta functions, anomalous dimensions (flavour tensors as sums over their structures), evanescent coefficients and non-zero `r_alpha` with the operators they multiply, existence conditions |
+| `<name>_tree_mass_basis.json`, `<name>_renormalised_mass_basis.json` | with `--mass-basis` (models with flavour matrices): the same models with the matrices in the mass-basis parametrisation (below) |
 
 ### Reading the run report
 
@@ -140,14 +208,16 @@ minutes (the algebra). `run_report.json` records every step's time. The per-grap
 
 - `status` (`done` or `failed` with `error`), `all_checks_passed`;
 - `steps`: one entry per step (`action`, `tree_model`, `classes`, `bases`, `graphs`, `poles`, `pole_identity`,
-  `breaking`, `restoring`, `store`, `model`) with its order `l`, wall time in seconds and what it computed (counts,
-  loop evaluations, cache hits);
+  `breaking`, `restoring`, `store`, `flavour_checks` (models with flavour matrices only), `model`) with its order
+  `l`, wall time in seconds and what it computed (counts, loop evaluations, cache hits);
 - `checks`: every check with `passed` and the numbers behind it: `ST(S_0) = Delta_1`; `Delta_1` evanescent; the models
   load in HepKIT; `Q` and `N` complete; the poles lie in the span of the singular basis (exact fit on every class,
   coefficients polynomials on their graded supports, reconstruction confirmed at a further prime); the
   four-dimensional limit of `deltaS` is `b`-closed and spanned by the field and parameter directions; the pole identity
   on every ghost-number-1 class; `P N1` lies in the span of `N`; `b X = 0`; no anomaly; the restoring counterterm is
-  unique and the normalisation conditions were applied without relaxation;
+  unique and the normalisation conditions were applied without relaxation; the gauge anomaly tensor `D^abc` vanishes;
+  with flavour matrices also the spurion covariance of every entry of order `l` and of `X_l`, and with `--reference`
+  the reduction on diagonal matrices to the one-generation run (section "Running the full Standard Model");
 - `results["<l>"]`: `constants` (`Z[<field>]` = `delta Z`, `d[<parameter>]` = `delta p`, units
   `(1/(16 pi^2))^l / eps`; bare `Phi_0 = Z^(1/2) Phi`, `p_0 = mu^(w_p eps)(p + delta p)`), `beta` (`beta_p = 2 l delta
   p^(l)`, units `(1/(16 pi^2))^l`), `gamma` (`gamma_Phi = -l delta Z_Phi^(l)`), `evanescent` (coefficients of the
@@ -155,7 +225,10 @@ minutes (the algebra). `run_report.json` records every step's time. The per-grap
   `singular_coefficients` (the singular counterterm on the generated singular basis), `breaking` (`X_l` on the
   generated basis `N`, anomaly components), `restoring` (non-zero `r_alpha` on the generated basis `Q`), `existence`
   (the existence conditions with the classes in which each can be tested), `normalisation` (the conditions with their
-  applied and relaxed equations), `graphs_per_class`, `loop_statistics`.
+  applied and relaxed equations), `graphs_per_class`, `loop_statistics`. For a model with flavour matrices (or
+  complex parameters) `constants`, `beta` and `gamma` are flavour tensors `{name: {structure: coefficient}}`
+  (`"1"` the trivial structure, `"[y_u y_u^dag]_(0,0)"` a word from the start leg to the end leg, `"Tr(y_d y_d^dag)"`
+  a trace); `restoring_operators` gives the operators of the non-zero `r_alpha`.
 
 Names of basis elements are generated (`Q<k>[class]`, `N<k>[class]`, `E<k>[class]`) and deterministic; they are not
 the report's names. Comparisons with the report go by functionals (fingerprints), see `tests/driver_golden.py`.
@@ -163,7 +236,8 @@ the report's names. Comparisons with the report go by functionals (fingerprints)
 ### What is supported
 
 - One loop (`l = 1`), any gauge group that is a product of `SU(N)` and `U(1)` factors, chiral fermions and scalars
-  as in the specification format, one generation; Feynman gauge; MS-bar; BMHV with sterile partners; the report's
+  as in the specification format, any number of generations with general complex Yukawa matrices (flavour symbolic
+  throughout, components only in the written model); Feynman gauge; MS-bar; BMHV with sterile partners; the report's
   normalisation conditions (N1)-(N4) stated for any model, with the automatic fallback (N4').
 - Exact results: every decision over `GF(p)` at random points with rational reconstruction; symbolic coefficients in
   all free parameters.
@@ -174,8 +248,11 @@ the report's names. Comparisons with the report go by functionals (fingerprints)
 - Loop order 2 and higher (`driver.missing_for_order(2)`): an `L >= 2` loop back-end, the subtraction of
   subdivergences, the readout of graphs with counterterm insertions, the `S_q` pieces of `Delta^[l]`, the bookkeeping-B
   remainder on every class.
-- Several generations, flavour matrices, complex parameters (CKM; stage D); gauges other than Feynman gauge in the
-  graphs; four-fermion vertices.
+- Gauges other than Feynman gauge in the graphs; four-fermion vertices; different numbers of generations per
+  multiplet, flavoured scalars, flavour vectors (a matrix between a flavoured and an unflavoured fermion); neutral
+  chiral fermions at one generation (their fermion-number-violating classes, e.g. `L L` of `toy_flavour` with
+  `generations = 1`, are not representable by the bases: `IncompleteBasisError`); a full run of a complex scalar
+  Yukawa coupling at one generation was not exercised (unit-tested only).
 - The v2 model schema is written as extra keys (`--schema v2` writes it natively, but today's HepKIT loader drops it).
 
 ## Conventions (report 03_setup, 03b; binding)
@@ -489,13 +566,24 @@ Import paths are `hepkit_renorm.<module>`; the names re-exported by `hepkit_reno
 
 - `renormalise(spec, RunOptions(...)) -> RunResult(model, brst, store, orders, contexts, written, report,
   loop_data)`; `RunOptions(output, order=1, cache=None, processes, normalisation="full", fermion_kinetic=False,
-  fallback=True, pole_identity=True, cohomology=False, schema="v1", seed=0, name=None, log=None)`;
-  `RunReport` (`steps`, `checks`, `results`, `outputs`, `status`, `passed`, `to_dict()`, `text()`); `Check`, `Step`;
-  `missing_for_order(l)`, `OrderNotSupported`; `resolve_model(spec)` (model, `.toml` file or built-in name);
-  `ORDER_DATA`. Command line: `python -m hepkit_renorm --help`.
+  fallback=True, pole_identity=True, cohomology=False, schema="v1", seed=0, name=None, mass_basis=False,
+  reference=None, log=None)`; `RunReport` (`steps`, `checks`, `results`, `outputs`, `status`, `passed`, `to_dict()`,
+  `text()`, `summary()`); `Check`, `Step`; `missing_for_order(l)`, `OrderNotSupported`; `RunOptionsError` (options
+  that cannot apply to the model, raised before any computation); `ReferenceRun.load(directory, model)` (a finished
+  one-generation run of the same specification); `flavour_checks(model, store, order, breaking, reference=None, *,
+  seed=0, dimensions=(4, 6)) -> (checks, summary)`; `resolve_model(spec)` (model, `.toml` file or built-in name);
+  `ORDER_DATA`. Command line: `python -m hepkit_renorm --help` (`--mass-basis`, `--reference DIR`).
+- `flavour_checks` (module): `covariance(model, functional, *, dimension=4, samples=3, seed=3) -> FlavourCheck`,
+  `diagonal_reduction(model, reference, functional, reference_functional, scalars, families, *, bosonic="sum" |
+  "flavour", dimension=4, ...) -> FlavourCheck(classes, nonzero, failed, passed)`, `reference_mismatch(model,
+  reference)`, `diagonal_values`, `embedded_samples`, `checked_classes`.
 - Gates: `tests/test_driver.py` (chiral QED end to end, fast; `--runslow`: its pole identity and an anomalous model),
   `tests/test_driver_sm.py` (the one-family SM from its specification compared with the report coefficient by
-  coefficient through `tests/driver_golden.py`, `--runslow`).
+  coefficient through `tests/driver_golden.py`, `--runslow`); `tests/test_flavour_checks.py` (the flavour run checks
+  on the golden three-family run against stage A, default) and `tests/test_driver_flavour.py` (report formatting and
+  refused options, default; `--runslow`: the toy end to end, the three-family SM end to end with the literature beta
+  functions, the golden constants and store, the flavour structures and the mass basis; `HEPKIT_RENORM_SM3_RUN`
+  checks a finished run instead of running).
 
 ## Interfaces for the next modules
 
@@ -691,3 +779,26 @@ the restoring counterterm with the flavour-covariant normalisation (module docst
   evaluates the general one-loop formulas of Luo, Wang and Xiao (hep-ph/0211440) on explicit Weyl and real-scalar
   components with the dictionary derived from the specification's Lagrangian (their Yukawa tensor is built from
   `conj(y)`).
+
+### Stage D driver (step 4): `driver`, `__main__`, `flavour_checks`
+
+The order loop for flavoured models (design note sec. 19; user guide section "Running the full Standard Model").
+
+- **driver**: "Q and N complete" counts `OrderContext.n_structures`; constants, beta functions and anomalous
+  dimensions as flavour tensors (`SingularResult.matrices()`, `matching.beta_functions`, `anomalous_dimensions`);
+  `RunOptions.mass_basis` (`--mass-basis`: the mass-basis tree and renormalised models), `RunOptions.reference`
+  (`--reference DIR`: a finished one-generation run of the same specification, `ReferenceRun`, read when the checks
+  use it); a step `flavour_checks` after `store` for models with flavour matrices (`flavour_checks(...)`); a gauge
+  anomaly tensor check for every model; `RunReport.summary()` and `<name>_summary.txt`; `RunOptionsError` for options
+  that cannot apply (exit status 2, nothing computed). One generation: unchanged steps and byte-identical files.
+- **flavour_checks**: `covariance` (spurion covariance, random `GL(N_f)` per flavoured multiplet) and
+  `diagonal_reduction` (diagonal matrices against the one-generation result: classes with flavoured legs per family
+  and zero between families; classes without flavoured legs as the full family sum, `bosonic="sum"`, or in their
+  flavour-dependent part, `bosonic="flavour"`); `reference_mismatch`.
+- Gates: `tests/test_flavour_checks.py` (default: covariance with a negative control, the reductions of `DeltaS^(1)`
+  and `deltaS^(1)` on the golden three-family run against stage A, the reference validation, the driver's flavour
+  checks of order 1) and `tests/test_driver_flavour.py` (default: report formatting, refused options; `--runslow`:
+  the toy end to end; the three-family SM end to end or `HEPKIT_RENORM_SM3_RUN=<finished run>`: every run check, the
+  literature beta functions, the golden constants and store, the restoring structures, the mass basis).
+- Result of `python -m hepkit_renorm sm --mass-basis --reference <run_sm_one_family>`: 30 of 30 checks; the account
+  of the three-family result in the report's notation is `SCRATCHPAD/automation/stageD/run_sm/RESULTS.md`.
