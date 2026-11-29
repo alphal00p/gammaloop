@@ -237,6 +237,128 @@ impl CoefficientSum {
     }
 }
 
+/// The exact sum of the small products `weight * monomial` reaching one
+/// frontier target, accumulated term by term instead of as a binned sum of
+/// polynomials. Exponent vectors are keyed without trailing zeros, so the
+/// growing shared map needs no re-layout; `finish` sorts them in Symbolica's
+/// lex order (slice order, which zero padding preserves) and drops cancelled
+/// terms. Its width and variable map are those the polynomial product and sum
+/// would have produced, so the result is the same canonical polynomial.
+struct SmallSum {
+    terms: FxMap<Vec<u32>, Rational>,
+    width: usize,
+    map: Arc<Vec<PolyVariable>>,
+    /// Payload bytes of the stored terms (keys and coefficients), kept
+    /// incrementally for the reference-cases workspace accounting.
+    #[cfg(feature = "reference-cases")]
+    bytes: usize,
+}
+
+impl SmallSum {
+    fn new() -> Self {
+        Self {
+            terms: FxMap::default(),
+            width: 0,
+            map: Arc::new(Vec::new()),
+            #[cfg(feature = "reference-cases")]
+            bytes: 0,
+        }
+    }
+
+    /// Retained storage: the struct, the hash table's slots and the term
+    /// payloads (a term-wise sum has no partial polynomials to charge).
+    #[cfg(feature = "reference-cases")]
+    fn storage_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            .saturating_add(
+                self.terms
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(Vec<u32>, Rational)>().saturating_add(1)),
+            )
+            .saturating_add(self.bytes)
+            .saturating_add(
+                self.map
+                    .len()
+                    .saturating_mul(std::mem::size_of::<PolyVariable>()),
+            )
+    }
+
+    fn push(
+        &mut self,
+        weight: &ScalarPolynomial,
+        monomial: &ScalarPolynomial,
+        scratch: &mut Vec<u32>,
+    ) {
+        use symbolica::domains::RingOps;
+        // `&weight * &monomial` keeps the weight's map only for a constant
+        // monomial times a non-constant weight; otherwise the monomial's map,
+        // which every weight map is a prefix of.
+        let (width, map) = if !weight.is_constant() && monomial.is_constant() {
+            (weight.nvars(), weight.variables())
+        } else {
+            (monomial.nvars(), monomial.variables())
+        };
+        if width > self.width || self.terms.is_empty() && self.width == 0 {
+            self.width = width;
+            self.map = map.clone();
+        }
+        let (wn, mn) = (weight.nvars(), monomial.nvars());
+        for i in 0..weight.nterms() {
+            for j in 0..monomial.nterms() {
+                scratch.clear();
+                scratch.resize(wn.max(mn), 0);
+                for (entry, &exponent) in scratch
+                    .iter_mut()
+                    .zip(&weight.exponents[i * wn..(i + 1) * wn])
+                {
+                    *entry = exponent;
+                }
+                for (entry, &exponent) in scratch
+                    .iter_mut()
+                    .zip(&monomial.exponents[j * mn..(j + 1) * mn])
+                {
+                    *entry = entry
+                        .checked_add(exponent)
+                        .expect("overflow in adding exponents");
+                }
+                let len = scratch.iter().rposition(|&e| e != 0).map_or(0, |p| p + 1);
+                let coefficient = Q.mul(&weight.coefficients[i], &monomial.coefficients[j]);
+                match self.terms.get_mut(&scratch[..len]) {
+                    Some(sum) => Q.add_assign(sum, &coefficient),
+                    None => {
+                        #[cfg(feature = "reference-cases")]
+                        {
+                            self.bytes = self
+                                .bytes
+                                .saturating_add(len.saturating_mul(std::mem::size_of::<u32>()));
+                        }
+                        self.terms.insert(scratch[..len].to_vec(), coefficient);
+                    }
+                }
+            }
+        }
+    }
+
+    fn finish(self) -> ScalarPolynomial {
+        use symbolica::domains::Ring;
+        let mut entries = self
+            .terms
+            .into_iter()
+            .filter(|(_, coefficient)| !Q.is_zero(coefficient))
+            .collect::<Vec<_>>();
+        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let width = self.width;
+        let mut sum = ScalarPolynomial::new(&Q, Some(entries.len()), self.map);
+        let mut padded = vec![0u32; width];
+        for (exponents, coefficient) in entries {
+            padded.fill(0);
+            padded[..exponents.len()].copy_from_slice(&exponents);
+            sum.append_monomial_back(coefficient, &padded);
+        }
+        sum
+    }
+}
+
 /// Facts that certify scalar syntax: everything a contraction reports except
 /// a terminal polynomial with open ports, which certifies only its own root.
 fn scalar_facts(observed: &DomainObservations) -> bool {
@@ -284,6 +406,33 @@ fn budget_checkpoint() {
     if let Err(error) = symbolica::utils::resources::checkpoint() {
         panic!("resource budget exhausted in a factorized contraction: {error}");
     }
+}
+
+/// Grade truncation ([`crate::grade_limit`]): drop the monomials of `poly`
+/// with an exponent above its ceiling at a limited position.
+fn truncate_over(poly: &mut ScalarPolynomial, limits: &[(usize, u32)]) {
+    let nvars = poly.nvars();
+    if poly.is_zero() || !limits.iter().any(|(p, _)| *p < nvars) {
+        return;
+    }
+    let n = poly.nterms();
+    let mut write = 0;
+    for read in 0..n {
+        let keep = {
+            let e = &poly.exponents[read * nvars..(read + 1) * nvars];
+            limits.iter().all(|&(p, l)| p >= nvars || e[p] <= l)
+        };
+        if keep {
+            if write != read {
+                poly.coefficients.swap(write, read);
+                poly.exponents
+                    .copy_within(read * nvars..(read + 1) * nvars, write * nvars);
+            }
+            write += 1;
+        }
+    }
+    poly.coefficients.truncate(write);
+    poly.exponents.truncate(write * nvars);
 }
 
 /// Largest exponent of every variable of `weight`.
@@ -1102,7 +1251,6 @@ impl<'src> ContractionScope<'src> {
         }
     }
 }
-
 
 /// Test-only: refuse chosen components of the next plans on this thread, as
 /// `contract_component` refuses an unsupported component, so that the mixed
@@ -2207,14 +2355,17 @@ impl SlotContraction {
             // rewritten by the ordered reducer, a second route after
             // admission. Counted; inside the strict scope the whole plan
             // declines and its caller returns the refusal.
-            if let Err(refusal) = crate::strict::fallback("idenso_factorized_component_ordered", || {
-                format!(
-                    "{} of {} components of the admitted factorization refused while the others changed (mixed); \
+            if let Err(refusal) = crate::strict::fallback(
+                "idenso_factorized_component_ordered",
+                || {
+                    format!(
+                        "{} of {} components of the admitted factorization refused while the others changed (mixed); \
                      their ordered rewrite would be a second route",
-                    refused.len(),
-                    roots.len()
-                )
-            }) {
+                        refused.len(),
+                        roots.len()
+                    )
+                },
+            ) {
                 crate::strict::defer(refusal);
                 return None;
             }
@@ -2544,8 +2695,9 @@ impl<'a> ComponentSum<'a, '_> {
 
     fn opaque_factor(&mut self, position: usize, arguments: &[Argument<'a>]) -> Option<()> {
         let tensor = self.tensors.len();
-        self.tensors
-            .push((TensorSource::Factor(position), arguments.to_vec()));
+        let mut owned = self.argument_pool.pop().unwrap_or_default();
+        owned.extend_from_slice(arguments);
+        self.tensors.push((TensorSource::Factor(position), owned));
         for (port, &argument) in arguments.iter().enumerate() {
             if let Argument::Original(slot) = argument {
                 if !self.permits_slot(slot) {
@@ -2592,10 +2744,17 @@ impl<'a> ComponentSum<'a, '_> {
     }
 
     fn reset_components(&mut self, coefficient: &Rational) {
-        self.nodes.clear();
+        for node in self.nodes.drain(..) {
+            let mut terminals = node.terminals;
+            terminals.clear();
+            self.terminal_pool.push(terminals);
+        }
         self.occurrences.clear();
         self.factors.clear();
-        self.tensors.clear();
+        for (_, mut arguments) in self.tensors.drain(..) {
+            arguments.clear();
+            self.argument_pool.push(arguments);
+        }
         self.metrics = 0;
         self.coefficient = coefficient.clone();
     }
@@ -2619,8 +2778,28 @@ impl<'a> ComponentSum<'a, '_> {
             crate::reference_cases::timing::Phase::ContractionStates,
         );
         let mut states = vec![(remaining, ScalarPolynomial::new_one(&Q))];
+        // Grade truncation (`crate::grade_limit`): the installed tag ceilings
+        // and, once a tag has a position in the shared map, that position.
+        let grade_limits = crate::grade_limit::current();
+        let mut limit_positions: Vec<(usize, u32)> = Vec::new();
+        // Shared positions known at the last lookup of the tags (a lookup
+        // can only change when a position is added).
+        let mut limits_seen = usize::MAX;
         let mut budget_checks = 0usize;
-        let mut emitted: AHashMap<usize, Atom> = AHashMap::new();
+        let mut emitted: FxMap<usize, Atom> = FxMap::default();
+        // The scalar index of a variable is fixed by its first emission.
+        let mut scalar_index: FxMap<usize, usize> = FxMap::default();
+        // Flat integer code of a state's key (see `state_code`).
+        let mut code: Vec<u64> = Vec::new();
+        // Per-term scratch, reused: a new state key is built only for a new target.
+        let mut key_factors: Vec<(usize, usize)> = Vec::new();
+        let mut key_residual: Vec<(usize, u32)> = Vec::new();
+        let mut variables: Vec<PolyVariable> = Vec::new();
+        let mut exponents: Vec<u32> = Vec::new();
+        let mut shared_exponents: Vec<(usize, u32)> = Vec::new();
+        let mut composites: Vec<(usize, u32)> = Vec::new();
+        let mut subtree_arguments: Vec<Argument<'a>> = Vec::new();
+        let mut product_scratch: Vec<u32> = Vec::new();
         #[cfg(feature = "reference-cases")]
         let mut emitted_bytes = 0usize;
         let mut scalar_variables: AHashMap<Atom, usize> = AHashMap::new();
@@ -2689,25 +2868,44 @@ impl<'a> ComponentSum<'a, '_> {
             {
                 generated = generated.saturating_add(count);
             }
-            let mut positions: AHashMap<Remaining<'a>, usize> = AHashMap::new();
+            let mut positions: FxMap<Vec<u64>, usize> = FxMap::default();
             // Every target state collects the scaled, shifted large source
             // states that reach it and the sum of its small products; one
             // merge per target then builds its coefficient.
-            let mut next: Vec<(Remaining<'a>, Vec<Contribution>, Option<CoefficientSum>)> =
-                Vec::new();
+            let mut next: Vec<(Remaining<'a>, Vec<Contribution>, Option<SmallSum>)> = Vec::new();
             let mut uses = vec![0usize; states.len()];
+            #[cfg(feature = "reference-cases")]
+            let mut small_bytes = 0usize;
             for (origin, (remaining, weight)) in states.iter().enumerate() {
                 let degrees = max_degrees(weight);
+                // Grade truncation: per limited position the ceiling left
+                // after this state's least power of that tag.
+                let mut residual_limits: Vec<(usize, u32)> = limit_positions
+                    .iter()
+                    .map(|&(p, l)| {
+                        let m = if p < weight.nvars() && !weight.is_zero() {
+                            (0..weight.nterms())
+                                .map(|t| weight.exponents(t)[p])
+                                .min()
+                                .unwrap_or(0)
+                        } else {
+                            0
+                        };
+                        (p, l.saturating_sub(m))
+                    })
+                    .collect();
                 let source = remaining
                     .factors
                     .iter()
                     .find(|(position, _)| *position == selected)?;
-                self.overrides = self.opaque_factors[selected]
-                    .1
-                    .iter()
-                    .copied()
-                    .zip(source.1.iter().copied())
-                    .collect();
+                self.overrides.clear();
+                self.overrides.extend(
+                    self.opaque_factors[selected]
+                        .1
+                        .iter()
+                        .copied()
+                        .zip(source.1.iter().copied()),
+                );
                 for (factors, coefficient) in &terms {
                     // Cooperative resource budgets (none by default) see a
                     // growing frontier here; a product of many index-sharing
@@ -2737,11 +2935,10 @@ impl<'a> ComponentSum<'a, '_> {
                                     if exponent != 1 {
                                         return None;
                                     }
-                                    let arguments = ports
-                                        .iter()
-                                        .map(|&slot| self.argument(slot))
-                                        .collect::<Vec<_>>();
-                                    self.opaque_factor(position, &arguments)?;
+                                    subtree_arguments.clear();
+                                    subtree_arguments
+                                        .extend(ports.iter().map(|&slot| self.argument(slot)));
+                                    self.opaque_factor(position, &subtree_arguments)?;
                                 }
                             }
                         }
@@ -2755,24 +2952,34 @@ impl<'a> ComponentSum<'a, '_> {
                         }
                     }
                     self.reduce_components()?;
-                    let mut key = Remaining {
-                        factors: Vec::new(),
-                        residual: Vec::new(),
-                    };
-                    let mut variables = Vec::new();
-                    let mut exponents: Vec<u32> = Vec::new();
+                    key_factors.clear();
+                    key_residual.clear();
+                    variables.clear();
+                    exponents.clear();
                     for factor in 0..self.factors.len() {
                         let (variable, exponent) = self.factors[factor];
-                        match self.variables[variable].clone() {
-                            Variable::Tensor(TensorSource::Factor(position), arguments) => {
-                                key.factors.push((position, arguments));
+                        match &self.variables[variable] {
+                            &Variable::Tensor(TensorSource::Factor(position), _) => {
+                                key_factors.push((position, variable));
                             }
-                            value @ (Variable::Scalar(_)
-                            | Variable::Subtree(_)
-                            | Variable::Dot(_, _)) => {
+                            Variable::Scalar(_) | Variable::Subtree(_) | Variable::Dot(_, _) => {
+                                if let Some(&index) = scalar_index.get(&variable) {
+                                    let variable = PolyVariable::Temporary(index);
+                                    if let Some(position) =
+                                        variables.iter().position(|entry| entry == &variable)
+                                    {
+                                        exponents[position] =
+                                            exponents[position].checked_add(exponent)?;
+                                    } else {
+                                        variables.push(variable);
+                                        exponents.push(exponent);
+                                    }
+                                    continue;
+                                }
                                 let atom = if let Some(value) = emitted.get(&variable) {
                                     value.clone()
                                 } else {
+                                    let value = self.variables[variable].clone();
                                     // Dot-notation emission discharges dot work.
                                     let dot_notation = self.contractor.dot_notation;
                                     scalar_form = scalar_form
@@ -2789,6 +2996,7 @@ impl<'a> ComponentSum<'a, '_> {
                                     atom
                                 };
                                 let index = *scalar_variables.entry(atom).or_insert(variable);
+                                scalar_index.insert(variable, index);
                                 let variable = PolyVariable::Temporary(index);
                                 if let Some(position) =
                                     variables.iter().position(|entry| entry == &variable)
@@ -2800,13 +3008,15 @@ impl<'a> ComponentSum<'a, '_> {
                                     exponents.push(exponent);
                                 }
                             }
-                            _ => key.residual.push((variable, exponent)),
+                            _ => key_residual.push((variable, exponent)),
                         }
                     }
-                    key.factors.sort_unstable_by_key(|(position, _)| *position);
-                    key.residual.sort_unstable();
-                    let mut shared_exponents = Vec::with_capacity(variables.len());
-                    let mut composites = Vec::new();
+                    // Factor positions of one state are distinct; the variable
+                    // breaks no tie.
+                    key_factors.sort_unstable();
+                    key_residual.sort_unstable();
+                    shared_exponents.clear();
+                    composites.clear();
                     for (variable, exponent) in variables.iter().zip(&exponents) {
                         let PolyVariable::Temporary(index) = variable else {
                             unreachable!()
@@ -2835,7 +3045,7 @@ impl<'a> ComponentSum<'a, '_> {
                     // nested `dot(p,q)` and this frontier's `g(p,q)`), so
                     // their exponents add.
                     let mut full = vec![0u32; shared.map.len()];
-                    for (position, exponent) in shared_exponents {
+                    for &(position, exponent) in &shared_exponents {
                         full[position] = full[position].checked_add(exponent)?;
                     }
                     for (position, &exponent) in full.iter().enumerate().take(weight.nvars()) {
@@ -2847,12 +3057,32 @@ impl<'a> ComponentSum<'a, '_> {
                     }
                     let mut monomial = ScalarPolynomial::new(&Q, Some(1), shared.map.clone())
                         .monomial(self.coefficient.clone(), full);
-                    for (index, exponent) in composites {
+                    for &(index, exponent) in &composites {
                         let Expansion::Composite(expanded) = &shared.expansions[&index] else {
                             unreachable!()
                         };
                         for _ in 0..exponent {
                             monomial = &monomial * expanded;
+                        }
+                    }
+                    if let Some(limits) = &grade_limits {
+                        if limit_positions.len() < limits.len()
+                            && shared.positions.len() != limits_seen
+                        {
+                            limits_seen = shared.positions.len();
+                            for (atom, ceiling) in limits {
+                                if let Some(&p) = shared.positions.get(atom)
+                                    && !limit_positions.iter().any(|(q, _)| *q == p)
+                                {
+                                    limit_positions.push((p, *ceiling));
+                                    // found during this state, whose weight
+                                    // does not hold it yet: the whole ceiling
+                                    residual_limits.push((p, *ceiling));
+                                }
+                            }
+                        }
+                        if !residual_limits.is_empty() {
+                            truncate_over(&mut monomial, &residual_limits);
                         }
                     }
                     if monomial.is_zero() || weight.is_zero() {
@@ -2862,10 +3092,25 @@ impl<'a> ComponentSum<'a, '_> {
                     if monomial.get_vars_ref() != &shared.map[..monomial.nvars()] {
                         return None;
                     }
-                    let target = match positions.get(&key) {
+                    self.state_code(&key_factors, &key_residual, &mut code);
+                    let target = match positions.get(code.as_slice()) {
                         Some(&target) => target,
                         None => {
-                            positions.insert(key.clone(), next.len());
+                            positions.insert(code.clone(), next.len());
+                            let key = Remaining {
+                                factors: key_factors
+                                    .iter()
+                                    .map(|&(position, variable)| {
+                                        let Variable::Tensor(_, arguments) =
+                                            &self.variables[variable]
+                                        else {
+                                            unreachable!()
+                                        };
+                                        (position, arguments.clone())
+                                    })
+                                    .collect(),
+                                residual: key_residual.clone(),
+                            };
                             next.push((key, Vec::new(), None));
                             next.len() - 1
                         }
@@ -2873,14 +3118,23 @@ impl<'a> ComponentSum<'a, '_> {
                     if weight.nterms() < LAZY_SOURCE_TERMS {
                         // A small product is cheaper to form and fold now
                         // than to describe for the merge.
-                        let product = weight * &monomial;
-                        match &mut next[target].2 {
-                            Some(sum) => sum.push(
-                                product,
-                                #[cfg(feature = "reference-cases")]
-                                state_bytes.saturating_add(emitted_bytes.saturating_mul(2)),
-                            ),
-                            empty => *empty = Some(CoefficientSum::One(product)),
+                        let sum = next[target].2.get_or_insert_with(SmallSum::new);
+                        #[cfg(feature = "reference-cases")]
+                        let before = sum.storage_bytes();
+                        sum.push(weight, &monomial, &mut product_scratch);
+                        #[cfg(feature = "reference-cases")]
+                        {
+                            // Every target's term-wise sum is retained until
+                            // the merges: charge them all with the step's
+                            // input storage.
+                            small_bytes = small_bytes
+                                .saturating_sub(before)
+                                .saturating_add(sum.storage_bytes());
+                            crate::reference_cases::timing::frontier_workspace(
+                                state_bytes
+                                    .saturating_add(emitted_bytes.saturating_mul(2))
+                                    .saturating_add(small_bytes),
+                            );
                         }
                         continue;
                     }
@@ -2915,12 +3169,21 @@ impl<'a> ComponentSum<'a, '_> {
                 let surrounding_bytes = state_bytes
                     .saturating_add(next_bytes)
                     .saturating_add(emitted_bytes.saturating_mul(2));
-                let small = small.map(|sum| {
-                    sum.finish(
-                        #[cfg(feature = "reference-cases")]
-                        surrounding_bytes,
-                    )
-                });
+                #[cfg(feature = "reference-cases")]
+                let small_retained = small.as_ref().map_or(0, SmallSum::storage_bytes);
+                let small = small.map(SmallSum::finish);
+                #[cfg(feature = "reference-cases")]
+                {
+                    // `finish` holds the sorted terms and the output
+                    // polynomial at once, with the other targets' sums.
+                    crate::reference_cases::timing::frontier_workspace(
+                        surrounding_bytes
+                            .saturating_add(small_bytes)
+                            .saturating_add(small_retained)
+                            .saturating_add(small.as_ref().map_or(0, Self::coefficient_bytes)),
+                    );
+                    small_bytes = small_bytes.saturating_sub(small_retained);
+                }
                 let weight = match small {
                     Some(small) if contributions.is_empty() => small,
                     small => {
@@ -2945,6 +3208,12 @@ impl<'a> ComponentSum<'a, '_> {
                         frontier_sum(&mut sources, &mut uses, &contributions, &shared.map)?
                     }
                 };
+                // Grade truncation: the target's coefficient without its
+                // monomials above a ceiling (a state left without any vanishes).
+                let mut weight = weight;
+                if !limit_positions.is_empty() {
+                    truncate_over(&mut weight, &limit_positions);
+                }
                 if !weight.is_zero() {
                     #[cfg(feature = "reference-cases")]
                     {
@@ -3242,6 +3511,41 @@ impl<'a> ComponentSum<'a, '_> {
                 .filter(|_| !any_open)
                 .map(DomainObservations::closed_scalar),
         })
+    }
+
+    /// An injective integer code of a state key: equal codes exactly when the
+    /// keys are equal (`Original` arguments by interned bytes).
+    fn state_code(
+        &mut self,
+        factors: &[(usize, usize)],
+        residual: &[(usize, u32)],
+        code: &mut Vec<u64>,
+    ) {
+        code.clear();
+        for &(position, variable) in factors {
+            let Variable::Tensor(_, arguments) = &self.variables[variable] else {
+                unreachable!()
+            };
+            code.push(position as u64);
+            code.push(arguments.len() as u64);
+            for index in 0..arguments.len() {
+                let Variable::Tensor(_, arguments) = &self.variables[variable] else {
+                    unreachable!()
+                };
+                match arguments[index] {
+                    Argument::Original(value) => code.push(u64::from(self.content_id(value)) << 1),
+                    Argument::Vector(space, head) => {
+                        code.push(((space as u64) << 1) | 1);
+                        code.push(head as u64);
+                    }
+                }
+            }
+        }
+        code.push(u64::MAX);
+        for &(variable, exponent) in residual {
+            code.push(variable as u64);
+            code.push(u64::from(exponent));
+        }
     }
 
     pub(super) fn argument(&self, value: AtomView<'a>) -> Argument<'a> {

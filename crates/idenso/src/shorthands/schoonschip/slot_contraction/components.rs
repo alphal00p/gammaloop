@@ -1,9 +1,9 @@
 //! Collect metric/vector components before materializing their products.
 
 mod factorized;
-pub(crate) use factorized::{FactorizedContraction, FactorizedOutcome, ReductionStatus};
 #[cfg(test)]
 pub(crate) use factorized::forced_refusal;
+pub(crate) use factorized::{FactorizedContraction, FactorizedOutcome, ReductionStatus};
 
 use super::{Endpoint, SlotContraction};
 use crate::{
@@ -83,6 +83,73 @@ struct MonomialKey {
 
 type ScalarPolynomial = MultivariatePolynomial<RationalField, u32>;
 
+/// Memoized pure classifications of one borrowed occurrence (`None` = not yet
+/// asked). Every entry is the value the uncached call returns.
+#[derive(Clone, Copy, Default)]
+struct OccurrenceSyntax<'a> {
+    // 0 Explicit, 1 Opaque, 2 Other
+    class: Option<u8>,
+    permitted: Option<bool>,
+    endpoint: Option<Option<(usize, AtomView<'a>)>>,
+    vector: Option<Option<usize>>,
+    compact_space: Option<Option<usize>>,
+    spectator: Option<bool>,
+    // Interned bytes: equal ids exactly when the views are equal.
+    content: Option<u32>,
+}
+
+/// A multiply-rotate hasher for the frontier's integer keys (occurrence
+/// addresses, interned ids, flat state codes). Only lookups use these maps;
+/// no output depends on their iteration order.
+#[derive(Default, Clone, Copy)]
+pub(super) struct FxHasher(u64);
+
+const FX_SEED: u64 = 0xf135_7aea_2e62_a9c5;
+
+impl std::hash::Hasher for FxHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            self.write_u64(u64::from_le_bytes(*chunk));
+        }
+        if !rest.is_empty() {
+            let mut last = [0u8; 8];
+            last[..rest.len()].copy_from_slice(rest);
+            self.write_u64(u64::from_le_bytes(last) ^ ((rest.len() as u64) << 56));
+        }
+    }
+    #[inline]
+    fn write_u8(&mut self, value: u8) {
+        self.write_u64(u64::from(value));
+    }
+    #[inline]
+    fn write_u32(&mut self, value: u32) {
+        self.write_u64(u64::from(value));
+    }
+    #[inline]
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0 ^ value).wrapping_mul(FX_SEED);
+    }
+    #[inline]
+    fn write_usize(&mut self, value: usize) {
+        self.write_u64(value as u64);
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+}
+
+pub(super) type FxMap<K, V> =
+    std::collections::HashMap<K, V, std::hash::BuildHasherDefault<FxHasher>>;
+
+#[inline]
+fn occurrence(value: AtomView<'_>) -> (usize, usize) {
+    let data = value.get_data();
+    (data.as_ptr() as usize, data.len())
+}
+
 // Leaves identify borrowed payloads or an opaque subtree of the existing graph.
 // Only explicit expansion admits Atom arithmetic directly.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -117,11 +184,20 @@ struct ComponentSum<'a, 'b> {
     spaces: Vec<(LibraryRep, AtomView<'a>)>,
     // Resolved syntax survives term resets; incidence counts and node IDs do not.
     endpoints: AHashMap<AtomView<'a>, (usize, AtomView<'a>)>,
+    // The same syntax by occurrence: every view borrows the source for 'a, so
+    // one address and length always hold the same bytes. Each occurrence is
+    // classified, parsed and resolved once, not once per frontier state.
+    occurrence_syntax: FxMap<(usize, usize), OccurrenceSyntax<'a>>,
+    contents: AHashMap<AtomView<'a>, u32>,
     compact_spaces: AHashMap<AtomView<'a>, usize>,
     variables: Vec<Variable<'a>>,
-    positions: AHashMap<Variable<'a>, usize>,
+    positions: FxMap<Variable<'a>, usize>,
     nodes: Vec<Node<'a>>,
-    occurrences: AHashMap<(usize, AtomView<'a>), usize>,
+    // Allocations of dropped terms, reused by the next term of the frontier.
+    terminal_pool: Vec<Vec<Terminal<'a>>>,
+    argument_pool: Vec<Vec<Argument<'a>>>,
+    // (space, interned index) of every incidence node of this term.
+    occurrences: FxMap<(usize, u32), usize>,
     factors: Vec<(usize, u32)>,
     coefficient: Rational,
     contracted: bool,
@@ -376,11 +452,15 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
             vector_positions: AHashMap::new(),
             spaces: Vec::new(),
             endpoints: AHashMap::new(),
+            occurrence_syntax: FxMap::default(),
+            contents: AHashMap::new(),
             compact_spaces: AHashMap::new(),
             variables: Vec::new(),
-            positions: AHashMap::new(),
+            positions: FxMap::default(),
             nodes: Vec::new(),
-            occurrences: AHashMap::new(),
+            terminal_pool: Vec::new(),
+            argument_pool: Vec::new(),
+            occurrences: FxMap::default(),
             factors: Vec::new(),
             coefficient: Rational::one(),
             contracted: false,
@@ -539,7 +619,37 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
         inert
     }
 
+    /// The interned id of an occurrence's bytes.
+    pub(super) fn content_id(&mut self, value: AtomView<'a>) -> u32 {
+        let key = occurrence(value);
+        if let Some(id) = self
+            .occurrence_syntax
+            .get(&key)
+            .and_then(|syntax| syntax.content)
+        {
+            return id;
+        }
+        let next = self.contents.len() as u32;
+        let id = *self.contents.entry(value).or_insert(next);
+        self.occurrence_syntax.entry(key).or_default().content = Some(id);
+        id
+    }
+
     fn scalar_spectator(&mut self, value: AtomView<'a>) -> bool {
+        let key = occurrence(value);
+        if let Some(scalar) = self
+            .occurrence_syntax
+            .get(&key)
+            .and_then(|syntax| syntax.spectator)
+        {
+            return scalar;
+        }
+        let scalar = self.scalar_spectator_uncached(value);
+        self.occurrence_syntax.entry(key).or_default().spectator = Some(scalar);
+        scalar
+    }
+
+    fn scalar_spectator_uncached(&mut self, value: AtomView<'a>) -> bool {
         if let Some(&scalar) = self.scalar_spectators.get(&value) {
             return scalar;
         }
@@ -742,6 +852,20 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
     }
 
     fn vector(&mut self, function: FunView<'a>) -> Option<usize> {
+        let key = occurrence(function.as_view());
+        if let Some(vector) = self
+            .occurrence_syntax
+            .get(&key)
+            .and_then(|syntax| syntax.vector)
+        {
+            return vector;
+        }
+        let vector = self.vector_uncached(function);
+        self.occurrence_syntax.entry(key).or_default().vector = Some(vector);
+        vector
+    }
+
+    fn vector_uncached(&mut self, function: FunView<'a>) -> Option<usize> {
         if let Some(&vector) = self.vector_sources.get(&function.as_view()) {
             return Some(vector);
         }
@@ -827,6 +951,20 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
     }
 
     fn compact_space(&mut self, value: AtomView<'a>) -> Option<usize> {
+        let key = occurrence(value);
+        if let Some(space) = self
+            .occurrence_syntax
+            .get(&key)
+            .and_then(|syntax| syntax.compact_space)
+        {
+            return space;
+        }
+        let space = self.compact_space_uncached(value);
+        self.occurrence_syntax.entry(key).or_default().compact_space = Some(space);
+        space
+    }
+
+    fn compact_space_uncached(&mut self, value: AtomView<'a>) -> Option<usize> {
         if let Some(&space) = self.compact_spaces.get(&value) {
             return Some(space);
         }
@@ -860,12 +998,55 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
         ))
     }
 
-    fn permits_slot(&mut self, value: AtomView<'_>) -> bool {
-        Endpoint::parse(value, self.slots)
-            .is_some_and(|endpoint| self.contractor.permits(endpoint.representation))
+    fn permits_slot(&mut self, value: AtomView<'a>) -> bool {
+        let key = occurrence(value);
+        if let Some(permitted) = self
+            .occurrence_syntax
+            .get(&key)
+            .and_then(|syntax| syntax.permitted)
+        {
+            return permitted;
+        }
+        let permitted = Endpoint::parse(value, self.slots)
+            .is_some_and(|endpoint| self.contractor.permits(endpoint.representation));
+        self.occurrence_syntax.entry(key).or_default().permitted = Some(permitted);
+        permitted
+    }
+
+    /// `SlotMatcher::classify` of an occurrence: 0 Explicit, 1 Opaque, 2 Other.
+    fn slot_class(&mut self, value: AtomView<'a>) -> u8 {
+        let key = occurrence(value);
+        if let Some(class) = self
+            .occurrence_syntax
+            .get(&key)
+            .and_then(|syntax| syntax.class)
+        {
+            return class;
+        }
+        let class = match self.slots.classify(value) {
+            SlotMatch::Explicit(_) => 0,
+            SlotMatch::Opaque => 1,
+            SlotMatch::Other => 2,
+        };
+        self.occurrence_syntax.entry(key).or_default().class = Some(class);
+        class
     }
 
     fn resolve_endpoint(&mut self, value: AtomView<'a>) -> Option<(usize, AtomView<'a>)> {
+        let key = occurrence(value);
+        if let Some(endpoint) = self
+            .occurrence_syntax
+            .get(&key)
+            .and_then(|syntax| syntax.endpoint)
+        {
+            return endpoint;
+        }
+        let endpoint = self.resolve_endpoint_uncached(value);
+        self.occurrence_syntax.entry(key).or_default().endpoint = Some(endpoint);
+        endpoint
+    }
+
+    fn resolve_endpoint_uncached(&mut self, value: AtomView<'a>) -> Option<(usize, AtomView<'a>)> {
         if let Some(&endpoint) = self.endpoints.get(&value) {
             return Some(endpoint);
         }
@@ -899,13 +1080,14 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
         index: AtomView<'a>,
     ) -> Option<usize> {
         let next = self.nodes.len();
+        let index = self.content_id(index);
         let node = *self.occurrences.entry((space, index)).or_insert_with(|| {
             self.nodes.push(Node {
                 parent: next,
                 degree: 0,
                 space,
                 slot: value,
-                terminals: Vec::new(),
+                terminals: self.terminal_pool.pop().unwrap_or_default(),
                 metrics: 0,
             });
             next
@@ -928,6 +1110,10 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
 
     fn variable(&mut self, variable: Variable<'a>, exponent: u32) {
         let position = if let Some(&position) = self.positions.get(&variable) {
+            if let Variable::Tensor(_, mut arguments) = variable {
+                arguments.clear();
+                self.argument_pool.push(arguments);
+            }
             position
         } else {
             let position = self.variables.len();
@@ -958,7 +1144,7 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
                     .is_some_and(|port| self.permits_slot(port)))
             || head.is_scalar()
             || !self.plain(head)
-            || !matches!(self.slots.classify(function.as_view()), SlotMatch::Other)
+            || self.slot_class(function.as_view()) != 2
         {
             return None;
         }
@@ -978,7 +1164,7 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
                 {
                     continue;
                 }
-                if matches!(self.slots.classify(argument), SlotMatch::Explicit(_)) {
+                if self.slot_class(argument) == 0 {
                     if !self.permits_slot(argument) {
                         continue;
                     }
@@ -1024,7 +1210,7 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
         let tensor = self.tensors.len();
         for (position, &argument) in arguments.iter().enumerate() {
             if let Argument::Original(slot) = argument
-                && matches!(self.slots.classify(slot), SlotMatch::Explicit(_))
+                && self.slot_class(slot) == 0
                 && self.permits_slot(slot)
             {
                 let (space, index) = self.resolve_endpoint(slot)?;

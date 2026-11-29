@@ -71,6 +71,7 @@ pub mod cook;
 pub mod dirac;
 pub mod edge_output;
 pub mod epsilon;
+pub mod grade_limit;
 mod index_diagnostics;
 // pub mod parsing_ind;
 #[cfg(any(test, feature = "reference-cases"))]
