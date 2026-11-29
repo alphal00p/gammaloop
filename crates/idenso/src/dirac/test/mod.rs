@@ -469,7 +469,7 @@ fn gamma5_trace_pair_crosses_symbolic_dimension_gammas_on_request() {
         gamma!(slot!(r.mink_d, nu)),
     );
 
-    assert_snapshot!(gamma_simplification(expr.as_atom_view().to_owned(), GammaSimplifySettings::default().with_anticommuting_gamma5_pairs()), @"-4*g(mink(d,mu),mink(d,nu))");
+    assert_snapshot!(gamma_simplification(expr.as_atom_view().to_owned(), GammaSimplifySettings::default().with_scheme(GammaScheme::AnticommutingGamma5Pairs)), @"-4*g(mink(d,mu),mink(d,nu))");
 }
 
 #[test]

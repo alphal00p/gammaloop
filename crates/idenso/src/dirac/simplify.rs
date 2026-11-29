@@ -149,11 +149,83 @@ pub enum GammaOutput {
     Chains,
 }
 
+/// The dimensional scheme of the gamma algebra.
+///
+/// The scheme decides which gammas `gamma5` may cross. Moving `gamma5` through
+/// a gamma of symbolic or unknown dimension chooses a dimensional-regularization
+/// prescription, so the default scheme never does it.
+///
+/// # Examples
+///
+/// `Tr(gamma5 gamma^mu gamma5 gamma^nu)` with `mu` and `nu` in `d` dimensions
+/// is left alone by the default scheme and gives `-4 g^{mu nu}` when `gamma5`
+/// anticommutes in `d` dimensions:
+///
+/// ```
+/// use idenso::dirac::{GammaScheme, GammaSimplifySettings};
+/// use idenso::representations::Bispinor;
+/// use idenso::tensor::inference::TensorInferenceError;
+/// use idenso::tensor::{AlgebraSettings, ContractSettings, SymbolicTensor};
+/// use idenso::{gamma, gamma5};
+/// use spenso::structure::representation::{Minkowski, RepName};
+/// use spenso::{g, s, slot, trace};
+/// use symbolica::atom::Atom;
+///
+/// assert_eq!(GammaSimplifySettings::default().scheme, GammaScheme::FourDimensional);
+///
+/// let mink_d = Minkowski {}.new_rep(s!(d));
+/// let word = trace!(
+///     Bispinor {}.new_rep(4).to_symbolic([]),
+///     gamma5!(),
+///     gamma!(slot!(mink_d, mu)),
+///     gamma5!(),
+///     gamma!(slot!(mink_d, nu)),
+/// );
+/// let simplify = |scheme| -> Result<Atom, TensorInferenceError> {
+///     let settings = AlgebraSettings {
+///         gamma: Some(GammaSimplifySettings::default().with_scheme(scheme)),
+///         ..Default::default()
+///     };
+///     let contracted = ContractSettings {
+///         collect_chains: false,
+///         collect_traces: false,
+///         ..Default::default()
+///     };
+///     Ok(SymbolicTensor::infer(word.clone())?
+///         .simplify_algebra(&settings)?
+///         .contract(contracted)?
+///         .into_expression())
+/// };
+///
+/// assert_eq!(simplify(GammaScheme::FourDimensional)?, word);
+/// assert_eq!(
+///     simplify(GammaScheme::AnticommutingGamma5Pairs)?,
+///     Atom::num(-4) * g!(slot!(mink_d, mu), slot!(mink_d, nu)),
+/// );
+/// # Ok::<(), TensorInferenceError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GammaScheme {
+    /// `gamma5` anticommutes only with `gamma0` and with gammas whose Lorentz
+    /// dimension is visibly 4; its trace and Levi-Civita identities apply only
+    /// there. A trace with two `gamma5` is reduced only when one of the two arcs
+    /// between them holds such gammas alone; otherwise it stays unevaluated.
+    #[default]
+    FourDimensional,
+    /// The naive anticommuting prescription for traces with an even number of
+    /// `gamma5`: as [`FourDimensional`](Self::FourDimensional), except that
+    /// `gamma5` anticommutes with gammas of any Lorentz dimension when a pair
+    /// of `gamma5` in a trace is brought together and cancelled.
+    AnticommutingGamma5Pairs,
+}
+
 /// Settings for the chain-based Dirac simplifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GammaSimplifySettings {
     /// Select reduced gamma algebra or collected spinor chains.
     pub output: GammaOutput,
+    /// The dimensional scheme of `gamma5` and of mixed-dimension words.
+    pub scheme: GammaScheme,
     /// Rewrite conjugated Dirac matrices into gamma-zero sandwiches first.
     pub conjugate: bool,
     /// Apply gamma-zero factoring and repeated gamma-zero identities first.
@@ -164,21 +236,18 @@ pub struct GammaSimplifySettings {
     pub evaluate_traces: bool,
     /// Whether three 4D gammas may be expanded into the gamma5-epsilon basis.
     pub expand_three_gamma_epsilon: bool,
-    /// Whether a pair of gamma5 in a trace may be combined across gammas that
-    /// are not visibly four-dimensional.
-    pub anticommute_gamma5_pairs_in_any_dimension: bool,
 }
 
 impl Default for GammaSimplifySettings {
     fn default() -> Self {
         Self {
             output: GammaOutput::Reduced,
+            scheme: GammaScheme::FourDimensional,
             conjugate: false,
             gamma0: false,
             chain_ordering: GammaChainOrdering::RepeatedPairs,
             evaluate_traces: true,
             expand_three_gamma_epsilon: false,
-            anticommute_gamma5_pairs_in_any_dimension: false,
         }
     }
 }
@@ -210,26 +279,10 @@ impl GammaSimplifySettings {
         self
     }
 
-    /// Lets the gamma5 of a trace anticommute with gammas of any Lorentz
-    /// dimension before two of them cancel.
-    ///
-    /// This is naive dimensional regularization, applied to traces with an
-    /// even number of gamma5. Without it, gamma5 only moves through gammas
-    /// that are visibly four-dimensional, and a trace whose two gamma5 are
-    /// separated on both sides by other gammas stays unevaluated.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use idenso::dirac::GammaSimplifySettings;
-    ///
-    /// let settings = GammaSimplifySettings::default();
-    /// assert!(!settings.anticommute_gamma5_pairs_in_any_dimension);
-    /// let naive = settings.with_anticommuting_gamma5_pairs();
-    /// assert!(naive.anticommute_gamma5_pairs_in_any_dimension);
-    /// ```
-    pub fn with_anticommuting_gamma5_pairs(mut self) -> Self {
-        self.anticommute_gamma5_pairs_in_any_dimension = true;
+    /// Selects the dimensional scheme of the gamma algebra; see [`GammaScheme`]
+    /// for the schemes and an example.
+    pub fn with_scheme(mut self, scheme: GammaScheme) -> Self {
+        self.scheme = scheme;
         self
     }
 
@@ -2712,10 +2765,9 @@ impl DiracSimplifier<'_> {
             0 => None,
             1 => self.simplify_single_gamma5_trace(rep, factors, gamma5_positions[0], dummies),
             _ => {
-                let crossing = if self.settings.anticommute_gamma5_pairs_in_any_dimension {
-                    DiracRuleDimension::AnyDimension
-                } else {
-                    FOUR_DIM_GAMMA5_ANTICOMMUTATION
+                let crossing = match self.settings.scheme {
+                    GammaScheme::FourDimensional => FOUR_DIM_GAMMA5_ANTICOMMUTATION,
+                    GammaScheme::AnticommutingGamma5Pairs => DiracRuleDimension::AnyDimension,
                 };
                 // Each gamma5 starts one arc of the cyclic word. Try them in
                 // order, so the result does not depend on the rotation in

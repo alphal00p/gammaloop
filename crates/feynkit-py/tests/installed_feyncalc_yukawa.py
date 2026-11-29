@@ -276,7 +276,11 @@ for variant, lorentz, local_coupling in [
                         .simplify_algebra(
                             gamma=True,
                             epsilon=True,
-                            gamma_anticommuting_gamma5_pairs=variant == "Pseudoscalar",
+                            gamma_scheme=(
+                                "anticommuting_gamma5_pairs"
+                                if variant == "Pseudoscalar"
+                                else "four_dimensional"
+                            ),
                         )
                         .contract(collect_chains=False, collect_traces=False)
                         .expand()

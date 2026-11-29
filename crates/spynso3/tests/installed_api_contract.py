@@ -425,7 +425,7 @@ class FactorizedContractionTests(unittest.TestCase):
                     "gamma0": False,
                     "gamma_conjugate": False,
                     "gamma_expand_three_gamma_epsilon": False,
-                    "gamma_anticommuting_gamma5_pairs": False,
+                    "gamma_scheme": "four_dimensional",
                 },
             ),
             (
@@ -447,9 +447,13 @@ class FactorizedContractionTests(unittest.TestCase):
                     tensor.simplify_algebra(**{family: False, option: value})
             config = {family: True, **options}
             self.assertEqual(tensor.simplify_algebra(**config), tensor)
-        for option in ("gamma_ordering", "gamma_output"):
+        for option in ("gamma_ordering", "gamma_output", "gamma_scheme"):
             with self.assertRaisesRegex(ValueError, option):
                 tensor.simplify_algebra(gamma=True, **{option: "invalid"})
+        with self.assertRaisesRegex(
+            ValueError, "'four_dimensional' or 'anticommuting_gamma5_pairs'"
+        ):
+            tensor.simplify_algebra(gamma=True, gamma_scheme="bmhv")
         for representations in (
             None,
             [],
