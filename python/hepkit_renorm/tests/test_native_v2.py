@@ -191,7 +191,7 @@ def test_native_fields(sm, tree2):
     assert {n for n, q in p.items() if "mass_squared" in q} == {"H1", "H1~", "H2", "H2~"}
     assert (p["H1"]["mass"], p["H1"]["mass_squared"]) == ("ZERO", "m2")
     assert {q["denominator"] for q in d["propagators"] if q["particle"].startswith("H")} == {
-        "(((P(idx(1,1)))^2+(-1)*m2))"
+        "(((-1)*m2+(P(idx(1,1)))^2))"  # canonical printing order of format version 2
     }
     assert (p["gh_G"]["statistics"], p["gh_G"]["ghost_number"], p["gh_G~"]["field_kind"]) == (
         "fermionic",

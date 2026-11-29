@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import itertools
+import re
 import json
 from collections import Counter
 from fractions import Fraction
@@ -87,6 +88,8 @@ class UfoConverter:
     of ``x`` projected (gammabar, gbar, p.gbar; gammahat, ghat, p.ghat), ``P(x)`` -> ``p(0, x)``. ``f_exchanged``:
     ``f(a, b, c)`` is the package's ``f(a, c, b)`` (the writer's colour convention); the hand-written model of the
     report writes the package's ``f`` unexchanged."""
+
+    f_exchanged = True
 
     def __init__(self, sm, legs, params, colour_factor="G", f_exchanged=True):
         self.sm, self.legs, self.params = sm, legs, params
@@ -622,9 +625,15 @@ def test_v2_schema_option(sm, brst, written, hk):
     v1_ghosts = {p["name"]: p.get("v2_overrides", {}).get("ghost_number", 0) for p in written.data["particles"]}
     assert v1_ghosts == ghosts
     s1 = {x["name"]: x for x in written.data["lorentz_structures"]}
-    for x in d["lorentz_structures"]:
-        assert x["structure"] == s1[x["name"]].get("v2_overrides", {}).get("structure", s1[x["name"]]["structure"])
-        assert "bmhv::" not in x["structure"]
+
+    def factors(text):  # version 2 prints the factors in a canonical order (output docstring, "Printing order")
+        return sorted(re.sub(r"dummy\(\d+\)", "dummy", f) for f in text.split("*"))
+
+    # the same structures; their numbering follows the canonical term order in version 2
+    assert sorted(factors(x["structure"]) for x in d["lorentz_structures"]) == sorted(
+        factors(x.get("v2_overrides", {}).get("structure", x["structure"])) for x in s1.values()
+    )
+    assert not any("bmhv::" in x["structure"] for x in d["lorentz_structures"])
     assert any("Hat(" in x["structure"] for x in d["lorentz_structures"])
     model = hk.Model.from_json(v2.json_string())
     assert len(model.vertex_rules) == 174
