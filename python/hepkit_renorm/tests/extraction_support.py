@@ -467,6 +467,8 @@ def _compare(
                 continue
             t1 = time.perf_counter()
             res.extraction_seconds += t1 - t0
+            if not lau.poles_independent_of(S("feynkit_counterterm::mUV")):
+                res.errors.append((tuple(tup), top.key, "a pole depends on the auxiliary mass"))
             dl = DiagramLegs.of(d, idx)
             n0 = to_package(lau.n0().to_expression(), labels[6], dl, couplings, reversed_colour=reverse_colour_lines)
             n1 = to_package(
