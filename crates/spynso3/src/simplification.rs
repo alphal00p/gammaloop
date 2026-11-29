@@ -6,7 +6,9 @@ use pyo3::{
 mod pipeline;
 mod tooling;
 
-pub(crate) use pipeline::{PyReductionStatus, algebra_settings, contraction_representations};
+pub(crate) use pipeline::{
+    PyReductionStatus, algebra_settings, bmhv_spaces, contraction_representations, single_symbol,
+};
 
 pub(crate) use tooling::{
     CanonicalizationError, CookingError, DiracAdjointError, Intern, NetworkToolingError,
