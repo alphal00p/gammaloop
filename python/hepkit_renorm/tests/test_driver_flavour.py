@@ -155,11 +155,14 @@ def test_sm3_beta_functions_against_the_literature(sm3_report, seed):
 @pytest.mark.slow
 def test_sm3_results_equal_the_golden_data(sm3_run, sm3_report):
     """The constants, beta functions and anomalous dimensions and the order store of the run equal those of the
-    solve step's run (golden data, code before the final speed-ups)."""
+    solve step's run (golden data, code before the final speed-ups). The coefficients are compared as polynomials:
+    the printed order of their terms follows the order in which a process created its Symbolica symbols."""
     golden = json.loads((DATA / "sm_solve_golden.json").read_text())
     res = sm3_report["results"]["1"]
     for key in ("constants", "beta", "gamma"):
-        assert res[key] == golden[key], key
+        assert set(res[key]) == set(golden[key]), key
+        for name in res[key]:
+            assert _polynomials(res[key][name]) == _polynomials(golden[key][name]), (key, name)
     sm3 = builtin_model("sm")
     mine = OrderStore.from_json(sm3, (sm3_run / "sm_store.json").read_text())
     gold = OrderStore.from_json(sm3, _text("sm_store.json.gz"))
