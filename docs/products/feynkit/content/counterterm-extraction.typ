@@ -24,9 +24,10 @@ For the selected forest element (by default the whole one-loop graph):
   and its monomials reduced in `d` dimensions by FeynKit's `TensorReducer`
   (`k^2` and `k.p` stay unsplit; no `d` is tagged);
 + the Dirac, colour and Levi-Civita algebra in Idenso's BMHV scheme, once: the
-  embeddings close into barred and hatted metrics or zero, a full pair left by the
-  reduction in a Dirac word that needs the scheme is split into a barred and a
-  hatted pair, and every closed hatted cycle gives `dh`;
+  embeddings close into barred and hatted metrics or zero, every Dirac matrix lives
+  in `4 + dh` dimensions (a full pair left by the reduction in any Dirac word, with
+  or without gamma5, is split into a barred and a hatted pair), and every closed
+  hatted cycle gives `dh`;
 + the vacuum integrals `int (k^2)^a / (k^2 - M_UV^2)^b` in closed form, exact in
   `eps`, in the MS-bar measure `mu^(2 eps) int d^d k/(2 pi)^d` with
   `mu^2 -> mu^2 e^gamma_E/(4 pi)`: a rational function of `eps` times
@@ -51,10 +52,11 @@ closed hatted cycles are tagged): a subgraph integrated first carries the tag it
 inside the complete graph. Splitting an external momentum (`p^2` against
 `pbar^2 + phat^2`) changes the written form of the coefficients, not their tag. Not
 covered: a slash pair inside a Dirac word against a bosonic `k^2` (the first is split,
-the second never is, so they differ by the tagged `khat^2`), and a word of full gammas
-without gamma5, which keeps `d`, against the same word with a gamma written as
-`gbar + ghat`. The checked families are in the extraction's integration test
-`tag_invariance.rs`.
+the second never is, so they differ by the tagged `khat^2`). A word of full gammas without
+gamma5 is split like every other Dirac word, so a vector-like fermion loop carries a tag
+(`N1 != 0` at ghost number 0 for QED-like vertices) and a Dirac sub-word has the same tag
+alone and inside a chiral word. The checked families are in the extraction's integration
+test `tag_invariance.rs`.
 
 == Errors and limits
 
@@ -66,8 +68,9 @@ refused. Splitting full gamma matrices into barred and hatted parts costs `2^n` 
 of them in a word with gamma5 (measured on a trace of gamma5 and `n` full slashes: 0.04 s
 at `n = 8`, 0.3 s at 10, about 3 s at 12, about a minute at 14, more than half an hour at
 16), so a term with more than `max_split_gammas` (default 12; a contracted pair counts
-once) full gamma matrices in a term that needs the scheme raises an error instead of
-running without bound. The count is per term, so it is conservative. Coupling names,
+once) full gamma matrices in a term with gamma5, a projector or a gamma of another space
+raises an error instead of running without bound. A term of full gammas alone is split as
+well but not counted by this guard. The count is per term, so it is conservative. Coupling names,
 dimension symbols and index names are matched literally (a name ending in `_` is not a
 wildcard).
 
