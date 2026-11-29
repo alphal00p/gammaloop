@@ -546,7 +546,9 @@ class _Run:
         loaded = written.load()
         self.report.outputs[f"{kind}_model_mass_basis"] = str(path)
         n = len(written.data["vertex_rules"])
-        basis = written.data.get("flavour", {}).get("mass_basis")
+        meta = written.data.get("extensions", {}).get("hepkit_renorm", {}).get("flavour") or \
+            written.data.get("flavour", {})  # format version 2 keeps the writer's flavour metadata in the extension
+        basis = meta.get("mass_basis")
         self.check(f"{kind} model in the mass basis loads in HepKIT", len(loaded.vertex_rules) == n,
                    f"{n} vertex rules, {len(written.data['couplings'])} couplings; parametrisation {basis}")
         return n

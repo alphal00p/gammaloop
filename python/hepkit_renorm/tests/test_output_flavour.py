@@ -568,3 +568,97 @@ def test_one_generation_files_are_identical_to_stage_a():
     assert digests == {k: golden[k]["sha256"] for k in digests}
     stored = hashlib.sha256(__import__("gzip").open(DATA / "sm_one_family_store.json.gz").read()).hexdigest()
     assert stored == golden["sm_one_family_store.json"]["sha256"]
+
+
+# ---------------------------------------------------------------------------------------------- format version 2
+def _v2_reader(hk, text: str):
+    model = hk.Model.from_json(text)
+    if getattr(model, "schema_version", 1) != 2:
+        pytest.skip("the installed HepKIT does not read format version 2 (wheel of this branch needed)")
+    return model
+
+
+def _flavour_round_trip(hk, written) -> dict:
+    """Load a version-2 file, check the canonical round trip, the flavour block, the writer's flavour metadata in
+    the extension and every parameter (complex entries, mixing parameters) by name, nature and type."""
+    d = written.data
+    model = _v2_reader(hk, written.json_string(None))
+    canonical = model.to_json()
+    assert hk.Model.from_json(canonical).to_json() == canonical
+    back = json.loads(canonical)
+    assert back["flavour"] == d["flavour"]
+    assert back["extensions"]["hepkit_renorm"]["flavour"] == d["extensions"]["hepkit_renorm"]["flavour"]
+    assert {p["name"]: (p["nature"], p["parameter_type"]) for p in back["parameters"]} == {
+        p["name"]: (p["nature"], p["parameter_type"]) for p in d["parameters"]
+    }
+    assert len(model.vertex_rules) == len(d["vertex_rules"])
+    return back
+
+
+def test_v2_flavour_block(toy):
+    """Format version 2: the format's ``flavour`` block (families, matrices of parameter names) replaces the
+    writer's metadata, which moves to ``extensions.hepkit_renorm.flavour``; flavoured particles name their family
+    component; in the mass basis a diagonal matrix lists its eigenvalues and a mixed one gets internal entries
+    ``V_ij y_j``."""
+    general = tree_model(toy, WriterOptions(schema="v2", substitutions=FEYNMAN), brst=BRST(toy))
+    d = general.data
+    assert d["flavour"] == {
+        "families": 2,
+        "matrices": [
+            {"name": y, "rows": 2, "cols": 2, "entries": [[f"{y}_{i}_{j}" for j in (1, 2)] for i in (1, 2)]}
+            for y in ("y_a", "y_b")
+        ],
+    }
+    meta = d["extensions"]["hepkit_renorm"]["flavour"]
+    assert meta["generations"] == 2 and meta["field_renormalisation"] == "hermitian" and meta["mass_basis"] is None
+    params = {p["name"]: p for p in d["parameters"]}
+    assert all(params[e]["nature"] == "internal" for m in d["flavour"]["matrices"] for row in m["entries"] for e in row)
+    families = {p["multiplet"]["components"].get("flavour") for p in d["particles"]}
+    assert families == {None, 1, 2}
+    restricted = tree_model(
+        toy, WriterOptions(schema="v2", substitutions=FEYNMAN, mass_basis=mass_basis(toy)), brst=BRST(toy)
+    )
+    r = restricted.data
+    diagonal, mixed = r["flavour"]["matrices"]
+    assert diagonal == {"name": "y_a", "rows": 2, "cols": 2, "entries": [["y_a_1", None], [None, "y_a_2"]]}
+    rparams = {p["name"]: p for p in r["parameters"]}
+    assert rparams["y_a_1"]["nature"] == "external"
+    entry = rparams[mixed["entries"][0][1]]
+    assert entry["nature"] == "internal" and "y_b_2" in entry["expression"] and "CKM" in entry["expression"]
+    assert r["extensions"]["hepkit_renorm"]["flavour"]["mass_basis"] == {
+        "diagonal": ["y_a"],
+        "mixed": {"y_b": {"unitary": "CKM", "side": "row"}},
+    }
+
+
+def test_v2_flavour_round_trips(hk, toy, sm3, sm3_brst):
+    """Version-2 files with complex matrix entries and the CKM parameters load in a version-2 HepKIT and
+    round-trip canonically: the toy and the three-family tree models, general and in the mass basis."""
+    for model, brst in ((toy, BRST(toy)), (sm3, sm3_brst)):
+        for basis in (None, mass_basis(model)):
+            options = WriterOptions(schema="v2", substitutions=FEYNMAN, mass_basis=basis)
+            back = _flavour_round_trip(hk, tree_model(model, options, brst=brst))
+            if basis is not None and model is sm3:
+                names = {p["name"] for p in back["parameters"]}
+                assert {"CKM_s12", "CKM_s23", "CKM_s13", "CKM_delta", "CKM_phase", "CKM_1_3"} <= names
+
+
+@pytest.mark.slow
+@pytest.mark.requires_licence
+def test_v2_three_family_renormalised_round_trips(hk, sm3):
+    """The renormalised three-family model from the stored order store (``tests/data/sm_store.json.gz``) in format
+    version 2, general and in the mass basis: Laurent couplings with complex entries and CKM parameters load in a
+    version-2 HepKIT and round-trip canonically (a few minutes)."""
+    import gzip
+
+    from hepkit_renorm.orders import counterterm_model
+
+    store = OrderStore.from_json(sm3, gzip.decompress((DATA / "sm_store.json.gz").read_bytes()).decode())
+    for basis in (None, mass_basis(sm3)):
+        options = WriterOptions(schema="v2", substitutions=FEYNMAN, mass_basis=basis)
+        written = counterterm_model(sm3, store, options)
+        back = _flavour_round_trip(hk, written)
+        laurent = [c for c in back["couplings"] if "laurent" in c]
+        assert laurent and any("complexconjugate" in c["expression"] for c in laurent)
+        if basis is not None:
+            assert any("CKM_" in c["expression"] for c in back["couplings"])

@@ -134,6 +134,12 @@ validated by a version-2 reader; the content is that of the v1 file with these d
 * A particle whose propagator has a mass term ``k^2 - X`` (the Higgs doublet, ``X = m2``) declares
   ``mass_squared: X`` next to ``mass: ZERO``: FeynKit builds lines from the particle's (squared) mass only, and its
   loader checks the denominator against the declaration.
+* Flavour: the format's ``flavour`` block ``{"families": N, "matrices": [{"name", "rows", "cols", "entries"}]}``
+  with the entries as parameter names (general matrices: the entries ``y_i_j``; mass basis: the eigenvalues on the
+  diagonal of a diagonal matrix, structural zeros elsewhere, and internal parameters ``y_i_j = V_ij y_j`` for a
+  mixed matrix); flavoured particles name their family in ``multiplet.components.flavour``. The writer's flavour
+  metadata (generations, multiplets, index convention, field renormalisation, mass basis) moves to
+  ``extensions.hepkit_renorm.flavour``.
 * ``operators``: one per store entry, with ``name``, ``loop_order``, ``role``, ``description``, the rules naming
   it and, when :attr:`WriterOptions.operators` gives one, a ``definition``.
 * Everything else the writer records (the reverse map, the conventions, the ``eps`` powers of each entry, the
@@ -1668,6 +1674,11 @@ class _Writer:
         if unknown:
             raise KeyError(f"WriterOptions.operators names entries that are not written: {sorted(unknown)}")
         ext = data.pop("hepkit_renorm")
+        metadata = data.pop("flavour", None)
+        if metadata is not None:
+            data["flavour"], internals = self.flavour_block()
+            data["parameters"] = data["parameters"] + internals
+            ext["flavour"] = metadata
         ext["conventions"] = ("vertex = i V (package leg order); grassmann_order = the odd legs in that order; "
                               "P(mu,k) incoming momentum of leg k")
         ext["regularization"] = {"sterile_partners": self.model.regularisation.sterile_partners}
@@ -1686,6 +1697,30 @@ class _Writer:
         ext["operators"] = annotations
         data["extensions"] = {"hepkit_renorm": ext}
         return {"schema_version": 2, **data}
+
+    def flavour_block(self) -> tuple[dict, list[dict]]:
+        """Format version 2: the ``flavour`` block ``{"families": N, "matrices": [...]}`` and the internal parameters
+        it needs. A matrix lists its entries as parameter names: the entries ``y_i_j`` of a general matrix (internal
+        complex, or external for a real matrix); in the mass basis the eigenvalues ``y_k`` on the diagonal of a
+        diagonal matrix (structural zeros elsewhere) and, for a mixed matrix ``V diag(y_k)``, new internal parameters
+        ``y_i_j`` with the values ``V_ij y_j`` (the couplings keep the expanded form). The rest of the writer's flavour
+        metadata goes to ``extensions.hepkit_renorm.flavour``."""
+        model, basis = self.model, self.options.mass_basis
+        n = model.generations
+        matrices, internals = [], []
+        for name in model.flavour_matrices:
+            if basis is None:
+                entries = [[_entry(name, i, j) for j in range(n)] for i in range(n)]
+            elif name in basis.diagonal:
+                entries = [[_entry(name, i) if i == j else None for j in range(n)] for i in range(n)]
+            else:
+                entries = [[_entry(name, i, j) for j in range(n)] for i in range(n)]
+                for i, j in itertools.product(range(n), repeat=2):
+                    value = self.flavour.letter(name, False, i, j).expand()
+                    internals.append(_record(_entry(name, i, j), "internal", "complex", (1.0 if i == j else 0.0, 0.0),
+                                             expression=_scalar_string(value, self.table)))
+            matrices.append({"name": name, "rows": n, "cols": n, "entries": entries})
+        return {"families": n, "matrices": matrices}, internals
 
     def parameter_records(self) -> list[dict]:
         """The UFO parameters: ``ZERO``, the real scalar parameters (external, block ``HEPKITRENORM``), the real and
