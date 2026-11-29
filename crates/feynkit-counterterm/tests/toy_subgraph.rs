@@ -205,49 +205,57 @@ fn coupling_values_with_poles_are_refused_instead_of_misread() {
     assert_eq!(laurent.n1().unwrap().expression(), &g);
 }
 
-/// The `phi^4` model with a massless `phi` whose propagator denominator is
-/// replaced by `denominator`.
-fn bubble_with_declared_denominator(denominator: &str) -> FeynmanDiagram {
+/// The `phi^4` model in format version 2 with `mass: ZERO`, the declared
+/// squared mass `mass_squared: mass` (the parameter `mass` read as `M^2`) and
+/// the propagator denominator `denominator`.
+fn declared_squared_mass_model(denominator: &str) -> Result<Model, String> {
     let json = Model::phi4()
         .to_json()
         .unwrap()
-        .replacen("\"mass\":\"mass\"", "\"mass\":\"ZERO\"", 1)
+        .replacen('{', "{\"schema_version\":2,", 1)
+        .replacen(
+            "\"mass\":\"mass\"",
+            "\"mass\":\"ZERO\",\"mass_squared\":\"mass\"",
+            1,
+        )
         .replacen("(P(idx(1,1)))^2+-1*mass^2", denominator, 1);
-    let model = Model::from_json(&json).unwrap();
-    let options = GenerationOptions::default()
-        .threads(1)
-        .with_loop_count(1, 1)
-        .unwrap();
-    Process::new(["phi", "phi"], ["phi", "phi"])
-        .generate_diagrams(model, &options)
-        .unwrap()
-        .diagrams
-        .remove(0)
+    Model::from_json(&json).map_err(|error| error.to_string())
 }
 
 #[test]
-fn declared_propagator_masses_need_the_form_p_squared_minus_x() {
-    // P^2 - mass^2 on a massless particle names the squared mass: the toy
-    // numerator then gives the N1 of the massive bubble, -m^2 included.
+fn declared_squared_masses_enter_the_lines() {
+    // The lines of a particle with a declared squared mass M^2 = mass are
+    // massive: the toy numerator gives the N1 of the massive bubble with
+    // mass^2 read as mass.
     let c = Atom::var(symbol!("toy::c"));
     let q = symbols::momentum().call((5, Minkowski {}.new_rep(spaces().hat()).to_symbolic([c])));
     let request = CountertermRequest::one_loop()
         .with_numerator(&q * &q)
         .with_overall_factor(OverallFactor::Omitted);
-    let declared = bubble_with_declared_denominator("(P(idx(1,1)))^2-mass^2");
+    let model = declared_squared_mass_model("(P(idx(1,1)))^2-mass").unwrap();
+    let options = GenerationOptions::default()
+        .threads(1)
+        .with_loop_count(1, 1)
+        .unwrap();
+    let declared = Process::new(["phi", "phi"], ["phi", "phi"])
+        .generate_diagrams(model, &options)
+        .unwrap()
+        .diagrams
+        .remove(0);
     let laurent = extractor().extract(&declared, &request).unwrap();
     let massive = extractor().extract(&bubble(), &request).unwrap();
+    let mass = Atom::var(symbol!("UFO::mass"));
+    let expected = massive
+        .n1()
+        .unwrap()
+        .expression()
+        .replace(mass.pow(Atom::num(2)).to_pattern())
+        .with(mass.to_pattern());
     let n1 = laurent.n1().unwrap().expression().clone();
-    assert!(
-        n1.contains(Atom::var(symbol!("UFO::mass")).as_view()),
-        "N1 = {n1}"
-    );
-    assert!(same(&n1, massive.n1().unwrap().expression()), "N1 = {n1}");
-    // An overall factor would turn X into a wrong mass: refused.
-    let scaled = bubble_with_declared_denominator("2*((P(idx(1,1)))^2-mass^2)");
-    let error = extractor().extract(&scaled, &request).unwrap_err();
-    assert!(
-        matches!(error, ExtractionError::UnexpectedDenominator(_)),
-        "{error}"
-    );
+    assert!(n1.contains(mass.as_view()), "N1 = {n1}");
+    assert!(same(&n1, &expected), "N1 = {n1}");
+    // A denominator that disagrees with the declared squared mass is refused
+    // when the model is loaded.
+    let error = declared_squared_mass_model("2*((P(idx(1,1)))^2-mass)").unwrap_err();
+    assert!(error.contains("squared mass"), "{error}");
 }

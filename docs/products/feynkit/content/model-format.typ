@@ -131,6 +131,7 @@ evanescent tag and the dimension symbols are not parameters.
   [`spin`], [integer], [required], [UFO `2s + 1`: 1 scalar, 2 spinor, 3 vector, 5 tensor; `-1` for Faddeev-Popov ghosts.],
   [`color`], [integer], [required], [UFO SU(3) representation: 1, 3, -3, 6, -6, 8.],
   [`mass`, `width`], [parameter name], [required], [Mass and width parameters.],
+  [`mass_squared`], [parameter name], [absent], [Squared mass `M^2` of a particle whose `mass` is `ZERO` and which has no parameter for `M` (version 2), see "Propagators".],
   [`chemical_potential`], [parameter name], [absent], [Thermal chemical potential.],
   [`texname`, `antitexname`, `typstname`, `antitypstname`], [string], [`typstname` absent], [Display labels.],
   [`charge`], [integer, `"p/q"` or integral float], [required], [Exact electric charge in units of the positron charge.],
@@ -180,6 +181,9 @@ commuting spinor, the source of a scalar is an anticommuting scalar.
   no source).
 - `representations` and `multiplet` are checked as described in
   see "Gauge groups, multiplets and flavour".
+- `mass_squared` requires the mass `ZERO`, is equal for particle and
+  antiparticle, and the particle's propagator denominator must be exactly
+  `P(idx(1,1))^2 - X` with `X` the declared parameter (no overall factor).
 
 == Propagators
 
@@ -194,8 +198,20 @@ has its row at the sink end, `PSlash(idx(1,2),idx(1,1))`, and the mass term
 denominator is the inverse propagator without `i`, for example
 `P(idx(1,1))^2 - MZ^2` (the `+i0` is implicit). A particle without a propagator
 of its own uses its antiparticle's with the ends exchanged. Index-space
-wrappers are not allowed in propagators. A massless Dirac fermion, a ghost and
-a photon in the Feynman gauge:
+wrappers are not allowed in propagators.
+
+*Line masses.* FeynKit builds every line denominator (the generator's
+massless-line rules, the graph denominators, the UV expansion, amplitudes) from
+the particle's mass, never from the propagator denominator: the denominator is
+not a second source of the mass. A particle whose model has a parameter only
+for the squared mass, such as the Higgs doublet of the unbroken phase with
+`P^2 - m2`, declares it with `mass: "ZERO"` and `mass_squared: "m2"` (version 2;
+`Particle::symbolic_mass_squared` is `m2`, the mass `m2^(1/2)`); the loader
+checks that the denominator is `P^2 - m2`. A version-1 file keeps the key's
+version-1 meaning, none: such a particle is massless for FeynKit whatever its
+denominator says.
+
+A massless Dirac fermion, a ghost and a photon in the Feynman gauge:
 
 ```json
 [{"name": "f_prop", "particle": "f", "numerator": "1𝑖*PSlash(idx(1,2),idx(1,1))", "denominator": "P(idx(1,1))^2"},
@@ -628,7 +644,7 @@ A one-loop self-energy of the gluon then combines the one-loop diagrams
 
 Every violation is a `ModelValidationError` with the entity and the reason:
 `UnsupportedSchemaVersion`, `ConjugationMismatch`, `FieldKindGhostNumber`,
-`InvalidSource`, `GrassmannOrder`, `RoleLoopOrder`, `RoleSourceLegs`,
+`InvalidSource`, `MassSquared`, `GrassmannOrder`, `RoleLoopOrder`, `RoleSourceLegs`,
 `RoleGhostNumber`,
 `MixedCouplingOrders`, `OrderKindPower`, `OrderDeclaration`,
 `OperatorMismatch`, `LaurentVariable`, `LaurentCoefficient`,

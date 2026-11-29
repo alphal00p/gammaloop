@@ -5094,9 +5094,12 @@ impl ResolvedProcess {
                 let color = if external || exact_internal_particles {
                     particle.name.clone()
                 } else {
+                    // Lines of a declared squared mass group by that parameter.
                     format!(
                         "{} | {}",
-                        model.parameter_by_id(particle.mass)?.name,
+                        model
+                            .parameter_by_id(particle.mass_squared.unwrap_or(particle.mass))?
+                            .name,
                         particle.spin
                     )
                 };

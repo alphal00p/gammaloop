@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use feynkit_graph::FeynmanDiagram;
 use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_graph::symbols;
-use feynkit_graph::{DiagramError, EdgeId, FeynmanDiagram};
 use feynkit_model::Model;
 use feynkit_tensor::TensorReducer;
 use idenso::color::ColorSimplifySettings;
@@ -17,7 +17,7 @@ use spenso::structure::partial::PartialStructure;
 use spenso::structure::representation::{LibrarySlot, Minkowski, RepName};
 use spenso::structure::slot::IsAbstractSlot;
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
-use symbolica::{function, symbol};
+use symbolica::symbol;
 
 use crate::symbols::{SYMBOLS, power_of};
 use crate::{
@@ -279,13 +279,12 @@ impl CountertermExtractor {
         let loop_momentum = symbols::momentum().call((loop_edge.0, full.to_symbolic([])));
 
         // 1. Taylor operator, in the scheme's full dimension.
-        let expanded = diagram.uv_expansion_with_masses_of(
+        let expanded = diagram.uv_expansion_of(
             &selected,
             &self.uv_mass,
             4,
             request.numerator(),
             request.edge_powers(),
-            &declared_masses(diagram)?,
         )?;
         let expanded = self.to_full_dimension(&expanded);
         self.check_dimensions(&expanded)?;
@@ -687,62 +686,6 @@ impl CountertermExtractor {
         }
         Ok(coefficients)
     }
-}
-
-/// The squared masses of the propagators whose particle is massless but whose
-/// model propagator declares a denominator `P^2 - X` with `X != 0` (a version-2
-/// model may write a mass term there, as the renormalised one-family model does
-/// for the Higgs doublet): `X` per edge. FeynKit's graph layer reads masses from
-/// the particles only. A non-zero momentum-free part in a denominator of any
-/// other form (an overall factor, other momentum dependence) is refused.
-fn declared_masses(diagram: &FeynmanDiagram) -> Result<BTreeMap<EdgeId, Atom>, ExtractionError> {
-    let model = diagram.model();
-    let momentum = symbol!("UFO::P");
-    let arguments = symbol!("feynkit_counterterm::momentum_args___");
-    let mut masses = BTreeMap::new();
-    for (pair, edge_id, edge) in diagram.underlying().iter_edges() {
-        if !pair.is_paired() {
-            continue;
-        }
-        let particle = model
-            .particle_by_id(edge.data.particle)
-            .map_err(DiagramError::from)?;
-        if !particle.is_massless(model) {
-            continue;
-        }
-        let Some((propagator, _)) = model
-            .particle_propagator(particle)
-            .map_err(DiagramError::from)?
-        else {
-            continue;
-        };
-        let denominator = &model
-            .propagator_by_id(propagator)
-            .map_err(DiagramError::from)?
-            .denominator;
-        let constant = denominator
-            .replace(function!(momentum, arguments).to_pattern())
-            .with(Atom::Zero)
-            .expand();
-        if constant != Atom::Zero {
-            // Only `P^2 - X` names a squared mass: an overall factor or another
-            // momentum dependence would make `X` a wrong mass.
-            let line = Atom::var(symbol!("feynkit_counterterm::line_momentum"));
-            let rest = (denominator - &constant)
-                .replace(function!(momentum, arguments).to_pattern())
-                .with(line.to_pattern())
-                .expand();
-            if rest != line.pow(Atom::num(2)) {
-                return Err(ExtractionError::UnexpectedDenominator(format!(
-                    "the propagator denominator {denominator} of the massless particle {} is \
-                     not of the form P^2 - X",
-                    particle.name
-                )));
-            }
-            masses.insert(EdgeId(edge_id.0), -constant);
-        }
-    }
-    Ok(masses)
 }
 
 /// Replace every occurrence of each `from` by its `to`, matching atoms

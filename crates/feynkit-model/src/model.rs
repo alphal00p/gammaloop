@@ -105,6 +105,9 @@ pub(crate) struct ParticleDefinition {
     pub spin: i64,
     pub color: i64,
     pub mass: String,
+    /// Squared-mass parameter of a particle whose `mass` is `ZERO` (version 2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mass_squared: Option<String>,
     pub width: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chemical_potential: Option<String>,
@@ -316,7 +319,8 @@ impl ModelDefinition {
         "operators",
         "extensions",
     ];
-    const DECLARED_PARTICLE_KEYS: [&str; 5] = [
+    const DECLARED_PARTICLE_KEYS: [&str; 6] = [
+        "mass_squared",
         "statistics",
         "field_kind",
         "source_of",
@@ -506,6 +510,11 @@ pub struct Particle {
     pub spin: i64,
     pub color: i64,
     pub mass: ParameterId,
+    /// Declared squared-mass parameter (version 2) of a particle whose `mass`
+    /// is zero, for models that have no parameter for the mass itself (the
+    /// Higgs doublet of the unbroken phase, `M^2 = m2`); see
+    /// [`Particle::symbolic_mass_squared`].
+    pub mass_squared: Option<ParameterId>,
     pub width: ParameterId,
     pub chemical_potential: Option<ParameterId>,
     pub texname: String,
@@ -555,13 +564,46 @@ impl Particle {
     }
 
     /// Symbolic UFO mass parameter, without substituting its numerical value.
+    ///
+    /// A particle that declares only a squared mass `m2` (version 2,
+    /// [`Particle::mass_squared`]) has the mass `m2^(1/2)`.
     pub fn symbolic_mass(&self, model: &Model) -> Atom {
         if self.is_massless(model) {
             Atom::num(0)
+        } else if let Some(squared) = self.declared_mass_squared(model) {
+            squared.pow(Atom::num(1) / Atom::num(2))
         } else {
             let mass = model.parameter_by_id(self.mass).unwrap();
             Atom::var(symbol!(&format!("UFO::{}", mass.name)))
         }
+    }
+
+    /// Symbolic squared mass `M^2` of the particle's lines: the declared
+    /// squared-mass parameter (version 2) if there is one, else the square of
+    /// [`Particle::symbolic_mass`]. Line denominators are `P^2 - M^2`.
+    ///
+    /// ```rust
+    /// # use feynkit_model::Model;
+    /// # use symbolica::{atom::{Atom, AtomCore}, symbol};
+    /// let model = Model::phi4();
+    /// let phi = model.particle("phi").unwrap();
+    /// let mass = Atom::var(symbol!("UFO::mass"));
+    /// assert_eq!(phi.symbolic_mass_squared(&model), mass.pow(Atom::num(2)));
+    /// ```
+    pub fn symbolic_mass_squared(&self, model: &Model) -> Atom {
+        match self.declared_mass_squared(model) {
+            Some(squared) => squared,
+            None => self.symbolic_mass(model).pow(Atom::num(2)),
+        }
+    }
+
+    /// The declared squared-mass parameter as a symbol, unless absent or zero.
+    fn declared_mass_squared(&self, model: &Model) -> Option<Atom> {
+        let parameter = model.parameter_by_id(self.mass_squared?).unwrap();
+        let zero = parameter.name == "ZERO"
+            || (parameter.nature == ParameterNature::Internal
+                && parameter.expression.as_ref().is_some_and(Atom::is_zero));
+        (!zero).then(|| Atom::var(symbol!(&format!("UFO::{}", parameter.name))))
     }
 
     /// Third weak-isospin component, derived in the convention Q = T3 + Y/2.
@@ -579,12 +621,14 @@ impl Particle {
             .map(|y| self.charge.clone() - y.clone() / Rational::from(2))
     }
 
-    /// Whether the model declares this particle's mass to be zero.
+    /// Whether the model declares this particle's mass to be zero (and no
+    /// non-zero squared mass, [`Particle::mass_squared`]).
     pub fn is_massless(&self, model: &Model) -> bool {
         let mass = model.parameter_by_id(self.mass).unwrap();
-        mass.name == "ZERO"
+        let zero_mass = mass.name == "ZERO"
             || (mass.nature == ParameterNature::Internal
-                && mass.expression.as_ref().is_some_and(Atom::is_zero))
+                && mass.expression.as_ref().is_some_and(Atom::is_zero));
+        zero_mass && self.declared_mass_squared(model).is_none()
     }
 
     /// How the shared physics renderer draws this particle's line.
@@ -1161,6 +1205,10 @@ impl Model {
                 } else {
                     indexes.parameters[&particle.mass]
                 },
+                mass_squared: particle
+                    .mass_squared
+                    .as_ref()
+                    .map(|name| indexes.parameters[name]),
                 width: indexes.parameters[&particle.width],
                 chemical_potential: particle.chemical_potential.as_ref().map(|name| {
                     if zero_parameters.contains(name) {
@@ -1622,6 +1670,9 @@ impl Model {
                     spin: particle.spin,
                     color: particle.color,
                     mass: self.parameters[particle.mass.index()].name.clone(),
+                    mass_squared: particle
+                        .mass_squared
+                        .map(|id| self.parameters[id.index()].name.clone()),
                     width: self.parameters[particle.width.index()].name.clone(),
                     chemical_potential: particle
                         .chemical_potential
@@ -3104,6 +3155,16 @@ fn validate_particles(
             &particle.width,
             parameters,
         )?;
+        if let Some(name) = &particle.mass_squared {
+            reference(
+                EntityKind::Particle,
+                &particle.name,
+                "mass_squared",
+                EntityKind::Parameter,
+                name,
+                parameters,
+            )?;
+        }
         if let Some(name) = &particle.chemical_potential {
             reference(
                 EntityKind::Particle,

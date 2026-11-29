@@ -279,11 +279,11 @@ impl crate::FeynmanDiagram {
             subgraph,
             |edge_id, edge| {
                 let particle = self.model.particle_by_id(edge.particle)?;
-                let mass = particle
-                    .symbolic_mass(&self.model)
+                let mass_squared = particle
+                    .symbolic_mass_squared(&self.model)
                     .replace(symbolica::symbol!("UFO::ZERO"))
                     .with(Atom::Zero);
-                Ok(symbols.denominator(edge_id, &mass.pow(2), dimension))
+                Ok(symbols.denominator(edge_id, &mass_squared, dimension))
             },
             |edge_id, edge| {
                 edge_powers

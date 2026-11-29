@@ -977,3 +977,63 @@ fn version_one_reader_semantics_of_wrappers_are_unchanged() {
     let structure = &model.lorentz_structure("VV_HAT").unwrap().structure;
     assert!(structure.contains_symbol(symbol!("UFO::Hat")));
 }
+
+#[test]
+fn declared_squared_masses_fix_the_line_and_must_agree_with_the_propagator() {
+    let mut value = example();
+    let mut parameter = value["parameters"][position(&value, "parameters", "gs")].clone();
+    parameter["name"] = json!("msq");
+    parameter["lhacode"] = json!([2]);
+    value["parameters"].as_array_mut().unwrap().push(parameter);
+    entry(&mut value, "particles", "G")["mass_squared"] = json!("msq");
+
+    // The propagator denominator (P^2) disagrees with the declared squared mass.
+    assert!(matches!(
+        validation_error(&value),
+        ModelValidationError::MassSquared { ref particle, .. } if particle == "G"
+    ));
+
+    entry(&mut value, "propagators", "G_prop")["denominator"] = json!("(P(idx(1,1)))^2-msq");
+    let model = load(&value).unwrap();
+    let gluon = model.particle("G").unwrap();
+    let msq = Atom::var(symbol!("UFO::msq"));
+    assert!(!gluon.is_massless(&model));
+    assert_eq!(gluon.symbolic_mass_squared(&model), msq);
+    assert_eq!(
+        gluon.symbolic_mass(&model),
+        msq.pow(Atom::num(1) / Atom::num(2))
+    );
+    let canonical = model.to_json().unwrap();
+    assert!(canonical.contains("\"mass_squared\":\"msq\""));
+    assert_eq!(
+        Model::from_json(&canonical).unwrap().to_json().unwrap(),
+        canonical
+    );
+
+    // An overall factor would make the squared mass ambiguous.
+    let mut scaled = value.clone();
+    entry(&mut scaled, "propagators", "G_prop")["denominator"] = json!("2*((P(idx(1,1)))^2-msq)");
+    assert!(matches!(
+        validation_error(&scaled),
+        ModelValidationError::MassSquared { .. }
+    ));
+
+    // A squared mass is declared only for a particle of mass ZERO.
+    let mut massive = value.clone();
+    entry(&mut massive, "particles", "G")["mass"] = json!("gs");
+    assert!(matches!(
+        validation_error(&massive),
+        ModelValidationError::MassSquared { .. }
+    ));
+
+    // A version-1 file keeps its version-1 meaning: the key is ignored.
+    let mut version_one = value;
+    version_one
+        .as_object_mut()
+        .unwrap()
+        .remove("schema_version");
+    entry(&mut version_one, "propagators", "G_prop")["denominator"] = json!("(P(idx(1,1)))^2");
+    let model = load(&version_one).unwrap();
+    let gluon = model.particle("G").unwrap();
+    assert!(gluon.mass_squared.is_none() && gluon.is_massless(&model));
+}
