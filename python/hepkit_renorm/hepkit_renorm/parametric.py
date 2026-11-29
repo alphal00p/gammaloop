@@ -415,16 +415,21 @@ def parametric_rows(fp: Fingerprinter, space: ParameterSpace, functionals: Seque
                     blocks: Sequence[tuple[tuple[str, ...], Samples]]) -> ParametricMatrix:
     """The fingerprints of ``functionals`` (columns) on the sample blocks (rows, in order) as a polynomial in the
     free parameters of ``space``. With flavour matrices the trace factors of classes without flavour legs are
-    evaluated per sample (:func:`hepkit_renorm.bases.flavour_factorised_values`, exactly ``fp.functional``)."""
+    evaluated per sample (:func:`hepkit_renorm.bases.flavour_factorised_values`, exactly ``fp.functional``), and a
+    block whose class the functional does not contain is zero without evaluation."""
     from .bases import flavour_factorised_values  # bases builds on this module
 
     n_rows = sum(s.n for _, s in blocks)
     terms: dict[Exponent, np.ndarray] = {}
     k = len(space)
     caches: list[dict[str, np.ndarray]] = [{} for _ in blocks]
+    keys = [tuple(sorted(leg.field for leg in s.legs)) for _, s in blocks]
     for j, f in enumerate(functionals):
         for e, part in space.expand(f).items():
-            col = (np.concatenate([flavour_factorised_values(fp, part, s, c) for (_, s), c in zip(blocks, caches)])
+            present = {tuple(sorted(c)) for c in part.leg_classes()}
+            col = (np.concatenate([flavour_factorised_values(fp, part, s, c) if key in present
+                                   else np.zeros(s.n, dtype=np.int64)
+                                   for (_, s), c, key in zip(blocks, caches, keys)])
                    if blocks else np.zeros(0, np.int64))
             if not np.any(col):
                 continue
