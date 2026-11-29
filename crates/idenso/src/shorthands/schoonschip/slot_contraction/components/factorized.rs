@@ -237,6 +237,85 @@ impl CoefficientSum {
     }
 }
 
+/// The exact sum of the small products `weight * monomial` reaching one
+/// frontier target, accumulated term by term instead of as a binned sum of
+/// polynomials. Exponent vectors are keyed without trailing zeros, so the
+/// growing shared map needs no re-layout; `finish` sorts them in Symbolica's
+/// lex order (slice order, which zero padding preserves) and drops cancelled
+/// terms. Its width and variable map are those the polynomial product and sum
+/// would have produced, so the result is the same canonical polynomial.
+struct SmallSum {
+    terms: FxMap<Vec<u32>, Rational>,
+    width: usize,
+    map: Arc<Vec<PolyVariable>>,
+}
+
+impl SmallSum {
+    fn new() -> Self {
+        Self {
+            terms: FxMap::default(),
+            width: 0,
+            map: Arc::new(Vec::new()),
+        }
+    }
+
+    fn push(&mut self, weight: &ScalarPolynomial, monomial: &ScalarPolynomial, scratch: &mut Vec<u32>) {
+        use symbolica::domains::RingOps;
+        // `&weight * &monomial` keeps the weight's map only for a constant
+        // monomial times a non-constant weight; otherwise the monomial's map,
+        // which every weight map is a prefix of.
+        let (width, map) = if !weight.is_constant() && monomial.is_constant() {
+            (weight.nvars(), weight.variables())
+        } else {
+            (monomial.nvars(), monomial.variables())
+        };
+        if width > self.width || self.terms.is_empty() && self.width == 0 {
+            self.width = width;
+            self.map = map.clone();
+        }
+        let (wn, mn) = (weight.nvars(), monomial.nvars());
+        for i in 0..weight.nterms() {
+            for j in 0..monomial.nterms() {
+                scratch.clear();
+                scratch.resize(wn.max(mn), 0);
+                for (entry, &exponent) in scratch.iter_mut().zip(&weight.exponents[i * wn..(i + 1) * wn]) {
+                    *entry = exponent;
+                }
+                for (entry, &exponent) in scratch.iter_mut().zip(&monomial.exponents[j * mn..(j + 1) * mn]) {
+                    *entry = entry.checked_add(exponent).expect("overflow in adding exponents");
+                }
+                let len = scratch.iter().rposition(|&e| e != 0).map_or(0, |p| p + 1);
+                let coefficient = Q.mul(&weight.coefficients[i], &monomial.coefficients[j]);
+                match self.terms.get_mut(&scratch[..len]) {
+                    Some(sum) => Q.add_assign(sum, &coefficient),
+                    None => {
+                        self.terms.insert(scratch[..len].to_vec(), coefficient);
+                    }
+                }
+            }
+        }
+    }
+
+    fn finish(self) -> ScalarPolynomial {
+        use symbolica::domains::Ring;
+        let mut entries = self
+            .terms
+            .into_iter()
+            .filter(|(_, coefficient)| !Q.is_zero(coefficient))
+            .collect::<Vec<_>>();
+        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let width = self.width;
+        let mut sum = ScalarPolynomial::new(&Q, Some(entries.len()), self.map);
+        let mut padded = vec![0u32; width];
+        for (exponents, coefficient) in entries {
+            padded.fill(0);
+            padded[..exponents.len()].copy_from_slice(&exponents);
+            sum.append_monomial_back(coefficient, &padded);
+        }
+        sum
+    }
+}
+
 /// Facts that certify scalar syntax: everything a contraction reports except
 /// a terminal polynomial with open ports, which certifies only its own root.
 fn scalar_facts(observed: &DomainObservations) -> bool {
@@ -2641,6 +2720,7 @@ impl<'a> ComponentSum<'a, '_> {
         let mut shared_exponents: Vec<(usize, u32)> = Vec::new();
         let mut composites: Vec<(usize, u32)> = Vec::new();
         let mut subtree_arguments: Vec<Argument<'a>> = Vec::new();
+        let mut product_scratch: Vec<u32> = Vec::new();
         #[cfg(feature = "reference-cases")]
         let mut emitted_bytes = 0usize;
         let mut scalar_variables: AHashMap<Atom, usize> = AHashMap::new();
@@ -2713,7 +2793,7 @@ impl<'a> ComponentSum<'a, '_> {
             // Every target state collects the scaled, shifted large source
             // states that reach it and the sum of its small products; one
             // merge per target then builds its coefficient.
-            let mut next: Vec<(Remaining<'a>, Vec<Contribution>, Option<CoefficientSum>)> =
+            let mut next: Vec<(Remaining<'a>, Vec<Contribution>, Option<SmallSum>)> =
                 Vec::new();
             let mut uses = vec![0usize; states.len()];
             for (origin, (remaining, weight)) in states.iter().enumerate() {
@@ -2922,15 +3002,10 @@ impl<'a> ComponentSum<'a, '_> {
                     if weight.nterms() < LAZY_SOURCE_TERMS {
                         // A small product is cheaper to form and fold now
                         // than to describe for the merge.
-                        let product = weight * &monomial;
-                        match &mut next[target].2 {
-                            Some(sum) => sum.push(
-                                product,
-                                #[cfg(feature = "reference-cases")]
-                                state_bytes.saturating_add(emitted_bytes.saturating_mul(2)),
-                            ),
-                            empty => *empty = Some(CoefficientSum::One(product)),
-                        }
+                        next[target]
+                            .2
+                            .get_or_insert_with(SmallSum::new)
+                            .push(weight, &monomial, &mut product_scratch);
                         continue;
                     }
                     uses[origin] += monomial.nterms();
@@ -2964,12 +3039,7 @@ impl<'a> ComponentSum<'a, '_> {
                 let surrounding_bytes = state_bytes
                     .saturating_add(next_bytes)
                     .saturating_add(emitted_bytes.saturating_mul(2));
-                let small = small.map(|sum| {
-                    sum.finish(
-                        #[cfg(feature = "reference-cases")]
-                        surrounding_bytes,
-                    )
-                });
+                let small = small.map(SmallSum::finish);
                 let weight = match small {
                     Some(small) if contributions.is_empty() => small,
                     small => {
