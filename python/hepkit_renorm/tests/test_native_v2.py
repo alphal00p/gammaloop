@@ -187,6 +187,12 @@ def test_native_fields(sm, tree2):
     assert (p["U"]["y_charge"], p["U"]["y_charge_right"]) == ("0", "4/3")
     assert (p["E~"]["y_charge"], p["E~"]["y_charge_right"]) == ("0", "2")
     assert p["H1"]["y_charge"] == "1" and "y_charge_right" not in p["H1"] and p["G"]["y_charge"] == "0"
+    # the Higgs doublet has no parameter for its mass: its lines carry the declared squared mass m2
+    assert {n for n, q in p.items() if "mass_squared" in q} == {"H1", "H1~", "H2", "H2~"}
+    assert (p["H1"]["mass"], p["H1"]["mass_squared"]) == ("ZERO", "m2")
+    assert {q["denominator"] for q in d["propagators"] if q["particle"].startswith("H")} == {
+        "(((P(idx(1,1)))^2+(-1)*m2))"
+    }
     assert (p["gh_G"]["statistics"], p["gh_G"]["ghost_number"], p["gh_G~"]["field_kind"]) == (
         "fermionic",
         1,
@@ -241,6 +247,8 @@ def test_loads_and_round_trips(tree2, hk2):
     d = tree2.data
     model = hk2.Model.from_json(tree2.json_string(None))
     assert model.schema_version == 2 and len(model.vertex_rules) == len(d["vertex_rules"])
+    higgs = model.particle("H1")  # massive lines from the declared squared mass (FeynKit never reads denominators)
+    assert not higgs.is_massless and "m2" in str(higgs.mass)
     canonical = model.to_json()
     assert hk2.Model.from_json(canonical).to_json() == canonical
     back = json.loads(canonical)
@@ -264,6 +272,7 @@ def test_loads_and_round_trips(tree2, hk2):
             "multiplet",
             "y_charge",
             "y_charge_right",
+            "mass_squared",
         ):
             default = {} if key == "representations" else None  # empty representations are omitted
             assert bp[name].get(key, default) == p.get(key, default), (name, key)

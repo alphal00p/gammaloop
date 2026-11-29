@@ -58,6 +58,9 @@ def toy_model(hepkit, kind: str, photon: str):
     doc = json.loads(SHIPPED.read_text())
     doc["particles"] = [p for p in doc["particles"] if p["name"] in {"B", "E", "E~"}]
     doc["propagators"] = [p for p in doc["propagators"] if p["particle"] in {"B", "E"}]
+    for p in doc["particles"]:
+        if p["name"] == "B" and photon != "massless":
+            p["mass_squared"] = "m2"  # the line mass FeynKit reads; the loader checks the denominator against it
     for p in doc["propagators"]:
         if p["particle"] == "B" and photon != "massless":
             p["denominator"] = "((P(idx(1,1)))^2+(-1)*m2)"

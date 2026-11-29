@@ -131,6 +131,9 @@ validated by a version-2 reader; the content is that of the v1 file with these d
   by the particle's field); ``y_charge`` / ``y_charge_right`` = ``2 q`` of the hypercharge factor (the unique
   U(1) factor, ``Q = T3 + Y/2`` in FeynKit, ``Q = T3 + Y`` in the package; the sterile partner of a chiral
   fermion has hypercharge 0); the electric ``charge`` stays 0 (unbroken phase).
+* A particle whose propagator has a mass term ``k^2 - X`` (the Higgs doublet, ``X = m2``) declares
+  ``mass_squared: X`` next to ``mass: ZERO``: FeynKit builds lines from the particle's (squared) mass only, and its
+  loader checks the denominator against the declaration.
 * ``operators``: one per store entry, with ``name``, ``loop_order``, ``role``, ``description``, the rules naming
   it and, when :attr:`WriterOptions.operators` gives one, a ``definition``.
 * Everything else the writer records (the reverse map, the conventions, the ``eps`` powers of each entry, the
@@ -1166,6 +1169,7 @@ class _Writer:
         self.vertices: list[dict] = []
         self.reverse = ReverseMap()
         self.used_orders: dict[str, dict] = {}
+        self.mass_squared: dict[str, str] = {}  # particle -> squared-mass parameter (format version 2)
         self.symbol_values = []
         for name, sym in self.table.items():
             if sym.kind in ("regulator", "constant", "symbol"):
@@ -1188,6 +1192,8 @@ class _Writer:
         self.layout = _layout(model, written, props, self.native)
         particles = self.particles()
         prop_json = self.propagators(props)
+        if self.v2:
+            particles = [self.with_mass_squared(rec) for rec in particles]
         for entry in self.entries:
             for cls in self.vertex_classes(entry):
                 self.vertex_class(entry, cls)
@@ -1281,15 +1287,56 @@ class _Writer:
             strings = {False: self.propagator_strings(prop, False)}
             if lay.partner[name] != name:
                 strings[True] = self.propagator_strings(prop, True)
+            squared = self.squared_mass(prop) if self.v2 else None
             for comps in lay.components(name):
                 for rev, (num, den) in strings.items():
                     particle = lay.particle_name(lay.partner[name] if rev else name, comps)
+                    if squared is not None:
+                        self.mass_squared[particle] = squared
                     pname = f"{particle}_prop"
                     out.append({"name": pname, "particle": particle, "numerator": num, "denominator": den})
                     self.reverse.propagators[pname] = PropagatorRecord(pname, particle, prop.fields, rev)
         return out
 
+    def with_mass_squared(self, rec: dict) -> dict:
+        """Format version 2: the particle record with ``mass_squared`` after ``mass`` when its propagator has a mass
+        term (:meth:`squared_mass`)."""
+        if rec["name"] not in self.mass_squared:
+            return rec
+        out = {}
+        for key, value in rec.items():
+            out[key] = value
+            if key == "mass":
+                out["mass_squared"] = self.mass_squared[rec["name"]]
+        return out
+
+    def squared_mass(self, prop) -> str | None:
+        """The squared-mass parameter ``X`` of a propagator ``i N / (k^2 - X)`` with ``X != 0`` (the Higgs doublet:
+        ``X = m2``), ``None`` for a massless line. FeynKit builds every line from the particle's (squared) mass and
+        never reads the denominator, so a version-2 file declares ``X`` as the particle's ``mass_squared`` (its loader
+        checks that the denominator is ``P^2 - X``). ``X`` must be a single parameter: the package has no other mass
+        terms."""
+        _, den, _ = self.propagator_parts(prop, False)
+        if len(den) != 1 or den[0][1] != 1:
+            raise NotImplementedError(f"propagator denominator of {prop.fields} is not a single k^2 - X")
+        base = den[0][0].expand()
+        k2 = base.coefficient(tn.sp(0, 0))
+        constant = base.replace(tn.sp(0, 0), 0).expand()
+        if constant == Expression.num(0):
+            return None
+        mass = (-constant / k2).expand()
+        text = _scalar_string(mass, self.table)
+        if mass.get_type() != AtomType.Var or not text.isidentifier():
+            raise NotImplementedError(f"the squared mass {text} of {prop.fields} is not a parameter")
+        return text
+
     def propagator_strings(self, prop, reverse: bool) -> tuple[str, str]:
+        num, den, index = self.propagator_parts(prop, reverse)
+        return self.numerator_string(num.expand(), index), self.denominator_string(den)
+
+    def propagator_parts(self, prop, reverse: bool) -> tuple[Expression, list[tuple[Expression, Fraction]], dict]:
+        """Numerator, denominator factors ``(base, power)`` (``k^2 - m^2`` rather than ``m^2 - k^2``) and leg index of
+        a propagator written for its particle (``reverse``: the antiparticle)."""
         table = self.model.fields
         x, y = prop.fields
         lx, ly = prop.labels
@@ -1318,7 +1365,7 @@ class _Writer:
             c = den[0][0].expand().coefficient(tn.sp(0, 0))
             if c.get_type() == AtomType.Num and complex_rational(c)[0] < 0:
                 num, den = -num, [(-den[0][0], 1)]
-        return self.numerator_string(num.expand(), index), self.denominator_string(den)
+        return num, den, index
 
     def numerator_string(self, expr: Expression, index: Mapping[str, str]) -> str:
         """Propagator numerator: a sum of numbers x symbols x structures."""
