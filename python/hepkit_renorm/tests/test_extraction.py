@@ -33,7 +33,7 @@ import written_model_support as wms
 
 pytestmark = pytest.mark.requires_licence
 
-SHIPPED = Path(__file__).parents[3] / "assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json"
+SHIPPED = Path(__file__).parents[1] / "models/generated/sm_one_family_bmhv.json"
 
 
 @pytest.fixture(scope="module")

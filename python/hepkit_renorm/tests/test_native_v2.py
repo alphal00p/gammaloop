@@ -445,14 +445,11 @@ open(sys.argv[2], "w").write(json.dumps(written.data))
 @pytest.mark.slow
 @pytest.mark.requires_licence
 def test_shipped_model_is_current(tmp_path):
-    """The shipped ``assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json`` (the driver's ``--schema v2``
-    file, README "The shipped model") equals the writer's output from the stored order store, up to the operator
-    definitions and coefficients that only a run provides; regenerate it when this fails. The writer runs in a fresh
-    process: the factor order of the printed expressions follows Symbolica's symbol order, which depends on what the
-    process wrote before (the version-2 tree model of the other tests reorders them)."""
-    shipped = Path(__file__).parents[3] / "assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json"
-    if not shipped.exists():
-        pytest.skip("the shipped model is outside this checkout")
+    """The generated ``models/generated/sm_one_family_bmhv.json`` (the driver's ``--schema v2`` file, README
+    "Generated models") equals the writer's output from the stored order store, up to the operator definitions and
+    coefficients that only a run provides; regenerate it (``models/generated/regenerate.py``) when this fails. The
+    writer runs in a fresh process (not needed since version-2 files print in a canonical order, kept as a guard)."""
+    shipped = Path(__file__).parents[1] / "models/generated/sm_one_family_bmhv.json"
     data = json.loads(shipped.read_text())
     package = Path(__file__).parent.parent
     output = tmp_path / "renormalised_v2.json"
