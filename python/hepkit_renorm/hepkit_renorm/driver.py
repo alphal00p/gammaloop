@@ -781,6 +781,11 @@ def renormalise(spec: Model | str | os.PathLike, options: RunOptions | None = No
     model = resolve_model(spec)
     if options.mass_basis and not model.flavour_matrices:
         raise RunOptionsError(f"the mass basis needs flavour matrices; {model.name} has none")
+    if options.mass_basis:
+        try:
+            mass_basis(model)
+        except NotImplementedError as exc:
+            raise RunOptionsError(f"no mass basis for {model.name}: {exc}") from exc
     if options.reference is not None and not model.flavour_matrices:
         raise RunOptionsError(f"a one-generation reference needs a model with flavour matrices; {model.name} has "
                               "none")

@@ -24,6 +24,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -73,6 +74,45 @@ def test_flavour_options_are_refused_without_flavour(tmp_path):
     assert not any(tmp_path.iterdir())  # refused before any computation
     assert main(["sm_one_family", "-o", str(tmp_path / "c"), "--mass-basis", "-q"]) == 2
     assert not (tmp_path / "c").exists()
+
+
+def test_mass_basis_is_refused_when_it_is_not_implemented(tmp_path):
+    """Two flavour matrices on one column multiplet (output.mass_basis raises NotImplementedError): the option is
+    refused before any computation, not at the tree model step of a started run (stage D review)."""
+    spec = tomllib.loads(TWO_ON_ONE_COLUMN)
+    model = model_from_dict(spec)
+    with pytest.raises(RunOptionsError, match="no mass basis"):
+        renormalise(model, RunOptions(output=tmp_path / "a", mass_basis=True))
+    assert not any(tmp_path.iterdir())
+
+
+TWO_ON_ONE_COLUMN = """name = "two_on_one_column"
+generations = 2
+[gauge]
+X = { group = "U(1)", coupling = "e" }
+[fermions]
+L = { chirality = "L", X = "0" }
+N = { chirality = "L", X = "0" }
+A = { chirality = "R", X = "1" }
+[scalars]
+phi = { complex = true, X = "-1" }
+[parameters]
+y_a = { flavour = true, real = false }
+y_c = { flavour = true, real = false }
+[[yukawa]]
+coupling = "y_a"
+fermion_bar = "L"
+scalar = "phi"
+fermion = "A"
+[[yukawa]]
+coupling = "y_c"
+fermion_bar = "N"
+scalar = "phi"
+fermion = "A"
+[gauge_fixing]
+kind = "linear_covariant"
+xi = "xi"
+"""
 
 
 # ---------------------------------------------------------------------------------------------- toy (slow)
