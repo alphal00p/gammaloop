@@ -22,6 +22,12 @@
 //! [`P_ROUTE_SWITCHES`] out; the effective setting is recorded in every stage
 //! d) record ([`crate::p_integral::stages::ReduceStats::p_route`]).
 //!
+//! The same holds for RustRed c69ef8ad9e's `RUSTRED_MODULAR_POLY_SAMPLED_ABOVE`
+//! (`off`/`0`: never replay a polynomial lift sampled, `n`: above `n` factors;
+//! unset: RustRed's default 128), the escape hatch for the sampled replay's
+//! memory: byte-identical results, no vakint default; an explicit value is
+//! recorded in the stage d) record.
+//!
 //! [`PLibrary::set_route_canonicalization`]: rustred::propagator::library::PLibrary::set_route_canonicalization
 
 use std::sync::OnceLock;
@@ -32,8 +38,12 @@ use rustred::propagator::library::PLibrary;
 pub const RUSTRED_P_ORBIT_ROUTES: &str = "RUSTRED_P_ORBIT_ROUTES";
 /// RustRed's switch of the staged route transport.
 pub const RUSTRED_P_ROUTE_STAGED: &str = "RUSTRED_P_ROUTE_STAGED";
-/// The RustRed p route switches vakint defaults (module documentation).
-pub const P_ROUTE_SWITCHES: [&str; 2] = [RUSTRED_P_ORBIT_ROUTES, RUSTRED_P_ROUTE_STAGED];
+/// RustRed's threshold of the sampled replay of polynomial lifts.
+pub const RUSTRED_MODULAR_POLY_SAMPLED_ABOVE: &str = "RUSTRED_MODULAR_POLY_SAMPLED_ABOVE";
+/// The value-neutral RustRed switches vakint defaults or records (module
+/// documentation): never part of an environment digest.
+pub const P_ROUTE_SWITCHES: [&str; 3] =
+    [RUSTRED_P_ORBIT_ROUTES, RUSTRED_P_ROUTE_STAGED, RUSTRED_MODULAR_POLY_SAMPLED_ABOVE];
 
 /// The route switches of this process: what vakint applies to its p
 /// libraries, and whether each came from an explicit variable.
@@ -114,14 +124,20 @@ pub(crate) fn apply(library: &PLibrary) {
 }
 
 /// The record line of the route `library` reduces with: its Route-key
-/// canonicalisation as set now and the process's staged transport.
+/// canonicalisation as set now, the process's staged transport and, when set
+/// explicitly, the sampled-replay threshold (` sampled_above=<value>(env)`).
 pub(crate) fn record_line(library: &PLibrary) -> String {
+    static SAMPLED_ABOVE: OnceLock<Option<String>> = OnceLock::new();
     let route = p_route();
-    PRoute {
+    let line = PRoute {
         orbit_routes: library.route_canonicalization(),
         ..route
     }
-    .line()
+    .line();
+    match SAMPLED_ABOVE.get_or_init(|| explicit(RUSTRED_MODULAR_POLY_SAMPLED_ABOVE)) {
+        Some(value) => format!("{line} sampled_above={value}(env)"),
+        None => line,
+    }
 }
 
 #[cfg(test)]
