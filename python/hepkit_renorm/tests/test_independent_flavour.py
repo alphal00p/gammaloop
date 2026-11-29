@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 import os
 from fractions import Fraction
 from pathlib import Path
@@ -911,6 +912,24 @@ def _sm3_dir() -> Path:
     return Path(given)
 
 
+_WRAPPED = re.compile(r"(Bar|Hat)\(((?:idx|dummy)\([^()]*\))\)")
+
+
+def _written_document(path: Path) -> dict:
+    """A written model file as this module's UFO reader reads it: a file in format version 2 is shown in the
+    version-1 encoding of the same content (reverse map at the top level; ``Bar(i)`` / ``Hat(i)`` wrappers as the
+    markers ``bmhv::bar(i)`` / ``bmhv::hat(i)``), so that both versions of the writer are checked by one reader."""
+    doc = json.loads(path.read_text())
+    if doc.get("schema_version") != 2:
+        return doc
+    doc["hepkit_renorm"] = doc["extensions"]["hepkit_renorm"]
+    for rec in doc["lorentz_structures"]:
+        marks = dict.fromkeys(_WRAPPED.findall(rec["structure"]))
+        body = _WRAPPED.sub(lambda m: m.group(2), rec["structure"])
+        rec["structure"] = "*".join([body] + [f"bmhv::{kind.lower()}({ix})" for kind, ix in marks])
+    return doc
+
+
 @pytest.mark.slow
 def test_written_model_against_the_store(run_data, sm3):
     """The general-matrix model ``sm_renormalised.json`` (own UFO reader) against the store, component by
@@ -919,7 +938,7 @@ def test_written_model_against_the_store(run_data, sm3):
 
     d = _sm3_dir()
     _, store, _ = run_data
-    doc = json.loads((d / "sm_renormalised.json").read_text())
+    doc = _written_document(d / "sm_renormalised.json")
     pt = FlavourPoint(sm3, 6, 91)
     pt.params["iu"] = IU
     for n in MATRICES:
@@ -948,7 +967,7 @@ def test_written_mass_basis_model_against_the_store(run_data, sm3):
 
     d = _sm3_dir()
     _, store, _ = run_data
-    doc = json.loads((d / "sm_renormalised_mass_basis.json").read_text())
+    doc = _written_document(d / "sm_renormalised_mass_basis.json")
     sc, V, Vc, e, ec = _ckm(Fraction(1, 3), Fraction(2, 7), Fraction(1, 5), Fraction(3), Fraction(2))
     assert np.array_equal(mm(V, Vc.T), eye(3))                    # unitary
     pt = FlavourPoint(sm3, 6, 92)
