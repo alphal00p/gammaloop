@@ -15,11 +15,14 @@ use idenso::{
 #[cfg(test)]
 use linnet::half_edge::subgraph::SubGraphLike;
 use linnet::half_edge::{
-    involution::EdgeIndex,
+    involution::{EdgeIndex, Flow},
     subgraph::{Inclusion, InternalSubGraph, SuBitGraph, SubSetLike, SubSetOps},
 };
 use serde::{Deserialize, Serialize};
-use spenso::structure::IndexedStructure;
+use spenso::structure::{
+    IndexedStructure,
+    slot::{DummyAind, IsAbstractSlot},
+};
 use symbolica::{
     atom::{AtomCore, AtomView},
     prelude::*,
@@ -30,12 +33,13 @@ use crate::{
     debug_tags,
     graph::{FourDDenominator, Graph, LMBext, LoopMomentumBasis},
     momentum::sample::LoopIndex,
-    numerator::{symbolica_ext::NumeratorAtomExt, ufo::UFO},
+    numerator::{aind::Aind, symbolica_ext::NumeratorAtomExt, ufo::UFO},
     utils::{GS, W_},
     uv::{
         ApproximationType, UltravioletGraph,
         approx::{ForestNodeLike, Rooted, UVCtx, integrated::IntegratedCts},
         marker::{UvMarker, UvOperation},
+        uv_graph::UVE,
     },
 };
 use three_dimensional_reps::MomentumSignature;
@@ -65,6 +69,8 @@ pub(crate) enum Local4dBranch {
     S,
     #[serde(rename = "US")]
     US,
+    O,
+    UO,
     Combined,
 }
 
@@ -80,11 +86,19 @@ pub(crate) struct Local4dBranchProvenance {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FourDSector {
     pub(crate) atom: SymbolicTensor<IndexedStructure>,
+    /// Signed input to the analytic scheme correction. OS keeps its physical
+    /// on-shell branch local and integrates only the single-scale UV remainder;
+    /// a certified enclosing QCD soft operation likewise omits its zero integral.
+    /// Enclosing operators still act on the complete `atom`.
+    scheme_integrand: Option<SymbolicTensor<IndexedStructure>>,
     /// A nonzero S branch occurred in this contribution's ancestry. Retained
     /// soft coordinates require canonical routing and restrict supported parent
     /// schemes, even after later cancellations. Parent operators act once on `atom`;
     /// ordinary-scheme comparisons are constructed independently in tests.
     has_soft_ancestry: bool,
+    /// A completed OS operation retains component-owned fixed points, even
+    /// when its current vacuum projection no longer contains a point symbol.
+    has_on_shell_ancestry: bool,
     /// Loop generators fixed by completed Taylor operations. Containing
     /// operations extend this basis without redefining its coordinates.
     /// Boundary momenta remain routed dependencies in `atom`, not generators.
@@ -106,6 +120,7 @@ struct FourDSectors {
     recursive_completion: Vec<FourDSector>,
     atom: SymbolicTensor<IndexedStructure>,
     has_soft_ancestry: bool,
+    has_on_shell_ancestry: bool,
     inherited_loop_edges: Vec<EdgeIndex>,
     provenance_components: Vec<Local4dComponentProvenance>,
     provenance_branches: Vec<Local4dBranchProvenance>,
@@ -160,12 +175,232 @@ pub(crate) struct CanonicalUvTerm {
     /// Aligned with `source_witness`; sign means raw momentum = sign * class
     /// momentum. None denotes a residual or component-loop-independent factor.
     pub(crate) source_classes: Vec<Option<(UvDenominatorClassId, i32)>>,
+    /// Component-owned fixed crown coordinates, applied only while emitting
+    /// each exact source's values, before composition with live spectators.
+    pub(crate) on_shell_points: Vec<OnShellProjectionPoint>,
 }
 
 type CanonicalUvAlgebraKey = (
     BTreeMap<UvDenominatorClassId, usize>,
     Vec<(EdgeIndex, Atom, Atom, Atom)>,
+    Vec<OnShellProjectionPoint>,
 );
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct OnShellProjectionPoint {
+    pub(crate) component: usize,
+    /// Physical point ownership and its source-crown chart coordinate are
+    /// distinct when the incoming line is the dependent external.
+    edge: EdgeIndex,
+    coordinate: EdgeIndex,
+    coordinate_sign: i32,
+    mass: Atom,
+    velocity: [Atom; 4],
+    source_edges: BTreeSet<EdgeIndex>,
+}
+
+impl OnShellProjectionPoint {
+    fn lift(&self, atom: &Atom, indexed: bool) -> Atom {
+        atom.replace_map(|view, _, output| {
+            if let AtomView::Fun(momentum) = view
+                && momentum.get_symbol() == GS.emr_mom
+                && momentum.get_nargs() > 0
+                && GS
+                    .uv_momentum_provenance_data(momentum.get(0))
+                    .is_some_and(|(owner, _, _)| !self.source_edges.contains(&owner))
+            {
+                **output = view.to_owned();
+                return;
+            }
+            if let AtomView::Fun(point) = view
+                && point.get_symbol() == GS.os_mom
+                && (point.get_nargs() == 6 || indexed && point.get_nargs() == 7)
+                && usize::try_from(point.get(0)).ok() == Some(usize::from(self.edge))
+                && point.get(1) == self.mass.as_view()
+                && (0..4)
+                    .all(|component| point.get(component + 2) == self.velocity[component].as_view())
+            {
+                let mut momentum =
+                    FunctionBuilder::new(GS.emr_mom).add_arg(usize::from(self.coordinate));
+                for index in point.iter().skip(6) {
+                    momentum = momentum.add_arg(index);
+                }
+                **output = Atom::num(self.coordinate_sign) * momentum.finish();
+            }
+        })
+    }
+
+    fn restore(&self, atom: &Atom) -> Atom {
+        atom.replace_map(|view, _, output| {
+            let AtomView::Fun(momentum) = view else {
+                return;
+            };
+            if momentum.get_symbol() == GS.emr_mom
+                && momentum.get_nargs() > 0
+                && GS
+                    .uv_momentum_provenance_data(momentum.get(0))
+                    .is_some_and(|(owner, _, _)| !self.source_edges.contains(&owner))
+            {
+                **output = view.to_owned();
+                return;
+            }
+            if momentum.get_nargs() == 0
+                || usize::try_from(momentum.get(0)).ok() != Some(usize::from(self.coordinate))
+            {
+                return;
+            }
+            if momentum.get_symbol() == GS.emr_vec && momentum.get_nargs() == 2 {
+                let spatial = Atom::add_many((1..4).map(|component| {
+                    &self.velocity[component]
+                        * function!(GS.delta_vec, GS.cind(component), momentum.get(1))
+                }));
+                **output = Atom::num(self.coordinate_sign) * &self.mass * spatial;
+            } else if momentum.get_symbol() == GS.emr_mom {
+                let point = GS.on_shell_momentum(self.edge, &self.mass, &self.velocity);
+                let indices = momentum
+                    .iter()
+                    .skip(1)
+                    .map(|index| index.to_owned())
+                    .collect::<Vec<_>>();
+                **output = Atom::num(self.coordinate_sign) * GS.indexed_momentum(&point, &indices);
+            }
+        })
+    }
+
+    pub(crate) fn bind(&self, atom: &Atom) -> Atom {
+        GS.resolve_os_momenta(&self.restore(atom))
+    }
+
+    pub(crate) fn binding(&self) -> (EdgeIndex, Atom) {
+        (
+            self.coordinate,
+            Atom::num(self.coordinate_sign)
+                * GS.on_shell_momentum(self.edge, &self.mass, &self.velocity),
+        )
+    }
+}
+
+impl FourDTerm {
+    /// Introduce formal source-crown coordinates only in the projection
+    /// copy. The exact inverse proves that neither a physical external vector
+    /// nor a denominator prescription was accidentally replaced.
+    fn project_on_shell_points(
+        &mut self,
+        graph: &Graph,
+        components: &[(SuBitGraph, SuBitGraph, LoopMomentumBasis)],
+    ) -> Result<Vec<OnShellProjectionPoint>> {
+        let mut points = BTreeSet::new();
+        for denominator in &self.denominators {
+            let component = components
+                .iter()
+                .position(|(owners, _, _)| owners.includes(&graph[&denominator.source_edge].1));
+            let _ = denominator.momentum.replace_map(|view, _, _| {
+                if let AtomView::Fun(point) = view
+                    && point.get_symbol() == GS.os_mom
+                    && point.get_nargs() == 6
+                    && let Ok(edge) = usize::try_from(point.get(0))
+                {
+                    let velocity =
+                        std::array::from_fn(|component| point.get(component + 2).to_owned());
+                    points.insert((
+                        component,
+                        EdgeIndex(edge),
+                        point.get(1).to_owned(),
+                        velocity,
+                    ));
+                }
+            });
+        }
+        let mut bindings = Vec::<OnShellProjectionPoint>::new();
+        for (component, edge, mass, velocity) in points {
+            let component = component
+                .ok_or_else(|| eyre!("OS denominator point has no active component owner"))?;
+            let (owners, source_scope, lmb) = &components[component];
+            if !lmb.ext_edges.contains(&edge) {
+                return Err(eyre!(
+                    "OS point must name its owning component's crown coordinate"
+                ));
+            }
+            if bindings
+                .iter()
+                .any(|point| point.component == component && point.edge == edge)
+            {
+                return Err(eyre!(
+                    "one component assigns conflicting values to an OS point"
+                ));
+            }
+            let source_edges = graph
+                .paired_edges(owners)
+                .into_iter()
+                .collect::<BTreeSet<_>>();
+            let crown_edges = graph
+                .dummy_stripped_external_flows_of(source_scope)
+                .included_iter()
+                .map(|hedge| graph[&hedge])
+                .collect::<BTreeSet<_>>();
+            let physical_point = &graph.loop_momentum_basis.edge_signatures[edge];
+            let coordinates = lmb
+                .ext_edges
+                .iter_enumerated()
+                .filter_map(|(external, candidate)| {
+                    let physical = &graph.loop_momentum_basis.edge_signatures[*candidate];
+                    (crown_edges.contains(candidate)
+                        && source_edges
+                            .iter()
+                            .any(|owner| lmb.edge_signatures[*owner].external[external].is_sign())
+                        && physical.equality_up_to_sign(physical_point))
+                    .then_some((*candidate, if physical == physical_point { 1 } else { -1 }))
+                })
+                .collect::<Vec<_>>();
+            let [(coordinate, coordinate_sign)] = coordinates.as_slice() else {
+                return Err(eyre!(
+                    "OS point owner {edge} requires one certified active source-crown coordinate, found {coordinates:?}"
+                ));
+            };
+            let point = OnShellProjectionPoint {
+                component,
+                edge,
+                coordinate: *coordinate,
+                coordinate_sign: *coordinate_sign,
+                mass,
+                velocity,
+                source_edges,
+            };
+            let lifted = point.lift(self.numerator.expression(), false);
+            let restored = point.restore(&lifted);
+            if restored != *self.numerator.expression() {
+                debug_tags!(#uv, #local, #four_d, #trace;
+                    stage = "os_point_numerator_certificate",
+                    component, point_owner = %edge, source_coordinate = %coordinate,
+                    file.source = %self.numerator.expression().to_plain_string(),
+                    file.lifted = %lifted.to_plain_string(),
+                    file.restored = %restored.to_plain_string(),
+                    "OS numerator point-binding certificate failed"
+                );
+                return Err(eyre!(
+                    "OS numerator point-binding certificate failed for component {component}, point owner {edge}, source coordinate {coordinate}"
+                ));
+            }
+            self.numerator = self.numerator.with_checked_expression(lifted)?;
+            for denominator in &mut self.denominators {
+                if !point.source_edges.contains(&denominator.source_edge) {
+                    continue;
+                }
+                let momentum = point.lift(&denominator.momentum, true);
+                let polynomial = point.lift(&denominator.full_expr, true);
+                if point.restore(&momentum) != denominator.momentum
+                    || point.restore(&polynomial) != denominator.full_expr
+                {
+                    return Err(eyre!("OS denominator point-binding certificate failed"));
+                }
+                denominator.momentum = momentum;
+                denominator.full_expr = polynomial;
+            }
+            bindings.push(point);
+        }
+        Ok(bindings)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct UvDenominatorClassKey {
@@ -293,9 +528,22 @@ impl CanonicalUvDenominatorClass {
 }
 
 impl FourDSector {
+    pub(crate) fn integration_atom(&self) -> &SymbolicTensor<IndexedStructure> {
+        self.scheme_integrand.as_ref().unwrap_or(&self.atom)
+    }
+
+    pub(crate) fn with_scheme_integrand(mut self, atom: SymbolicTensor<IndexedStructure>) -> Self {
+        self.scheme_integrand = Some(atom);
+        self
+    }
+
     pub(crate) fn accounted_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.atom.expression().as_view().get_byte_size()
+            + self
+                .scheme_integrand
+                .as_ref()
+                .map_or(0, |atom| atom.expression().as_view().get_byte_size())
             + self.inherited_loop_edges.capacity() * std::mem::size_of::<EdgeIndex>()
             + self.provenance_components.capacity()
                 * std::mem::size_of::<Local4dComponentProvenance>()
@@ -358,6 +606,8 @@ impl FourDSector {
         inherited_loop_edges.dedup();
         Self {
             has_soft_ancestry: false,
+            has_on_shell_ancestry: false,
+            scheme_integrand: None,
             atom,
             active_components,
             frozen_lmbs,
@@ -384,7 +634,15 @@ impl FourDSector {
     /// Normalize only a projection-owned copy, with class membership resolved
     /// separately in each rational term and independent component frame.
     pub(crate) fn canonical_projection(&self, graph: &Graph) -> Result<CanonicalUvSector> {
-        let terms = self.physical_terms()?;
+        let mut terms = self.physical_terms()?;
+        let source_numerators = terms
+            .iter()
+            .map(|term| term.numerator.clone())
+            .collect::<Vec<_>>();
+        let on_shell_points = terms
+            .iter_mut()
+            .map(|term| term.project_on_shell_points(graph, &self.active_components))
+            .collect::<Result<Vec<_>>>()?;
         let mut classes = BTreeMap::<UvDenominatorClassKey, BTreeSet<EdgeIndex>>::new();
         let mut term_keys = Vec::with_capacity(terms.len());
         for term in &terms {
@@ -466,7 +724,12 @@ impl FourDSector {
             active_components: self.active_components.clone(),
             frozen_lmbs: self.frozen_lmbs.clone(),
         };
-        for (term, keys) in terms.into_iter().zip(term_keys) {
+        for (((term, keys), on_shell_points), source_numerator) in terms
+            .into_iter()
+            .zip(term_keys)
+            .zip(on_shell_points)
+            .zip(source_numerators)
+        {
             let source_classes = keys
                 .into_iter()
                 .map(|key| key.map(|(key, sign)| (ids[&key], sign)))
@@ -476,15 +739,21 @@ impl FourDSector {
                 *powers.entry(*class).or_default() += 1;
             }
             let mut term = CanonicalUvTerm {
-                source_numerator: term.numerator.clone(),
+                source_numerator,
                 numerator: term.numerator,
                 powers,
                 source_witness: term.denominators,
                 source_classes,
+                on_shell_points,
             };
-            let neutral = canonical.neutral_numerator(&term.numerator, graph)?;
+            let neutral = canonical.neutral_numerator(
+                &term.source_numerator,
+                graph,
+                &term.on_shell_points,
+            )?;
             term.numerator = canonical.normalize_numerator(&term.numerator, &term, graph)?;
-            let projected_neutral = canonical.neutral_numerator(&term.numerator, graph)?;
+            let projected_neutral =
+                canonical.neutral_numerator(&term.numerator, graph, &term.on_shell_points)?;
             // A signed linear momentum can acquire a factored minus sign at
             // this boundary. Normalize each operand independently only when
             // their structural forms differ. The shared compact owner also
@@ -495,8 +764,8 @@ impl FourDSector {
                     != neutral.expression().collect_compact_factors()
             {
                 crate::debug_tags!(#generation, #uv, #local, #four_d, #trace;
-                    file.source_numerator = %neutral.expression(),
-                    file.projected_numerator = %projected_neutral.expression(),
+                    file.source_numerator = %neutral.expression().to_canonical_string(),
+                    file.projected_numerator = %projected_neutral.expression().to_canonical_string(),
                     "Canonical UV numerator certificate failed"
                 );
                 return Err(eyre!(
@@ -507,8 +776,13 @@ impl FourDSector {
         }
         canonical.merge_terms()?;
         for term in &canonical.terms {
-            let projected_neutral = canonical.neutral_numerator(&term.numerator, graph)?;
-            let neutral = canonical.neutral_numerator(&term.source_numerator, graph)?;
+            let projected_neutral =
+                canonical.neutral_numerator(&term.numerator, graph, &term.on_shell_points)?;
+            let neutral = canonical.neutral_numerator(
+                &term.source_numerator,
+                graph,
+                &term.on_shell_points,
+            )?;
             if !projected_neutral.same_value(&neutral)
                 && projected_neutral.expression().collect_compact_factors()
                     != neutral.expression().collect_compact_factors()
@@ -532,6 +806,21 @@ impl CanonicalUvSector {
                 .map(|term| {
                     term.numerator.expression().as_view().get_byte_size()
                         + term.source_numerator.expression().as_view().get_byte_size()
+                        + term.on_shell_points.capacity()
+                            * std::mem::size_of::<OnShellProjectionPoint>()
+                        + term
+                            .on_shell_points
+                            .iter()
+                            .map(|point| {
+                                point.mass.as_view().get_byte_size()
+                                    + point
+                                        .velocity
+                                        .iter()
+                                        .map(|value| value.as_view().get_byte_size())
+                                        .sum::<usize>()
+                                    + point.source_edges.len() * 32
+                            })
+                            .sum::<usize>()
                         + term.powers.len() * 64
                         + term.source_witness.capacity() * std::mem::size_of::<FourDDenominator>()
                         + term
@@ -579,9 +868,17 @@ impl CanonicalUvSector {
         &self,
         atom: &SymbolicTensor<IndexedStructure>,
         graph: &Graph,
+        points: &[OnShellProjectionPoint],
     ) -> Result<SymbolicTensor<IndexedStructure>> {
+        let bind = |component: usize, atom: Atom| {
+            points
+                .iter()
+                .filter(|point| point.component == component)
+                .fold(atom, |atom, point| point.bind(&atom))
+        };
         let mut error = None;
-        let result = atom.expression().replace_map(|view, _, output| {
+        let expression = GS.resolve_os_momenta(atom.expression());
+        let result = expression.replace_map(|view, _, output| {
             let AtomView::Fun(momentum) = view else {
                 return;
             };
@@ -595,7 +892,7 @@ impl CanonicalUvSector {
                 .collect::<Vec<_>>();
             if let Some(class) = GS.uv_class_data(momentum.get(0)) {
                 if let Some(class) = self.classes.get(class.0) {
-                    **output = class.momentum_with_indices(&indices);
+                    **output = bind(class.component, class.momentum_with_indices(&indices));
                 } else {
                     error = Some(eyre!(
                         "canonical UV numerator refers to an unknown class {}",
@@ -613,11 +910,19 @@ impl CanonicalUvSector {
             let components = self
                 .active_components
                 .iter()
-                .filter(|(owners, _, _)| owners.includes(&graph[&owner].1))
+                .enumerate()
+                .filter(|(_, (owners, _, _))| owners.includes(&graph[&owner].1))
                 .collect::<Vec<_>>();
-            let [(_, _, lmb)] = components.as_slice() else {
+            let [(component, (_, _, lmb))] = components.as_slice() else {
+                if role == UvMomentumProvenanceRole::PhysicalSourceFixed {
+                    **output = GS.indexed_momentum(&hard, &indices);
+                }
                 return;
             };
+            let hard = points
+                .iter()
+                .filter(|point| point.component == *component)
+                .fold(hard, |hard, point| point.lift(&hard, true));
             let descriptor = FourDDenominator {
                 source_edge: owner,
                 momentum: hard,
@@ -626,9 +931,12 @@ impl CanonicalUvSector {
             };
             match descriptor.momentum_signature_in_lmb(lmb, true) {
                 Ok(signature) => {
-                    **output = GS.indexed_momentum(
-                        &CanonicalUvDenominatorClass::momentum(&signature, lmb),
-                        &indices,
+                    **output = bind(
+                        *component,
+                        GS.indexed_momentum(
+                            &CanonicalUvDenominatorClass::momentum(&signature, lmb),
+                            &indices,
+                        ),
                     )
                 }
                 Err(err) => error = Some(err.into()),
@@ -662,7 +970,7 @@ impl CanonicalUvSector {
                     full_expr,
                 };
                 match descriptor.polynomial_in_lmb(&self.active_components[component].2) {
-                    Ok(full_expr) => full_expr,
+                    Ok(full_expr) => bind(component, full_expr),
                     Err(err) => {
                         error = Some(err);
                         return;
@@ -908,7 +1216,7 @@ impl CanonicalUvTerm {
             })
             .collect::<Vec<_>>();
         residual.sort();
-        (self.powers.clone(), residual)
+        (self.powers.clone(), residual, self.on_shell_points.clone())
     }
 }
 
@@ -943,6 +1251,7 @@ impl FourDSectors {
         // Preserve contribution history before pruning zero projection payloads.
         let sectors = active.iter().chain(&recursive_completion);
         let has_soft_ancestry = sectors.clone().any(|sector| sector.has_soft_ancestry);
+        let has_on_shell_ancestry = sectors.clone().any(|sector| sector.has_on_shell_ancestry);
         let mut inherited_loop_edges = Vec::new();
         let mut provenance_components = Vec::new();
         let mut provenance_branches = Vec::new();
@@ -962,6 +1271,7 @@ impl FourDSectors {
             recursive_completion,
             atom,
             has_soft_ancestry,
+            has_on_shell_ancestry,
             inherited_loop_edges,
             provenance_components,
             provenance_branches,
@@ -1010,11 +1320,12 @@ impl Full4dCts {
         // the analytic integration itself consumes the exact active frames.
         let completed = |atom| FourDSector {
             has_soft_ancestry: local.0.has_soft_ancestry,
+            has_on_shell_ancestry: local.0.has_on_shell_ancestry,
             ..FourDSector::new(atom, Vec::new(), vec![lmb.clone()])
         };
         // Integrated projections already own their admitted tensor interfaces.
         let mut projected = match scheme {
-            ApproximationType::MUV | ApproximationType::IR => {
+            ApproximationType::MUV | ApproximationType::IR | ApproximationType::OS => {
                 let integrated = integrated.finite_counterterm()?;
                 Ok(Self(FourDSectors::with_atom(
                     local.0.active.clone(),
@@ -1058,12 +1369,10 @@ impl Full4dCts {
                     },
                 )))
             }
-            ApproximationType::OS => unimplemented!(
-                "local on-shell counterterms are deferred until local counterterms can be derived from the 4D expanded representation"
-            ),
             scheme => Err(eyre!("No recursive counterterm projection for {scheme}")),
         }?;
         projected.0.has_soft_ancestry |= local.0.has_soft_ancestry;
+        projected.0.has_on_shell_ancestry |= local.0.has_on_shell_ancestry;
         for edge in &local.0.inherited_loop_edges {
             if !projected.0.inherited_loop_edges.contains(edge) {
                 projected.0.inherited_loop_edges.push(*edge);
@@ -1169,10 +1478,12 @@ impl Local4dCts {
             false,
         )];
         let mut has_soft_ancestry = false;
+        let mut has_on_shell_ancestry = false;
         let mut inherited_loop_edges = Vec::new();
         for factor in factors {
             atom = atom.multiply(factor.0.atom)?;
             has_soft_ancestry |= factor.0.has_soft_ancestry;
+            has_on_shell_ancestry |= factor.0.has_on_shell_ancestry;
             for edge in &factor.0.inherited_loop_edges {
                 if !inherited_loop_edges.contains(edge) {
                     inherited_loop_edges.push(*edge);
@@ -1209,6 +1520,8 @@ impl Local4dCts {
                             );
                             product.has_soft_ancestry =
                                 left.has_soft_ancestry || right.has_soft_ancestry;
+                            product.has_on_shell_ancestry =
+                                left.has_on_shell_ancestry || right.has_on_shell_ancestry;
                             for edge in left
                                 .inherited_loop_edges
                                 .iter()
@@ -1240,6 +1553,7 @@ impl Local4dCts {
             atom,
         );
         sectors.has_soft_ancestry |= has_soft_ancestry;
+        sectors.has_on_shell_ancestry |= has_on_shell_ancestry;
         for edge in inherited_loop_edges {
             if !sectors.inherited_loop_edges.contains(&edge) {
                 sectors.inherited_loop_edges.push(edge);
@@ -1556,6 +1870,184 @@ impl Rooted for Local4dCts {
 }
 
 impl Graph {
+    /// Evaluate the complete component at the two fixed points ±mass*velocity,
+    /// inserting the matching projector on the outgoing spinor port. The
+    /// surrounding graph is absent from this component-local substitution.
+    pub(crate) fn on_shell_branches(
+        &self,
+        model: &crate::model::Model,
+        atom: &SymbolicTensor<IndexedStructure>,
+        component: &SuBitGraph,
+        lmb: &LoopMomentumBasis,
+        velocity: &[Atom; 4],
+    ) -> Result<[SymbolicTensor<IndexedStructure>; 2]> {
+        let crown = self.dummy_less_full_crown(component);
+        let boundary = crown.included_iter().collect::<Vec<_>>();
+        if boundary.len() != 2
+            || boundary.iter().any(|hedge| {
+                self[self[hedge]]
+                    .particle
+                    .particle()
+                    .is_none_or(|particle| {
+                        let particle = model
+                            .particle_by_id(particle)
+                            .expect("graph particle belongs to its model");
+                        !particle.is_spinor() || particle.color.abs() != 3
+                    })
+            })
+        {
+            return Err(eyre!("OS requires a quark two-point component"));
+        }
+        let outgoing = boundary
+            .iter()
+            .copied()
+            .find(|hedge| self.flow(*hedge) == Flow::Source)
+            .ok_or_else(|| eyre!("OS requires an outgoing fermion spinor port"))?;
+        let incoming = boundary
+            .iter()
+            .copied()
+            .find(|hedge| self.flow(*hedge) == Flow::Sink)
+            .ok_or_else(|| eyre!("OS requires an incoming fermion spinor port"))?;
+        let owner = self[&incoming];
+        let mass = self[owner].mass_atom(model);
+        if mass != self[self[&outgoing]].mass_atom(model) {
+            return Err(eyre!(
+                "OS component boundary fermions must have the same physical mass"
+            ));
+        }
+        let port = self.underlying[outgoing]
+            .edge_spin_slots()
+            .next()
+            .ok_or_else(|| eyre!("OS component has no outgoing spinor slot"))?
+            .to_atom();
+        // The completed zero keeps its original logical spinor interface.
+        if atom.is_zero() {
+            return Ok([atom.clone(), atom.clone()]);
+        }
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let port = cooking.try_cook(port.as_view())?;
+        if atom
+            .expression()
+            .replace(port.to_pattern())
+            .match_iter()
+            .next()
+            .is_none()
+        {
+            return Err(eyre!(
+                "OS component numerator must retain its open outgoing spinor port"
+            ));
+        }
+        let dummy = cooking.try_cook(idenso::bis!(4, Atom::from(Aind::new_dummy())).as_view())?;
+        let lorentz = spenso::mink!(GS.dim, Atom::from(Aind::new_dummy()));
+        // Contract the contravariant spatial basis in Minkowski signature;
+        // this gives v0*gamma0 - sum_i vi*gamma^i without commuting spinors.
+        let spatial_velocity = Atom::add_many((1..4).map(|component| {
+            &velocity[component] * function!(GS.delta_vec, GS.cind(component), &lorentz)
+        }));
+        // Gamma tensors store (row, column, Lorentz). The outgoing source
+        // port is the matrix row, so left multiplication connects the
+        // projector column to the completed numerator's new row.
+        let slash_velocity = &velocity[0] * idenso::gamma0!(&port, &dummy)
+            + spatial_velocity * idenso::gamma!(&port, &dummy, &lorentz);
+        let slash_velocity =
+            SymbolicTensor::infer_indexed(cooking.try_cook(slash_velocity.as_view())?)?;
+        let owned = self.paired_edges(component);
+        let tagged = atom.expression().replace_map(|view, _, output| {
+            let AtomView::Fun(momentum) = view else {
+                return;
+            };
+            if momentum.get_symbol() != GS.emr_mom || momentum.get_nargs() == 0 {
+                return;
+            }
+            if let Some((source_owner, role, payload)) =
+                GS.uv_momentum_provenance_data(momentum.get(0))
+            {
+                if role == UvMomentumProvenanceRole::DenominatorDerivedSoft
+                    && owned.contains(&source_owner)
+                {
+                    // A child crown carrier is an internal physical momentum
+                    // of this parent O operation. Its owner and literal
+                    // payload are unchanged, but the parent's contour must
+                    // consume it before final cograph assembly.
+                    let tag = GS.uv_momentum_provenance_tag(
+                        Atom::num(usize::from(source_owner)).as_view(),
+                        UvMomentumProvenanceRole::PhysicalSourceFixed,
+                        payload.as_view(),
+                    );
+                    let mut fixed = FunctionBuilder::new(GS.emr_mom).add_arg(tag);
+                    for index in momentum.iter().skip(1) {
+                        fixed = fixed.add_arg(index.to_owned());
+                    }
+                    **output = fixed.finish();
+                    return;
+                }
+                // Preserve the completed child's source owner and role. Its
+                // stored carrier is transported through the enclosing LMB
+                // below, without assigning it a new source owner.
+                **output = view.to_owned();
+                return;
+            }
+            let Ok(edge) = usize::try_from(momentum.get(0)).map(EdgeIndex) else {
+                return;
+            };
+            if !owned.contains(&edge) {
+                return;
+            }
+            let source = function!(GS.emr_mom, usize::from(edge));
+            let tag = GS.uv_momentum_provenance_tag(
+                momentum.get(0),
+                UvMomentumProvenanceRole::PhysicalSourceFixed,
+                source.as_view(),
+            );
+            let mut fixed = FunctionBuilder::new(GS.emr_mom).add_arg(tag);
+            for index in momentum.iter().skip(1) {
+                fixed = fixed.add_arg(index.to_owned());
+            }
+            **output = fixed.finish();
+        });
+        // A source line's physical carrier can coincide with a child's point
+        // label. Keep its owner before routing, so a later child contour can
+        // distinguish the parent's live carrier from the child's fixed point.
+        let routed =
+            tagged.replace_multiple(self.uv_wrapped_replacement(component, lmb, &[W_.x___]));
+        let external = boundary.iter().map(|hedge| self[hedge]).collect::<Vec<_>>();
+        let [positive, negative] = [1, -1].map(|sigma| -> Result<_> {
+            let point = GS.on_shell_momentum(owner, &(Atom::num(sigma) * &mass), velocity);
+            let evaluated = routed.replace_map(|view, _, output| {
+                if let AtomView::Fun(momentum) = view
+                    && momentum.get_symbol() == GS.emr_mom
+                    && momentum.get_nargs() >= 1
+                    && usize::try_from(momentum.get(0))
+                        .is_ok_and(|edge| external.contains(&EdgeIndex(edge)))
+                {
+                    let indices = momentum
+                        .iter()
+                        .skip(1)
+                        .map(|index| index.to_owned())
+                        .collect::<Vec<_>>();
+                    **output = GS.indexed_momentum(&point, &indices);
+                }
+            });
+            let evaluated = atom.with_checked_expression(evaluated)?;
+            let projected = evaluated
+                .expression()
+                .replace(port.to_pattern())
+                .with(dummy.to_pattern());
+            let (projected, _) = evaluated.with_transformed_expression(projected)?;
+            // Contract the identity part directly. Each copy of the completed
+            // numerator remains factored; the slash-velocity insertion retains its
+            // ordered spinor contraction through the fresh internal port.
+            let gamma_term = slash_velocity.clone().multiply(projected)?;
+            let gamma_term =
+                gamma_term.with_checked_expression(Atom::num(sigma) * gamma_term.expression())?;
+            let branch = evaluated.try_add(&gamma_term)?;
+            Ok(branch.with_checked_expression(branch.expression() / Atom::num(2))?)
+        });
+        Ok([positive?, negative?])
+    }
+
     pub(crate) fn uv_rescaled(
         &self,
         expansion_subgraph: &SuBitGraph,
@@ -1762,6 +2254,9 @@ impl Graph {
                 UvMomentumProvenanceRole::DenominatorDerivedSoft => {
                     UvMomentumProvenanceRole::TaylorFixed
                 }
+                UvMomentumProvenanceRole::PhysicalSourceFixed if scaled_edges.contains(&owner) => {
+                    UvMomentumProvenanceRole::TaylorFixed
+                }
                 role => role,
             };
             let tag = GS.uv_momentum_provenance_tag(
@@ -1781,6 +2276,28 @@ impl Graph {
             } else {
                 tagged_hard.finish()
             };
+            // The fixed point is a physical-mass vector, not a live
+            // component-external coordinate. S holds it fixed. U gives it
+            // the same soft weight as its defining mass while scaling loops
+            // inversely. Only this small linear momentum payload is split.
+            let fixed_point = if soft.contains_symbol(GS.os_mom) {
+                soft.replace_map(|view, _, output| {
+                    if matches!(view, AtomView::Fun(vector)
+                        if vector.get_symbol() == GS.emr_mom && vector.get_nargs() == 1)
+                    {
+                        **output = Atom::Zero;
+                    }
+                })
+            } else {
+                Atom::Zero
+            };
+            let soft = (&soft - &fixed_point).expand();
+            let indices = momentum
+                .iter()
+                .skip(1)
+                .map(|index| index.to_owned())
+                .collect::<Vec<_>>();
+            let fixed_point = GS.resolve_os_momenta(&GS.indexed_momentum(&fixed_point, &indices));
             let soft = soft.replace_map(|view, _, output| {
                 if let AtomView::Fun(soft_momentum) = view
                     && soft_momentum.get_symbol() == GS.emr_mom
@@ -1807,9 +2324,9 @@ impl Graph {
                 }
             });
             **output = if soft_expansion {
-                hard_component + soft * GS.rescale
+                hard_component + soft * GS.rescale + fixed_point
             } else {
-                hard_component * &inverse_rescale + soft
+                hard_component * &inverse_rescale + soft + fixed_point
             };
         });
 
@@ -2045,6 +2562,7 @@ fn compatible_lmb<S: ForestNodeLike>(
         current.renormalization_scheme(),
         ApproximationType::MUV | ApproximationType::PolePart
     ) && !integrand.0.has_soft_ancestry
+        && !integrand.0.has_on_shell_ancestry
     {
         let is_ordinary_compatible = |candidate: &LoopMomentumBasis| {
             given
@@ -2314,6 +2832,39 @@ fn t_raw<S: ForestNodeLike>(
         "Rescaled expanded"
     );
 
+    // A denominator's fourth argument is its scalar polynomial. Taylor
+    // differentiation exposes that metadata outside the opaque wrapper, so
+    // normalize its compact vector contractions before the scalar engine runs.
+    // Keep the numerator and the edge/momentum/mass metadata unchanged.
+    let mut polynomials = BTreeMap::new();
+    rescaled.visitor(&mut |view| {
+        if let AtomView::Fun(denominator) = view
+            && denominator.get_symbol() == GS.den
+            && denominator.get_nargs() == 4
+        {
+            polynomials.insert(denominator.get(3).to_owned(), Atom::Zero);
+            return false;
+        }
+        true
+    });
+    for (polynomial, normalized) in &mut polynomials {
+        let scalar = SymbolicTensor::infer(polynomial.clone())?.to_dots()?;
+        if !scalar.is_scalar() {
+            return Err(eyre!("a Taylor denominator polynomial must be scalar"));
+        }
+        *normalized = scalar.into_expression();
+    }
+    let rescaled = rescaled
+        .replace(GS.den(W_.a_, W_.mom_, W_.mass_, W_.prop_))
+        .with_map(move |matched| {
+            GS.den(
+                matched.get(W_.a_).unwrap().to_atom(),
+                matched.get(W_.mom_).unwrap().to_atom(),
+                matched.get(W_.mass_).unwrap().to_atom(),
+                polynomials[&matched.get(W_.prop_).unwrap().to_atom()].clone(),
+            )
+        });
+
     let series = rescaled
         .series_preserving_factors(GS.rescale, Atom::Zero.as_view(), 0, &[])
         .wrap_err_with(|| {
@@ -2408,6 +2959,7 @@ fn hat_t_raw_with_provenance<S: ForestNodeLike>(
 ) -> Result<(
     SymbolicTensor<IndexedStructure>,
     Vec<Local4dBranchProvenance>,
+    SymbolicTensor<IndexedStructure>,
 )> {
     // Apply U once to the completed atom. Soft ancestry is explicit metadata,
     // so routing never needs to expand tensor networks for a comparison.
@@ -2423,7 +2975,7 @@ fn hat_t_raw_with_provenance<S: ForestNodeLike>(
     let tilde_t = tilde_t_raw(completed, ctx, current, given, lmb)?;
     if tilde_t.is_zero() {
         return Ok((
-            t,
+            t.clone(),
             vec![
                 Local4dBranchProvenance {
                     branch: Local4dBranch::U,
@@ -2434,6 +2986,7 @@ fn hat_t_raw_with_provenance<S: ForestNodeLike>(
                     byte_size: t_byte_size,
                 },
             ],
+            t,
         ));
     }
     let soft_byte_size = tilde_t.expression().as_view().get_byte_size();
@@ -2453,7 +3006,8 @@ fn hat_t_raw_with_provenance<S: ForestNodeLike>(
         component = %current.subgraph().string_label(),
         "Constructed U acting on the completed S branch"
     );
-    let composite = t.try_add(&tilde_t)?.try_sub(&t_tilde_t)?;
+    let vacuum = t.try_sub(&t_tilde_t)?;
+    let composite = vacuum.try_add(&tilde_t)?;
     let combined_byte_size = composite.expression().as_view().get_byte_size();
     debug_tags!(#generation, #uv, #local, #inspect;
         stage = "local_4d_soft_composite",
@@ -2482,6 +3036,7 @@ fn hat_t_raw_with_provenance<S: ForestNodeLike>(
                 byte_size: combined_byte_size,
             },
         ],
+        vacuum,
     ))
 }
 
@@ -2550,10 +3105,17 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
     let started = Instant::now();
     let mut taylor_time = Duration::ZERO;
     let scheme = current.renormalization_scheme();
-    if scheme == ApproximationType::OS {
-        unimplemented!(
-            "local on-shell counterterms are deferred until local counterterms can be derived from the 4D expanded representation"
-        );
+    if scheme == ApproximationType::OS && current.dod() != 1 {
+        return Err(eyre!("OS requires a degree-one quark self-energy"));
+    }
+    if integrand.0.has_on_shell_ancestry
+        && (scheme == ApproximationType::PolePart
+            || (scheme == ApproximationType::MUV && current.dod() > 0))
+    {
+        return Err(eyre!(
+            "component {} cannot apply {scheme} to a completed OS refinement before its mixed soft and integrated policy is validated",
+            current.subgraph().string_label(),
+        ));
     }
     if scheme == ApproximationType::MUV && current.dod() > 0 && integrand.0.has_soft_ancestry {
         return Err(eyre!(
@@ -2567,7 +3129,10 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
         ));
     }
     match scheme {
-        ApproximationType::MUV | ApproximationType::PolePart | ApproximationType::IR => {
+        ApproximationType::MUV
+        | ApproximationType::PolePart
+        | ApproximationType::IR
+        | ApproximationType::OS => {
             if ctx.settings.generate_integrated {
                 // Inspect the original UV-subgraph factors before multiplication,
                 // zero-sector pruning, or Dirac simplification can hide gamma5
@@ -2617,7 +3182,9 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                 }
                 let co_graph = grow_factor(ctx, current, given)?;
                 let grown = finalize(sector.atom.clone().multiply(co_graph)?)?;
-                let soft_route = scheme == ApproximationType::IR || sector.has_soft_ancestry;
+                let soft_route = matches!(scheme, ApproximationType::IR | ApproximationType::OS)
+                    || sector.has_soft_ancestry
+                    || sector.has_on_shell_ancestry;
                 let mut retained_loop_edges = sector
                     .active_components
                     .iter()
@@ -2673,6 +3240,7 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                     ));
                 }
                 let taylor_started = Instant::now();
+                let mut scheme_integrand = None;
                 let (result, coordinate_lmb, provenance_branches) = if soft_route {
                     let input = Full4dCts(FourDSectors::new(vec![sector.clone()], Vec::new())?);
                     let lmb = compatible_lmb(ctx, current, given, &input)?;
@@ -2680,7 +3248,69 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                     // parent acts with full component grading on each completed
                     // typed sector. U and H are linear across these sectors.
                     let (raw, provenance_branches) = if scheme == ApproximationType::IR {
-                        hat_t_raw_with_provenance(&grown, ctx, current, given, &lmb)?
+                        let (raw, provenance, vacuum) =
+                            hat_t_raw_with_provenance(&grown, ctx, current, given, &lmb)?;
+                        if sector.has_on_shell_ancestry {
+                            if given.renormalization_scheme() != ApproximationType::OS
+                                || current.dod() != 2
+                                || given.dod() != 1
+                                || !ctx.graph.has_qcd_self_energy_insertion_ward_identity(
+                                    ctx.model,
+                                    current.subgraph(),
+                                    given.subgraph(),
+                                )
+                            {
+                                return Err(eyre!(
+                                    "IR component {} containing OS component {} requires the canonical-QCD self-energy-insertion Ward certificate for its analytic scheme correction",
+                                    current.subgraph().string_label(),
+                                    given.subgraph().string_label(),
+                                ));
+                            }
+                            // The completed quark insertion has an identically
+                            // vanishing integrated parent soft jet in this
+                            // certified bubble. Keep S locally; its analytic
+                            // correction requires only the vacuum U-US piece.
+                            // This does not apply to the bare two-loop family.
+                            scheme_integrand = Some(finalize(vacuum)?);
+                        }
+                        (raw, provenance)
+                    } else if scheme == ApproximationType::OS {
+                        let ordinary = t_raw(&grown, ctx, current, given, &lmb)?;
+                        let [positive, negative] = ctx.graph.on_shell_branches(
+                            ctx.model,
+                            &grown,
+                            current.subgraph(),
+                            &lmb,
+                            &ctx.settings.on_shell_velocity()?,
+                        )?;
+                        let on_shell = positive.try_add(&negative)?;
+                        // U acts on the completed projected expression, including
+                        // the physical mass defining the subtraction point.
+                        let overlap = t_raw(
+                            &on_shell.with_checked_expression(
+                                GS.resolve_os_momenta(on_shell.expression()),
+                            )?,
+                            ctx,
+                            current,
+                            given,
+                            &lmb,
+                        )?;
+                        let vacuum = ordinary.try_sub(&overlap)?;
+                        let combined = vacuum.try_add(&on_shell)?;
+                        let provenance = [
+                            (Local4dBranch::U, &ordinary),
+                            (Local4dBranch::O, &on_shell),
+                            (Local4dBranch::UO, &overlap),
+                            (Local4dBranch::Combined, &combined),
+                        ]
+                        .into_iter()
+                        .map(|(branch, atom)| Local4dBranchProvenance {
+                            branch,
+                            byte_size: atom.expression().as_view().get_byte_size(),
+                        })
+                        .collect();
+                        scheme_integrand = Some(finalize(vacuum)?);
+                        (combined, provenance)
                     } else {
                         let raw = t_raw(&grown, ctx, current, given, &lmb)?;
                         let byte_size = raw.expression().as_view().get_byte_size();
@@ -2804,12 +3434,25 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
                     active_components,
                     sector.frozen_lmbs.clone(),
                 );
+                if let Some(vacuum) = scheme_integrand {
+                    let signed_vacuum = -vacuum;
+                    let marked = marker.apply(
+                        UvOperation::Approx,
+                        marker_current.subgraph(),
+                        marker_given.subgraph(),
+                        signed_vacuum.expression(),
+                    );
+                    projected = projected
+                        .with_scheme_integrand(signed_vacuum.with_checked_expression(marked)?);
+                }
                 // Normalize the selected result once. Descendants act on this
                 // completed signed sector; ordinary controls are built in tests.
                 projected.has_soft_ancestry = sector.has_soft_ancestry
                     || provenance_branches
                         .iter()
                         .any(|branch| branch.branch == Local4dBranch::S);
+                projected.has_on_shell_ancestry =
+                    sector.has_on_shell_ancestry || scheme == ApproximationType::OS;
                 projected.inherited_loop_edges = sector.inherited_loop_edges.clone();
                 for edge in coordinate_lmb.loop_edges.iter().copied() {
                     if !projected.inherited_loop_edges.contains(&edge) {
@@ -2830,6 +3473,7 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
             // for a disconnected product.
             let mut projected = FourDSectors::new(sectors, Vec::new())?;
             projected.has_soft_ancestry |= integrand.0.has_soft_ancestry;
+            projected.has_on_shell_ancestry |= integrand.0.has_on_shell_ancestry;
             for edge in &integrand.0.inherited_loop_edges {
                 if !projected.inherited_loop_edges.contains(edge) {
                     projected.inherited_loop_edges.push(*edge);
@@ -2851,8 +3495,6 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
             );
             Ok(local)
         }
-        // OS remains deferred; see the current-boundaries section in
-        // docs/architecture/uv-renormalization.typ.
         atype => Err(eyre!("Not yet implemented {:?}", atype)),
     }
 }
@@ -2860,8 +3502,261 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::graph::parse::NumeratorInterface;
     use crate::utils;
     use crate::uv::approx::integrated::Integrated;
+
+    #[test]
+    fn boosted_projector_is_left_multiplication_in_explicit_weyl_components() -> Result<()> {
+        use crate::uv::approx::local_4d::on_shell_tests::{fixture, scalar_component};
+        test_initialise()?;
+        let (graph, current, _) = fixture(false)?;
+        let [incoming, outgoing] = [0, 1].map(|hedge| {
+            graph.underlying[Hedge(hedge)]
+                .edge_spin_slots()
+                .next()
+                .unwrap()
+                .to_atom()
+        });
+        // The single matrix unit E_(0,2) isolates one column of the left
+        // projector. This is a port-order oracle, not a physical UV numerator.
+        let matrix_unit = function!(GS.delta_vec, GS.cind(0), &outgoing)
+            * function!(GS.delta_vec, GS.cind(2), &incoming);
+        let matrix_unit = NumeratorInterface::admit(matrix_unit, None)?.try_into_indexed()?;
+        let velocity = [
+            Atom::num((5, 4)),
+            Atom::num((1, 4)),
+            Atom::num((1, 2)),
+            Atom::num((1, 2)),
+        ];
+        let branches = graph.on_shell_branches(
+            &graph.model,
+            &matrix_unit,
+            current.subgraph(),
+            current.lmb(),
+            &velocity,
+        )?;
+        for (sign, branch) in [1, -1].into_iter().zip(branches) {
+            let branch = NumeratorInterface::export(&branch).0;
+            // Independent Weyl matrices give the first column of
+            // (1 + sign*(v0 gamma0 - vi gamma^i))/2 explicitly.
+            let first_column = [
+                Atom::num((1, 2)),
+                Atom::Zero,
+                Atom::num(sign) * (&velocity[0] + &velocity[3]) / Atom::num(2),
+                Atom::num(sign) * (&velocity[1] + Atom::i() * &velocity[2]) / Atom::num(2),
+            ];
+            for (row, expected) in first_column.iter().enumerate() {
+                for column in 0..4 {
+                    // Keep gamma slots abstract until tensor execution. A
+                    // concrete slot substitution would leave an opaque scalar
+                    // gamma call instead of looking up its matrix entries.
+                    let component = &branch
+                        * function!(GS.delta_vec, GS.cind(row), &outgoing)
+                        * function!(GS.delta_vec, GS.cind(column), &incoming);
+                    let actual = scalar_component(&component.replace(GS.dim).with(4))?;
+                    assert_eq!(
+                        actual,
+                        if column == 2 {
+                            expected.clone()
+                        } else {
+                            Atom::Zero
+                        },
+                        "branch={sign}, row={row}, column={column}"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn boosted_projectors_obey_exact_weyl_projector_algebra() -> Result<()> {
+        use crate::uv::approx::local_4d::on_shell_tests::{fixture, scalar_component};
+        test_initialise()?;
+        let (graph, current, _) = fixture(false)?;
+        let [incoming, outgoing] = [0, 1].map(|hedge| {
+            graph.underlying[Hedge(hedge)]
+                .edge_spin_slots()
+                .next()
+                .unwrap()
+                .to_atom()
+        });
+        let identity = function!(
+            spenso::network::library::symbolic::ETS.metric,
+            &outgoing,
+            &incoming
+        );
+        let matrix_unit = function!(GS.delta_vec, GS.cind(0), &outgoing)
+            * function!(GS.delta_vec, GS.cind(2), &incoming);
+        let matrix_unit = NumeratorInterface::admit(matrix_unit, None)?.try_into_indexed()?;
+        let identity = NumeratorInterface::admit(identity, None)?.try_into_indexed()?;
+        let component = |matrix: &SymbolicTensor<IndexedStructure>, row: usize, column: usize| {
+            let matrix = NumeratorInterface::export(matrix).0;
+            scalar_component(
+                &(matrix
+                    * function!(GS.delta_vec, GS.cind(row), &outgoing)
+                    * function!(GS.delta_vec, GS.cind(column), &incoming))
+                .replace(GS.dim)
+                .with(4),
+            )
+        };
+        for velocity in [
+            [Atom::one(), Atom::Zero, Atom::Zero, Atom::Zero],
+            [Atom::num((5, 4)), Atom::num((3, 4)), Atom::Zero, Atom::Zero],
+            [
+                Atom::num((5, 4)),
+                Atom::num((1, 4)),
+                Atom::num((1, 2)),
+                Atom::num((1, 2)),
+            ],
+        ] {
+            let [v0, v1, v2, v3] = &velocity;
+            // Independent Weyl blocks: slash(v) = [[0, v0*1-sigma.v],
+            // [v0*1+sigma.v, 0]]. No gamma construction or simplifier supplies
+            // these entries, including the imaginary sigma2 components.
+            let slash = [
+                [Atom::Zero, Atom::Zero, v0 - v3, -v1 + Atom::i() * v2],
+                [Atom::Zero, Atom::Zero, -v1 - Atom::i() * v2, v0 + v3],
+                [v0 + v3, v1 - Atom::i() * v2, Atom::Zero, Atom::Zero],
+                [v1 + Atom::i() * v2, v0 - v3, Atom::Zero, Atom::Zero],
+            ];
+            let branches = graph.on_shell_branches(
+                &graph.model,
+                &identity,
+                current.subgraph(),
+                current.lmb(),
+                &velocity,
+            )?;
+            let inserted = graph.on_shell_branches(
+                &graph.model,
+                &matrix_unit,
+                current.subgraph(),
+                current.lmb(),
+                &velocity,
+            )?;
+            let mut matrices = Vec::new();
+            for (branch_index, sign) in [1, -1].into_iter().enumerate() {
+                let mut matrix = Vec::new();
+                for (row, slash_row) in slash.iter().enumerate() {
+                    let mut entries = Vec::new();
+                    for (column, slash_entry) in slash_row.iter().enumerate() {
+                        let actual = component(&branches[branch_index], row, column)?;
+                        let expected = (Atom::num(i32::from(row == column))
+                            + Atom::num(sign) * slash_entry)
+                            / Atom::num(2);
+                        assert_eq!(actual, expected, "sign={sign}, row={row}, column={column}");
+                        entries.push(actual);
+                    }
+                    matrix.push(entries);
+                }
+                let mut differs_from_right_multiplication = false;
+                for (row, entries) in matrix.iter().enumerate() {
+                    for (column, right_entry) in matrix[2].iter().enumerate() {
+                        let left = if column == 2 {
+                            entries[0].clone()
+                        } else {
+                            Atom::Zero
+                        };
+                        let right = if row == 0 {
+                            right_entry.clone()
+                        } else {
+                            Atom::Zero
+                        };
+                        assert_eq!(component(&inserted[branch_index], row, column)?, left);
+                        differs_from_right_multiplication |= left != right;
+                    }
+                }
+                assert!(
+                    differs_from_right_multiplication,
+                    "E02 must distinguish P*E02 from E02*P"
+                );
+                matrices.push(matrix);
+            }
+            for row in 0..4 {
+                for column in 0..4 {
+                    assert_eq!(
+                        &matrices[0][row][column] + &matrices[1][row][column],
+                        Atom::num(i32::from(row == column)),
+                    );
+                    for left in 0..2 {
+                        for right in 0..2 {
+                            let product = Atom::add_many((0..4).map(|inner| {
+                                &matrices[left][row][inner] * &matrices[right][inner][column]
+                            }));
+                            assert_eq!(
+                                product,
+                                if left == right {
+                                    matrices[left][row][column].clone()
+                                } else {
+                                    Atom::Zero
+                                },
+                                "P{left}*P{right}, row={row}, column={column}",
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn boosted_point_projection_roundtrip_preserves_spatial_shift_and_component_owner() {
+        crate::initialisation::test_initialise().unwrap();
+        let velocity = [
+            Atom::num((3, 2)),
+            Atom::one(),
+            Atom::num((1, 2)),
+            Atom::Zero,
+        ];
+        let mass = Atom::var(symbol!("boosted_point_projection::mass"; Scalar));
+        for coordinate_sign in [1, -1] {
+            for branch_sign in [1, -1] {
+                let point = OnShellProjectionPoint {
+                    component: 0,
+                    edge: EdgeIndex(5),
+                    coordinate: EdgeIndex(9),
+                    coordinate_sign,
+                    mass: Atom::num(branch_sign) * &mass,
+                    velocity: velocity.clone(),
+                    source_edges: BTreeSet::from([EdgeIndex(2)]),
+                };
+                let fixed = GS.on_shell_momentum(point.edge, &point.mass, &velocity);
+                assert_eq!(point.restore(&point.lift(&fixed, false)), fixed);
+                let vector_slot = spenso::mink!(4, Atom::from(Aind::new_dummy()));
+                let full_vector = point.bind(&GS.emr_mom(point.coordinate, &vector_slot));
+                let spatial_vector = point.bind(&GS.emr_vec(point.coordinate, &vector_slot));
+                let time = Atom::num(coordinate_sign) * &point.mass * &velocity[0];
+                assert!(
+                    (spatial_vector - (full_vector - time * GS.energy_delta(&vector_slot)))
+                        .expand()
+                        .is_zero()
+                );
+                for (component, velocity_component) in velocity.iter().enumerate() {
+                    let index = GS.cind(component);
+                    let indexed = GS.indexed_momentum(&fixed, std::slice::from_ref(&index));
+                    assert_eq!(point.restore(&point.lift(&indexed, true)), indexed);
+                    let expected = Atom::num(coordinate_sign) * &point.mass * velocity_component;
+                    assert_eq!(point.bind(&GS.emr_mom(point.coordinate, &index)), expected);
+                    assert_eq!(
+                        point.bind(&GS.emr_vec(point.coordinate, &index)),
+                        if component == 0 { Atom::Zero } else { expected },
+                    );
+                    // A carrier owned by a surrounding component is not this
+                    // projection's crown, even if its payload uses that coordinate.
+                    let tag = GS.uv_momentum_provenance_tag(
+                        Atom::num(12).as_view(),
+                        UvMomentumProvenanceRole::PhysicalSourceFixed,
+                        function!(GS.emr_mom, usize::from(point.coordinate)).as_view(),
+                    );
+                    let cograph = function!(GS.emr_mom, tag, &index);
+                    assert_eq!(point.bind(&cograph), cograph);
+                }
+            }
+        }
+    }
+
     use crate::{
         finalized_runtime_dot,
         graph::{Graph, GraphThreeDSource},
@@ -6139,10 +7034,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(
-        expected = "local on-shell counterterms are deferred until local counterterms can be derived from the 4D expanded representation"
-    )]
-    fn os_dispatch_is_unconditionally_deferred() {
+    fn os_dispatch_rejects_scalar_components() {
         test_initialise().unwrap();
         let graph = scalar_two_point_graph();
         let given = root_node(&graph);
@@ -6152,7 +7044,13 @@ mod tests {
             ..Default::default()
         };
         let ctx = UVCtx::new(&graph, &graph.model, &settings);
-        let _ = uv_limit(&Full4dCts::root(), &ctx, &current, &given, &current, &given);
+        let error =
+            uv_limit(&Full4dCts::root(), &ctx, &current, &given, &current, &given).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("OS requires a quark two-point component")
+        );
     }
 
     fn paper_series_through(rescaled: Atom, degree: i64) -> Atom {
@@ -8745,7 +9643,7 @@ mod tests {
                                 });
                         Ok(sum
                             + projection
-                                .neutral_numerator(&term.numerator, &graph)?
+                                .neutral_numerator(&term.numerator, &graph, &[])?
                                 .expression()
                                 / denominator)
                     })?;
@@ -8819,7 +9717,7 @@ mod tests {
                                 });
                         Ok(sum
                             + canonical
-                                .neutral_numerator(&term.numerator, &graph)?
+                                .neutral_numerator(&term.numerator, &graph, &[])?
                                 .expression()
                                 / denominator)
                     })?;
@@ -8828,7 +9726,7 @@ mod tests {
             assert_eq!(
                 reconstructed.collect_compact_factors(),
                 canonical
-                    .neutral_numerator(&AppliedFeynmanRule::new(expected)?.expr, &graph)?
+                    .neutral_numerator(&AppliedFeynmanRule::new(expected)?.expr, &graph, &[])?
                     .expression()
                     .collect_compact_factors()
             );
@@ -8838,34 +9736,42 @@ mod tests {
             let left = Atom::num(2) * &factor * &base + Atom::num(3) * &factor;
             let right = -Atom::num(2) * &factor * (-&base).expand_num() + Atom::num(3) * &factor;
             let normalized =
-                canonical.neutral_numerator(&AppliedFeynmanRule::new(left)?.expr, &graph)?;
+                canonical.neutral_numerator(&AppliedFeynmanRule::new(left)?.expr, &graph, &[])?;
             assert_eq!(
                 normalized,
-                canonical.neutral_numerator(&AppliedFeynmanRule::new(right)?.expr, &graph)?
+                canonical.neutral_numerator(&AppliedFeynmanRule::new(right)?.expr, &graph, &[])?
             );
             assert_eq!(
                 normalized,
-                canonical.neutral_numerator(&normalized, &graph)?
+                canonical.neutral_numerator(&normalized, &graph, &[])?
             );
             for exponent in [-3_i64, 2, 3, 500_000] {
                 let first = canonical.neutral_numerator(
                     &AppliedFeynmanRule::new(base.pow(exponent))?.expr,
                     &graph,
+                    &[],
                 )?;
                 let opposite = Atom::num(if exponent % 2 == 0 { 1 } else { -1 })
                     * (-&base).expand_num().pow(exponent);
                 assert_eq!(
                     first,
-                    canonical
-                        .neutral_numerator(&AppliedFeynmanRule::new(opposite)?.expr, &graph)?
+                    canonical.neutral_numerator(
+                        &AppliedFeynmanRule::new(opposite)?.expr,
+                        &graph,
+                        &[]
+                    )?
                 );
-                assert_eq!(first, canonical.neutral_numerator(&first, &graph)?);
+                assert_eq!(first, canonical.neutral_numerator(&first, &graph, &[])?);
             }
             let fractional = base.pow(Atom::num(1) / Atom::num(2));
             assert_eq!(
                 &fractional,
                 canonical
-                    .neutral_numerator(&AppliedFeynmanRule::new(fractional.clone())?.expr, &graph)?
+                    .neutral_numerator(
+                        &AppliedFeynmanRule::new(fractional.clone())?.expr,
+                        &graph,
+                        &[]
+                    )?
                     .expression()
             );
         }
@@ -8929,7 +9835,7 @@ mod tests {
                                 });
                         Ok(sum
                             + projection
-                                .neutral_numerator(&term.numerator, &graph)?
+                                .neutral_numerator(&term.numerator, &graph, &[])?
                                 .expression()
                                 / denominator)
                     })?;
@@ -8980,7 +9886,7 @@ mod tests {
                             });
                     Ok(sum
                         + projection
-                            .neutral_numerator(&term.numerator, &graph)?
+                            .neutral_numerator(&term.numerator, &graph, &[])?
                             .expression()
                             / denominator)
                 })?;
@@ -10885,3 +11791,15 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "on_shell_tests.rs"]
+pub(crate) mod on_shell_tests;
+
+#[cfg(test)]
+#[path = "on_shell_forest_tests.rs"]
+pub(crate) mod on_shell_forest_tests;
+
+#[cfg(test)]
+#[path = "native_vertex_parent_tests.rs"]
+mod native_vertex_parent_tests;

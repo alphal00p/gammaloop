@@ -106,6 +106,10 @@ pub(crate) struct Local4dProjectionContext {
     pub(crate) projected_component_requests: usize,
     /// Measured representation-independent 4D/canonical/source preparation.
     pub(crate) shared_preparation_time: Duration,
+    #[cfg(test)]
+    pub(crate) certify_denominator_reconstruction: bool,
+    #[cfg(test)]
+    pub(crate) denominator_reconstruction_certificates: usize,
 }
 
 impl Default for Local4dProjectionContext {
@@ -119,6 +123,10 @@ impl Default for Local4dProjectionContext {
             source_preparation_builds: 0,
             projected_component_requests: 0,
             shared_preparation_time: Duration::ZERO,
+            #[cfg(test)]
+            certify_denominator_reconstruction: false,
+            #[cfg(test)]
+            denominator_reconstruction_certificates: 0,
         }
     }
 }
@@ -275,6 +283,7 @@ impl Localizer<'_> {
                 term.powers.clone(),
                 raw_reports,
                 term.numerator.clone(),
+                term.on_shell_points.clone(),
                 Vec::<Atom>::new(),
                 vec![(residual_factor, Vec::<Atom>::new())],
             ));
@@ -300,8 +309,16 @@ impl Localizer<'_> {
                 .collect::<Vec<_>>();
             // Incidence uses the enclosing source scope, while denominator
             // owners retain this component's quotient topology and capacities.
-            for (component_denominators, classes, _, raw_reports, numerator, parameters, rows) in
-                &mut terms
+            for (
+                component_denominators,
+                classes,
+                _,
+                raw_reports,
+                numerator,
+                on_shell_points,
+                parameters,
+                rows,
+            ) in &mut terms
             {
                 if rows.is_empty() {
                     continue;
@@ -326,17 +343,36 @@ impl Localizer<'_> {
                     "Preparing shared factorized local-4D child numerator"
                 );
                 context.projected_component_requests += 1;
+                let fixed_external_momenta = on_shell_points
+                    .iter()
+                    .filter(|point| point.component == component)
+                    .map(|point| point.binding())
+                    .collect::<BTreeMap<_, _>>();
+                let boundaries = if !fixed_external_momenta.is_empty() {
+                    graph
+                        .dummy_stripped_external_flows_of(source_scope)
+                        .included_iter()
+                        .collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
+                let frame = if !fixed_external_momenta.is_empty() {
+                    ExactUvSubLmbFrame::RetainedPhysicalCrown
+                } else {
+                    ExactUvSubLmbFrame::TaylorVacuum
+                };
                 let (mut cff, _) = graph.cff_from_4d_denominators_in_uv_sub_lmb(
                     denominators,
                     uv_edges.iter().copied(),
-                    [],
+                    boundaries,
                     coordinate_lmb,
-                    ExactUvSubLmbFrame::TaylorVacuum,
+                    frame,
                     &child_cutset,
                     &options,
                     numerator.expression(),
                     Some(&mut *context),
                     &active_classes,
+                    &fixed_external_momenta,
                 )?;
                 cff.energy_degree_bound_report.physical_parent_bounds =
                     raw_reports[component].clone().into_generation_bounds();
@@ -389,6 +425,7 @@ impl Localizer<'_> {
                     })
                     .collect();
                 *numerator = numerator.with_checked_expression(mapped)?;
+                on_shell_points.retain(|point| point.component != component);
                 parameters.extend(new_parameters);
                 // Equal complete argument rows share one summed carrier. Other
                 // Taylor families remain separate ordinary bodies; adding them
@@ -404,6 +441,7 @@ impl Localizer<'_> {
                 mut powers,
                 mut reports,
                 numerator,
+                on_shell_points,
                 parameters,
                 rows,
             ) in terms
@@ -419,8 +457,7 @@ impl Localizer<'_> {
                 powers.retain(|class, _| sector.class(*class).component > component);
                 reports[component] = Default::default();
                 // Equal scalar spellings are insufficient for ranked zeros or
-                // differently ordered open ports. The retained body remains
-                // typed; this ordered key includes its complete logical interface.
+                // differently ordered open ports. Keep the complete interface.
                 let interface = numerator
                     .structure()
                     .logical_slots()
@@ -431,9 +468,10 @@ impl Localizer<'_> {
                     powers.clone(),
                     numerator.expression().clone(),
                     interface,
+                    on_shell_points.clone(),
                     parameters.clone(),
                 );
-                let (_, _, _, combined_reports, _, _, combined_rows) =
+                let (_, _, _, combined_reports, _, _, _, combined_rows) =
                     remaining.entry(key).or_insert_with(|| {
                         (
                             denominators,
@@ -441,6 +479,7 @@ impl Localizer<'_> {
                             powers,
                             vec![EnergyPowerCapMap::default(); reports.len()],
                             numerator,
+                            on_shell_points,
                             parameters,
                             BTreeMap::<Vec<Atom>, Atom>::new(),
                         )
@@ -457,13 +496,23 @@ impl Localizer<'_> {
             terms = remaining
                 .into_values()
                 .map(
-                    |(denominators, classes, powers, reports, numerator, parameters, rows)| {
+                    |(
+                        denominators,
+                        classes,
+                        powers,
+                        reports,
+                        numerator,
+                        on_shell_points,
+                        parameters,
+                        rows,
+                    )| {
                         (
                             denominators,
                             classes,
                             powers,
                             reports,
                             numerator,
+                            on_shell_points,
                             parameters,
                             rows.into_iter()
                                 .filter_map(|(arguments, carrier)| {
@@ -481,7 +530,7 @@ impl Localizer<'_> {
                 elapsed_ms = composition_time.as_secs_f64() * 1000.0,
                 families_before,
                 remaining_requests = terms.len(),
-                remaining_states = terms.iter().map(|(_, _, _, _, _, _, rows)| rows.len()).sum::<usize>(),
+                remaining_states = terms.iter().map(|(_, _, _, _, _, _, _, rows)| rows.len()).sum::<usize>(),
                 "Composed scalar argument rows for shared UV numerator families"
             );
             context.numerator_rows.clear();
@@ -499,7 +548,7 @@ impl Localizer<'_> {
         let composition_started = Instant::now();
         let mut active = Atom::Zero;
         let mut definitions = Vec::new();
-        for (_, _, _, _, numerator, parameters, rows) in terms {
+        for (_, _, _, _, numerator, _, parameters, rows) in terms {
             if rows.is_empty() || numerator.is_zero() {
                 continue;
             }
@@ -671,23 +720,30 @@ impl Projected4dApproximation<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::uv::approx::local_4d::FourDSector;
+    use crate::uv::approx::{
+        Rooted, UVCtx,
+        local_4d::{FourDSector, Full4dCts, on_shell_forest_tests, uv_limit},
+    };
     use crate::{
         finalized_runtime_dot,
         graph::LMBext,
         initialisation::test_initialise,
         settings::global::OrientationPattern,
         utils::W_,
-        uv::{Spinney, UltravioletGraph, approx::OrientationProjection},
+        uv::{
+            Spinney, UltravioletGraph, approx::OrientationProjection, hedge_poset::OwnedForestNode,
+        },
     };
     use idenso::tensor::SymbolicTensor;
     use linnet::half_edge::{
         involution::EdgeIndex,
-        subgraph::{InternalSubGraph, SubSetOps},
+        subgraph::{InternalSubGraph, SuBitGraph, SubSetOps},
     };
     use std::sync::Arc;
     use symbolica::{
         atom::{AtomCore, FunctionBuilder},
+        domains::rational::Rational,
+        function,
         id::Replacement,
     };
 
@@ -751,6 +807,865 @@ mod tests {
         assert_eq!(reports.len(), 1);
         assert!(reports[0].physical_parent_bounds.is_empty());
         assert!(reports[0].assigned_cff_source_bounds.is_empty());
+        Ok(())
+    }
+
+    impl Local4dProjectionContext {
+        fn assert_physical_family(
+            &mut self,
+            graph: &mut Graph,
+            local: &Local4dCts,
+            components: usize,
+        ) -> Result<()> {
+            let before = local.clone();
+            let cutset = CutSet::empty(graph.n_hedges());
+            let pattern = OrientationPattern::default();
+            let production = Default::default();
+            let options = graph.denominator_only_cff_3d_expression_options();
+            let localizer = Localizer::new(
+                &cutset,
+                OrientationProjection::exact(&production, &options, &pattern, false),
+            );
+            let mut nonzero = false;
+            let requests_before = self.projected_component_requests;
+            for sector in local.projection_sectors()? {
+                // Both canonical reconstruction and the immutable CFF plan's
+                // signed diagonal certificate are production boundaries.
+                let canonical = sector.canonical_projection(graph)?;
+                assert_eq!(canonical.active_components.len(), components);
+                let projected =
+                    localizer.project_factorized_taylor_sector(graph, &canonical, self)?;
+                let has_coefficient = projected
+                    .iter()
+                    .any(|(_, coefficient)| !coefficient.is_zero());
+                nonzero |= has_coefficient;
+                if has_coefficient {
+                    assert!(
+                        !projected.numerators().is_empty(),
+                        "physical forest coefficients must retain shared numerator bodies"
+                    );
+                }
+                // Finite tensor execution is deliberately not performed here.
+                // Spinor factors must remain in their shared bodies while the
+                // scalar CFF rows carry only the residue weights and calls.
+                for (_, coefficient) in projected.iter() {
+                    for tensor in [
+                        idenso::dirac::AGS.gamma,
+                        idenso::dirac::AGS.gamma0,
+                        spenso::network::tags::SPENSO_TAG.trace,
+                    ] {
+                        assert!(
+                            !coefficient.contains_symbol(tensor),
+                            "a physical graph numerator was copied into the scalar CFF rows"
+                        );
+                    }
+                }
+            }
+            assert!(
+                nonzero,
+                "the projected physical forest family must not vanish structurally"
+            );
+            assert!(self.projected_component_requests >= requests_before + components);
+            assert_eq!(
+                local, &before,
+                "projection must preserve the raw completed child sectors"
+            );
+            Ok(())
+        }
+
+        fn assert_nested_physical_families(
+            &mut self,
+            fixture: (Graph, OwnedForestNode, OwnedForestNode, OwnedForestNode),
+        ) -> Result<()> {
+            let (mut graph, parent, child, root) = fixture;
+            let settings = UVgenerationSettings {
+                generate_integrated: false,
+                ..Default::default()
+            };
+            let (child_local, parent_local, nested_local) = {
+                let ctx = UVCtx::new(&graph, &graph.model, &settings);
+                let seed = Full4dCts::from_factorized_local(&Local4dCts::root());
+                let child_local = uv_limit(&seed, &ctx, &child, &root, &child, &root)?;
+                let parent_local = uv_limit(&seed, &ctx, &parent, &root, &parent, &root)?;
+                let completed = Full4dCts::from_factorized_local(&child_local);
+                let nested_local = uv_limit(&completed, &ctx, &parent, &child, &parent, &child)?;
+                (child_local, parent_local, nested_local)
+            };
+            for (family, local, components) in [
+                ("child", &child_local, 1),
+                ("parent", &parent_local, 1),
+                ("completed child inside parent", &nested_local, 2),
+            ] {
+                self.assert_physical_family(&mut graph, local, components)
+                    .map_err(|error| eyre!("{} {family}: {error:#}", graph.name))?;
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn os_quark_in_ir_gluon_physical_families_project_to_cff() -> Result<()> {
+        test_initialise()?;
+        Local4dProjectionContext::default()
+            .assert_nested_physical_families(on_shell_forest_tests::nested_gluon_fixture()?)
+    }
+
+    #[test]
+    fn os_quark_in_os_quark_physical_families_project_to_cff() -> Result<()> {
+        test_initialise()?;
+        Local4dProjectionContext::default()
+            .assert_nested_physical_families(on_shell_forest_tests::nested_quark_fixture(false)?)
+    }
+
+    #[test]
+    fn ir_gluon_in_os_quark_physical_families_project_to_cff() -> Result<()> {
+        test_initialise()?;
+        Local4dProjectionContext::default()
+            .assert_nested_physical_families(on_shell_forest_tests::nested_quark_fixture(true)?)
+    }
+
+    #[test]
+    fn disjoint_os_quark_physical_families_project_to_cff() -> Result<()> {
+        test_initialise()?;
+        let (mut graph, left, right, root) = on_shell_forest_tests::disjoint_quark_fixture()?;
+        let settings = UVgenerationSettings {
+            generate_integrated: false,
+            ..Default::default()
+        };
+        let (left_local, right_local, product) = {
+            let ctx = UVCtx::new(&graph, &graph.model, &settings);
+            let seed = Full4dCts::from_factorized_local(&Local4dCts::root());
+            let left_local = uv_limit(&seed, &ctx, &left, &root, &left, &root)?;
+            let right_local = uv_limit(&seed, &ctx, &right, &root, &right, &root)?;
+            let product = Local4dCts::from_full_product([
+                Full4dCts::from_factorized_local(&left_local),
+                Full4dCts::from_factorized_local(&right_local),
+            ])?;
+            (left_local, right_local, product)
+        };
+        let mut context = Local4dProjectionContext::default();
+        for (family, local, components) in [
+            ("left child", &left_local, 1),
+            ("right child", &right_local, 1),
+            ("disjoint product", &product, 2),
+        ] {
+            context
+                .assert_physical_family(&mut graph, local, components)
+                .map_err(|error| eyre!("{} {family}: {error:#}", graph.name))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn on_shell_point_keeps_a_live_crown_carrier_in_the_same_numerator() -> Result<()> {
+        use crate::utils::symbols::UvMomentumProvenanceRole;
+        test_initialise()?;
+        let model = crate::utils::load_generic_model("sm");
+        let mut graph: Graph = finalized_runtime_dot!(digraph os_live_crown {
+            graph [projector=1]
+            edge [num=1 mass=1]
+            node [num=1]
+            incoming [style=invis]
+            outgoing [style=invis]
+            incoming -> a [id=0 sink="{ufo_order:0}"]
+            a -> b [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
+            a -> b [id=2 source="{ufo_order:2}" sink="{ufo_order:1}"]
+            b -> outgoing [id=3 source="{ufo_order:2}"]
+        }, &model)?;
+        let owners = graph
+            .full_filter()
+            .subtract(&graph.external_filter::<SuBitGraph>());
+        let subgraph = InternalSubGraph::cleaned_filter_optimist(owners.clone(), graph.as_ref());
+        let lmb = graph.try_compatible_sub_lmb(
+            &subgraph,
+            graph.dummy_stripped_external_flows_of(&subgraph),
+            &graph.loop_momentum_basis,
+        )?;
+        let external = *lmb.ext_edges.iter().next().unwrap();
+        let mass = Atom::var(symbol!("os_live_crown::mass"));
+        let loop_momentum = function!(GS.emr_mom, 1);
+        let live_tag = GS.uv_momentum_provenance_tag(
+            usize::from(external),
+            UvMomentumProvenanceRole::PhysicalSourceFixed,
+            function!(GS.emr_mom, usize::from(external)),
+        );
+        let quadratic = |momentum: &Atom, mass_squared: Atom| {
+            (0..=3).fold(-mass_squared, |sum, index| {
+                sum + Atom::num(if index == 0 { 1 } else { -1 })
+                    * GS.indexed_momentum(momentum, &[GS.cind(index)]).pow(2)
+            })
+        };
+        let cutset = CutSet::empty(graph.n_hedges());
+        let pattern = OrientationPattern::default();
+        let production = Default::default();
+        let options = graph.denominator_only_cff_3d_expression_options();
+        let localizer = Localizer::new(
+            &cutset,
+            OrientationProjection::exact(&production, &options, &pattern, false),
+        );
+        let mut context = Local4dProjectionContext::default();
+        for velocity in [["1", "0", "0", "0"], ["5/4", "1/4", "1/2", "1/2"]] {
+            let velocity = UVgenerationSettings {
+                on_shell_subtraction_velocity: velocity.map(str::to_owned),
+                ..Default::default()
+            }
+            .on_shell_velocity()?;
+            for sign in [1, -1] {
+                let point = GS.on_shell_momentum(external, &(Atom::num(sign) * &mass), &velocity);
+                let shifted = &point - &loop_momentum;
+                let quark = GS.den(
+                    1,
+                    &loop_momentum,
+                    mass.pow(2),
+                    quadratic(&loop_momentum, mass.pow(2)),
+                );
+                let denominator = &quark * GS.den(2, &shifted, 0, quadratic(&shifted, Atom::Zero));
+                // The binding certificate preserves the complete pole polynomial,
+                // including explicit prescription data. This is a reconstruction
+                // check only; it does not enable additional contour prescriptions.
+                let prescription = Atom::var(symbol!("os_live_crown::prescription"));
+                let prescribed = [-1, 1]
+                    .into_iter()
+                    .map(|sign| {
+                        Atom::one()
+                            / (&quark
+                                * GS.den(
+                                    2,
+                                    &shifted,
+                                    0,
+                                    quadratic(&shifted, Atom::Zero)
+                                        + Atom::num(sign) * Atom::i() * &prescription,
+                                ))
+                    })
+                    .sum::<Atom>();
+                let certificate = FourDSector::new(
+                    crate::graph::parse::NumeratorInterface::admit(prescribed, None)?
+                        .try_into_indexed()?,
+                    vec![(owners.clone(), owners.clone(), lmb.clone())],
+                    Vec::new(),
+                )
+                .canonical_projection(&graph)?;
+                assert_eq!(
+                    certificate
+                        .classes
+                        .iter()
+                        .filter(|class| class.members.contains(&EdgeIndex(2)))
+                        .count(),
+                    2,
+                    "opposite explicit prescriptions must remain distinct denominator classes"
+                );
+                let invalid = &quark
+                    * GS.den(
+                        2,
+                        &shifted,
+                        0,
+                        quadratic(&shifted, Atom::Zero) + GS.emr_mom(external, GS.cind(1)),
+                    );
+                let error = FourDSector::new(
+                    crate::graph::parse::NumeratorInterface::admit(Atom::one() / invalid, None)?
+                        .try_into_indexed()?,
+                    vec![(owners.clone(), owners.clone(), lmb.clone())],
+                    Vec::new(),
+                )
+                .canonical_projection(&graph)
+                .expect_err(
+                    "a live crown in the source polynomial cannot masquerade as the fixed point",
+                );
+                assert!(
+                    error
+                        .to_string()
+                        .contains("OS denominator point-binding certificate failed")
+                );
+                for index in [0, 1] {
+                    let live = function!(GS.emr_mom, &live_tag, GS.cind(index));
+                    for use_shifted_carrier in [false, true] {
+                        let source = if use_shifted_carrier {
+                            function!(
+                                GS.emr_mom,
+                                GS.uv_momentum_provenance_tag(
+                                    2,
+                                    UvMomentumProvenanceRole::TaylorFixed,
+                                    &shifted
+                                ),
+                                GS.cind(0)
+                            )
+                        } else {
+                            GS.indexed_momentum(&point, &[GS.cind(0)])
+                        };
+                        let numerator = source * &live;
+                        let sector = FourDSector::new(
+                            crate::graph::parse::NumeratorInterface::admit(
+                                &numerator / &denominator,
+                                None,
+                            )?
+                            .try_into_indexed()?,
+                            vec![(owners.clone(), owners.clone(), lmb.clone())],
+                            Vec::new(),
+                        );
+                        let canonical = sector.canonical_projection(&graph)?;
+                        assert_eq!(canonical.terms.len(), 1);
+                        let term = &canonical.terms[0];
+                        assert_eq!(
+                            crate::graph::parse::NumeratorInterface::export(&term.source_numerator)
+                                .0,
+                            numerator,
+                            "the raw factorized witness must retain both momentum domains"
+                        );
+                        // Factor sigma using sigma^2=1. This fixes numeric signs
+                        // independently of the production routing/certificate.
+                        let expected = Atom::num(sign)
+                            * (&mass * &velocity[0]
+                                - Atom::num(sign)
+                                    * if use_shifted_carrier {
+                                        GS.emr_mom(EdgeIndex(1), GS.cind(0))
+                                    } else {
+                                        Atom::Zero
+                                    })
+                            * GS.emr_mom(external, GS.cind(index));
+                        for numerator in [&term.source_numerator, &term.numerator] {
+                            let neutral = canonical.neutral_numerator(
+                                numerator,
+                                &graph,
+                                &term.on_shell_points,
+                            )?;
+                            assert!(
+                                crate::uv::overlap_numerators::NumeratorJetCache::default()
+                                    .canonicalize(&(neutral.expression() - &expected))?
+                                    .is_zero,
+                                "the fixed point and live crown must agree exactly, allowing equivalent factored signs"
+                            );
+                        }
+                        let projected = localizer.project_factorized_taylor_sector(
+                            &mut graph,
+                            &canonical,
+                            &mut context,
+                        )?;
+                        assert!(!projected.numerators().is_empty());
+                        for entry in projected.numerators() {
+                            assert!(
+                                entry
+                                    .rhs
+                                    .expression()
+                                    .pattern_match(&live.to_pattern(), None, None)
+                                    .next()
+                                    .is_some(),
+                                "source mapping must retain the typed live parent factor"
+                            );
+                            if !use_shifted_carrier {
+                                assert_eq!(
+                                    entry.rhs.expression(),
+                                    &(Atom::num(sign) * &mass * &velocity[0] * &live),
+                                    "source point binding must precede any lowering of the live parent carrier"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn on_shell_point_projection_matches_independent_bubble_residues() -> Result<()> {
+        test_initialise()?;
+        let model = crate::utils::load_generic_model("sm");
+        let mut graph: Graph = finalized_runtime_dot!(digraph on_shell_bubble {
+            graph [projector=1]
+            edge [num=1 mass=1]
+            node [num=1]
+            incoming [style=invis]
+            outgoing [style=invis]
+            incoming -> a [id=0 sink="{ufo_order:0}"]
+            a -> b [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
+            a -> b [id=2 source="{ufo_order:2}" sink="{ufo_order:1}"]
+            b -> outgoing [id=3 source="{ufo_order:2}"]
+        }, &model)?;
+        let owners = graph
+            .full_filter()
+            .subtract(&graph.external_filter::<SuBitGraph>());
+        let subgraph = InternalSubGraph::cleaned_filter_optimist(owners.clone(), graph.as_ref());
+        let lmb = graph.try_compatible_sub_lmb(
+            &subgraph,
+            graph.dummy_stripped_external_flows_of(&subgraph),
+            &graph.loop_momentum_basis,
+        )?;
+        let external = *lmb.ext_edges.iter().next().unwrap();
+        let mass = Atom::var(symbol!("os_projection_test::mass"));
+        let scalar_parameter = symbol!("os_projection_test::a");
+        let scalar = Atom::var(scalar_parameter);
+        let spectator = Atom::var(symbol!("os_projection_test::b"))
+            + Atom::var(symbol!("os_projection_test::c"));
+        let loop_momentum = function!(GS.emr_mom, 1);
+        let loop_energy = GS.emr_mom(EdgeIndex(1), GS.cind(0));
+        let spatial_squared = (1..=3)
+            .map(|index| GS.emr_mom(EdgeIndex(1), GS.cind(index)).pow(2))
+            .sum::<Atom>();
+        let gluon_energy = Atom::var(symbol!("os_projection_test::E_gluon"));
+        let cutset = CutSet::empty(graph.n_hedges());
+        let pattern = OrientationPattern::default();
+        let production = Default::default();
+        let options = graph.denominator_only_cff_3d_expression_options();
+        let localizer = Localizer::new(
+            &cutset,
+            OrientationProjection::exact(&production, &options, &pattern, false),
+        );
+        let mut context = Local4dProjectionContext::default();
+        for (request, sign) in [-1, 1, 0, -1].into_iter().enumerate() {
+            let branch_mass = if sign == 0 { Atom::Zero } else { mass.clone() };
+            let fermion_invariant = &spatial_squared + branch_mass.pow(2);
+            let fermion_ose = fermion_invariant.sqrt();
+            let fermion_energy = if sign == 0 {
+                gluon_energy.clone()
+            } else {
+                Atom::var(symbol!("os_projection_test::E_fermion"))
+            };
+            let point_energy = Atom::num(sign) * &branch_mass;
+            let point = GS.on_shell_momentum(
+                external,
+                &point_energy,
+                &UVgenerationSettings::default().on_shell_velocity()?,
+            );
+            let gluon_momentum = &point - &loop_momentum;
+            let quadratic = |momentum: &Atom, mass_squared: Atom| {
+                (0..=3).fold(-mass_squared, |sum, index| {
+                    sum + Atom::num(if index == 0 { 1 } else { -1 })
+                        * GS.indexed_momentum(momentum, &[GS.cind(index)]).pow(2)
+                })
+            };
+            let fermion_denominator = GS.den(
+                1,
+                &loop_momentum,
+                branch_mass.pow(2),
+                quadratic(&loop_momentum, branch_mass.pow(2)),
+            );
+            let gluon_denominator = GS.den(
+                2,
+                &gluon_momentum,
+                0,
+                quadratic(&gluon_momentum, Atom::Zero),
+            );
+            // The point remains indexed until projection. The independent
+            // numerator factors are never combined with denominator algebra.
+            let numerator = (&loop_energy + &scalar) * &spectator;
+            let sector = FourDSector::new(
+                crate::graph::parse::NumeratorInterface::admit(
+                    numerator / fermion_denominator / gluon_denominator,
+                    None,
+                )?
+                .try_into_indexed()?,
+                vec![(owners.clone(), owners.clone(), lmb.clone())],
+                Vec::new(),
+            );
+            let canonical = sector.canonical_projection(&graph)?;
+            assert!(
+                canonical
+                    .terms
+                    .iter()
+                    .all(|term| !term.on_shell_points.is_empty())
+            );
+            for term in &canonical.terms {
+                assert_eq!(term.source_witness.len(), 2);
+                assert_eq!(term.powers.values().sum::<usize>(), 2);
+                assert_eq!(
+                    term.source_witness
+                        .iter()
+                        .map(|denominator| denominator.mass_squared.clone())
+                        .collect::<std::collections::BTreeSet<_>>(),
+                    std::collections::BTreeSet::from([Atom::Zero, branch_mass.pow(2)]),
+                );
+            }
+            let projected = localizer
+                .project_factorized_taylor_sector(&mut graph, &canonical, &mut context)?
+                .resolved()?;
+            assert_eq!(
+                context.source_preparation_builds,
+                (request + 1).min(3),
+                "different fixed points need distinct prepared mappers; repeating a point reuses its exact binding"
+            );
+            let actual = projected
+                .iter()
+                .next()
+                .unwrap()
+                .1
+                .clone()
+                .replace(crate::utils::ose_atom_from_index(EdgeIndex(1)))
+                .with(fermion_ose.clone())
+                // Both exact positive source energies are compared in a
+                // neutral formal frame. Replace every half-integer invariant
+                // power, including inverse roots in the residue measure.
+                .replace_map(|view, _, output| {
+                    let symbolica::atom::AtomView::Pow(power) = view else {
+                        return;
+                    };
+                    let energy = if power.get_base() == fermion_invariant.as_view() {
+                        &fermion_energy
+                    } else if power.get_base() == spatial_squared.as_view() {
+                        &gluon_energy
+                    } else {
+                        return;
+                    };
+                    let twice_exponent = power.get_exp().to_owned() * Atom::num(2);
+                    if let Ok(exponent) = i64::try_from(twice_exponent.as_view()) {
+                        **output = energy.pow(exponent);
+                    }
+                });
+            assert!(!actual.contains_symbol(GS.os_mom));
+            assert!(!actual.contains_symbol(GS.emr_mom));
+            // Clockwise Feynman contour: the poles below are k0=E_m and
+            // k0=p0+E_0. The production bridge includes i/(2 pi)^3.
+            let expected = if sign == 0 {
+                // At m=pOS=0 there is one double pole. Differentiating
+                // (z+a)/(z+E)^2 at z=E gives -a/(4*E^3).
+                Atom::i() * &scalar * &spectator
+                    / (Atom::num(32) * Atom::var(GS.pi).pow(3) * gluon_energy.pow(3))
+            } else {
+                let residue = (&fermion_energy + &scalar)
+                    / (Atom::num(2)
+                        * &fermion_energy
+                        * ((&point_energy - &fermion_energy).pow(2) - gluon_energy.pow(2)))
+                    + (&point_energy + &gluon_energy + &scalar)
+                        / (Atom::num(2)
+                            * &gluon_energy
+                            * ((&point_energy + &gluon_energy).pow(2) - fermion_energy.pow(2)));
+                -Atom::i() * residue * &spectator / (Atom::num(8) * Atom::var(GS.pi).pow(3))
+            };
+            // Certify the two exact coefficients of the degree-one numerator
+            // separately. Rational cancellation then acts on scalar contour
+            // weights only, never on the complete graph numerator sum.
+            let actual = actual / &spectator;
+            let expected = expected / &spectator;
+            for value in [&actual, &expected] {
+                assert!(
+                    value
+                        .derivative(scalar_parameter)
+                        .derivative(scalar_parameter)
+                        .is_zero()
+                );
+            }
+            for coefficient in [1, 0] {
+                let extract = |value: &Atom| {
+                    if coefficient == 0 {
+                        value.replace(scalar_parameter).with(Atom::Zero)
+                    } else {
+                        value.derivative(scalar_parameter)
+                    }
+                };
+                let actual_coefficient = extract(&actual);
+                let expected_coefficient = extract(&expected);
+                let difference = (&actual_coefficient - &expected_coefficient).together();
+                assert!(
+                    difference.is_zero(),
+                    "OS branch {sign}, numerator coefficient {coefficient}: actual={actual_coefficient}, expected={expected_coefficient}, difference={difference}"
+                );
+                if sign != 0 {
+                    // On the positive soft ray k=rho*r, choose m=|r|=1.
+                    // The independent residue has weights proportional to
+                    // 1/(E*w^2) and sigma/(w^2*(E+w)). The radial measure
+                    // rho^2 therefore leaves finite, nonzero limits 1 and
+                    // sigma. Apply this check to the certified production
+                    // coefficients, without expanding any graph numerator.
+                    let rho = symbol!("os_projection_test::soft_rho");
+                    let radial = Atom::var(rho);
+                    let weighted = (&actual_coefficient * Atom::num(32) * Atom::var(GS.pi).pow(3)
+                        / Atom::i()
+                        * radial.pow(2))
+                    .replace(fermion_energy.clone())
+                    .with((Atom::one() + radial.pow(2)).sqrt())
+                    .replace(gluon_energy.clone())
+                    .with(radial)
+                    .replace(mass.clone())
+                    .with(Atom::one());
+                    let soft_series = weighted.series(rho, Atom::Zero, 0)?;
+                    assert_eq!(
+                        soft_series.get_trailing_exponent(),
+                        Rational::from(0),
+                        "OS branch {sign}, coefficient {coefficient} must have exactly integrable rho^-2 soft scaling"
+                    );
+                    assert_eq!(
+                        soft_series.coefficient(Rational::from(0)),
+                        Some(Atom::num(if coefficient == 1 { 1 } else { sign })),
+                        "the massive OS soft-limit check must retain its nonzero leading term"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn boosted_doubled_bubble_projection_matches_independent_soft_residues() -> Result<()> {
+        test_initialise()?;
+        let model = crate::utils::load_generic_model("sm");
+        let mut graph: Graph = finalized_runtime_dot!(digraph doubled_on_shell_bubble {
+            graph [projector=1]
+            edge [num=1 mass=1]
+            node [num=1]
+            incoming [style=invis]
+            outgoing [style=invis]
+            incoming -> a [id=0 sink="{ufo_order:0}"]
+            a -> b [id=1 lmb_id=0 source="{ufo_order:1}" sink="{ufo_order:0}"]
+            a -> b [id=2 source="{ufo_order:2}" sink="{ufo_order:1}"]
+            b -> outgoing [id=3 source="{ufo_order:2}"]
+        }, &model)?;
+        let owners = graph
+            .full_filter()
+            .subtract(&graph.external_filter::<SuBitGraph>());
+        let subgraph = InternalSubGraph::cleaned_filter_optimist(owners.clone(), graph.as_ref());
+        let lmb = graph.try_compatible_sub_lmb(
+            &subgraph,
+            graph.dummy_stripped_external_flows_of(&subgraph),
+            &graph.loop_momentum_basis,
+        )?;
+        let external = *lmb.ext_edges.iter().next().unwrap();
+        let mass = Atom::num(12);
+        let constant_parameter = symbol!("os_double_bubble_test::constant");
+        let linear_parameter = symbol!("os_double_bubble_test::linear");
+        let constant = Atom::var(constant_parameter);
+        let linear = Atom::var(linear_parameter);
+        let spectator_head = symbol!("os_double_bubble_test::spectator"; Scalar);
+        let spectator = function!(
+            spectator_head,
+            (Atom::var(symbol!("os_double_bubble_test::u"))
+                + Atom::var(symbol!("os_double_bubble_test::v")))
+            .pow(11)
+        );
+        let loop_momentum = function!(GS.emr_mom, 1);
+        let loop_energy = GS.emr_mom(EdgeIndex(1), GS.cind(0));
+        let fermion_invariant = mass.pow(2)
+            + (1..=3)
+                .map(|index| GS.emr_mom(EdgeIndex(1), GS.cind(index)).pow(2))
+                .sum::<Atom>();
+        let fermion_energy = Atom::var(symbol!("os_double_bubble_test::E"));
+        let gluon_energy = Atom::var(symbol!("os_double_bubble_test::W"));
+        let energy_variable = symbol!("os_double_bubble_test::z");
+        let energy = Atom::var(energy_variable);
+        let radius_variable = symbol!("os_double_bubble_test::rho");
+        let radius = Atom::var(radius_variable);
+        let cutset = CutSet::empty(graph.n_hedges());
+        let pattern = OrientationPattern::default();
+        let production = Default::default();
+        let options = graph.denominator_only_cff_3d_expression_options();
+        let localizer = Localizer::new(
+            &cutset,
+            OrientationProjection::exact(&production, &options, &pattern, false),
+        );
+        let mut context = Local4dProjectionContext::default();
+        for (velocity_components, positive_spatial_point) in [
+            (["5/4", "3/4", "0", "0"], [9, 0, 0]),
+            (["5/4", "1/4", "1/2", "1/2"], [3, 6, 6]),
+        ] {
+            let velocity = UVgenerationSettings {
+                on_shell_subtraction_velocity: velocity_components.map(str::to_owned),
+                ..Default::default()
+            }
+            .on_shell_velocity()?;
+            for sign in [-1, 1] {
+                let point_energy = Atom::num(sign * 15);
+                let spatial_point = positive_spatial_point.map(|component| sign * component);
+                let point = GS.on_shell_momentum(external, &Atom::num(sign * 12), &velocity);
+                let gluon_momentum = &point - &loop_momentum;
+                let quadratic = |momentum: &Atom, mass_squared: Atom| {
+                    (0..=3).fold(-mass_squared, |sum, index| {
+                        sum + Atom::num(if index == 0 { 1 } else { -1 })
+                            * GS.indexed_momentum(momentum, &[GS.cind(index)]).pow(2)
+                    })
+                };
+                let fermion_denominator = GS.den(
+                    1,
+                    &loop_momentum,
+                    mass.pow(2),
+                    quadratic(&loop_momentum, mass.pow(2)),
+                );
+                let gluon_denominator = GS.den(
+                    2,
+                    &gluon_momentum,
+                    0,
+                    quadratic(&gluon_momentum, Atom::Zero),
+                );
+                let gluon_invariant = (1..=3)
+                    .map(|index| {
+                        (GS.emr_mom(EdgeIndex(1), GS.cind(index))
+                            - Atom::num(spatial_point[index - 1]))
+                        .pow(2)
+                    })
+                    .sum::<Atom>();
+                let numerator = (&constant + &linear * (&loop_energy - &point_energy)) * &spectator;
+                let source = crate::graph::parse::NumeratorInterface::admit(
+                    &numerator / fermion_denominator.pow(2) / gluon_denominator,
+                    None,
+                )?
+                .try_into_indexed()?;
+                assert!(source.is_scalar());
+                let sector = FourDSector::new(
+                    source,
+                    vec![(owners.clone(), owners.clone(), lmb.clone())],
+                    Vec::new(),
+                );
+                // The existing canonical owner certifies signed routing, complete
+                // pole polynomials, powers and source incidence before CFF dispatch.
+                let canonical = sector.canonical_projection(&graph)?;
+                assert_eq!(canonical.terms.len(), 1);
+                let term = &canonical.terms[0];
+                assert_eq!(
+                    crate::graph::parse::NumeratorInterface::export(&term.source_numerator).0,
+                    numerator
+                );
+                assert!(!term.on_shell_points.is_empty());
+                assert_eq!(term.powers.values().sum::<usize>(), 3);
+                assert_eq!(term.powers.values().copied().max(), Some(2));
+                assert_eq!(term.source_witness.len(), 3);
+                for (edge, multiplicity, mass_squared) in [
+                    (EdgeIndex(1), 2, mass.pow(2)),
+                    (EdgeIndex(2), 1, Atom::Zero),
+                ] {
+                    let occurrences = term
+                        .source_witness
+                        .iter()
+                        .filter(|denominator| denominator.source_edge == edge)
+                        .collect::<Vec<_>>();
+                    assert_eq!(occurrences.len(), multiplicity);
+                    assert!(
+                        occurrences
+                            .iter()
+                            .all(|denominator| denominator.mass_squared == mass_squared)
+                    );
+                }
+                let projected = localizer.project_factorized_taylor_sector(
+                    &mut graph,
+                    &canonical,
+                    &mut context,
+                )?;
+                assert!(
+                    projected.numerators().iter().any(|entry| {
+                        entry
+                            .rhs
+                            .expression()
+                            .pattern_match(&spectator.to_pattern(), None, None)
+                            .next()
+                            .is_some()
+                    }),
+                    "the opaque powered spectator stays in a shared numerator body"
+                );
+                let resolved = projected.resolved()?;
+                let actual = resolved
+                    .iter()
+                    .map(|(_, coefficient)| coefficient.clone())
+                    .sum::<Atom>()
+                    .replace(crate::utils::ose_atom_from_index(EdgeIndex(1)))
+                    .with(fermion_invariant.sqrt())
+                    .replace_map(|view, _, output| {
+                        let symbolica::atom::AtomView::Pow(power) = view else {
+                            return;
+                        };
+                        if !power.get_base().contains_symbol(GS.emr_mom) {
+                            return;
+                        }
+                        // Expand only a scalar energy polynomial for equality;
+                        // neither numerator nor spectator enters this comparison.
+                        let base = power.get_base().to_owned();
+                        let positive_energy = if (&base - &fermion_invariant).expand().is_zero() {
+                            &fermion_energy
+                        } else if (&base - &gluon_invariant).expand().is_zero() {
+                            &gluon_energy
+                        } else {
+                            return;
+                        };
+                        let twice_exponent = power.get_exp().to_owned() * Atom::num(2);
+                        if let Ok(exponent) = i64::try_from(twice_exponent.as_view()) {
+                            **output = positive_energy.pow(exponent);
+                        }
+                    });
+                assert!(!actual.contains_symbol(GS.os_mom));
+                assert!(!actual.contains_symbol(GS.emr_mom));
+                assert!(!actual.contains_symbol(GS.ose));
+                assert!(actual.contains_symbol(spectator_head));
+
+                // Independent clockwise Feynman residues: one double pole at E
+                // and one simple pole at q0+W. Keep both until after their sum.
+                let energy_numerator = &constant + &linear * (&energy - &point_energy);
+                let double_pole = (&energy_numerator
+                    / ((&energy + &fermion_energy).pow(2)
+                        * ((&energy - &point_energy).pow(2) - gluon_energy.pow(2))))
+                .derivative(energy_variable)
+                .replace(energy_variable)
+                .with(fermion_energy.clone());
+                let gluon_pole = energy_numerator
+                    .replace(energy_variable)
+                    .with(&point_energy + &gluon_energy)
+                    / (Atom::num(2)
+                        * &gluon_energy
+                        * ((&point_energy + &gluon_energy).pow(2) - fermion_energy.pow(2)).pow(2));
+                let contour_factor = Atom::i() / (Atom::num(8) * Atom::var(GS.pi).pow(3));
+                let expected = -&contour_factor * (double_pole + gluon_pole);
+                let actual = actual / &spectator;
+                for value in [&actual, &expected] {
+                    assert!(
+                        value
+                            .derivative(constant_parameter)
+                            .derivative(constant_parameter)
+                            .is_zero()
+                    );
+                    assert!(
+                        value
+                            .derivative(linear_parameter)
+                            .derivative(linear_parameter)
+                            .is_zero()
+                    );
+                    assert!(
+                        value
+                            .derivative(constant_parameter)
+                            .derivative(linear_parameter)
+                            .is_zero()
+                    );
+                    assert!(
+                        value
+                            .replace(constant_parameter)
+                            .with(0)
+                            .replace(linear_parameter)
+                            .with(0)
+                            .is_zero()
+                    );
+                }
+                for (parameter, radial_power, leading_sign) in
+                    [(constant_parameter, 3, -1), (linear_parameter, 2, sign)]
+                {
+                    let actual_coefficient = actual.derivative(parameter);
+                    let expected_coefficient = expected.derivative(parameter);
+                    assert!(
+                        (&actual_coefficient - &expected_coefficient)
+                            .together()
+                            .is_zero(),
+                        "velocity={velocity_components:?}, sign={sign}, parameter={parameter}: exact scalar CFF coefficient"
+                    );
+                    for ray in [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]] {
+                        let scalar_product: i32 =
+                            spatial_point.iter().zip(ray).map(|(p, n)| p * n).sum();
+                        let energy_squared = Atom::num(225)
+                            + Atom::num(2 * scalar_product) * &radius
+                            + radius.pow(2);
+                        // Positive source energies stay exact until after the
+                        // complete residue sum. These unit rays have W=rho.
+                        let weighted = (&actual_coefficient / &contour_factor
+                            * radius.pow(radial_power))
+                        .replace(fermion_energy.clone())
+                        .with(energy_squared.sqrt())
+                        .replace(gluon_energy.clone())
+                        .with(radius.clone());
+                        let series = weighted.series(radius_variable, Atom::Zero, 0)?;
+                        assert_eq!(series.get_trailing_exponent(), Rational::from(0));
+                        assert_eq!(
+                            series.coefficient(Rational::from(0)),
+                            Some(
+                                Atom::num(leading_sign)
+                                    / Atom::num(8 * (15 + scalar_product).pow(2))
+                            ),
+                            "velocity={velocity_components:?}, sign={sign}, ray={ray:?}, parameter={parameter}: independent nonzero radial coefficient"
+                        );
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1302,6 +2217,7 @@ mod tests {
                 term.numerator.expression(),
                 Some(&mut structural_cache),
                 &[],
+                &BTreeMap::new(),
             )?;
         }
 
@@ -1330,6 +2246,7 @@ mod tests {
                 term.numerator.expression(),
                 None,
                 &[],
+                &BTreeMap::new(),
             )?;
             let production_prefactor = Atom::num(cff.production_prefactor_factor());
             for (index, cff_term) in cff.terms {
@@ -1505,6 +2422,7 @@ mod tests {
             term.numerator.expression(),
             None,
             &[],
+            &BTreeMap::new(),
         )?;
         let inner_prefactor = Atom::num(inner_cff.production_prefactor_factor());
         for (index, cff_term) in inner_cff.terms {
@@ -1537,6 +2455,7 @@ mod tests {
                     &state_numerator,
                     cache,
                     &[],
+                    &BTreeMap::new(),
                 )?;
                 let prefactor = Atom::num(cff.production_prefactor_factor());
                 for (index, cff_term) in cff.terms {

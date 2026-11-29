@@ -10,6 +10,12 @@ commands = [
   "generate existing -p local_os_top_self_energy -i local_os_top_self_energy",
 ]
 
+[[command_blocks]]
+name = "profile_uv"
+commands = [
+  "profile ultra-violet -p local_os_top_self_energy -i local_os_top_self_energy --min-scaling 8 --max-scaling 12 --n-points 25 --seed 1337 --per-orientation",
+]
+
 [default_runtime_settings.kinematics.externals]
 type = "constant"
 
@@ -27,8 +33,12 @@ evaluator_method = "SingleParametric"
 logfile_directive = "off"
 display_directive = "info"
 
+[cli_settings.global.generation]
+explicit_orientation_sum_only = true
+
 [cli_settings.global.generation.uv]
-generate_integrated = false
+generate_integrated = true
+local_uv_cts_from_expanded_4d_integrands = true
 add_marker = false
 inner_products = true
 orchestrator = "hedge_poset"
