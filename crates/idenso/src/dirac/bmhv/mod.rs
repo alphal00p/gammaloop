@@ -115,38 +115,34 @@ pub enum LorentzSpace {
 /// space, in particular a word of full matrices without `gamma5` keeps the
 /// `d`-dimensional Clifford algebra. A rewritten word is processed in this order:
 ///
-/// 0. the chiral matrices (`gamma5`, `P±`) of every segment between two full
-///    matrices (cyclically, for a trace) are gathered at the segment's end and
-///    multiplied: past a barred matrix with the sign of eq:g5comm (`P±` becomes
-///    `P∓`), past a hatted one unchanged. This is an identity, so the chirality
-///    of an arc does not depend on how the word is written (`gamma5 gbar gamma5
-///    = -gbar` is chiral-free);
-/// 1. a contracted pair of full matrices with an arc that holds no chiral matrix
-///    (its interior, or either arc of a trace) is contracted in `d` dimensions,
-///    `gamma^a S gamma_a`, with every matrix of `S` kept in its own space; step 0
-///    is repeated after each contraction. A projector is a chiral matrix: it is
-///    not expanded into `(1 ± gamma5)/2`;
-/// 2. every other full matrix is split: a contracted pair (every arc holding a
-///    chiral matrix) into a barred and a hatted pair, a slashed vector `k` into
-///    `kbar + khat`, and an index that is free in the word through the
-///    embedding tensors, `gamma^mu = PiBar(mu, x) gammabar^x + PiHat(mu, y)
-///    gammahat^y`;
-/// 3. the word is ordered: barred matrices, then hatted matrices, then at most
+/// 1. every full matrix is split: a contracted pair into a barred and a hatted
+///    pair (`g = gbar + ghat`, the mixed terms vanish), a slashed vector `k` into
+///    `kbar + khat`, and an index that is free in the word through the embedding
+///    tensors, `gamma^mu = PiBar(mu, x) gammabar^x + PiHat(mu, y) gammahat^y`;
+///    no full pair of such a word is contracted in `d`;
+/// 2. the word is ordered: barred matrices, then hatted matrices, then at most
 ///    one `gamma5` or projector;
-/// 4. a trace is factorised.
+/// 3. a trace is factorised.
 ///
 /// The order fixes where `dh` appears, and `dh` is the evanescent tag of the
 /// report's rule (each closed hatted cycle gives `dh = -2 eta`; `d` is never
-/// tagged): step 1 never produces `dh`, a closed hatted cycle (from a hatted
-/// pair, a split pair, or a hatted trace) always does. The result, `dh`
-/// included, does not depend on the rotation of a trace, the order of the
-/// pairs, the names of the dummies, or on rewriting chiral matrices past barred
-/// and hatted ones; a split pair between projectors keeps only the part the
-/// projectors allow (`P+ gamma^a P- gamma_a` gives `gbar^a P- gbar_a`, no
-/// `dh`). With a tensor reduction in `d` dimensions done *before* this algebra
-/// (the report's rule, as in `feynkit-counterterm`), a slashed loop momentum
-/// pair and its reduced form give the same tag. The substitutions
-/// `dh -> -2 eta` and `d -> 4 - 2 eps` belong to the caller.
+/// tagged): a closed hatted cycle (from a split pair, a hatted pair or a hatted
+/// trace) always gives `dh`, and `d` survives only in words of full matrices
+/// without `gamma5` and in the caller's scalars. Because every word that needs
+/// the scheme is evaluated in the split algebra, where barred matrices are
+/// four-dimensional, hatted ones `dh`-dimensional and `g = gbar + ghat` holds
+/// identically, the result, `dh` included, is the same for every writing of the
+/// word that this algebra identifies: a rotated trace, renamed dummies, a full
+/// matrix written as `gbar + ghat` (or a hatted one as `g - gbar`, as split
+/// vertex rules do), `gamma5` or a projector moved with the rules of eq:g5comm,
+/// a projector written as `(1 ± gamma5)/2`. A word of full matrices without
+/// `gamma5` keeps the `d`-dimensional algebra, so rewriting one of its matrices
+/// as `gbar + ghat` turns it into a split word and can move terms between `d`
+/// and `4 + dh` (same value at `dh = d - 4`). With a tensor reduction in `d`
+/// dimensions done *before* this algebra (the report's rule, as in
+/// `feynkit-counterterm`), a slashed loop-momentum pair and its reduced form
+/// give the same tag. The substitutions `dh -> -2 eta` and `d -> 4 - 2 eps`
+/// belong to the caller.
 ///
 /// # Embedding tensors
 ///

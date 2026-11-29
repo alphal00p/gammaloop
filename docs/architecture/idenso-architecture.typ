@@ -352,9 +352,9 @@ opt-in layer with two hooks. In the Dirac pass, `simplify_chain_node` and
 `simplify_trace_node` first hand a word to `BmhvSpaces::normalize_word`
 (`dirac/simplify/bmhv_words.rs`): a word with gammas of several spaces (`mink(4)`,
 `mink(dh)`, `mink(d)`), or with gamma5 or a projector and a gamma that is not barred, has
-the chiral letters between two full gammas gathered and multiplied, its full pairs with an
-arc free of chiral letters contracted in `d` (projectors are not expanded), its other full
-gammas split (relabelled pairs,
+every full gamma split (contracted pairs into a barred and a hatted pair, never contracted
+in `d`, so the tag is that of the split algebra and does not depend on the writing of the
+word) (relabelled pairs,
 split slashes, free indices through the embedding tensors `spenso::PiBar` and
 `spenso::PiHat`), its letters ordered (barred, hatted, then one gamma5 or projector, with
 the exchange signs of the scheme), and a trace factorised into a barred and a hatted trace.

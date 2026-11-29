@@ -25,8 +25,8 @@ For the selected forest element (by default the whole one-loop graph):
   (`k^2` and `k.p` stay unsplit; no `d` is tagged);
 + the Dirac, colour and Levi-Civita algebra in Idenso's BMHV scheme, once: the
   embeddings close into barred and hatted metrics or zero, a full pair left by the
-  reduction is contracted in `d` along an arc without gamma5 or projector and
-  split otherwise, and every closed hatted cycle gives `dh`;
+  reduction in a Dirac word that needs the scheme is split into a barred and a
+  hatted pair, and every closed hatted cycle gives `dh`;
 + the vacuum integrals `int (k^2)^a / (k^2 - M_UV^2)^b` in closed form, exact in
   `eps`, in the MS-bar measure `mu^(2 eps) int d^d k/(2 pi)^d` with
   `mu^2 -> mu^2 e^gamma_E/(4 pi)`: a rational function of `eps` times
@@ -44,46 +44,17 @@ The coefficient of every `eta^r eps^k` is the same for every writing of the
 integrand that differs by the rotation of a trace, the order of factors, the names of
 dummies, a loop momentum written as a slash, through explicit full components or in
 the form a `d`-dimensional reduction gives (`kslash ... kslash` against
-`k^2/d gamma^a ... gamma_a`), or gamma5 and projectors moved past barred and hatted
-gammas. This is the report's rule (reduce in `d`, then split; only closed hatted
-cycles are tagged): a subgraph integrated first carries the tag it has inside the
-complete graph. Splitting an external momentum (`p^2` against `pbar^2 + phat^2`)
-changes the written form of the coefficients, not their tag. Not covered: moving gamma5
-or a projector past a full gamma (`gamma5 gamma^mu = -gamma^mu gamma5 + 2 gammahat^mu
-gamma5`) can move terms between tagged and untagged coefficients; their value at
-`eta = eps` is unchanged. The checked families are in the extraction's integration test
+`k^2/d gamma^a ... gamma_a`), a hatted structure written as full minus barred (as the
+split vertex rules of a version-2 model do), or gamma5 and projectors moved with the
+BMHV anticommutation rules. This is the report's rule (reduce in `d`, then split; only
+closed hatted cycles are tagged): a subgraph integrated first carries the tag it has
+inside the complete graph. Splitting an external momentum (`p^2` against
+`pbar^2 + phat^2`) changes the written form of the coefficients, not their tag. Not
+covered: a slash pair inside a Dirac word against a bosonic `k^2` (the first is split,
+the second never is, so they differ by the tagged `khat^2`), and a word of full gammas
+without gamma5, which keeps `d`, against the same word with a gamma written as
+`gbar + ghat`. The checked families are in the extraction's integration test
 `tag_invariance.rs`.
-
-== The result
-
-`CountertermLaurent` holds `T G = (i/(16 pi^2))^L sum c[r,k] eta^r eps^k` up to a
-stated power of `eps`. Each coefficient is a tensor expression with the open
-ports of the graph (external indices, spinor ends, colour indices, external
-momenta `Q(edge, ...)`), barred, hatted and full objects included. The pole
-operators are `k()` (`eta = eps` first, then the pole part), `k_f()` (pole part at
-fixed `eta`, `eta` kept) and `k_eta()` (`k_f()` followed by `eta -> eps`). At one
-loop `n0()` is the residue of the pole at `eta = 0` and `n1()` the coefficient of
-`eta/eps`; `n1(projected=True)` applies the physical projection (hatted external
-quantities set to zero, full ports four-dimensional). `poles_independent_of(M_UV)`
-checks that the auxiliary mass cancels in the poles.
-
-// docs-example: syntax
-```python
-from symbolica import S, E
-from symbolica.community import hepkit as hep
-
-model = hep.Model.phi4()
-diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1).diagrams[0]
-# the evanescent toy integrand int qhat^2 / ((k^2 - m^2)(q^2 - m^2))
-laurent = diagram.extract_counterterm(
-    numerator=E("gammalooprs::Q(5,spenso::mink(toy::dh,toy::c))^2"),
-    overall_factor=False,
-    dimension=S("toy::d"), hat_dimension=S("toy::dh"),
-    epsilon=S("toy::eps"), tag=S("toy::eta"),
-)
-n0, n1 = laurent.n0(), laurent.n1()   # qhat^2/3 and q^2/6 - m^2
-assert laurent.poles_independent_of(E("feynkit_counterterm::mUV"))
-```
 
 == Errors and limits
 

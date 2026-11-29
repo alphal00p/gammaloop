@@ -14,9 +14,8 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
   barred, hatted and full Minkowski slots, canonical BMHV words, trace factorisation,
   the embedding tensors `spenso::PiBar` / `spenso::PiHat` (shared with FeynKit's split
   lowering), the barred Levi-Civita tensor, `BmhvSpaces::declare_four_dimensional` and
-  `BmhvSpaces::physical_projection`; a full pair is contracted in `d` only along an arc
-  without gamma5 or projector (after gathering the chiral matrices between full gammas;
-  projectors are not expanded), so the tag `dh` does not depend on how a word is written
+  `BmhvSpaces::physical_projection`; every full gamma of a word that needs the scheme is
+  split (no contraction in `d`), so the tag `dh` does not depend on how a word is written
 - `BmhvSpaces::embed_in_full_space`, which writes barred, hatted and compact occurrences of a
   loop momentum through its full components and the embeddings before a `d`-dimensional
   tensor reduction

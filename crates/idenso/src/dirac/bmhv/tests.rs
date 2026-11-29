@@ -794,9 +794,10 @@ fn contraction_identities_and_the_order_of_operations() {
         (Bar, Hat, Atom::num(-4)),
         (Hat, Bar, -dh.clone()),
         (Hat, Hat, -(&dh - Atom::num(2))),
-        // A full pair around a barred matrix is contracted in d (step 1).
-        (Full, Bar, -(&d - Atom::num(2))),
-        (Full, Hat, -(&d - Atom::num(2))),
+        // A full pair in a word that needs the scheme is split (g = gbar +
+        // ghat): gbar^a gbar^nu gbar_a + ghat^a gbar^nu ghat_a, never d.
+        (Full, Bar, -(&dh + Atom::num(2))),
+        (Full, Hat, -(&dh + Atom::num(2))),
     ];
     for (outer, inner, value) in cases {
         assert_same(
@@ -809,7 +810,7 @@ fn contraction_identities_and_the_order_of_operations() {
         &simplify(&open(vec![g(Full, "a"), gamma5!(), g(Full, "a")])),
         &((&dh - Atom::num(4)) * open(vec![gamma5!()])),
     );
-    // In a trace the chiral-free arc is used: no tag.
+    // In a trace as well, whichever arc is chiral-free: (dh - 4) tr(gamma5 X).
     let q = |space| gamma!(vector("q", space));
     let traced = simplify(&closed(vec![
         g(Full, "a"),
@@ -819,7 +820,7 @@ fn contraction_identities_and_the_order_of_operations() {
         q(Bar),
     ]));
     let reference = simplify(&closed(vec![gamma5!(), q(Bar), q(Bar)]));
-    assert_same(&traced, &(&d * reference));
+    assert_same(&traced, &((&dh - Atom::num(4)) * reference));
 }
 
 #[test]
@@ -1186,7 +1187,7 @@ fn p_hat() -> Atom {
 #[test]
 fn toolkit_readme_cases() {
     test_initialize();
-    let (d, dh) = (Atom::var(spaces().full()), Atom::var(spaces().hat()));
+    let dh = Atom::var(spaces().hat());
     let g = |space, name| gamma!(slot(space, name));
     // bmhvkit README section 1, in Idenso units (epsilon_I = -i epsilon, dh = -2 eta):
     // (Gh(mu) Gb(nu) Gh(mu)).simplify() = 2 eta gbar^nu.
@@ -1194,7 +1195,10 @@ fn toolkit_readme_cases() {
         &simplify(&open(vec![g(Hat, "mu"), g(Bar, "nu"), g(Hat, "mu")])),
         &(-&dh * open(vec![g(Bar, "nu")])),
     );
-    // (G(a) Gb(mu) Gb(nu) Gb(r) Gb(s) G(a) g5).tr() = -4 i (d - 8) eps(mu,nu,r,s).
+    // (G(a) Gb(mu) Gb(nu) Gb(r) Gb(s) G(a) g5).tr() = -4 i (d - 8) eps(mu,nu,r,s)
+    // in the toolkit, which contracts the full pair in d along its chiral-free
+    // interior; the scheme splits it (4 (dh - 4) eps): the same value at
+    // d = 4 + dh, the tag of the split algebra.
     let names = ["mu", "nu", "rho", "sigma"];
     let mut word = vec![g(Full, "a")];
     word.extend(names.iter().map(|name| g(Bar, name)));
@@ -1204,7 +1208,7 @@ fn toolkit_readme_cases() {
         .finish();
     assert_same(
         &simplify(&closed(word)),
-        &(Atom::num(4) * (&d - Atom::num(8)) * epsilon),
+        &(Atom::num(4) * (&dh - Atom::num(4)) * epsilon),
     );
     // G(a) g5 G(a) = (-4 - 2 eta) g5.
     assert_same(
@@ -1258,12 +1262,12 @@ fn projectors_on_every_arc_split_a_full_pair() {
 }
 
 #[test]
-fn chiral_letters_are_gathered_before_the_contraction() {
+fn split_words_do_not_depend_on_their_writing() {
     test_initialize();
-    let d = Atom::var(spaces().full());
+    let dh = Atom::var(spaces().hat());
     let g = |space, name| gamma!(slot(space, name));
-    // gamma5 gbar^n gamma5 = -gbar^n: the interior is chiral-free, so the pair
-    // is contracted in d (no dh), as for -gamma^a gbar^n gamma_a.
+    let q = |space| gamma!(vector("q", space));
+    // gamma5 gbar^n gamma5 = -gbar^n inside a full pair: split either way.
     assert_same(
         &simplify(&open(vec![
             g(Full, "a"),
@@ -1272,44 +1276,50 @@ fn chiral_letters_are_gathered_before_the_contraction() {
             gamma5!(),
             g(Full, "a"),
         ])),
-        &((&d - Atom::num(2)) * open(vec![g(Bar, "n")])),
+        &((&dh + Atom::num(2)) * open(vec![g(Bar, "n")])),
     );
-    // gamma5 ghat^n gamma5 = ghat^n.
-    assert_same(
-        &simplify(&open(vec![
-            g(Full, "a"),
-            gamma5!(),
-            g(Hat, "n"),
-            gamma5!(),
-            g(Full, "a"),
-        ])),
-        &(-(&d - Atom::num(2)) * open(vec![g(Hat, "n")])),
-    );
-    // PR gbar PL = gbar PL is not chiral-free: the same result either way.
-    let written = open(vec![
-        g(Full, "a"),
-        projector(true),
-        g(Bar, "n"),
-        projector(false),
-        g(Full, "a"),
-    ]);
-    let gathered = open(vec![
-        g(Full, "a"),
-        g(Bar, "n"),
-        projector(false),
-        g(Full, "a"),
-    ]);
-    assert_same(&simplify(&written), &simplify(&gathered));
-    // PR gbar PR = 0 by gathering.
-    assert_same(
-        &simplify(&open(vec![
-            g(Full, "a"),
+    // gamma5 moved past a full matrix with eq:g5comm,
+    // gamma5 gamma^a = -gamma^a gamma5 + 2 gammahat^a gamma5 (as embeddings).
+    let tail = || vec![q(Bar), g(Full, "a"), q(Hat), q(Full)];
+    let mut written = vec![gamma5!(), g(Full, "a")];
+    written.extend(tail());
+    let mut moved = vec![g(Full, "a"), gamma5!()];
+    moved.extend(tail());
+    let mut hat_term = vec![g(Hat, "y"), gamma5!()];
+    hat_term.extend(tail());
+    let rewritten = -closed(moved) + Atom::num(2) * embedding(Hat, "a", "y") * closed(hat_term);
+    assert_same(&simplify(&closed(written)), &simplify(&rewritten));
+    // A full matrix written as gbar + ghat through the embeddings.
+    let whole = closed(vec![g(Full, "a"), g(Bar, "s"), g(Full, "a"), g(Bar, "s")]);
+    let parts = closed(vec![g(Full, "a"), g(Bar, "s"), g(Bar, "x"), g(Bar, "s")])
+        * embedding(Bar, "a", "x")
+        + closed(vec![g(Full, "a"), g(Bar, "s"), g(Hat, "y"), g(Bar, "s")])
+            * embedding(Hat, "a", "y");
+    assert_same(&simplify(&whole), &simplify(&parts));
+    // A hatted slash written as full minus barred, as split vertex rules do.
+    let delta = |middle: Atom| {
+        closed(vec![
+            g(Bar, "m"),
+            projector(false),
+            q(Full),
+            middle,
             projector(true),
-            g(Bar, "n"),
-            projector(true),
-            g(Full, "a"),
-        ])),
-        &Atom::Zero,
+            q(Full),
+        ])
+    };
+    let difference = delta(q(Full)) - delta(q(Bar));
+    assert_same(&simplify(&delta(q(Hat))), &simplify(&difference));
+    // A projector written as (1 + gamma5)/2.
+    let with = |chiral: Option<Atom>| {
+        let mut word = vec![g(Full, "a")];
+        word.extend(chiral);
+        word.extend([g(Bar, "s"), g(Full, "a"), q(Hat), q(Hat)]);
+        closed(word)
+    };
+    let expanded = (with(None) + with(Some(gamma5!()))) / Atom::num(2);
+    assert_same(
+        &simplify(&with(Some(projector(true)))),
+        &simplify(&expanded),
     );
 }
 

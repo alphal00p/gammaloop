@@ -1,7 +1,7 @@
 //! Canonical words of the BMHV scheme.
 //!
-//! A word that needs the scheme is contracted, split, ordered and (for a
-//! trace) factorised in the order documented in `crate::dirac::bmhv`; the
+//! A word that needs the scheme is split, ordered and (for a trace)
+//! factorised in the order documented in `crate::dirac::bmhv`; the
 //! existing kernels then reduce the barred and hatted blocks, which no rule of
 //! one space ever crosses.
 
@@ -102,14 +102,6 @@ impl Letter {
     }
 }
 
-/// A full pair to contract in `d`: its positions in `letters`, which are
-/// rotated (for a trace) so that the chiral-free arc lies between them.
-struct FullPairContraction {
-    letters: Vec<Letter>,
-    first: usize,
-    second: usize,
-}
-
 /// `coefficient * tensors * word(letters)`.
 #[derive(Debug, Clone)]
 struct Term {
@@ -187,14 +179,12 @@ impl BmhvSpaces {
         let mut changed = distributed;
         let mut result = Atom::Zero;
         for term in terms {
-            for contracted in self.contract_full_pairs(term, trace, &mut changed) {
-                for split in self.split_full(contracted, dummies, &mut changed) {
-                    let Some(ordered) = Self::order(split, &mut changed) else {
-                        changed = true;
-                        continue;
-                    };
-                    result += Self::build(word, ordered);
-                }
+            for split in self.split_full(term, dummies, &mut changed) {
+                let Some(ordered) = Self::order(split, &mut changed) else {
+                    changed = true;
+                    continue;
+                };
+                result += Self::build(word, ordered);
             }
         }
         (changed || trace).then_some(result)
@@ -290,179 +280,7 @@ impl BmhvSpaces {
         })
     }
 
-    /// Step 0: gather the chiral letters of every segment between two full
-    /// letters (cyclically for a trace) at the segment's right end and multiply
-    /// them. Moving a chiral letter past a barred matrix gives the sign of
-    /// eq:g5comm (`P±` becomes `P∓`), past a hatted one nothing: the rewrite is
-    /// an identity, and it makes the chirality of every arc of a full pair a
-    /// property of the word rather than of its writing (`gamma5 gbar gamma5` is
-    /// `-gbar`, `P+ gbar P-` is `gbar P-`). A word without full letters is
-    /// returned unchanged. `None` if a product vanishes (`P± P∓ = 0`).
-    fn gather_chiral(term: Term, trace: bool) -> Option<Term> {
-        let Some(first_full) = term
-            .letters
-            .iter()
-            .position(|letter| letter.space() == Some(LorentzSpace::Full))
-        else {
-            return Some(term);
-        };
-        // A trace is rotated to end on a full letter, so that no segment wraps.
-        let letters = if trace {
-            let mut rotated = term.letters[first_full + 1..].to_vec();
-            rotated.extend_from_slice(&term.letters[..=first_full]);
-            rotated
-        } else {
-            term.letters
-        };
-        let mut sign = 1;
-        let mut gathered = Vec::with_capacity(letters.len());
-        let mut pending: Option<Chirality> = None;
-        for letter in letters {
-            match letter {
-                Letter::Chiral(chirality) => {
-                    pending = match pending {
-                        None => Some(chirality),
-                        Some(left) => {
-                            let (factor, product) = left.times(chirality)?;
-                            sign *= factor;
-                            product
-                        }
-                    };
-                }
-                _ if letter.space() == Some(LorentzSpace::Full) => {
-                    gathered.extend(pending.take().map(Letter::Chiral));
-                    gathered.push(letter);
-                }
-                _ => {
-                    if let Some(chirality) = pending
-                        && letter.space() == Some(LorentzSpace::Bar)
-                    {
-                        let (factor, moved) = chirality.past_barred();
-                        sign *= factor;
-                        pending = Some(moved);
-                    }
-                    gathered.push(letter);
-                }
-            }
-        }
-        gathered.extend(pending.map(Letter::Chiral));
-        Some(Term {
-            coefficient: Atom::num(sign) * term.coefficient,
-            tensors: term.tensors,
-            letters: gathered,
-        })
-    }
-
-    /// Step 1: contract in `d` every full pair that has an arc without a chiral
-    /// letter (either arc of a trace), after gathering the chiral letters
-    /// (step 0, repeated after each contraction, which merges segments). A
-    /// projector counts as a chiral letter: it is not expanded into
-    /// `(1 ± gamma5)/2`, so a pair whose arcs all carry a projector is split
-    /// and the projectors annihilate its hatted part exactly.
-    fn contract_full_pairs(&self, term: Term, trace: bool, changed: &mut bool) -> Vec<Term> {
-        let mut done = Vec::new();
-        let mut work = Vec::new();
-        let original = term.letters.clone();
-        match Self::gather_chiral(term, trace) {
-            Some(gathered) => {
-                if gathered.letters != original || gathered.coefficient != Atom::one() {
-                    *changed = true;
-                }
-                work.push(gathered);
-            }
-            None => *changed = true,
-        }
-        while let Some(term) = work.pop() {
-            let Some(FullPairContraction {
-                letters,
-                first,
-                second,
-            }) = Self::next_full_pair(&term.letters, trace)
-            else {
-                done.push(term);
-                continue;
-            };
-            *changed = true;
-            for (coefficient, interior) in self.d_contraction(&letters[first + 1..second]) {
-                let mut word = letters[..first].to_vec();
-                word.extend(interior);
-                word.extend_from_slice(&letters[second + 1..]);
-                work.extend(Self::gather_chiral(
-                    Term {
-                        coefficient: &term.coefficient * coefficient,
-                        tensors: term.tensors.clone(),
-                        letters: word,
-                    },
-                    trace,
-                ));
-            }
-        }
-        done
-    }
-
-    /// The first full pair with a chiral-free arc: its interior, or (for a
-    /// trace) the outer arc, with the letters rotated so that this arc lies
-    /// between the returned positions.
-    fn next_full_pair(letters: &[Letter], trace: bool) -> Option<FullPairContraction> {
-        for (first, letter) in letters.iter().enumerate() {
-            let (Some(LorentzSpace::Full), Some(slot)) = (letter.space(), letter.slot()) else {
-                continue;
-            };
-            let Some(offset) = letters[first + 1..]
-                .iter()
-                .position(|other| other.slot() == Some(slot))
-            else {
-                continue;
-            };
-            let second = first + 1 + offset;
-            if Self::chiral_free(&letters[first + 1..second]) {
-                return Some(FullPairContraction {
-                    letters: letters.to_vec(),
-                    first,
-                    second,
-                });
-            }
-            if trace
-                && Self::chiral_free(&letters[second + 1..])
-                && Self::chiral_free(&letters[..first])
-            {
-                let mut rotated = letters[second..].to_vec();
-                rotated.extend_from_slice(&letters[..second]);
-                return Some(FullPairContraction {
-                    letters: rotated,
-                    first: 0,
-                    second: letters.len() - second + first,
-                });
-            }
-        }
-        None
-    }
-
-    fn chiral_free(letters: &[Letter]) -> bool {
-        letters.iter().all(|letter| !letter.is_chiral())
-    }
-
-    /// `gamma^a S gamma_a` for a full index `a` and chiral-free `S`, every matrix
-    /// of `S` keeping its space: `C() = d`, `C(S s) = -C(S) s + 2 s S`.
-    fn d_contraction(&self, interior: &[Letter]) -> Vec<(Atom, Vec<Letter>)> {
-        let mut terms = vec![(Atom::var(self.full()), Vec::new())];
-        for (position, letter) in interior.iter().enumerate() {
-            let mut next = terms
-                .into_iter()
-                .map(|(coefficient, mut word): (Atom, Vec<Letter>)| {
-                    word.push(letter.clone());
-                    (-coefficient, word)
-                })
-                .collect::<Vec<_>>();
-            let mut moved = vec![letter.clone()];
-            moved.extend_from_slice(&interior[..position]);
-            next.push((Atom::num(2), moved));
-            terms = next;
-        }
-        terms
-    }
-
-    /// Step 2: split every remaining full letter into its barred and hatted parts.
+    /// Step 1: split every full letter into its barred and hatted parts.
     fn split_full(
         &self,
         term: Term,
@@ -489,8 +307,8 @@ impl BmhvSpaces {
                     other != position && letter.slot() == Some(&argument)
                 });
                 if let Some(partner) = partner {
-                    // A pair separated by a chiral letter: both occurrences
-                    // move into the subspace (the mixed terms vanish).
+                    // A contracted pair: both occurrences move into the
+                    // subspace (the mixed terms vanish), g = gbar + ghat.
                     let slot = self.slot(space, index.to_owned());
                     for at in [position, partner] {
                         letters[at] = Letter::Gamma {
@@ -525,7 +343,7 @@ impl BmhvSpaces {
             .collect()
     }
 
-    /// Step 3: barred letters, then hatted letters, then at most one chiral
+    /// Step 2: barred letters, then hatted letters, then at most one chiral
     /// letter; `None` if the chiral letters multiply to zero.
     fn order(term: Term, changed: &mut bool) -> Option<Term> {
         let mut sign = 1;
@@ -579,7 +397,7 @@ impl BmhvSpaces {
         })
     }
 
-    /// Step 4: rebuild the word; a trace factorises into a barred trace (with
+    /// Step 3: rebuild the word; a trace factorises into a barred trace (with
     /// the chiral letter) and a hatted trace, `tr(B H) = tr(B) tr(H) / 4`.
     fn build(word: DiracWord<'_>, term: Term) -> Atom {
         let prefactor = term.coefficient * term.tensors;

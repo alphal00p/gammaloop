@@ -254,8 +254,10 @@ fn forms(letters: &[Letter], rotation: usize) -> Vec<(&'static str, Atom)> {
     ]
 }
 
-/// Report review (C): `tr(kslash gbar^s kslash gbar_s)` gave `N1 = -8` with the
-/// algebra before the reduction and `0` in reduced form.
+/// Report review (C): `tr(kslash gbar^s kslash gbar_s)` gave different tags with
+/// the algebra before the reduction and in reduced form. Now every form splits
+/// the full pair of this mixed word (`g = gbar + ghat`), and its hatted cycle is
+/// tagged in all of them.
 #[test]
 fn slash_pairs_and_reduced_forms_give_the_same_tag() {
     use Letter::{Index, Slash};
@@ -267,7 +269,7 @@ fn slash_pairs_and_reduced_forms_give_the_same_tag() {
     ];
     let (n0, n1) = assert_invariant(&forms(&letters, 1));
     assert!(!n0.is_zero());
-    assert!(n1.is_zero(), "N1 = {n1}");
+    assert!(!n1.is_zero());
 }
 
 /// A chiral loop (projectors on both arcs of the pair): the hatted part of the
@@ -380,4 +382,39 @@ fn dummy_names_do_not_change_the_result() {
     family.push(("renamed", trace(&second)));
     family.push(("renamed, rotated", trace(&rotated(&second, 3))));
     let _ = assert_invariant(&family);
+}
+
+/// Split vertex rules write a hatted structure as full minus barred (the
+/// breaking vertex of the one-family model, `gamma.P - gammabar.Pbar`). With
+/// the reduction first, that writing must keep the tag of the hatted loop
+/// momentum (`khat^2 -> dh k^2/d`, report sec:m-K), not become the untagged
+/// `k^2 - kbar^2` the report forbids.
+#[test]
+fn a_hatted_loop_momentum_written_as_full_minus_barred_keeps_its_tag() {
+    use Letter::{Index, Projector, Slash};
+    let word = |middle: Space| {
+        // The vertex slash next to a propagator slash, as in the breaking
+        // vertex `(gamma.P) P_R` of the one-family model.
+        vec![
+            Index(Space::Bar, "m"),
+            Projector(false),
+            Slash(Space::Full),
+            Slash(middle),
+            Index(Space::Bar, "m"),
+            Projector(true),
+        ]
+    };
+    let family = [
+        ("hatted slash", trace(&word(Space::Hat))),
+        (
+            "full minus barred slash",
+            trace(&word(Space::Full)) - trace(&word(Space::Bar)),
+        ),
+        (
+            "rotated hatted slash",
+            trace(&rotated(&word(Space::Hat), 2)),
+        ),
+    ];
+    let (_, n1) = assert_invariant(&family);
+    assert!(!n1.is_zero(), "the hatted loop momentum must be tagged");
 }
