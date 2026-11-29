@@ -40,6 +40,18 @@ pub struct GraphGroupingOptions {
     pub check_canonical_numerator: bool,
     /// Reuse external wavefunction samples for the two sides of a sewn state.
     pub symmetric_polarizations: bool,
+    /// Let internal lines of uncut diagrams share a grouping class whenever their propagator
+    /// denominators agree, whatever their species: a W and its Goldstone boson, or massless
+    /// gluons, ghosts and quarks. Numerators are still compared. Turn it off when line weights
+    /// depend on more than the denominator, as the statistics and chemical potentials of a
+    /// medium do; lines are then classed by [`Self::differentiate_particle_masses_only`] alone.
+    #[serde(default = "identify_equal_denominators_by_default")]
+    pub identify_equal_denominators: bool,
+}
+
+/// The serde default of [`GraphGroupingOptions::identify_equal_denominators`].
+fn identify_equal_denominators_by_default() -> bool {
+    true
 }
 
 impl Default for GraphGroupingOptions {
@@ -51,6 +63,7 @@ impl Default for GraphGroupingOptions {
             fully_numerical_substitution: false,
             check_canonical_numerator: false,
             symmetric_polarizations: false,
+            identify_equal_denominators: identify_equal_denominators_by_default(),
         }
     }
 }

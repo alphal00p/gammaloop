@@ -5582,7 +5582,7 @@ class Grouping:
     >>> grouping = hep.Grouping("up_to_sign", number_of_numerical_samples=7)
     >>> assert "UpToSign" in repr(grouping)
     """
-    def __new__(cls, mode: builtins.str = 'none', *, numerical_sample_seed: builtins.int = 3, number_of_numerical_samples: builtins.int = 5, differentiate_particle_masses_only: builtins.bool = True, fully_numerical_substitution: builtins.bool = False, check_canonical_numerator: builtins.bool = False, symmetric_polarizations: builtins.bool = False) -> Grouping:
+    def __new__(cls, mode: builtins.str = 'none', *, numerical_sample_seed: builtins.int = 3, number_of_numerical_samples: builtins.int = 5, differentiate_particle_masses_only: builtins.bool = True, fully_numerical_substitution: builtins.bool = False, check_canonical_numerator: builtins.bool = False, symmetric_polarizations: builtins.bool = False, identify_equal_denominators: builtins.bool = True) -> Grouping:
         r"""
         Select the numerator equivalence relation and comparison settings.
 
@@ -5609,6 +5609,10 @@ class Grouping:
             at the numerical samples.
         symmetric_polarizations : bool
             Use symmetric external polarization treatment during comparison.
+        identify_equal_denominators : bool
+            Let lines of uncut diagrams with equal propagator denominators share a class
+            whatever their species. Turn it off when line weights depend on more than the
+            denominator, as in a thermal medium.
         """
     def __repr__(self) -> builtins.str:
         r"""
