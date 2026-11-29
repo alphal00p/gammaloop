@@ -1703,8 +1703,12 @@ impl PyGrouping {
     ///     at the numerical samples.
     /// symmetric_polarizations : bool
     ///     Use symmetric external polarization treatment during comparison.
+    /// identify_equal_denominators : bool
+    ///     Let lines of uncut diagrams with equal propagator denominators share a class
+    ///     whatever their species. Turn it off when line weights depend on more than the
+    ///     denominator, as in a thermal medium.
     #[new]
-    #[pyo3(signature = (mode="none", *, numerical_sample_seed=3, number_of_numerical_samples=5, differentiate_particle_masses_only=true, fully_numerical_substitution=false, check_canonical_numerator=false, symmetric_polarizations=false))]
+    #[pyo3(signature = (mode="none", *, numerical_sample_seed=3, number_of_numerical_samples=5, differentiate_particle_masses_only=true, fully_numerical_substitution=false, check_canonical_numerator=false, symmetric_polarizations=false, identify_equal_denominators=true))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         mode: &str,
@@ -1714,6 +1718,7 @@ impl PyGrouping {
         fully_numerical_substitution: bool,
         check_canonical_numerator: bool,
         symmetric_polarizations: bool,
+        identify_equal_denominators: bool,
     ) -> PyResult<Self> {
         let options = GraphGroupingOptions {
             numerical_sample_seed,
@@ -1722,6 +1727,7 @@ impl PyGrouping {
             fully_numerical_substitution,
             check_canonical_numerator,
             symmetric_polarizations,
+            identify_equal_denominators,
         };
         let inner = match mode {
             "none" => Grouping::None,

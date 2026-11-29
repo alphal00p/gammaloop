@@ -314,14 +314,16 @@ enum InternalParticleColor {
 impl InternalParticleColor {
     /// The colour of an internal line of `diagram` carrying `particle` in its topology key:
     /// the denominator class when lines of equal denominators are identified (see
-    /// [`topology_key_variant`]), the particle colour of [`Self::of`] otherwise.
+    /// [`topology_key_variant`] and [`GraphGroupingOptions::identify_equal_denominators`]),
+    /// the particle colour of [`Self::of`] otherwise.
     fn of_line(
         model: &Model,
         particle: ParticleId,
         options: &GraphGroupingOptions,
         diagram: &FeynmanDiagram,
     ) -> Result<Self, ModelError> {
-        if options.differentiate_particle_masses_only
+        if options.identify_equal_denominators
+            && options.differentiate_particle_masses_only
             && diagram.cuts().is_empty()
             && !is_sewn(diagram)
         {
@@ -5858,19 +5860,40 @@ mod tests {
             assert_eq!(grouped.groups.len(), 1);
             assert_eq!(grouped.groups[0].members[1].ratio, Atom::one());
         }
-        // Exact particle grouping keeps the species apart.
+        // Exact particle grouping keeps the species apart, and so does a medium, whose line
+        // weights depend on more than the denominator.
         let exact = GraphGroupingOptions {
             differentiate_particle_masses_only: false,
+            ..options.clone()
+        };
+        let medium = GraphGroupingOptions {
+            identify_equal_denominators: false,
             ..options
         };
-        assert_ne!(
-            canonical_topology(&vector, &model, &exact, false)
-                .unwrap()
-                .key,
-            canonical_topology(&scalar, &model, &exact, false)
-                .unwrap()
-                .key
-        );
+        for separated in [exact, medium.clone()] {
+            assert_ne!(
+                canonical_topology(&vector, &model, &separated, false)
+                    .unwrap()
+                    .key,
+                canonical_topology(&scalar, &model, &separated, false)
+                    .unwrap()
+                    .key
+            );
+        }
+        let grouped = group_diagrams(
+            vec![vector, scalar]
+                .into_iter()
+                .map(DiagramPair::Shared)
+                .collect(),
+            &model,
+            &Grouping::UpToScalar(medium),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 2);
     }
 
     /// A sewn line `v0 - v1 - v2` closed by the initial-state edge `v0 -> v2`, with edges
