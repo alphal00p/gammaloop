@@ -314,8 +314,21 @@ impl CountertermExtractor {
         check_split_cost(reduced.expression(), d, request.max_split_gammas())?;
 
         // 3. The algebra in the BMHV scheme, once (the reduced integrand is
-        // expanded: it simplifies several times faster than nested sums).
-        let reduced = reduced.simplify_algebra(&settings)?;
+        // expanded: it simplifies several times faster than nested sums). The
+        // Lorentz algebra (gamma matrices, Levi-Civita tensors) and the colour
+        // algebra act on disjoint factors and run one after the other: Idenso's
+        // shared planner does not terminate on some sums with the colour and
+        // Levi-Civita identities enabled together (a quark triangle with three
+        // external gluons of the one-family Standard Model).
+        let reduced = reduced.simplify_algebra(&AlgebraSettings {
+            color: None,
+            ..settings
+        })?;
+        let reduced = reduced.simplify_algebra(&AlgebraSettings {
+            gamma: None,
+            epsilon: false,
+            ..self.algebra_settings()
+        })?;
 
         // 4. and 5. Vacuum integrals, substitutions on scalars, Laurent series.
         let integrated = self.integrate(reduced.expression(), &loop_momentum, request)?;
