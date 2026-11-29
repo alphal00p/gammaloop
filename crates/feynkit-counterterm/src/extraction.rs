@@ -34,13 +34,20 @@ use crate::{
 /// 1. the Taylor operator `T` to the superficial degree of divergence with the
 ///    auxiliary mass `M_UV` on every line (FeynKit's `uv_expansion_of`, which
 ///    has no `gamma5` gate), the graph's overall factor included;
-/// 2. the Dirac, colour and Levi-Civita algebra in Idenso's BMHV scheme;
-/// 3. the barred and hatted loop momenta rewritten through the full momentum
-///    and the embeddings ([`BmhvSpaces::embed_in_full_space`]), the loop
-///    momentum's monomials reduced in `d` dimensions by FeynKit's unchanged
-///    [`TensorReducer`], and the scheme again, which turns the embeddings into
-///    barred and hatted metrics or zero and every closed hatted cycle into `dh`
-///    (eq:tensor-red-split);
+/// 2. the tensor reduction first, on the integrand as generated (report
+///    sec:m-K, the tag at any loop order): every occurrence of the loop momentum
+///    (slashes, barred and hatted components, scalar products of compact
+///    barred or hatted vectors, Levi-Civita arguments) is written through its
+///    full components and the embeddings
+///    ([`BmhvSpaces::embed_in_full_space`]), and the loop momentum's monomials
+///    are reduced in `d` dimensions by FeynKit's unchanged [`TensorReducer`];
+///    bosonic `k^2` and `k.p` stay unsplit, and no `d` is ever tagged;
+/// 3. the Dirac, colour and Levi-Civita algebra in Idenso's BMHV scheme, once:
+///    the embeddings close into barred and hatted metrics or zero, the full
+///    pairs left by the reduction are contracted in `d` along an arc without a
+///    chiral matrix and split otherwise, and every closed hatted cycle gives
+///    `dh` (eq:tensor-red-split). The result does not depend on how the
+///    integrand is written (see [`CountertermLaurent`]);
 /// 4. the vacuum integrals `int (k^2)^a / (k^2 - M_UV^2)^b` in closed form exact
 ///    in `eps` ([`VacuumIntegral`], MS-bar measure);
 /// 5. `dh -> -2 eta` and `d -> 4 - 2 eps` on scalar factors only (a factor with
@@ -287,25 +294,21 @@ impl CountertermExtractor {
             OverallFactor::Omitted => integrand,
         };
 
-        // 2. The algebra in the BMHV scheme.
+        // 2. Loop momenta through their full components and the embeddings,
+        // reduction in d: before any Dirac algebra, so that the tag does not
+        // depend on whether a loop momentum is written as a slash pair, a
+        // scalar product or in reduced form.
         let settings = self.algebra_settings();
-        // The expanded integrand simplifies several times faster than the
-        // nested output of the Taylor operator (measured: 1.7 s against 8.7 s
-        // for a triangle through the breaking vertex).
-        let algebra = SymbolicTensor::infer(integrand.expand())?.simplify_algebra(&settings)?;
-
-        // 3. Loop momenta through the embeddings, reduction in d, the scheme again.
+        let integrand = SymbolicTensor::infer(integrand.expand())?;
         let embedded = self
             .spaces
-            .embed_in_full_space(&algebra, [loop_momentum.clone()])?;
+            .embed_in_full_space(&integrand, [loop_momentum.clone()])?;
         let reduced = self.reduce(&embedded, &loop_momentum)?;
-        // The colour algebra is complete after the first pass and the reduction
-        // does not touch colour; without it the second pass is about twenty
-        // times faster (0.37 s against 7.8 s for the same triangle).
-        let reduced = reduced.simplify_algebra(&AlgebraSettings {
-            color: None,
-            ..self.algebra_settings()
-        })?;
+
+        // 3. The algebra in the BMHV scheme, once (the reduced integrand is
+        // expanded: it simplifies several times faster than nested sums).
+        let reduced =
+            SymbolicTensor::infer(reduced.expression().expand())?.simplify_algebra(&settings)?;
 
         // 4. and 5. Vacuum integrals, substitutions on scalars, Laurent series.
         let integrated = self.integrate(reduced.expression(), &loop_momentum, request)?;

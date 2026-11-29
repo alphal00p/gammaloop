@@ -22,7 +22,9 @@ callers set a license key after import.
 
 The new crate `feynkit-counterterm` (Python `FeynmanDiagram.extract_counterterm`,
 `CountertermLaurent`, `CountertermError`) extracts symbolic ultraviolet counterterms with the
-BMHV evanescent tag at one loop, with the interfaces of an order-`l` calculation.
+BMHV evanescent tag at one loop, with the interfaces of an order-`l` calculation. The loop
+momentum is reduced in `d` dimensions before the BMHV algebra, so the tag does not depend on
+how the integrand is written.
 `FeynmanDiagram::uv_expansion_with_masses_of` takes explicit squared propagator masses.
 
 The current toolkit provides canonical model and graph ownership, deterministic generation,
