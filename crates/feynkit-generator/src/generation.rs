@@ -1720,9 +1720,22 @@ impl Generator {
                 &external_only,
             )?,
         };
-        if max_vertices.is_none() {
-            topology_bounds::reject_unbounded_insertions(&self.model, &signatures)?;
-        }
+        // Without any bound, low-valent rules that can be inserted without
+        // limit may make the search endless: search up to a safety bound and
+        // refuse a result that reaches into it (checked below).
+        let safety = match max_vertices {
+            Some(_) => None,
+            None => {
+                topology_bounds::unbounded_insertion(&self.model, &signatures)?.map(|insertion| {
+                    topology_bounds::SafetyBound::new(
+                        insertion,
+                        options.maximum_enumerated_loops(),
+                        external_edges.len(),
+                    )
+                })
+            }
+        };
+        let max_vertices = max_vertices.or(safety.as_ref().map(|safety| safety.search_limit()));
         if let Some(maximum) = max_vertices {
             // Symbolica counts the degree-one external nodes as vertices. The
             // public FeynKit option counts interaction vertices instead.
@@ -1746,6 +1759,9 @@ impl Generator {
         }
 
         let mut raw_graphs: Vec<_> = raw_graphs.into_iter().collect();
+        if let Some(safety) = &safety {
+            safety.check(raw_graphs.iter().map(|(graph, _)| graph))?;
+        }
         // The search filter already rejects these lines; a survivor is a bug.
         if let Some(particle) = raw_graphs.iter().find_map(|(graph, _)| {
             topology_bounds::internal_external_only_line(graph, &external_only_particles)
