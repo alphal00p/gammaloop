@@ -1129,6 +1129,232 @@ class ClusteringResult:
             Whether this object is part of a recursive formatting cycle.
         """
 
+class CountertermError(FeynkitError):
+    r"""
+    Failure of the symbolic counterterm extraction, or a request beyond what is implemented (loop order > 1, insertions).
+
+    Examples
+    --------
+    >>> from symbolica import S, E
+    >>> from symbolica.community import hepkit as hep
+    >>> model = hep.Model.phi4()
+    >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1).diagrams[0]
+    >>> try:
+    ...     diagram.extract_counterterm(loop_order=2, dimension=S("d"), hat_dimension=S("dh"), epsilon=S("eps"), tag=S("eta"))
+    ... except hep.CountertermError as error:
+    ...     assert "not implemented" in str(error)
+    """
+    ...
+
+@typing.final
+class CountertermLaurent:
+    r"""
+    Local ultraviolet data of a graph: a Laurent series in ``eps`` whose
+    coefficients are polynomials in the evanescent tag ``eta``.
+
+    ``T G = (i/(16 pi^2))^L sum_(r, k) c[r, k] eta^r eps^k + O(eps^(K+1))``,
+    with ``T`` the Taylor operator to the superficial degree of divergence,
+    ``L`` the loop count and ``K`` the highest power kept. Every coefficient
+    is a tensor expression with the open ports of the graph (external indices,
+    spinor ends, colour indices and external momenta) in Idenso's BMHV
+    canonical form. ``eta`` comes only from closed hatted cycles
+    (``dh = -2 eta``); every other ``d`` is ``4 - 2 eps``. Returned by
+    :meth:`FeynmanDiagram.extract_counterterm`.
+
+    Examples
+    --------
+    The evanescent toy subgraph ``int qhat^2 / ((k^2 - m^2)(q^2 - m^2))``:
+
+    >>> from symbolica import S, E
+    >>> from symbolica.community import hepkit as hep
+    >>> model = hep.Model.phi4()
+    >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1).diagrams[0]
+    >>> numerator = E("gammalooprs::Q(5,spenso::mink(toy::dh,toy::c))^2")
+    >>> laurent = diagram.extract_counterterm(numerator=numerator, overall_factor=False,
+    ...     dimension=S("toy::d"), hat_dimension=S("toy::dh"), epsilon=S("toy::eps"), tag=S("toy::eta"))
+    >>> n0, n1 = laurent.n0(), laurent.n1()  # qhat^2/3 and q^2/6 - m^2
+    >>> assert laurent.poles_independent_of(E("feynkit_counterterm::mUV"))
+    """
+    @property
+    def loops(self) -> builtins.int:
+        r"""
+        The loop count ``L`` (the power of ``i/(16 pi^2)``).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> assert laurent.loops == 1
+        """
+    @property
+    def max_eps_power(self) -> builtins.int:
+        r"""
+        The highest power of ``eps`` kept.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> assert laurent.max_eps_power == 0
+        """
+    def coefficient(self, tag: builtins.int, eps: builtins.int) -> TensorExpression:
+        r"""
+        The coefficient ``c[tag, eps]`` of ``eta^tag eps^eps`` (zero if absent).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> pole = laurent.coefficient(0, -1)
+
+        Parameters
+        ----------
+        tag : int
+            Power of the evanescent tag ``eta``.
+        eps : int
+            Power of ``eps``.
+        """
+    def coefficients(self) -> dict:
+        r"""
+        The non-zero coefficients as a dictionary ``{(tag, eps): TensorExpression}``.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> keys = sorted(laurent.coefficients())
+        """
+    def n0(self) -> TensorExpression:
+        r"""
+        ``N_0``: the residue of the pole at ``eta = 0`` with its complete
+        ``d``-dimensional structure (one-loop results only).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> n0 = laurent.n0()
+        """
+    def n1(self, *, projected: builtins.bool = False) -> TensorExpression:
+        r"""
+        ``N_1``: the coefficient of ``eta/eps`` (one-loop results only),
+        optionally physically projected (hatted external quantities set to
+        zero, full ports four-dimensional), as the recipe uses it for graphs
+        with a ghost-number-one vertex.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> n1 = laurent.n1(projected=True)
+
+        Parameters
+        ----------
+        projected : bool, default False
+            Apply the physical projection.
+        """
+    def k(self) -> CountertermLaurent:
+        r"""
+        ``K``: ``eta -> eps`` first, then the pole part (a series in ``eps``).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> poles = laurent.k()
+        """
+    def k_f(self) -> CountertermLaurent:
+        r"""
+        ``K_f``: the pole part at fixed ``eta``, ``eta`` kept.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> poles = laurent.k_f()
+        """
+    def k_eta(self) -> CountertermLaurent:
+        r"""
+        ``K_eta``: ``K_f`` followed by ``eta -> eps`` (local finite terms kept).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> local = laurent.k_eta()
+        """
+    def physical_projection(self) -> CountertermLaurent:
+        r"""
+        The physical projection of every coefficient (the tag is kept).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> projected = laurent.physical_projection()
+        """
+    def poles_independent_of(self, expression: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]) -> builtins.bool:
+        r"""
+        Whether no pole coefficient contains ``expression`` (for the auxiliary
+        mass: the locality check, ``M_UV`` cancels in ``K T G``).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> assert laurent.poles_independent_of(E("feynkit_counterterm::mUV"))
+
+        Parameters
+        ----------
+        expression : Expression
+            A symbol or subexpression.
+        """
+    def to_expression(self) -> Expression:
+        r"""
+        ``sum c[r, k] eta^r eps^k`` without the loop factor.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> series = laurent.to_expression()
+        """
+    def __add__(self, other: CountertermLaurent) -> CountertermLaurent:
+        r"""
+        The sum of two results (for example the graphs of one class).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> doubled = laurent + laurent
+
+        Parameters
+        ----------
+        other : CountertermLaurent
+            A result with the same loop count and symbols.
+        """
+    def __str__(self) -> builtins.str:
+        r"""
+        Readable form ``(i/(16 pi^2))^L [...] + O(eps^(K+1))``.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> text = str(laurent)
+        """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Summary with the loop count and the keys of the coefficients.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> text = repr(laurent)
+        """
+
 @typing.final
 class Coupling:
     r"""
@@ -1191,6 +1417,31 @@ class Coupling:
         Using the setup in the ``Coupling`` class example:
 
         >>> qed_couplings = [c for c in model.couplings if c.orders.get("QED", 0) > 0]
+        """
+    @property
+    def laurent(self) -> typing.Optional[builtins.dict[builtins.int, Expression]]:
+        r"""
+        Return the Laurent coefficients of the coupling in the regulator,
+        keyed by power, or None for a coupling without a Laurent block.
+
+        Examples
+        --------
+        Using the setup in the ``Coupling`` class example:
+
+        >>> model.couplings[0].laurent is None
+        True
+        """
+    @property
+    def laurent_variable(self) -> typing.Optional[Expression]:
+        r"""
+        Return the expansion variable of the Laurent block, or None.
+
+        Examples
+        --------
+        Using the setup in the ``Coupling`` class example:
+
+        >>> model.couplings[0].laurent_variable is None
+        True
         """
     @property
     def value(self) -> complex:
@@ -3554,6 +3805,74 @@ class FeynmanDiagram:
             Signed propagator powers by diagram edge ID; omitted edges retain their stored powers.
             Zero omits the denominator; negative powers put it in the numerator.
             Entries outside the selected internal edges are ignored.
+        """
+    def extract_counterterm(self, *, uv_mass: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, loop_order: builtins.int = 1, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None, couplings: typing.Mapping[symbolica.Expression, symbolica.Expression] | None = None, max_eps_power: typing.Optional[builtins.int] = None, overall_factor: builtins.bool = True, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, hat_dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, epsilon: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, tag: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, scale: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, max_split_gammas: builtins.int = 12) -> CountertermLaurent:
+        r"""
+        Extract the local ultraviolet data of the graph symbolically: the
+        Laurent series in ``eps`` with the evanescent tag ``eta`` of BMHV
+        renormalisation (report sec:m-K, eq:N0N1).
+
+        The chain is: the Taylor operator to the superficial degree of
+        divergence with the auxiliary mass ``uv_mass`` on every line (as
+        :meth:`uv_expansion`, no ``gamma5`` gate), the overall factor; every
+        occurrence of the loop momentum written through its full components and
+        the embeddings ``PiBar``, ``PiHat`` and reduced in ``d`` dimensions
+        first; then the Dirac, colour and Levi-Civita algebra in Idenso's BMHV
+        scheme (closed hatted cycles give ``dh``), so that the tag does not
+        depend on how the integrand is written; the one-loop vacuum integrals in closed form exact in ``eps`` (MS-bar
+        measure); ``dh -> -2 eta`` and ``d -> 4 - 2 eps`` on scalar factors
+        only; the Laurent series. Generate the diagram with
+        ``lorentz_spaces="split"`` from a version-2 model, or supply a numerator
+        in that form. A selected region is the forest element. The symbols
+        default to the model's regularization block (``dimension``,
+        ``hat_dimension``, ``epsilon``, ``evanescent_tag``,
+        ``renormalization_scale``).
+
+        The interface is that of an order-``l`` calculation; only
+        ``loop_order=1`` (a one-loop forest element, no insertions) is
+        implemented, anything else raises :class:`CountertermError`.
+
+        Examples
+        --------
+        The pole of the one-loop bubble of ``phi^4``, with the symbols of the
+        scheme given explicitly (a version-2 model declares them in its
+        regularization block; generate its diagrams with
+        ``lorentz_spaces="split"``):
+
+        >>> from symbolica import S, E
+        >>> from symbolica.community import hepkit as hep
+        >>> model = hep.Model.phi4()
+        >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1).diagrams[0]
+        >>> laurent = diagram.extract_counterterm(dimension=S("d"), hat_dimension=S("dh"),
+        ...     epsilon=S("eps"), tag=S("eta"))
+        >>> n0 = laurent.n0()  # the pole of the phi^4 bubble
+
+        Parameters
+        ----------
+        uv_mass : Expression or None, optional
+            Auxiliary mass ``M_UV``; defaults to ``feynkit_counterterm::mUV``.
+        loop_order : int, default 1
+            Total loop order ``l`` of the calculation.
+        numerator : Expression or TensorExpression or None, optional
+            Replacement numerator in edge momenta (split Spenso slots).
+        edge_powers : mapping[int, int] or None, optional
+            Signed propagator powers by diagram edge ID, as in :meth:`uv_expansion`.
+        couplings : mapping[Expression, Expression] or None, optional
+            Values of couplings (or other scalars), possibly depending on ``eps`` and
+            ``eta`` with non-negative powers (a value with a pole raises
+            ``CountertermError``), substituted before the expansion.
+        max_eps_power : int or None, optional
+            Highest power of ``eps`` kept; defaults to ``loop_order - loops``.
+        overall_factor : bool, default True
+            Include the overall factor (symmetry factor, Grassmann sign) and the
+            numerator prefactor.
+        dimension, hat_dimension, epsilon, tag, scale : Expression or None, optional
+            The symbols ``d``, ``dh``, ``eps``, ``eta`` and the scale ``mu``,
+            overriding the model's regularization block; dimensions other than
+            the integrand's raise ``CountertermError``.
+        max_split_gammas : int, default 12
+            Most full gamma matrices one term may split into barred and hatted
+            parts (cost ``2^n``); a term with more raises ``CountertermError``.
         """
     def numerator_prefactor_expression(self) -> TensorExpression:
         r"""
@@ -7253,6 +7572,103 @@ class Model:
         >>> restriction = model.restriction
         """
     @property
+    def schema_version(self) -> builtins.int:
+        r"""
+        Return the model format version (1 or 2).
+
+        Examples
+        --------
+        Using the setup in the ``Model`` class example:
+
+        >>> hep.Model.standard_model().schema_version
+        1
+        """
+    @property
+    def orders(self) -> builtins.list[dict]:
+        r"""
+        Return the coupling orders as dictionaries with ``name``,
+        ``expansion_order``, ``hierarchy``, ``kind`` and ``role``.
+
+        Examples
+        --------
+        Using the setup in the ``Model`` class example:
+
+        >>> [order["kind"] for order in hep.Model.phi4().orders]
+        ['coupling']
+        """
+    @property
+    def regularization(self) -> typing.Optional[dict]:
+        r"""
+        Return the regularisation block as a dictionary, or None.
+
+        ``scheme`` (``"BMHV"`` or ``"NDR"``) and ``renormalization_scheme``
+        (``"MSbar"`` or ``"MS"``) are strings; ``epsilon``,
+        ``evanescent_tag``, ``dimension``, ``hat_dimension`` and
+        ``renormalization_scale`` are symbols (Expression) or None;
+        ``counterterm_convention`` is ``{"vertex": str, "loop_factor": str}``.
+
+        Examples
+        --------
+        Using the setup in the ``Model`` class example:
+
+        >>> hep.Model.phi4().regularization is None
+        True
+        """
+    @property
+    def gauge_groups(self) -> builtins.list[dict]:
+        r"""
+        Return the declared gauge groups as dictionaries with ``name``,
+        ``kind`` (``"SU"`` or ``"U1"``), ``n``, ``coupling`` and ``native``.
+
+        Examples
+        --------
+        Using the setup in the ``Model`` class example:
+
+        >>> hep.Model.phi4().gauge_groups
+        []
+        """
+    @property
+    def operators(self) -> builtins.list[dict]:
+        r"""
+        Return the declared operators as dictionaries with ``name``,
+        ``loop_order``, ``role``, ``description``, ``definition`` and
+        ``vertex_rules`` (the rules that name the operator).
+
+        Examples
+        --------
+        Using the setup in the ``Model`` class example:
+
+        >>> hep.Model.phi4().operators
+        []
+        """
+    @property
+    def flavour(self) -> typing.Optional[dict]:
+        r"""
+        Return the family structure as ``{"families": int, "matrices": dict}``
+        with each matrix a list of rows of parameter names (None for a
+        structural zero), or None.
+
+        Examples
+        --------
+        Using the setup in the ``Model`` class example:
+
+        >>> hep.Model.phi4().flavour is None
+        True
+        """
+    @property
+    def extensions(self) -> typing.Any:
+        r"""
+        Return the tool-owned annotations (the ``extensions`` block) as
+        Python objects; they are preserved verbatim and never interpreted.
+
+        Examples
+        --------
+        Using the setup in the ``Model`` class example:
+
+        >>> hep.Model.phi4().extensions
+        {}
+        """
+    @property
     def particles(self) -> builtins.list[Particle]:
         r"""
         Return all particle species in deterministic model order.
@@ -8927,6 +9343,146 @@ class Particle:
         >>> model.particle_by_pdg(22).is_massless
         True
         """
+    @property
+    def ghost_number(self) -> builtins.int:
+        r"""
+        Return the ghost number (positive for ghosts, negative for antighosts
+        and BRST sources).
+
+        Examples
+        --------
+        Using the setup in the ``Particle`` class example:
+
+        >>> model.particle("ghA").ghost_number
+        1
+        """
+    @property
+    def propagating(self) -> builtins.bool:
+        r"""
+        Return the UFO ``propagating`` flag; ``False`` means the particle
+        may appear only on external legs.
+
+        Examples
+        --------
+        Using the setup in the ``Particle`` class example:
+
+        >>> model.particle("e-").propagating
+        True
+        """
+    @property
+    def is_external_only(self) -> builtins.bool:
+        r"""
+        Report whether the particle may appear only on external legs.
+
+        Examples
+        --------
+        Using the setup in the ``Particle`` class example:
+
+        >>> model.particle("e-").is_external_only
+        False
+        """
+    @property
+    def statistics(self) -> builtins.str:
+        r"""
+        Return the Grassmann parity, ``"bosonic"`` or ``"fermionic"``:
+        declared in a version-2 model, otherwise derived from the spin and the
+        ghost number.
+
+        Examples
+        --------
+        Using the setup in the ``Particle`` class example:
+
+        >>> model.particle("ghA").statistics
+        'fermionic'
+        """
+    @property
+    def is_grassmann_odd(self) -> builtins.bool:
+        r"""
+        Report whether the particle anticommutes.
+
+        Examples
+        --------
+        Using the setup in the ``Particle`` class example:
+
+        >>> model.particle("a").is_grassmann_odd
+        False
+        """
+    @property
+    def field_kind(self) -> builtins.str:
+        r"""
+        Return the field kind: ``"field"``, ``"ghost"``, ``"antighost"``,
+        ``"brst_source"`` or ``"auxiliary"``.
+
+        Examples
+        --------
+        Using the setup in the ``Particle`` class example:
+
+        >>> model.particle("ghA~").field_kind
+        'antighost'
+        """
+    @property
+    def is_ghost(self) -> builtins.bool:
+        r"""
+        Report whether the particle is a Faddeev-Popov ghost or antighost.
+
+        Examples
+        --------
+        Using the setup in the ``Particle`` class example:
+
+        >>> model.particle("ghG").is_ghost
+        True
+        """
+    @property
+    def is_brst_source(self) -> builtins.bool:
+        r"""
+        Report whether the particle is an external BRST source.
+
+        Examples
+        --------
+        Using the setup in the ``Particle`` class example:
+
+        >>> model.particle("ghG").is_brst_source
+        False
+        """
+    @property
+    def source_of(self) -> typing.Optional[Particle]:
+        r"""
+        Return the field whose BRST transformation this source couples to,
+        or None.
+
+        Examples
+        --------
+        Using the setup in the ``Particle`` class example:
+
+        >>> model.particle("e-").source_of is None
+        True
+        """
+    @property
+    def representations(self) -> builtins.dict[builtins.str, builtins.str]:
+        r"""
+        Return the representation label per gauge-group name (version-2
+        metadata; empty when undeclared).
+
+        Examples
+        --------
+        Using the setup in the ``Particle`` class example:
+
+        >>> model.particle("e-").representations
+        {}
+        """
+    @property
+    def multiplet(self) -> typing.Optional[dict]:
+        r"""
+        Return the multiplet as ``{"name": str, "components": dict}``, or
+        None. Components are 1-based and keyed by gauge group or ``flavour``.
+
+        Examples
+        --------
+        Using the setup in the ``Particle`` class example:
+
+        >>> model.particle("e-").multiplet is None
+        True
+        """
     def color_sum(self, left: Expression, right: Expression, *, average: builtins.bool = False) -> Expression:
         r"""
         Construct the identity on this particle's color space.
@@ -9462,7 +10018,7 @@ class Process:
         vertex_veto : sequence[VertexRule | str] or None, optional
             Replace the excluded interaction rules.
         """
-    def generate_diagrams(self, *, loops: builtins.int | tuple[builtins.int, builtins.int] = 0, symmetrize_initial: builtins.bool = False, symmetrize_final: typing.Optional[builtins.bool] = None, symmetrize_left_right: builtins.bool = False, symmetrize_external_fermions: builtins.bool = False, threads: typing.Optional[builtins.int] = None, max_vertices: typing.Optional[builtins.int] = None, allow_self_loops: builtins.bool = True, allow_zero_flow_edges: builtins.bool = False, graph_prefix: typing.Optional[builtins.str] = None, maximum_bridges: int | None | types.EllipsisType = ..., self_energy: SelfEnergyFilterOptions | types.EllipsisType | None = ..., tadpoles: TadpoleFilterOptions | types.EllipsisType | None = ..., zero_snails: SnailFilterOptions | types.EllipsisType | None = ..., coupling_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, fermion_loop_count_range: typing.Optional[tuple[builtins.int, builtins.int]] = None, factorized_loop_topologies_count_range: tuple[int, int] | types.EllipsisType | None = ..., blob_range: tuple[int, int] | types.EllipsisType | None = ..., spectator_range: tuple[int, int] | types.EllipsisType | None = ..., perturbative_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int]] = None, sewn_tadpoles: typing.Optional[builtins.bool] = None, cut_amplitude_coupling_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, cut_amplitude_loop_count_range: typing.Optional[tuple[builtins.int, builtins.int]] = None, select_diagrams: typing.Optional[typing.Sequence[FeynmanDiagram | builtins.str]] = None, veto_diagrams: typing.Optional[typing.Sequence[FeynmanDiagram | builtins.str]] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, numerator_prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, numerator_grouping: typing.Optional[NumeratorGrouping] = None, filter_zero_color: builtins.bool = False, cancel_closed_loop_orientations: builtins.bool = False, cancellation_token: typing.Optional[CancellationToken] = None, progress: typing.Literal['auto'] | collections.abc.Callable[[GenerationProgress], None] | None = 'auto', filter: collections.abc.Callable[[symbolica.core.Graph, int], bool] | None = None) -> GenerationResult:
+    def generate_diagrams(self, *, loops: builtins.int | tuple[builtins.int, builtins.int] = 0, symmetrize_initial: builtins.bool = False, symmetrize_final: typing.Optional[builtins.bool] = None, symmetrize_left_right: builtins.bool = False, symmetrize_external_fermions: builtins.bool = False, threads: typing.Optional[builtins.int] = None, max_vertices: typing.Optional[builtins.int] = None, allow_self_loops: builtins.bool = True, allow_zero_flow_edges: builtins.bool = False, graph_prefix: typing.Optional[builtins.str] = None, maximum_bridges: int | None | types.EllipsisType = ..., self_energy: SelfEnergyFilterOptions | types.EllipsisType | None = ..., tadpoles: TadpoleFilterOptions | types.EllipsisType | None = ..., zero_snails: SnailFilterOptions | types.EllipsisType | None = ..., coupling_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, fermion_loop_count_range: typing.Optional[tuple[builtins.int, builtins.int]] = None, factorized_loop_topologies_count_range: tuple[int, int] | types.EllipsisType | None = ..., blob_range: tuple[int, int] | types.EllipsisType | None = ..., spectator_range: tuple[int, int] | types.EllipsisType | None = ..., perturbative_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int]] = None, sewn_tadpoles: typing.Optional[builtins.bool] = None, cut_amplitude_coupling_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, cut_amplitude_loop_count_range: typing.Optional[tuple[builtins.int, builtins.int]] = None, select_diagrams: typing.Optional[typing.Sequence[FeynmanDiagram | builtins.str]] = None, veto_diagrams: typing.Optional[typing.Sequence[FeynmanDiagram | builtins.str]] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, numerator_prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, numerator_grouping: typing.Optional[NumeratorGrouping] = None, filter_zero_color: builtins.bool = False, cancel_closed_loop_orientations: builtins.bool = False, cancellation_token: typing.Optional[CancellationToken] = None, progress: typing.Literal['auto'] | collections.abc.Callable[[GenerationProgress], None] | None = 'auto', filter: collections.abc.Callable[[symbolica.core.Graph, int], bool] | None = None, grassmann_signs: typing.Literal['auto', 'wick', 'chain'] | None = None, grassmann_leg_order: typing.Optional[typing.Sequence[builtins.int]] = None, lorentz_spaces: typing.Literal['four_dimensional', 'split'] | None = None, total_loop_order: typing.Optional[builtins.int | tuple[builtins.int, builtins.int]] = None, role_counts: typing.Optional[typing.Mapping[builtins.str, builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None) -> GenerationResult:
         r"""
         Generate and optionally group all diagrams matching a process.
 
@@ -9578,8 +10134,37 @@ class Process:
             Shared token for cancelling a running generation task. Token cancellation
             returns an incomplete result; Python signal-handler exceptions, including
             KeyboardInterrupt, stop generation and propagate to the caller.
+        grassmann_signs : {"auto", "wick", "chain"} or None, optional
+            How Grassmann signs enter the overall factors. None or "auto" keeps the chain
+            factors InternalFermionLoopSign and ExternalFermionOrderingSign where they are
+            defined and agree with the global Wick sign (so standard models are unchanged)
+            and writes GrassmannSign(+-1) otherwise, for example for ghost-fermion-antifermion
+            insertions and BRST sources; "wick" always writes the Wick sign of the report's
+            convention (vertex odd fields in their declared order, propagator pairs, then
+            the external legs); "chain" always writes the chain factors and fails where
+            they are undefined.
+        grassmann_leg_order : list[int] or None, optional
+            Order of the external legs in the Wick sign, as process leg indices (incoming
+            legs first, from zero); a permutation of all legs. None uses the process order.
+            Giving an order selects the Wick sign under "auto".
+        lorentz_spaces : {"four_dimensional", "split"} or None, optional
+            Representations of the Lorentz index spaces of version-2 structures. None or
+            "four_dimensional" lowers every slot to mink(4), reads Bar(i) as an unwrapped
+            index and rejects Hat(i), so standard models are unchanged; "split" lowers
+            unwrapped slots to mink(d), Bar(i) to mink(4) and Hat(i) to mink(dh), with d and
+            dh the regularization's dimension and hat_dimension symbols, and embeds wrapped
+            leg indices through PiBar / PiHat. Split numerators are not promoted afterwards.
+        total_loop_order : int | tuple[int, int] or None, optional
+            Keep diagrams whose loop count plus the loop orders of their vertex rules lies
+            in this range (an int is an exact value). Rules of a higher loop order are
+            removed before enumeration. Combine with loops=(0, n) to include counterterm
+            insertions in lower-loop graphs.
+        role_counts : dict[str, int | tuple[int, int or None]] or None, optional
+            Bounds on the number of vertices of each role ("tree", "source", "ct_singular",
+            "ct_finite", "breaking"); unlisted roles are unrestricted, and a role with
+            maximum 0 is removed before enumeration.
         """
-    def generate_amplitude(self, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None, loops: builtins.int | tuple[builtins.int, builtins.int] = 0, symmetrize_initial: builtins.bool = False, symmetrize_final: typing.Optional[builtins.bool] = None, symmetrize_left_right: builtins.bool = False, symmetrize_external_fermions: builtins.bool = False, threads: typing.Optional[builtins.int] = None, max_vertices: typing.Optional[builtins.int] = None, allow_self_loops: builtins.bool = True, allow_zero_flow_edges: builtins.bool = False, graph_prefix: typing.Optional[builtins.str] = None, maximum_bridges: int | None | types.EllipsisType = ..., self_energy: SelfEnergyFilterOptions | types.EllipsisType | None = ..., tadpoles: TadpoleFilterOptions | types.EllipsisType | None = ..., zero_snails: SnailFilterOptions | types.EllipsisType | None = ..., coupling_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, fermion_loop_count_range: typing.Optional[tuple[builtins.int, builtins.int]] = None, factorized_loop_topologies_count_range: tuple[int, int] | types.EllipsisType | None = ..., blob_range: tuple[int, int] | types.EllipsisType | None = ..., spectator_range: tuple[int, int] | types.EllipsisType | None = ..., perturbative_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int]] = None, sewn_tadpoles: typing.Optional[builtins.bool] = None, cut_amplitude_coupling_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, cut_amplitude_loop_count_range: typing.Optional[tuple[builtins.int, builtins.int]] = None, select_diagrams: typing.Optional[typing.Sequence[FeynmanDiagram | builtins.str]] = None, veto_diagrams: typing.Optional[typing.Sequence[FeynmanDiagram | builtins.str]] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, numerator_prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, numerator_grouping: typing.Optional[NumeratorGrouping] = None, filter_zero_color: builtins.bool = False, cancel_closed_loop_orientations: builtins.bool = False, cancellation_token: typing.Optional[CancellationToken] = None, progress: typing.Literal['auto'] | collections.abc.Callable[[GenerationProgress], None] | None = 'auto', filter: collections.abc.Callable[[symbolica.core.Graph, int], bool] | None = None) -> Amplitude:
+    def generate_amplitude(self, *, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, real: typing.Optional[typing.Sequence[Expression]] = None, loops: builtins.int | tuple[builtins.int, builtins.int] = 0, symmetrize_initial: builtins.bool = False, symmetrize_final: typing.Optional[builtins.bool] = None, symmetrize_left_right: builtins.bool = False, symmetrize_external_fermions: builtins.bool = False, threads: typing.Optional[builtins.int] = None, max_vertices: typing.Optional[builtins.int] = None, allow_self_loops: builtins.bool = True, allow_zero_flow_edges: builtins.bool = False, graph_prefix: typing.Optional[builtins.str] = None, maximum_bridges: int | None | types.EllipsisType = ..., self_energy: SelfEnergyFilterOptions | types.EllipsisType | None = ..., tadpoles: TadpoleFilterOptions | types.EllipsisType | None = ..., zero_snails: SnailFilterOptions | types.EllipsisType | None = ..., coupling_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, fermion_loop_count_range: typing.Optional[tuple[builtins.int, builtins.int]] = None, factorized_loop_topologies_count_range: tuple[int, int] | types.EllipsisType | None = ..., blob_range: tuple[int, int] | types.EllipsisType | None = ..., spectator_range: tuple[int, int] | types.EllipsisType | None = ..., perturbative_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int]] = None, sewn_tadpoles: typing.Optional[builtins.bool] = None, cut_amplitude_coupling_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, cut_amplitude_loop_count_range: typing.Optional[tuple[builtins.int, builtins.int]] = None, select_diagrams: typing.Optional[typing.Sequence[FeynmanDiagram | builtins.str]] = None, veto_diagrams: typing.Optional[typing.Sequence[FeynmanDiagram | builtins.str]] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, numerator_prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, numerator_grouping: typing.Optional[NumeratorGrouping] = None, filter_zero_color: builtins.bool = False, cancel_closed_loop_orientations: builtins.bool = False, cancellation_token: typing.Optional[CancellationToken] = None, progress: typing.Literal['auto'] | collections.abc.Callable[[GenerationProgress], None] | None = 'auto', filter: collections.abc.Callable[[symbolica.core.Graph, int], bool] | None = None, grassmann_signs: typing.Literal['auto', 'wick', 'chain'] | None = None, grassmann_leg_order: typing.Optional[typing.Sequence[builtins.int]] = None, lorentz_spaces: typing.Literal['four_dimensional', 'split'] | None = None, total_loop_order: typing.Optional[builtins.int | tuple[builtins.int, builtins.int]] = None, role_counts: typing.Optional[typing.Mapping[builtins.str, builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None) -> Amplitude:
         r"""
         Generate a coherent symbolic amplitude for this process.
         Cancelled or empty generation cannot produce an amplitude.
@@ -9700,6 +10285,36 @@ class Process:
             Shared token for cancelling a running generation task. Token cancellation
             returns an incomplete result; Python signal-handler exceptions, including
             KeyboardInterrupt, stop generation and propagate to the caller.
+        grassmann_signs : {"auto", "wick", "chain"} or None, optional
+            How Grassmann signs enter the overall factors. None or "auto" keeps the chain
+            factors InternalFermionLoopSign and ExternalFermionOrderingSign where they are
+            defined and agree with the global Wick sign (so standard models are unchanged)
+            and writes GrassmannSign(+-1) otherwise, for example for ghost-fermion-antifermion
+            insertions and BRST sources; "wick" always writes the Wick sign of the report's
+            convention (vertex odd fields in their declared order, propagator pairs, then
+            the external legs); "chain" always writes the chain factors and fails where
+            they are undefined.
+        grassmann_leg_order : list[int] or None, optional
+            Order of the external legs in the Wick sign, as process leg indices (incoming
+            legs first, from zero); a permutation of all legs. None uses the process order.
+            Giving an order selects the Wick sign under "auto".
+        lorentz_spaces : {"four_dimensional", "split"} or None, optional
+            Representations of the Lorentz index spaces of version-2 structures. None or
+            "four_dimensional" lowers every slot to mink(4), reads Bar(i) as an unwrapped
+            index and rejects Hat(i), so standard models are unchanged; "split" lowers
+            unwrapped slots to mink(d), Bar(i) to mink(4) and Hat(i) to mink(dh), with d and
+            dh the regularization's dimension and hat_dimension symbols, and embeds wrapped
+            leg indices through PiBar / PiHat. Split numerators are not promoted afterwards:
+            a dimension other than 4 is rejected with them.
+        total_loop_order : int | tuple[int, int] or None, optional
+            Keep diagrams whose loop count plus the loop orders of their vertex rules lies
+            in this range (an int is an exact value). Rules of a higher loop order are
+            removed before enumeration. Combine with loops=(0, n) to include counterterm
+            insertions in lower-loop graphs.
+        role_counts : dict[str, int | tuple[int, int or None]] or None, optional
+            Bounds on the number of vertices of each role ("tree", "source", "ct_singular",
+            "ct_finite", "breaking"); unlisted roles are unrestricted, and a role with
+            maximum 0 is removed before enumeration.
         """
     def generate_cross_section(self, *, loops: builtins.int | tuple[builtins.int, builtins.int] = 0, symmetrize_initial: builtins.bool = False, symmetrize_final: typing.Optional[builtins.bool] = None, symmetrize_left_right: builtins.bool = False, symmetrize_external_fermions: builtins.bool = False, threads: typing.Optional[builtins.int] = None, max_vertices: typing.Optional[builtins.int] = None, allow_self_loops: builtins.bool = True, allow_zero_flow_edges: builtins.bool = False, graph_prefix: typing.Optional[builtins.str] = None, maximum_bridges: int | None | types.EllipsisType = ..., self_energy: SelfEnergyFilterOptions | types.EllipsisType | None = ..., tadpoles: TadpoleFilterOptions | types.EllipsisType | None = ..., zero_snails: SnailFilterOptions | types.EllipsisType | None = ..., coupling_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, fermion_loop_count_range: typing.Optional[tuple[builtins.int, builtins.int]] = None, factorized_loop_topologies_count_range: tuple[int, int] | types.EllipsisType | None = ..., blob_range: tuple[int, int] | types.EllipsisType | None = ..., spectator_range: tuple[int, int] | types.EllipsisType | None = ..., perturbative_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int]] = None, sewn_tadpoles: typing.Optional[builtins.bool] = None, cut_amplitude_coupling_orders: typing.Optional[typing.Mapping[builtins.str, builtins.int | tuple[builtins.int, typing.Optional[builtins.int]]]] = None, cut_amplitude_loop_count_range: typing.Optional[tuple[builtins.int, builtins.int]] = None, select_diagrams: typing.Optional[typing.Sequence[FeynmanDiagram | builtins.str]] = None, veto_diagrams: typing.Optional[typing.Sequence[FeynmanDiagram | builtins.str]] = None, loop_momentum_bases: typing.Optional[typing.Sequence[tuple[FeynmanDiagram | builtins.str, typing.Sequence[builtins.int]]]] = None, numerator_prefactor: typing.Optional[Expression] = None, projector: typing.Optional[Expression] = None, numerator_grouping: typing.Optional[NumeratorGrouping] = None, filter_zero_color: builtins.bool = False, cancel_closed_loop_orientations: builtins.bool = False, cancellation_token: typing.Optional[CancellationToken] = None, progress: typing.Literal['auto'] | collections.abc.Callable[[GenerationProgress], None] | None = 'auto', filter: collections.abc.Callable[[symbolica.core.Graph, int], bool] | None = None) -> GenerationResult:
         r"""
@@ -11946,6 +12561,69 @@ class VertexRule:
         >>> names = [name for row in vertex.couplings for name in row if name is not None]
         >>> couplings = [model.coupling(name) for name in names]
         """
+    @property
+    def loop_order(self) -> builtins.int:
+        r"""
+        Return the loop order of the rule's coefficient (0 for tree rules).
+
+        Examples
+        --------
+        Using the setup in the ``VertexRule`` class example:
+
+        >>> vertex.loop_order
+        0
+        """
+    @property
+    def role(self) -> builtins.str:
+        r"""
+        Return the role of the rule: ``"tree"``, ``"source"``,
+        ``"ct_singular"``, ``"ct_finite"`` or ``"breaking"``.
+
+        Examples
+        --------
+        Using the setup in the ``VertexRule`` class example:
+
+        >>> vertex.role
+        'tree'
+        """
+    @property
+    def operator(self) -> typing.Optional[builtins.str]:
+        r"""
+        Return the name of the operator this rule is a Feynman rule of, or None.
+
+        Examples
+        --------
+        Using the setup in the ``VertexRule`` class example:
+
+        >>> vertex.operator is None
+        True
+        """
+    @property
+    def grassmann_order(self) -> typing.Optional[builtins.list[builtins.int]]:
+        r"""
+        Return the declared order of the Grassmann-odd legs (0-based leg
+        positions), or None when the rule declares none.
+
+        Examples
+        --------
+        Using the setup in the ``VertexRule`` class example:
+
+        >>> vertex.grassmann_order is None
+        True
+        """
+    @property
+    def is_evanescent(self) -> builtins.bool:
+        r"""
+        Report whether a Lorentz structure of the rule has a hatted
+        (evanescent) index; only version-2 models declare index spaces.
+
+        Examples
+        --------
+        Using the setup in the ``VertexRule`` class example:
+
+        >>> vertex.is_evanescent
+        False
+        """
     def coupling_orders(self) -> builtins.dict[builtins.str, builtins.int]:
         r"""
         Combine the coupling-order powers referenced by this vertex.
@@ -11956,6 +12634,18 @@ class VertexRule:
 
         >>> vertex.coupling_orders()
         {'QED': 2}
+        """
+    def odd_leg_order(self) -> builtins.list[builtins.int]:
+        r"""
+        Return the order of the Grassmann-odd legs in the defining action
+        monomial: the declared order, or the default rule (a conjugate pair
+        with the antiparticle first, otherwise the leg order).
+
+        Examples
+        --------
+        Using the setup in the ``VertexRule`` class example:
+
+        >>> odd_legs = vertex.odd_leg_order()
         """
     def __repr__(self) -> builtins.str:
         r"""
