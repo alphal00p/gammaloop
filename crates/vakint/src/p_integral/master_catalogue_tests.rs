@@ -727,6 +727,122 @@ fn the_ggppss_catalogue_loads_when_named() {
     assert!(missing.backend.contains("ggppss-5L-v1"), "{missing}");
 }
 
+/// The built-in five-loop catalogue's file.
+const BUILT_IN: &str = include_str!("../../data/p_master/p-master-catalogue-5l.json");
+
+/// What a reduction returns for a five-loop key that is the terminal
+/// `PResidual(node, key)` itself: `(ε G(1,1))^-5 PResidual(node, key)`.
+fn reduced_five_loop_terminal(node: &str, key: &[i64]) -> Atom {
+    let rational = (Atom::num(1) - eps() * Atom::num(2)).pow(Atom::num(5));
+    let tags = vk_parse!("PGamma(-2)^5*PGamma(-1)^(-10)*PGamma(1)^(-5)").unwrap();
+    rational * tags * residual(node, key)
+}
+
+/// The exact Laurent coefficients `ε^first..=ε^last` of that terminal from the
+/// built-in catalogue (G-scheme, Symbolic).
+fn built_in_terminal(node: &str, key: &[i64], first: i64, last: i64) -> Vec<Atom> {
+    crate::Vakint::initialize_vakint_symbols();
+    let catalogue = PMasterCatalogue::from_json("built-in", BUILT_IN).unwrap();
+    let value = run(
+        Some(&catalogue),
+        reduced_five_loop_terminal(node, key),
+        RustRedMasterMode::Symbolic,
+        last + 6,
+        40,
+    )
+    .unwrap();
+    at_unit_scale(&value, first, last)
+}
+
+fn assert_coefficients(actual: &[Atom], expected: &[&str]) {
+    assert_eq!(actual.len(), expected.len());
+    for (order, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+        let expected = parse_constant(expected, false).unwrap();
+        assert!(
+            (actual - expected).expand().is_zero(),
+            "coefficient {order}: {actual}"
+        );
+    }
+}
+
+/// The T216 corner (11 lines; its vacuum closure is `K_{3,4}`) is finite, and
+/// its value at `ε^0` is `(-1)^11` times the φ⁴ period `P_{6,4}` =
+/// `-4096 N_{3,5} + 288 ζ(3)ζ(5)` = 71.5060817966..., with `N_{3,5}` =
+/// `27/80 MZV(5,3) + 45/64 ζ(3)ζ(5) - 261/320 ζ(8)`: a value that uses neither
+/// the published masters nor the tables. Up to ggppss-5L-v3.7 the row lacked a
+/// factor `(ε G(1,1))^2` in 21 of its 59 pieces and had poles from `ε^-7` on.
+#[test]
+fn the_t216_corner_is_finite_with_the_period_as_value() {
+    let key = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut expected = vec!["0"; 7];
+    expected.push("6912/5*MZV(5,3)+2592*zeta(3)*zeta(5)-2784/7875*pi^8");
+    assert_coefficients(&built_in_terminal("T216", &key, -7, 0), &expected);
+}
+
+/// The dotted T241 key, whose row contains the T216 row: no pole below `ε^-5`
+/// (the old row: `ε^-8`), and its Laurent coefficients through `ε^-3`. These
+/// coefficients were computed from the corrected row: they pin it.
+#[test]
+fn the_dotted_t241_key_has_no_pole_below_the_fifth_order() {
+    let key = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0];
+    assert_coefficients(
+        &built_in_terminal("T241", &key, -9, -3),
+        &["0", "0", "0", "0", "-1/30", "7/30", "61/60"],
+    );
+}
+
+/// Every piece of a row of an L-loop terminal carries Gamma tags
+/// `Π PGamma(k)^(n_k)` with `Σ k n_k = L` and `Σ k² n_k = -L`: each one-loop
+/// factor `G(1+aε, 1+bε)`, nested or not, has (1, -1), and the masters are in
+/// the G-scheme. A missing or extra power of `ε G(1,1)` breaks both. Tested
+/// by `PGamma(k) -> 2^k 3^(k²)`, which multiplies a coefficient by
+/// `2^L 3^-L` exactly when all its pieces obey (at one value of `d`).
+#[test]
+fn every_built_in_row_carries_the_gamma_tags_of_its_loops() {
+    crate::Vakint::initialize_vakint_symbols();
+    let file: Value = serde_json::from_str(BUILT_IN).unwrap();
+    let d = Atom::var(vk_symbol!("d")).to_pattern();
+    let at = |coefficient: &Atom, charged: bool| {
+        let mut value = coefficient
+            .replace(d.clone())
+            .with(Atom::num((71, 13)).to_pattern());
+        for k in -12..=12_i64 {
+            let tag = vk_symbol!("PGamma").call(&[Atom::num(k)][..]);
+            let image = if charged {
+                Atom::num(2).pow(Atom::num(k)) * Atom::num(3).pow(Atom::num(k * k))
+            } else {
+                Atom::num(1)
+            };
+            value = value.replace(tag.to_pattern()).with(image.to_pattern());
+        }
+        value.expand()
+    };
+    let (mut rows, mut coefficients, mut violations) = (0, 0, Vec::new());
+    for row in file["terminals"].as_array().unwrap() {
+        if row["status"] != "mapped" {
+            continue;
+        }
+        rows += 1;
+        let slots = row["key"].as_array().unwrap().len();
+        let loops = (2..=5_i64)
+            .find(|l| (l * (l + 3) / 2) as usize == slots)
+            .unwrap();
+        for term in row["combination"].as_array().unwrap() {
+            coefficients += 1;
+            let coefficient = vk_parse!(term["coefficient"].as_str().unwrap()).unwrap();
+            let charge = Atom::num(2).pow(Atom::num(loops)) * Atom::num(3).pow(Atom::num(-loops));
+            let (charged, plain) = (at(&coefficient, true), at(&coefficient, false) * charge);
+            assert!(!plain.expand().is_zero(), "{row}");
+            if !(charged - plain).expand().is_zero() {
+                violations.push(format!("{} {} {}", row["node"], row["key"], term["master"]));
+            }
+        }
+    }
+    assert!(violations.is_empty(), "{violations:?}");
+    assert_eq!(rows, 224);
+    assert!(coefficients > rows);
+}
+
 /// Lane unknown-masters: a version-2 catalogue. `u_m1` = `1/ε + 5/2 +
 /// UNKNOWN(u_m1,1)·ε + UNKNOWN(u_m1,2)·ε² + ALARM(ε³)` (file default
 /// `unknown_through_default: 2`); `u_deep` known beyond the default (ε^0..ε^4,
