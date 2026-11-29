@@ -104,17 +104,17 @@ impl VacuumIntegral {
         let sign = if (a + b) % 2 == 0 { 1 } else { -1 };
         let mut value = Atom::num(sign) * mass_squared.pow(Atom::num(2 + a - b));
         for j in 2..=a + 1 {
-            value = value * (Atom::num(j) - &eps);
+            value *= Atom::num(j) - &eps;
         }
         // Gamma(n + eps) / Gamma(1 + eps) for the integer n = b - a - 2.
         let n = b - a - 2;
         if n >= 1 {
             for j in 1..n {
-                value = value * (Atom::num(j) + &eps);
+                value *= Atom::num(j) + &eps;
             }
         } else {
             for j in n..=0 {
-                value = value / (Atom::num(j) + &eps);
+                value /= Atom::num(j) + &eps;
             }
         }
         let factorial = (1..b).product::<i64>();
@@ -195,7 +195,7 @@ impl VacuumIntegral {
                 .add_arg(Atom::num(k))
                 .finish();
             let sign = if k % 2 == 0 { 1 } else { -1 };
-            exponent = exponent + Atom::num(sign) * zeta * eps.pow(Atom::num(k)) / Atom::num(k);
+            exponent += Atom::num(sign) * zeta * eps.pow(Atom::num(k)) / Atom::num(k);
         }
         // exp(x) = sum x^n / n!; x = O(eps), so n <= depth suffices.
         let mut series = Atom::one();
@@ -204,7 +204,7 @@ impl VacuumIntegral {
         for n in 1..=i64::from(depth) {
             power = (power * &exponent).expand();
             factorial *= n;
-            series = series + &power / Atom::num(factorial);
+            series += &power / Atom::num(factorial);
         }
         truncate(&series.expand(), epsilon, depth)
     }

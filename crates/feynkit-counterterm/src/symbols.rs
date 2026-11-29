@@ -1,9 +1,8 @@
 //! The symbols introduced by the extraction.
 
-use symbolica::{
-    atom::{Atom, AtomView, Symbol},
-    symbol,
-};
+use spenso::symbolica_init_lazy_static;
+use symbolica::atom::{Atom, AtomView, Symbol};
+use symbolica::symbol;
 
 /// Symbols of the closed-form vacuum integrals and of the intermediate
 /// integrand; see [`SYMBOLS`].
@@ -20,7 +19,7 @@ pub struct CountertermSymbols {
     pub vacuum_propagator: Symbol,
 }
 
-spenso::symbolica_init_lazy_static! {
+symbolica_init_lazy_static! {
     /// The extraction's symbols.
     ///
     /// # Examples

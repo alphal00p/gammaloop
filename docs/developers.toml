@@ -2114,7 +2114,8 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # No-impact attestation 2026-11-28: feynkit-model tests compile in the shipped
 # JSON models and two generator/GammaLoop model fixtures for the version-1
 # fingerprint regression; source ownership is unchanged.
-digest = "01698069f97932188a99053be6794079571dd57f"
+# Reviewed 2026-11-29 (stage C extraction): feynkit-counterterm's integration test reads the FeynKit model fixtures at compile time, like feynkit-tensor; no other source ownership changes.
+digest = "d7a6ae8d05a0d3668e388425bb57cdf77f2beb78"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
