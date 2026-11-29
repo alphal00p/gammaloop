@@ -27,6 +27,6 @@ pub use model::{
     Multiplet, NativeIndexSpace, Operator, OperatorId, Order, OrderId, OrderKind, Parameter,
     ParameterId, ParameterNature, ParameterType, Particle, ParticleId, Propagator, PropagatorId,
     Regularization, RegularizationScheme, RenormalizationScheme, SchemaVersion, Statistics,
-    VertexRole, VertexRule, VertexRuleId,
+    UnknownVertexRole, VertexRole, VertexRule, VertexRuleId,
 };
 pub use scalar_bindings::resolve_scalar_bindings;

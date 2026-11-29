@@ -46,7 +46,9 @@ use declarations::{
 pub use index_space::IndexSpace;
 use laurent::LaurentDefinition;
 pub use laurent::{LaurentError, LaurentSeries};
-pub use semantics::{FieldKind, OrderKind, SchemaVersion, Statistics, VertexRole};
+pub use semantics::{
+    FieldKind, OrderKind, SchemaVersion, Statistics, UnknownVertexRole, VertexRole,
+};
 
 const fn default_true() -> bool {
     true
