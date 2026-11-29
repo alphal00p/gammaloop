@@ -17,13 +17,16 @@ For the selected forest element (by default the whole one-loop graph):
   expanded around the auxiliary mass `M_UV` (FeynKit's `uv_expansion_of`; a
   mass that a version-2 model writes in a propagator denominator `P^2 - X` is
   used as `X`);
-+ the Dirac, colour and Levi-Civita algebra in Idenso's BMHV scheme;
-+ the barred and hatted loop momenta written through the full momentum and the
-  embeddings `spenso::PiBar`, `spenso::PiHat`
-  (`BmhvSpaces::embed_in_full_space`), the monomials of the loop momentum
-  reduced in `d` dimensions by FeynKit's `TensorReducer`, and the scheme again:
-  the embeddings close into barred and hatted metrics or zero, and every closed
-  hatted cycle into `dh`;
++ the tensor reduction first, on the integrand as generated: every occurrence of
+  the loop momentum (slashes, barred and hatted components, scalar products of
+  barred or hatted vectors) written through its full components and the
+  embeddings `spenso::PiBar`, `spenso::PiHat` (`BmhvSpaces::embed_in_full_space`),
+  and its monomials reduced in `d` dimensions by FeynKit's `TensorReducer`
+  (`k^2` and `k.p` stay unsplit; no `d` is tagged);
++ the Dirac, colour and Levi-Civita algebra in Idenso's BMHV scheme, once: the
+  embeddings close into barred and hatted metrics or zero, a full pair left by the
+  reduction is contracted in `d` along an arc without gamma5 or projector and
+  split otherwise, and every closed hatted cycle gives `dh`;
 + the vacuum integrals `int (k^2)^a / (k^2 - M_UV^2)^b` in closed form, exact in
   `eps`, in the MS-bar measure `mu^(2 eps) int d^d k/(2 pi)^d` with
   `mu^2 -> mu^2 e^gamma_E/(4 pi)`: a rational function of `eps` times
@@ -34,6 +37,22 @@ For the selected forest element (by default the whole one-loop graph):
 
 The symbols `d`, `dh`, `eps`, `eta` and the scale `mu` come from the model's
 `regularization` block, or are given explicitly.
+
+== The tag does not depend on how the integrand is written
+
+The coefficient of every `eta^r eps^k` is the same for every writing of the
+integrand that differs by the rotation of a trace, the order of factors, the names of
+dummies, a loop momentum written as a slash, through explicit full components or in
+the form a `d`-dimensional reduction gives (`kslash ... kslash` against
+`k^2/d gamma^a ... gamma_a`), or gamma5 and projectors moved past barred and hatted
+gammas. This is the report's rule (reduce in `d`, then split; only closed hatted
+cycles are tagged): a subgraph integrated first carries the tag it has inside the
+complete graph. Splitting an external momentum (`p^2` against `pbar^2 + phat^2`)
+changes the written form of the coefficients, not their tag. Not covered: moving gamma5
+or a projector past a full gamma (`gamma5 gamma^mu = -gamma^mu gamma5 + 2 gammahat^mu
+gamma5`) can move terms between tagged and untagged coefficients; their value at
+`eta = eps` is unchanged. The checked families are in the extraction's integration test
+`tag_invariance.rs`.
 
 == The result
 
