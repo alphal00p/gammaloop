@@ -164,6 +164,9 @@ pub struct GammaSimplifySettings {
     pub evaluate_traces: bool,
     /// Whether three 4D gammas may be expanded into the gamma5-epsilon basis.
     pub expand_three_gamma_epsilon: bool,
+    /// Whether a pair of gamma5 in a trace may be combined across gammas that
+    /// are not visibly four-dimensional.
+    pub anticommute_gamma5_pairs_in_any_dimension: bool,
 }
 
 impl Default for GammaSimplifySettings {
@@ -175,6 +178,7 @@ impl Default for GammaSimplifySettings {
             chain_ordering: GammaChainOrdering::RepeatedPairs,
             evaluate_traces: true,
             expand_three_gamma_epsilon: false,
+            anticommute_gamma5_pairs_in_any_dimension: false,
         }
     }
 }
@@ -203,6 +207,29 @@ impl GammaSimplifySettings {
     /// metric terms plus a gamma5-epsilon term.
     pub fn with_gamma5_epsilon_expansion(mut self) -> Self {
         self.expand_three_gamma_epsilon = true;
+        self
+    }
+
+    /// Lets the gamma5 of a trace anticommute with gammas of any Lorentz
+    /// dimension before two of them cancel.
+    ///
+    /// This is naive dimensional regularization, applied to traces with an
+    /// even number of gamma5. Without it, gamma5 only moves through gammas
+    /// that are visibly four-dimensional, and a trace whose two gamma5 are
+    /// separated on both sides by other gammas stays unevaluated.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::GammaSimplifySettings;
+    ///
+    /// let settings = GammaSimplifySettings::default();
+    /// assert!(!settings.anticommute_gamma5_pairs_in_any_dimension);
+    /// let naive = settings.with_anticommuting_gamma5_pairs();
+    /// assert!(naive.anticommute_gamma5_pairs_in_any_dimension);
+    /// ```
+    pub fn with_anticommuting_gamma5_pairs(mut self) -> Self {
+        self.anticommute_gamma5_pairs_in_any_dimension = true;
         self
     }
 
@@ -444,8 +471,19 @@ impl<'a> DiracFactor<'a> {
         matches!(self, Self::Gamma5(_))
     }
 
-    fn anticommutes_with_gamma5(self) -> bool {
-        matches!(self, Self::Gamma { .. } | Self::Gamma0(_))
+    /// Returns whether `gamma5` anticommutes with this factor under the
+    /// requested rule dimension.
+    ///
+    /// `gamma0` always qualifies. Under the four-dimensional rule a gamma
+    /// qualifies only when its Minkowski dimension is visibly `4`: moving
+    /// `gamma5` through a gamma of symbolic or unknown dimension selects a
+    /// dimensional-regularization prescription, which is the caller's choice.
+    fn anticommutes_with_gamma5(self, rule_dimension: DiracRuleDimension) -> bool {
+        match self {
+            Self::Gamma { .. } => self.gamma_mink_index(rule_dimension).is_some(),
+            Self::Gamma0(_) => true,
+            _ => false,
+        }
     }
 }
 
@@ -2673,7 +2711,19 @@ impl DiracSimplifier<'_> {
         match gamma5_positions.len() {
             0 => None,
             1 => self.simplify_single_gamma5_trace(rep, factors, gamma5_positions[0], dummies),
-            _ => Self::reduce_gamma5_trace_pair(rep, factors, gamma5_positions[0]),
+            _ => {
+                let crossing = if self.settings.anticommute_gamma5_pairs_in_any_dimension {
+                    DiracRuleDimension::AnyDimension
+                } else {
+                    FOUR_DIM_GAMMA5_ANTICOMMUTATION
+                };
+                // Each gamma5 starts one arc of the cyclic word. Try them in
+                // order, so the result does not depend on the rotation in
+                // which the trace was written.
+                gamma5_positions.iter().find_map(|&position| {
+                    Self::reduce_gamma5_trace_pair(rep, factors, position, crossing)
+                })
+            }
         }
     }
 
@@ -2717,10 +2767,13 @@ impl DiracSimplifier<'_> {
         rep: AtomView<'_>,
         factors: &[DiracFactor<'_>],
         first_gamma5_position: usize,
+        crossing: DiracRuleDimension,
     ) -> Option<Atom> {
         // Rotate one gamma5 to the front. If every intervening factor
         // anticommutes with gamma5, move the second gamma5 next to it:
         // Tr(gamma5 A_1...A_m gamma5 B) -> (-1)^m Tr(A_1...A_m B).
+        // `crossing` selects the gammas that anticommute with gamma5; an arc
+        // holding any other factor is left alone.
         let factors = Self::cyclic_from_position(factors, first_gamma5_position);
         let second_gamma5_position = factors
             .iter()
@@ -2728,16 +2781,14 @@ impl DiracSimplifier<'_> {
             .skip(1)
             .find_map(|(i, factor)| factor.is_gamma5().then_some(i))?;
 
-        let crossing_count = factors[1..second_gamma5_position]
+        let arc = &factors[1..second_gamma5_position];
+        if !arc
             .iter()
-            .filter(|factor| Self::factor_anticommutes_with_gamma5(factor))
-            .count();
-        if factors[1..second_gamma5_position]
-            .iter()
-            .any(|factor| !Self::factor_anticommutes_with_gamma5(factor))
+            .all(|factor| factor.anticommutes_with_gamma5(crossing))
         {
             return None;
         }
+        let crossing_count = arc.len();
 
         let mut rest = Vec::with_capacity(factors.len() - 2);
         Self::extend_factors(&mut rest, &factors[1..second_gamma5_position]);
@@ -2749,10 +2800,6 @@ impl DiracSimplifier<'_> {
         } else {
             Atom::num(-1) * reduced
         })
-    }
-
-    fn factor_anticommutes_with_gamma5(factor: &DiracFactor<'_>) -> bool {
-        factor.anticommutes_with_gamma5()
     }
 
     fn cyclic_without_position<T: Clone>(items: &[T], position: usize) -> Vec<T> {
