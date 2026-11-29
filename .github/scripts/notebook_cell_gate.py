@@ -7,6 +7,7 @@ import html
 import json
 import math
 import os
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,12 @@ SIDES = ("baseline", "candidate")
 PAIRS = 5
 RELATIVE_LIMIT = 0.20
 ABSOLUTE_LIMIT = 0.050  # seconds per cell
+C0_NOTEBOOK = NOTEBOOKS / "feynkit/08_numerical_cff_ltd_marimo.py"
+C0_SETUP = "named.oneloop_c0_setup"
+C0_WARM = "named.oneloop_c0_reference"
+C0_UNSPLIT = "defines.importlib+oneloop+reference+sys"
+C0_CONTROL = "warm_reference_control"
+C0_SETUP_LIMIT = 1.0  # seconds for the median cold setup in a fresh interpreter
 TIMEOUT_SECONDS = 600
 VERDICTS = {0: "passed", 1: "regression", 2: "inconclusive"}
 
@@ -119,9 +126,16 @@ def notebook_gate(path, sources, entry, *, bootstrap=False):
     labels = {}
 
     def run(side):
-        root, python = sources[side]
+        if side == C0_CONTROL:
+            root, python = sources["candidate"][0], sources["baseline"][1]
+        else:
+            root, python = sources[side]
         sample = collect(root, python, path)
         cells = validate(sample)
+        if side != "baseline" and path == C0_NOTEBOOK:
+            for required in (C0_SETUP, C0_WARM):
+                if required not in cells:
+                    raise ValueError(f"{side} is missing the timed cell {required}")
         if set(cells) != inventories.setdefault(side, set(cells)):
             raise ValueError(f"{side} cell coverage changed between repetitions")
         name = sample["scenario"]
@@ -135,7 +149,8 @@ def notebook_gate(path, sources, entry, *, bootstrap=False):
         entry["scenarios"] = scenarios
         return cells
 
-    if bootstrap or len(sources) == 1:
+    unpaired = bootstrap or len(sources) == 1
+    if unpaired and not (path == C0_NOTEBOOK and "candidate" in sources):
         side = "candidate" if "candidate" in sources else "baseline"
         status = (
             "baseline-unavailable"
@@ -160,56 +175,88 @@ def notebook_gate(path, sources, entry, *, bootstrap=False):
         entry["phases"][phase] = pairs
         for i in range(PAIRS):
             order = SIDES if (i + (phase == "confirmation")) % 2 == 0 else SIDES[::-1]
-            pair = {"order": list(order)}
+            if unpaired:
+                # The cold budget can be checked before a baseline exists.
+                order = ("candidate",)
+            pair = {"order": []}
             pairs.append(pair)
             for side in order:
+                pair["order"].append(side)
                 pair[side] = run(side)
-            if scenarios["baseline"] != scenarios["candidate"]:
+                if (
+                    path == C0_NOTEBOOK
+                    and side == "baseline"
+                    and C0_UNSPLIT in pair[side]
+                    and C0_WARM not in pair[side]
+                ):
+                    # Match the split warm computation on both runtimes even
+                    # when the old notebook only timed cold and warm together.
+                    entry[C0_CONTROL] = {
+                        "notebook": "candidate",
+                        "interpreter": "baseline",
+                    }
+                    pair["order"].append(C0_CONTROL)
+                    pair[C0_CONTROL] = run(C0_CONTROL)
+            if any(
+                scenario != scenarios["candidate"] for scenario in scenarios.values()
+            ):
                 raise ValueError(
-                    "baseline and candidate executed different scenarios or settings"
+                    "notebook runs executed different scenarios or settings"
                 )
 
-        for cell in sorted(inventories["baseline"] | inventories["candidate"]):
+        baseline_cells = inventories.get("baseline", set())
+        for cell in sorted(baseline_cells | inventories["candidate"]):
             record = entry["cells"].setdefault(
                 cell,
                 {
                     "status": "unmeasured",
                     "label": labels["candidate"].get(
-                        cell, labels["baseline"].get(cell, cell)
+                        cell, labels.get("baseline", {}).get(cell, cell)
                     ),
                 },
             )
-            if cell not in inventories["baseline"]:
-                record["status"] = "added"
+            baseline_side = "baseline"
+            if cell == C0_WARM and C0_CONTROL in entry:
+                baseline_side = C0_CONTROL
+                record["comparison_baseline"] = baseline_side
+            if path == C0_NOTEBOOK and cell == C0_SETUP:
+                elapsed = statistics.median(pair["candidate"][cell] for pair in pairs)
+                record["budget_seconds"] = C0_SETUP_LIMIT
+                record[phase] = {
+                    "status": int(elapsed > C0_SETUP_LIMIT),
+                    "candidate_median": elapsed,
+                }
+            elif cell not in inventories.get(baseline_side, set()):
+                record["status"] = "baseline-unavailable" if bootstrap else "added"
+                continue
             elif cell not in inventories["candidate"]:
                 record["status"] = "removed"
+                continue
             else:
                 record[phase] = policy.summarize(
-                    [(p["baseline"][cell], p["candidate"][cell]) for p in pairs],
+                    [(p[baseline_side][cell], p["candidate"][cell]) for p in pairs],
                     "cell_seconds",
                 )
-                first = record["discovery"]["status"]
-                second = record[phase]["status"]
-                if first == second:
-                    record["status"] = VERDICTS[first]
-                elif {first, second} == {0, 2}:
-                    # One clear batch can resolve a noisy batch only if the
-                    # combined samples also rule out a material slowdown.
-                    record["combined"] = policy.summarize(
-                        [
-                            (pair["baseline"][cell], pair["candidate"][cell])
-                            for batch in entry["phases"].values()
-                            for pair in batch
-                        ],
-                        "cell_seconds",
-                    )
-                    record["status"] = (
-                        "passed"
-                        if record["combined"]["status"] == 0
-                        else "inconclusive"
-                    )
-                else:
-                    record["status"] = "inconclusive"
+            first = record["discovery"]["status"]
+            second = record[phase]["status"]
+            if first == second:
+                record["status"] = VERDICTS[first]
+            elif {first, second} == {0, 2}:
+                # One clear batch can resolve a noisy batch only if the
+                # combined samples also rule out a material slowdown.
+                record["combined"] = policy.summarize(
+                    [
+                        (pair[baseline_side][cell], pair["candidate"][cell])
+                        for batch in entry["phases"].values()
+                        for pair in batch
+                    ],
+                    "cell_seconds",
+                )
+                record["status"] = (
+                    "passed" if record["combined"]["status"] == 0 else "inconclusive"
+                )
+            else:
+                record["status"] = "inconclusive"
         if phase == "discovery" and not any(
             record.get("discovery", {}).get("status")
             for record in entry["cells"].values()
@@ -280,13 +327,27 @@ def report_summary(report):
         if "error" in entry:
             rows.append("  - " + html.escape(entry["error"]))
         for record in entry.get("cells", {}).values():
-            if record["status"] not in ("regression", "inconclusive"):
+            if "budget_seconds" in record:
+                phase = record.get("confirmation", record["discovery"])
+                rows.append(
+                    f"  - <code>{html.escape(record['label'])}</code> — {record['status']}, "
+                    f"cold setup median {phase['candidate_median']:.4g} s "
+                    f"(budget {record['budget_seconds']:.4g} s)"
+                )
+                continue
+            migration = record.get("comparison_baseline") == C0_CONTROL
+            if not migration and record["status"] not in ("regression", "inconclusive"):
                 continue
             phase = record.get("confirmation", record["discovery"])
             rows.append(
                 f"  - <code>{html.escape(record['label'])}</code> — {record['status']}, "
                 f"{phase['baseline_median']:.4g} → {phase['candidate_median']:.4g} s "
                 f"({phase['median_relative_delta']:+.1%})"
+                + (
+                    " (split candidate notebook on baseline and candidate interpreters)"
+                    if migration
+                    else ""
+                )
             )
     if "error" in report:
         rows.append(html.escape(report["error"]))

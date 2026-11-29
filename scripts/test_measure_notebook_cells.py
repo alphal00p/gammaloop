@@ -94,6 +94,19 @@ class CellTimingTests(unittest.TestCase):
         self.assertEqual(receipt["scenario"], "submit-integration-defaults")
         self.assertEqual(len(receipt["cells"]), 2)
 
+    def test_native_reference_timing_rejects_browser_fallback(self):
+        error = self.collect(
+            """
+            @app.cell
+            def oneloop_c0_reference():
+                reference = None
+                return (reference,)
+            """,
+            "examples/notebooks/feynkit/08_numerical_cff_ltd_marimo.py",
+            expect_error=True,
+        )
+        self.assertIn("Native notebook timing requires the OneLOop C0 reference", error)
+
     def test_identifiers_survive_reordering_and_implementation_edits(self):
         first = "@app.cell\ndef _():\n    x = 1\n    return (x,)\n"
         second = "@app.cell\ndef _(x):\n    x + 1\n    return\n"

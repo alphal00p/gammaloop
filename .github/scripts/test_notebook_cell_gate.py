@@ -27,13 +27,14 @@ class NotebookGateTests(unittest.TestCase):
             path = root / NOTEBOOK
             path.parent.mkdir(parents=True)
             path.write_text(APP)
+            (root / "python").symlink_to(sys.executable)
 
     def invoke(self, collect, *, bootstrap=False):
         args = ["gate", "--output", str(self.output), "--summary", str(self.summary)]
         for side, root in self.roots.items():
             args.extend([f"--{side}-root", str(root)])
             if side == "candidate" or not bootstrap:
-                args.extend([f"--{side}-python", sys.executable])
+                args.extend([f"--{side}-python", str(root / "python")])
         with (
             patch.object(sys, "argv", args),
             patch.object(gate, "collect", side_effect=collect),
@@ -96,6 +97,137 @@ class NotebookGateTests(unittest.TestCase):
 
         code, report = self.invoke(capture)
         self.assertEqual((code, report["status"], len(calls)), (0, "passed", 10))
+
+    def use_c0_notebook(self):
+        for root in self.roots.values():
+            path = root / gate.C0_NOTEBOOK
+            path.parent.mkdir(parents=True)
+            (root / NOTEBOOK).rename(path)
+
+    def test_new_cold_setup_is_gated_without_pairing_the_old_reference(self):
+        self.use_c0_notebook()
+        old = "defines.importlib+oneloop+reference+sys"
+        warm = "named.oneloop_c0_reference"
+
+        calls = []
+
+        def capture(root, python, _path):
+            calls.append((root.name, python.parent.name))
+            if root.name == "baseline":
+                return self.sample({old: 0.7})
+            return self.sample({gate.C0_SETUP: gate.C0_SETUP_LIMIT + 0.1, warm: 1e-4})
+
+        code, report = self.invoke(capture)
+        entry = report["notebooks"][str(gate.C0_NOTEBOOK)]
+        cells = entry["cells"]
+        self.assertEqual((code, cells[gate.C0_SETUP]["status"]), (1, "regression"))
+        self.assertEqual(cells[gate.C0_SETUP]["confirmation"]["candidate_median"], 1.1)
+        self.assertEqual(
+            (cells[old]["status"], cells[warm]["status"]), ("removed", "passed")
+        )
+        self.assertEqual(calls.count(("candidate", "baseline")), 10)
+        self.assertEqual(
+            calls[:6],
+            [
+                ("baseline", "baseline"),
+                ("candidate", "baseline"),
+                ("candidate", "candidate"),
+                ("candidate", "candidate"),
+                ("baseline", "baseline"),
+                ("candidate", "baseline"),
+            ],
+        )
+        self.assertEqual(
+            entry[gate.C0_CONTROL], {"notebook": "candidate", "interpreter": "baseline"}
+        )
+        self.assertEqual(cells[warm]["comparison_baseline"], gate.C0_CONTROL)
+        self.assertEqual(cells[warm]["discovery"]["baseline_median"], 1e-4)
+        self.assertIn(
+            "split candidate notebook on baseline and candidate interpreters",
+            self.summary.read_text(),
+        )
+        self.assertIn("cold setup median 1.1 s (budget 1 s)", self.summary.read_text())
+
+    def test_migration_checks_warm_cell_regressions_and_settings(self):
+        self.use_c0_notebook()
+        for mismatch in (False, True):
+            with self.subTest(mismatch=mismatch):
+
+                def capture(root, python, _path):
+                    if root.name == "baseline":
+                        return self.sample({gate.C0_UNSPLIT: 0.8})
+                    control = python.parent.name == "baseline"
+                    data = self.sample(
+                        {gate.C0_SETUP: 0.75, gate.C0_WARM: 0.01 if control else 0.1}
+                    )
+                    if control and mismatch:
+                        data["settings"]["samples"] = 42
+                    return data
+
+                code, report = self.invoke(capture)
+                entry = report["notebooks"][str(gate.C0_NOTEBOOK)]
+                if mismatch:
+                    self.assertEqual(code, 2)
+                    self.assertIn("different scenarios or settings", entry["error"])
+                else:
+                    self.assertEqual(
+                        (code, entry["cells"][gate.C0_WARM]["status"]),
+                        (1, "regression"),
+                    )
+
+    def test_only_the_c0_setup_uses_the_absolute_budget(self):
+        self.use_c0_notebook()
+
+        def capture(root, python, _path):
+            self.assertEqual(root, python.parent)
+            candidate = root.name == "candidate"
+            return self.sample(
+                {
+                    gate.C0_SETUP: gate.C0_SETUP_LIMIT if candidate else 0.1,
+                    "setup": 0.4 if candidate else 0.1,
+                    "named.oneloop_c0_reference": 0.0001,
+                }
+            )
+
+        code, report = self.invoke(capture)
+        cells = report["notebooks"][str(gate.C0_NOTEBOOK)]["cells"]
+        self.assertEqual((code, cells["setup"]["status"]), (1, "regression"))
+        self.assertEqual(cells[gate.C0_SETUP]["status"], "passed")
+        self.assertEqual(cells["named.oneloop_c0_reference"]["status"], "passed")
+
+    def test_missing_split_cell_fails(self):
+        self.use_c0_notebook()
+        for missing, present in [
+            (gate.C0_SETUP, gate.C0_WARM),
+            (gate.C0_WARM, gate.C0_SETUP),
+        ]:
+            with self.subTest(missing=missing):
+                code, report = self.invoke(lambda *_: self.sample({present: 0.5}))
+                entry = report["notebooks"][str(gate.C0_NOTEBOOK)]
+                self.assertEqual((code, entry["status"]), (2, "error"))
+                self.assertIn(missing, entry["error"])
+
+    def test_same_cell_name_in_other_notebook_is_paired(self):
+        code, report = self.invoke(
+            lambda root, *_: self.sample(
+                {gate.C0_SETUP: 0.5 if root.name == "candidate" else 0.1}
+            )
+        )
+        record = report["notebooks"][str(NOTEBOOK)]["cells"][gate.C0_SETUP]
+        self.assertEqual((code, record["status"]), (1, "regression"))
+        self.assertNotIn("budget_seconds", record)
+
+    def test_cold_budget_applies_to_candidate_only_notebook(self):
+        self.use_c0_notebook()
+        (self.roots["baseline"] / gate.C0_NOTEBOOK).unlink()
+        values = iter([1.2] * gate.PAIRS + [0.9] * gate.PAIRS)
+        code, report = self.invoke(
+            lambda *_: self.sample({gate.C0_SETUP: next(values), gate.C0_WARM: 0.001})
+        )
+        self.assertEqual((code, report["status"]), (2, "inconclusive"))
+        record = report["notebooks"][str(gate.C0_NOTEBOOK)]["cells"][gate.C0_SETUP]
+        self.assertEqual(record["discovery"]["candidate_median"], 1.2)
+        self.assertEqual(record["confirmation"]["candidate_median"], 0.9)
 
     def test_nonreplicating_slowdown_is_inconclusive(self):
         calls = []
