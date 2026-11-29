@@ -8,7 +8,7 @@ use std::{
     },
 };
 
-use feynkit_graph::{DiagramId, EdgeId};
+use feynkit_graph::{DiagramId, EdgeId, FeynmanDiagram};
 use feynkit_model::Model;
 use serde::{Deserialize, Serialize};
 use symbolica::{
@@ -341,6 +341,9 @@ type ProgressCallback =
 type TopologyFilter =
     Arc<dyn Fn(&Graph<NodeColor, EdgeColor>, usize) -> bool + Send + Sync + 'static>;
 type CancellationCheck = Arc<dyn Fn() -> bool + Send + Sync + 'static>;
+/// Receives every constructed diagram with its construction index, see
+/// [`GenerationOptions::diagram_sink`].
+type DiagramSink = Arc<dyn Fn(usize, FeynmanDiagram) -> Result<(), String> + Send + Sync + 'static>;
 
 #[derive(Clone)]
 pub struct GenerationOptions {
@@ -374,6 +377,7 @@ pub struct GenerationOptions {
     pub(crate) cancellation_check: Option<CancellationCheck>,
     pub(crate) progress: Option<ProgressCallback>,
     pub(crate) filter: Option<TopologyFilter>,
+    pub(crate) diagram_sink: Option<DiagramSink>,
 }
 
 /// Stable persistent portion of [`GenerationOptions`]. Callbacks and
@@ -545,6 +549,7 @@ impl Default for GenerationOptions {
             cancellation_check: None,
             progress: None,
             filter: None,
+            diagram_sink: None,
         }
     }
 }
@@ -679,6 +684,7 @@ impl GenerationOptions {
             cancellation_check: None,
             progress: None,
             filter: None,
+            diagram_sink: None,
         })
     }
 
@@ -756,6 +762,7 @@ impl fmt::Debug for GenerationOptions {
             .field("cancellation_check", &self.cancellation_check.is_some())
             .field("progress", &self.progress.is_some())
             .field("filter", &self.filter.is_some())
+            .field("diagram_sink", &self.diagram_sink.is_some())
             .finish()
     }
 }
@@ -1011,6 +1018,63 @@ impl GenerationOptions {
     ) -> Self {
         self.filter = Some(Arc::new(callback));
         self
+    }
+
+    /// Stream the diagrams instead of collecting them: every diagram is handed to
+    /// `sink` with its construction index as soon as its numerator is built and
+    /// dropped afterwards, so the peak memory is that of the topology and
+    /// interaction stages. The result then holds no diagrams and no groups; its
+    /// report's `retained_count` is the number of streamed diagrams.
+    ///
+    /// The diagram is the one the collecting generation returns, except for its
+    /// name: `graph_prefix` + the zero-padded construction index (deterministic,
+    /// independent of the thread count), not the index in the final canonical
+    /// order. With more than one thread the sink is called concurrently, in no
+    /// particular order. An error of the sink stops the generation with
+    /// [`crate::GenerationError::DiagramSink`].
+    ///
+    /// Only plain amplitude generation streams: cross sections, numerator
+    /// grouping, the zero-colour filter, closed-loop orientation cancellation,
+    /// forced cuts, diagram selection or vetoes and explicit loop-momentum bases
+    /// are refused with [`crate::GenerationError::UnsupportedStreaming`].
+    /// This option is runtime-only and is not serialized.
+    pub fn diagram_sink(
+        mut self,
+        sink: impl Fn(usize, FeynmanDiagram) -> Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        self.diagram_sink = Some(Arc::new(sink));
+        self
+    }
+
+    pub fn streams_diagrams(&self) -> bool {
+        self.diagram_sink.is_some()
+    }
+
+    /// The first option the streaming path cannot honour, if any.
+    pub(crate) fn streaming_conflict(
+        &self,
+        generation_type: crate::GenerationType,
+    ) -> Option<&'static str> {
+        if generation_type != crate::GenerationType::Amplitude {
+            Some("cross-section generation")
+        } else if !matches!(self.numerator_grouping, NumeratorGrouping::None) {
+            Some("numerator grouping other than None")
+        } else if self.filter_zero_color {
+            Some("filter_zero_color")
+        } else if self.cancel_closed_loop_orientations {
+            Some("cancel_closed_loop_orientations")
+        } else if !self.forced_cuts.is_empty() {
+            Some("forced cuts")
+        } else if self.selected_diagram_ids.is_some() || self.selected_diagram_names.is_some() {
+            Some("diagram selection")
+        } else if !self.vetoed_diagram_ids.is_empty() || !self.vetoed_diagram_names.is_empty() {
+            Some("diagram vetoes")
+        } else if !self.loop_momentum_bases.is_empty() || !self.named_loop_momentum_bases.is_empty()
+        {
+            Some("explicit loop-momentum bases")
+        } else {
+            None
+        }
     }
 
     pub(crate) fn report_progress(
