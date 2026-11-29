@@ -1483,7 +1483,11 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Reviewed 2026-10-31 for the vakint DFS removal: the deleted build_cache
 # qualification fixture no longer enters the vakint test source closure.
 # Production sources and producer ownership are unchanged.
-digest = "eebd519d4763297450edc3ecbc7bec601ec6995c"
+# No-impact attestation 2026-11-29 (BMHV port onto p_integral): feynkit-model tests
+# compile in the shipped JSON models and two generator/GammaLoop model fixtures for the
+# version-1 fingerprint regression, and feynkit-counterterm's tests read the FeynKit
+# model fixtures at compile time, like feynkit-tensor; source ownership is unchanged.
+digest = "86b317c48682f6ee691ff54a8136ecdff965a538"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
