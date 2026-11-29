@@ -1104,7 +1104,7 @@ anchor = "pub struct AlgebraSettings {"
 # normaliser before the chain and trace rules, the scheme-aware two-gamma5 trace gate, the
 # scheme's outer fixed point with its tensor rules in simplify_algebra, and registers
 # spenso::PiBar/PiHat after the existing symbols; the default scheme is unchanged.
-digest = "4468c92b4a1d4a35f8fdf48a66dc62defaf1df6b"
+digest = "27695384338d0093f5e407b98d3efec31869a3e0"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"

@@ -278,7 +278,7 @@ impl SymbolicTensor<PartialStructure> {
     /// Under [`GammaScheme::Bmhv`](crate::dirac::GammaScheme::Bmhv) the
     /// scheduler alternates with the tensor-level rules of the scheme
     /// (embedding contractions, the barred Levi-Civita tensor) until both are
-    /// at a fixed point; see [`BmhvSpaces`](crate::dirac::BmhvSpaces).
+    /// at a fixed point; see [`BmhvSpaces`].
     pub fn simplify_algebra(
         &self,
         settings: &AlgebraSettings,
