@@ -1090,6 +1090,75 @@ fn projection_reads_a_barred_vector_with_a_full_index_as_its_component() {
 }
 
 #[test]
+fn reduced_tensor_integrals_project_through_the_embeddings() {
+    test_initialize();
+    let dh = Atom::var(spaces().hat());
+    // What TensorReducer(d) returns for kbar/khat components written through the
+    // embeddings (eq:tensor-red with the full metric), projected by the scheme
+    // into eq:tensor-red-split: khat khat -> ghat, khat^2 -> dh, kbar khat -> 0.
+    assert_same(
+        &simplify(&(metric(Full, "a", "b") * embedding(Hat, "a", "y") * embedding(Hat, "b", "y"))),
+        &dh,
+    );
+    assert_same(
+        &simplify(&(metric(Full, "a", "b") * embedding(Bar, "a", "x") * embedding(Bar, "b", "x"))),
+        &Atom::num(4),
+    );
+    assert_same(
+        &simplify(&(metric(Full, "a", "b") * embedding(Bar, "a", "x") * embedding(Hat, "b", "y"))),
+        &Atom::Zero,
+    );
+    // Rank four: one pairing survives each projection pattern.
+    let rank_four = (metric(Full, "a", "b") * metric(Full, "c", "e")
+        + metric(Full, "a", "c") * metric(Full, "b", "e")
+        + metric(Full, "a", "e") * metric(Full, "b", "c"))
+        * embedding(Bar, "a", "x")
+        * embedding(Bar, "b", "z")
+        * embedding(Hat, "c", "y")
+        * embedding(Hat, "e", "w");
+    assert_same(
+        &simplify(&rank_four),
+        &(metric(Bar, "x", "z") * metric(Hat, "y", "w")),
+    );
+}
+
+#[test]
+fn toolkit_readme_cases() {
+    test_initialize();
+    let (d, dh) = (Atom::var(spaces().full()), Atom::var(spaces().hat()));
+    let g = |space, name| gamma!(slot(space, name));
+    // bmhvkit README section 1, in Idenso units (epsilon_I = -i epsilon, dh = -2 eta):
+    // (Gh(mu) Gb(nu) Gh(mu)).simplify() = 2 eta gbar^nu.
+    assert_same(
+        &simplify(&open(vec![g(Hat, "mu"), g(Bar, "nu"), g(Hat, "mu")])),
+        &(-&dh * open(vec![g(Bar, "nu")])),
+    );
+    // (G(a) Gb(mu) Gb(nu) Gb(r) Gb(s) G(a) g5).tr() = -4 i (d - 8) eps(mu,nu,r,s).
+    let names = ["mu", "nu", "rho", "sigma"];
+    let mut word = vec![g(Full, "a")];
+    word.extend(names.iter().map(|name| g(Bar, name)));
+    word.extend([g(Full, "a"), gamma5!()]);
+    let epsilon = FunctionBuilder::new(*EPSILON_SYMBOL)
+        .add_args(names.map(|name| slot(Bar, name)))
+        .finish();
+    assert_same(
+        &simplify(&closed(word)),
+        &(Atom::num(4) * (&d - Atom::num(8)) * epsilon),
+    );
+    // G(a) g5 G(a) = (-4 - 2 eta) g5.
+    assert_same(
+        &simplify(&open(vec![g(Full, "a"), gamma5!(), g(Full, "a")])),
+        &((&dh - Atom::num(4)) * open(vec![gamma5!()])),
+    );
+    // (PR kslash PL).simplify() = kbar-slash PL.
+    let k = |space| gamma!(vector("k", space));
+    assert_same(
+        &simplify(&open(vec![projector(true), k(Full), projector(false)])),
+        &open(vec![k(Bar), projector(false)]),
+    );
+}
+
+#[test]
 fn projectors_inside_full_pairs_count_as_their_gamma5_half() {
     test_initialize();
     let (d, dh) = (Atom::var(spaces().full()), Atom::var(spaces().hat()));
