@@ -1220,16 +1220,170 @@ fn toolkit_readme_cases() {
 }
 
 #[test]
-fn projectors_inside_full_pairs_count_as_their_gamma5_half() {
+fn projectors_on_every_arc_split_a_full_pair() {
     test_initialize();
-    let (d, dh) = (Atom::var(spaces().full()), Atom::var(spaces().hat()));
+    let dh = Atom::var(spaces().hat());
     let g = |space, name| gamma!(slot(space, name));
-    // gamma^a PL gamma_a = (1/2) gamma^a gamma_a - (1/2) gamma^a gamma5 gamma_a
-    //                    = d/2 - (dh - 4)/2 gamma5: the identity half stays untagged.
-    let expected = &d / Atom::num(2) * identity_matrix()
-        - (&dh - Atom::num(4)) / Atom::num(2) * open(vec![gamma5!()]);
+    let (right, left) = (projector(true), projector(false));
+    // A projector is a chiral letter (it is not expanded into (1 - gamma5)/2):
+    // gamma^a PL gamma_a = gbar^a PL gbar_a + ghat^a PL ghat_a = 4 PR + dh PL.
     assert_same(
-        &simplify(&open(vec![g(Full, "a"), projector(false), g(Full, "a")])),
-        &expected,
+        &simplify(&open(vec![g(Full, "a"), left.clone(), g(Full, "a")])),
+        &(Atom::num(4) * open(vec![right.clone()]) + &dh * open(vec![left.clone()])),
     );
+    // Between opposite projectors the hatted part vanishes exactly, so the
+    // reduced Yukawa loop tr(PR g^a PL g_a) and its barred form agree, untagged.
+    let yukawa = |space| {
+        closed(vec![
+            right.clone(),
+            g(space, "a"),
+            left.clone(),
+            g(space, "a"),
+        ])
+    };
+    assert_same(&simplify(&yukawa(Full)), &Atom::num(8));
+    assert_same(&simplify(&yukawa(Bar)), &Atom::num(8));
+    // The same for the reduced chiral vacuum polarisation, gbar^m PL g^a gbar_m PL g_a.
+    let loop_word = |space| {
+        closed(vec![
+            g(Bar, "m"),
+            left.clone(),
+            g(space, "a"),
+            g(Bar, "m"),
+            left.clone(),
+            g(space, "a"),
+        ])
+    };
+    assert_same(&simplify(&loop_word(Full)), &simplify(&loop_word(Bar)));
+}
+
+#[test]
+fn chiral_letters_are_gathered_before_the_contraction() {
+    test_initialize();
+    let d = Atom::var(spaces().full());
+    let g = |space, name| gamma!(slot(space, name));
+    // gamma5 gbar^n gamma5 = -gbar^n: the interior is chiral-free, so the pair
+    // is contracted in d (no dh), as for -gamma^a gbar^n gamma_a.
+    assert_same(
+        &simplify(&open(vec![
+            g(Full, "a"),
+            gamma5!(),
+            g(Bar, "n"),
+            gamma5!(),
+            g(Full, "a"),
+        ])),
+        &((&d - Atom::num(2)) * open(vec![g(Bar, "n")])),
+    );
+    // gamma5 ghat^n gamma5 = ghat^n.
+    assert_same(
+        &simplify(&open(vec![
+            g(Full, "a"),
+            gamma5!(),
+            g(Hat, "n"),
+            gamma5!(),
+            g(Full, "a"),
+        ])),
+        &(-(&d - Atom::num(2)) * open(vec![g(Hat, "n")])),
+    );
+    // PR gbar PL = gbar PL is not chiral-free: the same result either way.
+    let written = open(vec![
+        g(Full, "a"),
+        projector(true),
+        g(Bar, "n"),
+        projector(false),
+        g(Full, "a"),
+    ]);
+    let gathered = open(vec![
+        g(Full, "a"),
+        g(Bar, "n"),
+        projector(false),
+        g(Full, "a"),
+    ]);
+    assert_same(&simplify(&written), &simplify(&gathered));
+    // PR gbar PR = 0 by gathering.
+    assert_same(
+        &simplify(&open(vec![
+            g(Full, "a"),
+            projector(true),
+            g(Bar, "n"),
+            projector(true),
+            g(Full, "a"),
+        ])),
+        &Atom::Zero,
+    );
+}
+
+/// A random trace with one or two full pairs, slashes of every space and the
+/// given chiral letters.
+fn random_full_pair_word(seed: &mut u64, gammas: usize, chiral: &[Spec]) -> Vec<Spec> {
+    let spaces = [Bar, Hat, Full];
+    let mut word = vec![Spec::Summed(Full, 0), Spec::Summed(Full, 0)];
+    if next(seed, 2) == 0 {
+        let space = spaces[next(seed, 3) as usize];
+        word.extend([Spec::Summed(space, 1), Spec::Summed(space, 1)]);
+    }
+    while word.len() < gammas {
+        word.push(Spec::Slash(
+            spaces[next(seed, 3) as usize],
+            next(seed, 3) as usize,
+        ));
+    }
+    for i in (1..word.len()).rev() {
+        let j = next(seed, i as u64 + 1) as usize;
+        word.swap(i, j);
+    }
+    for spec in chiral {
+        let at = next(seed, word.len() as u64 + 1) as usize;
+        word.insert(at, *spec);
+    }
+    word
+}
+
+/// The tag is a property of the integrand, not of its writing: every rotation
+/// of a trace and every renaming of its summed indices gives the same
+/// polynomial in `d` and `dh` (not only the same value at `dh = d - 4`), and the
+/// value agrees with the Clifford oracle.
+#[test]
+fn full_pair_results_do_not_depend_on_rotation_or_dummy_names() {
+    test_initialize();
+    let mut seed = 0x7a6_0001;
+    let kinematics = Kinematics::new(6, 3, &mut seed);
+    let patterns: [&[Spec]; 6] = [
+        &[],
+        &[Spec::Gamma5],
+        &[Spec::Projector(false)],
+        &[Spec::Projector(true), Spec::Projector(false)],
+        &[Spec::Gamma5, Spec::Gamma5],
+        &[Spec::Gamma5, Spec::Projector(true)],
+    ];
+    let rename = |spec: &Spec| match spec {
+        Spec::Summed(space, n) => Spec::Summed(*space, 1 - n),
+        other => *other,
+    };
+    for chiral in patterns {
+        for gammas in [4, 5, 6] {
+            let word = random_full_pair_word(&mut seed, gammas, chiral);
+            assert_trace_matches(&kinematics, std::slice::from_ref(&word));
+            let reference = canonical(&simplify(&closed(
+                word.iter().map(|spec| Kinematics::atom(*spec)).collect(),
+            )));
+            for rotation in 0..word.len() {
+                for renamed in [false, true] {
+                    let mut form = word.clone();
+                    form.rotate_left(rotation);
+                    if renamed {
+                        form = form.iter().map(rename).collect();
+                    }
+                    let result = canonical(&simplify(&closed(
+                        form.iter().map(|spec| Kinematics::atom(*spec)).collect(),
+                    )));
+                    assert_eq!(
+                        (&result - &reference).expand(),
+                        Atom::Zero,
+                        "\nword {word:?}\nform {form:?}\nresult    {result}\nreference {reference}"
+                    );
+                }
+            }
+        }
+    }
 }

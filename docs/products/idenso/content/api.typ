@@ -251,9 +251,10 @@ gammas, barred and hatted gammas anticommute without a metric term, the projecto
 barred gamma as the opposite projector, and the Levi-Civita tensor lives on the barred
 subspace (its pair rule gives `det` of the barred metric). Only words that need the scheme
 are rewritten: a word mixing spaces, or with gamma5 or a projector and a gamma that is not
-barred. In that order, a full pair whose interior contains no gamma5 (along either arc of a
-trace; a projector there counts as `(1 ± gamma5)/2`) is contracted in `d`; every other full
-gamma is split, a contracted
+barred. In that order, the gamma5 and projectors between two full gammas are gathered
+and multiplied (past a barred gamma with a sign, past a hatted one unchanged), a full pair
+with an arc free of gamma5 and projectors (its interior, or either arc of a trace) is
+contracted in `d`, and every other full gamma is split, a contracted
 pair into a barred and a hatted pair, a slash into its barred and hatted parts, and a free
 full index through the embedding tensors `spenso::PiBar(mink(d,mu), mink(4,x))` and
 `spenso::PiHat(mink(d,mu), mink(dh,y))`; the word is ordered as barred gammas, hatted
@@ -263,7 +264,13 @@ exact algebra, so a word of full gammas without gamma5 stays `d`-dimensional. Th
 contracts the embedding tensors with gammas, rank-one vectors, metrics, the Levi-Civita
 tensor and with each other (`PiBar PiBar` gives the barred metric, `PiBar PiHat` zero).
 `dh` therefore arises only from closed hatted cycles and is the evanescent tag `dh = -2 eta`
-of a calculation; substitutions of `dh` and `d` belong to the caller.
+of a calculation; substitutions of `dh` and `d` belong to the caller. The result, `dh`
+included, does not depend on the rotation of a trace, the names of its dummies or on moving
+gamma5 and projectors past barred and hatted gammas; a projector is not expanded into
+`(1 ± gamma5)/2`, so a pair between projectors keeps only the part they allow
+(`tr(P_R gamma^a P_L gamma_a) = 8`, untagged). With a tensor reduction in `d` before the
+algebra (as in FeynKit's counterterm extraction) a slashed loop-momentum pair and its
+reduced form also give the same tag.
 `bmhv_physical_projection(d, dh)` returns the four-dimensional limit of a reduced result:
 hatted external objects vanish, full ports become four-dimensional, and the scalars `d` and
 `dh` are kept. It refuses an expression with a summed full or hatted index, since the

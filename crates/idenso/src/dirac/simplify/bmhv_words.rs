@@ -102,16 +102,12 @@ impl Letter {
     }
 }
 
-/// One step of the `d`-dimensional contraction of full pairs.
-enum FullPairStep {
-    /// Contract the pair at `first`, `second` of `letters` (chiral-free interior).
-    Contract {
-        letters: Vec<Letter>,
-        first: usize,
-        second: usize,
-    },
-    /// Expand the projector at this position as `(1 ± gamma5)/2`.
-    Expand(usize),
+/// A full pair to contract in `d`: its positions in `letters`, which are
+/// rotated (for a trace) so that the chiral-free arc lies between them.
+struct FullPairContraction {
+    letters: Vec<Letter>,
+    first: usize,
+    second: usize,
 }
 
 /// `coefficient * tensors * word(letters)`.
@@ -294,64 +290,120 @@ impl BmhvSpaces {
         })
     }
 
-    /// Step 1: contract full pairs in `d` along an arc without `gamma5` (either
-    /// arc of a trace). A projector on such an arc is first expanded as
-    /// `P± = (1 ± gamma5)/2`, so that only its `gamma5` half forces a split.
+    /// Step 0: gather the chiral letters of every segment between two full
+    /// letters (cyclically for a trace) at the segment's right end and multiply
+    /// them. Moving a chiral letter past a barred matrix gives the sign of
+    /// eq:g5comm (`P±` becomes `P∓`), past a hatted one nothing: the rewrite is
+    /// an identity, and it makes the chirality of every arc of a full pair a
+    /// property of the word rather than of its writing (`gamma5 gbar gamma5` is
+    /// `-gbar`, `P+ gbar P-` is `gbar P-`). A word without full letters is
+    /// returned unchanged. `None` if a product vanishes (`P± P∓ = 0`).
+    fn gather_chiral(term: Term, trace: bool) -> Option<Term> {
+        let Some(first_full) = term
+            .letters
+            .iter()
+            .position(|letter| letter.space() == Some(LorentzSpace::Full))
+        else {
+            return Some(term);
+        };
+        // A trace is rotated to end on a full letter, so that no segment wraps.
+        let letters = if trace {
+            let mut rotated = term.letters[first_full + 1..].to_vec();
+            rotated.extend_from_slice(&term.letters[..=first_full]);
+            rotated
+        } else {
+            term.letters
+        };
+        let mut sign = 1;
+        let mut gathered = Vec::with_capacity(letters.len());
+        let mut pending: Option<Chirality> = None;
+        for letter in letters {
+            match letter {
+                Letter::Chiral(chirality) => {
+                    pending = match pending {
+                        None => Some(chirality),
+                        Some(left) => {
+                            let (factor, product) = left.times(chirality)?;
+                            sign *= factor;
+                            product
+                        }
+                    };
+                }
+                _ if letter.space() == Some(LorentzSpace::Full) => {
+                    gathered.extend(pending.take().map(Letter::Chiral));
+                    gathered.push(letter);
+                }
+                _ => {
+                    if let Some(chirality) = pending
+                        && letter.space() == Some(LorentzSpace::Bar)
+                    {
+                        let (factor, moved) = chirality.past_barred();
+                        sign *= factor;
+                        pending = Some(moved);
+                    }
+                    gathered.push(letter);
+                }
+            }
+        }
+        gathered.extend(pending.map(Letter::Chiral));
+        Some(Term {
+            coefficient: Atom::num(sign) * term.coefficient,
+            tensors: term.tensors,
+            letters: gathered,
+        })
+    }
+
+    /// Step 1: contract in `d` every full pair that has an arc without a chiral
+    /// letter (either arc of a trace), after gathering the chiral letters
+    /// (step 0, repeated after each contraction, which merges segments). A
+    /// projector counts as a chiral letter: it is not expanded into
+    /// `(1 ± gamma5)/2`, so a pair whose arcs all carry a projector is split
+    /// and the projectors annihilate its hatted part exactly.
     fn contract_full_pairs(&self, term: Term, trace: bool, changed: &mut bool) -> Vec<Term> {
         let mut done = Vec::new();
-        let mut work = vec![term];
+        let mut work = Vec::new();
+        let original = term.letters.clone();
+        match Self::gather_chiral(term, trace) {
+            Some(gathered) => {
+                if gathered.letters != original || gathered.coefficient != Atom::one() {
+                    *changed = true;
+                }
+                work.push(gathered);
+            }
+            None => *changed = true,
+        }
         while let Some(term) = work.pop() {
-            match Self::next_full_pair_step(&term.letters, trace) {
-                None => done.push(term),
-                Some(FullPairStep::Expand(position)) => {
-                    *changed = true;
-                    let Letter::Chiral(projector) = term.letters[position] else {
-                        unreachable!("only projectors are expanded");
-                    };
-                    let sign = if projector == Chirality::Plus { 1 } else { -1 };
-                    let half = Atom::num(1) / Atom::num(2);
-                    let mut without = term.letters.clone();
-                    without.remove(position);
-                    let mut axial = term.letters.clone();
-                    axial[position] = Letter::Chiral(Chirality::Gamma5);
-                    work.push(Term {
-                        coefficient: &term.coefficient * &half,
+            let Some(FullPairContraction {
+                letters,
+                first,
+                second,
+            }) = Self::next_full_pair(&term.letters, trace)
+            else {
+                done.push(term);
+                continue;
+            };
+            *changed = true;
+            for (coefficient, interior) in self.d_contraction(&letters[first + 1..second]) {
+                let mut word = letters[..first].to_vec();
+                word.extend(interior);
+                word.extend_from_slice(&letters[second + 1..]);
+                work.extend(Self::gather_chiral(
+                    Term {
+                        coefficient: &term.coefficient * coefficient,
                         tensors: term.tensors.clone(),
-                        letters: without,
-                    });
-                    work.push(Term {
-                        coefficient: &term.coefficient * half * Atom::num(sign),
-                        tensors: term.tensors,
-                        letters: axial,
-                    });
-                }
-                Some(FullPairStep::Contract {
-                    letters,
-                    first,
-                    second,
-                }) => {
-                    *changed = true;
-                    for (coefficient, interior) in self.d_contraction(&letters[first + 1..second]) {
-                        let mut word = letters[..first].to_vec();
-                        word.extend(interior);
-                        word.extend_from_slice(&letters[second + 1..]);
-                        work.push(Term {
-                            coefficient: &term.coefficient * coefficient,
-                            tensors: term.tensors.clone(),
-                            letters: word,
-                        });
-                    }
-                }
+                        letters: word,
+                    },
+                    trace,
+                ));
             }
         }
         done
     }
 
-    /// The next step of step 1 for the first full pair that admits one: its
-    /// contraction along a chiral-free arc (the letters rotated, for a trace,
-    /// so that this arc lies between the returned positions), or the expansion
-    /// of a projector on an arc without `gamma5`.
-    fn next_full_pair_step(letters: &[Letter], trace: bool) -> Option<FullPairStep> {
+    /// The first full pair with a chiral-free arc: its interior, or (for a
+    /// trace) the outer arc, with the letters rotated so that this arc lies
+    /// between the returned positions.
+    fn next_full_pair(letters: &[Letter], trace: bool) -> Option<FullPairContraction> {
         for (first, letter) in letters.iter().enumerate() {
             let (Some(LorentzSpace::Full), Some(slot)) = (letter.space(), letter.slot()) else {
                 continue;
@@ -363,44 +415,24 @@ impl BmhvSpaces {
                 continue;
             };
             let second = first + 1 + offset;
-            let inner = &letters[first + 1..second];
-            let outer = [&letters[second + 1..], &letters[..first]];
-            if Self::chiral_free(inner) {
-                return Some(FullPairStep::Contract {
+            if Self::chiral_free(&letters[first + 1..second]) {
+                return Some(FullPairContraction {
                     letters: letters.to_vec(),
                     first,
                     second,
                 });
             }
-            if trace && outer.iter().all(|arc| Self::chiral_free(arc)) {
+            if trace
+                && Self::chiral_free(&letters[second + 1..])
+                && Self::chiral_free(&letters[..first])
+            {
                 let mut rotated = letters[second..].to_vec();
                 rotated.extend_from_slice(&letters[..second]);
-                return Some(FullPairStep::Contract {
+                return Some(FullPairContraction {
                     letters: rotated,
                     first: 0,
                     second: letters.len() - second + first,
                 });
-            }
-            if !inner.contains(&Letter::Chiral(Chirality::Gamma5)) {
-                let projector = inner.iter().position(Letter::is_chiral)?;
-                return Some(FullPairStep::Expand(first + 1 + projector));
-            }
-            if trace
-                && outer
-                    .iter()
-                    .all(|arc| !arc.contains(&Letter::Chiral(Chirality::Gamma5)))
-            {
-                return Some(FullPairStep::Expand(
-                    if let Some(position) = letters[second + 1..].iter().position(Letter::is_chiral)
-                    {
-                        second + 1 + position
-                    } else {
-                        letters[..first]
-                            .iter()
-                            .position(Letter::is_chiral)
-                            .expect("a chiral letter lies on the outer arc")
-                    },
-                ));
             }
         }
         None
