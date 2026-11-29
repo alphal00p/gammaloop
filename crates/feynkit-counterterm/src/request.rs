@@ -197,7 +197,9 @@ impl CountertermRequest {
 
     /// Give a coupling (or any scalar symbol of the numerator) a value, which
     /// may depend on `eps` and `eta` (the Laurent coupling of a counterterm
-    /// vertex); it is substituted before the expansion in `eps`.
+    /// vertex); it is substituted before the expansion in `eps`. Only
+    /// non-negative powers of `eps` and `eta` are supported: a value with a
+    /// pole makes the extraction fail with [`ExtractionError::Series`].
     ///
     /// # Examples
     ///

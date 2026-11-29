@@ -176,3 +176,31 @@ fn requests_beyond_one_loop_are_refused_clearly() {
             .contains("only loop order 1 is implemented")
     );
 }
+
+#[test]
+fn coupling_values_with_poles_are_refused_instead_of_misread() {
+    // The coefficient reader takes non-negative powers of eps and eta only; a
+    // coupling value with a pole used to leave eps^-1 or eta^-1 inside the
+    // coefficients (e.g. a double pole and log(M_UV) in c[0, -1]).
+    let diagram = bubble();
+    let (eps, eta) = (
+        Atom::var(symbol!("toy::eps")),
+        Atom::var(symbol!("toy::eta")),
+    );
+    let g = Atom::var(symbol!("toy::g"));
+    let base = CountertermRequest::one_loop()
+        .with_numerator(g.clone())
+        .with_overall_factor(OverallFactor::Omitted);
+    for value in [&g / &eps, &g / &eta] {
+        let request = base.clone().with_coupling_value(g.clone(), value);
+        let error = extractor().extract(&diagram, &request).unwrap_err();
+        assert!(matches!(error, ExtractionError::Series(_)), "{error}");
+    }
+    // Non-negative powers stay supported: g (1 + eta + eps) gives the plain pole
+    // plus the tagged pole with the same residue.
+    let request = base.with_coupling_value(g.clone(), &g * (Atom::num(1) + &eta + &eps));
+    let laurent = extractor().extract(&diagram, &request).unwrap();
+    let n0 = laurent.n0().unwrap().expression().clone();
+    assert_eq!(n0, g);
+    assert_eq!(laurent.n1().unwrap().expression(), &g);
+}
