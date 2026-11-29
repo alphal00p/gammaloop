@@ -281,6 +281,7 @@ impl GammaSimplifySettings {
 
     /// Selects the dimensional scheme of the gamma algebra; see [`GammaScheme`]
     /// for the schemes and an example.
+    #[must_use]
     pub fn with_scheme(mut self, scheme: GammaScheme) -> Self {
         self.scheme = scheme;
         self
