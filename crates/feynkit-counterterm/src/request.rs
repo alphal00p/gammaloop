@@ -161,6 +161,10 @@ impl CountertermRequest {
     }
 
     /// Add a counterterm insertion; see [`CountertermInsertion`].
+    ///
+    /// # Examples
+    ///
+    /// See [`CountertermRequest`] and [`Self::max_eps_power`].
     #[must_use]
     pub fn with_insertion(mut self, insertion: CountertermInsertion) -> Self {
         self.insertions.push(insertion);
@@ -181,6 +185,10 @@ impl CountertermRequest {
     }
 
     /// Signed propagator powers per edge (see FeynKit's `uv_expansion_of`).
+    ///
+    /// # Examples
+    ///
+    /// See [`CountertermRequest`] and [`Self::max_eps_power`].
     #[must_use]
     pub fn with_edge_powers(mut self, powers: BTreeMap<EdgeId, isize>) -> Self {
         self.edge_powers = powers;
@@ -208,6 +216,10 @@ impl CountertermRequest {
     }
 
     /// Keep powers of `eps` up to `power` (default `l - L`).
+    ///
+    /// # Examples
+    ///
+    /// See [`CountertermRequest`] and [`Self::max_eps_power`].
     #[must_use]
     pub fn with_max_eps_power(mut self, power: i32) -> Self {
         self.max_eps_power = Some(power);
@@ -215,6 +227,10 @@ impl CountertermRequest {
     }
 
     /// Include or omit the graph's overall factor; see [`OverallFactor`].
+    ///
+    /// # Examples
+    ///
+    /// See [`CountertermRequest`] and [`Self::max_eps_power`].
     #[must_use]
     pub fn with_overall_factor(mut self, factor: OverallFactor) -> Self {
         self.overall_factor = factor;
@@ -222,36 +238,64 @@ impl CountertermRequest {
     }
 
     /// The total loop order `l`.
+    ///
+    /// # Examples
+    ///
+    /// See [`CountertermRequest`] and [`Self::max_eps_power`].
     pub fn loop_order(&self) -> usize {
         self.loop_order
     }
 
     /// The forest element, `None` for the whole graph.
+    ///
+    /// # Examples
+    ///
+    /// See [`CountertermRequest`] and [`Self::max_eps_power`].
     pub fn forest_element(&self) -> Option<&SuBitGraph> {
         self.forest_element.as_ref()
     }
 
     /// The counterterm insertions.
+    ///
+    /// # Examples
+    ///
+    /// See [`CountertermRequest`] and [`Self::max_eps_power`].
     pub fn insertions(&self) -> &[CountertermInsertion] {
         &self.insertions
     }
 
     /// The supplied numerator, if any.
+    ///
+    /// # Examples
+    ///
+    /// See [`CountertermRequest`] and [`Self::max_eps_power`].
     pub fn numerator(&self) -> Option<&Atom> {
         self.numerator.as_ref()
     }
 
     /// The signed propagator powers.
+    ///
+    /// # Examples
+    ///
+    /// See [`CountertermRequest`] and [`Self::max_eps_power`].
     pub fn edge_powers(&self) -> &BTreeMap<EdgeId, isize> {
         &self.edge_powers
     }
 
     /// The coupling values.
+    ///
+    /// # Examples
+    ///
+    /// See [`CountertermRequest`] and [`Self::max_eps_power`].
     pub fn coupling_values(&self) -> &[(Atom, Atom)] {
         &self.coupling_values
     }
 
     /// Whether the overall factor is included.
+    ///
+    /// # Examples
+    ///
+    /// See [`CountertermRequest`] and [`Self::max_eps_power`].
     pub fn overall_factor(&self) -> OverallFactor {
         self.overall_factor
     }
