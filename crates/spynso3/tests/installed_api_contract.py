@@ -450,10 +450,10 @@ class FactorizedContractionTests(unittest.TestCase):
         for option in ("gamma_ordering", "gamma_output", "gamma_scheme"):
             with self.assertRaisesRegex(ValueError, option):
                 tensor.simplify_algebra(gamma=True, **{option: "invalid"})
-        with self.assertRaisesRegex(
-            ValueError, "'four_dimensional' or 'anticommuting_gamma5_pairs'"
-        ):
-            tensor.simplify_algebra(gamma=True, gamma_scheme="bmhv")
+        with self.assertRaises(ValueError) as error:
+            tensor.simplify_algebra(gamma=True, gamma_scheme="larin")
+        for accepted in ("four_dimensional", "anticommuting_gamma5_pairs"):
+            self.assertIn(f"'{accepted}'", str(error.exception))
         for representations in (
             None,
             [],
