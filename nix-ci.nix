@@ -507,12 +507,21 @@
       "packages.x86_64-linux.crate-test-dependencies-spenso"
       "packages.x86_64-linux.crate-test-dependencies-spenso-macros"
     ];
+    "packages.x86_64-linux.gammaloop" = [
+      "checks.x86_64-linux.gammaloop-fmt"
+      "packages.x86_64-linux.gammaloopApiPackageArtifacts"
+    ];
     "packages.x86_64-linux.gammaloop-python-module" = [
       "packages.x86_64-linux.crate-test-dependencies-gammaloop-api"
+    ];
+    "packages.x86_64-linux.gammaloopApiPackageArtifacts" = [
+      "packages.x86_64-linux.cargoArtifacts"
+      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
     ];
     "packages.x86_64-linux.nix-ci-check-alphal00p-docs" = [
       "packages.x86_64-linux.alphal00p-docs-cargo-artifacts"
       "packages.x86_64-linux.gammaloop-render-data"
+      "packages.x86_64-linux.notebook-host-wheel"
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-doctest" = [
       "packages.x86_64-linux.cargoArtifacts"
@@ -569,7 +578,7 @@
       system = "x86_64-linux";
     };
   };
-  enable = true;
+  enable = false;
   fail-fast = true;
   fail-on-dangling-dependencies = true;
   onlyBuild = [
@@ -664,9 +673,11 @@
     "packages.x86_64-linux.crate-test-dependencies-symbolica-utils"
     "packages.x86_64-linux.crate-test-dependencies-three-dimensional-reps"
     "packages.x86_64-linux.crate-test-dependencies-vakint"
+    "packages.x86_64-linux.gammaloop"
     "packages.x86_64-linux.gammaloop-python-module"
     "packages.x86_64-linux.gammaloop-render-data"
     "packages.x86_64-linux.gammaloop-ufo-python-runtime"
+    "packages.x86_64-linux.gammaloopApiPackageArtifacts"
     "packages.x86_64-linux.nix-ci-check-alphal00p-docs"
     "packages.x86_64-linux.nix-ci-check-gammaloop-doctest"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-browser"
@@ -680,6 +691,7 @@
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-spenso"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-vakint"
     "packages.x86_64-linux.nix-ci-passed"
+    "packages.x86_64-linux.notebook-host-wheel"
   ];
   systems = [
     "x86_64-linux"

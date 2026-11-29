@@ -19,6 +19,8 @@ assert pkgs.lib.assertMsg (
       doNotLinkInheritedArtifacts = true;
       # stdenv's runPhase normally writes exported variables to env-vars.
       noDumpEnvVars = true;
+      CARGO_BUILD_INCREMENTAL = "false";
+      CARGO_INCREMENTAL = "0";
       runtimePhase = ''
         set +x
         set -eo pipefail

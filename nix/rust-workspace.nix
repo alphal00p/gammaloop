@@ -11,6 +11,7 @@
   workspaceRoot,
   workspaceGraph ? builtins.fromJSON (builtins.readFile (workspaceRoot + "/nix/ci-workspace-graph.json")),
   incrementalBaselineRoot ? null,
+  buildCompilerState ? false,
   testCargoProfile ? (pkgs.lib.removeSuffix "\n" (builtins.readFile (workspaceRoot + "/.config/build-profile"))),
 }: let
   inherit (pkgs) lib;
@@ -19,7 +20,7 @@
   documentation = import ./documentation.nix {
     inherit self pkgs docsPkgs craneLib workspaceRoot productionCargoSources ownTestSources localCargoPatchSources nonCargoBuildSources symbolicaRenderData
       ciArgs ciCargoProfile
-      dummyCargoTarget normalizeWorkspaceHackBuildScriptTimestampScript
+      dummyCargoTarget normalizeWorkspaceHackBuildScriptTimestampScript stripSelectedWorkspaceCargoArtifactsScript
       workspacePackageSrcFor workspaceMissingCargoTargetsScript
       workspaceAnchorCargoTomlFor workspacePrebuildDependencyPackages
       workspacePrebuildPackage workspacePrebuildPackageDir craneCiFeaturesFor;
@@ -239,11 +240,12 @@
   # Manifest changes deliberately start a fresh cache; ordinary source edits reuse
   # only the matching package/context's compiler state, never old build outputs.
   incrementalBaseline =
-    if incrementalBaselineRoot == null
+    if incrementalBaselineRoot == null || buildCompilerState
     then null
     else import ./rust-workspace.nix {
       inherit self pkgs docsPkgs craneLib wasmCraneLib ciToolchain wasmTarget system nixCiArtifactBarrier workspaceGraph testCargoProfile;
       workspaceRoot = incrementalBaselineRoot;
+      buildCompilerState = true;
     };
   compatibleIncrementalBaseline =
     incrementalBaseline != null
@@ -659,39 +661,8 @@
     ];
   };
 
-  workspacePackageExtraSourceRoots.ownTest = {
-    gammalooprs = [
-      "crates/gammalooprs/src/graph/parse/tests.rs"
-      "crates/gammalooprs/src/integrands/process/param_value_pairs/tests.rs"
-      "crates/gammalooprs/src/numerator/spensotests.rs"
-      "crates/gammalooprs/src/numerator/tests.rs"
-      "crates/gammalooprs/src/utils/test_utils.rs"
-      "crates/gammalooprs/src/uv/tests.rs"
-    ];
-    idenso = [
-      "crates/idenso/src/color/test"
-      "crates/idenso/src/dirac/test"
-      "crates/idenso/src/shorthands/schoonschip/test"
-      "crates/idenso/src/tensor/tests"
-      "crates/idenso/src/test_support.rs"
-    ];
-    linnet = [
-      "crates/linnet/src/half_edge/involution/test.rs"
-      "crates/linnet/src/half_edge/nodestore/test.rs"
-      "crates/linnet/src/half_edge/test_graphs.rs"
-      "crates/linnet/src/half_edge/tests.rs"
-      "crates/linnet/src/union_find/test.rs"
-    ];
-    spenso = [
-      "crates/spenso/src/data/tests.rs"
-      "crates/spenso/src/iterators/tests"
-      "crates/spenso/src/network/parsing/test.rs"
-      "crates/spenso/src/network/shadowing_tests.rs"
-      "crates/spenso/src/network/test.rs"
-      "crates/spenso/src/network/tests.rs"
-      "crates/spenso/src/shadowing/tests.rs"
-    ];
-  };
+  workspacePackageExtraSourceRoots.ownTest =
+    builtins.fromTOML (builtins.readFile ./own-test-sources.toml);
 
   workspacePackageExtraSourceRootsForSourcePackages = kind: sourcePackages: let
     roots = lib.concatMap (sourcePackage: workspacePackageExtraSourceRoots.${kind}.${sourcePackage} or []) sourcePackages;
@@ -705,7 +676,12 @@
   in sortedUnique (roots ++ fixtureTarget ++ stubTargets);
 
   workspacePackageExtraFilesetsForSourcePackages = kind: sourcePackages:
-    map (sourceRoot: workspaceRoot + "/${sourceRoot}") (workspacePackageExtraSourceRootsForSourcePackages kind sourcePackages);
+    map (sourceRoot: let
+      path = workspaceRoot + "/${sourceRoot}";
+    in
+      # A pinned compiler-state source may predate a registered test file.
+      if kind == "ownTest" then lib.fileset.maybeMissing path else path)
+    (workspacePackageExtraSourceRootsForSourcePackages kind sourcePackages);
 
   # Supply the host-owned assets expected by the native renderers. Keep this
   # runtime closure separate from compiled producers and notebook resource wheels.
@@ -1519,7 +1495,10 @@
     CC = nixCc;
     CXX = nixCxx;
     "${cargoLinkerVar}" = nixCc;
-    RUSTFLAGS = "-C linker=${nixCc}";
+    # Use the wrapped mold so Nix's library search and RUNPATH flags still apply.
+    RUSTFLAGS = "-C linker=${nixCc}"
+      + lib.optionalString pkgs.stdenv.hostPlatform.isLinux
+        " -C link-arg=-fuse-ld=mold -C link-arg=-B${pkgs.mold}/bin";
 
     LD_LIBRARY_PATH = runtimeLibPath;
     DYLD_LIBRARY_PATH = runtimeLibPath;
@@ -1532,7 +1511,8 @@
     // {
       buildType = ciCargoProfile;
       CARGO_PROFILE = ciCargoProfile;
-      CARGO_BUILD_INCREMENTAL = "true";
+      # Artifact producers that restore or export a compiler-state seed opt in.
+      CARGO_BUILD_INCREMENTAL = "false";
       postBuild = ''
         # Query caches have their own output in stateful test producers. Other
         # archives share compiled libraries without retaining those large caches.
@@ -1558,17 +1538,27 @@
     fi
   '';
 
+  gammaloopCliBuildReferences = [
+    cargoVendorDir
+    cargoArtifacts
+    cranePackageDependencyArtifacts."gammaloop-api"
+    gammaloopApiPackageArtifacts
+  ];
   gammaloop-cli = pkgs.runCommand "gammaloop-api-${apiMeta.version}" {
     # Compressed artifacts hide native binary references until extraction.
     # Declare both the stdenv and forced GCC linker runtimes so Nix retains them.
     buildInputs = lib.unique (ciArgs.buildInputs ++ [pkgs.stdenv.cc.cc.lib pkgs.gcc.cc.lib]);
+    disallowedReferences = gammaloopCliBuildReferences;
+    disallowedRequisites = gammaloopCliBuildReferences;
+    NIX_NO_SELF_RPATH = 1;
     nativeBuildInputs = [
+      pkgs.removeReferencesTo
       pkgs.coreutils
       pkgs.findutils
       pkgs.gnutar
       pkgs.zstd
       craneLib.inheritCargoArtifactsHook
-    ];
+    ] ++ lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.patchelf;
   } ''
     inheritCargoArtifacts ${gammaloopApiPackageArtifacts} target
     target="target/${ciCargoProfile}"
@@ -1591,12 +1581,18 @@
     fi
 
     install -D -m 0755 "$binary" "$out/bin/gammaloop"
-    install -D -m 0644 "$library" "$out/lib/$(basename "$library")"
+    installed_library="$out/lib/$(basename "$library")"
+    install -D -m 0644 "$library" "$installed_library"
+    ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+      patchelf --shrink-rpath "$out/bin/gammaloop" "$installed_library"
+    ''}
+    remove-references-to ${lib.escapeShellArgs (lib.concatMap
+      (path: ["-t" (toString path)]) gammaloopCliBuildReferences)} "$out/bin/gammaloop" "$installed_library"
   '';
   gammaloop-python-lib = craneLib.buildPackage (ciArgs
     // {
       cargoArtifacts = cranePythonBuildArtifacts;
-      CARGO_BUILD_INCREMENTAL = "true";
+      CARGO_BUILD_INCREMENTAL = cranePythonBuildArtifacts.CARGO_BUILD_INCREMENTAL or "false";
       pname = "gammaloop-api-python";
       src = cranePythonSrc;
       cargoExtraArgs = cranePythonCargoArgs;
@@ -2050,7 +2046,7 @@
     mkdir -p "$out"
   '';
 
-  cargoArtifactMergeScript = artifacts: overwriteDirectories: ''
+  cargoArtifactMergeScript = artifacts: ''
       mkdir -p target
 
       make_target_writable() {
@@ -2075,7 +2071,7 @@
           make_target_writable
         elif [ -d "$artifact" ]; then
           make_target_writable
-          rsync -a --chmod=u+w${lib.optionalString overwriteDirectories " --ignore-times"} "$artifact/" target/
+          rsync -a --chmod=u+w --ignore-times "$artifact/" target/
           make_target_writable
         else
           echo "unsupported cargo artifact path: $artifact" >&2
@@ -2091,31 +2087,18 @@
 
   '';
 
-  mergeCargoArtifacts = name: inputs: let
+  mergeCargoArtifacts = inputs: let
     artifacts = lib.unique (lib.filter (artifact: artifact != null) inputs);
   in
     if builtins.length artifacts == 1
     then {cargoArtifacts = builtins.head artifacts;}
-    else if name == "gammaloop-crate-alphal00p-docs-examples-dependency-deps-inputs"
-      || name == "gammaloop-crate-alphal00p-docs-examples-dependency-inputs"
-    then {
-      # Both consumers already publish a full archive after stripping dummy
-      # artifacts. Restore the ordered inputs directly and normalize timestamps
-      # as Crane would through the intermediate archive.
+    else {
+      # Restore ordered inputs directly and normalize timestamps as Crane
+      # would through a standalone merge archive.
       mergeCargoArtifactsPostPatch = ''
-        ${cargoArtifactMergeScript artifacts true}
+        ${cargoArtifactMergeScript artifacts}
         find target -exec touch -h -d @1 {} +
       '';
-    }
-    else {
-      cargoArtifacts = pkgs.runCommand name {
-        nativeBuildInputs = [pkgs.rsync pkgs.zstd pkgs.gnutar craneLib.installCargoArtifactsHook];
-        doCompressAndInstallFullArchive = true;
-      } (cargoArtifactMergeScript artifacts false + ''
-        # Keep the merged closure compressed without retaining its input archives.
-        # Crane normalizes archive timestamps to epoch 1 for Cargo freshness.
-        compressAndInstallCargoArtifactsDir "$out" target ""
-      '');
     };
 
   workspacePackageCargoArtifactNames = package: let
@@ -2172,8 +2155,8 @@
     keepIncrementalState ? false,
     previousArtifacts ? null,
     ...
-  } @ args:
-    assert mergeCargoArtifactsPostPatch == null || (args.stripWorkspaceArtifacts or false); let
+  } @ args: let
+    useIncrementalState = keepIncrementalState || previousArtifacts != null;
     cleanedArgs = builtins.removeAttrs args [
       "mergeCargoArtifactsPostPatch"
       "keepIncrementalState"
@@ -2190,7 +2173,7 @@
         });
     unseeded = (craneLib.buildDepsOnly (
       cleanedArgs
-      // lib.optionalAttrs keepIncrementalState {
+      // lib.optionalAttrs useIncrementalState {
         CARGO_BUILD_INCREMENTAL = "true";
       }
       // {
@@ -2230,7 +2213,7 @@
 
         postBuild =
           postBuildScriptText
-          + lib.optionalString keepIncrementalState ''
+          + lib.optionalString useIncrementalState ''
             # Consumers need compiled dependencies, not their rustc query caches.
             # Keep compiler state in a separate output so the normal Crane delta
             # archive and downstream merges never inherit ancestors' state.
@@ -2248,7 +2231,7 @@
         # workspace artifacts cannot return through an incremental base link.
         # Match Crane's artifact and Nix source timestamps so Cargo does not
         # treat the compacted target as stale: its install hook uses epoch 1.
-        doCompressAndInstallFullArchive = args.stripWorkspaceArtifacts or false;
+        doCompressAndInstallFullArchive = (args.stripWorkspaceArtifacts or false) || mergeCargoArtifactsPostPatch != null;
 
         # Artifact outputs contain archives, not a lib directory. Embedding their
         # own output paths in helper binaries retains obsolete ancestor archives.
@@ -2256,7 +2239,7 @@
       }
     )).overrideAttrs ({
       cargoArtifacts = args.cargoArtifacts or null;
-    } // lib.optionalAttrs keepIncrementalState {
+    } // lib.optionalAttrs useIncrementalState {
       outputs = ["out" "incremental"];
     });
   in
@@ -2337,7 +2320,7 @@
           lib.filter workspacePackageIsProcMacro dependencySourcePackages;
       in
         buildDepsOnlyWithArtifacts ((builtins.removeAttrs ciArgs ["src"])
-          // (mergeCargoArtifacts "gammaloop-crate-${package}-dependency-deps-inputs" (
+          // (mergeCargoArtifacts (
               [cargoArtifacts]
               ++ rootPackageDependencyArtifactsFor package
               ++ map dependencyArtifactFor dependencySourcePackages
@@ -2372,7 +2355,7 @@
         preservedWorkspaceArtifactPackages = sourcePackages;
       in
         buildDepsOnlyWithArtifacts ((builtins.removeAttrs ciArgs ["src"])
-          // (mergeCargoArtifacts "gammaloop-crate-${package}-dependency-inputs" (
+          // (mergeCargoArtifacts (
               [cranePackageDependencyModeDependencyArtifacts.${package}]
               ++ map dependencyArtifactFor (lib.filter (sourcePackage: sourcePackage != package) sourcePackages)
             ))
@@ -2534,7 +2517,7 @@
         '';
       in
         buildDepsOnlyWithArtifacts ((builtins.removeAttrs ciArgs ["src"])
-          // (mergeCargoArtifacts "gammaloop-crate-test-dependencies-${context.key}-inputs" (
+          // (mergeCargoArtifacts (
               (if dependencyFrontier == []
                 then [cargoArtifacts workspaceHackBuildArtifacts]
                 else map (dependencyContext: self.${dependencyContext.key}) dependencyFrontier)
@@ -2542,7 +2525,7 @@
             ))
           // {
             pname = "gammaloop-crate-test-dependencies-${context.key}";
-            keepIncrementalState = true;
+            keepIncrementalState = buildCompilerState;
             previousArtifacts =
               if compatibleIncrementalBaseline
               then incrementalBaseline.craneTestDependencyArtifacts.${context.key} or null
@@ -2576,15 +2559,20 @@
           }))
     workspaceTestContexts);
 
-  craneTestBinaryArtifactFor = context: package:
+  craneTestBinaryArtifactFor = context: package: let
+    cargoArtifacts = craneTestDependencyArtifacts.${context.key};
+    inherit (cargoArtifacts) CARGO_BUILD_INCREMENTAL;
+  in
     buildDepsOnlyWithArtifacts ((builtins.removeAttrs ciArgs ["src"])
       // {
         # The library archive already recursively includes the shared dependencies.
-        cargoArtifacts = craneTestDependencyArtifacts.${context.key};
+        inherit cargoArtifacts CARGO_BUILD_INCREMENTAL;
         pname = "gammaloop-crate-test-binaries-${package}-${context.key}";
-        keepIncrementalState = true;
+        keepIncrementalState = buildCompilerState;
         previousArtifacts =
           if compatibleIncrementalBaseline
+            && incrementalBaseline.craneTestDependencyArtifacts ? ${context.key}
+            && CARGO_BUILD_INCREMENTAL == "true"
           then incrementalBaseline.craneTestBinaryArtifactFor context package
           else null;
         dummySrc = workspacePackageSrcForSourcePackages {
@@ -2666,7 +2654,7 @@
       pname = "gammaloop-api-python-build";
       dummySrc = cranePythonSrc;
       buildPhaseCargoCommand = "cargoWithProfile build ${cranePythonCargoArgs}";
-      keepIncrementalState = true;
+      keepIncrementalState = buildCompilerState;
       previousArtifacts =
         if compatibleIncrementalBaseline
         then incrementalBaseline.cranePythonBuildArtifacts
@@ -2998,17 +2986,24 @@
   # dependency archives restored by other crates and runtime checks.
   # This optional output can prime the local/post-build-hook cache;
   # ordinary NixCI publication does not eagerly restore every seed.
-  ciCompilerState = pkgs.linkFarm "gammaloop-ci-compiler-state" (
-    lib.mapAttrsToList (name: artifact: {
-      inherit name;
-      path = (artifact.incrementalBase or artifact).incremental;
-    }) (lib.filterAttrs (name: artifact:
-      builtins.elem "packages.${system}.${name}" ci.configuration.onlyBuild
-      && (artifact ? incrementalBase || artifact ? incremental))
-      (lib.mapAttrs (_: value: value.artifact or value)
-        (craneTestDependencyOutputs // craneTestBinaryPackageOutputs // nextestContextualTestOutputs
-          // {gammaloop-python-module = cranePythonBuildArtifacts;})))
-  );
+  ciCompilerState =
+    if buildCompilerState
+    then pkgs.linkFarm "gammaloop-ci-compiler-state" (
+      lib.mapAttrsToList (name: artifact: {
+        inherit name;
+        path = artifact.incremental;
+      }) (lib.filterAttrs (name: artifact:
+        builtins.elem "packages.${system}.${name}" ci.configuration.onlyBuild
+        && artifact ? incremental)
+        (lib.mapAttrs (_: value: value.artifact or value)
+          (craneTestDependencyOutputs // craneTestBinaryPackageOutputs // nextestContextualTestOutputs
+            // {gammaloop-python-module = cranePythonBuildArtifacts;})))
+    )
+    else (import ./rust-workspace.nix {
+      inherit self pkgs docsPkgs craneLib wasmCraneLib ciToolchain wasmTarget system
+        nixCiArtifactBarrier workspaceRoot workspaceGraph testCargoProfile;
+      buildCompilerState = true;
+    }).ciCompilerState;
 
   nextestBinarySetForTarget = target: nextestBinarySets."gammaloop-nextest-binaries-${target.name}";
 
@@ -3651,6 +3646,7 @@ in {
     nextestCrateChecks
     impureCheckRunnerPackages
     commonArgs
+    ciArgs
     workspaceTestSrc
     nixCc
     nixCxx

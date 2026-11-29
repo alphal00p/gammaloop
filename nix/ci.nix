@@ -307,7 +307,11 @@
       "packages.${system}.linnest-wasm" = ["packages.${system}.linnestWasmCargoArtifacts"];
       "checks.${system}.linnest-wasm" = ["packages.${system}.linnest-wasm"];
       "packages.${system}.gammaloop-llvm-coverage" = ["packages.${system}.gammaloop"];
-      "packages.${system}.nix-ci-check-alphal00p-docs" = ["packages.${system}.alphal00p-docs-cargo-artifacts" "packages.${system}.gammaloop-render-data"];
+      "packages.${system}.nix-ci-check-alphal00p-docs" = [
+        "packages.${system}.alphal00p-docs-cargo-artifacts"
+        "packages.${system}.gammaloop-render-data"
+        "packages.${system}.notebook-host-wheel"
+      ];
       "packages.${system}.nix-ci-check-gammaloop-doctest" = [
         "packages.${system}.cargoCheckArtifacts"
         (cratePackageDepsAttr "gammaloop-api")
@@ -389,10 +393,14 @@
       "packages.${system}.nix-ci-passed"
     ]
     ++ map (group: "packages.${system}.nix-ci-check-gammaloop-nextest-${group.name}") groups;
+  readinessPackages = [
+    "packages.${system}.gammaloop"
+    "packages.${system}.notebook-host-wheel"
+  ];
   # Schedule final test archives and the Python module independently.
   # Package compilation remains split into the existing cached derivations.
   requiredJobs = unique (map (entry: entry.key) (builtins.genericClosure {
-    startSet = map (job: {key = job;}) primaryChecks;
+    startSet = map (job: {key = job;}) (primaryChecks ++ readinessPackages);
     operator = entry: map (dependency: {key = dependency;}) (validatedDependencies.${entry.key} or []);
   }));
   onlyBuild = builtins.filter (job: !(builtins.elem job doNotBuild)) requiredJobs;

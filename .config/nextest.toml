@@ -177,11 +177,10 @@ threads-required = "num-test-threads"
 filter = "package(alphal00p-docs-builder) and (test(=provenance_tests::each_build_captures_one_revision_before_rendering) or test(=tests::every_product_orients_rust_to_native_rustdoc_and_keeps_legacy_redirects))"
 threads-required = "num-test-threads"
 
-# Previously unmeasured slow generators may allocate large evaluators or share
-# fixture directories. Run one at a time within a worker; main shards use
-# isolated workers. The measured scalar family already reserves all slots.
+# Slow symbolic workloads may allocate large evaluators or use the worker's
+# Rayon pool. The Born Z width uses one graph and single-core sampling.
 [[profile.default.overrides]]
-filter = "test(/(^|::)slow::/)"
+filter = "test(/(^|::)slow::/) and not test(=smoke::slow::test_z_decay)"
 threads-required = "num-test-threads"
 
 [[profile.default.overrides]]
@@ -256,7 +255,6 @@ threads-required = "num-test-threads"
 [[profile.default.overrides]]
 filter = "package(gammaloop-integration-tests) and binary(uv) and (test(/^local_os_performance_/) or test(/^slow::local_os_/))"
 test-group = "soft-ct-serial"
-threads-required = "num-test-threads"
 
 [[profile.default.overrides]]
 filter = "package(gammaloop-integration-tests) and binary(uv) and test(/^(dgse_local_ir_profiles_are_non_vacuous|dgse_local_ir_generation_orientation_filter_profiles_one_orientation|massless_quark_self_energy_local_ir_profile_is_non_vacuous|massless_gluon_self_energy_local_ir_profile_is_non_vacuous|local_ir_threshold_counterterms_match_across_4d_representations|soft_ct_state_survives_a_fresh_process_reload|massive_top_self_energy_local_os_dispatch_uses_projected_four_d|paper_appendix_b1_os_child_direct_dispatch_keeps_mixed_prescriptions|paper_appendix_b1_os_child_projects_with_live_parent_momentum|local_ir_disconnected_completed_components_form_nonzero_union|consecutive_soft_components_have_exact_forest_and_cli_profile|local_ir_integrated_generation_succeeds_across_local_uv_routes|genuine_vacuum_tadpole_matches_all_local_uv_routes_and_vakint_inputs|local_os_primitive_orientations_have_local_uv_controls|local_os_integrated_generation_agrees_across_three_routes|local_os_fixed_boosted_integrated_generation_agrees_across_three_routes|local_os_fixed_boosted_rotation_policy_survives_state_reload|local_os_nested_generation_agrees_across_three_routes|local_ir_and_pole_part_wood_is_rejected_by_run_generate|local_ir_child_under_positive_degree_muv_parent_is_rejected_by_run_generate)$/)"
@@ -283,13 +281,11 @@ filter = "binary(=test_runs) and test(/^scalar_3l_cross_section_inspects::/)"
 test-group = "scalar-lu-serial"
 threads-required = "num-test-threads"
 
-# Mandatory soft-CT acceptances generate large symbolic fixtures and must not
-# contend. The full/slow profiles keep two-hour limits except for the complete
-# four-route massless fixture, which has the exact overrides below.
+# Mandatory soft-CT acceptances share generated-state directories. The slow
+# symbolic workload override above also reserves the worker for these cases.
 [[profile.default.overrides]]
 filter = "test(/^slow::(paper_figure_b1_massless_bubble_uses_a_complete_soft_wood|paper_figure_b1_double_triangle_is_a_non_vacuous_uv_fixture|local_nested_soft_fixture_generates|soft_ir_4d_representations_layouts_and_forests_match|paper_appendix_b1_ir_specialization_generates_and_profiles|gamma_star_ddbar_top_bubble_child_only_has_two_power_soft_improvement|gamma_star_ddbar_top_bubble_has_two_power_soft_improvement)$/)"
 test-group = "soft-ct-serial"
-threads-required = "num-test-threads"
 
 # Feyngen tests use one generated-state directory; in-process locks cannot
 # protect that directory across Nextest's separate test processes.
@@ -362,7 +358,7 @@ not (binary(/pysecdec/) or test(=test_integrate_1l_decorated_indices_pysecdec)) 
     test(=uv::tests::failing::tta_uv)
 )
 '''
-slow-timeout = { period = "60m", terminate-after = 2, on-timeout = "fail" }
+slow-timeout = { period = "60m", terminate-after = 2, grace-period = "30s" }
 
 # One shared deadline covers all four routes and both subtracted/bare profiles.
 [[profile.ci_full.overrides]]

@@ -27,14 +27,27 @@ jobs:
     name: Detect relevant changes
     runs-on: ubuntu-latest
     outputs:
-      rust: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.rust == 'true' }}
-      tydenso: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.tydenso == 'true' }}
+      rust: ${{ steps.before.outputs.available != 'true' || steps.filter.outputs.rust == 'true' }}
+      tydenso: ${{ steps.before.outputs.available != 'true' || steps.filter.outputs.tydenso == 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      - id: before
+        if: github.event_name == 'push'
+        name: Check availability of the previous main revision
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Previous main revision is unavailable. Running all checks.'
+          fi
+
       - id: filter
+        if: steps.before.outputs.available == 'true'
         uses: dorny/paths-filter@v3
         with:
           filters: |
@@ -42,16 +55,26 @@ jobs:
               - 'crates/**'
               - 'tydenso/**'
               - 'tests/**'
+              - 'vendor/**'
+              - 'assets/**'
+              - 'examples/**'
+              - 'docs/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - 'rust-toolchain*'
               - 'build.rs'
               - '.cargo/**'
               - '.config/**'
               - 'flake.nix'
+              - 'flake.lock'
               - 'nix-ci.nix'
               - 'nix/**'
               - 'justfile'
               - 'just/**'
+              - 'scripts/**'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - '.github/actions/**'
               - '.github/scripts/**'
               - '.github/workflows/**'
             tydenso:
@@ -114,6 +137,7 @@ jobs:
           workspaces: |
             tydenso -> target
           cache-directories: ${{ github.workspace }}/target/tymbolica
+          cache-on-failure: true
           key: tydenso-wasm
 
       - name: Build and validate Tydenso
@@ -218,6 +242,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-on-failure: true
           key: cargo-${{ matrix.os }}
 
       - name: Clear previous nextest report
@@ -326,6 +351,7 @@ jobs:
         if: matrix.check != 'fmt'
         with:
           # Cache entries are immutable; each compilation mode must save its own artifacts.
+          cache-on-failure: true
           key: cargo-ubuntu-latest-${{ matrix.check }}
 
       - name: Run clippy

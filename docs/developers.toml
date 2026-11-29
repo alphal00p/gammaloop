@@ -2001,7 +2001,11 @@ end_anchor = "# Exercise the embedded Typst watcher"
 # No-impact attestation 2026-11-02 against 501183a5: this producer range only
 # changes a comment to describe executable runners inheriting the user's license;
 # registry selection and reusable Cargo artifact construction are unchanged.
-digest = "9df75bc3ca6dfe2b39037c556154037aeddc7448"
+# Producer scope, 2026-11-29. Compile the renderer units against generated
+# WASM with the same store timestamps used by terminal launchers.
+# Reviewed 2026-11-29: refresh the synthetic dependency lockfile before
+# dropping cached gammaloop-api and clinnet objects that embed the old WASM.
+digest = "d1886f005e4ee738b3bb2c0317f795d05083d5c6"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -2134,7 +2138,9 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # the production Cargo source subset.
 # Reviewed 2026-11-28. The core test source tier owns the parameter binding
 # fixtures and both OS mass reference inputs.
-digest = "2a642a81eb04ced999d8344f35207c41153ffc1a"
+# Source ownership scope, 2026-11-29. Use the shared ownTest inventory
+# and keep the gated GammaLoop modules and fixtures in test sources.
+digest = "61ff6b8a5d8df4b52e3d14dcb11dff76001cc743"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
@@ -2201,9 +2207,11 @@ end_anchor = "\nin\n{\n  inherit"
 # matching supported publication.
 # This supplies the shared editor/timing configuration; all readiness, timing,
 # scientific assertions, producer ownership and publication policy stay intact.
+# Terminal scope, 2026-11-29. Stage the producer's generated WASM and
+# exercise installed resource discovery with the cached Community wheel.
 # Reviewed 2026-11-30. The latest publication check supplies the branch name
 # that GitHub Actions exports on main. It exercises channel selection at runtime.
-digest = "a37ceff36c6b5d05ffebbdb47013ea013efc8216"
+digest = "b6be3b80d865a8666b9cc2c076188545156663cf"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"

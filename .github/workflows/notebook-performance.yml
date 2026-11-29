@@ -3,6 +3,9 @@ name: Notebook performance
 on:
   workflow_call:
     inputs:
+      allow_identical_skip:
+        type: boolean
+        default: false
       candidate:
         type: string
         required: true
@@ -58,25 +61,58 @@ jobs:
       - id: runtimes
         name: Build each revision's native notebook runtime
         env:
-          GAMMALOOP_DEVELOP_SPEC: '{"package":"alphal00p-notebook-host","profile":"ci-optim"}'
+          ALLOW_IDENTICAL_SKIP: ${{ inputs.allow_identical_skip }}
         run: |
           set -euo pipefail
           candidate_sha=$(git -C candidate rev-parse HEAD)
-          for revision in candidate baseline; do
-            if [[ "$revision" == baseline && ! -f baseline/examples/notebooks/symbolica-host/Cargo.toml ]]; then
-              echo "Base predates the native notebook host; collect candidate timings for the initial baseline."
-              continue
+          baseline_sha=$(git -C baseline rev-parse HEAD)
+          runner="git+file://$PWD/candidate?rev=$candidate_sha&shallow=1"
+          notebook_runtime() (
+            operation=$1
+            revision=$2
+            subject_sha=$3
+            shift 3
+            subject="git+file://$PWD/$revision?rev=$subject_sha&shallow=1"
+            # Older revisions select the host through the development dispatcher.
+            unset GAMMALOOP_DEVELOP_SPEC
+            if ! git -C "$revision" grep -q '"notebook-host-wheel"' HEAD -- flake.nix; then
+              export GAMMALOOP_DEVELOP_SPEC='{"package":"alphal00p-notebook-host","profile":"ci-optim"}'
             fi
-            subject_sha=$(git -C "$revision" rev-parse HEAD)
-            nix build --accept-flake-config --impure -f candidate/nix/notebook-performance.nix \
-              --argstr runner "git+file://$PWD/candidate?rev=$candidate_sha&shallow=1" \
-              --argstr subject "git+file://$PWD/$revision?rev=$subject_sha&shallow=1" \
-              --out-link "$RUNNER_TEMP/notebook-$revision"
-            test -x "$RUNNER_TEMP/notebook-$revision/bin/python"
-          done
+            nix "$operation" --accept-flake-config --impure \
+              -f candidate/nix/notebook-performance.nix \
+              --argstr runner "$runner" --argstr subject "$subject" "$@"
+          )
+
+          if [[ -f baseline/examples/notebooks/symbolica-host/Cargo.toml ]]; then
+            if [[ "$ALLOW_IDENTICAL_SKIP" == "true" ]] \
+              && GIT_ALTERNATE_OBJECT_DIRECTORIES="$PWD/baseline/.git/objects" \
+              git -C candidate diff --quiet "$baseline_sha" "$candidate_sha" -- \
+                examples ':(glob)crates/*/examples/**' ':(glob)crates/*/tests/fixtures/**' \
+                assets/models/ufo/scalars docs/api/python/spynso3.pyi \
+                scripts/measure-notebook-cells.py scripts/test_measure_notebook_cells.py \
+                nix/documentation.nix nix/notebook-performance.nix \
+                .github/scripts/notebook_cell_gate.py benchmarks/performance/gammabench.rev; then
+              baseline_runtime=$(notebook_runtime eval baseline "$baseline_sha" --raw drvPath)
+              candidate_runtime=$(notebook_runtime eval candidate "$candidate_sha" --raw drvPath)
+              if [[ "$baseline_runtime" == "$candidate_runtime" ]]; then
+                echo 'identical=true' >> "$GITHUB_OUTPUT"
+                echo 'Skipped notebook timings because the runtime and notebook inputs are identical.' >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
+            notebook_runtime build baseline "$baseline_sha" --out-link "$RUNNER_TEMP/notebook-baseline"
+            test -x "$RUNNER_TEMP/notebook-baseline/bin/python"
+          else
+            echo "Base predates the native notebook host; collect candidate timings for the initial baseline."
+          fi
+          notebook_runtime build candidate "$candidate_sha" --out-link "$RUNNER_TEMP/notebook-candidate"
+          test -x "$RUNNER_TEMP/notebook-candidate/bin/python"
       - name: Check cell instrumentation against the pinned Marimo runtime
-        run: "$RUNNER_TEMP/notebook-candidate/bin/python candidate/scripts/test_measure_notebook_cells.py"
+        if: steps.runtimes.outputs.identical != 'true'
+        run: |
+          "$RUNNER_TEMP/notebook-candidate/bin/python" candidate/scripts/test_measure_notebook_cells.py
       - name: Compare notebook cells on this runner
+        if: steps.runtimes.outputs.identical != 'true'
         env:
           SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE_SIGNED }}
         run: |
@@ -92,14 +128,14 @@ jobs:
             "${baseline_args[@]}" --candidate-python "$RUNNER_TEMP/notebook-candidate/bin/python" \
             --output "$RUNNER_TEMP/notebook-cells.json" --summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.runtimes.outputs.identical != 'true'
         with:
           name: notebook-cells-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/notebook-cells.json
           if-no-files-found: warn
           retention-days: 14
       - name: Cache built runtimes for subsequent comparisons
-        if: always() && steps.runtimes.outcome == 'success'
+        if: always() && steps.runtimes.outcome == 'success' && steps.runtimes.outputs.identical != 'true'
         continue-on-error: true
         run: |
           set -euo pipefail

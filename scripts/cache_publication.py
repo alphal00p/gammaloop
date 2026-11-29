@@ -82,8 +82,10 @@ class PublicationPreview:
         expression = f"""let
           f = builtins.getFlake {json.dumps(flake)};
           m = f.lib.{json.dumps(system)}.cachePublication;
+          comparable = builtins.filter (name: !(builtins.elem name m.sourceRevisionDependent))
+            (m.local ++ m.github);
           attrs = builtins.attrNames (builtins.listToAttrs
-            (map (name: {{ inherit name; value = true; }}) (m.local ++ m.github)));
+            (map (name: {{ inherit name; value = true; }}) comparable));
           resolve = attr: builtins.foldl' (value: name: value.${{name}}) f
             (builtins.filter builtins.isString (builtins.split "[.]" attr));
         in {{ metadata = m; outputs = builtins.listToAttrs (map (name:
@@ -109,8 +111,7 @@ class PublicationPreview:
             row["path"]: self.command(
                 ["nix-store", "--check-validity", row["path"]], valid=True
             )
-            for attr, rows in outputs.items()
-            if attr not in source_dependent
+            for rows in outputs.values()
             for row in rows
         }
         closures = {}
@@ -157,11 +158,7 @@ class PublicationPreview:
                     f"{'realized' if validity[row['path']] else 'missing'}"
                 )
             for attr in excluded:
-                for row in outputs[attr]:
-                    print(
-                        f"  {attr}.{row['output']} {row['path']} "
-                        "not comparable across source identities"
-                    )
+                print(f"  {attr} not comparable across source identities")
             if excluded:
                 print(
                     "  Entire publication size unknown: source-dependent roots excluded"
@@ -172,7 +169,7 @@ class PublicationPreview:
             )
             if name == "github":
                 print(
-                    f"  Publication cap: < {metadata['githubMaxNarBytes']} raw NAR bytes (unchanged)"
+                    f"  Hestia publication cap for missing paths: < {metadata['githubMaxNarBytes']} raw NAR bytes"
                 )
         github_missing = any(
             attr in source_dependent for attr in metadata["github"]

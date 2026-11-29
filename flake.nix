@@ -126,6 +126,15 @@
         inherit pkgs craneLib workspace;
         workspaceRoot = ./.;
       };
+      notebookHost = import ./nix/development.nix {
+        inherit pkgs craneLib workspace;
+        workspaceRoot = ./.;
+        injectWheelDataDirectory = false;
+        spec = {
+          package = "alphal00p-notebook-host";
+          profile = "ci-optim";
+        };
+      };
       developmentTools = import ./nix/development-tools.nix {inherit pkgs;};
       developmentDispatchPython = pkgs.python313.withPackages (ps: [ps.tomli-w]);
       developmentDispatchTools = [
@@ -372,6 +381,7 @@
           "notebook-wasm-deps" = notebookWasm.notebookWasmDeps;
           "notebook-wasm-wheel" = notebookWasm.notebookWasmWheel;
           "notebook-ufo-wheel" = workspace.notebookUfoWheel;
+          "notebook-host-wheel" = notebookHost.wheel;
           "notebook-performance-dependencies" = workspace.notebookPerformancePython;
           "test-native-notebook-examples" = workspace.alphal00pDocsNativeNotebooks;
           "test-notebook-examples" = import ./nix/notebook-tests.nix {
@@ -455,9 +465,9 @@
       };
 
       devShells = {
-        default = mkDevShell craneLib [clinnet-cli] "-C linker=${nixCc}";
-        full = mkDevShell craneLib [clinnet-cli rscls] "-C linker=${nixCc}";
-        clinnet = mkDevShell craneLib [clinnet-cli] "-C linker=${nixCc}";
+        default = mkDevShell craneLib [clinnet-cli] commonArgs.RUSTFLAGS;
+        full = mkDevShell craneLib [clinnet-cli rscls] commonArgs.RUSTFLAGS;
+        clinnet = mkDevShell craneLib [clinnet-cli] commonArgs.RUSTFLAGS;
         # The native development shell deliberately does not pull every target
         # standard library. Use this shell for Tydenso and other Wasm builds.
         wasm = mkDevShell wasmCraneLib [clinnet-cli pkgs.binaryen] null;

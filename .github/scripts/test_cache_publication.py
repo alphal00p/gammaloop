@@ -36,8 +36,6 @@ class PublicationTests(unittest.TestCase):
             "producer": [{"output": "out", "path": "/nix/store/producer"}],
             "launcher": [{"output": "out", "path": "/nix/store/launcher"}],
         }
-        if source_dependent:
-            outputs["docs"] = [{"output": "out", "path": "/nix/store/docs"}]
         calls = []
 
         def run(command, **kwargs):
@@ -55,6 +53,9 @@ class PublicationTests(unittest.TestCase):
                 self.assertIn("allow-import-from-derivation", command)
                 self.assertIn("false", command)
                 self.assertIn("--offline", command)
+                self.assertIn(
+                    "builtins.elem name m.sourceRevisionDependent", command[-1]
+                )
                 index = command.index("--extra-experimental-features")
                 self.assertEqual(command[index + 1], "nix-command flakes")
                 result = json.dumps({"metadata": metadata, "outputs": outputs})
@@ -126,7 +127,7 @@ class PublicationTests(unittest.TestCase):
                 self.assertNotIn("PARTIAL", output)
                 self.assertIn("complete comparable coverage", output)
                 self.assertIn(
-                    "docs.out /nix/store/docs not comparable across source identities",
+                    "docs not comparable across source identities",
                     output,
                 )
                 self.assertIn("Entire publication size unknown", output)
@@ -205,10 +206,12 @@ class UploadSelectionTests(unittest.TestCase):
                         (selected, selected_jobs),
                     ]:
                         values = " ".join(json.dumps(name) for name in jobs(names))
+                        attrs = " ".join(f"{n} = {json.dumps(n)};" for n in names)
                         (directory / "flake.nix").write_text(
-                            "{ outputs = { self }: { lib.x86_64-linux.cachePublication.local = [ "
-                            + values
-                            + " ]; }; }\n"
+                            "{ outputs = { self }: { "
+                            f"lib.x86_64-linux.cachePublication.local = [ {values} ]; "
+                            f"packages.x86_64-linux = {{ {attrs} }}; "
+                            "}; }\n"
                         )
                     program = root / "upload.sh"
                     program.write_text(script)
@@ -223,14 +226,16 @@ class UploadSelectionTests(unittest.TestCase):
                         "a = sys.argv[1:]\n"
                         "record = {'args': a}\n"
                         "if a[0] == 'copy': record['stdin'] = sys.stdin.read()\n"
+                        "if a[0] == 'build':\n"
+                        "    record['metadata'] = json.loads(Path(os.environ['GAMMALOOP_FLAKE_METADATA']).read_text())\n"
                         "with open(os.environ['UPLOAD_TEST_LOG'], 'a') as f: f.write(json.dumps(record) + '\\n')\n"
-                        "if a[0] == 'eval':\n"
-                        "    if '--expr' in a and a[a.index('--expr')+1] == 'builtins.currentSystem': print('x86_64-linux')\n"
-                        "    elif os.environ['UPLOAD_TEST_REF'] + '#lib.x86_64-linux.cachePublication.local' in a: print('\\n'.join(json.loads(os.environ['UPLOAD_TEST_SELECTED'])))\n"
-                        "    elif '--expr' in a: print('\\n'.join(json.loads(os.environ['UPLOAD_TEST_CALLER'])))\n"
-                        "    else: raise AssertionError(a)\n"
+                        "if a[:3] == ['flake', 'metadata', '--json']:\n"
+                        "    assert a[3] == os.environ['UPLOAD_TEST_REF'], a\n"
+                        "    print(json.dumps({'url': a[3]}))\n"
                         "elif a[0] == 'build':\n"
-                        "    for i, target in enumerate(x for x in a if '#' in x): print('/nix/store/upload-fixture-' + str(i))\n"
+                        "    assert '--impure' in a and '--expr' in a, a\n"
+                        "    for i, _ in enumerate(json.loads(os.environ['UPLOAD_TEST_SELECTED'])):\n"
+                        "        print('/nix/store/upload-fixture-' + str(i))\n"
                         "elif a[0] != 'copy': raise AssertionError(a)\n"
                     )
                     stub.chmod(0o755)
@@ -256,13 +261,30 @@ class UploadSelectionTests(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
                     calls = [json.loads(line) for line in log.read_text().splitlines()]
-                    build = next(
-                        row["args"] for row in calls if row["args"][0] == "build"
-                    )
                     self.assertEqual(
-                        [arg for arg in build if "#" in arg],
-                        [f"{reference}#{name}" for name in jobs(selected_jobs)],
+                        [row["args"][0] for row in calls], ["flake", "build", "copy"]
                     )
+                    build_call = next(row for row in calls if row["args"][0] == "build")
+                    build = build_call["args"]
+                    self.assertEqual(build_call["metadata"], {"url": reference})
+                    self.assertEqual([arg for arg in build if "#" in arg], [])
+                    expr = build[build.index("--expr") + 1]
+                    self.assertIn("builtins.getFlake", expr)
+                    self.assertIn("cachePublication.local", expr)
+                    real_nix = shutil.which("nix", path=os.environ["PATH"])
+                    if real_nix and sys.platform == "linux":
+                        meta_file = root / "meta.json"
+                        meta_file.write_text(json.dumps({"url": reference}))
+                        evaluated = subprocess.run(
+                            [real_nix, "eval", "--impure", "--json", "--expr", expr],
+                            cwd=caller,
+                            env=os.environ
+                            | {"GAMMALOOP_FLAKE_METADATA": str(meta_file)},
+                            text=True,
+                            capture_output=True,
+                            check=True,
+                        )
+                        self.assertEqual(json.loads(evaluated.stdout), selected_jobs)
                     copy = next(row for row in calls if row["args"][0] == "copy")
                     self.assertEqual(
                         len(copy["stdin"].splitlines()), len(selected_jobs)

@@ -9,6 +9,9 @@ on:
       baseline:
         type: string
         required: true
+      allow_identical_skip:
+        type: boolean
+        default: false
     secrets:
       SYMBOLICA_LICENSE_SIGNED:
         required: true
@@ -111,8 +114,28 @@ jobs:
           upstream-cache-filter: true
       - id: binaries
         name: Reuse or build the normal CLI packages
+        env:
+          ALLOW_IDENTICAL_SKIP: ${{ inputs.allow_identical_skip }}
+          BASELINE: ${{ steps.revisions.outputs.baseline }}
+          CANDIDATE: ${{ steps.revisions.outputs.candidate }}
         run: |
           set -euo pipefail
+          # The revisions live in separate shallow checkouts. Diff their trees
+          # directly by making the base checkout's objects visible to Git.
+          if [[ "$ALLOW_IDENTICAL_SKIP" == true ]] &&
+            GIT_ALTERNATE_OBJECT_DIRECTORIES="$PWD/baseline/.git/objects" \
+              git -C candidate diff --quiet "$BASELINE" "$CANDIDATE" -- \
+                benchmarks/performance .github/scripts/run_performance.py \
+                .github/scripts/performance_metadata.py .github/scripts/performance_summary.py; then
+            baseline=$(nix eval --accept-flake-config --raw ./baseline#packages.x86_64-linux.gammaloop.outPath)
+            candidate=$(nix eval --accept-flake-config --raw ./candidate#packages.x86_64-linux.gammaloop.outPath)
+            if [[ "$baseline" == "$candidate" ]]; then
+              echo 'identical=true' >> "$GITHUB_OUTPUT"
+              printf '%s\n' "$candidate" > "$RUNNER_TEMP/gammabench-identical.txt"
+              echo "Skipped performance comparison because both revisions use \`$candidate\` and the benchmark inputs match." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
           for revision in baseline candidate; do
             output=$(nix --option post-build-hook "" build --accept-flake-config \
               --out-link "$RUNNER_TEMP/performance-cli-$revision" --print-out-paths \
@@ -121,7 +144,16 @@ jobs:
             echo "$revision=$output/bin/gammaloop" >> "$GITHUB_OUTPUT"
             echo "$revision-package=$output" >> "$GITHUB_OUTPUT"
           done
+      - name: Record the identical CLI comparison
+        if: steps.binaries.outputs.identical == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gammabench-identical-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gammabench-identical.txt
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload the two normal CLI closures
+        if: steps.binaries.outputs.identical != 'true'
         env:
           BASELINE_PACKAGE: ${{ steps.binaries.outputs.baseline-package }}
           CANDIDATE_PACKAGE: ${{ steps.binaries.outputs.candidate-package }}
@@ -136,15 +168,18 @@ jobs:
             --to 'https://cache.nix-ci.com?compression=xz&parallel-compression=true' \
             "$BASELINE_PACKAGE" "$CANDIDATE_PACKAGE"
       - name: Build pinned Hyperfine
+        if: steps.binaries.outputs.identical != 'true'
         run: |
-          package=$(nix build ./gammabench#hyperfine --no-link --print-out-paths)
+          package=$(nix build ./gammabench#hyperfine --out-link "$RUNNER_TEMP/hyperfine" --print-out-paths)
           echo "$package/bin" >> "$GITHUB_PATH"
       - name: Record CLI build identities
+        if: steps.binaries.outputs.identical != 'true'
         env:
           BASELINE_PACKAGE: ${{ steps.binaries.outputs.baseline-package }}
           CANDIDATE_PACKAGE: ${{ steps.binaries.outputs.candidate-package }}
         run: python3 candidate/.github/scripts/performance_metadata.py builds --output "$RUNNER_TEMP/performance-builds.json"
       - name: Measure and enforce the performance thresholds
+        if: steps.binaries.outputs.identical != 'true'
         env:
           SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE_SIGNED }}
           BASELINE_COMMIT: ${{ steps.revisions.outputs.baseline }}
@@ -172,12 +207,12 @@ jobs:
             --ci-metadata "$RUNNER_TEMP/performance-ci.json" \
             --build-metadata "$RUNNER_TEMP/performance-builds.json"
       - name: Retain a failed build or runner outcome
-        if: always() && steps.revisions.outcome == 'success'
+        if: always() && steps.revisions.outcome == 'success' && steps.binaries.outputs.identical != 'true'
         run: |
           python3 candidate/.github/scripts/performance_metadata.py finish \
             --output target/performance/run.json --identity "$RUNNER_TEMP/performance-ci.json"
       - name: Upload sealed performance evidence
-        if: always()
+        if: always() && steps.binaries.outputs.identical != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: gammabench-${{ github.run_id }}-${{ github.run_attempt }}
@@ -185,7 +220,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Summarize performance and link this capture
-        if: always() && steps.revisions.outcome == 'success'
+        if: always() && steps.revisions.outcome == 'success' && steps.binaries.outputs.identical != 'true'
         run: |
           python3 candidate/.github/scripts/performance_summary.py target/performance/run.json >> "$GITHUB_STEP_SUMMARY"
       - name: Remove the cache credentials

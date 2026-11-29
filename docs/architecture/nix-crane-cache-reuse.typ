@@ -46,18 +46,19 @@ feature, ABI or interpreter differences. The contributor guide owns the
 #link("../../CONTRIBUTING.typ#development-commands")[development commands] and
 #link("../../CONTRIBUTING.typ#native-python")[wheel installation and GC-root rules].
 
-== Current source boundaries and docs-examples merges
+== Current source boundaries and archive merges
 
-Crate-owned unit test modules such as the parameter binding fixtures belong
-to owner test and workspace lint inputs. Production CLI, Python and reusable
-documentation Cargo sources exclude these modules. The documentation source
+Crate-owned unit test modules and their fixtures belong to the owner test and
+workspace lint inputs. Nix source filtering and the performance gates use the
+same `nix/own-test-sources.toml` inventory. Production CLI, Python and reusable
+documentation Cargo sources exclude those modules. The documentation source
 still stages its Cargo manifests, build scripts and required assets.
 
-The two docs-examples dependency builds restore their ordered parent artifacts
-directly during patching. They normalize timestamps to Crane's archive epoch
-before Cargo runs and still publish full final archives after stripping dummy
-artifacts. This removes the intermediate compression and extraction for those
-two merges while preserving standalone consumer archives.
+Per-crate dependency and test-dependency builds restore ordered parent
+artifacts directly during patching. They normalize timestamps to Crane's
+archive epoch before Cargo runs and publish self-contained archives after
+a multi-parent restore. Crate dependency builds still strip dummy artifacts.
+The docs-examples consumers originally used this pattern on their own.
 
 == Sources checked
 <sources-checked>
@@ -1953,8 +1954,14 @@ than exposing Nix's broad `/build` root as the persistent-cache namespace.
 
 The current `alphal00p-docs-pages` and `alphal00p-docs-snapshot-fixture` packages
 are independently runnable executables sharing the compiled Cargo producer.
-Each accepts an absent or empty local output directory. The full documentation
-runner invokes both on every run, installs their fresh trees through the Pages
+The Cargo producer and terminal launchers stage the same generated Linnest and
+Kurvst WASM with the store timestamps. The producer discards inherited renderer
+units before compiling against those bytes. The installed-wheel tests use the
+cached native Community wheel and stage the fonts in its installed package
+layout to exercise resource discovery.
+
+Each runner accepts an absent or empty local output directory. The full
+documentation runner invokes both on every run, installs their fresh trees through the Pages
 history updater, and checks latest and snapshot routes for all six products,
 the portal, developer pages and generated API material. NixCI schedules its
 runner after the required compiled producers; building or substituting those

@@ -18,7 +18,6 @@ concurrency:
 # derivations registered with Hestia.
 env:
   CARGO_TERM_COLOR: always
-  HESTIA_CACHE_WRITABLE: true
   HESTIA_DRAIN_TIMEOUT: 7200
   # Bump this only for an intentional Hestia cache-format migration.
   HESTIA_CACHE_VERSION_SALT: gammaloop-no-closure-v1
@@ -35,6 +34,7 @@ jobs:
       matrix: ${{ steps.filter-matrix.outputs.matrix }}
       any-jobs: ${{ steps.filter-matrix.outputs.any-jobs }}
       manifest-version: ${{ steps.matrix.outputs.manifest-version }}
+      needs-hestia: ${{ steps.publish.outputs.needs-hestia }}
     steps:
       - uses: actions/checkout@v4
       - name: Require the main test license
@@ -70,7 +70,8 @@ jobs:
           drain-timeout: ${{ env.HESTIA_DRAIN_TIMEOUT }}
           no-closure: true
           upstream-cache-filter: true
-      - name: Build and publish shared artifacts
+      - id: publish
+        name: Build and publish shared artifacts
         shell: bash
         run: |
           set -euo pipefail
@@ -98,16 +99,55 @@ jobs:
           mapfile -t producer_outputs <<< "$producer_output_lines"
           test "${#producer_outputs[@]}" -eq "${#producers[@]}"
           df -h /nix/store "$RUNNER_TEMP"
-          publish_path_lines=$(
-            nix-store --query --requisites "${producer_outputs[@]}" | LC_ALL=C sort -u
-          )
-          mapfile -t publish_paths <<< "$publish_path_lines"
-          test "${#publish_paths[@]}" -gt 0
-          # no-closure makes this explicit, compact path set the upload boundary.
-          closure_bytes=$(nix path-info --json --recursive "${producer_outputs[@]}" |
-            jq '[.[] | .narSize] | add')
-          echo "Selected producer closure: $closure_bytes raw NAR bytes (${#publish_paths[@]} paths)"
-          if ((closure_bytes >= max_bytes)); then
+          closure=$(nix path-info --json --recursive "${producer_outputs[@]}")
+          jq -e 'type == "object"' <<< "$closure" >/dev/null
+          closure_bytes=$(jq '[.[] | .narSize] | add' <<< "$closure")
+          echo "Realized producer closure: $closure_bytes raw NAR bytes ($(jq length <<< "$closure") paths)"
+
+          # Query NixCI's binary-store narinfos directly: a 404 is a cache
+          # miss, but Nix's substituter can also treat an HTTP 403 as a miss.
+          entries=$(jq -r 'to_entries[] | [.key, .value.narSize,
+            any(.value.signatures[]?; startswith("cache.nixos.org-1:"))] | @tsv' <<< "$closure")
+          declare -A needs_hestia
+          publish_paths=()
+          publish_bytes=0
+          narinfo="$RUNNER_TEMP/nixci-producer.narinfo"
+          trap 'rm -f "$narinfo"' EXIT
+          while IFS=$'\t' read -r path bytes upstream; do
+            if [ "$upstream" = true ]; then
+              continue
+            fi
+            store_hash=${path#/nix/store/}
+            store_hash=${store_hash%%-*}
+            status=$(curl --silent --show-error --retry 3 --max-time 30 \
+              --netrc-file "$RUNNER_TEMP/nixci.netrc" \
+              --output "$narinfo" --write-out '%{http_code}' \
+              "https://cache.nix-ci.com/$store_hash.narinfo")
+            case "$status" in
+              200)
+                if ! grep -Fxq "StorePath: $path" "$narinfo"; then
+                  echo "::error::NixCI narinfo StorePath does not match $path"
+                  exit 1
+                fi
+                ;;
+              404)
+                needs_hestia[$path]=true
+                publish_paths+=("$path")
+                publish_bytes=$((publish_bytes + bytes))
+                ;;
+              *)
+                echo "::error::NixCI narinfo lookup for $path returned HTTP $status"
+                exit 1
+                ;;
+            esac
+          done <<< "$entries"
+          echo "Hestia publication: $publish_bytes raw NAR bytes (${#publish_paths[@]} paths)"
+          if [ "${#publish_paths[@]}" -eq 0 ]; then
+            echo 'needs-hestia=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo 'needs-hestia=true' >> "$GITHUB_OUTPUT"
+          if ((publish_bytes >= max_bytes)); then
             echo "::error::Shared producer closure exceeds the publication budget (< $max_bytes raw NAR bytes)"
             exit 1
           fi
@@ -115,14 +155,16 @@ jobs:
           "$HESTIA_BIN" drain \
             --socket "$HESTIA_SOCKET" \
             --timeout "$HESTIA_DRAIN_TIMEOUT"
-          if [ "$HESTIA_CACHE_WRITABLE" = true ]; then
-            # The hook is deliberately non-fatal, so verify its committed roots.
-            for output in "${producer_outputs[@]}"; do
-              store_hash=${output#/nix/store/}
-              store_hash=${store_hash%%-*}
-              curl -fsS "http://$HESTIA_LISTEN/$store_hash.narinfo" >/dev/null
-            done
-          fi
+          # The hook is non-fatal. Verify producer roots assigned to Hestia.
+          # The upstream filter can also omit fixed-output dependencies.
+          for path in "${producer_outputs[@]}"; do
+            if [[ ! -v needs_hestia[$path] ]]; then
+              continue
+            fi
+            store_hash=${path#/nix/store/}
+            store_hash=${store_hash%%-*}
+            curl -fsS "http://$HESTIA_LISTEN/$store_hash.narinfo" >/dev/null
+          done
       # The composite matrix action treats a drain timeout as non-fatal. Keep
       # the producer barrier enforceable with the CLI's manifest-version output.
       - id: matrix
@@ -180,7 +222,7 @@ jobs:
           echo "matrix=$filtered" >> "$GITHUB_OUTPUT"
           echo "any-jobs=$(jq -r '.include | length > 0' <<< "$filtered")" >> "$GITHUB_OUTPUT"
       - name: Confirm producer manifest
-        if: steps.filter-matrix.outputs.any-jobs == 'true' && env.HESTIA_CACHE_WRITABLE == 'true'
+        if: steps.filter-matrix.outputs.any-jobs == 'true' && steps.publish.outputs.needs-hestia == 'true'
         env:
           MANIFEST_VERSION: ${{ steps.matrix.outputs.manifest-version }}
         run: test "$MANIFEST_VERSION" -gt 0
@@ -206,7 +248,9 @@ jobs:
       - uses: ./.github/actions/nix-ci-cache
         with:
           netrc: ${{ secrets.NIXCI_NETRC }}
-      - uses: Mic92/hestia@v3.1.0
+      - name: Wait for shared Hestia manifest
+        if: needs.prepare.outputs.needs-hestia == 'true'
+        uses: Mic92/hestia@v3.1.0
         with:
           version: v3.1.0
           drain-timeout: ${{ env.HESTIA_DRAIN_TIMEOUT }}
