@@ -2757,6 +2757,7 @@ impl PyEvaluatedValues {
                     .into_iter()
                     .map(|(name, (re, im))| (name, ComplexValue::new(re, im)))
                     .collect(),
+                laurent_couplings: Default::default(),
             },
         }
     }

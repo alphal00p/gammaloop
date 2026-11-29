@@ -7,14 +7,21 @@ use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use thiserror::Error;
 
 use super::{export_expression, parse_expression};
-use crate::{EntityKind, ModelError, ModelValidationError};
+use crate::{ComplexValue, EntityKind, ModelError, ModelValidationError};
 
-/// Serialised Laurent block of a coupling: the regulator and the coefficient
-/// of each of its powers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Serialised Laurent block of a coupling: the regulator, the coefficient of
+/// each of its powers and, after a numerical evaluation, the values of the
+/// coefficients (omitted when empty, like an absent `value`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct LaurentDefinition {
     pub variable: String,
     pub terms: BTreeMap<i32, String>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::card::complex_map"
+    )]
+    pub values: BTreeMap<i32, ComplexValue>,
 }
 
 /// Why a Laurent series could not be built.
@@ -232,6 +239,94 @@ impl LaurentSeries {
         (expression - self.to_expression()).expand().is_zero()
     }
 
+    /// The series with `tag` replaced by the expansion variable and the
+    /// coefficients regrouped by power, so that no coefficient contains
+    /// `tag`. This is the numerical reading of the evanescent tag `eta`,
+    /// which equals the regulator `eps`: `eta / eps` contributes to the power
+    /// zero.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LaurentError::CoefficientDependsOnVariable`] if a
+    /// coefficient depends on `tag` other than through integer powers.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::collections::BTreeMap;
+    ///
+    /// use feynkit_model::LaurentSeries;
+    /// use symbolica::{parse, symbol};
+    ///
+    /// let series = LaurentSeries::try_new(
+    ///     symbol!("UFO::eps"),
+    ///     BTreeMap::from([(-1, parse!("UFO::a+UFO::b*UFO::eta")), (0, parse!("UFO::c"))]),
+    /// )?;
+    /// let numerical = series.with_tag_identified(symbol!("UFO::eta"))?;
+    /// assert_eq!(numerical.coefficient(-1), Some(&parse!("UFO::a")));
+    /// assert_eq!(numerical.coefficient(0), Some(&parse!("UFO::b+UFO::c")));
+    /// # Ok::<(), feynkit_model::LaurentError>(())
+    /// ```
+    pub fn with_tag_identified(&self, tag: Symbol) -> Result<Self, LaurentError> {
+        let variable = Atom::var(self.variable);
+        let identified = self
+            .to_expression()
+            .replace(Atom::var(tag).to_pattern())
+            .with(variable.to_pattern())
+            .expand();
+        let mut terms: BTreeMap<i32, Atom> = BTreeMap::new();
+        let mut add = |term: AtomView<'_>| {
+            let (power, coefficient) = Self::split_power(term, self.variable);
+            let entry = terms.entry(power).or_insert(Atom::Zero);
+            *entry = &*entry + coefficient;
+        };
+        match identified.as_view() {
+            AtomView::Add(sum) => sum.iter().for_each(&mut add),
+            term => add(term),
+        }
+        let terms = terms
+            .into_iter()
+            .map(|(power, coefficient)| (power, coefficient.expand()))
+            .collect();
+        Self::try_new(self.variable, terms)
+    }
+
+    /// Split an expanded term into `variable^power * coefficient`.
+    fn split_power(term: AtomView<'_>, variable: Symbol) -> (i32, Atom) {
+        let power_of = |factor: AtomView<'_>| -> Option<i32> {
+            match factor {
+                AtomView::Var(symbol) if symbol.get_symbol() == variable => Some(1),
+                AtomView::Pow(power) => {
+                    let (base, exponent) = power.get_base_exp();
+                    let is_variable =
+                        matches!(base, AtomView::Var(symbol) if symbol.get_symbol() == variable);
+                    is_variable
+                        .then(|| i64::try_from(exponent).ok())
+                        .flatten()
+                        .and_then(|exponent| i32::try_from(exponent).ok())
+                }
+                _ => None,
+            }
+        };
+        match term {
+            AtomView::Mul(product) => {
+                let mut power = 0;
+                let mut coefficient = Atom::num(1);
+                for factor in product.iter() {
+                    match power_of(factor) {
+                        Some(exponent) => power += exponent,
+                        None => coefficient *= factor.to_owned(),
+                    }
+                }
+                (power, coefficient)
+            }
+            factor => match power_of(factor) {
+                Some(exponent) => (exponent, Atom::num(1)),
+                None => (0, factor.to_owned()),
+            },
+        }
+    }
+
     pub(crate) fn from_definition(
         coupling: &str,
         definition: &LaurentDefinition,
@@ -267,7 +362,9 @@ impl LaurentSeries {
         })
     }
 
-    pub(crate) fn definition(&self) -> LaurentDefinition {
+    /// The serialised block of the series with the coefficient `values` of
+    /// its coupling.
+    pub(crate) fn definition(&self, values: &BTreeMap<i32, ComplexValue>) -> LaurentDefinition {
         LaurentDefinition {
             variable: export_expression(&Atom::var(self.variable)),
             terms: self
@@ -275,6 +372,7 @@ impl LaurentSeries {
                 .iter()
                 .map(|(power, coefficient)| (*power, export_expression(coefficient)))
                 .collect(),
+            values: values.clone(),
         }
     }
 }

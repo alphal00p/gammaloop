@@ -36,34 +36,37 @@ pub(crate) mod optional_complex {
     }
 }
 
-mod complex_map {
+/// Maps of complex values written as `[re, im]` pairs, as `value` fields are.
+pub(crate) mod complex_map {
     use std::collections::BTreeMap;
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     use super::ComplexValue;
 
-    pub fn serialize<S>(
-        values: &BTreeMap<String, ComplexValue>,
+    pub fn serialize<K, S>(
+        values: &BTreeMap<K, ComplexValue>,
         serializer: S,
     ) -> Result<S::Ok, S::Error>
     where
+        K: Ord + Serialize,
         S: Serializer,
     {
         values
             .iter()
-            .map(|(name, value)| (name, (value.re, value.im)))
+            .map(|(key, value)| (key, (value.re, value.im)))
             .collect::<BTreeMap<_, _>>()
             .serialize(serializer)
     }
 
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<BTreeMap<String, ComplexValue>, D::Error>
+    pub fn deserialize<'de, K, D>(deserializer: D) -> Result<BTreeMap<K, ComplexValue>, D::Error>
     where
+        K: Ord + Deserialize<'de>,
         D: Deserializer<'de>,
     {
-        Ok(BTreeMap::<String, (f64, f64)>::deserialize(deserializer)?
+        Ok(BTreeMap::<K, (f64, f64)>::deserialize(deserializer)?
             .into_iter()
-            .map(|(name, (re, im))| (name, ComplexValue::new(re, im)))
+            .map(|(key, (re, im))| (key, ComplexValue::new(re, im)))
             .collect())
     }
 }

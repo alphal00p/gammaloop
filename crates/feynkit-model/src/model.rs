@@ -810,6 +810,11 @@ pub struct Coupling {
     /// The Laurent series of `expression` in the regulator (version 2).
     /// Validated to agree with `expression`.
     pub laurent: Option<LaurentSeries>,
+    /// The values of the Laurent coefficients after the last recomputation,
+    /// keyed by power; empty before it and for couplings without `laurent`.
+    /// They play the role of `value` for a coupling with a pole and are
+    /// written, like `value`, as the `values` of the `laurent` block.
+    pub laurent_values: BTreeMap<i32, ComplexValue>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1252,6 +1257,11 @@ impl Model {
                         .as_ref()
                         .map(|laurent| LaurentSeries::from_definition(&coupling.name, laurent))
                         .transpose()?,
+                    laurent_values: coupling
+                        .laurent
+                        .as_ref()
+                        .map(|laurent| laurent.values.clone())
+                        .unwrap_or_default(),
                 })
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
@@ -1666,7 +1676,10 @@ impl Model {
                     expression: export_expression(&coupling.expression),
                     orders: coupling.orders.clone(),
                     value: coupling.value,
-                    laurent: coupling.laurent.as_ref().map(LaurentSeries::definition),
+                    laurent: coupling
+                        .laurent
+                        .as_ref()
+                        .map(|laurent| laurent.definition(&coupling.laurent_values)),
                 })
                 .collect(),
             vertex_rules: self
@@ -2550,6 +2563,7 @@ impl Model {
         }
         for coupling in &mut self.couplings {
             coupling.value = None;
+            coupling.laurent_values.clear();
         }
         for (index, value) in updates {
             self.parameters[index.index()].value = Some(value);
@@ -2590,6 +2604,11 @@ impl Model {
         }
         for coupling in &mut self.couplings {
             coupling.value = evaluated.couplings.get(&coupling.name).copied();
+            coupling.laurent_values = evaluated
+                .laurent_couplings
+                .get(&coupling.name)
+                .cloned()
+                .unwrap_or_default();
         }
         Ok(())
     }
@@ -2720,11 +2739,31 @@ impl Model {
                 });
             }
         }
+        // A Laurent coupling has a pole: its coefficients may replace its value.
         for coupling in &self.couplings {
-            if !evaluated.couplings.contains_key(&coupling.name) {
+            if !evaluated.couplings.contains_key(&coupling.name)
+                && !(coupling.laurent.is_some()
+                    && evaluated.laurent_couplings.contains_key(&coupling.name))
+            {
                 return Err(RecomputeError::MissingValue {
                     kind: EntityKind::Coupling,
                     name: coupling.name.clone(),
+                });
+            }
+        }
+        // Coefficients belong to couplings with a Laurent series. Their
+        // powers may differ from the stored ones when the evaluator reads
+        // the evanescent tag as the regulator.
+        for name in evaluated.laurent_couplings.keys() {
+            if !self
+                .indexes
+                .couplings
+                .get(name)
+                .is_some_and(|index| self.couplings[index.index()].laurent.is_some())
+            {
+                return Err(RecomputeError::UnexpectedValue {
+                    kind: EntityKind::Coupling,
+                    name: name.clone(),
                 });
             }
         }
@@ -3503,6 +3542,7 @@ mod tests {
                         ComplexValue::new(6.0, 0.0),
                     )]),
                     couplings: BTreeMap::from([("GC1".to_owned(), ComplexValue::new(6.0, 0.0))]),
+                    laurent_couplings: Default::default(),
                 })
             })
             .unwrap();
@@ -3877,6 +3917,7 @@ mod tests {
                     ComplexValue::new(5.0, 0.5),
                 )]),
                 couplings: BTreeMap::from([("GC1".to_owned(), ComplexValue::new(5.0, 0.5))]),
+                laurent_couplings: Default::default(),
             })
         };
 
@@ -3914,6 +3955,7 @@ mod tests {
             Ok::<_, std::convert::Infallible>(EvaluatedValues {
                 internal_parameters: BTreeMap::new(),
                 couplings: BTreeMap::from([("GC1".to_owned(), ComplexValue::new(99.0, 0.0))]),
+                laurent_couplings: Default::default(),
             })
         };
 
@@ -3953,6 +3995,7 @@ mod tests {
                     ComplexValue::new(14.0, 0.0),
                 )]),
                 couplings: BTreeMap::new(),
+                laurent_couplings: Default::default(),
             })
         };
         assert!(matches!(
