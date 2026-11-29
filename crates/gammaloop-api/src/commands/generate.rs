@@ -39,6 +39,7 @@ use gammalooprs::processes::{
     merge_generated_graph_reports, CrossSection, GeneratedGraphReport, GenerationTimings,
     GraphGenerationStats, Process, ProcessDefinition, ProcessList,
 };
+use gammalooprs::settings::global::MediumMode;
 use gammalooprs::settings::{GlobalSettings, RuntimeSettings};
 
 use crate::commands::set::KvPair;
@@ -680,6 +681,10 @@ impl Generate {
         let shared_model = state.shared_graph_model();
         let generation_info = if let Some((gen_mode, args)) = generation_mode {
             let mut spec = parse_spec_with_model(args, gen_mode, &state.model)?;
+            separate_species_in_medium(
+                &mut spec.process_definition.grouping,
+                global_settings.generation.medium.mode,
+            );
             spec.process_definition.process_id = state.process_list.processes.len();
 
             let mut existing_process = None;
@@ -1267,6 +1272,21 @@ pub(crate) fn parse_process_spec_string(
     parse_spec_with_model(&SpecArgs::from_process_spec_string(spec), kind, model)
 }
 
+/// A medium weights each line by its statistics and chemical potential, which its propagator
+/// denominator does not record, so the graphs of a non-vacuum generation keep lines of
+/// different species in separate grouping classes.
+fn separate_species_in_medium(grouping: &mut Grouping, medium: MediumMode) {
+    if medium == MediumMode::Vacuum {
+        return;
+    }
+    if let Grouping::Identical(options)
+    | Grouping::UpToSign(options)
+    | Grouping::UpToScalar(options) = grouping
+    {
+        options.identify_equal_denominators = false;
+    }
+}
+
 fn build_grouping_option(args: &SpecArgs) -> Grouping {
     args.numerator_aware_isomorphism_grouping
         .unwrap_or(GroupingChoice::GroupIdenticalGraphsUpToScalarRescaling)
@@ -1302,9 +1322,30 @@ mod tests {
     use toml::Table as TomlTable;
 
     #[test]
+    fn media_keep_lines_of_equal_denominators_apart_in_grouping() {
+        for (medium, identified) in [
+            (MediumMode::Vacuum, true),
+            (MediumMode::ThermodynamicEquilibrium, false),
+            (MediumMode::ZeroTemperatureEquilibrium, false),
+        ] {
+            let mut grouping = Grouping::UpToScalar(GraphGroupingOptions::default());
+            separate_species_in_medium(&mut grouping, medium);
+            assert_eq!(
+                grouping,
+                Grouping::UpToScalar(GraphGroupingOptions {
+                    identify_equal_denominators: identified,
+                    ..GraphGroupingOptions::default()
+                })
+            );
+        }
+        let mut none = Grouping::None;
+        separate_species_in_medium(&mut none, MediumMode::ThermodynamicEquilibrium);
+        assert_eq!(none, Grouping::None);
+    }
+
+    #[test]
     fn thermal_xs_generation_is_rejected_before_changing_processes() -> Result<()> {
         use gammalooprs::processes::ProcessCollection;
-        use gammalooprs::settings::global::MediumMode;
 
         let model = load_generic_model("sm");
         let request = |kind| {

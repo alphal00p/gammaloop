@@ -1223,6 +1223,14 @@ retain their existing treatment. Closed ghost loops receive their Grassmann
 sign. A directed self-loop's
 automorphism factor already includes its symmetry and receives no extra factor
 of two. Generation parses and validates the original graph before grouping.
+
+For uncut diagrams, the skeleton may colour internal lines by their propagator
+denominator alone (`GraphGroupingOptions::identify_equal_denominators`), so lines of
+different species with equal denominators, such as a W and its Goldstone boson or massless
+gluons, ghosts and quarks, can share a class; numerators are still compared. A medium
+weights each line by its statistics and chemical potential, which the denominator does not
+record, so GammaLoop turns the option off for non-vacuum generations. Their lines are then
+coloured by mass and spin.
 When flow normalization leaves its ordered vertices, edge IDs, particle data
 and directions unchanged, the normalized graph reuses that parsed state.
 Changed flows receive a separate parse with their own momentum chart.
