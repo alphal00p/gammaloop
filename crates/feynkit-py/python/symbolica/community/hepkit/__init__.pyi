@@ -3858,8 +3858,9 @@ class FeynmanDiagram:
         edge_powers : mapping[int, int] or None, optional
             Signed propagator powers by diagram edge ID, as in :meth:`uv_expansion`.
         couplings : mapping[Expression, Expression] or None, optional
-            Values of couplings (or other scalars), possibly Laurent in ``eps``,
-            substituted before the expansion.
+            Values of couplings (or other scalars), possibly depending on ``eps`` and
+            ``eta`` with non-negative powers (a value with a pole raises
+            ``CountertermError``), substituted before the expansion.
         max_eps_power : int or None, optional
             Highest power of ``eps`` kept; defaults to ``loop_order - loops``.
         overall_factor : bool, default True
