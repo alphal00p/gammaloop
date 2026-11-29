@@ -388,7 +388,9 @@ and the
 ]
 
 A supplied `--global-prefactor-projector` uses model slots: the first local
-index of external owner `h` is `hedge(h, 1)`. The CLI rejects represented local
-zero instead of shifting indices. Native runtime serialization still permits
-local zero, whose canonical spelling is `hedge(h)`. Explicit compact chart
-translation is separate from validation of a model projector.
+index of external owner `h` is `hedge(h, 1)`. A projector written only with the
+one-argument indices of older compact input, `hedge(h)`, names those first slots;
+a projector mixing `hedge(h)` with two-argument indices is refused. The CLI
+rejects an explicit local zero, `hedge(h, 0)`, instead of shifting indices.
+Native runtime serialization still permits local zero, whose canonical spelling
+is `hedge(h)`.

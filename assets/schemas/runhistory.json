@@ -5522,7 +5522,7 @@
           ]
         },
         "global_prefactor_projector": {
-          "description": "Global prefactor projector (Symbolica atom string). The k-th model index\nof half-edge h is `hedge(h, k)`, counted from one",
+          "description": "Global prefactor projector (Symbolica atom string). The k-th model index\nof half-edge h is `hedge(h, k)`, counted from one; a projector written only\nwith one-argument indices `hedge(h)` names the first index with each",
           "type": [
             "string",
             "null"

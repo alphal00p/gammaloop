@@ -10,9 +10,12 @@ use color_eyre::Result;
 use eyre::{Context, eyre};
 use feynkit_amplitude::ColorRepresentation;
 use feynkit_generator::FeynmanDiagramRulesExt;
-use feynkit_graph::{DiagramEndpoint, DiagramHalfEdge, DotDiagram, FeynmanDiagram, symbols};
+use feynkit_graph::{
+    DiagramEndpoint, DiagramError, DiagramHalfEdge, DotDiagram, FeynmanDiagram, symbols,
+};
 use linnet::half_edge::NodeIndex;
 use linnet::half_edge::involution::EdgeIndex;
+use linnet::parser::DotGraph;
 use linnet::parser::set::DotGraphSet;
 use symbolica::atom::Atom;
 
@@ -22,6 +25,7 @@ use crate::graph::{Graph, GroupId};
 use crate::model::Model;
 use crate::processes::AmplitudeGraph;
 
+use super::compact_slots::normalize_compact_slots;
 use super::{ParseGraph, StripParse};
 
 impl Graph {
@@ -40,7 +44,10 @@ impl Graph {
     /// contract every tensor index but the colour indices of external legs, which the
     /// model's projector leaves open as in generated amplitudes. Explicit `num` and
     /// `projector` attributes therefore name the indices of the model's Feynman rules:
-    /// the k-th index of half-edge h is `hedge(h,k)`, counted from one.
+    /// the k-th index of half-edge h is `hedge(h,k)`, counted from one. A compact graph
+    /// written only with one-argument slots `hedge(h)`, as earlier GammaLoop compact
+    /// files are, names slot one with each; a compact graph mixing the two spellings is
+    /// refused. See [`CompactSlotSpelling`](crate::numerator::aind::CompactSlotSpelling).
     pub fn from_dot(input: &str, model: &Model) -> Result<Vec<Self>> {
         Self::from_dot_with(input, &Arc::new(model.clone()))
     }
@@ -80,15 +87,24 @@ impl Graph {
     }
 
     fn from_dot_with(input: &str, model: &Arc<Model>) -> Result<Vec<Self>> {
-        DotDiagram::from_dot_set(Arc::clone(model), input)
-            .map_err(|error| {
-                Self::diagnose_source_momenta(input)
-                    .err()
-                    .unwrap_or_else(|| error.into())
-            })?
-            .iter()
-            .map(Self::from_dot_diagram)
-            .collect()
+        let diagnose = |error: DiagramError| {
+            Self::diagnose_source_momenta(input)
+                .err()
+                .unwrap_or_else(|| error.into())
+        };
+        let set = DotGraphSet::from_string(input)
+            .map_err(|error| diagnose(DiagramError::DotParse(error.to_string())))?;
+        let diagrams = set
+            .set
+            .into_iter()
+            .zip(set.global_data)
+            .map(|(graph, global_data)| {
+                let mut parsed = DotGraph { graph, global_data };
+                normalize_compact_slots(&mut parsed)?;
+                DotDiagram::from_dot_graph(Arc::clone(model), parsed).map_err(&diagnose)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        diagrams.iter().map(Self::from_dot_diagram).collect()
     }
 
     /// Check GammaLoop's momentum conventions on the source expressions of a DOT
@@ -421,14 +437,62 @@ mod tests {
             source(&overridden_vertex.num.value),
             source(&vertex.num.value) * 3
         );
-        // `hedge(h)` is no index of the model's rules: the spinors stay uncontracted.
+        // A projector written only with one-argument slots names slot one with each.
+        let compact = projector.replace(",1)", ")");
+        let renamed = explicit(&format!(r#"projector="{compact}";"#))
+            .unwrap()
+            .remove(0);
+        assert!(
+            renamed
+                .global_prefactor
+                .projector
+                .same_value(&graph.global_prefactor.projector)
+        );
+        // Mixing the spellings is ambiguous and refused.
         let Err(error) = explicit(&format!(
             r#"projector="{}";"#,
-            projector.replace(",1)", ")")
+            projector.replacen(",1)", ")", 1)
         )) else {
-            panic!("an uncontracted projector must not import");
+            panic!("a projector mixing slot spellings must not import");
         };
-        assert!(format!("{error:?}").contains("hedge(h,k)"), "{error:?}");
+        let error = format!("{error:?}");
+        assert!(error.contains("Graph 'ee_mumu' mixes"), "{error}");
+        assert!(error.contains("hedge(h, k)"), "{error}");
+    }
+
+    #[test]
+    fn one_argument_benchmark_fixtures_import_as_their_model_slot_spelling() {
+        test_initialise().unwrap();
+        let model = load_generic_model("sm");
+        for fixture in [
+            include_str!("../../../../../benchmarks/performance/gg-hhh-gl15.dot"),
+            include_str!("../../../../../benchmarks/performance/gluon-self-energy-gl1.dot"),
+        ] {
+            assert!(
+                !fixture.contains(",1)"),
+                "the fixture keeps one-argument slots"
+            );
+            let explicit = fixture
+                .replace("hedge(0)", "hedge(0,1)")
+                .replace("hedge(1)", "hedge(1,1)");
+            let compact = Graph::from_dot(fixture, &model).unwrap();
+            let explicit = Graph::from_dot(&explicit, &model).unwrap();
+            let [compact] = compact.as_slice() else {
+                panic!("each fixture holds one graph");
+            };
+            let [explicit] = explicit.as_slice() else {
+                panic!("each fixture holds one graph");
+            };
+            assert!(
+                compact
+                    .global_prefactor
+                    .projector
+                    .same_value(&explicit.global_prefactor.projector)
+            );
+            let dot = compact.debug_dot();
+            assert!(dot.contains("projector"), "{dot}");
+            assert_eq!(dot, explicit.debug_dot());
+        }
     }
 
     #[test]
@@ -475,10 +539,13 @@ mod tests {
                 r#"num="spenso::g(spenso::dind(spenso::cof(3,hedge(0{slot}))),spenso::cof(3,hedge(1{slot})))/3";"#
             )
         };
-        Graph::from_dot(&ddx_aa(&average(",1")), &model).unwrap();
-        // `hedge(h)` names no index of the model's rules.
-        let Err(error) = Graph::from_dot(&ddx_aa(&average("")), &model) else {
-            panic!("a colour average over hedge(h) indices must not import");
+        let explicit = Graph::from_dot(&ddx_aa(&average(",1")), &model).unwrap();
+        // One-argument slots `hedge(h)` name the same indices.
+        let compact = Graph::from_dot(&ddx_aa(&average("")), &model).unwrap();
+        assert_eq!(compact[0].debug_dot(), explicit[0].debug_dot());
+        // A colour average over native local zero leaves the colours uncontracted.
+        let Err(error) = Graph::from_dot(&ddx_aa(&average(",0")), &model) else {
+            panic!("a colour average over local-zero indices must not import");
         };
         assert!(format!("{error:?}").contains("hedge(h,k)"), "{error:?}");
     }

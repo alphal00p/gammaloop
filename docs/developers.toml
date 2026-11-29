@@ -424,7 +424,11 @@ end_anchor = "/// Build GammaLoop graphs from DOT text, as in tests and inline f
 # scalars and canonical graph/tensor heads while preserving graph-local params
 # and edge-local eid/source/sink bindings; dialect dispatch and source-map
 # ownership are unchanged.
-digest = "8879a6a74c839d59524706a6380150b2e5d35c35"
+# Reviewed 2026-11-29 (pending owner confirmation): compact import renames a graph written
+# only with one-argument half-edge slots `hedge(h)` to `hedge(h,1)` before FeynKit reads it
+# and refuses a compact graph mixing the spellings; annotated and runtime DOT keep native
+# slots. architecture-current records the rule.
+digest = "f49f8bc83fbf9cad6cc512a4a49cf3b0815f9458"
 
 [[section.note.scope]]
 path = "crates/three-dimensional-reps/src/generation/ltd.rs"
@@ -2212,7 +2216,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # Source ownership scope, 2026-11-29. Use the shared ownTest inventory
 # and keep the gated GammaLoop modules and fixtures in test sources.
 # The examples build script owns the documentation inputs in both build paths.
-digest = "0ae84e44318a46d0eb5f26ec56c21fa424068ced"
+# No-impact attestation 2026-11-29 (pending owner confirmation): gammalooprs unit tests
+# embed the GL15 and GL1 benchmark fixtures as compile-time inputs; the documented source
+# tiers are unchanged.
+digest = "648fa25a95c3689915080060d1b7f3212fc7343b"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

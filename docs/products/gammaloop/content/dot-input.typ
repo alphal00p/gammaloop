@@ -267,9 +267,11 @@ spinor or colour representation on half-edge `h` is `hedge(h, k)`, counted from 
 leg on half-edge `4` carries `spenso::mink(4, hedge(4, 1))` and `spenso::coad(8, hedge(4, 1))`.
 The external-state projector uses the same identities, for example
 `u(0, spenso::bis(4, hedge(0, 1)))` for an incoming fermion on edge `0` and half-edge `0`.
-`hedge(h)` is a different index, which older GammaLoop graphs used for the first one: a
-`projector` or `num` written with it leaves the model's indices open, and import stops with an
-error naming the uncontracted indices. Graphs whose factors are all explicit only need to be
+Older GammaLoop graphs counted these indices from zero and wrote the first one as `hedge(h)`.
+A compact graph written only with such one-argument indices still imports: each `hedge(h)`
+names `hedge(h, 1)`. A compact graph mixing `hedge(h)` with two-argument indices is refused,
+because the older convention made its `hedge(h, 1)` the second index; convert it by writing
+every index as `hedge(h, k)`. Graphs whose factors are all explicit only need to be
 consistent among themselves. Dummy indices local to one factor use `vertex(v, k)` or
 `edge(e, k)`. The model's projector holds no colour wave functions, so, as in a generated
 amplitude, the colour indices of external legs may stay open; evaluating such an amplitude

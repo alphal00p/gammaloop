@@ -610,6 +610,8 @@
       "examples/cli/epem_a_ttxh/NNLO/graphs/GL638.dot"
     ];
     gammalooprs = [
+      "benchmarks/performance/gg-hhh-gl15.dot"
+      "benchmarks/performance/gluon-self-energy-gl1.dot"
       "tests/resources/graphs"
       "tests/resources/algebra"
       "crates/feynkit-model/tests/fixtures"
