@@ -132,6 +132,35 @@ The command model is stateful by design: commands mutate a long-lived
 - Canonical model records, validation, and stable entity identifiers:
   `crates/feynkit-model`. GammaLoop's parameter-card, symbolic, and tensor
   extensions live in `crates/gammalooprs/src/model/mod.rs`.
+- Model file format version 2 (FeynKit manual page "The model file format,
+  version 2"): optional validated declarations (statistics and field kinds
+  including BRST sources, loop order, role, operator and Grassmann leg order of
+  vertex rules, Laurent blocks of counterterm couplings, `Bar`/`Hat` Lorentz
+  index spaces, declared squared masses, and regularisation, gauge-group,
+  flavour, operator and extension blocks). They are read only from files that
+  declare version 2 and are omitted at their defaults, so version-1 JSON,
+  fingerprints and saved states are unchanged; derived defaults reproduce the
+  version-1 parity and ghost predicates (`is_grassmann_odd`, `is_ghost`).
+  Couplings with a Laurent block are evaluated coefficient by coefficient
+  (`Coupling::laurent_values`). In `feynkit-generator`, `LorentzSpaces`
+  lowers the index spaces (the default keeps every slot four-dimensional and
+  rejects hatted slots; the split mode lowers full, barred and hatted slots to
+  `mink(d)`, `mink(4)` and `mink(dh)` and embeds wrapped leg indices through
+  `spenso::PiBar` and `spenso::PiHat`; a generator's numerator caches belong to
+  one lowering, and split numerators refuse amplitude promotion and grouping);
+  `GrassmannSignMode` keeps the chain sign factors where they are defined and
+  agree with the global Wick sign and writes `GrassmannSign(±1)` otherwise;
+  external-only particles stay off internal lines; `TotalLoopOrderRange` and
+  `RoleCounts` select rules by loop order and role before enumeration; one-
+  and two-point insertions are bounded by Euler's formula or a safety bound
+  (`UnboundedLowValentVertices`). GammaLoop's physical-process generation
+  excludes breaking and source rules unless the options bound the role counts.
+- Symbolic one-loop counterterm extraction: `crates/feynkit-counterterm`
+  (Taylor operator, BMHV Dirac algebra in `idenso`, vacuum integrals, Laurent
+  series in `eps` and the evanescent tag), exposed in Python as
+  `FeynmanDiagram.extract_counterterm`. Generated numerators keep Idenso's
+  reversible index encoding; the extraction decodes their labels as
+  `NumeratorInterface::export` does.
 - Graph domain: `crates/gammalooprs/src/graph/mod.rs` and submodules.
 - Momentum routing and parameterization: `crates/gammalooprs/src/momentum`.
 - Shared CFF construction: `crates/feynkit-cff`, called through GammaLoop's
