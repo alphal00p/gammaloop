@@ -204,3 +204,50 @@ fn coupling_values_with_poles_are_refused_instead_of_misread() {
     assert_eq!(n0, g);
     assert_eq!(laurent.n1().unwrap().expression(), &g);
 }
+
+/// The `phi^4` model with a massless `phi` whose propagator denominator is
+/// replaced by `denominator`.
+fn bubble_with_declared_denominator(denominator: &str) -> FeynmanDiagram {
+    let json = Model::phi4()
+        .to_json()
+        .unwrap()
+        .replacen("\"mass\":\"mass\"", "\"mass\":\"ZERO\"", 1)
+        .replacen("(P(idx(1,1)))^2+-1*mass^2", denominator, 1);
+    let model = Model::from_json(&json).unwrap();
+    let options = GenerationOptions::default()
+        .threads(1)
+        .with_loop_count(1, 1)
+        .unwrap();
+    Process::new(["phi", "phi"], ["phi", "phi"])
+        .generate_diagrams(model, &options)
+        .unwrap()
+        .diagrams
+        .remove(0)
+}
+
+#[test]
+fn declared_propagator_masses_need_the_form_p_squared_minus_x() {
+    // P^2 - mass^2 on a massless particle names the squared mass: the toy
+    // numerator then gives the N1 of the massive bubble, -m^2 included.
+    let c = Atom::var(symbol!("toy::c"));
+    let q = symbols::momentum().call((5, Minkowski {}.new_rep(spaces().hat()).to_symbolic([c])));
+    let request = CountertermRequest::one_loop()
+        .with_numerator(&q * &q)
+        .with_overall_factor(OverallFactor::Omitted);
+    let declared = bubble_with_declared_denominator("(P(idx(1,1)))^2-mass^2");
+    let laurent = extractor().extract(&declared, &request).unwrap();
+    let massive = extractor().extract(&bubble(), &request).unwrap();
+    let n1 = laurent.n1().unwrap().expression().clone();
+    assert!(
+        n1.contains(Atom::var(symbol!("UFO::mass")).as_view()),
+        "N1 = {n1}"
+    );
+    assert!(same(&n1, massive.n1().unwrap().expression()), "N1 = {n1}");
+    // An overall factor would turn X into a wrong mass: refused.
+    let scaled = bubble_with_declared_denominator("2*((P(idx(1,1)))^2-mass^2)");
+    let error = extractor().extract(&scaled, &request).unwrap_err();
+    assert!(
+        matches!(error, ExtractionError::UnexpectedDenominator(_)),
+        "{error}"
+    );
+}
