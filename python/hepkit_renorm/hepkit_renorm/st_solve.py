@@ -51,7 +51,7 @@ from .exact import PrimeField
 from .fingerprint import Fingerprinter, Samples
 from .functional import LocalFunctional
 from .matching import BREAKING, AnomalyReport, ClassData, OrderContext, _data_rows, match_breaking
-from .parametric import ParametricMatrix, Polynomial, reconstruct
+from .parametric import ParametricMatrix, Polynomial
 from .spec import Model
 
 __all__ = [
@@ -192,7 +192,7 @@ def transverse_two_point(model: Model, factor: str) -> ProjectedCondition:
         proj = (_dot(fp, ek, kk)[..., None] * kk * inv.reshape((-1,) + (1,) * (ek.ndim - 1))) % p
         et = np.moveaxis((ek - proj) % p, -1, 1).astype(np.int64)
         moms = np.stack([smp.momenta[l.momentum] for l in smp.legs], axis=1)
-        new = fp.explicit_samples(list(cls), moms, [et] + list(smp.polarisations[1:]))
+        new = fp.explicit_samples(list(cls), moms, [et] + list(smp.polarisations[1:]), smp.parameters)
         return [(1, new)]
 
     return ProjectedCondition("N2", f"two-point {factor} part of DeltaS longitudinal (no transverse kinetic term)",
@@ -218,7 +218,7 @@ def antisymmetric_vertex(model: Model, factor: str) -> ProjectedCondition:
             pols = list(smp.polarisations)
             pols[ia] = (lor[:, :, None].astype(object) * ca[:, None, :].astype(object) % p).astype(np.int64)
             pols[ig] = cg
-            return fp.explicit_samples(list(cls), moms, pols)
+            return fp.explicit_samples(list(cls), moms, pols, smp.parameters)
 
         return [(1, build(c_a, c_g)), (-1, build(c_g, c_a))]
 
@@ -297,7 +297,9 @@ def standard_normalisation(model: Model, *, mode: str = "full", fallback: bool =
 @dataclass
 class ConditionReport:
     """``rows``: equations of the condition; ``applied``: indices of the equations imposed; ``relaxed``: True if
-    the condition was relaxed (fallback), with ``dropped`` the equations not imposed."""
+    the condition was relaxed (fallback), with ``dropped`` the equations not imposed; ``fixed``: the number of
+    closed directions (kernel of ``b`` on the basis) that the condition removes after the conditions before it
+    (its pivot equations), so that ``sum(fixed) + RestoringResult.kernel == RestoringResult.closed``."""
 
     name: str
     description: str
@@ -305,6 +307,7 @@ class ConditionReport:
     applied: list[int]
     relaxed: bool = False
     dropped: list[int] = field(default_factory=list)
+    fixed: int = 0
 
 
 @dataclass
@@ -331,6 +334,11 @@ class RestoringResult:
     def kernel(self) -> int:
         """Number of closed directions left free (zero for a unique solution)."""
         return self.allowed - self.rank_allowed
+
+    @property
+    def closed(self) -> int:
+        """Dimension of the kernel of ``b`` on the whole basis (the closed directions before normalisation)."""
+        return self.unknowns - self.rank_all
 
     def functional(self) -> LocalFunctional:
         """``sum r_alpha Q_alpha`` (four-dimensional, symbolic in the free parameters)."""
@@ -362,7 +370,10 @@ def _pivot_rows(a: np.ndarray, current: np.ndarray, rows: np.ndarray, field_: Pr
 
 def _b_images(ctx: OrderContext, basis: OperatorBasis) -> list[LocalFunctional]:
     """``b Q_alpha`` of a basis, cached in the context per basis object (the entry keeps the basis alive and is
-    checked by identity, so a reused ``id`` of another basis never returns stale images)."""
+    checked by identity, so a reused ``id`` of another basis never returns stale images); for the context's own
+    ``Q`` the images shared with :func:`~hepkit_renorm.matching.match_breaking`."""
+    if basis is ctx._Q:
+        return ctx.cached(("bQ",), lambda: [LocalFunctional.integrate(ctx.brst.b(e.functional)) for e in basis])
     key = ("b", id(basis))
     hit = ctx.cached(key, lambda: (basis, [LocalFunctional.integrate(ctx.brst.b(e.functional))
                                            for e in basis.elements]))
@@ -403,10 +414,11 @@ def solve_restoring(ctx: OrderContext, data: ClassData, normalisation: Normalisa
         return evaluate
 
     supports = [ctx.support(e.functional) for e in basis.elements]
-    polys = reconstruct(prepare, supports, space, max_primes=max_primes, seed=ctx.seed)
+    polys = ctx.reconstruct(prepare, supports, max_primes=max_primes)
     reports = []
-    for cond, idx, total, dropped in zip(norm.conditions, plan["selection"], plan["sizes"], plan["dropped"]):
-        reports.append(ConditionReport(cond.name, cond.description, total, list(idx), bool(dropped), dropped))
+    for cond, idx, total, dropped, fixed in zip(norm.conditions, plan["selection"], plan["sizes"], plan["dropped"],
+                                                plan["fixed"]):
+        reports.append(ConditionReport(cond.name, cond.description, total, list(idx), bool(dropped), dropped, fixed))
     return RestoringResult(ctx, basis, {e.name: polys[k] for k, e in enumerate(basis.elements)}, reports, n,
                            plan["allowed"], plan["rank_allowed"], plan["rank_all"], plan["existence"],
                            plan["existence_total"], plan["rows"])
@@ -424,10 +436,11 @@ def _analyse(ctx: OrderContext, data: ClassData, norm: Normalisation, A: Paramet
     if not _consistent(a, x, field_):
         raise AnomalyError(match_breaking(ctx, data).anomaly)
     current = np.zeros((0, n), dtype=np.int64)
-    selection, dropped_all = [], []
+    selection, dropped_all, fixed = [], [], []
     for cond, rows_m in zip(norm.conditions, crows):
         rows = rows_m.at(point) if rows_m.shape[0] else np.zeros((0, n), dtype=np.int64)
         pivots = _pivot_rows(a, current, rows, field_)
+        fixed.append(len(pivots))
         if norm.mode == "minimal":
             chosen = pivots
             dropped: list[int] = []
@@ -456,7 +469,7 @@ def _analyse(ctx: OrderContext, data: ClassData, norm: Normalisation, A: Paramet
     rank_all = linalg.rank(a, field_)
     rank_allowed = linalg.rank(av, field_) if av.size else 0
     existence = _existence_conditions(a, av, current, blocks, plan["names"], field_)
-    plan.update(selection=selection, dropped=dropped_all, sizes=[m.shape[0] for m in crows],
+    plan.update(selection=selection, dropped=dropped_all, fixed=fixed, sizes=[m.shape[0] for m in crows],
                 allowed=allowed_basis.shape[0], rank_allowed=rank_allowed, rank_all=rank_all,
                 existence=existence, existence_total=rank_all - rank_allowed,
                 unique=rank_allowed == allowed_basis.shape[0], rows=a.shape[0])

@@ -255,7 +255,9 @@ class BRST:
             labels = self.model.slot_labels(name)
             derived = self.external.functional_derivative(info.source, labels).simplify(simp)
             target = self.variation(name, labels).simplify(simp)
-            if derived == target:  # includes s X = 0 (an abelian ghost): the pair is kept with sign +1
+            if target.is_zero():  # s X = 0 (abelian ghost, neutral field): the sign of the gauge fermion term
+                left = self._source_sign(name, info.source, labels)
+            elif derived == target:
                 left = 1
             elif derived == -target:
                 left = -1
@@ -266,6 +268,21 @@ class BRST:
             else:
                 out.append(SourcePair(name, info.source, left, "left", left))
         return tuple(out)
+
+    def _source_sign(self, name: str, source: str, labels: Sequence[Expression]) -> int:
+        """The left-derivative sign of a pair read off the gauge fermion: ``dL Psi / dX^* = c X`` gives
+        ``dL L_ext / dX^* = (-1)^{|X^*|} c s X`` (``s`` is a left derivation, sources are invariant), so the sign is
+        ``(-1)^{|X^*|} c`` also when ``s X = 0`` and the source term cannot show it."""
+        simp = self.model.simplifier()
+        derived = self.gauge_fermion_sources.functional_derivative(source, labels).simplify(simp)
+        field = Density.monomial(self.fields, 1, Occurrence(name, tuple(labels))).simplify(simp)
+        if derived == field:
+            c = 1
+        elif derived == -field:
+            c = -1
+        else:
+            raise ValueError(f"the gauge fermion has no term {source} {name}")
+        return -c if self.fields.odd(source) else c
 
     @cached_property
     def linear_fields(self) -> tuple[str, ...]:

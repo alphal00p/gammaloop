@@ -43,10 +43,27 @@ Derived, not typed in
   functionals is taken in record order, which matters only when more than one vertex is Grassmann odd.
 * :meth:`GraphRecord.superficial_degree`: ``omega(G) = 4 L + sum_v (dim_v - sum_legs dim) + sum_e (dim X_e + dim Y_e
   - 4)`` (mass dimension of the graph at ``d = 4``; for vertices of dimension 4 it is ``4 - sum_ext dim``).
+
+Flavour (:func:`flavour_pieces`)
+--------------------------------
+With flavour slots (``generations > 1``, :mod:`hepkit_renorm.flavour`) a graph stays multiplet level and its flavour
+dependence is a word in the flavour matrices, determined combinatorially from its vertices: every vertex value and
+propagator numerator is split into ``(flavour factor) x (flavour-free rest)``
+(:func:`~hepkit_renorm.flavour.split_flavour`); the flavour factors, with the flavour labels of the vertex legs
+renamed to those of the external legs or of the propagator ends they are joined to, multiply into a flavour tensor
+in the external flavour labels, which :meth:`~hepkit_renorm.flavour.FlavourAlgebra.structure` reads as a
+:class:`~hepkit_renorm.flavour.Structure` (open chains along the fermion lines from the ``fbar``-like to the
+``f``-like external legs, the order of the matrices fixed by the line; traces of closed fermion loops) and a number
+of closed identity loops (a factor ``N_f`` each: closed fermion loops without flavour matrices). The value of the
+graph is ``sum_pieces N_f^loops x (structure contracted with the external flavour vectors) x (value of the
+flavour-blind graph)``, where the flavour-blind graph has the rests as vertex values and propagator numerators and
+no flavour labels. A vertex with several flavour terms makes the graph a sum of pieces (one per choice); at one loop
+every vertex of ``S_0`` and ``Delta_1`` has one. A graph without flavour slots is its own single piece, unchanged.
 """
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -55,18 +72,23 @@ from symbolica import AtomType, Expression, S
 
 from . import tensors as tn
 from .fields import FieldTable
+from .flavour import FlavourAlgebra, Structure, flavour_role, split_flavour
 from .functional import Leg
 from .rules import PROPAGATOR_MOMENTUM, Propagator, VertexRule
+from .spec import Model
 
 __all__ = [
     "LOOP_MOMENTUM",
+    "NO_FLAVOUR",
     "End",
     "ExternalEnd",
+    "FlavourPiece",
     "GraphPropagator",
     "GraphRecord",
     "GraphVertex",
     "Momentum",
     "PropagatorEnd",
+    "flavour_pieces",
 ]
 
 LOOP_MOMENTUM = 900
@@ -348,3 +370,98 @@ class GraphRecord:
             if len(seen) != len(self.vertices):
                 return False
         return True
+
+
+# ---------------------------------------------------------------------------------------------- flavour
+_FLAVOUR_BASE = 70_000_000
+"""Label numbers of the flavour labels of propagator ends (``+ 2 e + side``) and of the internal flavour labels of
+vertex factors (``+ 10^7 + n``) in the flavour tensor of a graph (:func:`flavour_pieces`)."""
+
+
+NO_FLAVOUR = Structure(())
+"""The structure of a graph or piece without flavour labels (the factor 1)."""
+
+
+@dataclass(frozen=True)
+class FlavourPiece:
+    """One term of a graph's value in flavour (module docstring): ``N_f^identity_loops x structure x graph``, with
+    ``graph`` the flavour-blind record (no flavour labels; the legs of flavoured fields without their flavour
+    label, the last slot) and ``structure`` on the external flavour labels (start labels: the ``fbar``-like legs in
+    leg order, end labels: the ``f``-like legs, :func:`~hepkit_renorm.flavour.flavour_role`)."""
+
+    structure: Structure
+    identity_loops: int
+    graph: GraphRecord
+
+
+def _flavoured(table: FieldTable, name: str) -> bool:
+    slots = table[name].slots
+    return bool(slots) and slots[-1].space.kind == "flavour"
+
+
+def _blind_leg(table: FieldTable, leg: Leg) -> Leg:
+    return Leg(leg.field, leg.labels[:-1], leg.momentum) if _flavoured(table, leg.field) else leg
+
+
+def _flavour_terms(value: Expression) -> list[tuple[Expression, Expression]]:
+    """``(flavour factor, rest)`` terms of a value; a value whose only flavour factor is 1 is kept as it is."""
+    terms = split_flavour(value.expand())
+    if len(terms) == 1 and terms[0][0] == Expression.num(1):
+        return [(terms[0][0], value)]
+    return terms
+
+
+def flavour_pieces(graph: GraphRecord, model: Model) -> list[FlavourPiece]:
+    """The flavour pieces of a graph (module docstring), deterministic order; a graph without flavour slots is
+    one piece ``(NO_FLAVOUR, 0, graph)``."""
+    table = model.fields
+    if not any(_flavoured(table, leg.field) for vert in graph.vertices for leg in vert.legs):
+        return [FlavourPiece(NO_FLAVOUR, 0, graph)]
+    algebra = FlavourAlgebra(model)
+    space = tn.FLAVOUR(model.generations)
+    dummies = iter(range(_FLAVOUR_BASE + 10**7, _FLAVOUR_BASE + 2 * 10**7))
+
+    def end_label(e: int, side: int) -> Expression:
+        return space.label(_FLAVOUR_BASE + 2 * e + side)
+
+    def renamed(factor: Expression, mapping: dict[str, Expression]) -> Expression:
+        pairs = dict(mapping)
+        for lab in tn.labels_in(factor):
+            pairs.setdefault(lab.to_canonical_string(), space.label(next(dummies)))
+        return tn.rename(factor, pairs)
+
+    vertex_choices = []
+    for vert in graph.vertices:
+        mapping = {}
+        for leg, end in zip(vert.legs, vert.ends):
+            if _flavoured(table, leg.field):
+                target = (graph.legs[end.leg].labels[-1] if isinstance(end, ExternalEnd)
+                          else end_label(end.propagator, end.side))
+                mapping[leg.labels[-1].to_canonical_string()] = target
+        legs = tuple(_blind_leg(table, leg) for leg in vert.legs)
+        vertex_choices.append([(renamed(flav, mapping), GraphVertex(legs, rest, vert.ends, vert.outgoing,
+                                                                    vert.dimension, vert.order, vert.origin))
+                               for flav, rest in _flavour_terms(vert.value)])
+    propagator_choices = []
+    for e, prop in enumerate(graph.propagators):
+        mapping = {prop.labels[side][-1].to_canonical_string(): end_label(e, side)
+                   for side in (0, 1) if _flavoured(table, prop.fields[side])}
+        labels = tuple(labs[:-1] if _flavoured(table, f) else labs for f, labs in zip(prop.fields, prop.labels))
+        propagator_choices.append([(renamed(flav, mapping), GraphPropagator(prop.fields, labels, rest,
+                                                                            prop.denominators))
+                                   for flav, rest in _flavour_terms(prop.numerator)])
+    roles = [flavour_role(model, leg.field) for leg in graph.legs]
+    starts = [leg.labels[-1] for leg, r in zip(graph.legs, roles) if r == "start"]
+    ends = [leg.labels[-1] for leg, r in zip(graph.legs, roles) if r == "end"]
+    blind_legs = tuple(_blind_leg(table, leg) for leg in graph.legs)
+    out = []
+    for vs in itertools.product(*vertex_choices):
+        for ps in itertools.product(*propagator_choices):
+            factor = Expression.num(1)
+            for flav, _ in vs + ps:
+                factor = factor * flav
+            structure, loops = algebra.structure(factor, starts, ends)
+            blind = GraphRecord(blind_legs, tuple(v for _, v in vs), tuple(p for _, p in ps), graph.symmetry_factor,
+                                graph.name, graph.tags)
+            out.append(FlavourPiece(structure, loops, blind))
+    return out

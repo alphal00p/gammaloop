@@ -1,9 +1,12 @@
 """Command line: ``python -m hepkit_renorm SPEC [options]`` runs :func:`hepkit_renorm.driver.renormalise`.
 
-``SPEC`` is a specification file (``.toml``) or the name of a built-in specification (``sm_one_family``). The
-outputs (tree-level and renormalised model files, the order store, ``run_report.json`` / ``run_report.txt``) are
-written to ``--output``. The exit status is 0 when the run finished and every check passed, 1 when a check failed,
-2 when the run stopped with an error (the report says where).
+``SPEC`` is a specification file (``.toml``) or the name of a built-in specification (``sm_one_family``: the
+Standard Model with one family, the report; ``sm``: three families with general complex Yukawa matrices;
+``toy_flavour``: a two-generation U(1) toy). The outputs (tree-level and renormalised model files, the order store,
+the order data, ``run_report.json`` / ``run_report.txt`` and ``<name>_summary.txt``; with ``--mass-basis`` also the
+models in the mass basis) are written to ``--output``. The exit status is 0 when the run finished and every check
+passed, 1 when a check failed, 2 when the run stopped with an error (the report says where) or the options were
+refused before any computation.
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ import os
 import sys
 import time
 
-from .driver import OrderNotSupported, RunOptions, renormalise
+from .driver import OrderNotSupported, RunOptions, RunOptionsError, renormalise
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -36,6 +39,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--schema", choices=("v1", "v2"), default="v1", help="schema of the written models")
     ap.add_argument("--seed", type=int, default=0, help="seed of every random choice (default 0)")
     ap.add_argument("--name", default=None, help="base name of the output files (default: the model name)")
+    ap.add_argument("--mass-basis", action="store_true",
+                    help="also write the models with the flavour matrices in the mass basis (e.g. y_u, y_e diagonal, "
+                         "y_d = V_CKM diag; models with flavour matrices only)")
+    ap.add_argument("--reference", default=None,
+                    help="output directory of a finished run of the same specification with one generation: check "
+                         "the results on diagonal flavour matrices against it (models with flavour matrices only)")
     ap.add_argument("-q", "--quiet", action="store_true", help="no progress lines")
     args = ap.parse_args(argv)
     start = time.time()
@@ -47,10 +56,11 @@ def main(argv: list[str] | None = None) -> int:
                       processes=args.processes, normalisation=args.normalisation,
                       fermion_kinetic=args.fermion_kinetic, fallback=not args.no_fallback,
                       pole_identity=not args.no_pole_identity, cohomology=args.cohomology, schema=args.schema,
-                      seed=args.seed, name=args.name, log=None if args.quiet else log)
+                      seed=args.seed, name=args.name, mass_basis=args.mass_basis, reference=args.reference,
+                      log=None if args.quiet else log)
     try:
         result = renormalise(args.spec, opts)
-    except OrderNotSupported as exc:
+    except (OrderNotSupported, RunOptionsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except Exception as exc:   # noqa: BLE001 -- any failure: the report is written, say where it is

@@ -77,6 +77,15 @@ The one-loop back-end (:class:`OneLoopBackend`)
    head arrays of :class:`~hepkit_renorm.fingerprint.Fingerprinter`; the network of a combination of parts and a
    pairing is contracted exactly; closed spinor cycles are normalised to ``tr 1 = 4`` as in the fingerprints.
 
+Flavour
+-------
+Flavour stays out of the back-ends: the class results (:mod:`hepkit_renorm.class_results`) evaluate the flavour-blind
+pieces of a graph (:func:`~hepkit_renorm.graphs.flavour_pieces`) on flavour-blind samples
+(:func:`~hepkit_renorm.flavour.flavour_blind`) and contract the flavour structures themselves. A graph that still
+carries flavour labels is evaluated only if its flavour matrices are fixed by the fingerprinter's ``values``: then
+they are constant tensors in the flavour labels like the group tensors, and every flavour component is summed
+explicitly (the brute-force reference of the flavour pieces); per-sample matrices raise ``ValueError``.
+
 Higher loops
 ------------
 :class:`Laurent` keeps every ``(eta^r, eps^-k)`` coefficient and the loop order; :meth:`GraphRecord.loops`, the
@@ -90,7 +99,7 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import cached_property
 from typing import Protocol
@@ -273,7 +282,8 @@ def _connected_1pi(sub: Sequence[int], ends: Sequence[tuple[int, int]], verts: S
 # ---------------------------------------------------------------------------------------------- samples
 def embed_samples(samples: Samples, source: Fingerprinter, target: Fingerprinter) -> Samples:
     """The samples of ``source`` (dimension ``D``) in the larger dimension of ``target``: momenta and Lorentz
-    polarisations padded with zeros, spinor polarisations ``u -> u (x) e_0`` (module docstring)."""
+    polarisations padded with zeros, spinor polarisations ``u -> u (x) e_0`` (module docstring); the flavour data
+    of the samples are kept (the flavour slot is not touched)."""
     d_src, d_tgt = source.dimension, target.dimension
     if d_tgt == d_src:
         return samples
@@ -297,7 +307,7 @@ def embed_samples(samples: Samples, source: Fingerprinter, target: Fingerprinter
                 new[tuple(index)] = out
                 out = new
         pols.append(out)
-    return Samples(samples.legs, moms, tuple(pols))
+    return replace(samples, momenta=moms, polarisations=tuple(pols))
 
 
 # ---------------------------------------------------------------------------------------------- dense evaluation
@@ -472,6 +482,9 @@ class _Dense:
             elif kind == "mom":
                 ops.append((self.samples.momenta[data], [_BATCH] + keys))
                 batched = True
+            elif kind == "par":
+                raise ValueError(f"the flavour matrix {data} is per-sample data: evaluate the flavour-blind pieces "
+                                 "of the graph (graphs.flavour_pieces) or fix the matrix in the fingerprinter's values")
             else:
                 name, k, l_ = data
                 mask = {"sp": 1, "spbar": fp.rep.bar, "sphat": fp.rep.hat}[name]

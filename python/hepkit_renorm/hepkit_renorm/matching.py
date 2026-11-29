@@ -55,12 +55,22 @@ from symbolica import Expression
 
 from . import linalg
 from . import tensors as tn
-from .bases import BasisElement, OperatorBasis, SingularBasis, breaking_basis, counterterm_basis, singular_basis
+from .baction import _yukawa_class, yukawa_direction
+from .bases import (
+    BasisElement,
+    FlavourStructures,
+    OperatorBasis,
+    SingularBasis,
+    breaking_basis,
+    counterterm_basis,
+    singular_basis,
+)
 from .brst import BRST
 from .class_results import ClassComputer, physical_samples
 from .classes import _spinor_chirality, leg_classes
 from .exact import PrimeField, default_field
 from .fingerprint import Fingerprinter, Samples, is_zero
+from .flavour import FIELD_RENORMALISATION, Structure, flavour_role
 from .functional import Density, Derivation, FieldImage, LocalFunctional, Occurrence
 from .parametric import ParameterSpace, ParametricMatrix, Polynomial, evaluate_polynomial, parametric_rows, reconstruct
 from .spec import Model
@@ -80,6 +90,9 @@ __all__ = [
     "PoleIdentity",
     "RemainderResult",
     "SingularResult",
+    "anomalous_dimensions",
+    "beta_functions",
+    "constant_matrices",
     "evanescent_basis",
     "feynman_gauge",
     "field_directions",
@@ -247,13 +260,13 @@ class OrderContext:
     @property
     def Q(self) -> OperatorBasis:
         if self._Q is None:
-            self._Q = counterterm_basis(self.model)
+            self._Q = counterterm_basis(self.model, order=self.order)
         return self._Q
 
     @property
     def N(self) -> OperatorBasis:
         if self._N is None:
-            self._N = breaking_basis(self.model)
+            self._N = breaking_basis(self.model, order=self.order)
         return self._N
 
     @property
@@ -293,11 +306,43 @@ class OrderContext:
     def classes(self, ghost_number: int) -> list[tuple[str, ...]]:
         return [c.fields for c in leg_classes(self.model, ghost_number)]
 
+    @property
+    def flavour(self) -> FlavourStructures:
+        """The flavour structures of the order (:class:`~hepkit_renorm.bases.FlavourStructures`)."""
+        return self.cached(("flavour",), lambda: FlavourStructures(self.model, self.order))
+
+    def n_structures(self, leg_class) -> int:
+        """The dimension of the space of local functionals of a leg class (:class:`~hepkit_renorm.classes.
+        LegClass`) at this order: its Lorentz and group structures times its independent flavour structures."""
+        return leg_class.n_structures * self.flavour.count(leg_class.fields, 2 - len(leg_class.fields))
+
     def structure_counts(self, ghost_number: int) -> list[tuple[tuple[str, ...], int]]:
         """``(class, number of structures + margin)`` for every leg class of a ghost number: enough rows to
-        represent any functional of the class exactly."""
-        return self.cached(("counts", ghost_number), lambda: [(c.fields, c.n_structures + self.margin)
+        represent any functional of the class exactly (:meth:`n_structures`)."""
+        return self.cached(("counts", ghost_number), lambda: [(c.fields, self.n_structures(c) + self.margin)
                                                               for c in leg_classes(self.model, ghost_number)])
+
+    @property
+    def complex_parameters(self) -> bool:
+        """True if the model has a complex or matrix-valued parameter: coefficients are then reconstructed as complex
+        numbers (both embeddings of ``i``), and a real result is returned with real coefficients."""
+        return any(not p.real for p in self.model.parameters.values())
+
+    def reconstruct(self, prepare, supports: Sequence[Sequence[tuple[int, ...]]], *, max_primes: int = 6
+                    ) -> list[Polynomial]:
+        """:func:`~hepkit_renorm.parametric.reconstruct` with complex values for a model with complex parameters
+        (:attr:`complex_parameters`), each coefficient real (a ``Fraction``) where its imaginary part vanishes."""
+        if not self.complex_parameters:
+            return reconstruct(prepare, supports, self.space, max_primes=max_primes, seed=self.seed)
+        polys = reconstruct(prepare, supports, self.space, max_primes=max_primes, seed=self.seed, complex_values=True)
+        return [{e: (c if c[1] else c[0]) for e, c in poly.items()} for poly in polys]
+
+    def directions(self) -> list[Direction]:
+        """The derived field and parameter directions of the order (:func:`field_directions`,
+        :func:`parameter_directions`), built once."""
+        action = self.brst.action
+        return self.cached(("directions",), lambda: field_directions(self.model, action, order=self.order)
+                           + parameter_directions(self.model, action, order=self.order))
 
     def support(self, element: LocalFunctional) -> list[tuple[int, ...]]:
         """The support of the coefficient of ``element`` in an order-``l`` functional (grade ``2 l``, excess 0);
@@ -321,31 +366,110 @@ def _counts(elements: Sequence[BasisElement], classes: Sequence[tuple[str, ...]]
 # ---------------------------------------------------------------------------------------------- directions
 @dataclass(frozen=True)
 class Direction:
-    """A derived generator of closed directions: ``kind`` ``"field"`` (``O_Phi``, coefficient ``delta Z_Phi / 2``)
-    or ``"parameter"`` (``dS_0/dp``, coefficient ``delta p``); ``fields`` the fields it rescales (``+1``) and the
-    sources (``-1``)."""
+    """A derived generator of closed directions: ``kind`` ``"field"`` (``O_Phi[M]``, coefficient ``delta Z / 2``
+    along the hermitian matrix ``M``) or ``"parameter"`` (``dS_0/dp`` along ``T``, coefficient the component of
+    ``delta p``); ``fields`` the fields it rescales (``+1``) and the sources (``-1``).
+
+    Flavour (module docstring, 'Flavour'): ``constant`` is the renormalisation constant the direction belongs to
+    (``"Z[Q]"``, ``"d[y_u]"``), ``structure`` the flavour structure ``W`` (``None`` without flavour), ``part``
+    ``+1`` or ``-1`` (field: ``M = (W + W^dagger)/2`` or ``i (W - W^dagger)/2``; parameter: ``delta p = c W`` or
+    ``i c W``). Without flavour ``constant == name``, ``structure is None``, ``part == 1``."""
 
     name: str
     kind: str
     functional: LocalFunctional
     fields: tuple[tuple[str, int], ...] = ()
+    constant: str = ""
+    structure: Structure | None = None
+    part: int = 1
+
+    def __post_init__(self) -> None:
+        if not self.constant:
+            object.__setattr__(self, "constant", self.name)
 
 
-def _chiral_image(model: Model, name: str, labels: tuple[Expression, ...]) -> Density:
-    """``P_c Psi`` (``Psi Pbar_c`` for ``Psibar``) on the spinor slot, the field itself otherwise."""
+def _chiral_image(model: Model, name: str, labels: tuple[Expression, ...], factor: Expression | int = 1,
+                  slots: tuple[Expression, ...] | None = None) -> Density:
+    """``factor P_c Psi`` (``factor Psi Pbar_c`` for ``Psibar``) on the spinor slot, ``factor`` times the field
+    otherwise; the occurrence carries ``slots`` (default ``labels``; with flavour the image has a new flavour
+    label)."""
     fi = model.fields[name]
+    slots = labels if slots is None else slots
     spin = [k for k, s in enumerate(fi.slots) if s.space.kind == "spinor"]
     if fi.kind not in ("fermion", "fermion_bar") or not spin:
-        return Density.monomial(model.fields, 1, Occurrence(name, labels))
+        return Density.monomial(model.fields, factor, Occurrence(name, slots))
     k = spin[0]
     inner = tn.fresh(tn.SPINOR)
     proj = tn.PL if _spinor_chirality(model, fi) == "L" else tn.PR
-    slots = labels[:k] + (inner,) + labels[k + 1:]
+    slots = slots[:k] + (inner,) + slots[k + 1:]
     coeff = proj(labels[k], inner) if fi.kind == "fermion" else proj(inner, labels[k])
-    return Density.monomial(model.fields, coeff, Occurrence(name, slots))
+    return Density.monomial(model.fields, coeff * factor, Occurrence(name, slots))
 
 
-def field_directions(model: Model, action: LocalFunctional) -> list[Direction]:
+def _hermitian_combinations(structures: Sequence[Structure]) -> list[tuple[Structure, int]]:
+    """``(W, +1)`` for ``(W + W^dagger)/2`` and ``(W, -1)`` for ``i (W - W^dagger)/2`` over the pairs ``{W,
+    W^dagger}`` of a conjugation-closed list (a self-conjugate ``W`` once, with ``+1``), in list order."""
+    out: list[tuple[Structure, int]] = []
+    seen: set[Structure] = set()
+    for w in structures:
+        if w in seen:
+            continue
+        conj = w.conjugate()
+        seen.update({w, conj})
+        out.append((w, 1))
+        if conj != w:
+            out.append((w, -1))
+    return out
+
+
+def _matrix_factor(flavour: FlavourStructures, structure: Structure, part: int, start: Expression,
+                   end: Expression) -> Expression:
+    """The tensor ``M_{start end}`` of the hermitian matrix ``(W + W^dagger)/2`` (``part = 1``; ``W`` if
+    self-conjugate) or ``i (W - W^dagger)/2`` (``part = -1``)."""
+    w = flavour.expression(structure, [start], [end])
+    conj = structure.conjugate()
+    if conj == structure:
+        return w
+    wd = flavour.expression(conj, [start], [end])
+    half = Expression.num(1) / 2
+    return ((w + wd) * half if part == 1 else tn.I * (w - wd) * half).expand()
+
+
+def _field_image(model: Model, flavour: FlavourStructures, action: LocalFunctional, members: Sequence[str],
+                 inverse: Sequence[str], structure: Structure | None, part: int) -> LocalFunctional:
+    """``O[M] = int (M Phi dS_0/dPhi + ...)``: every member ``Phi -> M Phi`` (``Phibar -> Phibar M`` for a leg that
+    transforms like ``fbar``, :func:`~hepkit_renorm.flavour.flavour_role`), the ``inverse`` fields (sources,
+    antighost, auxiliary field) ``-M``; ``structure is None``: ``M = 1`` (no flavour slot or one generation)."""
+    images = {}
+    for sign, names in ((1, members), (-1, inverse)):
+        for name in names:
+            labels = model.slot_labels(name)
+            role = flavour_role(model, name) if structure is not None else None
+            if role is None:
+                factor, slots = Expression.num(sign), labels
+            else:
+                a, b = labels[-1], tn.fresh(tn.FLAVOUR(model.generations))
+                start, end = (a, b) if role == "end" else (b, a)
+                factor, slots = sign * _matrix_factor(flavour, structure, part, start, end), labels[:-1] + (b,)
+            if sign == 1:
+                images[name] = FieldImage(labels, _chiral_image(model, name, labels, factor, slots))
+            else:
+                images[name] = FieldImage(labels, Density.monomial(model.fields, factor, Occurrence(name, slots)))
+    return LocalFunctional.integrate(Derivation(0, images)(action))
+
+
+def _by_degree_list(structures: Mapping[int, Sequence[Structure]]) -> list[Structure]:
+    return [w for k in sorted(structures) for w in structures[k]]
+
+
+def _suffix(structure: Structure | None, part: int) -> str:
+    """The name suffix of a direction along a structure (none for the trivial structure, as basis names)."""
+    if structure is None or not structure.degree:
+        return ""
+    return f"{{{'i ' if part == -1 else ''}{structure}}}"
+
+
+def field_directions(model: Model, action: LocalFunctional, *, order: int = 1) -> list[Direction]:
     """``O_Phi = int (Phi dS_0/dPhi - Phi^* dS_0/dPhi^*)`` for every field multiplet that is renormalised: the
     gauge field and the ghost of each factor, every fermion multiplet (physical chirality, field and conjugate)
     and every scalar multiplet (field and conjugate), each with its BRST source (report eq:sts-bare); the
@@ -353,7 +477,16 @@ def field_directions(model: Model, action: LocalFunctional) -> list[Direction]:
     the shifted source ``rhotilde = rho + d omegabar`` scales as a whole (the gauge-fixing parameter is not
     rescaled: its classes with auxiliary legs are never compared). In ``d`` dimensions a fermion direction
     also contains the evanescent kinetic term ``psibar dhat chi + chibar dhat psi``, which the counterterm does not
-    contain (the sterile partner is not rescaled); the directions are compared in four dimensions."""
+    contain (the sterile partner is not rescaled); the directions are compared in four dimensions.
+
+    Flavour (``order``: the loop order that bounds the structures): a flavoured multiplet ``f`` has one direction
+    ``O_f[M]`` per hermitian matrix ``M`` of :func:`_hermitian_combinations` over the independent structures from
+    ``f`` to ``f`` (:class:`~hepkit_renorm.bases.FlavourStructures`; ``Z_f`` hermitian,
+    :data:`~hepkit_renorm.flavour.FIELD_RENORMALISATION`), ``f -> (1 + M/2) f``, ``fbar -> fbar (1 + M/2)``,
+    sources inversely; every other multiplet has its direction times each trace structure that its grade allows."""
+    if FIELD_RENORMALISATION != "hermitian":
+        raise NotImplementedError(f"field renormalisation convention {FIELD_RENORMALISATION!r}")
+    flavour = FlavourStructures(model, order)
     groups: dict[str, list[str]] = {}
     partners: dict[str, list[str]] = {}
     for name, fi in model.fields.items():
@@ -365,27 +498,43 @@ def field_directions(model: Model, action: LocalFunctional) -> list[Direction]:
             partners.setdefault(fi.factor, []).append(name)
     out = []
     for key, members in groups.items():
-        images, signed = {}, []
         inverse = [model.fields[n].source for n in members if model.fields[n].source is not None]
         if model.fields[members[0]].kind == "gauge":
             inverse += partners.get(model.fields[members[0]].factor, [])   # rhotilde = rho + d omegabar scales as rho
-        for name in members:
-            labels = model.slot_labels(name)
-            images[name] = FieldImage(labels, _chiral_image(model, name, labels))
-            signed.append((name, 1))
-        for name in inverse:
-            sl = model.slot_labels(name)
-            images[name] = FieldImage(sl, Density.monomial(model.fields, -1, Occurrence(name, sl)))
-            signed.append((name, -1))
-        image = LocalFunctional.integrate(Derivation(0, images)(action))
-        if not image.is_zero():
-            out.append(Direction(f"Z[{key}]", "field", image, tuple(signed)))
+        signed = tuple((n, 1) for n in members) + tuple((n, -1) for n in inverse)
+        name = f"Z[{key}]"
+        image = _field_image(model, flavour, action, members, inverse, None, 1)
+        if image.is_zero():
+            continue
+        if not flavour.active:
+            out.append(Direction(name, "field", image, signed))
+            continue
+        grade = flavour.grade(image)
+        if any(flavour_role(model, n) for n in members):
+            pair = tuple(sorted(members, key=model.fields.order))
+            ws = _by_degree_list(flavour.by_degree(pair, grade))
+            for w, part in _hermitian_combinations(ws):
+                f = _field_image(model, flavour, action, members, inverse, w, part)
+                out.append(Direction(name + _suffix(w, part), "field", f, signed, name, w, part))
+        else:
+            for k, ws in sorted(flavour.by_degree((), grade).items()):
+                for w in ws:
+                    f = image if not k else LocalFunctional.integrate(image.scale(flavour.expression(w, (), ())))
+                    out.append(Direction(name + _suffix(w, 1), "field", f, signed, name, w, 1))
     return out
 
 
-def parameter_directions(model: Model, action: LocalFunctional) -> list[Direction]:
+def parameter_directions(model: Model, action: LocalFunctional, *, order: int = 1) -> list[Direction]:
     """``dS_0/dp`` for every coupling and real parameter except the gauge-fixing parameter (the coefficient is
-    ``delta p``; the gauge fixing is not renormalised)."""
+    ``delta p``; the gauge fixing is not renormalised).
+
+    Flavour (``order`` bounds the structures): a real scalar parameter has ``dS_0/dp x T`` for each trace
+    structure ``T`` its grade allows (``delta p = sum_T c_T T``); a flavour matrix ``y`` has, for each independent
+    structure ``T`` from its row to its column multiplet, the directions ``T . dS_0/dy + h.c.`` (``part = 1``) and
+    ``i T . dS_0/dy + h.c.`` (``part = -1``) of :func:`~hepkit_renorm.baction.yukawa_direction` (``delta y =
+    sum_T (a_T + i b_T) T``); a complex scalar parameter (one generation) has ``y dS_0/dy + h.c.`` and ``i y
+    dS_0/dy + h.c.`` (``delta y = (a + i b) y``, structure ``None``)."""
+    flavour = FlavourStructures(model, order)
     out = []
     names = [f.coupling for f in model.factors.values()] + [n for n, p in model.parameters.items() if p.real]
     for name in names:
@@ -393,8 +542,30 @@ def parameter_directions(model: Model, action: LocalFunctional) -> list[Directio
             continue
         sym = model.param(name)
         deriv = LocalFunctional.integrate(action.map_coefficients(lambda c, s=sym: c.derivative(s).expand()))
-        if not deriv.is_zero():
+        if deriv.is_zero():
+            continue
+        if not flavour.active:
             out.append(Direction(f"d[{name}]", "parameter", deriv))
+            continue
+        for k, ws in sorted(flavour.by_degree((), flavour.grade(deriv)).items()):
+            for w in ws:
+                f = deriv if not k else LocalFunctional.integrate(deriv.scale(flavour.expression(w, (), ())))
+                out.append(Direction(f"d[{name}]" + _suffix(w, 1), "parameter", f, (), f"d[{name}]", w, 1))
+    for name, par in model.parameters.items():
+        if model.is_matrix(name):
+            cls = _yukawa_class(model, name)
+            ws = _by_degree_list(flavour.by_degree(cls, 2 - len(cls)))
+            for w in ws:
+                for part in (1, -1):
+                    f = yukawa_direction(model, action, name, w, phase=part == -1)
+                    out.append(Direction(f"d[{name}]{{{'i ' if part == -1 else ''}{w}}}", "parameter", f, (),
+                                         f"d[{name}]", w, part))
+        elif not par.real:
+            for part in (1, -1):
+                f = yukawa_direction(model, action, name, phase=part == -1)
+                if not f.is_zero():
+                    out.append(Direction(f"d[{name}]{{{'i ' if part == -1 else ''}{name}}}", "parameter", f, (),
+                                         f"d[{name}]", None, part))
     return out
 
 
@@ -432,6 +603,87 @@ class SingularResult:
     def relative(self, name: str) -> Expression:
         """``delta p / p`` for a parameter (the report's ``delta Z_{c_r}`` for a gauge coupling)."""
         return (self.context.space.expression(self.constants[f"d[{name}]"]) / self.context.model.param(name)).expand()
+
+    def matrices(self) -> dict[str, dict[str, Polynomial]]:
+        """The renormalisation constants as flavour tensors: ``{constant: {structure: coefficient}}`` with
+        ``constant = sum_W coefficient_W W`` (module docstring, 'Flavour'): ``Z[f]`` the hermitian ``delta Z_f``,
+        ``d[y]`` the complex ``delta y`` of a matrix, ``d[p]`` a scalar parameter with its trace copies. Keys are
+        ``str(W)`` (``"1"`` for the trivial structure and without flavour; the parameter's name for a complex scalar
+        parameter, ``delta y = c y``); coefficients are polynomials, complex (``(re, im)``) where the imaginary
+        part is non-zero. Without flavour every constant is ``{"1": constants[name]}``."""
+        return constant_matrices(self.directions, self.constants)
+
+
+_Complex = tuple[Fraction, Fraction]
+
+
+def _structure_key(structure: Structure | None, fallback: str = "1") -> str:
+    return fallback if structure is None or not structure.degree else str(structure)
+
+
+def constant_matrices(directions: Sequence[Direction], constants: Mapping[str, Polynomial]
+                      ) -> dict[str, dict[str, Polynomial]]:
+    """:meth:`SingularResult.matrices` for given directions and their coefficients (``constants[direction.name]``:
+    ``delta Z`` along ``M`` for a field direction, the real coefficient for a parameter direction)."""
+    half = Fraction(1, 2)
+    acc: dict[str, dict[str, dict[tuple[int, ...], _Complex]]] = {}
+
+    def add(constant: str, key: str, poly: Polynomial, factor: _Complex) -> None:
+        target = acc.setdefault(constant, {}).setdefault(key, {})
+        for e, c in poly.items():
+            re, im = c if isinstance(c, tuple) else (Fraction(c), Fraction(0))
+            value = (re * factor[0] - im * factor[1], re * factor[1] + im * factor[0])
+            old = target.get(e, (Fraction(0), Fraction(0)))
+            target[e] = (old[0] + value[0], old[1] + value[1])
+
+    for d in directions:
+        acc.setdefault(d.constant, {})
+        poly = constants.get(d.name, {})
+        w = d.structure
+        if d.kind == "parameter" and w is None and d.name != d.constant:     # complex scalar: delta y = c y
+            fallback = d.constant[2:-1]
+            add(d.constant, fallback, poly, (Fraction(1), Fraction(0)) if d.part == 1 else (Fraction(0), Fraction(1)))
+        elif d.kind == "parameter" or w is None or w.conjugate() == w:
+            add(d.constant, _structure_key(w), poly, (Fraction(1), Fraction(0)) if d.part == 1 else
+                (Fraction(0), Fraction(1)))
+        else:                                   # (W + W^dag)/2 or i (W - W^dag)/2
+            wd = w.conjugate()
+            if d.part == 1:
+                add(d.constant, _structure_key(w), poly, (half, Fraction(0)))
+                add(d.constant, _structure_key(wd), poly, (half, Fraction(0)))
+            else:
+                add(d.constant, _structure_key(w), poly, (Fraction(0), half))
+                add(d.constant, _structure_key(wd), poly, (Fraction(0), -half))
+    out: dict[str, dict[str, Polynomial]] = {}
+    for constant, per in acc.items():
+        out[constant] = {}
+        for key, poly in per.items():
+            clean: Polynomial = {e: (c if c[1] else c[0]) for e, c in poly.items() if c != (0, 0)}
+            if clean:
+                out[constant][key] = clean
+    return out
+
+
+def beta_functions(singular: SingularResult) -> dict[str, dict[str, Polynomial]]:
+    """``beta_p = mu dp/dmu`` at order ``l`` in units of ``(1/(16 pi^2))^l``: ``2 l delta p`` (leading pole, Euler
+    homogeneity of the loop weight), per parameter as a flavour tensor (:meth:`SingularResult.matrices`; a matrix
+    ``beta_y = sum_W beta_W W``)."""
+    return _scaled_constants(singular, "d[", 2 * singular.context.order)
+
+
+def anomalous_dimensions(singular: SingularResult) -> dict[str, dict[str, Polynomial]]:
+    """``gamma_Phi = (1/2) mu d ln Z_Phi / d mu`` at order ``l`` in units of ``(1/(16 pi^2))^l``: ``-l delta
+    Z_Phi``, per field multiplet as a (hermitian) flavour tensor (:meth:`SingularResult.matrices`)."""
+    return _scaled_constants(singular, "Z[", -singular.context.order)
+
+
+def _scaled_constants(singular: SingularResult, prefix: str, factor: int) -> dict[str, dict[str, Polynomial]]:
+    out = {}
+    for name, per in singular.matrices().items():
+        if name.startswith(prefix):
+            out[name[2:-1]] = {k: {e: ((c[0] * factor, c[1] * factor) if isinstance(c, tuple) else c * factor)
+                                   for e, c in poly.items()} for k, poly in per.items()}
+    return out
 
 
 def _combine(ctx: OrderContext, elements: Sequence[BasisElement], coefficients: Mapping[str, Polynomial],
@@ -471,7 +723,7 @@ def match_singular(ctx: OrderContext, data: ClassData, *, dimensions: Sequence[i
     elements = sing.elements
     Q = ctx.Q
     nq = len(Q)
-    directions = field_directions(model, ctx.brst.action) + parameter_directions(model, ctx.brst.action)
+    directions = ctx.directions()
     classes0 = ctx.classes(0)
     counts = _counts(elements, classes0, ctx.margin)
     counts1 = ctx.structure_counts(1)
@@ -523,7 +775,7 @@ def match_singular(ctx: OrderContext, data: ClassData, *, dimensions: Sequence[i
         return evaluate
 
     supports = [ctx.support(e.functional) for e in elements] + [ctx.support(d.functional) for d in directions]
-    polys = reconstruct(prepare, supports, space, max_primes=max_primes, seed=ctx.seed)
+    polys = ctx.reconstruct(prepare, supports, max_primes=max_primes)
     coeffs = {e.name: polys[k] for k, e in enumerate(elements)}
     constants = {d.name: polys[len(elements) + k] for k, d in enumerate(directions)}
     four = {e.name: coeffs[e.name] for e in Q.elements}
@@ -645,7 +897,7 @@ def _closure_rows(ctx: OrderContext, fp: Fingerprinter, full: bool):
     for img in images:
         for c in img.leg_classes():
             touching[c] = touching.get(c, 0) + 1
-    counts = [(c.fields, min(c.n_structures, touching[c.fields]) + ctx.margin if full else 2)
+    counts = [(c.fields, min(ctx.n_structures(c), touching[c.fields]) + ctx.margin if full else 2)
               for c in leg_classes(ctx.model, 2) if c.fields in touching]
     return ctx.rows(fp, images, ctx.blocks(fp, counts, salt=29))
 

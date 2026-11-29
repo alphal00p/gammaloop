@@ -1,9 +1,9 @@
 """Model files in the native FeynKit format version 2 (``WriterOptions(schema="v2")``) and the generator route
 without workarounds.
 
-Default: the native fields of the tree model and of a toy counterterm (no HepKIT needed); the v1 files written
-from the stored stage-A order store are byte-identical to stage A; the driver's ``--schema v2`` file of chiral QED
-carries the operator coefficients. With a HepKIT wheel that reads format version 2 (built from this branch;
+Default: the native fields of the tree model and of a toy counterterm (no HepKIT needed; the byte identity of
+the v1 files with stage A is ``test_output_flavour.py::test_one_generation_files_are_identical_to_stage_a``); the
+driver's ``--schema v2`` file of chiral QED carries the operator coefficients. With a HepKIT wheel that reads format version 2 (built from this branch;
 skipped with a message on the PyPI release): loading and the canonical round trip, the reverse map from the
 extension block, the generator route on a selection of classes covering every sector (diagram sets, every
 component diagram's Wick sign against the package's, symmetry factors by orbit-stabilizer), a negative control
@@ -234,40 +234,6 @@ def test_counterterm_entry_native(sm, toy):
     assert d["extensions"]["hepkit_renorm"]["operators"]["Toy1"] == {"laurent_powers": [-1], "coefficient": "g'^3/7"}
     with pytest.raises(KeyError, match="not written"):
         write_model(sm, store, WriterOptions(schema="v2", substitutions=feynman_gauge(sm), operators={"X": {}}))
-
-
-_REGRESSION = """
-import gzip, hashlib, json, sys
-from hepkit_renorm import builtin_model
-from hepkit_renorm.brst import BRST
-from hepkit_renorm.orders import counterterm_model
-from hepkit_renorm.output import tree_model
-from hepkit_renorm.store import OrderStore
-sm = builtin_model("sm_one_family")
-tree = tree_model(sm, brst=BRST(sm))
-store = OrderStore.from_json(sm, gzip.open(sys.argv[1]).read().decode())
-ren = counterterm_model(sm, store)
-print(json.dumps({k: hashlib.sha256(w.json_string().encode()).hexdigest() for k, w in
-                  (("sm_one_family_tree.json", tree), ("sm_one_family_renormalised.json", ren))}))
-"""
-
-
-@pytest.mark.requires_licence
-def test_v1_files_are_identical_to_stage_a():
-    """v1 stays unchanged: in a fresh process (the driver's symbol order), the tree file from the specification and
-    the renormalised file from the stored order store have the sha256 of the stage-A run."""
-    golden = json.loads((DATA / "stage_a_one_family_outputs.json").read_text())["files"]
-    package = Path(__file__).parent.parent
-    out = subprocess.run(
-        [sys.executable, "-c", _REGRESSION, str(DATA / "sm_one_family_store.json.gz")],
-        cwd=package,
-        env=dict(os.environ, PYTHONPATH=str(package)),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    digests = json.loads(out.stdout.strip().splitlines()[-1])
-    assert digests == {k: golden[k]["sha256"] for k in digests}
 
 
 # ---------------------------------------------------------------------------------------------- with a v2 reader

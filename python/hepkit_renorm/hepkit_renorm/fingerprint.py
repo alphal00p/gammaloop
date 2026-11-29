@@ -41,11 +41,23 @@ Explicit components (binding conventions, those of the stand-alone engines ``st/
   ``i -> i_sign * field.i`` and the fixed square roots of :mod:`hepkit_renorm.groups`. With ``i_sign = -1`` every
   ``i`` (numbers, Dirac matrices, generators: ``T -> T^T``) is replaced by ``-i``: on the same samples this gives the
   Galois-conjugate value, from which :func:`hepkit_renorm.linalg.split_gaussian` extracts real and imaginary parts.
-* Parameters (couplings, masses, ``xi``, flavour matrices) take deterministic random non-zero values unless given;
-  ``conj(y)`` of a complex parameter is an independent variable (polynomial identities in ``y, ybar``).
+* Scalar parameters (couplings, masses, ``xi``, complex scalars) take deterministic random non-zero values unless
+  given; ``conj(y)`` of a complex parameter is an independent variable (polynomial identities in ``y, ybar``).
+* Flavour (``generations = N_f > 1``; :mod:`hepkit_renorm.flavour`). Flavour matrices ``y`` and their conjugates
+  ``conj(y)`` are *sample data*, like momenta and polarisations: every sample carries its own random matrices
+  (``Samples.parameters``, independent for ``y`` and ``conj(y)``), unless a matrix is given in ``values`` (then
+  it is the same for all samples). Linear relations decided on fingerprints are therefore relations with
+  coefficients that do not depend on the matrices: a flavour structure such as ``Tr(y y^dagger) y`` is independent
+  of ``y``, and identities of ``N_f x N_f`` matrices (Cayley-Hamilton) are found as relations. The polarisation of
+  a leg with a flavour slot is a product ``rest x phi`` of a random tensor over its other slots and a random
+  flavour vector ``phi`` (``Samples.flavours``): vertex functions are linear in each polarisation and product
+  tensors span the tensor space, so the zero test and ranks are unchanged, and a flavour-blind evaluation of the
+  ``rest`` part can be multiplied by the flavour factor (:meth:`Samples.factor`). With ``N_f = 1`` nothing of this
+  exists and the samples are those of a model without flavour.
 
 Samples are deterministic: sample ``j`` of a class depends only on ``(seed, class, salt, j, p, D)``, so a shorter
-fingerprint is a prefix of a longer one, and the samples do not depend on ``i_sign`` or on the parameter values.
+fingerprint is a prefix of a longer one, and the samples do not depend on ``i_sign`` or on the parameter values; its
+flavour matrices depend on ``(seed, class, salt, j, p)`` only (the same in every dimension ``D``).
 Exactness: every number is exact; a relation that holds on the samples holds identically with probability at least
 ``1 - deg/p`` per sample (Schwartz-Zippel), with ``deg`` the polynomial degree in the random data.
 """
@@ -56,7 +68,7 @@ import hashlib
 import itertools
 import weakref
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import cached_property
 
@@ -254,16 +266,38 @@ class Samples:
 
     ``legs``: the legs (fields, free labels, momentum numbers); ``momenta[k]``: ``(n, D)`` contravariant components
     of the momentum number ``k``; ``polarisations[j]``: ``(n, *slot dims)`` components of leg ``j`` (slot order of the
-    field). All entries are elements of ``GF(p)``.
+    field). ``parameters``: per-sample values ``(n, N_f, N_f)`` of the flavour matrices, keyed like the
+    fingerprinter's values (the parameter's symbol name, ``"symbolica::conj:<symbol name>"`` for its conjugate);
+    ``flavours[j]``: ``(n, N_f)`` flavour factor of ``polarisations[j]`` (``polarisations[j] = rest x flavours[j]``,
+    flavour slot last) or ``None`` (not factorised, or no flavour slot); both are empty without flavour. All entries
+    are elements of ``GF(p)``. Derived samples (other polarisations or momenta) are made with
+    ``dataclasses.replace`` so that the flavour data are kept; a change of the flavour slot must also replace
+    ``flavours`` (or set the entry to ``None``).
     """
 
     legs: tuple[Leg, ...]
     momenta: Mapping[int, np.ndarray]
     polarisations: tuple[np.ndarray, ...]
+    parameters: Mapping[str, np.ndarray] = field(default_factory=dict)
+    flavours: tuple[np.ndarray | None, ...] = ()
 
     @property
     def n(self) -> int:
         return self.polarisations[0].shape[0] if self.polarisations else next(iter(self.momenta.values())).shape[0]
+
+    def factor(self, j: int, p: int) -> tuple[np.ndarray, np.ndarray]:
+        """``(rest, phi)`` with ``polarisations[j] = rest x phi``: the polarisation of leg ``j`` without its flavour
+        slot, ``(n, *other slot dims)``, and the flavour vectors ``(n, N_f)`` (exact division in ``GF(p)``)."""
+        phi = self.flavours[j] if j < len(self.flavours) else None
+        if phi is None:
+            raise ValueError(f"the polarisation of leg {j} is not a flavour product")
+        pol = np.asarray(self.polarisations[j], dtype=object)
+        idx = np.argmax(np.asarray(phi) != 0, axis=1)                         # a non-zero component per sample
+        rows = np.arange(pol.shape[0])
+        pivot = np.asarray(phi, dtype=object)[rows, idx]
+        inv = np.array([pow(int(x), p - 2, p) for x in pivot], dtype=object)
+        rest = np.moveaxis(pol, -1, 0)[idx, rows] * inv.reshape((-1,) + (1,) * (pol.ndim - 2)) % p
+        return rest.astype(np.int64), np.asarray(phi, dtype=np.int64)
 
 
 @dataclass(frozen=True)
@@ -291,9 +325,10 @@ class FingerprintMatrix:
 # ---------------------------------------------------------------------------------------------- compiled terms
 @dataclass(frozen=True)
 class _Operand:
-    kind: str                     # const | pol | mom | sp
+    kind: str                     # const | pol | mom | sp | par
     letters: str
-    data: object = None           # array (const), leg index (pol), momentum number (mom), (kind, k, l) (sp)
+    data: object = None           # array (const), leg index (pol), momentum number (mom), (kind, k, l) (sp),
+    #                               value key of a per-sample flavour matrix (par)
 
 
 @dataclass(frozen=True)
@@ -318,7 +353,8 @@ class Fingerprinter:
     values:
         parameter values overriding the random ones: ``{name: value}`` with the specification's parameter and
         coupling names, ``"conj:<name>"`` for the conjugate of a complex parameter, and ``numpy`` arrays
-        ``(N_f, N_f)`` for flavour matrices; scalars are ints / ``Fraction`` (images are taken).
+        ``(N_f, N_f)`` for flavour matrices (then the same matrix in every sample instead of random per-sample
+        matrices); scalars are ints / ``Fraction`` (images are taken).
     i_sign:
         embedding of ``i`` (``+1`` or ``-1``).
     """
@@ -329,6 +365,7 @@ class Fingerprinter:
         self.rep = Representation(field or default_field(), dimension, i_sign)
         self.seed = seed
         self._overrides = dict(values or {})
+        self._matrices = self._matrix_keys()
         self._values = self._parameter_values(self._overrides)
         self._cache: dict[tuple, list[_Term]] = {}
         self._splits: dict[int, tuple[weakref.ref, dict[tuple[str, ...], LocalFunctional]]] = {}
@@ -351,6 +388,50 @@ class Fingerprinter:
                              i_sign=self.rep.i_sign if i_sign is None else i_sign)
 
     # ------------------------------------------------------------------ parameters
+    def _matrix_keys(self) -> dict[str, str]:
+        """``{value key: override name}`` of the flavour matrices and their conjugates (module docstring)."""
+        out = {}
+        for name in self.model.flavour_matrices:
+            sym = self.model.param(name).get_name()
+            out[sym] = name
+            if not self.model.parameters[name].real:
+                out[f"{_CONJ}:{sym}"] = f"conj:{name}"
+        return out
+
+    @property
+    def per_sample_matrices(self) -> list[str]:
+        """Value keys of the flavour matrices that are sample data (not fixed by ``values``)."""
+        return [k for k, name in self._matrices.items() if name not in self._overrides]
+
+    def matrix_key(self, name: str, conjugate: bool = False) -> str:
+        """The value key of the flavour matrix ``name`` (or of its conjugate) in ``Samples.parameters``."""
+        sym = self.model.param(name).get_name()
+        key = f"{_CONJ}:{sym}" if conjugate else sym
+        if key not in self._matrices:
+            raise KeyError(f"{name} (conjugate={conjugate}) is not a flavour matrix of the model")
+        return key
+
+    def matrix_values(self, name: str, conjugate: bool, samples: Samples) -> np.ndarray:
+        """``(n, N_f, N_f)`` values of ``y(i, j)`` (``conj(y(i, j))`` if ``conjugate``) on the samples: per-sample
+        data, or the matrix fixed by ``values`` repeated."""
+        key = self.matrix_key(name, conjugate)
+        if key in self._values:
+            return np.broadcast_to(np.asarray(self._values[key], dtype=np.int64), (samples.n,) + self._values[key].shape)
+        if key not in samples.parameters:
+            raise KeyError(f"the samples carry no values of the flavour matrix {key}")
+        return np.asarray(samples.parameters[key], dtype=np.int64)
+
+    def _sample_matrices(self, leg_class: tuple[str, ...], salt: int, n: int) -> dict[str, np.ndarray]:
+        nf, p = self.model.generations, self.field.p
+        out = {}
+        for key in self.per_sample_matrices:
+            vals = np.zeros((n, nf, nf), dtype=np.int64)
+            for j in range(n):
+                vals[j] = _rng("matrix", self.seed, leg_class, salt, j, p, key).integers(0, p, size=(nf, nf),
+                                                                                         dtype=np.int64)
+            out[key] = vals
+        return out
+
     def _parameter_values(self, overrides: Mapping[str, object]) -> dict[str, object]:
         m, F = self.model, self.field
         names = [f.coupling for f in m.factors.values()] + list(m.parameters)
@@ -358,22 +439,22 @@ class Fingerprinter:
         if unknown:
             raise KeyError(f"unknown parameters {sorted(unknown)}")
         out: dict[str, object] = {tn.d.get_name(): self.dimension % F.p}
-        nf = m.generations
         for name in names:
             par = m.parameters.get(name)
-            matrix = par is not None and par.flavour and nf > 1
+            matrix = m.is_matrix(name)
             keys = [name] + ([] if par is None or par.real else [f"conj:{name}"])
             for key in keys:
-                shape = (nf, nf) if matrix else ()
+                sym = m.param(name).get_name()
+                vkey = sym if key == name else f"{_CONJ}:{sym}"
                 if key in overrides:
                     v = overrides[key]
                     val = (np.vectorize(lambda x: F(x), otypes=[object])(np.asarray(v, dtype=object)).astype(np.int64)
                            if matrix else F(v))
+                elif matrix:
+                    continue                                    # per-sample data (Samples.parameters)
                 else:
-                    r = _rng("parameter", self.seed, key, F.p).integers(1, F.p, size=shape, dtype=np.int64)
-                    val = r if matrix else int(r)
-                sym = m.param(name).get_name()
-                out[sym if key == name else f"{_CONJ}:{sym}"] = val
+                    val = int(_rng("parameter", self.seed, key, F.p).integers(1, F.p, size=(), dtype=np.int64))
+                out[vkey] = val
         return out
 
     # ------------------------------------------------------------------ samples
@@ -395,26 +476,42 @@ class Fingerprinter:
         """The standard legs of a class (:func:`~hepkit_renorm.functional.standard_legs`)."""
         return standard_legs(self.model.fields, list(leg_class))
 
+    def _flavour_slot(self, field_name: str) -> bool:
+        slots = self.model.fields[field_name].slots
+        return bool(slots) and slots[-1].space.kind == "flavour"
+
     def samples(self, leg_class: Sequence[str], n: int, salt: int = 0) -> Samples:
-        """``n`` random samples of a class: momenta with ``sum p = 0``, polarisations uniform in ``GF(p)``."""
+        """``n`` random samples of a class: momenta with ``sum p = 0``, polarisations uniform in ``GF(p)`` (flavour
+        products ``rest x phi`` on legs with a flavour slot) and the per-sample flavour matrices."""
         legs = self.legs(leg_class)
         p, D = self.field.p, self.dimension
         cls = tuple(leg_class)
         moms = np.zeros((n, len(legs), D), dtype=np.int64)
         pols = [np.zeros((n,) + self.slot_dims(leg.field), dtype=np.int64) for leg in legs]
+        flav = [np.zeros((n, self.model.generations), dtype=np.int64) if self._flavour_slot(leg.field) else None
+                for leg in legs]
         for j in range(n):
             rng = _rng("sample", self.seed, cls, salt, j, p, D)
             moms[j, :-1] = rng.integers(0, p, size=(len(legs) - 1, D), dtype=np.int64)
             moms[j, -1] = (-moms[j, :-1].sum(axis=0)) % p
             for k, pol in enumerate(pols):
-                pol[j] = rng.integers(0, p, size=pol.shape[1:], dtype=np.int64)
-        return Samples(tuple(legs), {leg.momentum: moms[:, k] for k, leg in enumerate(legs)}, tuple(pols))
+                if flav[k] is None:
+                    pol[j] = rng.integers(0, p, size=pol.shape[1:], dtype=np.int64)
+                    continue
+                rest = rng.integers(0, p, size=pol.shape[1:-1], dtype=np.int64)
+                flav[k][j] = rng.integers(1, p, size=pol.shape[-1], dtype=np.int64)
+                pol[j] = np.multiply.outer(rest.astype(object), flav[k][j].astype(object)) % p
+        has_flavour = any(f is not None for f in flav)
+        return Samples(tuple(legs), {leg.momentum: moms[:, k] for k, leg in enumerate(legs)}, tuple(pols),
+                       self._sample_matrices(cls, salt, n), tuple(flav) if has_flavour else ())
 
     def explicit_samples(self, leg_class: Sequence[str], momenta: np.ndarray,
-                         polarisations: Sequence[np.ndarray]) -> Samples:
+                         polarisations: Sequence[np.ndarray], parameters: Mapping[str, np.ndarray] | None = None,
+                         flavours: Sequence[np.ndarray | None] = ()) -> Samples:
         """Samples from given field elements: ``momenta`` of shape ``(n, legs, D)`` (contravariant, conserved),
         ``polarisations[j]`` of shape ``(n, *slot_dims(leg j))`` (use :meth:`Representation.complex` for the images
-        of complex rationals)."""
+        of complex rationals). ``parameters``: per-sample flavour matrices (default: those of
+        ``samples(leg_class, n)``, salt 0); ``flavours``: flavour factors of the polarisations, if known."""
         legs = self.legs(leg_class)
         p = self.field.p
         moms = np.asarray(momenta, dtype=np.int64) % p
@@ -426,7 +523,11 @@ class Fingerprinter:
         for leg, e in zip(legs, pols):
             if e.shape[1:] != self.slot_dims(leg.field):
                 raise ValueError(f"polarisation of {leg.field} must have shape (n, {self.slot_dims(leg.field)})")
-        return Samples(tuple(legs), {leg.momentum: moms[:, k] for k, leg in enumerate(legs)}, pols)
+        n = moms.shape[0]
+        mats = (self._sample_matrices(tuple(leg_class), 0, n) if parameters is None
+                else {k: np.asarray(v, dtype=np.int64) % p for k, v in parameters.items()})
+        return Samples(tuple(legs), {leg.momentum: moms[:, k] for k, leg in enumerate(legs)}, pols, mats,
+                       tuple(flavours))
 
     # ------------------------------------------------------------------ evaluation
     def evaluate(self, expr: Expression, samples: Samples) -> np.ndarray:
@@ -564,7 +665,7 @@ class Fingerprinter:
             raise ValueError("too many labels in one term")
         operands = []
         for kind, keys, data in raw:
-            batch = _BATCH if kind in ("pol", "mom", "sp") else ""
+            batch = _BATCH if kind in ("pol", "mom", "sp", "par") else ""
             operands.append(_Operand(kind, batch + "".join(letters[k] for k in keys), data))
         for k, sp in label_space.items():
             if sp == "lorentz":
@@ -596,10 +697,9 @@ class Fingerprinter:
             return "sp", [], (name.split("::")[-1],) + ks
         if name == _CONJ:
             inner = args[0]
-            key = f"{_CONJ}:{inner.get_name()}"
-            return "const", labels_of(list(inner)), self._matrix_value(key, inner)
-        if name in self._values:
-            return "const", labels_of(args), self._matrix_value(name, fn)
+            return self._matrix_operand(f"{_CONJ}:{inner.get_name()}", inner, labels_of(list(inner)))
+        if name in self._matrices:
+            return self._matrix_operand(name, fn, labels_of(args))
         keys = labels_of(args)
         if name in (tn.g.get_name(), tn.gbar.get_name(), tn.ghat.get_name()):
             return "const", keys, rep.metric_tensor(name.split("::")[-1])
@@ -624,13 +724,13 @@ class Fingerprinter:
             return "const", keys, self._group_array(name, tn.label_space(args[0]).split(":")[1])
         raise ValueError(f"cannot evaluate the head {name}")
 
-    def _matrix_value(self, key: str, fn: Expression) -> np.ndarray:
-        if key not in self._values:
+    def _matrix_operand(self, key: str, fn: Expression, keys: list[str]) -> tuple[str, list[str], object]:
+        """A flavour matrix: a constant if it is fixed by ``values``, otherwise per-sample data."""
+        if key not in self._matrices:
             raise KeyError(f"no value for the tensor {fn}")
-        v = self._values[key]
-        if not isinstance(v, np.ndarray):
-            raise TypeError(f"{fn}: parameter without flavour slots")
-        return v
+        if key in self._values:
+            return "const", keys, self._values[key]
+        return "par", keys, key
 
     @cached_property
     def _groups(self) -> dict[tuple[str, str], np.ndarray]:
@@ -663,6 +763,11 @@ class Fingerprinter:
                 ops.append(samples.polarisations[op.data])
             elif op.kind == "mom":
                 ops.append(samples.momenta[op.data])
+            elif op.kind == "par":
+                if op.data not in samples.parameters:
+                    raise KeyError(f"the samples carry no values of the flavour matrix {op.data} (derived samples "
+                                   f"must keep Samples.parameters: dataclasses.replace)")
+                ops.append(samples.parameters[op.data])
             else:
                 kind, k, l = op.data
                 mask = {"sp": 1, "spbar": self.rep.bar, "sphat": self.rep.hat}[kind]

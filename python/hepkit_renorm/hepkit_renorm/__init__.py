@@ -7,6 +7,7 @@ Layers (each module documents its conventions):
 * :mod:`~hepkit_renorm.groups`     SU(N) x U(1): explicit generators, invariants, invariant tensors
 * :mod:`~hepkit_renorm.fields`     field registry (statistics, quantum numbers, slots, conjugation)
 * :mod:`~hepkit_renorm.spec`       model specification and derived field content
+* :mod:`~hepkit_renorm.flavour`    flavour structures (words in the flavour matrices), spurion covariance
 * :mod:`~hepkit_renorm.functional` local functionals with Grassmann bookkeeping
 * :mod:`~hepkit_renorm.action`     the regularised classical action from a specification
 * :mod:`~hepkit_renorm.brst`       BRST operator, gauge fermion, Slavnov-Taylor operator, b_d, b, Delta_1
