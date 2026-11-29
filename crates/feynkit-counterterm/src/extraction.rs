@@ -611,6 +611,17 @@ impl CountertermExtractor {
         for (monomial, coefficient) in
             shifted.coefficient_list::<u32>(&[Atom::var(self.epsilon), Atom::var(self.tag)])
         {
+            // A coefficient that still depends on `eps` or `eta` holds a negative
+            // power of one of them: a coupling value with a pole, which the depth
+            // of the expansion and the keys do not account for.
+            if coefficient.contains_symbol(self.epsilon) || coefficient.contains_symbol(self.tag) {
+                return Err(ExtractionError::Series(format!(
+                    "a negative power of {} or {} beyond the loop poles (a coupling value with a \
+                     pole is not supported at this loop order): {monomial} * {coefficient}",
+                    Atom::var(self.epsilon),
+                    Atom::var(self.tag)
+                )));
+            }
             let (mut eps, mut tag) = (0i64, 0i64);
             for factor in product_factors(monomial.as_view()) {
                 if let Some(power) = power_of(factor, self.epsilon) {
