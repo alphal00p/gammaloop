@@ -55,8 +55,9 @@ covered: a slash pair inside a Dirac word against a bosonic `k^2` (the first is 
 the second never is, so they differ by the tagged `khat^2`). A word of full gammas without
 gamma5 is split like every other Dirac word, so a vector-like fermion loop carries a tag
 (`N1 != 0` at ghost number 0 for QED-like vertices) and a Dirac sub-word has the same tag
-alone and inside a chiral word. The checked families are in the extraction's integration
-test `tag_invariance.rs`.
+alone and inside a chiral word (checked in Idenso's BMHV tests against a Clifford oracle in
+integer dimensions). The chiral families checked through the extraction are in its
+integration test `tag_invariance.rs`; it has no vector-like family yet.
 
 == Errors and limits
 
@@ -69,8 +70,11 @@ of them in a word with gamma5 (measured on a trace of gamma5 and `n` full slashe
 at `n = 8`, 0.3 s at 10, about 3 s at 12, about a minute at 14, more than half an hour at
 16), so a term with more than `max_split_gammas` (default 12; a contracted pair counts
 once) full gamma matrices in a term with gamma5, a projector or a gamma of another space
-raises an error instead of running without bound. A term of full gammas alone is split as
-well but not counted by this guard. The count is per term, so it is conservative. Coupling names,
+raises an error instead of running without bound. A closed fermion loop of full gammas
+alone (a trace, or separate gammas whose spinor indices close) is not split: Idenso evaluates
+it with the trace kernel in `4 + dh` dimensions (a test of twelve matrices written both ways runs in
+4 s in a debug build, against 63 s with the split). An open chain of full gammas alone is still
+split and not counted by this guard. The count is per term, so it is conservative. Coupling names,
 dimension symbols and index names are matched literally (a name ending in `_` is not a
 wildcard).
 
