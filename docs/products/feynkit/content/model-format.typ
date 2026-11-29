@@ -667,10 +667,10 @@ it in Rust and Python. Diagram generation uses the declarations as follows.
   bounded by none of these and the low-valent rules can be inserted without
   limit (a one-point rule, or two-point rules that chain a line back to its own
   particle, such as every two-point counterterm), the search stops at
-  `2L - 2 + E + 2` vertices and generation fails with
-  `UnboundedLowValentVertices` if a graph reaches that size, i.e. if the
-  insertions can occur in the process; otherwise it returns what an unbounded
-  search returns. Generating from a renormalised model therefore always needs
+  `2L - 2 + E + 2` vertices (one more with a one-point rule, whose insertions
+  add two vertices) and generation fails with `UnboundedLowValentVertices` if a
+  graph reaches `2L - 2 + E + 2`, i.e. if the insertions can occur in the
+  process; otherwise it returns what an unbounded search returns. Generating from a renormalised model therefore always needs
   `total_loop_order` (or coupling-order bounds, or `max_vertices`).
 - *Reversed propagators.* A particle without a propagator of its own uses its
   antiparticle's propagator read on the reversed line, with the edge momentum
