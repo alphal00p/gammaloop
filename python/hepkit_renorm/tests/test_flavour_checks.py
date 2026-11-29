@@ -102,9 +102,14 @@ def test_reference_is_validated(sm3, sm, reference_dir, tmp_path):
         f"{y} is a matrix of the reference" for y in ("y_u", "y_d", "y_e")
     ]
     ref = ReferenceRun.load(reference_dir, sm3)
+    # read only when used: parsing it before the run's own symbols exist changes the printed factor order
+    assert "store" not in ref.__dict__ and "order_data" not in ref.__dict__
     assert ref.model.name == "sm_one_family" and [e.name for e in ref.store][:2] == ["S0", "Delta1"]
     (tmp_path / "run_report.json").write_text(json.dumps({"model": "sm_one_family", "status": "failed"}))
     with pytest.raises(RunOptionsError, match="not finished"):
+        ReferenceRun.load(tmp_path, sm3)
+    (tmp_path / "run_report.json").write_text(json.dumps({"model": "sm_one_family", "status": "done"}))
+    with pytest.raises(RunOptionsError, match="lacks"):
         ReferenceRun.load(tmp_path, sm3)
     qed = model_from_dict(
         {
