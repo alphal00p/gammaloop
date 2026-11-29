@@ -802,3 +802,22 @@ The order loop for flavoured models (design note sec. 19; user guide section "Ru
   literature beta functions, the golden constants and store, the restoring structures, the mass basis).
 - Result of `python -m hepkit_renorm sm --mass-basis --reference <run_sm_one_family>`: 30 of 30 checks; the account
   of the three-family result in the report's notation is `SCRATCHPAD/automation/stageD/run_sm/RESULTS.md`.
+
+### Stage D review (step 5): independent tests of the three-family result
+
+- `tests/independent_flavour.py`: the flavour layer of the independent evaluator of the stage A reviews
+  (`tests/independent_support.py`): flavour labels of dimension `N_f`, explicit matrices for `y(a, b)` and independent
+  ones for `conj(y(a, b))`, an own parser of printed structures, own spurion rotations. It uses none of
+  `flavour`, `flavour_checks` or the fingerprints.
+- `tests/test_independent_flavour.py` (golden three-family data from `tests/data`, or `HEPKIT_RENORM_SM3_RUN`):
+  constants and beta functions as `3 x 3` matrices against Luo-Xiao (hep-ph/0207271) and the one-family constants;
+  `deltaS^(1)` and `DeltaS^(1)` on every class in explicit flavour components against rules derived from the
+  literature and stage A's one-family rules (calibrated at `N_f = 1` on stage A's store); `--runslow`:
+  `V_X + V_(b DeltaS) = 0`, covariance and a permutation of the generations, hermiticity, the `b_d` images, and the
+  written models (general and mass basis with an exactly unitary CKM matrix, `HEPKIT_RENORM_SM3_RUN` with
+  `--mass-basis`) against the store with an own UFO reader.
+- `tests/test_independent_flavour_robustness.py` (`--runslow`): flipped flavour pieces of `X_1` (the blind
+  directions of the consistency checks per flavour structure, and the diagonal reduction that catches them in the
+  Standard Model), a relabelling of the matrices, an anomalous two-generation content, and an `SU(2) x U(1)` toy with
+  a charged second scalar and four matrices end to end.
+- Report: `SCRATCHPAD/automation/stageD/review_report.md`.
