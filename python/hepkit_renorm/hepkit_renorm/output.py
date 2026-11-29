@@ -56,16 +56,42 @@ as ``4 - 2 eps``), the regulator printed as ``eps`` and the evanescent tag as ``
 counterterm entry carries its own orders (no mixing of orders inside a rule: terms with different parameter
 orders become separate rules with the same particles).
 
-The proposed schema v2 (scout notes on the model format, section 5)
--------------------------------------------------------------------
-Every v2 field is written as an additional key, which today's loader ignores: particle ``statistics``,
+Schema v1 annotations
+---------------------
+In ``"v1"`` files the content of the model file format version 2 is written as additional keys, which version-1
+readers ignore and version-2 readers strip from a file without ``schema_version``: particle ``statistics``,
 ``field_kind``, ``source_of``, ``representations``, ``multiplet``; vertex ``loop_order``, ``role`` (``tree``,
 ``source``, ``breaking``, ``ct_singular``, ``ct_finite``), ``operator`` (the store entry), ``grassmann_order``,
 ``evanescent``; coupling ``laurent`` (``{"variable": "eps", "terms": {power: coefficient}}``); order ``kind``;
 top-level ``regularization``, ``gauge_groups``, ``operators``. Values that v2 changes are kept under
 ``v2_overrides`` (the true ``ghost_number``; the Lorentz ``structure`` with ``Bar(i)`` / ``Hat(i)`` wrappers
-instead of markers). ``schema="v2"`` applies the overrides and writes ``schema_version: 2``: the switch to native
-v2 fields is this option (it needs the extended loader; today's loader mis-lowers the wrappers).
+instead of markers). The reverse map is the top-level key ``hepkit_renorm``.
+
+Format version 2 (``schema="v2"``)
+----------------------------------
+The native fields of the FeynKit model file format version 2 (``docs/products/feynkit/content/model-format.typ``),
+validated by a version-2 reader; the content is that of the v1 file with these differences:
+
+* ``schema_version: 2`` is the first key. Ghosts, antighosts and BRST sources carry their true ``ghost_number``
+  and ``statistics`` (Grassmann-odd ghosts, commuting spinor sources ``R_f``, anticommuting scalar sources); the
+  generator computes the global Wick sign from them. Sources are ``propagating: false`` (external only).
+* Every vertex rule declares ``loop_order``, ``role``, ``operator`` and ``grassmann_order`` = the odd legs in
+  ``particles`` order, which is the package leg order of ``i V`` (the monomial order of the format's Wick rule).
+* Lorentz structures carry ``Bar(i)`` / ``Hat(i)`` wrappers instead of the markers; the four indices of
+  ``Epsilon`` are barred.
+* Couplings carry a ``laurent`` block whenever they belong to a counterterm or breaking entry of loop order
+  ``>= 1``, to an entry with several ``eps`` powers, or contain ``eps``.
+* ``regularization``: ``scheme``, ``epsilon``, ``evanescent_tag``, the symbols ``dimension`` (``d``),
+  ``hat_dimension`` (``d - 4``) and ``renormalization_scale`` (options ``dimension``, ``hat_dimension``,
+  ``scale``), ``renormalization_scheme``; ``gauge_groups``; particle ``representations`` and ``multiplet`` (named
+  by the particle's field); ``y_charge`` / ``y_charge_right`` = ``2 q`` of the hypercharge factor (the unique
+  U(1) factor, ``Q = T3 + Y/2`` in FeynKit, ``Q = T3 + Y`` in the package; the sterile partner of a chiral
+  fermion has hypercharge 0); the electric ``charge`` stays 0 (unbroken phase).
+* ``operators``: one per store entry, with ``name``, ``loop_order``, ``role``, ``description``, the rules naming
+  it and, when :attr:`WriterOptions.operators` gives one, a ``definition``.
+* Everything else the writer records (the reverse map, the conventions, the ``eps`` powers of each entry, the
+  operator coefficients of :attr:`WriterOptions.operators`, ``sterile_partners``) is in
+  ``extensions.hepkit_renorm``, which a version-2 reader preserves; :meth:`ReverseMap.from_document` reads it back.
 """
 
 from __future__ import annotations
@@ -144,6 +170,10 @@ class WriterOptions:
     ``symbols``: further symbols allowed in couplings, ``{Symbolica name: UFO name}``. ``dimensions``,
     ``samples``, ``seed``: the exact zero test of every component vertex (fingerprints in each ``D`` of
     ``dimensions``, ``d = D``; a component is written if it is non-zero in one of them).
+    Format version 2 only: ``dimension``, ``hat_dimension``, ``scale``: the symbols of ``d``, ``d - 4`` and the
+    renormalisation scale in the ``regularization`` block (``scale=None`` omits it); ``operators``: per store
+    entry name, a mapping with an optional ``definition`` (text of the operator record) and further JSON data
+    (coefficients, renormalisation constants) written to ``extensions.hepkit_renorm.operators``.
     """
 
     schema: str = "v1"
@@ -158,6 +188,10 @@ class WriterOptions:
     dimensions: tuple[int, ...] = (6, 8, 4)
     samples: int = 3
     seed: int = 0
+    dimension: str = "d"
+    hat_dimension: str = "dh"
+    scale: str | None = "mu"
+    operators: Mapping[str, Mapping] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.schema not in ("v1", "v2"):
@@ -276,6 +310,16 @@ class ReverseMap:
         out.orders = dict(doc["orders"])
         return out
 
+    @classmethod
+    def from_document(cls, data: Mapping) -> ReverseMap:
+        """The reverse map embedded in a written model document (a parsed JSON file): under
+        ``extensions.hepkit_renorm`` in format version 2 (also after a round trip through a version-2 reader), under
+        the top-level key ``hepkit_renorm`` in v1 files."""
+        block = data.get("extensions", {}).get("hepkit_renorm") or data.get("hepkit_renorm")
+        if block is None:
+            raise KeyError("the document has no hepkit_renorm block (not written by hepkit_renorm.output)")
+        return cls.from_dict(block["reverse_map"])
+
 
 @dataclass
 class WrittenModel:
@@ -287,6 +331,15 @@ class WrittenModel:
     model: Model
     store: OrderStore
     options: WriterOptions
+
+    @classmethod
+    def from_json(cls, text: str, model: Model) -> WrittenModel:
+        """A written model read back from its JSON text (v1 or format version 2, also after a round trip through a
+        version-2 reader): ``data`` and the embedded :class:`ReverseMap`; ``store`` is empty and ``options`` hold
+        only the schema, so :meth:`package_rule` needs the original store."""
+        data = json.loads(text)
+        schema = "v2" if data.get("schema_version") == 2 else "v1"
+        return cls(data, ReverseMap.from_document(data), model, OrderStore(model.fields), WriterOptions(schema=schema))
 
     def json_string(self, indent: int | None = 1) -> str:
         return json.dumps(self.data, indent=indent, ensure_ascii=False)
@@ -827,6 +880,10 @@ class _Writer:
         for fac, q in info.charges.items():
             reps[fac] = str(q)
         ghost = info.ghost_number
+        components = {str(table[name].slots[s].factor or "flavour"): c + 1 for s, c in slotc}
+        # The FeynKit model format version 2 names a multiplet by its field; version 1 keeps the annotation.
+        multiplet = ({"name": name, "components": components} if self.v2 else
+                     {"field": name, "multiplet": info.multiplet or info.factor or name, "components": components})
         rec = {
             "pdg_code": code, "name": pname, "antiname": anti, "spin": _spin(info), "color": _colour(info, lay.native),
             "mass": "ZERO", "width": "ZERO", "texname": pname, "antitexname": anti, "charge": 0.0,
@@ -835,14 +892,27 @@ class _Writer:
             "statistics": "fermionic" if info.odd else "bosonic",
             "field_kind": _FIELD_KIND[info.kind],
             "representations": reps,
-            "multiplet": {"field": name, "multiplet": info.multiplet or info.factor or name,
-                          "components": {str(table[name].slots[s].factor or "flavour"): c + 1 for s, c in slotc}},
+            "multiplet": multiplet,
         }
         if info.is_source:
             rec["source_of"] = lay.particle_name(info.source_of, comps)
         if not self.v2 and ghost != 0:
             rec["v2_overrides"] = {"ghost_number": ghost}
+        if self.v2:
+            rec.update(self.hypercharge(info))
         return rec
+
+    def hypercharge(self, info: FieldInfo) -> dict[str, str]:
+        """Format version 2: ``y_charge`` = ``2 q`` of the unique U(1) factor (FeynKit's ``Q = T3 + Y/2``); a chiral
+        fermion (and its sources) has ``2 q`` on its physical chirality and 0 on the sterile partner."""
+        u1 = [name for name, fa in self.model.factors.items() if fa.abelian]
+        if len(u1) != 1:
+            return {}
+        y = str(2 * Fraction(info.charges.get(u1[0], 0)))
+        if info.chirality in ("L", "R") and any(s.space.kind == "spinor" for s in info.slots):
+            return {"y_charge": y, "y_charge_right": "0"} if info.chirality == "L" else \
+                {"y_charge": "0", "y_charge_right": y}
+        return {"y_charge": y}
 
     # ------------------------------------------------------------------ propagators
     def propagators(self, props) -> list[dict]:
@@ -1054,6 +1124,8 @@ class _Writer:
     def coupling(self, expr: Expression, orders: tuple[tuple[str, int], ...], laurent: bool) -> str:
         text = _scalar_string(expr, self.table)
         key = (text, orders)
+        # format version 2: every coupling with the regulator has its Laurent block
+        laurent = laurent or (self.v2 and expr.contains(_E))
         if key not in self.couplings:
             rec = {"name": f"GC_{len(self.couplings) + 1}", "expression": text,
                    "orders": [list(o) for o in orders], "value": None}
@@ -1090,10 +1162,35 @@ class _Writer:
                 "name": name, "particles": particles, "color_structures": colours, "lorentz_structures": lorentz,
                 "couplings": matrix, "loop_order": entry.loop_order, "role": role, "operator": entry.name,
                 "grassmann_order": odd, "evanescent": evanescent})
+            if self.v2:  # derived from the Hat wrappers in format version 2; kept in the reverse map
+                del self.vertices[-1]["evanescent"]
             self.reverse.vertices[name] = VertexRecord(name, entry.name, entry.loop_order, role, tuple(cls), comps,
                                                        tuple(particles), orders, entry.powers, evanescent)
 
     # ------------------------------------------------------------------ document
+    def regularization(self) -> dict:
+        """The regularisation block. Format version 2 fixes ``d = 4 - 2 eps``: ``dimension`` and ``hat_dimension``
+        are the symbols of ``d`` and ``d - 4`` (needed by the split lowering), ``sterile_partners`` is in the
+        extension block."""
+        opt = self.options
+        block = {"scheme": self.model.regularisation.scheme, "epsilon": opt.regulator}
+        if not self.v2:
+            block["dimension"] = f"4-2*{opt.regulator}"
+            block.update({"evanescent_tag": opt.tag, "renormalization_scheme": "MSbar",
+                          "sterile_partners": self.model.regularisation.sterile_partners})
+            return block
+        symbols = {"evanescent_tag": opt.tag, "dimension": opt.dimension, "hat_dimension": opt.hat_dimension}
+        if opt.scale is not None:
+            symbols["renormalization_scale"] = opt.scale
+        names = [opt.regulator, *symbols.values()]
+        parameters = {s.ufo for s in self.table.values() if s.kind != "regulator"}
+        clash = sorted({n for n in names if names.count(n) > 1 or n in parameters})
+        if clash:
+            raise ValueError(f"regularization symbols {clash} are not distinct or name parameters")
+        block.update(symbols)
+        block["renormalization_scheme"] = "MSbar"
+        return block
+
     def document(self, particles: list[dict], props: list[dict]) -> dict:
         model, opt = self.model, self.options
         on = opt.orders
@@ -1102,7 +1199,10 @@ class _Writer:
         orders = []
         for k, name in enumerate(sorted(self.used_orders)):
             kind = kinds.get(name, "coupling")
-            orders.append({"name": name, "expansion_order": 99, "hierarchy": k + 1, "kind": kind})
+            order = {"name": name, "expansion_order": 99, "hierarchy": k + 1, "kind": kind}
+            if self.v2 and kind == "role":  # format version 2: a role order names the role it marks
+                order["role"] = Role.CT_SINGULAR.value if name == on.singular else Role.CT_FINITE.value
+            orders.append(order)
             self.reverse.orders[name] = {"kind": kind}
         params = [{"name": "ZERO", "lhablock": None, "lhacode": None, "nature": "internal", "parameter_type": "real",
                    "value": [0.0, 0.0], "expression": None}]
@@ -1123,10 +1223,7 @@ class _Writer:
             "name": opt.name or f"{model.name}_bmhv", "restriction": None, "orders": orders, "parameters": params,
             "particles": particles, "propagators": props, "lorentz_structures": list(self.lorentz.values()),
             "couplings": list(self.couplings.values()), "vertex_rules": self.vertices,
-            "regularization": {"scheme": model.regularisation.scheme, "epsilon": opt.regulator,
-                               "dimension": f"4-2*{opt.regulator}", "evanescent_tag": opt.tag,
-                               "renormalization_scheme": "MSbar", "sterile_partners":
-                                   model.regularisation.sterile_partners},
+            "regularization": self.regularization(),
             "gauge_groups": [{"name": n_, "kind": "U1" if fa.abelian else "SU", "n": fa.n, "coupling": fa.coupling,
                               "native": "color" if n_ == self.native else None} for n_, fa in model.factors.items()],
             "operators": operators,
@@ -1136,8 +1233,35 @@ class _Writer:
                               "reverse_map": self.reverse.to_dict()},
         }
         if self.v2:
-            data["schema_version"] = 2
+            data = self.version_two(data)
         return data
+
+    def version_two(self, data: dict) -> dict:
+        """Format version 2: ``schema_version`` first; the writer's annotations (reverse map, conventions, ``eps``
+        powers and coefficient data of the operators, ``sterile_partners``) in ``extensions.hepkit_renorm``."""
+        opt = self.options
+        unknown = set(opt.operators) - {e.name for e in self.entries}
+        if unknown:
+            raise KeyError(f"WriterOptions.operators names entries that are not written: {sorted(unknown)}")
+        ext = data.pop("hepkit_renorm")
+        ext["conventions"] = ("vertex = i V (package leg order); grassmann_order = the odd legs in that order; "
+                              "P(mu,k) incoming momentum of leg k")
+        ext["regularization"] = {"sterile_partners": self.model.regularisation.sterile_partners}
+        operators, annotations = [], {}
+        for op, entry in zip(data["operators"], self.entries):
+            meta = dict(opt.operators.get(entry.name, {}))
+            definition = meta.pop("definition", None)
+            record = {k: op[k] for k in ("name", "loop_order", "role", "description")}
+            if definition is not None:
+                record["definition"] = str(definition)
+            record["vertex_rules"] = op["vertex_rules"]
+            operators.append(record)
+            annotations[entry.name] = {"laurent_powers": op["laurent_powers"],
+                                       **({"bookkeeping": entry.bookkeeping} if entry.bookkeeping else {}), **meta}
+        data["operators"] = operators
+        ext["operators"] = annotations
+        data["extensions"] = {"hepkit_renorm": ext}
+        return {"schema_version": 2, **data}
 
 
 def write_model(model: Model, store: OrderStore, options: WriterOptions | None = None) -> WrittenModel:

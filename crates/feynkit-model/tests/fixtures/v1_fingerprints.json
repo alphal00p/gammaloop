@@ -1,0 +1,85 @@
+{
+ "description": "Canonical to_json fingerprints (blake3) of version-1 models, recorded with the FeynKit model layer before format version 2 (commit 33894917f). Version 2 must leave them unchanged.",
+ "models": {
+  "builtin_electroweak": {
+   "source": "builtin:electroweak",
+   "fingerprint": "5e061355673d74ce686c2b0076fdec88828a1fcfb2a0150537d3baf7c5548e76"
+  },
+  "builtin_phi3": {
+   "source": "builtin:phi3",
+   "fingerprint": "7b99ad7318654e2d10da0a4886e2c3951d585d867ca887bede2b65ff095d625e"
+  },
+  "builtin_phi4": {
+   "source": "builtin:phi4",
+   "fingerprint": "fb5ca72980c4aea633c402a375d8bdd61f2b491e357acef418ba3251ad57a276"
+  },
+  "builtin_phi_3_4": {
+   "source": "builtin:phi_3_4",
+   "fingerprint": "54cd67c94887d125768a35224d4a0bfc2a15cf07d746595b22486b579438704c"
+  },
+  "builtin_qcd": {
+   "source": "builtin:qcd",
+   "fingerprint": "50bff968eb9f429bc64f8d387f5c6c1281ebfb686216007f0f6140dd6ab89d77"
+  },
+  "builtin_qcd_qed": {
+   "source": "builtin:qcd_qed",
+   "fingerprint": "359eb1530c5944a86d1faaeb14bd0f3ff4bbd6b1ab63080e7e3bac3614d7d89e"
+  },
+  "builtin_qed": {
+   "source": "builtin:qed",
+   "fingerprint": "77604f72b2f028d0228914d871080b30e8bc70e2ca46e49cc3006181162acb98"
+  },
+  "builtin_scalar_qed": {
+   "source": "builtin:scalar_qed",
+   "fingerprint": "ac140045277247967d3dd69d287a6281875b8964fefce1a28ffaa5f1c9b8d2d5"
+  },
+  "builtin_standard_model": {
+   "source": "builtin:standard_model",
+   "fingerprint": "33cb0837f1306b7d0e109a340c0e53c5e651ab76ca47c1df6242978dbc3b4fc6"
+  },
+  "builtin_yang_mills": {
+   "source": "builtin:yang_mills",
+   "fingerprint": "edeb89c83b84c684d02e6345e5baf4e2b4d43749612a78d1b8ceb43e5b6a5fc5"
+  },
+  "fixture_scalars_2p_3p": {
+   "source": "crates/feynkit-model/tests/fixtures/scalars_2p_3p.json",
+   "fingerprint": "9225cb71443aaf154ab9c2f718a3ad24f989bc6912bf45302cb9df14b6d89478"
+  },
+  "fixture_sm": {
+   "source": "crates/feynkit-model/tests/fixtures/sm.json",
+   "fingerprint": "33cb0837f1306b7d0e109a340c0e53c5e651ab76ca47c1df6242978dbc3b4fc6"
+  },
+  "gammaloop_scalars": {
+   "source": "crates/gammalooprs/src/test_resources/gammaloop_models/scalars.json",
+   "fingerprint": "00251b7c87aa6f58d0bca3bb92cad1e7b146a044991edad8151d6bf7f331dedf"
+  },
+  "hand_bmhv": {
+   "source": "crates/feynkit-model/tests/fixtures/bmhv_hand_written_v1.json",
+   "fingerprint": "d67c25d0ce59b2a2c4129476145c10cf0de19483434a2a370c95e366c1191afa"
+  },
+  "scalar_gravity": {
+   "source": "assets/models/json/scalar_gravity/scalar_gravity.json",
+   "fingerprint": "858bc5c22b9da11403eb90876ef1cbf983e414714b7170b942ed200c1bca9c07"
+  },
+  "scalars": {
+   "source": "assets/models/json/scalars/scalars.json",
+   "fingerprint": "3a23a2c0044c2eb056d7b0500c247bc249ef8ebc74025b0a5aaf161cd0700ddb"
+  },
+  "scalars_2p_3p": {
+   "source": "assets/models/json/scalars/scalars_2p_3p.json",
+   "fingerprint": "99b9805f3ac7cc47e2e551f6072f395fac2db6219dbdac6a2332486b0cba3305"
+  },
+  "sm": {
+   "source": "assets/models/json/sm/sm.json",
+   "fingerprint": "33cb0837f1306b7d0e109a340c0e53c5e651ab76ca47c1df6242978dbc3b4fc6"
+  },
+  "stageA_tree": {
+   "source": "crates/feynkit-model/tests/fixtures/bmhv_one_family_tree_v1.json",
+   "fingerprint": "3d38cfb8960acdbcd6baf6e6a7dc36cd34a62b87fc5c15c0c685e4b834664b6c"
+  },
+  "tt_higgs_nlo": {
+   "source": "crates/feynkit-generator/tests/fixtures/tt_higgs_nlo_model.json",
+   "fingerprint": "93654364ff2b86fffd8b9194320723e1f342c61e4b6503c1dde5a2f84c54578b"
+  }
+ }
+}

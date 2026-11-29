@@ -273,6 +273,55 @@ attachment, preserving the documented sampling-coordinate convention.
 Converting a generation result into a coherent amplitude requires its completed
 status; cancellation cannot silently publish a complete amplitude.
 
+The model file carries a format version. Version 2 adds optional, validated
+declarations: spin-independent statistics and field kinds (including BRST
+sources), the loop order, role, operator and Grassmann-odd leg order of
+vertex rules, Laurent blocks of counterterm couplings, `Bar`/`Hat` Lorentz
+index spaces, and regularisation, gauge-group, multiplet, flavour, operator
+and extension blocks. They are read only from files that declare version 2
+and are omitted at their defaults, so version-1 JSON, fingerprints and saved
+states are unchanged. Their derived defaults reproduce the version-1 parity
+and ghost predicates, which generation and GammaLoop graph parsing read
+through `is_grassmann_odd` and `is_ghost`. The FeynKit manual page "The model
+file format, version 2" specifies every field.
+
+Generation follows fermion-flow chains on spinor lines; a component of odd
+lines that branches or does not keep its flow (a ghost-fermion-antifermion or
+BRST-source vertex) is followed on its spinor lines only, and only more than
+two spinor legs at one vertex is rejected. Amplitude signs come from
+`GrassmannSignMode`: by default the chain factors are kept where they are
+defined and equal the global Wick sign of the report's convention (vertex odd
+fields in their declared monomial order, propagator pairs, external legs in
+process or requested order), and `GrassmannSign(±1)` is written otherwise. The
+sign is computed once on the normalized representative from the numerator's
+slot assignment, and `evaluate_overall_factor` evaluates its head. Particles
+with `propagating: false` are external-only: unmatched vertex signatures are
+removed before enumeration, a search filter rejects their internal lines and
+their legs have no wavefunction. Without an explicit vertex limit, one- and
+two-point signatures receive the exact Euler bound; if a budget is missing and
+the low-valent rules can be inserted without limit (a one-point rule, or
+two-point rules whose lines chain back to their own particle), the search stops
+at a safety bound and generation fails with `UnboundedLowValentVertices` when a
+graph reaches it, instead of recursing without end.
+Version-2 models read a
+reversed propagator template with the edge momentum negated.
+
+The generation option `LorentzSpaces` owns the lowering of the version-2 index
+spaces. The default keeps every slot four-dimensional (and rejects hatted
+slots); the split mode lowers full slots to `mink(d)`, barred to `mink(4)` and
+hatted to `mink(dh)` with the model's regularisation symbols, embedding wrapped
+leg indices through the opaque tensors `PiBar` and `PiHat`. A generator's
+numerator caches belong to one lowering. Split numerators are final: amplitude
+dimension promotion and numerator grouping reject them, and GammaLoop refuses
+them because its numerator and UV stages promote every `mink(4)` slot. The
+filters `TotalLoopOrderRange` and `RoleCounts` select on the rules' loop order
+and role, prune rules before enumeration, cap the enumerated loop count at the
+maximum total loop order and bound the low-valent vertices;
+GammaLoop's physical-process generation excludes breaking and source rules
+unless the options bound the role counts. Couplings with a Laurent block are
+evaluated coefficient by coefficient (`Coupling::laurent_values`, persisted as
+the block's `values` like a coupling's `value`).
+
 Python diagram, edge, and vertex numerators use Spenso's `TensorExpression`
 directly, wrapping their retained tensors without re-inferring their interfaces
 or discarding scoped index history. Diagram

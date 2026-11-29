@@ -229,7 +229,14 @@ anchor = "pub fn generate("
 # Reviewed 2026-11-03: generation and grouping share first-use factor-head
 # registration. The architecture limits reproducibility to controlled fresh
 # initialization histories; numerator admission and transport are unchanged.
-digest = "eb4d0d3a14db5d1cfa7fbc8169d4b1b32fb34b1d"
+# No-impact attestation 2026-11-28: the parity predicate is_anticommutating is
+# renamed is_grassmann_odd (declared statistics, version-1 default unchanged);
+# generation ownership is unchanged.
+# Reviewed 2026-11-28: generation follows fermion chains on spinor lines, chooses the chain or global Wick Grassmann sign (GrassmannSignMode), keeps external-only particles off internal lines, bounds one- and two-point vertices by Euler's formula and negates reversed version-2 propagator momenta; the current architecture records each.
+# Reviewed 2026-11-28: generation lowers the version-2 Bar/Hat index spaces under LorentzSpaces (split mode: mink(d), mink(4), mink(dh), wrapped legs through PiBar/PiHat; caches per lowering; split results refuse promotion and grouping) and selects on TotalLoopOrderRange and RoleCounts with pruning, a loop cap and Euler budgets; the current architecture records each.
+# Reviewed 2026-11-29: without a vertex bound, generation rejects one-point rules and two-point rules whose lines chain back to their own particle (UnboundedLowValentVertices) instead of recursing without end; generation ownership is unchanged.
+# Reviewed 2026-11-29: the static rejection of unbounded insertions is replaced by a safety bound (search to 2L - 2 + E + 2 vertices, refuse a result that reaches it), so searches in which the insertions cannot occur keep their output; generation ownership is unchanged.
+digest = "7b49ca2c237d9ef177ddcbec771532c427e7f729"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -262,7 +269,15 @@ anchor = "pub struct Model {"
 # Reviewed 2026-11-03: parameter registration is followed by ordered coupling
 # declaration before parsing. The architecture separates symbol identity/order
 # from parameter callbacks and canonical export, and retains literal expansion.
-digest = "e1689e05ee72e5b7ffb3483c690d7c24d9fe828b"
+# Reviewed 2026-11-28: model format version 2 adds optional validated
+# declarations (statistics, field kinds, BRST sources, vertex loop
+# order/role/operator/Grassmann order, Laurent couplings, Bar/Hat index spaces,
+# regularisation, group, flavour, operator and extension blocks), read only from
+# version-2 files and omitted at their defaults; version-1 JSON, fingerprints
+# and states are unchanged. The architecture records it; the FeynKit model-
+# format page specifies it.
+# Reviewed 2026-11-28: VertexRole parses from its file name; couplings with a Laurent block take coefficient values from EvaluatedValues::laurent_couplings (Coupling::laurent_values, written as the block's values); the current architecture records the coefficient-wise evaluation.
+digest = "7eb873cf2e9a80976f87fac450fc6a78a1763b84"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"
@@ -2082,7 +2097,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # plus FeynKit's installed_squared_amplitude_display.py to compile-time test inputs.
 # The documented source ownership and producer/runtime boundaries are unchanged.
 # Reviewed 2026-11-19 against 27ba0987: Parameter binding fixtures are owned by the core test source tier. Test and lint retain them; production and docs Cargo exclude them.
-digest = "feed8d8226f0818aedb8701736d1f189e89e7c22"
+# No-impact attestation 2026-11-28: feynkit-model tests compile in the shipped
+# JSON models and two generator/GammaLoop model fixtures for the version-1
+# fingerprint regression; source ownership is unchanged.
+digest = "01698069f97932188a99053be6794079571dd57f"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

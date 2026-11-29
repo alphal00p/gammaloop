@@ -20,9 +20,13 @@ pub use evaluation::{
     ModelExpression, RecomputeError,
 };
 pub use model::{
-    Coupling, CouplingId, LineKind, LineStyle, LorentzStructure, LorentzStructureId, Model,
-    ModelFingerprint, ModelFormFactor, ModelFormFactorId, ModelFunction, ModelFunctionId, Order,
-    OrderId, Parameter, ParameterId, ParameterNature, ParameterType, Particle, ParticleId,
-    Propagator, PropagatorId, VertexRule, VertexRuleId,
+    CountertermConvention, CountertermVertexNormalization, Coupling, CouplingId, FieldKind,
+    Flavour, FlavourMatrix, GaugeGroup, GaugeGroupId, GaugeGroupKind, IndexSpace, LaurentError,
+    LaurentSeries, LineKind, LineStyle, LoopFactorConvention, LorentzStructure, LorentzStructureId,
+    Model, ModelFingerprint, ModelFormFactor, ModelFormFactorId, ModelFunction, ModelFunctionId,
+    Multiplet, NativeIndexSpace, Operator, OperatorId, Order, OrderId, OrderKind, Parameter,
+    ParameterId, ParameterNature, ParameterType, Particle, ParticleId, Propagator, PropagatorId,
+    Regularization, RegularizationScheme, RenormalizationScheme, SchemaVersion, Statistics,
+    UnknownVertexRole, VertexRole, VertexRule, VertexRuleId,
 };
 pub use scalar_bindings::resolve_scalar_bindings;

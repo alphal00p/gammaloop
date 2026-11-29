@@ -20,6 +20,28 @@ use symbolica::{
 };
 
 /// Evaluate bookkeeping heads without distributing the scalar payload.
+///
+/// The heads are the generator's symmetry factor `AutG(n)` (a denominator),
+/// `CouplingsMultiplicity(m)`, the chain signs `InternalFermionLoopSign(±1)`,
+/// `ExternalFermionOrderingSign(±1)` and `AntiFermionSpinSumSign(±1)`, the
+/// global Wick sign `GrassmannSign(±1)`, and the grouping annotations; each
+/// is replaced by its value. Unknown functions are kept.
+///
+/// # Examples
+///
+/// ```
+/// use feynkit_graph::expressions::evaluate_overall_factor;
+/// use symbolica::atom::{Atom, AtomCore};
+/// use symbolica::parser::ParseSettings;
+///
+/// let factor = Atom::parse(
+///     "GrassmannSign(-1)*CouplingsMultiplicity(2)/AutG(4)",
+///     "feynkit_generator_factor",
+///     ParseSettings::default(),
+/// )
+/// .unwrap();
+/// assert_eq!(evaluate_overall_factor(factor.as_view()), Atom::num((-1, 2)));
+/// ```
 pub fn evaluate_overall_factor(factor: AtomView<'_>) -> Atom {
     let mut result = factor.to_owned();
     for head in [
@@ -28,6 +50,7 @@ pub fn evaluate_overall_factor(factor: AtomView<'_>) -> Atom {
         "InternalFermionLoopSign",
         "ExternalFermionOrderingSign",
         "AntiFermionSpinSumSign",
+        "GrassmannSign",
         "NumeratorIndependentSymmetryGrouping",
     ] {
         for symbol in [
@@ -326,6 +349,22 @@ mod tests {
             assert_eq!(
                 super::evaluate_overall_factor(evaluated.as_view()),
                 evaluated
+            );
+        }
+    }
+
+    #[test]
+    fn evaluates_the_global_grassmann_sign() {
+        for namespace in ["gammalooprs", "feynkit_generator_factor"] {
+            let factor = Atom::parse(
+                "GrassmannSign(-1)*CouplingsMultiplicity(3)/AutG(2)",
+                namespace,
+                symbolica::parser::ParseSettings::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                super::evaluate_overall_factor(factor.as_view()),
+                Atom::num((-3, 2))
             );
         }
     }

@@ -87,6 +87,7 @@ impl ModelFixtureExt for crate::model::Model {
             Ok::<_, std::convert::Infallible>(feynkit_model::EvaluatedValues {
                 internal_parameters: Default::default(),
                 couplings: couplings.clone(),
+                laurent_couplings: Default::default(),
             })
         })?;
         Ok(())
