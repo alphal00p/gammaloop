@@ -16,7 +16,7 @@ Default (fast, on the golden data):
 * spurion covariance of ``deltaS^(1)``, ``DeltaS^(1)``, ``b_d DeltaS^(1)``;
 * the flavour structures of the restoring counterterm (the new results beyond the report).
 
-Slow (``--runslow``, about two hours on the loaded host: the three-family bases and the breaking analysis): the
+Slow (``--runslow``, about 30 min on the loaded host: the three-family bases, the breaking analysis): the
 algebra recomputed from ``C`` and ``X_1``, equal to the golden data; closure (rank 450), ``b X = 0``, no anomaly,
 uniqueness with the 121 closed directions removed as 76 / 12 / 20 / 13 by (N1)-(N4) (the hand count of DESIGN
 sec. 9).
