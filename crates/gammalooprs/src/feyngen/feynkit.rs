@@ -5,8 +5,12 @@
 
 use std::sync::Arc;
 
-use feynkit_generator::{GenerationControl, GenerationReport, GenerationResult, GenerationType};
+use feynkit_generator::{
+    GenerationControl, GenerationFilter, GenerationOptions, GenerationReport, GenerationResult,
+    GenerationType, LorentzSpaces,
+};
 use feynkit_graph::{EdgeId, FeynmanDiagram};
+use feynkit_model::VertexRole;
 use thiserror::Error;
 
 use super::FeynGenError;
@@ -32,6 +36,10 @@ pub enum FeynkitRuntimeError {
     },
     #[error("forced cut edge '{edge}' must use the canonical eN edge-ID syntax")]
     InvalidForcedCutEdge { edge: String },
+    #[error(
+        "split Lorentz spaces are not supported in GammaLoop: its numerator pipeline promotes every four-dimensional Lorentz slot to d dimensions and has no BMHV Dirac algebra yet"
+    )]
+    SplitLorentzSpaces,
 }
 
 /// Downstream GammaLoop behavior for the canonical FeynKit diagram type.
@@ -81,7 +89,37 @@ impl GenerationResultGammaLoopExt for GenerationResult {
     }
 }
 
+/// The roles that are not part of a physical process: the breaking
+/// insertion (Slavnov-Taylor identity graphs) and the BRST-source terms.
+const UNPHYSICAL_ROLES: [VertexRole; 2] = [VertexRole::Breaking, VertexRole::Source];
+
 impl ProcessDefinition {
+    /// The options of a physical-process run. Vertex rules of the
+    /// [`UNPHYSICAL_ROLES`] are excluded unless the options bound the role
+    /// counts themselves; models without such rules keep their options.
+    fn physical_options(
+        options: GenerationOptions,
+        model: &Model,
+    ) -> Result<GenerationOptions, FeynkitRuntimeError> {
+        if options.lorentz_space_mode() == LorentzSpaces::Split {
+            return Err(FeynkitRuntimeError::SplitLorentzSpaces);
+        }
+        let unphysical = model
+            .vertex_rules()
+            .iter()
+            .any(|rule| UNPHYSICAL_ROLES.contains(&rule.role));
+        Ok(if unphysical && options.role_counts().is_none() {
+            options.with_graph_filter(GenerationFilter::RoleCounts(
+                UNPHYSICAL_ROLES
+                    .into_iter()
+                    .map(|role| (role, (0, Some(0))))
+                    .collect(),
+            ))
+        } else {
+            options
+        })
+    }
+
     /// Run canonical FeynKit generation and attach GammaLoop runtime caches.
     #[tracing::instrument(skip_all)]
     pub fn generate_with_report(
@@ -111,9 +149,7 @@ impl ProcessDefinition {
                         .collect::<Result<Vec<_>, _>>()
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let options = self
-                .generation_options
-                .clone()
+            let options = Self::physical_options(self.generation_options.clone(), model)?
                 .threads(settings.n_cores.feyngen)
                 .forced_cuts(forced_cuts)
                 .cancellation_check(crate::is_interrupt_requested)
@@ -171,6 +207,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::model::ModelGammaLoopExt;
     use crate::{
         graph::LMBext,
         momentum::{SignOrZero, sample::ExternalIndex},
@@ -1145,5 +1182,71 @@ mod tests {
                 diagram.cuts().len()
             );
         }
+    }
+
+    /// Breaking and source rules of a version-2 model stay out of physical
+    /// processes unless the options select them, and split Lorentz spaces
+    /// are refused rather than promoted to d dimensions.
+    #[test]
+    fn physical_generation_excludes_breaking_and_source_rules() {
+        let mut model = Model::from_json(include_str!(
+            "../../../feynkit-model/tests/fixtures/schema_v2_example.json"
+        ))
+        .unwrap();
+        let mut card = model.default_param_card();
+        model.simplify(&mut card).unwrap();
+        let settings = GlobalSettings::default();
+        let generate = |process: Process, order: &str, options: GenerationOptions| {
+            ProcessDefinition {
+                generation_type: GenerationType::Amplitude,
+                process,
+                generation_options: options.with_graph_filter(GenerationFilter::CouplingOrders(
+                    [(order.to_owned(), (1, Some(1)))].into(),
+                )),
+                folder_name: "unphysical_rules".to_owned(),
+                process_id: 0,
+            }
+            .generate_with_report(&model, &settings)
+            .map(|(graphs, _)| graphs.len())
+        };
+        let selected = |role| {
+            GenerationOptions::default()
+                .with_graph_filter(GenerationFilter::RoleCounts([(role, (1, Some(1)))].into()))
+        };
+
+        // The source vertex Rbar ghost Q: excluded by default, generated when
+        // the options select its role.
+        let source = || Process::new(["RQ~", "ghG"], ["Q~"]);
+        assert_eq!(
+            generate(source(), "SRC", GenerationOptions::default()).unwrap(),
+            0
+        );
+        assert_eq!(
+            generate(source(), "SRC", selected(VertexRole::Source)).unwrap(),
+            1
+        );
+
+        // The breaking vertex Delta_1: excluded by default. Selected, its
+        // hatted structure has no four-dimensional lowering, and GammaLoop
+        // refuses the split spaces that would lower it.
+        let breaking = || Process::new(["ghG", "Q"], ["Q"]);
+        assert_eq!(
+            generate(breaking(), "DELTA", GenerationOptions::default()).unwrap(),
+            0
+        );
+        let error = generate(breaking(), "DELTA", selected(VertexRole::Breaking)).unwrap_err();
+        assert!(error.to_string().contains("hatted index"), "{error}");
+        let split = selected(VertexRole::Breaking).lorentz_spaces(LorentzSpaces::Split);
+        assert!(matches!(
+            generate(breaking(), "DELTA", split),
+            Err(FeynkitRuntimeError::SplitLorentzSpaces)
+        ));
+
+        // Tree rules of the same model generate as usual.
+        let tree = Process::new(["Q"], ["Q", "G"]);
+        assert_eq!(
+            generate(tree, "QCD", GenerationOptions::default()).unwrap(),
+            1
+        );
     }
 }
