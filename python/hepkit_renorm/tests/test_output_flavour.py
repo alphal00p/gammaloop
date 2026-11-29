@@ -662,3 +662,37 @@ def test_v2_three_family_renormalised_round_trips(hk, sm3):
         assert laurent and any("complexconjugate" in c["expression"] for c in laurent)
         if basis is not None:
             assert any("CKM_" in c["expression"] for c in back["couplings"])
+
+
+_HISTORY = """
+import gzip, hashlib, sys
+from hepkit_renorm import builtin_model
+from hepkit_renorm.brst import BRST
+from hepkit_renorm.orders import counterterm_model, feynman_gauge
+from hepkit_renorm.output import WriterOptions, tree_model
+sm = builtin_model("sm_one_family")
+if sys.argv[2] == "tree first":
+    tree_model(sm, WriterOptions(schema="v2", substitutions=feynman_gauge(sm)), brst=BRST(sm))
+from hepkit_renorm.store import OrderStore
+store = OrderStore.from_json(sm, gzip.open(sys.argv[1]).read().decode())
+text = counterterm_model(sm, store, WriterOptions(schema="v2", substitutions=feynman_gauge(sm))).json_string()
+print(hashlib.sha256(text.encode()).hexdigest())
+"""
+
+
+@pytest.mark.slow
+@pytest.mark.requires_licence
+def test_v2_text_does_not_depend_on_the_process_history():
+    """Format version 2 prints sums, products, terms and structures in a canonical order: the renormalised
+    one-family file is the same whether or not the process wrote the version-2 tree model first (which changes
+    Symbolica's symbol order; it changed the factor order of the printed couplings before)."""
+    package = Path(__file__).parent.parent
+    env = dict(os.environ, PYTHONPATH=str(package))
+    store = str(DATA / "sm_one_family_store.json.gz")
+    runs = [
+        subprocess.Popen([sys.executable, "-c", _HISTORY, store, history], cwd=package, env=env, text=True,
+                         stdout=subprocess.PIPE)
+        for history in ("fresh", "tree first")
+    ]
+    digests = [run.communicate()[0].strip().splitlines()[-1] for run in runs]
+    assert all(run.returncode == 0 for run in runs) and digests[0] == digests[1]

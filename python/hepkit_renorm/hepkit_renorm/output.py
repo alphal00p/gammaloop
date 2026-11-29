@@ -56,6 +56,16 @@ Encoding in today's format (schema ``"v1"``, accepted by the installed HepKIT)
   counterterm or breaking vertex of order ``L >= 1``, ``CTPOLE`` = 1 on singular and ``CTFIN`` = 1 on finite
   counterterm vertices. A diagram of order ``l`` has ``loops + CT = l``. Names: :class:`OrderNames`.
 
+Printing order
+--------------
+Symbolica orders the terms of a sum and the factors of a product by the order in which the process created the
+symbols, so the same store printed after other work gives other bytes. Format version 2 files and files with more
+than one generation print in a canonical order instead: terms and factors of couplings and Laurent coefficients
+sorted by their printed text (numbers first), the terms of a vertex function and the colour and Lorentz factors
+of a term sorted by their canonical text before the structures are named. Their bytes depend on the store only.
+Version-1 files of one generation keep Symbolica's order, so they stay byte-identical to stage A in the driver's
+process (their regression target); compare such files after loading (HepKIT's canonical JSON) across processes.
+
 Counterterms
 ------------
 A store entry ``sum_k eps^k C_k`` is written with couplings ``sum_k eps^k c_k`` in the expression (``d`` re-expanded
@@ -622,7 +632,7 @@ def _unitary(name: str, n: int) -> tuple[list[dict], list[dict], dict[tuple[int,
     for (i, j), expr in v.items():
         ufo = _entry(name, i, j)
         internal.append(_record(ufo, "internal", ptype, (1.0 if i == j else 0.0, 0.0),
-                                expression=_scalar_string(expr.expand(), table)))
+                                expression=_scalar_string(expr.expand(), table, canonical=True)))
         s, sb = S(ns + ufo), S(ns + "conj__" + ufo)
         entries[(i, j)] = (s, s if n == 2 else sb)
         table[s.get_name()] = _Symbol(ufo, "mixing_matrix_entry", f"{name}({i + 1},{j + 1})", None)
@@ -747,8 +757,12 @@ def _number(num: Expression) -> str:
     return f"(({re})+({im})*{_I})"
 
 
-def _scalar_string(expr: Expression, table: Mapping[str, _Symbol]) -> str:
-    """UFO string of a coupling expression (numbers, symbols of ``table``, sums, products, powers)."""
+def _scalar_string(expr: Expression, table: Mapping[str, _Symbol], canonical: bool = False) -> str:
+    """UFO string of a coupling expression (numbers, symbols of ``table``, sums, products, powers).
+
+    Symbolica orders the terms of a sum and the factors of a product by the order in which the process created the
+    symbols, so the same expression prints differently after other work. ``canonical`` sorts terms and factors by
+    their own printed text (a numerical factor first), which depends on the expression only."""
     t = expr.get_type()
     if t == AtomType.Num:
         return _number(expr)
@@ -758,14 +772,16 @@ def _scalar_string(expr: Expression, table: Mapping[str, _Symbol]) -> str:
             raise ValueError(f"symbol {name} has no UFO name (pass it in WriterOptions.symbols)")
         return table[name].ufo
     if t == AtomType.Add:
-        return "(" + "+".join(_scalar_string(a, table) for a in expr) + ")"
+        terms = [_scalar_string(a, table, canonical) for a in expr]
+        return "(" + "+".join(sorted(terms) if canonical else terms) + ")"
     if t == AtomType.Mul:
-        return "*".join(_scalar_string(a, table) for a in expr)
+        factors = [(a.get_type() != AtomType.Num, _scalar_string(a, table, canonical)) for a in expr]
+        return "*".join(text for _, text in (sorted(factors) if canonical else factors))
     if t == AtomType.Pow:
         base, ex = list(expr)
         if ex.get_type() != AtomType.Num:
             raise NotImplementedError(f"symbolic exponent in {expr}")
-        return f"({_scalar_string(base, table)})^({Fraction(ex.to_canonical_string())})"
+        return f"({_scalar_string(base, table, canonical)})^({Fraction(ex.to_canonical_string())})"
     raise NotImplementedError(f"cannot write {expr} in a coupling (complex or flavour-matrix parameters)")
 
 
@@ -955,10 +971,11 @@ class _Term:
     flavour: Expression
 
 
-def _split_term(term: Expression, native: str | None, flavoured: bool = False) -> _Term:
+def _split_term(term: Expression, native: str | None, flavoured: bool = False, canonical: bool = False) -> _Term:
     """``number * scalar * flavour * group(non-native) * colour(native) * lorentz`` of one product term; the
     flavour factor (matrices, their conjugates, flavour deltas: :func:`hepkit_renorm.flavour.split_flavour`) only
-    for a ``flavoured`` model."""
+    for a ``flavoured`` model. ``canonical``: the colour and Lorentz factors in the order of their canonical text
+    (independent of the process history, :func:`_scalar_string`), else in Symbolica's order."""
     flavour = Expression.num(1)
     if flavoured:
         ((flavour, term),) = split_flavour(term)
@@ -986,6 +1003,9 @@ def _split_term(term: Expression, native: str | None, flavoured: bool = False) -
                 raise NotImplementedError(f"cannot write the factor {fa} (flavour-matrix or complex parameters)")
         else:
             raise ValueError(f"unexpected factor {fa} (expand first)")
+    if canonical:
+        colour.sort(key=Expression.to_canonical_string)
+        lorentz.sort(key=Expression.to_canonical_string)
     return _Term(number, scalar, group, tuple(colour), tuple(lorentz), flavour)
 
 
@@ -1176,6 +1196,9 @@ class _Writer:
         self.reverse = ReverseMap()
         self.used_orders: dict[str, dict] = {}
         self.mass_squared: dict[str, str] = {}  # particle -> squared-mass parameter (format version 2)
+        # Version-1 files of one generation keep the printing of stage A byte for byte (their regression target);
+        # every other file prints sums and products in a canonical order (:func:`_scalar_string`).
+        self.canonical = self.v2 or model.generations > 1
         self.symbol_values = []
         for name, sym in self.table.items():
             if sym.kind in ("regulator", "constant", "symbol"):
@@ -1331,7 +1354,7 @@ class _Writer:
         if constant == Expression.num(0):
             return None
         mass = (-constant / k2).expand()
-        text = _scalar_string(mass, self.table)
+        text = self.scalar_string(mass)
         if mass.get_type() != AtomType.Var or not text.isidentifier():
             raise NotImplementedError(f"the squared mass {text} of {prop.fields} is not a parameter")
         return text
@@ -1390,7 +1413,7 @@ class _Writer:
             if pr.bar or pr.hat:
                 raise NotImplementedError("barred or hatted propagator structures")
             body = pr.render(pieces, False)
-            parts.append(_scalar_string(scal * pr.sign, self.table) + ("" if body == "1" else "*" + body))
+            parts.append(self.scalar_string(scal * pr.sign) + ("" if body == "1" else "*" + body))
         return "+".join(parts)
 
     def denominator_string(self, factors: Sequence[tuple[Expression, Fraction]]) -> str:
@@ -1405,7 +1428,7 @@ class _Writer:
             if any(fa.get_type() == AtomType.Fn for t in (list(base) if base.get_type() == AtomType.Add else [base])
                    for fa in _factor_list(t)):
                 raise NotImplementedError(f"propagator denominator {base}")
-            text = _scalar_string(base, {**self.table, k2.get_name(): _Symbol("(P(idx(1,1)))^2", "", "", None)})
+            text = self.scalar_string(base, {**self.table, k2.get_name(): _Symbol("(P(idx(1,1)))^2", "", "", None)})
             out.append(f"({text})" + ("" if n == 1 else f"^({n})"))
         return "*".join(out)
 
@@ -1454,8 +1477,10 @@ class _Writer:
         decomposed = {}
         for k, rule in rules.items():
             value = _substitute(rule.value, self.conjugates) if self.conjugates else rule.value
-            terms = [_split_term(t, lay.native, self.flavoured) for t in
-                     (list(value) if value.get_type() == AtomType.Add else [value])]
+            raw = list(value) if value.get_type() == AtomType.Add else [value]
+            if self.canonical:  # the order of the terms numbers the Lorentz structures and orders a rule's lists
+                raw.sort(key=Expression.to_canonical_string)
+            terms = [_split_term(t, lay.native, self.flavoured, self.canonical) for t in raw]
             re, im = _exact_group_values(model, [t.number * t.group for t in terms],
                                          [open_slots[n][0] for n in group_pos])
             factors = [_flavour_factors(model, t.flavour) for t in terms]
@@ -1554,8 +1579,12 @@ class _Writer:
             self.lorentz[key] = rec
         return self.lorentz[key]["name"], bool(pr.hat), pr.sign
 
+    def scalar_string(self, expr: Expression, table: Mapping[str, _Symbol] | None = None) -> str:
+        """:func:`_scalar_string` with the writer's symbols and its printing order (``self.canonical``)."""
+        return _scalar_string(expr, self.table if table is None else table, self.canonical)
+
     def coupling(self, expr: Expression, orders: tuple[tuple[str, int], ...], laurent: bool) -> str:
-        text = _scalar_string(expr, self.table)
+        text = self.scalar_string(expr)
         key = (text, orders)
         # format version 2: every coupling with the regulator has its Laurent block
         laurent = laurent or (self.v2 and expr.contains(_E))
@@ -1564,7 +1593,7 @@ class _Writer:
                    "orders": [list(o) for o in orders], "value": None}
             if laurent:
                 rec["laurent"] = {"variable": self.options.regulator,
-                                  "terms": {str(k): _scalar_string(c, self.table)
+                                  "terms": {str(k): self.scalar_string(c)
                                             for k, c in sorted(_laurent(expr).items())}}
             self.couplings[key] = rec
             for o, _ in orders:
@@ -1718,7 +1747,7 @@ class _Writer:
                 for i, j in itertools.product(range(n), repeat=2):
                     value = self.flavour.letter(name, False, i, j).expand()
                     internals.append(_record(_entry(name, i, j), "internal", "complex", (1.0 if i == j else 0.0, 0.0),
-                                             expression=_scalar_string(value, self.table)))
+                                             expression=self.scalar_string(value)))
             matrices.append({"name": name, "rows": n, "cols": n, "entries": entries})
         return {"families": n, "matrices": matrices}, internals
 
