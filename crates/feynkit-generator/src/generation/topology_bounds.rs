@@ -326,12 +326,15 @@ pub(super) fn unbounded_insertion(
 ///
 /// Whether the insertions can actually occur depends on the process (a chain
 /// of gluon self-energy counterterms needs a gluon line), so the search runs
-/// to `2L - 2 + E + 2` interaction vertices, where `2L - 2 + E` bounds the
-/// vertices of degree three or more. A graph of that size needs two two-point
-/// insertions or a one-point one (which adds a three-point vertex); every
-/// endless family of chains or tadpoles reaches it, so such a graph refuses
-/// the result instead of returning a truncated set. Searches whose graphs all
-/// stay below it return what an unbounded search returns.
+/// a little beyond `2L - 2 + E`, the bound of the vertices of degree three or
+/// more, and refuses the result if a graph has `2L - 2 + E + 2` vertices or
+/// more: that needs two two-point insertions or a one-point one (which adds a
+/// three-point vertex). Chains grow one vertex at a time, so the search limit
+/// is that size; tadpoles grow two at a time and may skip it, so with a
+/// one-point rule the search goes one size further. Every endless family thus
+/// refuses the result instead of returning a truncated set, and searches
+/// whose graphs all stay below the threshold return what an unbounded search
+/// returns.
 pub(super) struct SafetyBound {
     insertion: (String, usize),
     euler: usize,
@@ -346,10 +349,11 @@ impl SafetyBound {
     }
 
     pub(super) fn search_limit(&self) -> usize {
-        self.euler + 2
+        let (_, points) = self.insertion;
+        self.euler + if points == 1 { 3 } else { 2 }
     }
 
-    /// Refuse the generated topologies if one of them reaches the limit.
+    /// Refuse the generated topologies if one of them reaches the threshold.
     pub(super) fn check<'a>(
         &self,
         graphs: impl IntoIterator<Item = &'a Graph<NodeColor, EdgeColor>>,
@@ -360,7 +364,7 @@ impl SafetyBound {
                 .iter()
                 .filter(|node| node.data.external.is_none())
                 .count()
-                >= self.search_limit()
+                >= self.euler + 2
         });
         if reached {
             let (rule, points) = self.insertion.clone();
@@ -401,8 +405,8 @@ mod tests {
     use feynkit_model::{Model, VertexRole};
     use serde_json::{Value, json};
 
-    use super::super::{InteractionSignatures, ResolvedProcess};
-    use super::{ExternalOnlyLegs, automatic_vertex_bound, unbounded_insertion};
+    use super::super::{GenerationError, InteractionSignatures, ResolvedProcess};
+    use super::{ExternalOnlyLegs, SafetyBound, automatic_vertex_bound, unbounded_insertion};
     use crate::{GenerationFilter, GenerationOptions, GenerationType, Process};
 
     /// A cubic scalar theory with a one-point and a two-point vertex of
@@ -564,6 +568,28 @@ mod tests {
         });
         let tadpole = Model::from_json(&definition.to_string()).unwrap();
         assert_eq!(unbounded(&tadpole, &tree), Some(("V1".to_owned(), 1)));
+        // Generation refuses the endless chain of the 1 -> 1 tree (crash B9)
+        // instead of overflowing its stack.
+        let error = Process::new(["phi"], ["phi"])
+            .generate_diagrams(model, &tree)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                GenerationError::UnboundedLowValentVertices { points: 2, .. }
+            ),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn safety_bounds_reach_every_endless_family() {
+        // Two-point chains grow by one vertex: search to 2L - 2 + E + 2. A
+        // tadpole adds two vertices and may skip that size: one further.
+        let chain = SafetyBound::new(("V2".to_owned(), 2), 1, 2);
+        assert_eq!(chain.search_limit(), 4);
+        let tadpole = SafetyBound::new(("V1".to_owned(), 1), 1, 2);
+        assert_eq!(tadpole.search_limit(), 5);
     }
 
     #[test]
