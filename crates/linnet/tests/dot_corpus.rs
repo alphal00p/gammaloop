@@ -15,7 +15,6 @@ use linnet::parser::DotGraph;
 /// Directories, relative to the workspace root, whose `.dot` files form the
 /// corpus. Nix provides them through linnet's runtime test sources.
 const CORPUS: &[&str] = &[
-    "crates/gammalooprs/tests/fixtures",
     "crates/linnest/examples",
     "examples/cli",
     "examples/notebooks/fixtures",

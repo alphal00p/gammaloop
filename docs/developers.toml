@@ -2219,7 +2219,9 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # No-impact attestation 2026-11-29 (pending owner confirmation): gammalooprs unit tests
 # embed the GL15 and GL1 benchmark fixtures as compile-time inputs; the documented source
 # tiers are unchanged.
-digest = "648fa25a95c3689915080060d1b7f3212fc7343b"
+# No-impact attestation 2026-11-29 (pending owner confirmation): linnet's DOT corpus test no
+# longer lists the removed renormalization fixture directory among its runtime inputs.
+digest = "32f0e0cc55679a01610ca5c80d478503f0523258"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
