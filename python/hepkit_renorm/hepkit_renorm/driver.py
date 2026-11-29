@@ -43,7 +43,27 @@ Outputs (in ``RunOptions.output``)
 * ``<name>_order_data.json``: per order the matched loop data as exact local functionals (:data:`ORDER_DATA`);
 * ``run_report.json`` and ``run_report.txt``: what was computed, every check with its result, the results
   (constants, beta functions, evanescent coefficients, ``X_l`` on ``N``, ``r_alpha`` on ``Q``, existence
-  conditions) and the timings (:class:`RunReport`).
+  conditions) and the timings (:class:`RunReport`);
+* ``<name>_summary.txt``: the results of every order alone, readable (:meth:`RunReport.summary`): constants, beta
+  functions and anomalous dimensions (flavour tensors written as sums over their structures), the evanescent
+  coefficients and the non-zero ``r_alpha`` with the operators they multiply;
+* with ``RunOptions.mass_basis`` (models with flavour matrices only): ``<name>_tree_mass_basis.json`` and
+  ``<name>_renormalised_mass_basis.json``, the same models with the flavour matrices in the mass-basis
+  parametrisation (:func:`~hepkit_renorm.output.mass_basis`; for the Standard Model ``y_u``, ``y_e`` diagonal and
+  ``y_d = V diag`` with ``V`` the CKM matrix in the standard parametrisation), an output restriction only.
+
+Flavour (models with flavour matrices, DESIGN.md)
+-------------------------------------------------
+Flavour stays symbolic in every step: the classes, graphs and bases are those of the multiplets, a basis element or a
+graph carries a flavour structure (a word in the matrices, traces), and the results are flavour tensors. Constants,
+beta functions and anomalous dimensions are reported as ``{structure: coefficient}`` (``"1"`` the trivial structure;
+:meth:`~hepkit_renorm.matching.SingularResult.matrices`); without flavour matrices they stay scalar strings. The run
+adds the checks of DESIGN.md sec. 13 (V9) that do not depend on the model: the spurion covariance of every entry of
+order ``l`` and of ``X_l`` (:func:`~hepkit_renorm.flavour_checks.covariance`) and, with ``RunOptions.reference`` (a
+finished run of the same specification with one generation), the reduction on diagonal matrices to the sum over the
+families (:func:`~hepkit_renorm.flavour_checks.diagonal_reduction`). The gauge anomaly tensor is checked for every
+model. Model-specific checks (the literature beta functions of the Standard Model) are tests on the outputs
+(``tests/test_driver_sm3.py``).
 
 The per-graph cache (:class:`~hepkit_renorm.class_results.ResultCache`) is ``RunOptions.cache`` (default
 ``<output>/graph_cache``): a rerun with the same model reuses every graph value.
@@ -66,12 +86,15 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from symbolica import Expression
 
 from .brst import BRST
 from .class_results import ClassComputer, ResultCache
 from .classes import leg_classes
+from .exact import default_field
 from .fingerprint import is_zero
+from .flavour_checks import FlavourCheck, covariance, diagonal_reduction, reference_mismatch
 from .functional import LocalFunctional
 from .loopdata import ResolvedLoopData, localise, recorded
 from .matching import (
@@ -80,20 +103,22 @@ from .matching import (
     FunctionalData,
     MatchingError,
     OrderContext,
+    anomalous_dimensions,
+    beta_functions,
     feynman_gauge,
     match_breaking,
     match_singular,
     pole_identity,
 )
-from .orders import OrderResult, counterterm_model, update_store
-from .output import WriterOptions, tree_model
+from .orders import OrderResult, counterterm_model, loop_factor, update_store
+from .output import WriterOptions, mass_basis, tree_model
 from .parametric import Polynomial
 from .spec import Model, builtin_model, load_model
 from .st_solve import AnomalyError, ExistenceError, solve_restoring, standard_normalisation
-from .store import OrderStore, tree_store
+from .store import OrderStore, StoreEntry, tree_store
 
-__all__ = ["ORDER_DATA", "Check", "OrderNotSupported", "RunOptions", "RunReport", "RunResult", "Step", "missing_for_order",
-           "renormalise", "resolve_model"]
+__all__ = ["ORDER_DATA", "Check", "OrderNotSupported", "ReferenceRun", "RunOptions", "RunOptionsError", "RunReport",
+           "RunResult", "Step", "flavour_checks", "missing_for_order", "renormalise", "resolve_model"]
 
 
 ORDER_DATA = ("per order l: C with deltaS^(l) = (1/(16 pi^2))^l C / eps (from the ghost-number-0 poles) and X_l in "
@@ -103,6 +128,10 @@ ORDER_DATA = ("per order l: C with deltaS^(l) = (1/(16 pi^2))^l C / eps (from th
 
 class OrderNotSupported(NotImplementedError):
     """The target order needs pieces that are not implemented (:func:`missing_for_order`)."""
+
+
+class RunOptionsError(ValueError):
+    """The options cannot apply to the model (raised before any computation)."""
 
 
 def missing_for_order(order: int) -> list[str]:
@@ -134,7 +163,11 @@ class RunOptions:
     representative with fermion kinetic counterterms; ``fallback``: relax a normalisation condition that admits no
     solution; ``pole_identity``: check the ghost-number-1 poles (the most expensive loop pass); ``cohomology``: the
     dimension of the cohomology of ``b`` on ``N`` (slow); ``schema``: of the written model; ``seed``: of every
-    random choice (samples, points); ``name``: base name of the files (default: the model name)."""
+    random choice (samples, points); ``name``: base name of the files (default: the model name); ``mass_basis``:
+    also write the models in the mass-basis parametrisation of the flavour matrices (models with flavour matrices
+    only); ``reference``: the output directory of a finished run of the same specification with one generation
+    (its ``run_report.json`` names the model), against which the results are checked on diagonal flavour matrices
+    (module docstring, 'Flavour')."""
 
     output: Path | str = "renormalised"
     order: int = 1
@@ -148,6 +181,8 @@ class RunOptions:
     schema: str = "v1"
     seed: int = 0
     name: str | None = None
+    mass_basis: bool = False
+    reference: Path | str | None = None
     log: Callable[[str], None] | None = None
 
 
@@ -207,6 +242,21 @@ class RunReport:
         lines += ["", "checks:"]
         for c in self.checks:
             lines.append(f"  [{'PASS' if c.passed else 'FAIL'}] [l={c.order}] {c.name}: {c.detail}")
+        lines += self._results_lines()
+        lines += ["", "outputs:"] + [f"  {k}: {v}" for k, v in self.outputs.items()]
+        return "\n".join(lines) + "\n"
+
+    def summary(self) -> str:
+        """The results of every order alone (constants, beta functions, anomalous dimensions, evanescent and
+        restoring coefficients with their operators, existence conditions)."""
+        head = [f"hepkit_renorm results: model {self.model}, target order {self.order}, status {self.status}",
+                f"checks: {sum(c.passed for c in self.checks)} of {len(self.checks)} passed (run_report.txt)",
+                ("flavour tensors: sum over the structures W of coefficient x W ('1' the trivial structure; "
+                 "[w]_(i,j) a matrix word from start leg i to end leg j, Tr(w) a trace)")]
+        return "\n".join(head + self._results_lines()) + "\n"
+
+    def _results_lines(self) -> list[str]:
+        lines: list[str] = []
         for l_key, res in self.results.items():
             if not isinstance(res, dict):
                 continue
@@ -223,15 +273,28 @@ class RunReport:
                 lines.append(f"  {title}:")
                 items = block.items() if isinstance(block, dict) else enumerate(block)
                 for k, v in items:
-                    lines.append(f"    {k}: {v}")
+                    lines += _result_lines(k, v)
+                operators = {k: v for k, v in res.get(f"{key}_operators", {}).items() if k in block}
+                if operators:
+                    lines.append("    operators:")
+                    lines += [f"      {k} = {v}" for k, v in operators.items()]
             if "breaking" in res:
                 lines.append(f"  breaking X_l: {res['breaking'].get('nonzero', '?')} non-zero components on N")
-        lines += ["", "outputs:"] + [f"  {k}: {v}" for k, v in self.outputs.items()]
-        return "\n".join(lines) + "\n"
+        return lines
 
     def write(self, directory: Path) -> None:
         (directory / "run_report.json").write_text(json.dumps(self.to_dict(), indent=1, default=str))
         (directory / "run_report.txt").write_text(self.text())
+
+
+def _result_lines(key, value) -> list[str]:
+    """``key: value`` with a flavour tensor ``{structure: coefficient}`` written as ``sum (coefficient) W``."""
+    if not isinstance(value, dict):
+        return [f"    {key}: {value}"]
+    if not value:
+        return [f"    {key}: 0"]
+    terms = [f"({c})" if w == "1" else f"({c}) {w}" for w, c in value.items()]
+    return [f"    {key} = " + "\n        + ".join(terms)]
 
 
 @dataclass
@@ -263,15 +326,123 @@ def _expr(ctx: OrderContext, poly: Polynomial) -> str:
     return str(ctx.space.expression(poly)) if poly else "0"
 
 
+def _unit(entry: StoreEntry, k: int) -> LocalFunctional:
+    """The Laurent coefficient ``k`` of a store entry without its loop factor ``(1/(16 pi^2))^L``."""
+    return LocalFunctional.integrate(entry.coefficient(k).scale(loop_factor(-entry.loop_order)))
+
+
 def _class_name(c) -> str:
     return " ".join(c)
 
 
+def _tensors(ctx: OrderContext, tensors: dict[str, dict[str, Polynomial]], flavour: bool) -> dict[str, Any]:
+    """Constants (beta functions, anomalous dimensions) for the report: ``{name: {structure: expression}}`` for a
+    model with flavour matrices or complex parameters, ``{name: expression}`` (the trivial structure) otherwise."""
+    if flavour:
+        return {k: {w: _expr(ctx, p) for w, p in per.items()} for k, per in tensors.items()}
+    return {k: _expr(ctx, per.get("1", {})) for k, per in tensors.items()}
+
+
+def _check_detail(check: FlavourCheck, what: str) -> str:
+    return (f"{check.classes} classes ({check.nonzero} non-zero) {what}"
+            + (f"; failed: {[_class_name(c) for c in check.failed]}" if check.failed else ""))
+
+
+@dataclass
+class ReferenceRun:
+    """A finished run of the same specification with one generation (``RunOptions.reference``): its model (named
+    in its ``run_report.json``), order store and order data."""
+
+    model: Model
+    store: OrderStore
+    order_data: list[dict[str, Any]]
+    directory: Path
+
+    @classmethod
+    def load(cls, directory: Path | str, model: Model) -> ReferenceRun:
+        """The run in ``directory``, checked to be finished and to be the one-generation run of ``model``'s
+        specification (:func:`~hepkit_renorm.flavour_checks.reference_mismatch`; raises :class:`RunOptionsError`)."""
+        d = Path(directory)
+        report = json.loads((d / "run_report.json").read_text())
+        if report.get("status") != "done":
+            raise RunOptionsError(f"the reference run in {d} is not finished (status {report.get('status')})")
+        ref = resolve_model(report["model"])
+        mismatch = reference_mismatch(model, ref)
+        if mismatch:
+            raise RunOptionsError(f"the reference run in {d} is not the one-generation run of {model.name}: "
+                                  + "; ".join(mismatch))
+        outputs = report.get("outputs", {})
+        store = d / Path(outputs.get("store", f"{ref.name}_store.json")).name
+        data = d / Path(outputs.get("order_data", f"{ref.name}_order_data.json")).name
+        return cls(ref, OrderStore.from_json(ref, store.read_text()), json.loads(data.read_text())["orders"], d)
+
+    def breaking(self, order: int) -> LocalFunctional:
+        """``X_order`` of the reference (its order data)."""
+        doc = next(o for o in self.order_data if o["order"] == order)
+        return LocalFunctional(self.model.fields, Expression.parse(doc["X"]), _canonical=True)
+
+
+def flavour_checks(model: Model, store: OrderStore, order: int, breaking: LocalFunctional,
+                   reference: ReferenceRun | None = None, *, seed: int = 0, dimensions: tuple[int, ...] = (4, 6)
+                   ) -> tuple[list[Check], dict[str, Any]]:
+    """The model-independent flavour checks of order ``order`` (module docstring, 'Flavour'), exact fingerprints in
+    each dimension of ``dimensions``:
+
+    * spurion covariance of every store entry of the order (each Laurent coefficient) and of ``X_l``
+      (:func:`~hepkit_renorm.flavour_checks.covariance`);
+    * with ``reference``: ``S_0``, ``Delta_1``, the entries of the order and ``X_l`` on diagonal flavour matrices
+      against the one-generation results (:func:`~hepkit_renorm.flavour_checks.diagonal_reduction`), with one
+      non-zero family and with ``N_f`` different families at random values of the parameters (Feynman gauge).
+      ``DeltaS^(l)``, ``b_d DeltaS^(l)`` and ``X_l`` are compared in full (their classes without flavoured legs are
+      closed fermion loops), the other entries in their flavour-dependent part.
+
+    Returns the checks and a summary of their counts."""
+    checks: list[Check] = []
+    summary: dict[str, Any] = {}
+    entries = [(e.name, _unit(e, k)) for e in store if e.loop_order == order for k in sorted(e.laurent)]
+    for name, f in entries + [(f"X{order}", breaking)]:
+        cov = [covariance(model, f, dimension=D, seed=seed + 3) for D in dimensions]
+        checks.append(Check(f"spurion covariance of {name}", all(c.passed for c in cov) and any(c.nonzero for c in cov),
+                            "; ".join(_check_detail(c, f"in D = {D}") for c, D in zip(cov, dimensions))
+                            + "; random GL(N_f) rotation of every flavoured multiplet, matrices as spurions", order))
+        summary[f"covariance {name}"] = [asdict(c) for c in cov]
+    if reference is None:
+        return checks, summary
+    rng = np.random.default_rng(seed + 11)
+    fixed = feynman_gauge(model)
+    scalars = {n: fixed.get(n, int(rng.integers(2, 1000))) for n in
+               [f.coupling for f in model.factors.values()] + list(model.parameters) if not model.is_matrix(n)}
+    nf, matrices = model.generations, list(model.flavour_matrices)
+    families = {"one family": [{y: int(rng.integers(2, 1000)) if k == 0 else 0 for y in matrices} for k in range(nf)],
+                f"{nf} families": [{y: int(rng.integers(2, 1000)) for y in matrices} for _ in range(nf)]}
+    strict = {f"DeltaS{order}", f"bd_DeltaS{order}", f"X{order}"}     # orders.order_entries names
+    names = {e.name for e in reference.store}
+    items = [(e.name, _unit(e, k), _unit(reference.store.entry(e.name), k)) for e in store
+             if e.loop_order in (0, order) and e.name in names for k in sorted(e.laurent)]
+    items.append((f"X{order}", breaking, reference.breaking(order)))
+    for name, f, f1 in items:
+        mode = "sum" if name in strict else "flavour"
+        red = {(D, what): diagonal_reduction(model, reference.model, f, f1, scalars, fams, bosonic=mode, dimension=D,
+                                             seed=seed)
+               for D in dimensions for what, fams in families.items()}
+        checks.append(Check(
+            f"{name} on diagonal matrices = sum over the families of the one-generation result",
+            all(c.passed for c in red.values()),
+            ("classes without flavoured legs in full" if mode == "sum" else
+             "classes without flavoured legs in their flavour-dependent part") + "; "
+            + "; ".join(_check_detail(c, f"(D = {D}, {what})") for (D, what), c in red.items())
+            + f"; reference {reference.model.name} in {reference.directory}", order))
+        summary[f"reduction {name}"] = {f"D={D}, {what}": asdict(c) for (D, what), c in red.items()}
+    return checks, summary
+
+
 # ---------------------------------------------------------------------------------------------- the run
 class _Run:
-    def __init__(self, model: Model, options: RunOptions) -> None:
+    def __init__(self, model: Model, options: RunOptions, reference: ReferenceRun | None = None) -> None:
         self.model = model
         self.opt = options
+        self.reference = reference
+        self.flavour = bool(model.flavour_matrices) or any(not p.real for p in model.parameters.values())
         self.out = Path(options.output)
         self.out.mkdir(parents=True, exist_ok=True)
         self.name = options.name or model.name
@@ -321,6 +492,10 @@ class _Run:
                        not D1.is_zero() and is_zero(model, LocalFunctional.integrate(
                            D1.four_dimensional_limit(model.simplifier()))),
                        f"{len(D1.leg_classes())} classes; its four-dimensional limit vanishes")
+            field_ = default_field()
+            self.check("gauge anomaly tensor vanishes", field_.is_zero(model.anomaly_tensor(field_)),
+                       f"D^abc = sum_L Tr(T^a {{T^b, T^c}}) - sum_R ... over all fermion multiplets and "
+                       f"{model.generations} generation(s), exact over GF({field_.p})")
             return {"fields": len(model.fields), "S0_classes": len(S0.leg_classes()),
                     "Delta1_classes": len(D1.leg_classes())}
 
@@ -328,18 +503,36 @@ class _Run:
 
         def tree_file():
             self.store = tree_store(model, self.brst)
-            written = tree_model(model, WriterOptions(schema=self.opt.schema, substitutions=self._gauge()),
-                                 brst=self.brst)
+            written = tree_model(model, self._writer_options(), brst=self.brst)
             path = written.write(self.out / f"{self.name}_tree.json")
             loaded = written.load()
             self.report.outputs["tree_model"] = str(path)
             d = written.data
             self.check("tree model loads in HepKIT", len(loaded.vertex_rules) == len(d["vertex_rules"]),
                        f"{len(d['particles'])} particles, {len(d['vertex_rules'])} vertex rules")
-            return {"particles": len(d["particles"]), "vertex_rules": len(d["vertex_rules"]),
-                    "couplings": len(d["couplings"])}
+            out = {"particles": len(d["particles"]), "vertex_rules": len(d["vertex_rules"]),
+                   "couplings": len(d["couplings"])}
+            if self.opt.mass_basis:
+                mb = tree_model(model, self._writer_options(mass=True), brst=self.brst)
+                out["mass_basis_vertex_rules"] = self._write_mass_basis(mb, "tree")
+            return out
 
         self.step("tree_model", tree_file)
+
+    def _writer_options(self, mass: bool = False) -> WriterOptions:
+        return WriterOptions(schema=self.opt.schema, substitutions=self._gauge(),
+                             mass_basis=mass_basis(self.model) if mass else None)
+
+    def _write_mass_basis(self, written, kind: str) -> int:
+        """Write a mass-basis model (``kind`` ``tree`` or ``renormalised``), check that it loads; its rule count."""
+        path = written.write(self.out / f"{self.name}_{kind}_mass_basis.json")
+        loaded = written.load()
+        self.report.outputs[f"{kind}_model_mass_basis"] = str(path)
+        n = len(written.data["vertex_rules"])
+        basis = written.data.get("flavour", {}).get("mass_basis")
+        self.check(f"{kind} model in the mass basis loads in HepKIT", len(loaded.vertex_rules) == n,
+                   f"{n} vertex rules, {len(written.data['couplings'])} couplings; parametrisation {basis}")
+        return n
 
     def _gauge(self) -> dict[str, int]:
         return feynman_gauge(self.model)
@@ -356,7 +549,7 @@ class _Run:
             for g in (0, 1, 2):
                 cl = leg_classes(model, g)
                 out[f"ghost_number_{g}"] = len(cl)
-                out[f"structures_{g}"] = sum(c.n_structures for c in cl)
+                out[f"structures_{g}"] = sum(ctx.n_structures(c) for c in cl)
             self.check("classes derived", out["ghost_number_0"] > 0 and out["ghost_number_1"] > 0,
                        f"{out['ghost_number_0']} / {out['ghost_number_1']} / {out['ghost_number_2']} classes of "
                        "ghost number 0 / 1 / 2")
@@ -367,9 +560,11 @@ class _Run:
         def bases():
             out = {"Q": len(ctx.Q), "N": len(ctx.N), "singular": len(ctx.singular.elements),
                    "evanescent": len(ctx.singular.evanescent)}
-            self.check("Q and N complete", len(ctx.Q) == sum(c.n_structures for c in leg_classes(model, 0))
-                       and len(ctx.N) == sum(c.n_structures for c in leg_classes(model, 1)),
-                       f"|Q| = {len(ctx.Q)}, |N| = {len(ctx.N)} equal the structure counts of their classes")
+            nq = sum(ctx.n_structures(c) for c in leg_classes(model, 0))
+            nn = sum(ctx.n_structures(c) for c in leg_classes(model, 1))
+            self.check("Q and N complete", len(ctx.Q) == nq and len(ctx.N) == nn,
+                       f"|Q| = {len(ctx.Q)}, |N| = {len(ctx.N)}; structure counts of their classes (Lorentz and "
+                       f"group structures x independent flavour structures) {nq}, {nn}")
             return out
 
         self.step("bases", bases)
@@ -417,8 +612,9 @@ class _Run:
             self.check("deltaS spanned by field and parameter directions", not singular.unmatched_directions,
                        f"{len(singular.directions)} derived directions; unmatched: {singular.unmatched_directions}")
             state["singular"] = singular
-            res["constants"] = {k: _expr(ctx, v) for k, v in singular.constants.items()}
-            res["beta"], res["gamma"] = self._beta_gamma(ctx, singular, l)
+            res["constants"] = _tensors(ctx, singular.matrices(), self.flavour)
+            res["beta"] = _tensors(ctx, beta_functions(singular), self.flavour)
+            res["gamma"] = _tensors(ctx, anomalous_dimensions(singular), self.flavour)
             res["evanescent"] = {k: f"{_expr(ctx, v)} [{'closed' if cl else 'not closed'}]"
                                  for k, (v, cl) in singular.evanescent.items()}
             res["evanescent_operators"] = {e.name: e.origin for e in ctx.singular.evanescent}
@@ -494,6 +690,8 @@ class _Run:
                        f"relaxed: {relaxed}" if relaxed else
                        ", ".join(f"{c.name}: {len(c.applied)}/{c.rows}" for c in sol.conditions))
             res["restoring"] = {k: _expr(ctx, v) for k, v in sol.nonzero().items()}
+            origins = {e.name: e.origin for e in sol.basis.elements}
+            res["restoring_operators"] = {k: origins[k] for k in res["restoring"]}
             res["existence"] = [f"{n} (testable in {[_class_name(c) for c in cls]})" for n, cls in sol.existence]
             res["normalisation"] = [asdict(c) for c in sol.conditions]
             return {"unknowns": sol.unknowns, "allowed": sol.allowed, "rank": sol.rank_allowed,
@@ -517,13 +715,21 @@ class _Run:
                     "classes": {e.name: sum(len(f.leg_classes()) for f in e.laurent.values()) for e in entries}}
 
         self.step("store", store)
+        if self.model.flavour_matrices:
+            def flavour():
+                checks, summary = flavour_checks(model, self.store, l, state["X"], self.reference,
+                                                 seed=self.opt.seed)
+                for c in checks:
+                    self.check(c.name, c.passed, c.detail)
+                return summary
+
+            self.step("flavour_checks", flavour)
         res["loop_statistics"] = asdict(data.stats)
         return result, ctx, data
 
     def model_file(self):
         def write():
-            written = counterterm_model(self.model, self.store,
-                                        WriterOptions(schema=self.opt.schema, substitutions=self._gauge()))
+            written = counterterm_model(self.model, self.store, self._writer_options())
             path = written.write(self.out / f"{self.name}_renormalised.json")
             loaded = written.load()
             self.written = written
@@ -533,21 +739,20 @@ class _Run:
                 ops[v.get("operator", "")] = ops.get(v.get("operator", ""), 0) + 1
             self.check("renormalised model loads in HepKIT", len(loaded.vertex_rules) == len(written.data[
                 "vertex_rules"]), f"{len(written.data['vertex_rules'])} vertex rules: {ops}")
-            return {"vertex_rules": len(written.data["vertex_rules"]), "by_entry": ops,
-                    "particles": len(written.data["particles"]), "couplings": len(written.data["couplings"])}
+            out = {"vertex_rules": len(written.data["vertex_rules"]), "by_entry": ops,
+                   "particles": len(written.data["particles"]), "couplings": len(written.data["couplings"])}
+            if self.opt.mass_basis:
+                mb = counterterm_model(self.model, self.store, self._writer_options(mass=True))
+                out["mass_basis_vertex_rules"] = self._write_mass_basis(mb, "renormalised")
+            return out
 
         self.step("model", write)
 
-    @staticmethod
-    def _beta_gamma(ctx: OrderContext, singular, l: int) -> tuple[dict[str, str], dict[str, str]]:
-        beta, gamma = {}, {}
-        for name, poly in singular.constants.items():
-            e = ctx.space.expression(poly)
-            if name.startswith("d["):
-                beta[name[2:-1]] = str((Expression.num(2 * l) * e).expand())
-            elif name.startswith("Z["):
-                gamma[name[2:-1]] = str((Expression.num(-l) * e).expand())
-        return beta, gamma
+    def write_summary(self) -> None:
+        path = self.out / f"{self.name}_summary.txt"
+        path.write_text(self.report.summary())
+        self.report.outputs["summary"] = str(path)
+
 
 
 def renormalise(spec: Model | str | os.PathLike, options: RunOptions | None = None) -> RunResult:
@@ -560,7 +765,13 @@ def renormalise(spec: Model | str | os.PathLike, options: RunOptions | None = No
     if missing:
         raise OrderNotSupported(f"order {options.order} is not supported; missing: " + "; ".join(missing))
     model = resolve_model(spec)
-    run = _Run(model, options)
+    if options.mass_basis and not model.flavour_matrices:
+        raise RunOptionsError(f"the mass basis needs flavour matrices; {model.name} has none")
+    if options.reference is not None and not model.flavour_matrices:
+        raise RunOptionsError(f"a one-generation reference needs a model with flavour matrices; {model.name} has "
+                              "none")
+    reference = None if options.reference is None else ReferenceRun.load(options.reference, model)
+    run = _Run(model, options, reference)
     orders, contexts, datas = [], [], []
     try:
         run.tree()
@@ -574,8 +785,10 @@ def renormalise(spec: Model | str | os.PathLike, options: RunOptions | None = No
     except Exception as exc:
         run.report.status = "failed"
         run.report.error = f"{type(exc).__name__}: {exc}"
+        run.write_summary()
         run.report.write(run.out)
         raise
+    run.write_summary()
     run.report.write(run.out)
     return RunResult(model, run.brst, run.store, orders, contexts, run.written, run.report, datas)
 
