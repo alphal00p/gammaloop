@@ -74,6 +74,7 @@ pub(crate) struct CountertermArguments {
     pub(crate) epsilon: Option<Atom>,
     pub(crate) tag: Option<Atom>,
     pub(crate) scale: Option<Atom>,
+    pub(crate) max_split_gammas: usize,
 }
 
 fn symbol_of(value: Option<&Atom>, name: &str) -> PyResult<Option<Symbol>> {
@@ -137,6 +138,7 @@ impl PyCountertermLaurent {
     ) -> PyResult<Self> {
         let extractor = Self::extractor(diagram.model(), &arguments)?;
         let mut request = CountertermRequest::new(arguments.loop_order)
+            .with_max_split_gammas(arguments.max_split_gammas)
             .with_overall_factor(if arguments.overall_factor {
                 OverallFactor::Included
             } else {
@@ -161,9 +163,23 @@ impl PyCountertermLaurent {
         if let Some(power) = arguments.max_eps_power {
             request = request.with_max_eps_power(power);
         }
-        let laurent = extractor
-            .extract(diagram, &request)
-            .map_err(error::counterterm)?;
+        // A panic of a dependency on an unforeseen input becomes the binding's
+        // error type instead of a `PanicException` that is no `Exception`.
+        let laurent = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            extractor
+                .extract(diagram, &request)
+                .map_err(error::counterterm)
+        }))
+        .map_err(|panic| {
+            let message = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("unknown panic");
+            error::CountertermError::new_err(format!(
+                "internal failure of the extraction: {message}"
+            ))
+        })??;
         Ok(Self {
             inner: laurent,
             spaces: *extractor.spaces(),
