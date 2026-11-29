@@ -95,6 +95,11 @@ impl LaurentKey {
 /// // K drops eta/eps (finite at eta = eps), K_eta keeps it as a finite term.
 /// assert!(laurent.k()?.coefficient(LaurentKey { tag: 0, eps: 0 }).is_none());
 /// assert!(laurent.k_eta()?.coefficient(LaurentKey { tag: 0, eps: 0 }).is_some());
+/// // A term eta^2/eps beyond the depth survives K_eta as eps^1.
+/// let deep = CountertermLaurent::from_coefficients(
+///     1, eps, eta, 0, [(LaurentKey { tag: 2, eps: -1 }, scalar(1))],
+/// )?;
+/// assert!(deep.k_eta()?.coefficient(LaurentKey { tag: 0, eps: 1 }).is_some());
 /// # Ok::<(), feynkit_counterterm::ExtractionError>(())
 /// ```
 #[derive(Debug, Clone)]
@@ -269,21 +274,32 @@ impl CountertermLaurent {
     ///
     /// See [`CountertermLaurent`].
     pub fn k_eta(&self) -> Result<Self, ExtractionError> {
-        let mut result = self.mapped(|key| {
-            (key.eps < 0).then_some(LaurentKey {
-                tag: 0,
-                eps: key.at_tag_equals_eps(),
-            })
-        })?;
-        result.max_eps_power = result.max_eps_power.max(
+        // Every pole term is known exactly, so the result reaches the highest
+        // power `r + k` among them even beyond this object's depth.
+        let max_eps_power = self
+            .coefficients
+            .keys()
+            .filter(|key| key.eps < 0)
+            .map(LaurentKey::at_tag_equals_eps)
+            .fold(self.max_eps_power, i32::max);
+        Self::from_coefficients(
+            self.loops,
+            self.epsilon,
+            self.tag,
+            max_eps_power,
             self.coefficients
-                .keys()
-                .filter(|key| key.eps < 0)
-                .map(LaurentKey::at_tag_equals_eps)
-                .max()
-                .unwrap_or(i32::MIN),
-        );
-        Ok(result)
+                .iter()
+                .filter(|(key, _)| key.eps < 0)
+                .map(|(key, value)| {
+                    (
+                        LaurentKey {
+                            tag: 0,
+                            eps: key.at_tag_equals_eps(),
+                        },
+                        value.clone(),
+                    )
+                }),
+        )
     }
 
     fn one_loop(&self, accessor: &'static str) -> Result<(), ExtractionError> {
