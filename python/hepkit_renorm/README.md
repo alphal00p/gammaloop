@@ -32,11 +32,13 @@ python/hepkit_renorm/
     loops.py                  loop back-end interface and the one-loop back-end: N0, N1 (Laurent data) on samples
     store.py                  order store: functionals per loop order and role (tree, breaking, ct_singular,
                               ct_finite), Laurent coefficients in eps
-    output.py                 model writer: order store -> HepKIT JSON (today's format + v2 metadata) and
-                              the reverse map to package fields, components and vertex functions
+    output.py                 model writer: order store -> HepKIT JSON (v1 with annotations, or the native
+                              FeynKit model format version 2) and the reverse map to package fields,
+                              components and vertex functions
     diagrams.py               graphs of a leg class from the store's rule sets (any loop order, counterterm and
                               breaking insertions): enumeration, canonical keys, symmetry factors, graph records
     hepkit_graphs.py          the generator route: HepKIT on the written model, mapped back to multiplet-level graphs
+                              (format version 2: no workarounds, the generator's Wick signs and slot assignments)
     class_results.py          per-class local results (summed Laurent data of all graphs on fingerprint samples),
                               physical samples, on-disk per-graph cache
     parametric.py             parameter gradings (derived), parametric fingerprints, graded polynomial
@@ -58,15 +60,20 @@ python/hepkit_renorm/
                               and of MS2-MS7 (own evaluator: Weyl representation, own generators, 62-bit prime;
                               test_independent_v5_v8_run.py: the end-to-end run against the report, slow;
                               test_independent_robustness.py: leg order, wrong signs, an anomalous content);
-                              test_review_fixes.py: the fixes of the MS2-MS7 review
+                              test_review_fixes.py: the fixes of the MS2-MS7 review;
+                              test_native_v2.py + written_model_support.py: format version 2, the generator route,
+                              independent readers of written files and lowered numerators (stage B)
 ```
 
 ## Running the tests
 
 ```
 cd python/hepkit_renorm
-SYMBOLICA_LICENSE=... python -m pytest   # 377 passed, 79 slow skipped; 8-12 min
+SYMBOLICA_LICENSE=... python -m pytest   # 388 passed, 83 skipped (slow); 9-12 min
 ```
+
+With the PyPI HepKIT wheel the 6 tests of `tests/test_native_v2.py` that need a reader of the model format version 2 are
+skipped with a message (382 passed, 89 skipped).
 
 The runner is pytest (installed into the venv with `uv pip install --python <venv>/bin/python pytest`; the
 repository's own dev group also uses pytest). `SYMBOLICA_LICENSE` is read from the environment only (pass it
@@ -125,7 +132,7 @@ minutes (the algebra). `run_report.json` records every step's time. The per-grap
 | file | content |
 |---|---|
 | `<name>_tree.json` | tree-level regularised model (HepKIT JSON, Feynman gauge): `S_0` with ghosts and sources, `Delta_1` (order `DELTA`) |
-| `<name>_renormalised.json` | the renormalised model: `S_0`, `Delta_1`, `deltaS1` (MS-bar poles, invariant and evanescent; orders `CT = 1`, `CTPOLE`), `DeltaS1` (finite restoring counterterm; `CT = 1`, `CTFIN`), `bd_deltaS1`, `bd_DeltaS1` (breaking insertions for order 2). Encoding: `output` module docstring; the reverse map to package fields is embedded under `hepkit_renorm.reverse_map` |
+| `<name>_renormalised.json` | the renormalised model: `S_0`, `Delta_1`, `deltaS1` (MS-bar poles, invariant and evanescent; orders `CT = 1`, `CTPOLE`), `DeltaS1` (finite restoring counterterm; `CT = 1`, `CTFIN`), `bd_deltaS1`, `bd_DeltaS1` (breaking insertions for order 2). Encoding: `output` module docstring; the reverse map to package fields is embedded under `hepkit_renorm.reverse_map` (v1) or `extensions.hepkit_renorm.reverse_map` (`--schema v2`, with the operator coefficients) |
 | `<name>_store.json` | the order store (exact; `OrderStore.from_json(model, text)`), the input of the next order |
 | `<name>_order_data.json` | per order the matched loop data as exact local functionals: `C` (`deltaS^(l) = (1/(16 pi^2))^l C/eps`) and `X_l` |
 | `run_report.json`, `run_report.txt` | the run report (below) |
@@ -172,7 +179,78 @@ the report's names. Comparisons with the report go by functionals (fingerprints)
   remainder on every class.
 - Several generations, flavour matrices, complex parameters (CKM; stage D); gauges other than Feynman gauge in the
   graphs; four-fermion vertices.
-- The v2 model schema is written as extra keys (`--schema v2` writes it natively, but today's HepKIT loader drops it).
+- The default output is v1 (`--schema v1`), readable by every HepKIT; `--schema v2` writes the native format
+  version 2, which needs a HepKIT built from this branch (section "Model files in format version 2").
+
+## Model files in format version 2
+
+### What v2 means
+
+`--schema v2` (`WriterOptions(schema="v2")`) writes the native FeynKit model file format version 2, specified in
+`docs/products/feynkit/content/model-format.typ` and validated by a version-2 reader: `schema_version: 2`; ghosts,
+antighosts and BRST sources with their true ghost number and statistics (no commuting-ghost encoding; sources are
+`propagating: false`, never internal); `loop_order`, `role`, `operator` and `grassmann_order` (the odd legs in the
+package leg order of `i V`) on every vertex rule; `laurent` blocks of the counterterm couplings; `Bar(i)` / `Hat(i)`
+index wrappers (the four `Epsilon` indices barred); the `regularization` block (`eps`, the tag `eta`, the symbols
+`d`, `dh`, `mu`); `gauge_groups`, particle `representations`, `multiplet` and `y_charge` (FeynKit's `Q = T3 + Y/2`);
+one `operators` record per store entry with its definition; and, in `extensions.hepkit_renorm` (preserved by the
+reader), the reverse map, the conventions, the `eps` powers and the coefficients of the counterterm entries (the
+renormalisation constants of `deltaS^(l)` in units of `(1/(16 pi^2))^l / eps`, the `r_alpha` of `DeltaS^(l)`). The
+default stays v1, which every HepKIT reads; the v1 files are byte-identical to those of stage A.
+
+### Which HepKIT
+
+Reading version 2 needs a HepKIT built from this branch (Community wheel: `nix develop -c just python-develop
+community --python <venv>/bin/python`; stage-B environment `/common/build-cache/vhirschi/gamma5/venv-bmhv`). Older
+HepKIT releases (the PyPI wheel) load a version-2 file without validation, drop the new fields and treat `Bar`/`Hat`
+as unknown functions, so its numerators are wrong without an error. The tests that need a version-2 reader
+(`tests/test_native_v2.py`) are skipped with a message on such a wheel.
+
+### Generating diagrams from the written model
+
+No workaround is needed (no vertex bound, no vetoes, no order tricks): selection by the declared loop orders and
+roles, Wick signs from the declared statistics and Grassmann orders, the automatic vertex bound of the generator.
+
+```python
+from symbolica.community import hepkit as hk
+from hepkit_renorm import builtin_model
+from hepkit_renorm.output import WrittenModel
+
+text = open("assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json").read()
+model = hk.Model.from_json(text)
+common = dict(lorentz_spaces="split", self_energy=None, tadpoles=None, zero_snails=None, progress=None)
+# gluon self-energy at total loop order 1: the one-loop graphs and the counterterm vertices deltaS1_G_G, DeltaS1_G_G
+gg = model.process(["G"], ["G"]).generate_diagrams(loops=(0, 1), total_loop_order=1, **common)
+# a ghost-number-1 class: exactly one breaking insertion, the Wick sign in the order (gh_G, Q1, Q1~) of the legs
+ins = model.process(["gh_G", "Q1"], ["Q1"]).generate_diagrams(
+    loops=1, total_loop_order=1, role_counts={"breaking": 1}, grassmann_signs="wick", grassmann_leg_order=[0, 1, 2],
+    **common)
+# back to the package: particles and vertices -> fields, components, store entries
+written = WrittenModel.from_json(text, builtin_model("sm_one_family"))
+```
+
+`lorentz_spaces="split"` is needed as soon as a hatted structure is generated (breaking vertices, evanescent
+counterterms); its numerators carry `mink(d)`, `mink(4)`, `mink(dh)` and the embeddings `PiBar` / `PiHat` and are the
+faithful representation, but evaluating them needs a BMHV Dirac algebra, which FeynKit does not have yet; the
+package evaluates graphs with its own loop back-end. `hepkit_graphs.generated_keys` maps the generated diagrams
+back to the package's graphs and records (signs, slot assignments). Checked in `tests/test_native_v2.py`: every
+vertex group of the renormalised file equals `i V` of the order store, every split-mode vertex numerator equals it
+on explicit components, the generator's signs and symmetry factors equal the package's on all 253 classes of ghost
+number 0 and 1, and the loop poles plus the counterterm vertices of the written file cancel at ghost number 0.
+
+### The shipped model
+
+`assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json` (1.26 MB) is the renormalised one-family model in
+format version 2. It is regenerated (a few minutes with a warm per-graph cache, about 25 min cold on 64 workers) by
+
+```
+cd python/hepkit_renorm
+SYMBOLICA_LICENSE=... python -m hepkit_renorm sm_one_family -o OUT --schema v2 --cache CACHE -j 64
+cp OUT/sm_one_family_renormalised.json ../../assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json
+```
+
+GammaLoop embeds `assets/models/json` (`load_generic_model("sm_one_family_bmhv")`); its physical-process
+generation excludes the breaking and source rules and refuses split Lorentz spaces.
 
 ## Conventions (report 03_setup, 03b; binding)
 
@@ -329,18 +407,26 @@ Import paths are `hepkit_renorm.<module>`; the names re-exported by `hepkit_reno
 
 - `write_model(model, store, options=WriterOptions()) -> WrittenModel`; `tree_model(model, options=None, brst=None)`:
   the tree-level regularised model (`S_0` with gauge fixing, ghosts and sources; `Delta_1` with order `DELTA`) in
-  Feynman gauge. Encoding conventions (components for non-native groups, commuting ghost encoding, markers
-  `bmhv::bar`/`bmhv::hat`, coupling orders, v2 metadata keys and `v2_overrides`) in the module docstring.
+  Feynman gauge. Encoding conventions (components for non-native groups, commuting ghost encoding and markers
+  `bmhv::bar`/`bmhv::hat` in v1, coupling orders, v1 annotations and `v2_overrides`, the native fields of format
+  version 2) in the module docstring.
 - `WriterOptions(schema="v1" | "v2", name, native_colour="auto", substitutions={"xi": 1}, max_loop_order, orders=
-  OrderNames(), regulator="eps", tag="eta", symbols, dimensions=(6, 8, 4), samples, seed)`; `OrderNames` (defaults
-  `G<factor>`, `YUK`, `POT`, `DELTA`, `SRC`, `CT`, `CTPOLE`, `CTFIN`).
+  OrderNames(), regulator="eps", tag="eta", symbols, dimensions=(6, 8, 4), samples, seed, dimension="d",
+  hat_dimension="dh", scale="mu", operators={})`; `OrderNames` (defaults `G<factor>`, `YUK`, `POT`, `DELTA`, `SRC`,
+  `CT`, `CTPOLE`, `CTFIN`). Format version 2 only: `dimension`, `hat_dimension`, `scale` are the symbols of the
+  `regularization` block; `operators` maps store entries to their `definition` and further coefficient data
+  (written to `extensions.hepkit_renorm.operators`; the driver passes the renormalisation constants and the
+  `r_alpha`).
 - `WrittenModel`: `data` (JSON document), `reverse_map`, `json_string()`, `write(path)`, `load()` (HepKIT model),
-  `package_rule(vertex, power=0)` (the package `VertexRule` behind a written vertex, legs in its order).
+  `package_rule(vertex, power=0)` (the package `VertexRule` behind a written vertex, legs in its order);
+  `WrittenModel.from_json(text, model)` reads a written file back (v1 or version 2, also HepKIT's canonical JSON of
+  it) with its embedded reverse map (empty store).
 - `ReverseMap`: `particles` (`ParticleRecord`: field, `{slot: component}`, antiname, pdg), `vertices`
   (`VertexRecord`: store entry, loop order, role, package leg class, components per leg, orders, Laurent powers,
   evanescent), `propagators`, `parameters` (UFO name -> package kind and reference), `orders`; `particle(name)`,
   `vertex(name)`, `symbol(model, ufo_name)`, `to_dict()` / `from_dict()` (also embedded in the JSON under
-  `hepkit_renorm.reverse_map`). `component_samples(fingerprinter, fields, components, n)`: fingerprint samples with
+  `hepkit_renorm.reverse_map` in v1, `extensions.hepkit_renorm.reverse_map` in format version 2),
+  `ReverseMap.from_document(data)` (either place). `component_samples(fingerprinter, fields, components, n)`: fingerprint samples with
   the component slots fixed (evaluates a package vertex function at the components of a written vertex).
 
 ### graphs
@@ -393,9 +479,14 @@ Import paths are `hepkit_renorm.<module>`; the names re-exported by `hepkit_reno
 ### hepkit_graphs
 
 - `generated_keys(written, model, fields, families, propagators, *, loops=1, order=None, insertions=0,
-  tuples=None) -> {key: [Generated(particles, lines, symmetry_factor)]}`: HepKIT's one- or l-loop 1PI diagrams on all
-  component tuples (`component_tuples(written, fields)`) mapped to multiplet-level keys through the reverse map
-  (workarounds of the generation scout: vertex bound from Euler, exact DELTA/SRC/CT orders, no internal sources).
+  tuples=None) -> {key: [Generated(particles, lines, symmetry_factor, sign, topology, determined)]}`: HepKIT's one- or
+  l-loop 1PI diagrams on all component tuples (`component_tuples(written, fields)`) mapped to multiplet-level keys
+  through the reverse map. `generation_options(written, model, fields, *, loops, order, insertions)`: on a v1 file
+  the workarounds of the generation scout (vertex bound from Euler, exact DELTA/SRC/CT orders, no internal sources);
+  on a file in format version 2 only the declared semantics (`total_loop_order`, `role_counts`, split Lorentz
+  spaces, the Wick sign in the class leg order), and every component diagram carries the generator's Wick sign and
+  its multiplet-level `Topology` with the generator's slot assignment (`diagrams.record` of it is the package's
+  graph record of exactly that diagram).
 
 ### class_results
 
