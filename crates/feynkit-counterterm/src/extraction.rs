@@ -652,7 +652,8 @@ impl CountertermExtractor {
 /// model propagator declares a denominator `P^2 - X` with `X != 0` (a version-2
 /// model may write a mass term there, as the renormalised one-family model does
 /// for the Higgs doublet): `X` per edge. FeynKit's graph layer reads masses from
-/// the particles only.
+/// the particles only. A non-zero momentum-free part in a denominator of any
+/// other form (an overall factor, other momentum dependence) is refused.
 fn declared_masses(diagram: &FeynmanDiagram) -> Result<BTreeMap<EdgeId, Atom>, ExtractionError> {
     let model = diagram.model();
     let momentum = symbol!("UFO::P");
@@ -683,6 +684,20 @@ fn declared_masses(diagram: &FeynmanDiagram) -> Result<BTreeMap<EdgeId, Atom>, E
             .with(Atom::Zero)
             .expand();
         if constant != Atom::Zero {
+            // Only `P^2 - X` names a squared mass: an overall factor or another
+            // momentum dependence would make `X` a wrong mass.
+            let line = Atom::var(symbol!("feynkit_counterterm::line_momentum"));
+            let rest = (denominator - &constant)
+                .replace(function!(momentum, arguments).to_pattern())
+                .with(line.to_pattern())
+                .expand();
+            if rest != line.pow(Atom::num(2)) {
+                return Err(ExtractionError::UnexpectedDenominator(format!(
+                    "the propagator denominator {denominator} of the massless particle {} is \
+                     not of the form P^2 - X",
+                    particle.name
+                )));
+            }
             masses.insert(EdgeId(edge_id.0), -constant);
         }
     }
