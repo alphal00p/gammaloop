@@ -248,6 +248,10 @@ struct SmallSum {
     terms: FxMap<Vec<u32>, Rational>,
     width: usize,
     map: Arc<Vec<PolyVariable>>,
+    /// Payload bytes of the stored terms (keys and coefficients), kept
+    /// incrementally for the reference-cases workspace accounting.
+    #[cfg(feature = "reference-cases")]
+    bytes: usize,
 }
 
 impl SmallSum {
@@ -256,10 +260,35 @@ impl SmallSum {
             terms: FxMap::default(),
             width: 0,
             map: Arc::new(Vec::new()),
+            #[cfg(feature = "reference-cases")]
+            bytes: 0,
         }
     }
 
-    fn push(&mut self, weight: &ScalarPolynomial, monomial: &ScalarPolynomial, scratch: &mut Vec<u32>) {
+    /// Retained storage: the struct, the hash table's slots and the term
+    /// payloads (a term-wise sum has no partial polynomials to charge).
+    #[cfg(feature = "reference-cases")]
+    fn storage_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            .saturating_add(
+                self.terms
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(Vec<u32>, Rational)>().saturating_add(1)),
+            )
+            .saturating_add(self.bytes)
+            .saturating_add(
+                self.map
+                    .len()
+                    .saturating_mul(std::mem::size_of::<PolyVariable>()),
+            )
+    }
+
+    fn push(
+        &mut self,
+        weight: &ScalarPolynomial,
+        monomial: &ScalarPolynomial,
+        scratch: &mut Vec<u32>,
+    ) {
         use symbolica::domains::RingOps;
         // `&weight * &monomial` keeps the weight's map only for a constant
         // monomial times a non-constant weight; otherwise the monomial's map,
@@ -278,17 +307,31 @@ impl SmallSum {
             for j in 0..monomial.nterms() {
                 scratch.clear();
                 scratch.resize(wn.max(mn), 0);
-                for (entry, &exponent) in scratch.iter_mut().zip(&weight.exponents[i * wn..(i + 1) * wn]) {
+                for (entry, &exponent) in scratch
+                    .iter_mut()
+                    .zip(&weight.exponents[i * wn..(i + 1) * wn])
+                {
                     *entry = exponent;
                 }
-                for (entry, &exponent) in scratch.iter_mut().zip(&monomial.exponents[j * mn..(j + 1) * mn]) {
-                    *entry = entry.checked_add(exponent).expect("overflow in adding exponents");
+                for (entry, &exponent) in scratch
+                    .iter_mut()
+                    .zip(&monomial.exponents[j * mn..(j + 1) * mn])
+                {
+                    *entry = entry
+                        .checked_add(exponent)
+                        .expect("overflow in adding exponents");
                 }
                 let len = scratch.iter().rposition(|&e| e != 0).map_or(0, |p| p + 1);
                 let coefficient = Q.mul(&weight.coefficients[i], &monomial.coefficients[j]);
                 match self.terms.get_mut(&scratch[..len]) {
                     Some(sum) => Q.add_assign(sum, &coefficient),
                     None => {
+                        #[cfg(feature = "reference-cases")]
+                        {
+                            self.bytes = self
+                                .bytes
+                                .saturating_add(len.saturating_mul(std::mem::size_of::<u32>()));
+                        }
                         self.terms.insert(scratch[..len].to_vec(), coefficient);
                     }
                 }
@@ -1181,7 +1224,6 @@ impl<'src> ContractionScope<'src> {
         }
     }
 }
-
 
 /// Test-only: refuse chosen components of the next plans on this thread, as
 /// `contract_component` refuses an unsupported component, so that the mixed
@@ -2286,14 +2328,17 @@ impl SlotContraction {
             // rewritten by the ordered reducer, a second route after
             // admission. Counted; inside the strict scope the whole plan
             // declines and its caller returns the refusal.
-            if let Err(refusal) = crate::strict::fallback("idenso_factorized_component_ordered", || {
-                format!(
-                    "{} of {} components of the admitted factorization refused while the others changed (mixed); \
+            if let Err(refusal) = crate::strict::fallback(
+                "idenso_factorized_component_ordered",
+                || {
+                    format!(
+                        "{} of {} components of the admitted factorization refused while the others changed (mixed); \
                      their ordered rewrite would be a second route",
-                    refused.len(),
-                    roots.len()
-                )
-            }) {
+                        refused.len(),
+                        roots.len()
+                    )
+                },
+            ) {
                 crate::strict::defer(refusal);
                 return None;
             }
@@ -2793,9 +2838,10 @@ impl<'a> ComponentSum<'a, '_> {
             // Every target state collects the scaled, shifted large source
             // states that reach it and the sum of its small products; one
             // merge per target then builds its coefficient.
-            let mut next: Vec<(Remaining<'a>, Vec<Contribution>, Option<SmallSum>)> =
-                Vec::new();
+            let mut next: Vec<(Remaining<'a>, Vec<Contribution>, Option<SmallSum>)> = Vec::new();
             let mut uses = vec![0usize; states.len()];
+            #[cfg(feature = "reference-cases")]
+            let mut small_bytes = 0usize;
             for (origin, (remaining, weight)) in states.iter().enumerate() {
                 let degrees = max_degrees(weight);
                 let source = remaining
@@ -3002,10 +3048,24 @@ impl<'a> ComponentSum<'a, '_> {
                     if weight.nterms() < LAZY_SOURCE_TERMS {
                         // A small product is cheaper to form and fold now
                         // than to describe for the merge.
-                        next[target]
-                            .2
-                            .get_or_insert_with(SmallSum::new)
-                            .push(weight, &monomial, &mut product_scratch);
+                        let sum = next[target].2.get_or_insert_with(SmallSum::new);
+                        #[cfg(feature = "reference-cases")]
+                        let before = sum.storage_bytes();
+                        sum.push(weight, &monomial, &mut product_scratch);
+                        #[cfg(feature = "reference-cases")]
+                        {
+                            // Every target's term-wise sum is retained until
+                            // the merges: charge them all with the step's
+                            // input storage.
+                            small_bytes = small_bytes
+                                .saturating_sub(before)
+                                .saturating_add(sum.storage_bytes());
+                            crate::reference_cases::timing::frontier_workspace(
+                                state_bytes
+                                    .saturating_add(emitted_bytes.saturating_mul(2))
+                                    .saturating_add(small_bytes),
+                            );
+                        }
                         continue;
                     }
                     uses[origin] += monomial.nterms();
@@ -3039,7 +3099,21 @@ impl<'a> ComponentSum<'a, '_> {
                 let surrounding_bytes = state_bytes
                     .saturating_add(next_bytes)
                     .saturating_add(emitted_bytes.saturating_mul(2));
+                #[cfg(feature = "reference-cases")]
+                let small_retained = small.as_ref().map_or(0, SmallSum::storage_bytes);
                 let small = small.map(SmallSum::finish);
+                #[cfg(feature = "reference-cases")]
+                {
+                    // `finish` holds the sorted terms and the output
+                    // polynomial at once, with the other targets' sums.
+                    crate::reference_cases::timing::frontier_workspace(
+                        surrounding_bytes
+                            .saturating_add(small_bytes)
+                            .saturating_add(small_retained)
+                            .saturating_add(small.as_ref().map_or(0, Self::coefficient_bytes)),
+                    );
+                    small_bytes = small_bytes.saturating_sub(small_retained);
+                }
                 let weight = match small {
                     Some(small) if contributions.is_empty() => small,
                     small => {

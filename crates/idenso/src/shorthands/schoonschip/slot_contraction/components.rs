@@ -1,9 +1,9 @@
 //! Collect metric/vector components before materializing their products.
 
 mod factorized;
-pub(crate) use factorized::{FactorizedContraction, FactorizedOutcome, ReductionStatus};
 #[cfg(test)]
 pub(crate) use factorized::forced_refusal;
+pub(crate) use factorized::{FactorizedContraction, FactorizedOutcome, ReductionStatus};
 
 use super::{Endpoint, SlotContraction};
 use crate::{
@@ -109,11 +109,10 @@ const FX_SEED: u64 = 0xf135_7aea_2e62_a9c5;
 impl std::hash::Hasher for FxHasher {
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        let mut chunks = bytes.chunks_exact(8);
-        for chunk in &mut chunks {
-            self.write_u64(u64::from_le_bytes(chunk.try_into().unwrap()));
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            self.write_u64(u64::from_le_bytes(*chunk));
         }
-        let rest = chunks.remainder();
         if !rest.is_empty() {
             let mut last = [0u8; 8];
             last[..rest.len()].copy_from_slice(rest);
@@ -623,7 +622,11 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
     /// The interned id of an occurrence's bytes.
     pub(super) fn content_id(&mut self, value: AtomView<'a>) -> u32 {
         let key = occurrence(value);
-        if let Some(id) = self.occurrence_syntax.get(&key).and_then(|syntax| syntax.content) {
+        if let Some(id) = self
+            .occurrence_syntax
+            .get(&key)
+            .and_then(|syntax| syntax.content)
+        {
             return id;
         }
         let next = self.contents.len() as u32;
@@ -850,7 +853,11 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
 
     fn vector(&mut self, function: FunView<'a>) -> Option<usize> {
         let key = occurrence(function.as_view());
-        if let Some(vector) = self.occurrence_syntax.get(&key).and_then(|syntax| syntax.vector) {
+        if let Some(vector) = self
+            .occurrence_syntax
+            .get(&key)
+            .and_then(|syntax| syntax.vector)
+        {
             return vector;
         }
         let vector = self.vector_uncached(function);
@@ -1009,7 +1016,11 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
     /// `SlotMatcher::classify` of an occurrence: 0 Explicit, 1 Opaque, 2 Other.
     fn slot_class(&mut self, value: AtomView<'a>) -> u8 {
         let key = occurrence(value);
-        if let Some(class) = self.occurrence_syntax.get(&key).and_then(|syntax| syntax.class) {
+        if let Some(class) = self
+            .occurrence_syntax
+            .get(&key)
+            .and_then(|syntax| syntax.class)
+        {
             return class;
         }
         let class = match self.slots.classify(value) {
