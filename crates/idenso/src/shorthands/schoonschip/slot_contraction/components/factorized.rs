@@ -2620,7 +2620,11 @@ impl<'a> ComponentSum<'a, '_> {
         );
         let mut states = vec![(remaining, ScalarPolynomial::new_one(&Q))];
         let mut budget_checks = 0usize;
-        let mut emitted: AHashMap<usize, Atom> = AHashMap::new();
+        let mut emitted: FxMap<usize, Atom> = FxMap::default();
+        // The scalar index of a variable is fixed by its first emission.
+        let mut scalar_index: FxMap<usize, usize> = FxMap::default();
+        // Flat integer code of a state's key (see `state_code`).
+        let mut code: Vec<u64> = Vec::new();
         #[cfg(feature = "reference-cases")]
         let mut emitted_bytes = 0usize;
         let mut scalar_variables: AHashMap<Atom, usize> = AHashMap::new();
@@ -2689,7 +2693,7 @@ impl<'a> ComponentSum<'a, '_> {
             {
                 generated = generated.saturating_add(count);
             }
-            let mut positions: AHashMap<Remaining<'a>, usize> = AHashMap::new();
+            let mut positions: FxMap<Vec<u64>, usize> = FxMap::default();
             // Every target state collects the scaled, shifted large source
             // states that reach it and the sum of its small products; one
             // merge per target then builds its coefficient.
@@ -2770,6 +2774,19 @@ impl<'a> ComponentSum<'a, '_> {
                             value @ (Variable::Scalar(_)
                             | Variable::Subtree(_)
                             | Variable::Dot(_, _)) => {
+                                if let Some(&index) = scalar_index.get(&variable) {
+                                    let variable = PolyVariable::Temporary(index);
+                                    if let Some(position) =
+                                        variables.iter().position(|entry| entry == &variable)
+                                    {
+                                        exponents[position] =
+                                            exponents[position].checked_add(exponent)?;
+                                    } else {
+                                        variables.push(variable);
+                                        exponents.push(exponent);
+                                    }
+                                    continue;
+                                }
                                 let atom = if let Some(value) = emitted.get(&variable) {
                                     value.clone()
                                 } else {
@@ -2789,6 +2806,7 @@ impl<'a> ComponentSum<'a, '_> {
                                     atom
                                 };
                                 let index = *scalar_variables.entry(atom).or_insert(variable);
+                                scalar_index.insert(variable, index);
                                 let variable = PolyVariable::Temporary(index);
                                 if let Some(position) =
                                     variables.iter().position(|entry| entry == &variable)
@@ -2862,10 +2880,11 @@ impl<'a> ComponentSum<'a, '_> {
                     if monomial.get_vars_ref() != &shared.map[..monomial.nvars()] {
                         return None;
                     }
-                    let target = match positions.get(&key) {
+                    self.state_code(&key, &mut code);
+                    let target = match positions.get(code.as_slice()) {
                         Some(&target) => target,
                         None => {
-                            positions.insert(key.clone(), next.len());
+                            positions.insert(code.clone(), next.len());
                             next.push((key, Vec::new(), None));
                             next.len() - 1
                         }
@@ -3242,6 +3261,30 @@ impl<'a> ComponentSum<'a, '_> {
                 .filter(|_| !any_open)
                 .map(DomainObservations::closed_scalar),
         })
+    }
+
+    /// An injective integer code of a state key: equal codes exactly when the
+    /// keys are equal (`Original` arguments by interned bytes).
+    fn state_code(&mut self, key: &Remaining<'a>, code: &mut Vec<u64>) {
+        code.clear();
+        for (position, arguments) in &key.factors {
+            code.push(*position as u64);
+            code.push(arguments.len() as u64);
+            for argument in arguments {
+                match *argument {
+                    Argument::Original(value) => code.push(u64::from(self.content_id(value)) << 1),
+                    Argument::Vector(space, head) => {
+                        code.push(((space as u64) << 1) | 1);
+                        code.push(head as u64);
+                    }
+                }
+            }
+        }
+        code.push(u64::MAX);
+        for &(variable, exponent) in &key.residual {
+            code.push(variable as u64);
+            code.push(u64::from(exponent));
+        }
     }
 
     pub(super) fn argument(&self, value: AtomView<'a>) -> Argument<'a> {

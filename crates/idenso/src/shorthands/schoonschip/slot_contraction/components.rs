@@ -93,7 +93,57 @@ struct OccurrenceSyntax<'a> {
     endpoint: Option<Option<(usize, AtomView<'a>)>>,
     vector: Option<Option<usize>>,
     compact_space: Option<Option<usize>>,
+    spectator: Option<bool>,
+    // Interned bytes: equal ids exactly when the views are equal.
+    content: Option<u32>,
 }
+
+/// A multiply-rotate hasher for the frontier's integer keys (occurrence
+/// addresses, interned ids, flat state codes). Only lookups use these maps;
+/// no output depends on their iteration order.
+#[derive(Default, Clone, Copy)]
+pub(super) struct FxHasher(u64);
+
+const FX_SEED: u64 = 0xf135_7aea_2e62_a9c5;
+
+impl std::hash::Hasher for FxHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            self.write_u64(u64::from_le_bytes(chunk.try_into().unwrap()));
+        }
+        let rest = chunks.remainder();
+        if !rest.is_empty() {
+            let mut last = [0u8; 8];
+            last[..rest.len()].copy_from_slice(rest);
+            self.write_u64(u64::from_le_bytes(last) ^ ((rest.len() as u64) << 56));
+        }
+    }
+    #[inline]
+    fn write_u8(&mut self, value: u8) {
+        self.write_u64(u64::from(value));
+    }
+    #[inline]
+    fn write_u32(&mut self, value: u32) {
+        self.write_u64(u64::from(value));
+    }
+    #[inline]
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0 ^ value).wrapping_mul(FX_SEED);
+    }
+    #[inline]
+    fn write_usize(&mut self, value: usize) {
+        self.write_u64(value as u64);
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+}
+
+pub(super) type FxMap<K, V> =
+    std::collections::HashMap<K, V, std::hash::BuildHasherDefault<FxHasher>>;
 
 #[inline]
 fn occurrence(value: AtomView<'_>) -> (usize, usize) {
@@ -138,12 +188,14 @@ struct ComponentSum<'a, 'b> {
     // The same syntax by occurrence: every view borrows the source for 'a, so
     // one address and length always hold the same bytes. Each occurrence is
     // classified, parsed and resolved once, not once per frontier state.
-    occurrence_syntax: AHashMap<(usize, usize), OccurrenceSyntax<'a>>,
+    occurrence_syntax: FxMap<(usize, usize), OccurrenceSyntax<'a>>,
+    contents: AHashMap<AtomView<'a>, u32>,
     compact_spaces: AHashMap<AtomView<'a>, usize>,
     variables: Vec<Variable<'a>>,
-    positions: AHashMap<Variable<'a>, usize>,
+    positions: FxMap<Variable<'a>, usize>,
     nodes: Vec<Node<'a>>,
-    occurrences: AHashMap<(usize, AtomView<'a>), usize>,
+    // (space, interned index) of every incidence node of this term.
+    occurrences: FxMap<(usize, u32), usize>,
     factors: Vec<(usize, u32)>,
     coefficient: Rational,
     contracted: bool,
@@ -398,12 +450,13 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
             vector_positions: AHashMap::new(),
             spaces: Vec::new(),
             endpoints: AHashMap::new(),
-            occurrence_syntax: AHashMap::new(),
+            occurrence_syntax: FxMap::default(),
+            contents: AHashMap::new(),
             compact_spaces: AHashMap::new(),
             variables: Vec::new(),
-            positions: AHashMap::new(),
+            positions: FxMap::default(),
             nodes: Vec::new(),
-            occurrences: AHashMap::new(),
+            occurrences: FxMap::default(),
             factors: Vec::new(),
             coefficient: Rational::one(),
             contracted: false,
@@ -562,7 +615,33 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
         inert
     }
 
+    /// The interned id of an occurrence's bytes.
+    pub(super) fn content_id(&mut self, value: AtomView<'a>) -> u32 {
+        let key = occurrence(value);
+        if let Some(id) = self.occurrence_syntax.get(&key).and_then(|syntax| syntax.content) {
+            return id;
+        }
+        let next = self.contents.len() as u32;
+        let id = *self.contents.entry(value).or_insert(next);
+        self.occurrence_syntax.entry(key).or_default().content = Some(id);
+        id
+    }
+
     fn scalar_spectator(&mut self, value: AtomView<'a>) -> bool {
+        let key = occurrence(value);
+        if let Some(scalar) = self
+            .occurrence_syntax
+            .get(&key)
+            .and_then(|syntax| syntax.spectator)
+        {
+            return scalar;
+        }
+        let scalar = self.scalar_spectator_uncached(value);
+        self.occurrence_syntax.entry(key).or_default().spectator = Some(scalar);
+        scalar
+    }
+
+    fn scalar_spectator_uncached(&mut self, value: AtomView<'a>) -> bool {
         if let Some(&scalar) = self.scalar_spectators.get(&value) {
             return scalar;
         }
@@ -985,6 +1064,7 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
         index: AtomView<'a>,
     ) -> Option<usize> {
         let next = self.nodes.len();
+        let index = self.content_id(index);
         let node = *self.occurrences.entry((space, index)).or_insert_with(|| {
             self.nodes.push(Node {
                 parent: next,
