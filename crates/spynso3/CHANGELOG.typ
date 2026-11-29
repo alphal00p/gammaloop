@@ -7,6 +7,11 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+- `TensorExpression.simplify_algebra` accepts `gamma_scheme="bmhv"` with
+  `bmhv_dimension`, `bmhv_hat_dimension` and `bmhv_four_dimensional` (the BMHV
+  scheme of the gamma algebra); `TensorExpression.bmhv_physical_projection(d, dh)`
+  returns the four-dimensional limit of a reduced result.
+
 - MathML output loads the full STIX Two Math font from a pinned CDN URL when
   it is not installed locally. Expressions share the font download and contain
   no embedded font bytes.

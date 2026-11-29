@@ -30,7 +30,7 @@ split = gluon.generate_diagrams(lorentz_spaces="split", coupling_orders={"CT": 1
 assert len(split) == 1
 # The canonical string without symbol attributes: spenso::{...}::mink(...) reads spenso::mink(...).
 numerator = re.sub(r"::\{[^}]*\}::", "::", split[0].numerator_expression().to_canonical_string())
-for piece in ("feynkit_generator::PiBar(", "mink(UFO::d,", "mink(UFO::dh,", "mink(4,"):
+for piece in ("spenso::PiBar(", "mink(UFO::d,", "mink(UFO::dh,", "mink(4,"):
     assert piece in numerator, (piece, numerator)
 
 # Split numerators already carry their dimensions: an amplitude must not promote them.

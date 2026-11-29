@@ -2,6 +2,7 @@
 
 mod amplitude;
 mod cff;
+mod counterterm;
 mod display;
 mod energy;
 mod error;
@@ -233,6 +234,7 @@ pub fn initialize_feynkit(module: &Bound<'_, PyModule>) -> PyResult<()> {
     oneloop::register_hep_module(module)?;
 
     tensor::register(module)?;
+    counterterm::register(module)?;
     integrals::register(module)?;
     #[cfg(feature = "ufo")]
     ufo::register(module)?;

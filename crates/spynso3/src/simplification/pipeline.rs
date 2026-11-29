@@ -2,11 +2,15 @@
 use crate::{metadata::SpensoRepresentationName, structure::SpensoRepresentation};
 use idenso::{
     color::ColorSimplifySettings,
-    dirac::{GammaChainOrdering, GammaOutput, GammaSimplifySettings},
+    dirac::{BmhvSpaces, GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings},
     tensor::simplification::{AlgebraContraction, AlgebraSettings},
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 use spenso::structure::representation::LibraryRep;
+use symbolica::{
+    api::python::PythonExpression,
+    atom::{AtomView, Symbol},
+};
 
 pub(crate) fn contraction_representations(
     values: Option<Vec<Bound<'_, PyAny>>>,
@@ -27,6 +31,43 @@ pub(crate) fn contraction_representations(
         .transpose()
 }
 
+/// The symbol of a single-symbol expression keyword.
+pub(crate) fn single_symbol(value: &PythonExpression, keyword: &str) -> PyResult<Symbol> {
+    match value.expr.as_view() {
+        AtomView::Var(variable) => Ok(variable.get_symbol()),
+        _ => Err(PyValueError::new_err(format!(
+            "{keyword} must be a single symbol"
+        ))),
+    }
+}
+
+/// The BMHV spaces of the gamma-scheme keywords, or `None` for the default
+/// four-dimensional scheme.
+pub(crate) fn bmhv_spaces(
+    gamma_scheme: Option<&str>,
+    bmhv_dimension: Option<&PythonExpression>,
+    bmhv_hat_dimension: Option<&PythonExpression>,
+) -> PyResult<Option<BmhvSpaces>> {
+    match (gamma_scheme, bmhv_dimension, bmhv_hat_dimension) {
+        (None | Some("four_dimensional"), None, None) => Ok(None),
+        (Some("bmhv"), Some(full), Some(hat)) => BmhvSpaces::new(
+            single_symbol(full, "bmhv_dimension")?,
+            single_symbol(hat, "bmhv_hat_dimension")?,
+        )
+        .map(Some)
+        .map_err(|error| PyValueError::new_err(error.to_string())),
+        (Some("bmhv"), _, _) => Err(PyValueError::new_err(
+            "gamma_scheme='bmhv' requires bmhv_dimension and bmhv_hat_dimension",
+        )),
+        (None | Some("four_dimensional"), _, _) => Err(PyValueError::new_err(
+            "bmhv_dimension and bmhv_hat_dimension require gamma_scheme='bmhv'",
+        )),
+        _ => Err(PyValueError::new_err(
+            "gamma_scheme must be 'four_dimensional' or 'bmhv'",
+        )),
+    }
+}
+
 // Optional family keywords distinguish omission from an explicitly supplied default.
 // Only this Python boundary translates names; native settings own all semantics.
 #[allow(clippy::too_many_arguments)]
@@ -43,6 +84,7 @@ pub(crate) fn algebra_settings(
     gamma0: Option<bool>,
     gamma_conjugate: Option<bool>,
     gamma_expand_three_gamma_epsilon: Option<bool>,
+    bmhv: Option<BmhvSpaces>,
     color_evaluate_traces: Option<bool>,
     color_expand_fierz: Option<bool>,
     color_substitute_cof_dimension_invariants: Option<bool>,
@@ -84,6 +126,7 @@ pub(crate) fn algebra_settings(
                     "gamma_expand_three_gamma_epsilon",
                     gamma_expand_three_gamma_epsilon.is_some(),
                 ),
+                ("gamma_scheme", bmhv.is_some()),
             ],
         ),
         (
@@ -147,6 +190,9 @@ pub(crate) fn algebra_settings(
     }
     if let Some(value) = gamma_expand_three_gamma_epsilon {
         gamma_settings.expand_three_gamma_epsilon = value;
+    }
+    if let Some(spaces) = bmhv {
+        gamma_settings.scheme = GammaScheme::Bmhv(spaces);
     }
     let mut color_settings = ColorSimplifySettings::default();
     if let Some(value) = color_evaluate_traces {

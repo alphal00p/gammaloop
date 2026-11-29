@@ -21,10 +21,14 @@ expansion, and charge conjugation. A small adjustable trace illustrates the grow
 number of metric pairings.
 
 The default repeated-pair ordering avoids unnecessary open-chain expansion. Canonical
-ordering can expose cancellations between different gamma orders. Gamma-five rules remain
-strictly four-dimensional: the simplifier does not choose a dimensional-regularization
-prescription. Mixed dimensions and unsupported transposed words can remain unevaluated.
-The notebook checks these boundaries as well as successful reductions.
+ordering can expose cancellations between different gamma orders. In the default scheme
+gamma-five rules are strictly four-dimensional: the simplifier does not choose a
+dimensional-regularization prescription, and mixed dimensions and unsupported transposed
+words can remain unevaluated. The notebook checks these boundaries as well as successful
+reductions. The opt-in BMHV scheme (`gamma_scheme="bmhv"`, Rust `GammaScheme::Bmhv`) is the
+dimensionally regularised prescription of Breitenlohner, Maison, 't Hooft and Veltman, with
+barred (`mink(4)`), hatted (`mink(dh)`) and full (`mink(d)`) gammas; see the
+#product-link("idenso", page: "reference/interfaces/", label: "reduction API guide").
 
 `simplify_algebra(color=False)` selects gamma identities and returns a `TensorExpression`: both ordinary and axial
 trace identities retain factored sums. `to_expression()` exposes the ordinary Symbolica
