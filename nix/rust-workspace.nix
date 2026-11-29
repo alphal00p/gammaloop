@@ -635,7 +635,6 @@
     "feynkit-py" = ["crates/feynkit-py/tests"];
     "feynkit-generator" = ["assets/models/json/sm/restrict_default.json"];
     linnet = [
-      "crates/gammalooprs/tests/fixtures"
       "crates/linnet/tests/resources/nauty"
       "crates/linnest/examples"
       "examples/cli"
