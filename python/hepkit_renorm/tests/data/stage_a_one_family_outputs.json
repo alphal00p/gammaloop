@@ -13,5 +13,16 @@
    "sha256": "27bb91f685e6a87bc8f8aceb998a17476d14098b539fa99e7a88a8922a347f4f",
    "bytes": 1348864
   }
+ },
+ "after_colour_fix": {
+  "note": "the v1 files of the writer after the colour fix (output module docstring, Colour): stage A's files with every colour structure f(a,b,c) written f(a,c,b) and no other byte changed (10 occurrences in the tree file, 50 in the renormalised file); checked 2026-11-29 with SCRATCHPAD/automation/integration/v1_colour_identity.py against the stage A run",
+  "files": {
+   "sm_one_family_tree.json": {
+    "sha256": "6c61980d3dbce2368d8e77f712f38f001aa45727273489a3662251e74e56d0ea"
+   },
+   "sm_one_family_renormalised.json": {
+    "sha256": "2e9b8488078e8db6f682e92a8275ad73bec2b23af8ee6645c6ecaf9b43186d0c"
+   }
+  }
  }
 }

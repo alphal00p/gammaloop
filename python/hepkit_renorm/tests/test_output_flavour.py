@@ -549,8 +549,11 @@ print(json.dumps({k: hashlib.sha256(w.json_string().encode()).hexdigest() for k,
 @pytest.mark.requires_licence
 def test_one_generation_files_are_identical_to_stage_a():
     """In a fresh process (Symbolica's symbol order as in the driver): the tree file from the specification and the
-    renormalised file from the stored order store have the sha256 of the stage A files."""
-    golden = json.loads((DATA / "stage_a_one_family_outputs.json").read_text())["files"]
+    renormalised file from the stored order store have the sha256 of the stage A files after the colour fix (stage
+    A's bytes with every ``f(a,b,c)`` written ``f(a,c,b)``, nothing else changed; ``after_colour_fix`` of the data
+    file); the stored order store is stage A's."""
+    record = json.loads((DATA / "stage_a_one_family_outputs.json").read_text())
+    golden = {**record["files"], **record["after_colour_fix"]["files"]}
     package = Path(__file__).parent.parent
     env = dict(os.environ, PYTHONPATH=str(package))
     out = subprocess.run(

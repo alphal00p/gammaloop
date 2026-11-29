@@ -679,8 +679,8 @@ def _ufo_value(pt: Point, text: str, kind: str, legs: dict, moms: dict) -> int:
                 if name == "T":
                     t = np.transpose(ev.gens["G"], (0, 2, 1))
                     tensors.append((t, [clab(args[0], "adj"), clab(args[1], "fund"), clab(args[2], "fund")]))
-                elif name == "f":
-                    tensors.append((ev.fd["G"][0], [clab(a, "adj") for a in args]))
+                elif name == "f":  # written f(a, b, c) = f(a, c, b) of the package (transposed generators)
+                    tensors.append((np.transpose(ev.fd["G"][0], (0, 2, 1)), [clab(a, "adj") for a in args]))
                 elif name == "Identity":
                     rep = legs[int(args[0].to_canonical_string())]["colrep"]
                     tensors.append((np.eye(3 if rep == "fund" else 8, dtype=object), [clab(a, rep) for a in args]))

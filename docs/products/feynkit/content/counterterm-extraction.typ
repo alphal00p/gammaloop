@@ -81,12 +81,15 @@ multi-loop forest element raise a clear error (`CountertermError`). An
 enumeration of forests, such as GammaLoop's spinneys and wood, passes each forest
 element here and inserts the child results at the contracted vertex.
 
-#callout("Colour lowering of generated diagrams", [
+#callout("Colour convention of model files", [
 The generator lowers the UFO colour structure `T(a, i, jb)` to
-`t(coad(a), cof(i), dind(cof(jb)))`, which Idenso's colour algebra reads with the
-generators in the reverse order of the fermion line. Products of generators and
-structure constants then have the wrong relative sign. Until the lowering or the
-convention is aligned, reverse every fundamental colour line of the numerator
-before the extraction (see the test support of `hepkit_renorm`).
+`t(coad(a), cof(i), dind(cof(jb)))`, which Idenso reads as the matrix element
+`(T^a)_(i jb)`, row `i` the quark leg; standard UFO models give the textbook
+colour factors this way (the non-abelian over the abelian one-loop quark-gluon
+vertex graph is `-27` in Feynman gauge). A model file whose generators mean the
+transposed matrices must write the structure constants as `f(a, c, b) = -f(a, b, c)`,
+because transposed generators obey `[T^a, T^b] = -i f^(a b c) T^c`; `d` and
+`Identity` are unchanged. The model writer of `hepkit_renorm` does this; numerators
+are passed to the extraction unchanged.
 ])
 ]

@@ -36,7 +36,14 @@ Encoding in today's format (schema ``"v1"``, accepted by the installed HepKIT)
   ``bmhv::bar(X)``, an evanescent (hatted) one by ``bmhv::hat(X)``, once per index; both survive today's lowering
   with renamed indices. Leg indices are ``idx(1,k)``, dummies ``dummy(n)``.
 * **Colour.** ``T(a, i, jb)`` with ``i`` the quark leg and ``jb`` the antiquark leg (= the package's
-  ``T(a, jb, i)``, row = barred leg), ``f``, ``d`` (= ``dsym``), ``Identity``; dummies are negative integers.
+  ``T(a, jb, i)``, row = barred leg), ``f``, ``d`` (= ``dsym``), ``Identity``; dummies are negative integers. The
+  UFO readers of this repository (FeynKit's lowering to ``t(a, cof(i), dind(cof(jb)))``, GammaLoop) read
+  ``T(a, i, jb)`` as the matrix element ``(T^a)_(i jb)``, so the package's generators are realised by the
+  transposed matrices. ``T^T`` obeys ``[T^a, T^b] = -i f^abc T^c`` and ``{T^a, T^b} = delta^ab / N + d^abc T^c``:
+  the package's ``f^abc`` is therefore written ``f(a, c, b)`` (= ``-f``), ``d`` and ``Identity`` as they are.
+  With this every colour factor (products of ``T``, ``f``, ``d``, traces) has the package's value in the reader's
+  representation; the check is the textbook ratio ``-27`` of the non-abelian to the abelian one-loop
+  quark-gluon vertex graph (``tests/test_extraction.py``).
 * **Propagators** (one per particle and antiparticle): ``D_{Y Ybar}(k) = i K^{-1}`` of
   :func:`hepkit_renorm.rules.propagators` for the particle ``Y`` with the labels of the ``Y`` end as
   ``idx(1,2)``, those of the ``Ybar`` end as ``idx(1,1)`` and ``k`` = ``P`` the edge momentum (along the particle
@@ -822,7 +829,9 @@ class _Printer:
                 a, r, c = (lab(x) for x in args)
                 return [("T", [a, c, r], [])]
             if name == H["f"].get_name():
-                return [("f", [lab(x) for x in args], [])]
+                # the transposed generators T^T obey [T^T, T^T] = -i f T^T: the package's f is minus the reader's
+                a, b, c = (lab(x) for x in args)
+                return [("f", [a, c, b], [])]
             if name == H["dsym"].get_name():
                 return [("d", [lab(x) for x in args], [])]
             if name == H["delta"].get_name():
