@@ -63,7 +63,7 @@ order ``l`` and of ``X_l`` (:func:`~hepkit_renorm.flavour_checks.covariance`) an
 finished run of the same specification with one generation), the reduction on diagonal matrices to the sum over the
 families (:func:`~hepkit_renorm.flavour_checks.diagonal_reduction`). The gauge anomaly tensor is checked for every
 model. Model-specific checks (the literature beta functions of the Standard Model) are tests on the outputs
-(``tests/test_driver_sm3.py``).
+(``tests/test_driver_flavour.py``).
 
 The per-graph cache (:class:`~hepkit_renorm.class_results.ResultCache`) is ``RunOptions.cache`` (default
 ``<output>/graph_cache``): a rerun with the same model reuses every graph value.
