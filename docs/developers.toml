@@ -766,7 +766,11 @@ anchor = "pub trait IndexTooling {"
 # Baseline review 2026-11-02: the syntax note now states that adjunction requires
 # published index history; mutated parts must pass finish_parts explicitly.
 # This replaces lazy admission, without changing the adjoint's algebra.
-digest = "820fbf610c4bb06867a7013d0b8631e57704ff7d"
+# Reviewed 2026-11-29 (stage C algebra): the opt-in GammaScheme::Bmhv adds the BMHV word
+# normaliser before the chain and trace rules, the scheme-aware two-gamma5 trace gate, the
+# scheme's outer fixed point with its tensor rules in simplify_algebra, and registers
+# spenso::PiBar/PiHat after the existing symbols; the default scheme is unchanged.
+digest = "b8b96fc3f213f3ec9ac043aaba04632b6cc519e9"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -931,7 +935,11 @@ anchor = "pub trait IndexTooling {"
 # Baseline review 2026-11-02: the Idenso note now states that adjunction requires
 # published index history; mutated parts must pass finish_parts explicitly.
 # This replaces lazy admission, without changing the adjoint's algebra.
-digest = "820fbf610c4bb06867a7013d0b8631e57704ff7d"
+# Reviewed 2026-11-29 (stage C algebra): the opt-in GammaScheme::Bmhv adds the BMHV word
+# normaliser before the chain and trace rules, the scheme-aware two-gamma5 trace gate, the
+# scheme's outer fixed point with its tensor rules in simplify_algebra, and registers
+# spenso::PiBar/PiHat after the existing symbols; the default scheme is unchanged.
+digest = "b8b96fc3f213f3ec9ac043aaba04632b6cc519e9"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1092,7 +1100,11 @@ anchor = "pub struct AlgebraSettings {"
 # instead of lazy admission, as documented in the shared algebra precondition.
 # The matching test assertion follows that owner; identity settings and scheduling
 # are unchanged.
-digest = "49ae6d4398bf4decc931f01d09ef49e69f64996f"
+# Reviewed 2026-11-29 (stage C algebra): the opt-in GammaScheme::Bmhv adds the BMHV word
+# normaliser before the chain and trace rules, the scheme-aware two-gamma5 trace gate, the
+# scheme's outer fixed point with its tensor rules in simplify_algebra, and registers
+# spenso::PiBar/PiHat after the existing symbols; the default scheme is unchanged.
+digest = "4468c92b4a1d4a35f8fdf48a66dc62defaf1df6b"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
@@ -1124,7 +1136,11 @@ end_anchor = "    /// Adjacent pairs remain cheapest."
 # Reviewed 2026-10-17: shared named fixes preserve formal dimensions in temporal
 # sandwiches and uniformly reversed adjacent pairs; mixed-orientation guards remain.
 # Reviewed 2026-10-23: Dirac now imports the tensor-level collector; trace identities and their scoped behavior are unchanged.
-digest = "95ebfc105ffb0f9e506105642a6e1629b0e28ae8"
+# Reviewed 2026-11-29 (stage C algebra): the opt-in GammaScheme::Bmhv adds the BMHV word
+# normaliser before the chain and trace rules, the scheme-aware two-gamma5 trace gate, the
+# scheme's outer fixed point with its tensor rules in simplify_algebra, and registers
+# spenso::PiBar/PiHat after the existing symbols; the default scheme is unchanged.
+digest = "6e2058c3e650eec07d2a432a384d2bebb1b83d52"
 
 [[section.note.scope]]
 path = "crates/idenso/src/color/simplify.rs"
