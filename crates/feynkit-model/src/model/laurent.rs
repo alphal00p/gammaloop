@@ -342,6 +342,7 @@ impl LaurentSeries {
                 ModelValidationError::LaurentVariable {
                     coupling: coupling.to_owned(),
                     variable: definition.variable.clone(),
+                    reason: "is not a single symbol",
                 },
             ));
         };

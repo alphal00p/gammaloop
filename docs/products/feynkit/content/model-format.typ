@@ -335,6 +335,9 @@ particles order is the monomial order.
 - Roles `"tree"` and `"source"` have `loop_order` 0; `"ct_singular"` and
   `"ct_finite"` have `loop_order >= 1`; `"breaking"` has any loop order.
 - A `"tree"` rule has no BRST-source leg; a `"source"` rule has at least one.
+- The ghost numbers of the legs add to 1 and the number of Grassmann-odd legs
+  is odd for a `"breaking"` rule; for every other role they add to 0 and the
+  number of odd legs is even (the action is even and of ghost number 0).
 - In a rule with a role other than `"tree"`, every coupling carries the same
   `orders`, so that the order of the rule is not a mixture.
 - Every coupling satisfies the order kinds of the model (see Orders).
@@ -594,6 +597,7 @@ A one-loop self-energy of the gluon then combines the one-loop diagrams
 Every violation is a `ModelValidationError` with the entity and the reason:
 `UnsupportedSchemaVersion`, `ConjugationMismatch`, `FieldKindGhostNumber`,
 `InvalidSource`, `GrassmannOrder`, `RoleLoopOrder`, `RoleSourceLegs`,
+`RoleGhostNumber`,
 `MixedCouplingOrders`, `OrderKindPower`, `OrderDeclaration`,
 `OperatorMismatch`, `LaurentVariable`, `LaurentCoefficient`,
 `LaurentMismatch`, `RegulatorDependence`, `IndexSpace`, `Regularization`,

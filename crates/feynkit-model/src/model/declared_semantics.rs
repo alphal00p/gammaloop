@@ -440,6 +440,27 @@ impl Model {
                 .into());
             }
         }
+        // The action is Grassmann even with ghost number 0; the breaking
+        // insertion has ghost number 1 and is odd. Legs are incoming, so the
+        // monomial's ghost number is the sum over the leg particles.
+        let ghost_number = particles
+            .iter()
+            .map(|particle| particle.ghost_number)
+            .sum::<i64>();
+        let odd_legs = particles
+            .iter()
+            .filter(|particle| particle.is_grassmann_odd())
+            .count();
+        let insertion = rule.role == VertexRole::Breaking;
+        if ghost_number != i64::from(insertion) || (odd_legs % 2 == 1) != insertion {
+            return Err(ModelValidationError::RoleGhostNumber {
+                vertex: rule.name.clone(),
+                role: rule.role,
+                ghost_number,
+                odd_legs,
+            }
+            .into());
+        }
         Ok(())
     }
 
@@ -481,6 +502,7 @@ impl Model {
                     return Err(ModelValidationError::LaurentVariable {
                         coupling: coupling.name.clone(),
                         variable: export_expression(&Atom::var(laurent.variable())),
+                        reason: "is not the regularization's epsilon",
                     });
                 }
                 if !laurent.agrees_with(&coupling.expression) {
