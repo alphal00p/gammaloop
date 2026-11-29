@@ -1,7 +1,7 @@
 """Split vertex numerators through Idenso's BMHV scheme, with the installed HepKIT module.
 
 Every vertex rule of the version-2 example model and of the shipped renormalised
-one-family model (``assets/models/json/sm_one_family_bmhv``) is generated as a
+one-family model (``python/hepkit_renorm/models/generated``) is generated as a
 single-vertex tree with split Lorentz spaces; its numerator, which carries the
 embedding tensors ``spenso::PiBar`` / ``spenso::PiHat`` for barred and hatted leg
 indices, is simplified with ``gamma_scheme="bmhv"``. Every spinor word of the result
@@ -23,7 +23,7 @@ from symbolica.community import hepkit as hep
 
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLE = ROOT / "crates/feynkit-model/tests/fixtures/schema_v2_example.json"
-SHIPPED = ROOT / "assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json"
+SHIPPED = ROOT / "python/hepkit_renorm/models/generated/sm_one_family_bmhv.json"
 NO_FILTERS = {
     "self_energy": None,
     "tadpoles": None,
