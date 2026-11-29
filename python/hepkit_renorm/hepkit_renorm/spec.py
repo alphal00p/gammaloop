@@ -16,7 +16,8 @@ A specification is a small declarative document (TOML; see ``models/sm_one_famil
     H = { complex = true, W = "F", B = "1/2" }
 
     [parameters]                            # Lagrangian parameters besides the gauge couplings (real by default)
-    y_u = { flavour = true }                # flavour = true: a matrix in flavour space when generations > 1
+    y_u = { flavour = true, real = false }  # flavour = true: a matrix in flavour space when generations > 1;
+                                            # real = false: complex (its conjugate is an independent object)
 
     [[potential]]                           # V = sum factor * coupling * prod (phi_i^dagger phi_j); L contains -V
     coupling = "lambda"
@@ -45,6 +46,18 @@ Conventions (report 03_setup): ``D_mu = d_mu - i g_r T^a A^a_mu`` on every field
 contraction of a Yukawa term is derived per factor: a pair (F, Fbar) or (A, A) is contracted with ``delta``, a pair
 of two F (or two Fbar) of SU(2) with ``epsf`` (``epsf(1,2) = +1``, first-listed index first); the U(1) charges must
 add up to zero and the two chiral projectors must agree. Hermitian conjugate terms are generated, never typed.
+
+Flavour (``generations = N_f > 1``): every multiplet with ``flavoured = true`` (default for fermions, not for
+scalars) carries a flavour slot of dimension ``N_f`` (the last slot); each flavoured multiplet has its own flavour
+space ``U(N_f)_f`` although all share the label head ``flav``. A parameter with ``flavour = true`` is then an
+``N_f x N_f`` matrix (:class:`FlavourMatrix`): ``L`` contains ``-y(i, j) fbar_i phi P f_j + h.c.``, the *first* index
+of ``y`` belongs to ``fermion_bar`` (the row multiplet), the second to ``fermion`` (the column multiplet), so that
+``fbar y f`` is a matrix product; the hermitian conjugate term is ``-conj(y(i, j)) fbar_j phi^dagger P' f_i``, i.e.
+it contains ``(y^dagger)_{ji}``. A matrix parameter may appear only in Yukawa terms between two flavoured fermions
+with an unflavoured scalar, always with the same row and column multiplets. A Yukawa term between two flavoured
+fermions needs a matrix parameter. With ``generations = 1`` flavour slots and matrices are absent and the flavour
+parameters are ordinary (real or complex) scalars. Complex parameters (``real = false``) and their conjugates are
+independent objects tied by the formal conjugation of :func:`hepkit_renorm.tensors.conjugate` (``conj(y(i, j))``).
 
 :class:`Model` is the validated specification together with the derived field registry
 (:class:`hepkit_renorm.fields.FieldTable`): gauge fields, ghosts, antighosts, auxiliary fields, matter fields and
@@ -80,6 +93,7 @@ from .groups import (
 
 __all__ = [
     "FermionMultiplet",
+    "FlavourMatrix",
     "GaugeFixing",
     "Model",
     "Parameter",
@@ -125,6 +139,18 @@ class Parameter:
     name: str
     real: bool = True
     flavour: bool = False
+
+
+@dataclass(frozen=True)
+class FlavourMatrix:
+    """A matrix-valued parameter (``generations > 1``): ``y(i, j)`` with ``i`` in the flavour space of the ``row``
+    multiplet (the barred fermion of its Yukawa terms) and ``j`` in that of the ``column`` multiplet. As a map of
+    flavour spaces, ``y`` takes ``column`` to ``row`` and ``y^dagger`` (``conj(y(j, i))``) takes ``row`` to
+    ``column``."""
+
+    name: str
+    row: str
+    column: str
 
 
 @dataclass(frozen=True)
@@ -178,8 +204,9 @@ class Model:
     """A validated model specification and its derived field registry.
 
     Attributes: ``factors`` (ordered ``{name: GaugeFactor}``), ``fermions``, ``scalars``, ``parameters``,
-    ``potential``, ``yukawas``, ``gauge_fixing``, ``regularisation``, ``generations`` and ``fields`` (the
-    :class:`FieldTable`).
+    ``potential``, ``yukawas``, ``gauge_fixing``, ``regularisation``, ``generations``, ``fields`` (the
+    :class:`FieldTable`) and ``flavour_matrices`` (``{name: FlavourMatrix}`` in parameter order, empty when
+    ``generations == 1``).
     """
 
     name: str
@@ -193,9 +220,11 @@ class Model:
     regularisation: Regularisation
     generations: int = 1
     fields: FieldTable = field(init=False)
+    flavour_matrices: dict[str, FlavourMatrix] = field(init=False)
 
     def __post_init__(self) -> None:
         self._validate()
+        self.flavour_matrices = self._derive_flavour_matrices()
         self.fields = FieldTable(self._derive_fields())
 
     # ------------------------------------------------------------------ parameters
@@ -209,6 +238,16 @@ class Model:
             raise KeyError(f"unknown parameter {name!r}")
         # real and complex parameters live in different namespaces: a Symbolica symbol keeps its attributes
         return S(_PARAM_NS + name, is_real=True) if real else S(_CPARAM_NS + name)
+
+    def is_matrix(self, name: str) -> bool:
+        """True if the parameter ``name`` is a flavour matrix (``flavour = true`` and ``generations > 1``)."""
+        return name in self.flavour_matrices
+
+    def flavoured_multiplets(self) -> list[str]:
+        """The matter multiplets with a flavour slot (empty when ``generations == 1``), in specification order."""
+        if self.generations == 1:
+            return []
+        return [n for n, m in list(self.fermions.items()) + list(self.scalars.items()) if m.flavoured]
 
     def coupling(self, factor: str) -> Expression:
         """The coupling symbol ``g_r`` of a gauge factor."""
@@ -400,6 +439,45 @@ class Model:
             self.yukawa_structure(y)
         if self.generations < 1:
             raise ValueError("generations >= 1")
+
+    def _derive_flavour_matrices(self) -> dict[str, FlavourMatrix]:
+        """Row and column multiplets of every flavour matrix, read off the Yukawa terms (module docstring)."""
+        if self.generations == 1:
+            return {}
+        flavoured = set(self.flavoured_multiplets())
+        typing: dict[str, tuple[str, str]] = {}
+        for y in self.yukawas:
+            par = self.parameters[y.coupling]
+            ends = (y.fermion_bar in flavoured, y.fermion in flavoured)
+            scalar = self.scalar_multiplet(y.scalar)
+            if scalar in flavoured:
+                raise NotImplementedError(f"Yukawa {y.coupling}: a flavoured scalar needs a three-index flavour tensor")
+            if ends == (True, True) and not par.flavour:
+                raise ValueError(f"Yukawa {y.coupling} between flavoured fermions needs a flavour matrix "
+                                 f"(flavour = true)")
+            if par.flavour and ends != (True, True):
+                raise NotImplementedError(f"Yukawa {y.coupling}: a flavour matrix between a flavoured and an "
+                                          f"unflavoured fermion (a flavour vector)")
+            if not par.flavour:
+                continue
+            pair = (y.fermion_bar, y.fermion)
+            if typing.setdefault(y.coupling, pair) != pair:
+                raise ValueError(f"flavour matrix {y.coupling} couples {typing[y.coupling]} and {pair}")
+        for t in self.potential:
+            if self.parameters[t.coupling].flavour:
+                raise ValueError(f"flavour matrix {t.coupling} in the scalar potential")
+        unused = [n for n, p in self.parameters.items() if p.flavour and n not in typing]
+        if unused:
+            raise ValueError(f"flavour matrices {unused} appear in no Yukawa term (their indices have no type)")
+        return {n: FlavourMatrix(n, *typing[n]) for n in self.parameters if n in typing}
+
+    def scalar_multiplet(self, scalar: str) -> str:
+        """The scalar multiplet of a scalar field name or of its conjugate (``Hdag`` -> ``H``)."""
+        if scalar in self.scalars:
+            return scalar
+        if scalar.endswith("dag") and scalar[:-3] in self.scalars:
+            return scalar[:-3]
+        raise ValueError(f"unknown scalar {scalar}")
 
     def _param_or_raise(self, name: str) -> None:
         if name not in self.parameters:

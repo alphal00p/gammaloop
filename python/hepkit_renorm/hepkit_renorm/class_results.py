@@ -36,13 +36,31 @@ The graphs of a class of ghost number ``0`` have no insertion (``Gamma``); those
 vertex of an insertion family (``Delta . Gamma``, linear in the breaking). Higher ghost numbers have no loop graphs
 in the recipe.
 
+Flavour
+-------
+With flavour slots every graph is a sum of flavour pieces (:func:`~hepkit_renorm.graphs.flavour_pieces`): a
+:class:`~hepkit_renorm.flavour.Structure` ``W``, a power ``N_f^loops`` and a flavour-blind graph. Only the
+flavour-blind graphs are evaluated, on the flavour-blind samples of the class
+(:func:`~hepkit_renorm.flavour.flavour_blind`: the polarisations without their flavour factors, no flavour matrices),
+so the cost is that of one family; no flavour component is enumerated. The class result is organised by structure,
+``{W: L_W}`` with ``L_W`` the flavour-blind sum of the graphs with structure ``W`` (times ``N_f^loops``,
+:meth:`ClassResult.by_structure`), and its value on the samples is ``sum_W structure_values(W) x L_W``
+(:class:`FlavourContraction`; the reference is :func:`~hepkit_renorm.flavour.factorised_evaluation`), which is what
+:attr:`ClassResult.laurent` and the class data of :mod:`hepkit_renorm.loopdata` return. Without flavour slots
+nothing changes (one piece per graph, the samples themselves).
+
 Cache (:class:`ResultCache`)
 ----------------------------
 The value of one graph on one set of samples is stored as a JSON file under a directory chosen by the user, named
 by a SHA-256 key of everything it depends on: the graph record (vertex functions, ends, dimensions and orders,
 propagators, symmetry factor), the back-end, the prime, the dimension, the embedding of ``i``, the parameter values
-and the sample arrays. A changed rule or sample gives a new key. The back-end's code enters only through its class
-name and :data:`CACHE_VERSION`, which must be bumped when a back-end changes its values.
+and the sample arrays (with flavour: the per-sample flavour matrices, if the samples carry any). A changed rule or
+sample gives a new key. The back-end's code enters only through its class name and :data:`CACHE_VERSION`, which
+must be bumped when a back-end changes its values. With flavour the cached values are those of the flavour-blind
+graphs on the flavour-blind samples, which carry no flavour matrices: they do not depend on the matrices (nor on
+the structure of the piece, which multiplies them afterwards), so a cache stays valid for any per-sample matrices;
+matrices fixed in the fingerprinter's values enter the key (conservatively). Without flavour the keys are those of
+stage A, so existing one-family caches stay valid.
 """
 
 from __future__ import annotations
@@ -52,7 +70,7 @@ import json
 import os
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -61,12 +79,13 @@ import numpy as np
 from .classes import _spinor_chirality
 from .diagrams import Enumeration, VertexFamily, enumerate_graphs, graph_propagators, store_families
 from .fingerprint import Fingerprinter, Samples
-from .graphs import ExternalEnd, GraphPropagator, GraphRecord
+from .flavour import FlavourAlgebra, Structure, flavour_blind, flavour_role, structure_values
+from .graphs import NO_FLAVOUR, ExternalEnd, FlavourPiece, GraphPropagator, GraphRecord, flavour_pieces
 from .loops import Laurent, LoopBackend, OneLoopBackend, evaluate_graphs
 from .spec import Model
 from .store import OrderStore
 
-__all__ = ["ClassComputer", "ClassResult", "GraphResult", "ResultCache", "physical_samples"]
+__all__ = ["ClassComputer", "ClassResult", "FlavourContraction", "GraphResult", "ResultCache", "physical_samples"]
 
 CACHE_VERSION = "1"
 """Version of the cache layout and of the key; bumped whenever a value could change for an unchanged key."""
@@ -74,7 +93,8 @@ CACHE_VERSION = "1"
 
 # ---------------------------------------------------------------------------------------------- samples
 def physical_samples(fp: Fingerprinter, samples: Samples) -> Samples:
-    """The samples with the spinor polarisation of every fermion leg projected on its physical chirality."""
+    """The samples with the spinor polarisation of every fermion leg projected on its physical chirality (the flavour
+    data are kept: the projection does not touch the flavour slot)."""
     table = fp.model.fields
     pl, pr = fp.rep.projectors
     proj = {"L": pl.astype(object), "R": pr.astype(object)}
@@ -89,20 +109,70 @@ def physical_samples(fp: Fingerprinter, samples: Samples) -> Samples:
                 moved = np.moveaxis(out.astype(object), axis, -1)
                 out = np.moveaxis(moved.dot(m.T) % p, -1, axis).astype(np.int64)
         pols.append(out)
-    return Samples(samples.legs, samples.momenta, tuple(pols))
+    return replace(samples, polarisations=tuple(pols))
+
+
+class FlavourContraction:
+    """The flavour part of class data on one set of samples (module docstring): ``blind`` are the flavour-blind
+    samples on which the flavour-blind graphs are evaluated (the samples themselves without flavour), and
+    :meth:`apply` multiplies flavour-blind data by ``N_f^loops`` and the values of a structure on the samples
+    (:func:`~hepkit_renorm.flavour.structure_values` with the flavour vectors of the start and end legs and the
+    matrices of the samples or of the fingerprinter)."""
+
+    def __init__(self, fp: Fingerprinter, samples: Samples) -> None:
+        self.fp, self.samples = fp, samples
+        model = fp.model
+        roles = [flavour_role(model, leg.field) for leg in samples.legs]
+        self.algebra = FlavourAlgebra(model) if model.flavour_matrices or any(roles) else None
+        self._values: dict[tuple[Structure, int], np.ndarray] = {}
+        if any(roles):
+            blind, phis = flavour_blind(fp, samples)
+            self.blind = replace(blind, parameters={})
+            self._starts = [phis[k] for k, r in enumerate(roles) if r == "start"]
+            self._ends = [phis[k] for k, r in enumerate(roles) if r == "end"]
+        else:
+            self.blind = replace(samples, parameters={}) if samples.parameters else samples
+            self._starts = self._ends = []
+
+    def values(self, structure: Structure, loops: int = 0) -> np.ndarray | None:
+        """``N_f^loops x`` the values of ``structure`` on the samples (``None`` for the trivial factor 1)."""
+        if not structure.chains and not structure.traces and not loops:
+            return None
+        key = (structure, loops)
+        if key not in self._values:
+            p = self.fp.field.p
+            val = structure_values(self.algebra, self.fp, structure, self.samples, self._starts, self._ends)
+            scale = pow(self.fp.model.generations, loops, p)
+            self._values[key] = (val.astype(object) * scale % p).astype(np.int64)
+        return self._values[key]
+
+    def apply(self, structure: Structure, loops: int, laurent: Laurent) -> Laurent:
+        """Flavour-blind data times the flavour factor of ``(structure, loops)`` (the data on the samples)."""
+        val = self.values(structure, loops)
+        if val is None:
+            return laurent
+        p = self.fp.field.p
+        return Laurent(laurent.loops, laurent.field, laurent.n,
+                       {rk: (np.asarray(c, dtype=object) * val % p).astype(np.int64)
+                        for rk, c in laurent.coefficients.items()})
 
 
 # ---------------------------------------------------------------------------------------------- results
 @dataclass(frozen=True)
 class GraphResult:
-    """The data of one graph: its description, symmetry factor, Wick sign, ``eps`` power of its vertices and its
-    Laurent coefficients on the samples (power shift applied)."""
+    """The data of one flavour piece of a graph (one per graph without flavour): its description, symmetry factor,
+    Wick sign, ``eps`` power of its vertices and its Laurent coefficients on the samples (power shift applied);
+    ``structure`` and ``identity_loops`` of the piece and ``blind``, its flavour-blind Laurent coefficients on the
+    flavour-blind samples (without ``N_f^loops``; equal to ``laurent`` without flavour)."""
 
     name: str
     symmetry_factor: Fraction
     sign: int
     power: int
     laurent: Laurent
+    structure: Structure = NO_FLAVOUR
+    identity_loops: int = 0
+    blind: Laurent | None = None
 
 
 @dataclass
@@ -118,6 +188,18 @@ class ClassResult:
     vanishing: list[str] = field(default_factory=list)
     seconds: float = 0.0
     cached: int = 0
+
+    def by_structure(self) -> dict[Structure, Laurent]:
+        """The flavour-blind sums ``L_W`` per structure (module docstring; ``N_f^loops`` included), on the
+        flavour-blind samples; without flavour ``{NO_FLAVOUR: laurent}``."""
+        out: dict[Structure, Laurent] = {}
+        p = self.fingerprinter.field.p
+        for g in self.graphs:
+            lau = g.blind if g.blind is not None else g.laurent
+            if g.identity_loops:
+                lau = lau.scale(pow(self.fingerprinter.model.generations, g.identity_loops, p))
+            out[g.structure] = out[g.structure] + lau if g.structure in out else lau
+        return out
 
     def by_loops(self) -> dict[int, Laurent]:
         """The sums over the graphs of each loop number ``L`` (units ``(i/(16 pi^2))^L``; at order ``l > 1`` the
@@ -191,6 +273,9 @@ def _samples_digest(fp: Fingerprinter, samples: Samples) -> str:
     for pol in samples.polarisations:
         h.update(repr(pol.shape).encode())
         h.update(np.ascontiguousarray(pol, dtype=np.int64).tobytes())
+    for key in sorted(samples.parameters):              # per-sample flavour matrices (none without flavour)
+        h.update(key.encode())
+        h.update(np.ascontiguousarray(samples.parameters[key], dtype=np.int64).tobytes())
     return h.hexdigest()
 
 
@@ -283,36 +368,46 @@ class ClassComputer:
         return physical_samples(fp, smp) if physical else smp
 
     def compute(self, fields: Sequence[str], fp: Fingerprinter, samples: Samples) -> ClassResult:
-        """Enumerate, evaluate (with the cache) and sum the graphs of a class on ``samples``."""
+        """Enumerate, evaluate (with the cache) and sum the graphs of a class on ``samples`` (their flavour-blind
+        pieces on the flavour-blind samples, contracted with the flavour structures, module docstring)."""
         t0 = time.time()
         fields = tuple(fields)
         if tuple(leg.field for leg in samples.legs) != fields:
             raise ValueError("the samples belong to another class")
-        enum, recs = self.records(fields)
+        enum, recs, pieces = self.pieces(fields)
         table = self.model.fields
+        flavour = FlavourContraction(fp, samples)
         values: dict[int, Laurent] = {}
         todo: list[int] = []
         keys = {}
-        for i, g in enumerate(recs):
+        for k, (_, pc) in enumerate(pieces):
             if self.cache is not None:
-                keys[i] = ResultCache.key(g, self.backend, fp, samples)
-                hit = self.cache.get(keys[i], fp, samples.n)
+                keys[k] = ResultCache.key(pc.graph, self.backend, fp, flavour.blind)
+                hit = self.cache.get(keys[k], fp, samples.n)
                 if hit is not None:
-                    values[i] = hit
+                    values[k] = hit
                     continue
-            todo.append(i)
+            todo.append(k)
         if todo:
-            prepared = [self.backend.prepare(recs[i], self.model) for i in todo]
-            for i, lau in zip(todo, evaluate_graphs(prepared, fp, {fields: samples}, backend=self.backend,
+            prepared = [self.backend.prepare(pieces[k][1].graph, self.model) for k in todo]
+            for k, lau in zip(todo, evaluate_graphs(prepared, fp, {fields: flavour.blind}, backend=self.backend,
                                                     processes=self.processes)):
-                values[i] = lau
+                values[k] = lau
                 if self.cache is not None:
-                    self.cache.put(keys[i], lau, recs[i].name)
+                    self.cache.put(keys[k], lau, pieces[k][1].graph.name)
         out = ClassResult(fields, self.ghost_number(fields), self.order, samples, fp,
                           vanishing=[t.describe(enum.families) for t in enum.vanishing],
-                          cached=len(recs) - len(todo))
-        for i, (top, g) in enumerate(zip(enum.topologies, recs)):
+                          cached=len(pieces) - len(todo))
+        for k, (i, pc) in enumerate(pieces):
+            top, g = enum.topologies[i], recs[i]
+            blind = _shift(values[k], top.power)
             out.graphs.append(GraphResult(g.name, g.symmetry_factor, g.grassmann_sign(table), top.power,
-                                          _shift(values[i], top.power)))
+                                          flavour.apply(pc.structure, pc.identity_loops, blind), pc.structure,
+                                          pc.identity_loops, blind))
         out.seconds = time.time() - t0
         return out
+
+    def pieces(self, fields: Sequence[str]) -> tuple[Enumeration, list[GraphRecord], list[tuple[int, FlavourPiece]]]:
+        """The enumeration, the graph records and the flavour pieces ``(graph index, piece)`` of a class."""
+        enum, recs = self.records(fields)
+        return enum, recs, [(i, pc) for i, g in enumerate(recs) for pc in flavour_pieces(g, self.model)]

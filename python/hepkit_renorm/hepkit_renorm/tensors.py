@@ -328,7 +328,8 @@ class Simplifier:
         :meth:`Density.split_lorentz` in their field contractions) have the same form. If false, projectors are kept
         and moved to the right, full gammas are kept (readable form, not canonical).
 
-    Rules in both modes: full metrics and Kronecker deltas are absorbed into any head or field slot;
+    Rules in both modes: full metrics and Kronecker deltas are absorbed into any head or field slot (Kronecker
+    deltas also into the conjugate ``conj(y(i, j))`` of a parameter tensor);
     ``gbar``/``ghat`` projector algebra and traces (``gbar(mu,mu) = 4``, ``ghat(mu,mu) = d - 4``); ``eps`` is
     four-dimensional; contracted momenta become ``sp``/``spbar``/``sphat``; ``gamma5`` anticommutes with
     ``gammabar`` and commutes with ``gammahat``; ``gamma5 gamma^mu = -gamma^mu gamma5 + 2 gammahat^mu gamma5``. Gamma
@@ -361,6 +362,7 @@ class Simplifier:
             ]
         rules += [
             Replacement(delta(a, b) * fn(x, b, y), fn(x, a, y)),
+            Replacement(delta(a, b) * fn(x, b, y).conj(), fn(x, a, y).conj()),   # conjugate parameter tensors
             # projector metrics
             Replacement(gbar(a, a), four),
             Replacement(ghat(a, a), d - 4),
@@ -447,12 +449,14 @@ _ABSORB = [
     Replacement(g(_w["a"], _w["a"]), d),
     Replacement(g(_w["a"], _w["b"]) * _fn(_x, _w["b"], _y), _fn(_x, _w["a"], _y)),
     Replacement(delta(_w["a"], _w["b"]) * _fn(_x, _w["b"], _y), _fn(_x, _w["a"], _y)),
+    Replacement(delta(_w["a"], _w["b"]) * _fn(_x, _w["b"], _y).conj(), _fn(_x, _w["a"], _y).conj()),
 ]
 
 
 def absorb(expr: Expression) -> Expression:
-    """Absorb full metrics ``g`` and Kronecker deltas into the heads (and field slots) they contract with; the
-    only rewriting that never changes the form of anything else."""
+    """Absorb full metrics ``g`` and Kronecker deltas into the heads (and field slots, and conjugate parameter
+    tensors ``conj(y(i, j))``) they contract with; the only rewriting that never changes the form of anything
+    else."""
     return expr.replace_multiple(_ABSORB, repeat=True).expand()
 
 
