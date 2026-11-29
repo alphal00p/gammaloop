@@ -90,7 +90,7 @@ from .output import WriterOptions, tree_model
 from .parametric import Polynomial
 from .spec import Model, builtin_model, load_model
 from .st_solve import AnomalyError, ExistenceError, solve_restoring, standard_normalisation
-from .store import OrderStore, tree_store
+from .store import OrderStore, Role, tree_store
 
 __all__ = ["ORDER_DATA", "Check", "OrderNotSupported", "RunOptions", "RunReport", "RunResult", "Step", "missing_for_order",
            "renormalise", "resolve_model"]
@@ -523,7 +523,8 @@ class _Run:
     def model_file(self):
         def write():
             written = counterterm_model(self.model, self.store,
-                                        WriterOptions(schema=self.opt.schema, substitutions=self._gauge()))
+                                        WriterOptions(schema=self.opt.schema, substitutions=self._gauge(),
+                                                      operators=self._operators()))
             path = written.write(self.out / f"{self.name}_renormalised.json")
             loaded = written.load()
             self.written = written
@@ -537,6 +538,32 @@ class _Run:
                     "particles": len(written.data["particles"]), "couplings": len(written.data["couplings"])}
 
         self.step("model", write)
+
+    def _operators(self) -> dict[str, dict]:
+        """The operator records of a model file in format version 2 (:attr:`WriterOptions.operators`, ignored in
+        v1): per store entry its definition and, for the counterterms of order ``l``, their coefficients from the
+        results of the run (renormalisation constants and evanescent coefficients of ``deltaS^(l)``, the
+        ``r_alpha`` of ``DeltaS^(l)`` on the generated basis ``Q``)."""
+        out = {}
+        for entry in self.store:
+            res, l = self.report.results.get(str(entry.loop_order), {}), entry.loop_order
+            if entry.role is Role.CT_SINGULAR:
+                out[entry.name] = {
+                    "definition": f"deltaS^({l}) = (1/(16 pi^2))^{l} C_{l} / eps: the field and parameter "
+                                  "renormalisation of S_0 (Phi_0 = Z^(1/2) Phi, p_0 = mu^(w_p eps) (p + delta p)) "
+                                  "and the evanescent operators, with the coefficients in extensions.hepkit_renorm",
+                    "units": f"(1/(16 pi^2))^{l} / eps",
+                    "renormalisation_constants": res.get("constants", {}),
+                    "evanescent_coefficients": res.get("evanescent", {}),
+                    "singular_coefficients": res.get("singular_coefficients", {})}
+            elif entry.role is Role.CT_FINITE:
+                out[entry.name] = {
+                    "definition": f"DeltaS^({l}) = (1/(16 pi^2))^{l} sum_alpha r_alpha Q_alpha on the generated "
+                                  "basis Q, with the r_alpha in extensions.hepkit_renorm",
+                    "units": f"(1/(16 pi^2))^{l}", "coefficients": res.get("restoring", {})}
+            else:
+                out[entry.name] = {"definition": entry.description}
+        return out
 
     @staticmethod
     def _beta_gamma(ctx: OrderContext, singular, l: int) -> tuple[dict[str, str], dict[str, str]]:
