@@ -3,6 +3,7 @@
 //! and both DOT writers must write each graph as DOT that reads back to a graph
 //! with the same content, which is a fixed point of writing and reading.
 
+use std::collections::BTreeSet;
 use std::env;
 use std::fmt::Write;
 use std::fs;
@@ -50,29 +51,41 @@ fn content(graph: &DotGraph) -> (Vec<String>, Vec<String>) {
     (nodes, edges)
 }
 
+/// Model projectors name one-based slots `hedge(h,k)`. A projector written only
+/// with one-argument slots `hedge(h)`, as earlier compact files are, names slot one
+/// with each; mixing the two spellings is ambiguous.
 fn check_model_projector_slots(graph: &DotGraph, path: &str) {
     let projector = graph
         .global_data
         .statements
         .get("projector")
         .unwrap_or_else(|| panic!("{path}: missing model projector"));
+    let mut spellings = BTreeSet::new();
     for call in projector
         .split("hedge")
         .skip(1)
         .filter_map(|tail| tail.trim_start().strip_prefix('('))
     {
-        let valid = call
+        let arguments = call
             .split_once(')')
-            .and_then(|(arguments, _)| arguments.split_once(','))
-            .is_some_and(|(half_edge, slot)| {
-                half_edge.trim().parse::<usize>().is_ok()
-                    && slot.trim().parse::<u16>().is_ok_and(|slot| slot > 0)
-            });
+            .map(|(arguments, _)| arguments.split(',').map(str::trim).collect::<Vec<_>>());
+        let valid = match arguments.as_deref() {
+            Some([half_edge]) => half_edge.parse::<usize>().is_ok(),
+            Some([half_edge, slot]) => {
+                half_edge.parse::<usize>().is_ok() && slot.parse::<u16>().is_ok_and(|slot| slot > 0)
+            }
+            _ => false,
+        };
         assert!(
             valid,
             "{path}: expected a one-based local slot in hedge({call}"
         );
+        spellings.insert(arguments.map(|arguments| arguments.len()));
     }
+    assert!(
+        spellings.len() <= 1,
+        "{path}: the projector mixes one- and two-argument slots"
+    );
 }
 
 #[test]

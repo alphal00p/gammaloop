@@ -485,17 +485,22 @@ metadata such as names, mass overrides and threshold directives.
 
 DOT expressions use the native model frame: `hedge(h,k)` names local slot `k`
 of half-edge `h`, with model slots counted from one. Native local zero is valid
-and serializes as `hedge(h)`; it is not model slot one. Ordinary import performs
-no automatic zero-based conversion. Explicit legacy chart conversion is a
-separate source operation. The finalization source map transports fragments and
+and serializes as `hedge(h)`; it is not model slot one. Compact DOT and the
+command-line projector also accept the spelling of earlier compact files, which
+count every local slot from zero: an input written only with one-argument slots
+`hedge(h)` names model slot one with each and is renamed to `hedge(h,1)` before
+FeynKit reads it. An input mixing one- and two-argument slots is refused, since
+the earlier convention would make its `hedge(h,1)` model slot two. Annotated,
+runtime and FeynKit-level DOT keep their native slots. The finalization source map transports fragments and
 attributes. The graph owner shares immutable fragments and exports the finalization map
 for deferred tensor transport. During finalization only the exact crate-static `ONE`
 skips fragment translation; independent scalar ones and hidden index history are still
 translated. DOT import borrows vertex and edge tensors and keeps their interface checks. Runtime operations resolve particle and rule identifiers through the
 canonical model rather than retaining a second model representation.
-Process-level projector owners are external-leg labels. Both the generator and
-the current model-aware CLI retain the native slot spelling; the generator
-resolves each external label to its topology edge and attached half-edge.
+Process-level projector owners are external-leg labels. The generator retains
+the native slot spelling, and the model-aware CLI applies the compact rename
+above; the generator resolves each external label to its topology edge and
+attached half-edge.
 They must not be interpreted as provisional internal-edge identifiers.
 
 
