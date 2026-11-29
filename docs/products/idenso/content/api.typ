@@ -239,7 +239,7 @@ when supplying a value equal to its default.
   [`gamma0`], [Default `False`: enables additional gamma-zero preparation and factoring. It is not an off switch for every supported gamma-zero identity.],
   [`gamma_conjugate`], [Default `False`: prepares explicitly conjugated Dirac matrices for reduction; does not conjugate the whole expression.],
   [`gamma_expand_three_gamma_epsilon`], [Default `False`: allows the four-dimensional three-gamma expansion in the gamma5/epsilon basis, without enabling epsilon identities.],
-  [`gamma_anticommuting_gamma5_pairs`], [Default `False`: in a trace with two gamma5, lets gamma5 anticommute with gammas of any Lorentz dimension before the pair cancels. This is naive dimensional regularization for traces with an even number of gamma5.],
+  [`gamma_scheme`], [Default `"four_dimensional"`: gamma5 anticommutes only with four-dimensional gammas. `"anticommuting_gamma5_pairs"` lets gamma5 anticommute with gammas of any Lorentz dimension before a pair in a trace cancels: naive dimensional regularization for traces with an even number of gamma5.],
 )
 
 `gamma0` and `gamma_conjugate` preparation can run with chain output. Ordering and

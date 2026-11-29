@@ -25,8 +25,9 @@ ordering can expose cancellations between different gamma orders. Gamma-five rul
 strictly four-dimensional: the simplifier does not choose a dimensional-regularization
 prescription. A trace with two gamma-five is therefore reduced only when one of the two
 arcs between them holds four-dimensional gammas alone; otherwise it stays unevaluated.
-`gamma_anticommuting_gamma5_pairs=True` (Rust: `with_anticommuting_gamma5_pairs()`) selects
-the naive anticommuting prescription for such traces explicitly.
+`gamma_scheme="anticommuting_gamma5_pairs"` (Rust:
+`with_scheme(GammaScheme::AnticommutingGamma5Pairs)`) selects the naive anticommuting
+prescription for such traces explicitly.
 Mixed dimensions and unsupported transposed words can remain unevaluated.
 The notebook checks these boundaries as well as successful reductions.
 
