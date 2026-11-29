@@ -189,7 +189,7 @@ fn split_spaces_lower_full_barred_and_hatted_slots() {
     // Barred leg indices enter through PiBar from the full leg slot; barred
     // and hatted dummies are four- and (d-4)-dimensional.
     assert!(numerator.contains(&format!(
-        "feynkit_generator::PiBar({full}0,1)),{}",
+        "spenso::PiBar({full}0,1)),{}",
         mink("4", "vertex")
     )));
     assert!(numerator.contains(&format!("gammalooprs::Q(0,{}", mink("4", "vertex"))));
@@ -241,10 +241,10 @@ fn hatted_leg_indices_are_embedded_through_pihat() {
     let full = mink("UFO::d", "hedge");
     let hat = mink("UFO::dh", "vertex");
     assert!(
-        numerator.contains(&format!("feynkit_generator::PiHat({full}0,1)),{hat}")),
+        numerator.contains(&format!("spenso::PiHat({full}0,1)),{hat}")),
         "{numerator}"
     );
-    assert!(numerator.contains(&format!("feynkit_generator::PiHat({full}1,1)),{hat}")));
+    assert!(numerator.contains(&format!("spenso::PiHat({full}1,1)),{hat}")));
 }
 
 #[test]
@@ -414,3 +414,4 @@ fn role_counts_select_exactly_one_breaking_vertex() {
         Err(GenerationError::InvalidFilterRange { .. })
     ));
 }
+

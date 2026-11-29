@@ -11,31 +11,26 @@
 //!
 //! In the split mode a wrapped *leg* index is not lowered in place: the leg is
 //! contracted with a propagator or an external state in the full space, so the
-//! vertex keeps the full slot and an opaque embedding tensor carries it into
-//! the subspace, `PiBar(mink(d, leg), mink(4, x))` or `PiHat(mink(d, leg),
-//! mink(dh, y))`, with a fresh vertex dummy `x` or `y` at the wrapped position.
+//! vertex keeps the full slot and an embedding tensor carries it into the
+//! subspace, `spenso::PiBar(mink(d, leg), mink(4, x))` or
+//! `spenso::PiHat(mink(d, leg), mink(dh, y))`, with a fresh vertex dummy `x` or
+//! `y` at the wrapped position. The two tensors are Idenso's
+//! [`BMHV`](idenso::dirac::BMHV) embeddings, which Idenso's BMHV scheme
+//! contracts.
 //! A wrapped vertex dummy is contracted within the vertex and is lowered
 //! directly. A metric between two different spaces is rejected: it has no
 //! admissible Spenso form (it vanishes between bar and hat, and projects
 //! between full and a subspace, which the structure should say with a
 //! wrapper on both indices).
 
-use std::sync::LazyLock;
-
 use feynkit_graph::symbols;
 use feynkit_model::{IndexSpace, Model};
+use idenso::dirac::BMHV;
 use spenso::structure::representation::{Minkowski, RepName};
-use spenso::tensor_symbol;
 use symbolica::atom::{Atom, AtomView, FunctionBuilder, Symbol};
 
 use super::GenerationError;
 use crate::LorentzSpaces;
-
-/// The embedding tensors are Spenso tensors, so that their slots are ports.
-static BAR_EMBEDDING: LazyLock<Symbol> =
-    LazyLock::new(|| tensor_symbol!("feynkit_generator::PiBar"));
-static HAT_EMBEDDING: LazyLock<Symbol> =
-    LazyLock::new(|| tensor_symbol!("feynkit_generator::PiHat"));
 
 /// The resolved Lorentz-space lowering of one generation run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -153,13 +148,15 @@ impl LorentzLowering {
 }
 
 impl LorentzSpaces {
-    /// The head of the opaque embedding tensor of a subspace in the split
-    /// mode: `feynkit_generator::PiBar(mink(d, mu), mink(4, x))` for
-    /// [`IndexSpace::Bar`] and `feynkit_generator::PiHat(mink(d, mu),
-    /// mink(dh, y))` for [`IndexSpace::Hat`]; `None` for the full space. They
-    /// are the identity maps of the subspaces seen from the full space
-    /// (`PiBar PiBar = gbar`, `PiBar PiHat = 0` on a contracted full index);
-    /// FeynKit only writes them, a BMHV-aware algebra evaluates them.
+    /// The head of the embedding tensor of a subspace in the split mode:
+    /// `spenso::PiBar(mink(d, mu), mink(4, x))` for [`IndexSpace::Bar`] and
+    /// `spenso::PiHat(mink(d, mu), mink(dh, y))` for [`IndexSpace::Hat`];
+    /// `None` for the full space. They are Idenso's
+    /// [`BMHV`](idenso::dirac::BMHV) embeddings, the identity maps of the
+    /// subspaces seen from the full space (`PiBar PiBar = gbar`,
+    /// `PiBar PiHat = 0` on a contracted full index); FeynKit only writes them,
+    /// Idenso's BMHV scheme
+    /// ([`GammaScheme::Bmhv`](idenso::dirac::GammaScheme::Bmhv)) contracts them.
     ///
     /// # Examples
     ///
@@ -168,14 +165,15 @@ impl LorentzSpaces {
     /// use feynkit_model::IndexSpace;
     ///
     /// let head = LorentzSpaces::embedding(IndexSpace::Bar).unwrap();
-    /// assert_eq!(head.get_name(), "feynkit_generator::PiBar");
+    /// assert_eq!(head, idenso::dirac::BMHV.bar);
+    /// assert_eq!(head.get_name(), "spenso::PiBar");
     /// assert!(LorentzSpaces::embedding(IndexSpace::Full).is_none());
     /// ```
     pub fn embedding(space: IndexSpace) -> Option<Symbol> {
         match space {
             IndexSpace::Full => None,
-            IndexSpace::Bar => Some(*BAR_EMBEDDING),
-            IndexSpace::Hat => Some(*HAT_EMBEDDING),
+            IndexSpace::Bar => Some(BMHV.bar),
+            IndexSpace::Hat => Some(BMHV.hat),
         }
     }
 }

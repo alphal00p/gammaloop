@@ -247,12 +247,13 @@ hatted slot is an error (it has no four-dimensional value). In version-1
 files the default mode lowers exactly as before version 2 (wrappers are
 opaque functions there). In the split mode:
 - a wrapped *leg* index is contracted with a propagator or an external state
-  in the full space, so the vertex keeps the full slot and an opaque
-  embedding tensor carries it into the subspace: `Bar(idx(1,k))` becomes
-  `feynkit_generator::PiBar(mink(d, leg), mink(4, x))` with a fresh vertex
-  dummy `x` at the wrapped position, `Hat(idx(1,k))` uses
-  `feynkit_generator::PiHat(mink(d, leg), mink(dh, y))`
-  (`LorentzSpaces::embedding`). A wrapped dummy is lowered in place;
+  in the full space, so the vertex keeps the full slot and an embedding
+  tensor carries it into the subspace: `Bar(idx(1,k))` becomes
+  `spenso::PiBar(mink(d, leg), mink(4, x))` with a fresh vertex dummy `x` at
+  the wrapped position, `Hat(idx(1,k))` uses
+  `spenso::PiHat(mink(d, leg), mink(dh, y))` (`LorentzSpaces::embedding`).
+  These are Idenso's BMHV embedding tensors (`idenso::dirac::BMHV`), which
+  Idenso's BMHV scheme contracts. A wrapped dummy is lowered in place;
 - propagators, the slash of `PSlash` and external polarisation vectors are
   full;
 - a `Metric` or `IdentityL` between two different spaces is rejected (it has
@@ -262,8 +263,9 @@ opaque functions there). In the split mode:
   and are never promoted to `d` dimensions afterwards: an amplitude of a
   split result with a dimension other than 4 is rejected, numerator grouping
   (which samples four-dimensional components) is rejected, and GammaLoop
-  refuses split options. Evaluating split numerators needs a BMHV-aware
-  Dirac algebra, which is not part of FeynKit.
+  refuses split options. Split numerators are evaluated by Idenso's BMHV
+  scheme of the Dirac algebra (`GammaScheme::Bmhv` in the gamma simplification
+  settings, Python `simplify_algebra(gamma_scheme="bmhv", ...)`).
 
 == Couplings
 
