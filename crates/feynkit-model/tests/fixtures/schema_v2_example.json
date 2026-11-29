@@ -1,0 +1,87 @@
+{
+  "schema_version": 2,
+  "name": "bmhv_v2_example",
+  "restriction": null,
+  "orders": [
+    {"name": "QCD", "expansion_order": 99, "hierarchy": 1},
+    {"name": "DELTA", "expansion_order": 1, "hierarchy": 2, "kind": "insertion"},
+    {"name": "SRC", "expansion_order": 99, "hierarchy": 3, "kind": "source"},
+    {"name": "CT", "expansion_order": 99, "hierarchy": 4, "kind": "loop_counterterm"},
+    {"name": "CTPOLE", "expansion_order": 99, "hierarchy": 5, "kind": "role", "role": "ct_singular"},
+    {"name": "CTFIN", "expansion_order": 99, "hierarchy": 6, "kind": "role", "role": "ct_finite"}
+  ],
+  "parameters": [
+    {"name": "ZERO", "lhablock": null, "lhacode": null, "nature": "internal", "parameter_type": "real", "value": [0.0, 0.0], "expression": null},
+    {"name": "gs", "lhablock": "EXAMPLE", "lhacode": [1], "nature": "external", "parameter_type": "real", "value": [1.0, 0.0], "expression": null}
+  ],
+  "particles": [
+    {"pdg_code": 21, "name": "G", "antiname": "G", "spin": 3, "color": 8, "mass": "ZERO", "width": "ZERO", "texname": "G", "antitexname": "G", "charge": 0, "ghost_number": 0, "lepton_number": 0, "y_charge": null, "propagating": true, "statistics": "bosonic", "field_kind": "field", "representations": {"SU3C": "8"}},
+    {"pdg_code": 1001, "name": "Q", "antiname": "Q~", "spin": 2, "color": 3, "mass": "ZERO", "width": "ZERO", "texname": "Q", "antitexname": "\\bar{Q}", "charge": 0, "ghost_number": 0, "lepton_number": 0, "y_charge": null, "propagating": true, "statistics": "fermionic", "field_kind": "field", "representations": {"SU3C": "3"}, "multiplet": {"name": "Q", "components": {"flavour": 1}}},
+    {"pdg_code": -1001, "name": "Q~", "antiname": "Q", "spin": 2, "color": -3, "mass": "ZERO", "width": "ZERO", "texname": "\\bar{Q}", "antitexname": "Q", "charge": 0, "ghost_number": 0, "lepton_number": 0, "y_charge": null, "propagating": true, "statistics": "fermionic", "field_kind": "field", "representations": {"SU3C": "3bar"}, "multiplet": {"name": "Q", "components": {"flavour": 1}}},
+    {"pdg_code": 81, "name": "ghG", "antiname": "ghG~", "spin": -1, "color": 8, "mass": "ZERO", "width": "ZERO", "texname": "c_G", "antitexname": "\\bar{c}_G", "charge": 0, "ghost_number": 1, "lepton_number": 0, "y_charge": null, "propagating": true, "statistics": "fermionic", "field_kind": "ghost", "representations": {"SU3C": "8"}},
+    {"pdg_code": -81, "name": "ghG~", "antiname": "ghG", "spin": -1, "color": 8, "mass": "ZERO", "width": "ZERO", "texname": "\\bar{c}_G", "antitexname": "c_G", "charge": 0, "ghost_number": -1, "lepton_number": 0, "y_charge": null, "propagating": true, "statistics": "fermionic", "field_kind": "antighost", "representations": {"SU3C": "8"}},
+    {"pdg_code": 9021, "name": "rhoG", "antiname": "rhoG", "spin": 3, "color": 8, "mass": "ZERO", "width": "ZERO", "texname": "\\rho_G", "antitexname": "\\rho_G", "charge": 0, "ghost_number": -1, "lepton_number": 0, "y_charge": null, "propagating": false, "statistics": "fermionic", "field_kind": "brst_source", "source_of": "G", "representations": {"SU3C": "8"}},
+    {"pdg_code": 9201, "name": "RQ", "antiname": "RQ~", "spin": 2, "color": 3, "mass": "ZERO", "width": "ZERO", "texname": "R_Q", "antitexname": "\\bar{R}_Q", "charge": 0, "ghost_number": -1, "lepton_number": 0, "y_charge": null, "propagating": false, "statistics": "bosonic", "field_kind": "brst_source", "source_of": "Q~", "representations": {"SU3C": "3"}},
+    {"pdg_code": -9201, "name": "RQ~", "antiname": "RQ", "spin": 2, "color": -3, "mass": "ZERO", "width": "ZERO", "texname": "\\bar{R}_Q", "antitexname": "R_Q", "charge": 0, "ghost_number": -1, "lepton_number": 0, "y_charge": null, "propagating": false, "statistics": "bosonic", "field_kind": "brst_source", "source_of": "Q", "representations": {"SU3C": "3bar"}}
+  ],
+  "propagators": [
+    {"name": "G_prop", "particle": "G", "numerator": "-1𝑖*Metric(idx(1,1),idx(1,2))", "denominator": "(P(idx(1,1)))^2"},
+    {"name": "Q_prop", "particle": "Q", "numerator": "1𝑖*PSlash(idx(1,2),idx(1,1))", "denominator": "(P(idx(1,1)))^2"},
+    {"name": "Q~_prop", "particle": "Q~", "numerator": "-1𝑖*PSlash(idx(1,1),idx(1,2))", "denominator": "(P(idx(1,1)))^2"},
+    {"name": "ghG_prop", "particle": "ghG", "numerator": "1𝑖", "denominator": "(P(idx(1,1)))^2"},
+    {"name": "ghG~_prop", "particle": "ghG~", "numerator": "1𝑖", "denominator": "(P(idx(1,1)))^2"}
+  ],
+  "lorentz_structures": [
+    {"name": "FFV_L_BAR", "spins": [2, 2, 3], "structure": "Gamma(Bar(idx(1,3)),idx(1,1),dummy(1))*ProjM(dummy(1),idx(1,2))"},
+    {"name": "UUV", "spins": [-1, -1, 3], "structure": "P(idx(1,3),2)"},
+    {"name": "SRC_VU", "spins": [3, -1], "structure": "P(idx(1,1),2)"},
+    {"name": "SRC_FUF_L", "spins": [2, -1, 2], "structure": "ProjM(idx(1,1),idx(1,3))"},
+    {"name": "DELTA_L", "spins": [-1, 2, 2], "structure": "Gamma(Hat(dummy(2)),idx(1,2),dummy(1))*P(Hat(dummy(2)),3)*ProjP(dummy(1),idx(1,3))+Gamma(Hat(dummy(2)),idx(1,2),dummy(1))*P(Hat(dummy(2)),2)*ProjM(dummy(1),idx(1,3))"},
+    {"name": "VV_T", "spins": [3, 3], "structure": "Metric(idx(1,1),idx(1,2))*P(dummy(1),1)*P(dummy(1),1)-P(idx(1,1),1)*P(idx(1,2),1)"},
+    {"name": "VV_T_BAR", "spins": [3, 3], "structure": "Metric(Bar(idx(1,1)),Bar(idx(1,2)))*P(Bar(dummy(1)),1)*P(Bar(dummy(1)),1)-P(Bar(idx(1,1)),1)*P(Bar(idx(1,2)),1)"},
+    {"name": "VV_HAT", "spins": [3, 3], "structure": "Metric(Bar(idx(1,1)),Bar(idx(1,2)))*P(Hat(dummy(1)),1)*P(Hat(dummy(1)),1)"},
+    {"name": "VV_L_BAR", "spins": [3, 3], "structure": "P(Bar(idx(1,1)),1)*P(Bar(idx(1,2)),1)"}
+  ],
+  "couplings": [
+    {"name": "GC_QQG", "expression": "1𝑖*gs", "orders": [["QCD", 1]], "value": null},
+    {"name": "GC_GHOST", "expression": "gs", "orders": [["QCD", 1]], "value": null},
+    {"name": "GC_SRC_RHO", "expression": "1", "orders": [["SRC", 1]], "value": null},
+    {"name": "GC_SRC_RQ", "expression": "-gs", "orders": [["QCD", 1], ["SRC", 1]], "value": null},
+    {"name": "GC_DELTA", "expression": "gs", "orders": [["DELTA", 1], ["QCD", 1]], "value": null},
+    {"name": "GC_CT1_GG_T", "expression": "-5*1𝑖*gs^2/(16*pi^2*eps)", "orders": [["CT", 1], ["CTPOLE", 1], ["QCD", 2]], "value": null, "laurent": {"variable": "eps", "terms": {"-1": "-5*1𝑖*gs^2/(16*pi^2)"}}},
+    {"name": "GC_CT1_GG_T_BAR", "expression": "4/3*1𝑖*gs^2/(16*pi^2*eps)", "orders": [["CT", 1], ["CTPOLE", 1], ["QCD", 2]], "value": null, "laurent": {"variable": "eps", "terms": {"-1": "4/3*1𝑖*gs^2/(16*pi^2)"}}},
+    {"name": "GC_CT1_GG_HAT", "expression": "2/3*1𝑖*gs^2/(16*pi^2*eps)", "orders": [["CT", 1], ["CTPOLE", 1], ["QCD", 2]], "value": null, "laurent": {"variable": "eps", "terms": {"-1": "2/3*1𝑖*gs^2/(16*pi^2)"}}},
+    {"name": "GC_FCT1_GG_L", "expression": "2/3*1𝑖*gs^2/(16*pi^2)", "orders": [["CT", 1], ["CTFIN", 1], ["QCD", 2]], "value": null}
+  ],
+  "vertex_rules": [
+    {"name": "V_QQG", "particles": ["Q~", "Q", "G"], "color_structures": ["T(3,2,1)"], "lorentz_structures": ["FFV_L_BAR"], "couplings": [["GC_QQG"]], "operator": "S0"},
+    {"name": "V_GHOST", "particles": ["ghG", "ghG~", "G"], "color_structures": ["f(2,3,1)"], "lorentz_structures": ["UUV"], "couplings": [["GC_GHOST"]], "operator": "S0"},
+    {"name": "V_SRC_RHOG_GHG", "particles": ["rhoG", "ghG"], "color_structures": ["Identity(1,2)"], "lorentz_structures": ["SRC_VU"], "couplings": [["GC_SRC_RHO"]], "role": "source", "operator": "S0", "grassmann_order": [0, 1]},
+    {"name": "V_SRC_RQBAR_GHG_Q", "particles": ["RQ~", "ghG", "Q"], "color_structures": ["T(2,3,1)"], "lorentz_structures": ["SRC_FUF_L"], "couplings": [["GC_SRC_RQ"]], "role": "source", "operator": "S0", "grassmann_order": [1, 2]},
+    {"name": "V_DELTA_GHG_QQ", "particles": ["ghG", "Q~", "Q"], "color_structures": ["T(1,3,2)"], "lorentz_structures": ["DELTA_L"], "couplings": [["GC_DELTA"]], "role": "breaking", "operator": "Delta_1", "grassmann_order": [0, 1, 2]},
+    {"name": "CT1_GG", "particles": ["G", "G"], "color_structures": ["Identity(1,2)"], "lorentz_structures": ["VV_T", "VV_T_BAR", "VV_HAT"], "couplings": [["GC_CT1_GG_T", "GC_CT1_GG_T_BAR", "GC_CT1_GG_HAT"]], "loop_order": 1, "role": "ct_singular", "operator": "dS1_GG"},
+    {"name": "FCT1_GG", "particles": ["G", "G"], "color_structures": ["Identity(1,2)"], "lorentz_structures": ["VV_L_BAR"], "couplings": [["GC_FCT1_GG_L"]], "loop_order": 1, "role": "ct_finite", "operator": "Q_L_G"}
+  ],
+  "functions": [],
+  "form_factors": [],
+  "regularization": {
+    "scheme": "BMHV",
+    "epsilon": "eps",
+    "evanescent_tag": "eta",
+    "dimension": "d",
+    "hat_dimension": "dh",
+    "renormalization_scale": "MU_R",
+    "renormalization_scheme": "MSbar"
+  },
+  "gauge_groups": [
+    {"name": "SU3C", "kind": "SU", "n": 3, "coupling": "gs", "native": "color"}
+  ],
+  "flavour": {"families": 1},
+  "operators": [
+    {"name": "S0", "loop_order": 0, "description": "regularised tree-level action with gauge fixing, ghosts and BRST sources"},
+    {"name": "Delta_1", "loop_order": 0, "role": "breaking", "description": "tree-level breaking Delta_1 = s S_0"},
+    {"name": "dS1_GG", "loop_order": 1, "role": "ct_singular", "description": "gluon two-point part of the singular one-loop counterterm (Standard-Model coefficients)", "vertex_rules": ["CT1_GG"]},
+    {"name": "Q_L_G", "loop_order": 1, "role": "ct_finite", "description": "finite longitudinal gluon counterterm, coefficient r = -1/3 S^(G) = -2/3 gs^2", "definition": "Q^(G)_L of the operator basis tab:Qbasis"}
+  ],
+  "extensions": {"example": {"reference": "one_loop_gamma5 report, sec. ct-rules"}}
+}

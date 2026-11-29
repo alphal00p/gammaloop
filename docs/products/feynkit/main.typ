@@ -17,6 +17,7 @@
 #import "content/showcase-ufo.typ": showcase-ufo
 #import "content/showcase-tensor-reduction.typ": showcase-tensor-reduction
 #import "content/community-host.typ": community-host
+#import "content/model-format.typ": model-format
 #import "content/api.typ": api
 #import "content/changelog.typ": changelog
 
@@ -44,6 +45,7 @@
     #showcase-ufo
     #showcase-tensor-reduction
     #community-host
+    #model-format
     #api
     #changelog
   ],

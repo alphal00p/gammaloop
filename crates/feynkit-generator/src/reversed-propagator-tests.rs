@@ -109,6 +109,7 @@ fn reversed_fermion_propagator_negates_the_edge_momentum() {
             color: 1,
         });
         NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Edge(3),
             legs: &legs,
             reversed: false,

@@ -310,16 +310,50 @@ impl ModelGammaLoopExt for Model {
             .collect_vec();
         let mut function_map = FunctionMap::new();
         let mut expressions = Vec::new();
+        // One evaluated slot per coupling, or per Laurent coefficient of a
+        // coupling with a pole in the regulator: its expression cannot be
+        // evaluated numerically. The evanescent tag is the regulator.
+        let tag = self
+            .regularization()
+            .and_then(|regularization| regularization.evanescent_tag);
+        let mut coupling_slots = Vec::new();
         for coupling in self.couplings() {
             let symbol = UFOSymbol::from(&coupling.name).0;
-            expressions.push(function!(symbol));
-            function_map
-                .add_function::<Symbol, Symbol>(
-                    symbol,
-                    Vec::new(),
-                    coupling.expression.replace_multiple(&replacements),
-                )
-                .map_err(|error| eyre!("{error}"))?;
+            let Some(laurent) = &coupling.laurent else {
+                expressions.push(function!(symbol));
+                coupling_slots.push((coupling.name.clone(), None));
+                function_map
+                    .add_function::<Symbol, Symbol>(
+                        symbol,
+                        Vec::new(),
+                        coupling.expression.replace_multiple(&replacements),
+                    )
+                    .map_err(|error| eyre!("{error}"))?;
+                continue;
+            };
+            let laurent = match tag {
+                Some(tag) => laurent
+                    .with_tag_identified(tag)
+                    .map_err(|error| eyre!("coupling '{}': {error}", coupling.name))?,
+                None => laurent.clone(),
+            };
+            for (power, coefficient) in laurent.terms() {
+                let coefficient_symbol = symbol!(&format!(
+                    "gammalooprs::laurent_coefficient_{}_{}{}",
+                    coupling.name,
+                    if *power < 0 { "m" } else { "" },
+                    power.unsigned_abs()
+                ));
+                expressions.push(function!(coefficient_symbol));
+                coupling_slots.push((coupling.name.clone(), Some(*power)));
+                function_map
+                    .add_function::<Symbol, Symbol>(
+                        coefficient_symbol,
+                        Vec::new(),
+                        coefficient.replace_multiple(&replacements),
+                    )
+                    .map_err(|error| eyre!("{error}"))?;
+            }
         }
 
         let mut parameters = Vec::new();
@@ -386,19 +420,32 @@ impl ModelGammaLoopExt for Model {
             evaluator.map_coeff(&|value| Complex::new(F(value.re.to_f64()), F(value.im.to_f64())));
         let mut values = vec![Complex::new(F(0.0), F(0.0)); expressions.len()];
         evaluator.evaluate(&parameter_values, &mut values);
-        let coupling_count = self.couplings().len();
+        let coupling_count = coupling_slots.len();
+        let mut couplings = BTreeMap::new();
+        let mut laurent_couplings: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
+        for ((name, power), value) in coupling_slots.into_iter().zip(&values[..coupling_count]) {
+            let value = feynkit_model::ComplexValue::new(value.re.0, value.im.0);
+            match power {
+                None => {
+                    couplings.insert(name, value);
+                }
+                Some(power) => {
+                    laurent_couplings
+                        .entry(name)
+                        .or_default()
+                        .insert(power, value);
+                }
+            }
+        }
+        // A Laurent series whose coefficients all vanish still has its entry.
+        for coupling in self.couplings() {
+            if coupling.laurent.is_some() {
+                laurent_couplings.entry(coupling.name.clone()).or_default();
+            }
+        }
         let evaluated = feynkit_model::EvaluatedValues {
-            couplings: self
-                .couplings()
-                .iter()
-                .zip(&values[..coupling_count])
-                .map(|(coupling, value)| {
-                    (
-                        coupling.name.clone(),
-                        feynkit_model::ComplexValue::new(value.re.0, value.im.0),
-                    )
-                })
-                .collect(),
+            couplings,
+            laurent_couplings,
             internal_parameters: dependent_parameters
                 .into_iter()
                 .zip(&values[coupling_count..])
@@ -1163,6 +1210,7 @@ mod tests {
     use super::*;
     use feynkit_model::ComplexValue;
     use spenso::{contraction::Contract, structure::HasStructure};
+    use std::f64::consts::PI;
     use symbolica::parser::ParseSettings;
 
     #[test]
@@ -1205,6 +1253,10 @@ mod tests {
                             .collect()
                     })
                     .collect(),
+                loop_order: 0,
+                role: feynkit_model::VertexRole::Tree,
+                operator: None,
+                grassmann_order: None,
             };
             let mut expected = Atom::Zero;
             for (color, row) in vertex.couplings.iter().enumerate() {
@@ -1282,5 +1334,36 @@ mod tests {
                     .is_zero()
             );
         }
+    }
+
+    /// A version-2 model with Laurent counterterm couplings imports as
+    /// `import model --simplify-model` does: its pole couplings are evaluated
+    /// coefficient by coefficient, the others as before.
+    #[test]
+    fn laurent_couplings_are_evaluated_coefficient_by_coefficient() {
+        let mut model = Model::from_json(include_str!(
+            "../../../feynkit-model/tests/fixtures/schema_v2_example.json"
+        ))
+        .unwrap();
+        let mut card = model.default_param_card();
+        model.simplify(&mut card).unwrap();
+        let loop_factor = 1.0 / (16.0 * PI.powi(2));
+        let pole = model.get_coupling("GC_CT1_GG_T");
+        assert_eq!(pole.value, None);
+        assert_eq!(
+            pole.laurent_values.keys().copied().collect::<Vec<_>>(),
+            [-1]
+        );
+        let value = pole.laurent_values[&-1];
+        assert!(value.re.abs() < 1e-15);
+        assert!((value.im + 5.0 * loop_factor).abs() < 1e-15, "{value:?}");
+        let finite = model.get_coupling("GC_FCT1_GG_L");
+        assert!(finite.laurent_values.is_empty());
+        let value = finite.value.unwrap();
+        assert!(
+            (value.im - 2.0 / 3.0 * loop_factor).abs() < 1e-15,
+            "{value:?}"
+        );
+        assert_eq!(model.get_coupling("GC_QQG").value.unwrap().im, 1.0);
     }
 }

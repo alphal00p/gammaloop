@@ -12,6 +12,7 @@ use linnet::half_edge::{
     involution::Orientation,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use serde_json::Value;
 use symbolica::{
     atom::{Atom, AtomCore},
     domains::rational::Rational,
@@ -27,8 +28,29 @@ use crate::{
 };
 
 mod builtins;
+mod declarations;
+mod declared_semantics;
+mod index_space;
+mod laurent;
 mod parameter_print;
 mod quantum_number;
+mod semantics;
+
+pub use declarations::{
+    CountertermConvention, CountertermVertexNormalization, Flavour, FlavourMatrix, GaugeGroup,
+    GaugeGroupKind, LoopFactorConvention, Multiplet, NativeIndexSpace, Operator, Regularization,
+    RegularizationScheme, RenormalizationScheme,
+};
+use declarations::{
+    FlavourDefinition, FlavourMatrixDefinition, GaugeGroupDefinition, OperatorDefinition,
+    RegularizationDefinition,
+};
+pub use index_space::IndexSpace;
+use laurent::LaurentDefinition;
+pub use laurent::{LaurentError, LaurentSeries};
+pub use semantics::{
+    FieldKind, OrderKind, SchemaVersion, Statistics, UnknownVertexRole, VertexRole,
+};
 
 const fn default_true() -> bool {
     true
@@ -114,6 +136,16 @@ pub(crate) struct ParticleDefinition {
     pub goldstone: bool,
     #[serde(default)]
     pub propagator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statistics: Option<Statistics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_kind: Option<FieldKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_of: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub representations: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multiplet: Option<Multiplet>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -139,6 +171,8 @@ pub(crate) struct CouplingDefinition {
     pub orders: BTreeMap<String, usize>,
     #[serde(default, with = "crate::card::optional_complex")]
     pub value: Option<ComplexValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub laurent: Option<LaurentDefinition>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,11 +208,32 @@ pub(crate) struct ParameterDefinition {
     pub expression: Option<String>,
 }
 
+/// A coupling order: a counted quantity that diagram selection constrains.
+///
+/// `kind` and `role` are version-2 declarations; see [`OrderKind`].
+///
+/// # Examples
+///
+/// ```
+/// use feynkit_model::{Model, OrderKind};
+///
+/// let model = Model::phi4();
+/// let order = model.order("SCALAR")?;
+/// assert_eq!(order.kind, OrderKind::Coupling);
+/// assert!(order.role.is_none());
+/// # Ok::<(), feynkit_model::ModelError>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Order {
     pub name: String,
     pub expansion_order: i64,
     pub hierarchy: i64,
+    /// What the order counts (version 2; default [`OrderKind::Coupling`]).
+    #[serde(default, skip_serializing_if = "OrderKind::is_coupling")]
+    pub kind: OrderKind,
+    /// The marked role of an order of kind [`OrderKind::Role`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<VertexRole>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,6 +243,18 @@ pub(crate) struct VertexRuleDefinition {
     pub color_structures: Vec<String>,
     pub lorentz_structures: Vec<String>,
     pub couplings: Vec<Vec<Option<String>>>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub loop_order: u32,
+    #[serde(default, skip_serializing_if = "VertexRole::is_tree")]
+    pub role: VertexRole,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grassmann_order: Option<Vec<usize>>,
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 /// A callable function declared by a UFO model.
@@ -211,6 +278,8 @@ pub(crate) struct ModelFormFactorDefinition {
 /// Serializable data from which a validated [`Model`] is constructed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ModelDefinition {
+    #[serde(default, skip_serializing_if = "SchemaVersion::is_v1")]
+    pub schema_version: SchemaVersion,
     pub name: String,
     pub restriction: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -226,10 +295,84 @@ pub(crate) struct ModelDefinition {
     pub functions: Vec<ModelFunctionDefinition>,
     #[serde(default)]
     pub form_factors: Vec<ModelFormFactorDefinition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regularization: Option<RegularizationDefinition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gauge_groups: Vec<GaugeGroupDefinition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flavour: Option<FlavourDefinition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub operators: Vec<OperatorDefinition>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, Value>,
+}
+
+impl ModelDefinition {
+    /// Keys of the version-2 declarations, per JSON object.
+    const DECLARED_MODEL_KEYS: [&str; 5] = [
+        "regularization",
+        "gauge_groups",
+        "flavour",
+        "operators",
+        "extensions",
+    ];
+    const DECLARED_PARTICLE_KEYS: [&str; 5] = [
+        "statistics",
+        "field_kind",
+        "source_of",
+        "representations",
+        "multiplet",
+    ];
+    const DECLARED_ORDER_KEYS: [&str; 2] = ["kind", "role"];
+    const DECLARED_COUPLING_KEYS: [&str; 1] = ["laurent"];
+    const DECLARED_VERTEX_KEYS: [&str; 4] = ["loop_order", "role", "operator", "grassmann_order"];
+
+    /// Read a definition from JSON according to its declared format version.
+    ///
+    /// Version-1 readers ignored unknown keys, so version-1 files may carry
+    /// keys spelled like version-2 declarations, in any shape (for example
+    /// annotations written by an older tool). They keep their version-1
+    /// meaning, none: they are removed before the typed definition is read.
+    fn from_json_value(mut value: Value) -> Result<Self, ModelError> {
+        let version = match value.get("schema_version") {
+            None => SchemaVersion::V1,
+            Some(version) => SchemaVersion::deserialize(version)?,
+        };
+        if version > SchemaVersion::SUPPORTED || version < SchemaVersion::V1 {
+            return Err(ModelValidationError::UnsupportedSchemaVersion {
+                found: version.get(),
+                supported: SchemaVersion::SUPPORTED.get(),
+            }
+            .into());
+        }
+        if !version.declares_semantics()
+            && let Value::Object(model) = &mut value
+        {
+            for key in Self::DECLARED_MODEL_KEYS {
+                model.remove(key);
+            }
+            for (list, keys) in [
+                ("particles", &Self::DECLARED_PARTICLE_KEYS[..]),
+                ("orders", &Self::DECLARED_ORDER_KEYS[..]),
+                ("couplings", &Self::DECLARED_COUPLING_KEYS[..]),
+                ("vertex_rules", &Self::DECLARED_VERTEX_KEYS[..]),
+            ] {
+                if let Some(Value::Array(entries)) = model.get_mut(list) {
+                    for entry in entries.iter_mut().filter_map(Value::as_object_mut) {
+                        for key in keys {
+                            entry.remove(*key);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(serde_json::from_value(value)?)
+    }
 }
 
 macro_rules! entity_id {
-    ($name:ident) => {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
         #[derive(
             Clone,
             Copy,
@@ -267,6 +410,34 @@ entity_id!(CouplingId);
 entity_id!(VertexRuleId);
 entity_id!(ModelFunctionId);
 entity_id!(ModelFormFactorId);
+entity_id!(
+    /// Typed index of a [`GaugeGroup`] in its model.
+    ///
+    /// # Examples
+    ///
+    /// See [`Model::gauge_group_id`].
+    ///
+    /// ```
+    /// use feynkit_model::GaugeGroupId;
+    ///
+    /// assert_eq!(GaugeGroupId::from_index(1).index(), 1);
+    /// ```
+    GaugeGroupId
+);
+entity_id!(
+    /// Typed index of an [`Operator`] in its model.
+    ///
+    /// # Examples
+    ///
+    /// See [`Model::operator_id`].
+    ///
+    /// ```
+    /// use feynkit_model::OperatorId;
+    ///
+    /// assert_eq!(OperatorId::from_index(0).index(), 0);
+    /// ```
+    OperatorId
+);
 
 /// Content identity of a validated model.
 #[derive(
@@ -352,6 +523,17 @@ pub struct Particle {
     pub propagating: bool,
     pub goldstone: bool,
     pub propagator: Option<PropagatorId>,
+    /// Declared Grassmann parity (version 2); see [`Particle::statistics`].
+    pub statistics: Option<Statistics>,
+    /// Declared field kind (version 2); see [`Particle::field_kind`].
+    pub field_kind: Option<FieldKind>,
+    /// The field whose BRST transformation this source couples to.
+    pub source_of: Option<ParticleId>,
+    /// Representation label per gauge-group name (version-2 metadata). For a
+    /// U(1) group the label is the charge `q` in `D = d - i g q A`.
+    pub representations: BTreeMap<String, String>,
+    /// The multiplet this particle is a component of (version-2 metadata).
+    pub multiplet: Option<Multiplet>,
 }
 
 impl Particle {
@@ -485,12 +667,110 @@ impl Particle {
         self.spin == 2
     }
 
-    pub fn is_anticommutating(&self) -> bool {
-        self.is_fermion() || self.is_ghost()
+    /// The Grassmann parity: declared, or derived as fermionic for spinors
+    /// and other even UFO spins and for a non-zero ghost number. The derived
+    /// value is the version-1 parity of every model.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::{Model, Statistics};
+    ///
+    /// let model = Model::standard_model();
+    /// assert_eq!(model.particle("e-")?.statistics(), Statistics::Fermionic);
+    /// assert_eq!(model.particle("ghG")?.statistics(), Statistics::Fermionic);
+    /// assert_eq!(model.particle("g")?.statistics(), Statistics::Bosonic);
+    /// # Ok::<(), feynkit_model::ModelError>(())
+    /// ```
+    pub fn statistics(&self) -> Statistics {
+        self.statistics.unwrap_or_else(|| {
+            Statistics::from_grassmann_odd(self.is_fermion() || self.ghost_number != 0)
+        })
     }
 
+    /// Whether the particle anticommutes; this drives loop and ordering signs.
+    ///
+    /// # Examples
+    ///
+    /// See [`Particle::statistics`].
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    ///
+    /// assert!(Model::standard_model().particle("u")?.is_grassmann_odd());
+    /// # Ok::<(), feynkit_model::ModelError>(())
+    /// ```
+    pub fn is_grassmann_odd(&self) -> bool {
+        self.statistics().is_grassmann_odd()
+    }
+
+    /// The field kind: declared, or derived from the ghost number (positive:
+    /// ghost, negative: antighost, zero: field), which reproduces the
+    /// version-1 ghost classification of every model.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::{FieldKind, Model};
+    ///
+    /// let model = Model::standard_model();
+    /// assert_eq!(model.particle("ghG")?.field_kind(), FieldKind::Ghost);
+    /// assert_eq!(model.particle("ghG~")?.field_kind(), FieldKind::Antighost);
+    /// assert_eq!(model.particle("H")?.field_kind(), FieldKind::Field);
+    /// # Ok::<(), feynkit_model::ModelError>(())
+    /// ```
+    pub fn field_kind(&self) -> FieldKind {
+        self.field_kind.unwrap_or(match self.ghost_number.signum() {
+            1 => FieldKind::Ghost,
+            -1 => FieldKind::Antighost,
+            _ => FieldKind::Field,
+        })
+    }
+
+    /// Whether the particle is a Faddeev-Popov ghost or antighost.
+    ///
+    /// # Examples
+    ///
+    /// See [`Particle::field_kind`].
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    ///
+    /// assert!(Model::standard_model().particle("ghA")?.is_ghost());
+    /// # Ok::<(), feynkit_model::ModelError>(())
+    /// ```
     pub fn is_ghost(&self) -> bool {
-        self.ghost_number != 0
+        self.field_kind().is_ghost()
+    }
+
+    /// Whether the particle is an external BRST source.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    ///
+    /// assert!(!Model::standard_model().particle("ghA")?.is_brst_source());
+    /// # Ok::<(), feynkit_model::ModelError>(())
+    /// ```
+    pub fn is_brst_source(&self) -> bool {
+        self.field_kind() == FieldKind::BrstSource
+    }
+
+    /// Whether the particle may appear only on external legs, never on an
+    /// internal line. This is UFO's `propagating = False` ("not a
+    /// propagator"); version-2 BRST sources must declare it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    ///
+    /// assert!(!Model::standard_model().particle("e-")?.is_external_only());
+    /// # Ok::<(), feynkit_model::ModelError>(())
+    /// ```
+    pub fn is_external_only(&self) -> bool {
+        !self.propagating
     }
 
     pub fn is_goldstone(&self) -> bool {
@@ -527,6 +807,14 @@ pub struct Coupling {
     pub expression: Atom,
     pub orders: BTreeMap<String, usize>,
     pub value: Option<ComplexValue>,
+    /// The Laurent series of `expression` in the regulator (version 2).
+    /// Validated to agree with `expression`.
+    pub laurent: Option<LaurentSeries>,
+    /// The values of the Laurent coefficients after the last recomputation,
+    /// keyed by power; empty before it and for couplings without `laurent`.
+    /// They play the role of `value` for a coupling with a pole and are
+    /// written, like `value`, as the `values` of the `laurent` block.
+    pub laurent_values: BTreeMap<i32, ComplexValue>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -551,9 +839,92 @@ pub struct VertexRule {
     pub color_structures: Vec<Atom>,
     pub lorentz_structures: Vec<LorentzStructureId>,
     pub couplings: Vec<Vec<Option<CouplingId>>>,
+    /// The loop order `l` of the rule's coefficient (version 2; 0 for tree
+    /// rules).
+    pub loop_order: u32,
+    /// The part of the action the rule belongs to (version 2).
+    pub role: VertexRole,
+    /// The operator the rule is a Feynman rule of (version 2).
+    pub operator: Option<OperatorId>,
+    /// Declared order of the Grassmann-odd legs in the action monomial, as
+    /// 0-based positions in `particles`; see [`VertexRule::odd_leg_order`].
+    pub grassmann_order: Option<Vec<usize>>,
 }
 
 impl VertexRule {
+    /// The order in which the Grassmann-odd fields of this rule stand in the
+    /// action monomial that defines it, as 0-based leg positions.
+    ///
+    /// The declared `grassmann_order` if present. Otherwise: if exactly two
+    /// legs are odd and they are a particle and its distinct antiparticle,
+    /// the antiparticle leg (negative PDG code) first, which is the UFO
+    /// convention for `psibar psi` and `cbar c` bilinears; else the odd legs
+    /// in `particles` order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    ///
+    /// let model = Model::standard_model();
+    /// let rule = model
+    ///     .vertex_rules()
+    ///     .iter()
+    ///     .find(|rule| {
+    ///         rule.particles.iter().map(|id| model.particle_by_id(*id).unwrap().name.as_str())
+    ///             .eq(["e+", "e-", "a"])
+    ///     })
+    ///     .unwrap();
+    /// assert_eq!(rule.odd_leg_order(&model), [0, 1]);
+    /// ```
+    pub fn odd_leg_order(&self, model: &Model) -> Vec<usize> {
+        if let Some(order) = &self.grassmann_order {
+            return order.clone();
+        }
+        let particles = self
+            .particles
+            .iter()
+            .map(|id| {
+                model
+                    .particle_by_id(*id)
+                    .expect("vertex legs are model particles")
+            })
+            .collect::<Vec<_>>();
+        let mut odd = particles
+            .iter()
+            .enumerate()
+            .filter(|(_, particle)| particle.is_grassmann_odd())
+            .map(|(position, _)| position)
+            .collect::<Vec<_>>();
+        if let [first, second] = odd[..]
+            && self.particles[first] != self.particles[second]
+            && particles[first].antiparticle == self.particles[second]
+        {
+            odd.sort_by_key(|position| !particles[*position].is_antiparticle());
+        }
+        odd
+    }
+
+    /// Whether a Lorentz structure of this rule has a hatted (evanescent)
+    /// index. Only version-2 models declare index spaces.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    ///
+    /// let model = Model::standard_model();
+    /// assert!(model.vertex_rules().iter().all(|rule| !rule.is_evanescent(&model)));
+    /// ```
+    pub fn is_evanescent(&self, model: &Model) -> bool {
+        model.schema_version().declares_semantics()
+            && self.lorentz_structures.iter().any(|id| {
+                model
+                    .lorentz_structure_by_id(*id)
+                    .is_ok_and(|structure| IndexSpace::Hat.occurs_in(&structure.structure))
+            })
+    }
+
     /// Return the largest power of every coupling order represented by an
     /// entry in this vertex's color/Lorentz coupling matrix.
     pub fn coupling_orders(&self, model: &Model) -> BTreeMap<String, usize> {
@@ -596,11 +967,14 @@ struct ModelIndexes {
     vertex_rules: HashMap<String, VertexRuleId>,
     functions: HashMap<String, ModelFunctionId>,
     form_factors: HashMap<String, ModelFormFactorId>,
+    gauge_groups: HashMap<String, GaugeGroupId>,
+    operators: HashMap<String, OperatorId>,
 }
 
 /// A validated physics model with fallible, indexed lookups.
 #[derive(Clone, Debug)]
 pub struct Model {
+    schema_version: SchemaVersion,
     covariant_cut_multiplets: BTreeMap<i64, [i64; 4]>,
     name: String,
     restriction: Option<String>,
@@ -613,6 +987,11 @@ pub struct Model {
     vertex_rules: Vec<VertexRule>,
     functions: Vec<ModelFunction>,
     form_factors: Vec<ModelFormFactor>,
+    regularization: Option<Regularization>,
+    gauge_groups: Vec<GaugeGroup>,
+    flavour: Option<Flavour>,
+    operators: Vec<Operator>,
+    extensions: BTreeMap<String, Value>,
     indexes: ModelIndexes,
     coupling_replacement_rules: OnceLock<Vec<Replacement>>,
     fingerprint: OnceLock<ModelFingerprint>,
@@ -647,6 +1026,7 @@ impl Model {
     /// loaded a physics model yet.
     pub fn empty(name: impl Into<String>) -> Self {
         Self::new(ModelDefinition {
+            schema_version: SchemaVersion::V1,
             name: name.into(),
             restriction: None,
             covariant_cut_multiplets: BTreeMap::new(),
@@ -659,6 +1039,11 @@ impl Model {
             vertex_rules: Vec::new(),
             functions: Vec::new(),
             form_factors: Vec::new(),
+            regularization: None,
+            gauge_groups: Vec::new(),
+            flavour: None,
+            operators: Vec::new(),
+            extensions: BTreeMap::new(),
         })
         .expect("an empty model definition is valid")
     }
@@ -803,6 +1188,14 @@ impl Model {
                     .propagator
                     .as_ref()
                     .map(|name| indexes.propagators[name]),
+                statistics: particle.statistics,
+                field_kind: particle.field_kind,
+                source_of: particle
+                    .source_of
+                    .as_ref()
+                    .map(|name| indexes.particles[name]),
+                representations: particle.representations.clone(),
+                multiplet: particle.multiplet.clone(),
             })
             .collect();
         let propagators = definition
@@ -859,6 +1252,16 @@ impl Model {
                     )?,
                     orders: coupling.orders.clone(),
                     value: coupling.value,
+                    laurent: coupling
+                        .laurent
+                        .as_ref()
+                        .map(|laurent| LaurentSeries::from_definition(&coupling.name, laurent))
+                        .transpose()?,
+                    laurent_values: coupling
+                        .laurent
+                        .as_ref()
+                        .map(|laurent| laurent.values.clone())
+                        .unwrap_or_default(),
                 })
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
@@ -899,6 +1302,10 @@ impl Model {
                                 .collect()
                         })
                         .collect(),
+                    loop_order: vertex.loop_order,
+                    role: vertex.role,
+                    operator: vertex.operator.as_ref().map(|name| indexes.operators[name]),
+                    grassmann_order: vertex.grassmann_order.clone(),
                 })
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
@@ -946,7 +1353,56 @@ impl Model {
                 })
             })
             .collect::<Result<Vec<_>, ModelError>>()?;
+        let regularization = definition
+            .regularization
+            .as_ref()
+            .map(Regularization::from_definition)
+            .transpose()?;
+        let gauge_groups = definition
+            .gauge_groups
+            .iter()
+            .map(|group| GaugeGroup {
+                name: group.name.clone(),
+                kind: group.kind,
+                n: group.n,
+                coupling: group.coupling.as_ref().map(|name| indexes.parameters[name]),
+                native: group.native,
+            })
+            .collect();
+        let flavour = definition.flavour.as_ref().map(|flavour| Flavour {
+            families: flavour.families,
+            matrices: flavour
+                .matrices
+                .iter()
+                .map(|matrix| FlavourMatrix {
+                    name: matrix.name.clone(),
+                    rows: matrix.rows,
+                    cols: matrix.cols,
+                    entries: matrix
+                        .entries
+                        .iter()
+                        .map(|row| {
+                            row.iter()
+                                .map(|name| name.as_ref().map(|name| indexes.parameters[name]))
+                                .collect()
+                        })
+                        .collect(),
+                })
+                .collect(),
+        });
+        let operators = definition
+            .operators
+            .iter()
+            .map(|operator| Operator {
+                name: operator.name.clone(),
+                loop_order: operator.loop_order,
+                role: operator.role,
+                description: operator.description.clone(),
+                definition: operator.definition.clone(),
+            })
+            .collect();
         let model = Self {
+            schema_version: definition.schema_version,
             covariant_cut_multiplets: definition.covariant_cut_multiplets,
             name: definition.name,
             restriction: definition.restriction,
@@ -959,11 +1415,19 @@ impl Model {
             vertex_rules,
             functions,
             form_factors,
+            regularization,
+            gauge_groups,
+            flavour,
+            operators,
+            extensions: definition.extensions,
             indexes,
             coupling_replacement_rules: OnceLock::new(),
             fingerprint: OnceLock::new(),
         };
         model.validate_covariant_cut_multiplets()?;
+        if model.schema_version.declares_semantics() {
+            model.validate_declared_semantics(&definition.operators)?;
+        }
         Ok(model)
     }
 
@@ -1096,7 +1560,9 @@ impl Model {
     }
 
     pub fn from_json(json: &str) -> Result<Self, ModelError> {
-        Self::new(serde_json::from_str(json)?)
+        Self::new(ModelDefinition::from_json_value(serde_json::from_str(
+            json,
+        )?)?)
     }
 
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self, ModelError> {
@@ -1126,6 +1592,7 @@ impl Model {
 
     fn definition(&self) -> ModelDefinition {
         ModelDefinition {
+            schema_version: self.schema_version,
             name: self.name.clone(),
             restriction: self.restriction.clone(),
             covariant_cut_multiplets: self.covariant_cut_multiplets.clone(),
@@ -1173,6 +1640,13 @@ impl Model {
                     propagator: particle
                         .propagator
                         .map(|id| self.propagators[id.index()].name.clone()),
+                    statistics: particle.statistics,
+                    field_kind: particle.field_kind,
+                    source_of: particle
+                        .source_of
+                        .map(|id| self.particles[id.index()].name.clone()),
+                    representations: particle.representations.clone(),
+                    multiplet: particle.multiplet.clone(),
                 })
                 .collect(),
             propagators: self
@@ -1202,6 +1676,10 @@ impl Model {
                     expression: export_expression(&coupling.expression),
                     orders: coupling.orders.clone(),
                     value: coupling.value,
+                    laurent: coupling
+                        .laurent
+                        .as_ref()
+                        .map(|laurent| laurent.definition(&coupling.laurent_values)),
                 })
                 .collect(),
             vertex_rules: self
@@ -1233,6 +1711,12 @@ impl Model {
                                 .collect()
                         })
                         .collect(),
+                    loop_order: vertex.loop_order,
+                    role: vertex.role,
+                    operator: vertex
+                        .operator
+                        .map(|id| self.operators[id.index()].name.clone()),
+                    grassmann_order: vertex.grassmann_order.clone(),
                 })
                 .collect(),
             functions: self
@@ -1253,6 +1737,58 @@ impl Model {
                     value: form_factor.value.as_ref().map(export_expression),
                 })
                 .collect(),
+            regularization: self.regularization.as_ref().map(Regularization::definition),
+            gauge_groups: self
+                .gauge_groups
+                .iter()
+                .map(|group| GaugeGroupDefinition {
+                    name: group.name.clone(),
+                    kind: group.kind,
+                    n: group.n,
+                    coupling: group
+                        .coupling
+                        .map(|id| self.parameters[id.index()].name.clone()),
+                    native: group.native,
+                })
+                .collect(),
+            flavour: self.flavour.as_ref().map(|flavour| FlavourDefinition {
+                families: flavour.families,
+                matrices: flavour
+                    .matrices
+                    .iter()
+                    .map(|matrix| FlavourMatrixDefinition {
+                        name: matrix.name.clone(),
+                        rows: matrix.rows,
+                        cols: matrix.cols,
+                        entries: matrix
+                            .entries
+                            .iter()
+                            .map(|row| {
+                                row.iter()
+                                    .map(|id| id.map(|id| self.parameters[id.index()].name.clone()))
+                                    .collect()
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            }),
+            operators: self
+                .operators
+                .iter()
+                .enumerate()
+                .map(|(index, operator)| OperatorDefinition {
+                    name: operator.name.clone(),
+                    loop_order: operator.loop_order,
+                    role: operator.role,
+                    description: operator.description.clone(),
+                    definition: operator.definition.clone(),
+                    vertex_rules: self
+                        .operator_vertex_rules(OperatorId(index))
+                        .map(|id| self.vertex_rules[id.index()].name.clone())
+                        .collect(),
+                })
+                .collect(),
+            extensions: self.extensions.clone(),
         }
     }
 
@@ -1366,6 +1902,219 @@ impl Model {
 
     pub fn form_factors(&self) -> &[ModelFormFactor] {
         &self.form_factors
+    }
+
+    /// The format version the model was read with or will be written as.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::{Model, SchemaVersion};
+    ///
+    /// assert_eq!(Model::standard_model().schema_version(), SchemaVersion::V1);
+    /// ```
+    pub fn schema_version(&self) -> SchemaVersion {
+        self.schema_version
+    }
+
+    /// The declared regulator and conventions, if any.
+    ///
+    /// # Examples
+    ///
+    /// See [`Regularization`].
+    ///
+    /// ```
+    /// assert!(feynkit_model::Model::phi4().regularization().is_none());
+    /// ```
+    pub fn regularization(&self) -> Option<&Regularization> {
+        self.regularization.as_ref()
+    }
+
+    /// The declared gauge groups.
+    ///
+    /// # Examples
+    ///
+    /// See [`GaugeGroup`].
+    ///
+    /// ```
+    /// assert!(feynkit_model::Model::phi4().gauge_groups().is_empty());
+    /// ```
+    pub fn gauge_groups(&self) -> &[GaugeGroup] {
+        &self.gauge_groups
+    }
+
+    /// The typed index of a gauge group.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelError::NotFound`] for an undeclared name.
+    ///
+    /// # Examples
+    ///
+    /// See [`GaugeGroup`].
+    ///
+    /// ```
+    /// assert!(feynkit_model::Model::phi4().gauge_group_id("SU3C").is_err());
+    /// ```
+    pub fn gauge_group_id(&self, name: &str) -> Result<GaugeGroupId, ModelError> {
+        self.lookup_id(EntityKind::GaugeGroup, name, &self.indexes.gauge_groups)
+    }
+
+    /// The gauge group with the given name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelError::NotFound`] for an undeclared name.
+    ///
+    /// # Examples
+    ///
+    /// See [`GaugeGroup`].
+    ///
+    /// ```
+    /// assert!(feynkit_model::Model::phi4().gauge_group("SU3C").is_err());
+    /// ```
+    pub fn gauge_group(&self, name: &str) -> Result<&GaugeGroup, ModelError> {
+        self.gauge_group_by_id(self.gauge_group_id(name)?)
+    }
+
+    /// The gauge group with the given typed index.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelError::NotFound`] for an index outside the model.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::{GaugeGroupId, Model};
+    ///
+    /// assert!(Model::phi4().gauge_group_by_id(GaugeGroupId::from_index(0)).is_err());
+    /// ```
+    pub fn gauge_group_by_id(&self, id: GaugeGroupId) -> Result<&GaugeGroup, ModelError> {
+        self.gauge_groups
+            .get(id.index())
+            .ok_or_else(|| self.not_found(EntityKind::GaugeGroup, &id.index().to_string()))
+    }
+
+    /// The declared family structure, if any.
+    ///
+    /// # Examples
+    ///
+    /// See [`Flavour`].
+    ///
+    /// ```
+    /// assert!(feynkit_model::Model::phi4().flavour().is_none());
+    /// ```
+    pub fn flavour(&self) -> Option<&Flavour> {
+        self.flavour.as_ref()
+    }
+
+    /// The declared operators.
+    ///
+    /// # Examples
+    ///
+    /// See [`Operator`].
+    ///
+    /// ```
+    /// assert!(feynkit_model::Model::phi4().operators().is_empty());
+    /// ```
+    pub fn operators(&self) -> &[Operator] {
+        &self.operators
+    }
+
+    /// The typed index of an operator.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelError::NotFound`] for an undeclared name.
+    ///
+    /// # Examples
+    ///
+    /// See [`Operator`].
+    ///
+    /// ```
+    /// assert!(feynkit_model::Model::phi4().operator_id("phi4").is_err());
+    /// ```
+    pub fn operator_id(&self, name: &str) -> Result<OperatorId, ModelError> {
+        self.lookup_id(EntityKind::Operator, name, &self.indexes.operators)
+    }
+
+    /// The operator with the given name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelError::NotFound`] for an undeclared name.
+    ///
+    /// # Examples
+    ///
+    /// See [`Operator`].
+    ///
+    /// ```
+    /// assert!(feynkit_model::Model::phi4().operator("phi4").is_err());
+    /// ```
+    pub fn operator(&self, name: &str) -> Result<&Operator, ModelError> {
+        self.operator_by_id(self.operator_id(name)?)
+    }
+
+    /// The operator with the given typed index.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ModelError::NotFound`] for an index outside the model.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::{Model, OperatorId};
+    ///
+    /// assert!(Model::phi4().operator_by_id(OperatorId::from_index(0)).is_err());
+    /// ```
+    pub fn operator_by_id(&self, id: OperatorId) -> Result<&Operator, ModelError> {
+        self.operators
+            .get(id.index())
+            .ok_or_else(|| self.not_found(EntityKind::Operator, &id.index().to_string()))
+    }
+
+    /// The vertex rules that name `operator`, in model order.
+    ///
+    /// # Examples
+    ///
+    /// See [`Operator`].
+    ///
+    /// ```
+    /// use feynkit_model::{Model, OperatorId};
+    ///
+    /// assert_eq!(Model::phi4().operator_vertex_rules(OperatorId::from_index(0)).count(), 0);
+    /// ```
+    pub fn operator_vertex_rules(
+        &self,
+        operator: OperatorId,
+    ) -> impl Iterator<Item = VertexRuleId> + '_ {
+        self.vertex_rules
+            .iter()
+            .enumerate()
+            .filter(move |(_, rule)| rule.operator == Some(operator))
+            .map(|(index, _)| VertexRuleId(index))
+    }
+
+    /// Tool-owned annotations, preserved verbatim and never interpreted.
+    ///
+    /// Keys name the tool that wrote them (for example `hepkit_renorm`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use feynkit_model::Model;
+    ///
+    /// let mut value: serde_json::Value = serde_json::from_str(&Model::phi4().to_json()?).unwrap();
+    /// value["schema_version"] = 2.into();
+    /// value["extensions"] = serde_json::json!({"writer": {"run": 7}});
+    /// let model = Model::from_json(&value.to_string())?;
+    /// assert_eq!(model.extensions()["writer"]["run"], 7);
+    /// # Ok::<(), feynkit_model::ModelError>(())
+    /// ```
+    pub fn extensions(&self) -> &BTreeMap<String, Value> {
+        &self.extensions
     }
 
     /// Extract e from minimally coupled photon–matter vertices. No parameter or
@@ -1814,6 +2563,7 @@ impl Model {
         }
         for coupling in &mut self.couplings {
             coupling.value = None;
+            coupling.laurent_values.clear();
         }
         for (index, value) in updates {
             self.parameters[index.index()].value = Some(value);
@@ -1854,6 +2604,11 @@ impl Model {
         }
         for coupling in &mut self.couplings {
             coupling.value = evaluated.couplings.get(&coupling.name).copied();
+            coupling.laurent_values = evaluated
+                .laurent_couplings
+                .get(&coupling.name)
+                .cloned()
+                .unwrap_or_default();
         }
         Ok(())
     }
@@ -1984,11 +2739,31 @@ impl Model {
                 });
             }
         }
+        // A Laurent coupling has a pole: its coefficients may replace its value.
         for coupling in &self.couplings {
-            if !evaluated.couplings.contains_key(&coupling.name) {
+            if !evaluated.couplings.contains_key(&coupling.name)
+                && !(coupling.laurent.is_some()
+                    && evaluated.laurent_couplings.contains_key(&coupling.name))
+            {
                 return Err(RecomputeError::MissingValue {
                     kind: EntityKind::Coupling,
                     name: coupling.name.clone(),
+                });
+            }
+        }
+        // Coefficients belong to couplings with a Laurent series. Their
+        // powers may differ from the stored ones when the evaluator reads
+        // the evanescent tag as the regulator.
+        for name in evaluated.laurent_couplings.keys() {
+            if !self
+                .indexes
+                .couplings
+                .get(name)
+                .is_some_and(|index| self.couplings[index.index()].laurent.is_some())
+            {
+                return Err(RecomputeError::UnexpectedValue {
+                    kind: EntityKind::Coupling,
+                    name: name.clone(),
                 });
             }
         }
@@ -2038,7 +2813,8 @@ impl<'de> Deserialize<'de> for Model {
     where
         D: Deserializer<'de>,
     {
-        let definition = ModelDefinition::deserialize(deserializer)?;
+        let definition = ModelDefinition::from_json_value(Value::deserialize(deserializer)?)
+            .map_err(de::Error::custom)?;
         Self::new(definition).map_err(de::Error::custom)
     }
 }
@@ -2103,6 +2879,18 @@ impl ModelIndexes {
             |value| &value.name,
             ModelFormFactorId,
         )?;
+        let gauge_groups = typed_index(
+            EntityKind::GaugeGroup,
+            &definition.gauge_groups,
+            |value| &value.name,
+            GaugeGroupId,
+        )?;
+        let operators = typed_index(
+            EntityKind::Operator,
+            &definition.operators,
+            |value| &value.name,
+            OperatorId,
+        )?;
 
         let mut particles_by_pdg = HashMap::new();
         for (index, particle) in definition.particles.iter().enumerate() {
@@ -2134,6 +2922,13 @@ impl ModelIndexes {
             &lorentz_structures,
             &couplings,
         )?;
+        validate_declaration_references(
+            definition,
+            &parameters,
+            &particles,
+            &vertex_rules,
+            &operators,
+        )?;
 
         Ok(Self {
             orders,
@@ -2146,8 +2941,84 @@ impl ModelIndexes {
             vertex_rules,
             functions,
             form_factors,
+            gauge_groups,
+            operators,
         })
     }
+}
+
+/// Name references of the version-2 declarations. Empty for version-1
+/// definitions, whose declarations were dropped before indexing.
+fn validate_declaration_references(
+    definition: &ModelDefinition,
+    parameters: &HashMap<String, ParameterId>,
+    particles: &HashMap<String, ParticleId>,
+    vertex_rules: &HashMap<String, VertexRuleId>,
+    operators: &HashMap<String, OperatorId>,
+) -> Result<(), ModelValidationError> {
+    for particle in &definition.particles {
+        if let Some(target) = &particle.source_of {
+            reference(
+                EntityKind::Particle,
+                &particle.name,
+                "source_of",
+                EntityKind::Particle,
+                target,
+                particles,
+            )?;
+        }
+    }
+    for vertex in &definition.vertex_rules {
+        if let Some(operator) = &vertex.operator {
+            reference(
+                EntityKind::VertexRule,
+                &vertex.name,
+                "operator",
+                EntityKind::Operator,
+                operator,
+                operators,
+            )?;
+        }
+    }
+    for operator in &definition.operators {
+        for vertex in &operator.vertex_rules {
+            reference(
+                EntityKind::Operator,
+                &operator.name,
+                "vertex_rules",
+                EntityKind::VertexRule,
+                vertex,
+                vertex_rules,
+            )?;
+        }
+    }
+    for group in &definition.gauge_groups {
+        if let Some(coupling) = &group.coupling {
+            reference(
+                EntityKind::GaugeGroup,
+                &group.name,
+                "coupling",
+                EntityKind::Parameter,
+                coupling,
+                parameters,
+            )?;
+        }
+    }
+    if let Some(flavour) = &definition.flavour {
+        for matrix in &flavour.matrices {
+            for entry in matrix.entries.iter().flatten().flatten() {
+                reference(
+                    EntityKind::Flavour,
+                    &matrix.name,
+                    "entries",
+                    EntityKind::Parameter,
+                    entry,
+                    parameters,
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn typed_index<T, I: Copy>(
@@ -2671,6 +3542,7 @@ mod tests {
                         ComplexValue::new(6.0, 0.0),
                     )]),
                     couplings: BTreeMap::from([("GC1".to_owned(), ComplexValue::new(6.0, 0.0))]),
+                    laurent_couplings: Default::default(),
                 })
             })
             .unwrap();
@@ -3045,6 +3917,7 @@ mod tests {
                     ComplexValue::new(5.0, 0.5),
                 )]),
                 couplings: BTreeMap::from([("GC1".to_owned(), ComplexValue::new(5.0, 0.5))]),
+                laurent_couplings: Default::default(),
             })
         };
 
@@ -3082,6 +3955,7 @@ mod tests {
             Ok::<_, std::convert::Infallible>(EvaluatedValues {
                 internal_parameters: BTreeMap::new(),
                 couplings: BTreeMap::from([("GC1".to_owned(), ComplexValue::new(99.0, 0.0))]),
+                laurent_couplings: Default::default(),
             })
         };
 
@@ -3121,6 +3995,7 @@ mod tests {
                     ComplexValue::new(14.0, 0.0),
                 )]),
                 couplings: BTreeMap::new(),
+                laurent_couplings: Default::default(),
             })
         };
         assert!(matches!(

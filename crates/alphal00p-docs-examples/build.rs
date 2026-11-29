@@ -498,6 +498,12 @@ fn manual_examples(workspace_root: &Path, registry: &Registry) -> Result<ManualE
                         })?;
                         examples.data_blocks += 1;
                     }
+                    ("json", "syntax") => {
+                        serde_json::from_str::<serde_json::Value>(&code).wrap_err_with(|| {
+                            format!("invalid JSON documentation example {case}")
+                        })?;
+                        examples.data_blocks += 1;
+                    }
                     ("text", "syntax") => {
                         ensure!(!code.trim().is_empty(), "empty text example {case}");
                         examples.data_blocks += 1;

@@ -3,8 +3,9 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use feynkit_model::{
     ComplexValue, Coupling, CouplingId, EvaluatedValues, EvaluationRequest, LorentzStructure,
     LorentzStructureId, Model, ModelEvaluator, ModelExpression, ModelFormFactor, ModelFormFactorId,
-    ModelFunction, ModelFunctionId, Parameter, ParameterCard, ParameterId, ParameterNature,
-    ParameterType, Particle, ParticleId, Propagator, PropagatorId, VertexRule, VertexRuleId,
+    ModelFunction, ModelFunctionId, NativeIndexSpace, OperatorId, Parameter, ParameterCard,
+    ParameterId, ParameterNature, ParameterType, Particle, ParticleId, Propagator, PropagatorId,
+    VertexRule, VertexRuleId,
 };
 use pyo3::{
     exceptions::PyValueError,
@@ -28,7 +29,7 @@ use crate::{
 use spynso3::{display::DisplaySettings, expression::TensorExpression};
 use symbolica::{
     api::python::{ConvertibleToExpression, PythonExpression},
-    atom::{Atom, AtomCore, AtomView},
+    atom::{Atom, AtomCore, AtomView, Symbol},
     symbol,
 };
 
@@ -632,6 +633,168 @@ impl PyParticle {
         self.model.particle_is_massless(self.id)
     }
 
+    /// Return the ghost number (positive for ghosts, negative for antighosts
+    /// and BRST sources).
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Particle`` class example:
+    ///
+    /// >>> model.particle("ghA").ghost_number
+    /// 1
+    #[getter]
+    fn ghost_number(&self) -> i64 {
+        self.inner().ghost_number
+    }
+
+    /// Return the UFO ``propagating`` flag; ``False`` means the particle
+    /// may appear only on external legs.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Particle`` class example:
+    ///
+    /// >>> model.particle("e-").propagating
+    /// True
+    #[getter]
+    fn propagating(&self) -> bool {
+        self.inner().propagating
+    }
+
+    /// Report whether the particle may appear only on external legs.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Particle`` class example:
+    ///
+    /// >>> model.particle("e-").is_external_only
+    /// False
+    #[getter]
+    fn is_external_only(&self) -> bool {
+        self.inner().is_external_only()
+    }
+
+    /// Return the Grassmann parity, ``"bosonic"`` or ``"fermionic"``:
+    /// declared in a version-2 model, otherwise derived from the spin and the
+    /// ghost number.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Particle`` class example:
+    ///
+    /// >>> model.particle("ghA").statistics
+    /// 'fermionic'
+    #[getter]
+    fn statistics(&self) -> String {
+        self.inner().statistics().to_string()
+    }
+
+    /// Report whether the particle anticommutes.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Particle`` class example:
+    ///
+    /// >>> model.particle("a").is_grassmann_odd
+    /// False
+    #[getter]
+    fn is_grassmann_odd(&self) -> bool {
+        self.inner().is_grassmann_odd()
+    }
+
+    /// Return the field kind: ``"field"``, ``"ghost"``, ``"antighost"``,
+    /// ``"brst_source"`` or ``"auxiliary"``.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Particle`` class example:
+    ///
+    /// >>> model.particle("ghA~").field_kind
+    /// 'antighost'
+    #[getter]
+    fn field_kind(&self) -> String {
+        self.inner().field_kind().to_string()
+    }
+
+    /// Report whether the particle is a Faddeev-Popov ghost or antighost.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Particle`` class example:
+    ///
+    /// >>> model.particle("ghG").is_ghost
+    /// True
+    #[getter]
+    fn is_ghost(&self) -> bool {
+        self.inner().is_ghost()
+    }
+
+    /// Report whether the particle is an external BRST source.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Particle`` class example:
+    ///
+    /// >>> model.particle("ghG").is_brst_source
+    /// False
+    #[getter]
+    fn is_brst_source(&self) -> bool {
+        self.inner().is_brst_source()
+    }
+
+    /// Return the field whose BRST transformation this source couples to,
+    /// or None.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Particle`` class example:
+    ///
+    /// >>> model.particle("e-").source_of is None
+    /// True
+    #[getter]
+    fn source_of(&self) -> Option<PyParticle> {
+        self.inner()
+            .source_of
+            .map(|id| PyParticle::new(id, Arc::clone(&self.model)))
+    }
+
+    /// Return the representation label per gauge-group name (version-2
+    /// metadata; empty when undeclared).
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Particle`` class example:
+    ///
+    /// >>> model.particle("e-").representations
+    /// {}
+    #[getter]
+    fn representations(&self) -> BTreeMap<String, String> {
+        self.inner().representations.clone()
+    }
+
+    /// Return the multiplet as ``{"name": str, "components": dict}``, or
+    /// None. Components are 1-based and keyed by gauge group or ``flavour``.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Particle`` class example:
+    ///
+    /// >>> model.particle("e-").multiplet is None
+    /// True
+    #[getter]
+    fn multiplet<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
+        self.inner()
+            .multiplet
+            .as_ref()
+            .map(|multiplet| {
+                let record = PyDict::new(py);
+                record.set_item("name", &multiplet.name)?;
+                record.set_item("components", multiplet.components.clone())?;
+                Ok(record)
+            })
+            .transpose()
+    }
+
     /// Summarize the defining data as well as the name and PDG code.
     ///
     /// Examples
@@ -1178,6 +1341,42 @@ impl PyCoupling {
         self.inner().orders.clone()
     }
 
+    /// Return the Laurent coefficients of the coupling in the regulator,
+    /// keyed by power, or None for a coupling without a Laurent block.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Coupling`` class example:
+    ///
+    /// >>> model.couplings[0].laurent is None
+    /// True
+    #[getter]
+    fn laurent(&self) -> Option<BTreeMap<i32, PythonExpression>> {
+        self.inner().laurent.as_ref().map(|series| {
+            series
+                .terms()
+                .iter()
+                .map(|(power, coefficient)| (*power, coefficient.clone().into()))
+                .collect()
+        })
+    }
+
+    /// Return the expansion variable of the Laurent block, or None.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Coupling`` class example:
+    ///
+    /// >>> model.couplings[0].laurent_variable is None
+    /// True
+    #[getter]
+    fn laurent_variable(&self) -> Option<PythonExpression> {
+        self.inner()
+            .laurent
+            .as_ref()
+            .map(|series| Atom::var(series.variable()).into())
+    }
+
     /// Return the evaluated coupling as a native Python complex number.
     ///
     /// Raises :class:`ModelError` when this coupling has not been evaluated.
@@ -1410,6 +1609,93 @@ impl PyVertexRule {
     /// {'QED': 2}
     fn coupling_orders(&self) -> BTreeMap<String, usize> {
         self.inner().coupling_orders(&self.model)
+    }
+
+    /// Return the loop order of the rule's coefficient (0 for tree rules).
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``VertexRule`` class example:
+    ///
+    /// >>> vertex.loop_order
+    /// 0
+    #[getter]
+    fn loop_order(&self) -> u32 {
+        self.inner().loop_order
+    }
+
+    /// Return the role of the rule: ``"tree"``, ``"source"``,
+    /// ``"ct_singular"``, ``"ct_finite"`` or ``"breaking"``.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``VertexRule`` class example:
+    ///
+    /// >>> vertex.role
+    /// 'tree'
+    #[getter]
+    fn role(&self) -> String {
+        self.inner().role.to_string()
+    }
+
+    /// Return the name of the operator this rule is a Feynman rule of, or None.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``VertexRule`` class example:
+    ///
+    /// >>> vertex.operator is None
+    /// True
+    #[getter]
+    fn operator(&self) -> Option<String> {
+        self.inner().operator.map(|id| {
+            self.model
+                .operator_by_id(id)
+                .expect("vertex operators are model operators")
+                .name
+                .clone()
+        })
+    }
+
+    /// Return the declared order of the Grassmann-odd legs (0-based leg
+    /// positions), or None when the rule declares none.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``VertexRule`` class example:
+    ///
+    /// >>> vertex.grassmann_order is None
+    /// True
+    #[getter]
+    fn grassmann_order(&self) -> Option<Vec<usize>> {
+        self.inner().grassmann_order.clone()
+    }
+
+    /// Return the order of the Grassmann-odd legs in the defining action
+    /// monomial: the declared order, or the default rule (a conjugate pair
+    /// with the antiparticle first, otherwise the leg order).
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``VertexRule`` class example:
+    ///
+    /// >>> odd_legs = vertex.odd_leg_order()
+    fn odd_leg_order(&self) -> Vec<usize> {
+        self.inner().odd_leg_order(&self.model)
+    }
+
+    /// Report whether a Lorentz structure of the rule has a hatted
+    /// (evanescent) index; only version-2 models declare index spaces.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``VertexRule`` class example:
+    ///
+    /// >>> vertex.is_evanescent
+    /// False
+    #[getter]
+    fn is_evanescent(&self) -> bool {
+        self.inner().is_evanescent(&self.model)
     }
 
     /// Summarize the defining data as well as the vertex-rule name.
@@ -2471,6 +2757,7 @@ impl PyEvaluatedValues {
                     .into_iter()
                     .map(|(name, (re, im))| (name, ComplexValue::new(re, im)))
                     .collect(),
+                laurent_couplings: Default::default(),
             },
         }
     }
@@ -3048,6 +3335,221 @@ impl PyModel {
     #[getter]
     fn restriction(&self) -> Option<String> {
         self.inner.restriction().map(str::to_owned)
+    }
+
+    /// Return the model format version (1 or 2).
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Model`` class example:
+    ///
+    /// >>> hep.Model.standard_model().schema_version
+    /// 1
+    #[getter]
+    fn schema_version(&self) -> u32 {
+        self.inner.schema_version().get()
+    }
+
+    /// Return the coupling orders as dictionaries with ``name``,
+    /// ``expansion_order``, ``hierarchy``, ``kind`` and ``role``.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Model`` class example:
+    ///
+    /// >>> [order["kind"] for order in hep.Model.phi4().orders]
+    /// ['coupling']
+    #[getter]
+    fn orders<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        self.inner
+            .orders()
+            .iter()
+            .map(|order| {
+                let record = PyDict::new(py);
+                record.set_item("name", &order.name)?;
+                record.set_item("expansion_order", order.expansion_order)?;
+                record.set_item("hierarchy", order.hierarchy)?;
+                record.set_item("kind", order.kind.to_string())?;
+                record.set_item("role", order.role.map(|role| role.to_string()))?;
+                Ok(record)
+            })
+            .collect()
+    }
+
+    /// Return the regularisation block as a dictionary, or None.
+    ///
+    /// ``scheme`` (``"BMHV"`` or ``"NDR"``) and ``renormalization_scheme``
+    /// (``"MSbar"`` or ``"MS"``) are strings; ``epsilon``,
+    /// ``evanescent_tag``, ``dimension``, ``hat_dimension`` and
+    /// ``renormalization_scale`` are symbols (Expression) or None;
+    /// ``counterterm_convention`` is ``{"vertex": str, "loop_factor": str}``.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Model`` class example:
+    ///
+    /// >>> hep.Model.phi4().regularization is None
+    /// True
+    #[getter]
+    fn regularization<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let Some(regularization) = self.inner.regularization() else {
+            return Ok(None);
+        };
+        let name =
+            |symbol: Option<Symbol>| symbol.map(|symbol| PythonExpression::from(Atom::var(symbol)));
+        let record = PyDict::new(py);
+        record.set_item("scheme", regularization.scheme.to_string())?;
+        record.set_item("epsilon", name(Some(regularization.epsilon)))?;
+        record.set_item("evanescent_tag", name(regularization.evanescent_tag))?;
+        record.set_item("dimension", name(regularization.dimension))?;
+        record.set_item("hat_dimension", name(regularization.hat_dimension))?;
+        record.set_item(
+            "renormalization_scale",
+            name(regularization.renormalization_scale),
+        )?;
+        let scheme = serde_json::to_value(regularization.renormalization_scheme)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        record.set_item("renormalization_scheme", scheme.as_str())?;
+        let convention = PyDict::new(py);
+        let fields = serde_json::to_value(regularization.counterterm_convention)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            convention.set_item(key, value.as_str())?;
+        }
+        record.set_item("counterterm_convention", convention)?;
+        Ok(Some(record))
+    }
+
+    /// Return the declared gauge groups as dictionaries with ``name``,
+    /// ``kind`` (``"SU"`` or ``"U1"``), ``n``, ``coupling`` and ``native``.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Model`` class example:
+    ///
+    /// >>> hep.Model.phi4().gauge_groups
+    /// []
+    #[getter]
+    fn gauge_groups<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        self.inner
+            .gauge_groups()
+            .iter()
+            .map(|group| {
+                let record = PyDict::new(py);
+                record.set_item("name", &group.name)?;
+                record.set_item("kind", group.kind.to_string())?;
+                record.set_item("n", group.n)?;
+                record.set_item(
+                    "coupling",
+                    group.coupling.map(|id| {
+                        self.inner
+                            .parameter_by_id(id)
+                            .expect("group couplings are model parameters")
+                            .name
+                            .clone()
+                    }),
+                )?;
+                record.set_item(
+                    "native",
+                    group.native.map(|space| match space {
+                        NativeIndexSpace::Color => "color",
+                    }),
+                )?;
+                Ok(record)
+            })
+            .collect()
+    }
+
+    /// Return the declared operators as dictionaries with ``name``,
+    /// ``loop_order``, ``role``, ``description``, ``definition`` and
+    /// ``vertex_rules`` (the rules that name the operator).
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Model`` class example:
+    ///
+    /// >>> hep.Model.phi4().operators
+    /// []
+    #[getter]
+    fn operators<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        self.inner
+            .operators()
+            .iter()
+            .enumerate()
+            .map(|(index, operator)| {
+                let record = PyDict::new(py);
+                record.set_item("name", &operator.name)?;
+                record.set_item("loop_order", operator.loop_order)?;
+                record.set_item("role", operator.role.to_string())?;
+                record.set_item("description", operator.description.as_deref())?;
+                record.set_item("definition", operator.definition.as_deref())?;
+                let rules = self
+                    .inner
+                    .operator_vertex_rules(OperatorId::from_index(index))
+                    .map(|id| self.inner.vertex_rules()[id.index()].name.clone())
+                    .collect::<Vec<_>>();
+                record.set_item("vertex_rules", rules)?;
+                Ok(record)
+            })
+            .collect()
+    }
+
+    /// Return the family structure as ``{"families": int, "matrices": dict}``
+    /// with each matrix a list of rows of parameter names (None for a
+    /// structural zero), or None.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Model`` class example:
+    ///
+    /// >>> hep.Model.phi4().flavour is None
+    /// True
+    #[getter]
+    fn flavour<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let Some(flavour) = self.inner.flavour() else {
+            return Ok(None);
+        };
+        let matrices = PyDict::new(py);
+        for matrix in &flavour.matrices {
+            let rows = matrix
+                .entries
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|entry| {
+                            entry.map(|id| {
+                                self.inner
+                                    .parameter_by_id(id)
+                                    .expect("flavour entries are model parameters")
+                                    .name
+                                    .clone()
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            matrices.set_item(&matrix.name, rows)?;
+        }
+        let record = PyDict::new(py);
+        record.set_item("families", flavour.families)?;
+        record.set_item("matrices", matrices)?;
+        Ok(Some(record))
+    }
+
+    /// Return the tool-owned annotations (the ``extensions`` block) as
+    /// Python objects; they are preserved verbatim and never interpreted.
+    ///
+    /// Examples
+    /// --------
+    /// Using the setup in the ``Model`` class example:
+    ///
+    /// >>> hep.Model.phi4().extensions
+    /// {}
+    #[getter]
+    fn extensions<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let text = serde_json::to_string(self.inner.extensions())
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        py.import("json")?.call_method1("loads", (text,))
     }
 
     /// Return all particle species in deterministic model order.

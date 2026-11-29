@@ -620,7 +620,30 @@ def test_v2_schema_option(sm, brst, written, hk):
         assert x["structure"] == s1[x["name"]].get("v2_overrides", {}).get("structure", s1[x["name"]]["structure"])
         assert "bmhv::" not in x["structure"]
     assert any("Hat(" in x["structure"] for x in d["lorentz_structures"])
-    assert len(hk.Model.from_json(v2.json_string()).vertex_rules) == 174  # today's loader drops the v2 fields
+    model = hk.Model.from_json(v2.json_string())
+    assert len(model.vertex_rules) == 174
+    if getattr(model, "schema_version", 1) == 2:  # a FeynKit reader of format version 2 validates the declarations
+        assert model.particle("src_gh_G").field_kind == "brst_source"
+        assert model.particle("src_gh_G").statistics == "bosonic" and model.particle("src_gh_G").source_of.name == "gh_G"
+        assert model.particle("gh_G").is_ghost and model.particle("gh_G").ghost_number == 1
+        assert model.regularization["scheme"] == "BMHV"
+        assert any(v.role == "breaking" and v.is_evanescent for v in model.vertex_rules)
+    # format version 2: multiplets are named by their field; d is a symbol (d = 4 - 2 eps is fixed by the format)
+    assert all(set(p["multiplet"]) == {"name", "components"} for p in d["particles"])
+    assert d["regularization"]["dimension"] == "d" and written.data["regularization"]["dimension"] == "4-2*eps"
+
+
+def test_v2_schema_option_counterterms(sm, ct_store, hk):
+    """Counterterm entries in format version 2: role orders name their role; a version-2 reader accepts the Laurent
+    blocks, loop orders and roles."""
+    v2 = write_model(sm, ct_store, WriterOptions(schema="v2", substitutions={"xi": 1}))
+    orders = {o["name"]: o for o in v2.data["orders"]}
+    assert orders["CTPOLE"]["role"] == "ct_singular" and orders["CTFIN"]["role"] == "ct_finite"
+    model = hk.Model.from_json(v2.json_string())
+    if getattr(model, "schema_version", 1) == 2:
+        roles = {(v.role, v.loop_order) for v in model.vertex_rules}
+        assert {("ct_singular", 1), ("ct_finite", 1), ("tree", 0), ("breaking", 0)} <= roles
+        assert any(c.laurent is not None for c in model.couplings)
 
 
 def test_component_samples_and_package_rules(sm, written):

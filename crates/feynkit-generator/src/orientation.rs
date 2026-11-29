@@ -60,9 +60,9 @@ use symbolica::{
 };
 
 use super::{
-    ColoredNode, ColoredTopology, EdgeColor, ExternalNode, FermionSigns, GenerationError,
-    GenerationOptions, GenerationType, Generator, NumeratorHalfEdge, NumeratorInstantiation,
-    NumeratorOwner, ResolvedProcess, grouping,
+    ColoredNode, ColoredTopology, DiagramSign, EdgeColor, ExternalNode, FermionSigns,
+    GenerationError, GenerationOptions, GenerationType, Generator, NumeratorHalfEdge,
+    NumeratorInstantiation, NumeratorOwner, ResolvedProcess, grouping,
 };
 
 /// Largest number of independently reversed loops; `2^k` variants are built.
@@ -268,11 +268,13 @@ impl Generator {
             cut_partitions: Vec::new(),
             topology_threshold_candidates: Vec::new(),
         };
-        let variant = match self.to_diagram(
+        // Every variant carries the same (empty) sign bookkeeping, whatever
+        // the requested Grassmann signs: only the numerators are compared.
+        let variant = match self.build_diagram(
             diagram.name().to_owned(),
             GenerationType::Amplitude,
             variant,
-            FermionSigns::default(),
+            DiagramSign::Chain(FermionSigns::default()),
             options,
         ) {
             Ok(variant) => variant,
@@ -526,6 +528,7 @@ impl Generator {
             self.interaction_expression(
                 rule_id,
                 &NumeratorInstantiation {
+                    lowering: self.lowering,
                     owner: NumeratorOwner::Vertex(0),
                     legs,
                     reversed: false,

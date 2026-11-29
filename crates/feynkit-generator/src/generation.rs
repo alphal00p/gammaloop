@@ -10,7 +10,9 @@ use feynkit_graph::{
     DiagramHalfEdge, DiagramId, DiagramThresholdCandidate, DiagramVertex, EdgeId, ExternalState,
     FeynmanDiagram, NumeratorInterface, VertexSlot,
 };
-use feynkit_model::{Model, ModelError, Particle, ParticleId, VertexRule, VertexRuleId};
+use feynkit_model::{
+    IndexSpace, Model, ModelError, Particle, ParticleId, VertexRule, VertexRuleId,
+};
 use idenso::{
     color::CS, dirac::AGS, epsilon::EPSILON_SYMBOL, representations::Bispinor,
     tensor::SymbolicTensor,
@@ -25,10 +27,7 @@ use rayon::{ThreadPoolBuilder, prelude::*};
 use serde::{Deserialize, Serialize};
 use spenso::{
     network::library::symbolic::ETS,
-    structure::{
-        partial::PartialStructure,
-        representation::{Minkowski, RepName},
-    },
+    structure::{partial::PartialStructure, representation::RepName},
 };
 use symbolica::{
     atom::{Atom, AtomCore, AtomView, FunctionBuilder},
@@ -41,14 +40,21 @@ use feynkit_amplitude::ColorRepresentation;
 
 use crate::{
     FilterScope, GenerationFilter, GenerationFilterKind, GenerationOptions, GenerationType,
-    GroupingError, NumeratorGrouping, ParticleSelector, Process, ProcessError, SelectorError,
-    SelfEnergyFilterOptions, SewnFilterOptions, SnailFilterOptions, TadpoleFilterOptions,
-    VertexSelector, grouping, momentum_symbol,
+    GroupingError, LorentzSpaces, NumeratorGrouping, ParticleSelector, Process, ProcessError,
+    SelectorError, SelfEnergyFilterOptions, SewnFilterOptions, SnailFilterOptions,
+    TadpoleFilterOptions, VertexSelector, grouping, momentum_symbol,
 };
 
+mod grassmann;
+mod lorentz_spaces;
 #[cfg(test)]
 #[path = "main_generation_regressions.rs"]
 mod main_generation_regressions;
+mod topology_bounds;
+
+use grassmann::GrassmannContext;
+use lorentz_spaces::LorentzLowering;
+use topology_bounds::ExternalOnlyLegs;
 
 #[path = "orientation.rs"]
 mod orientation;
@@ -118,9 +124,47 @@ pub enum GenerationError {
     #[error("invalid generation grouping provenance: {0}")]
     InvalidGroups(String),
     #[error(
-        "fermion flow branches at vertex {vertex} with degree {degree}; branching fermion chains are not supported"
+        "fermion flow branches at vertex {vertex}: it has {degree} spinor legs; a fermion line cannot pass through it, so vertices with more than two spinor legs (four-fermion operators) are not supported"
     )]
     UnsupportedFermionBranching { vertex: usize, degree: usize },
+    #[error(
+        "the Grassmann-odd lines branch at vertex {vertex} (degree {degree}), so the chain sign convention is undefined; use the global Wick sign (grassmann_signs 'auto' or 'wick')"
+    )]
+    GrassmannChainBranching { vertex: usize, degree: usize },
+    #[error(
+        "the Grassmann-odd line through vertex {vertex} does not keep its flow (two fields or two conjugate fields meet there), so the chain sign convention is undefined; use the global Wick sign (grassmann_signs 'auto' or 'wick')"
+    )]
+    GrassmannChainFlow { vertex: usize },
+    #[error(
+        "vertices {vertices:?} are Grassmann odd (odd numbers of odd legs); the sign of a diagram with several odd insertions depends on their order, and two equal ones exchanged by a symmetry make it vanish: generate with at most one odd insertion"
+    )]
+    GrassmannOddInsertions { vertices: Vec<usize> },
+    #[error(
+        "the Grassmann-odd particle '{particle}' is its own antiparticle on an internal line; the Wick sign needs a Majorana convention, which is not implemented"
+    )]
+    SelfConjugateGrassmannLine { particle: String },
+    #[error("the Grassmann leg order {order:?} is not a permutation of the {legs} external legs")]
+    InvalidGrassmannLegOrder { order: Vec<usize>, legs: usize },
+    #[error("the Wick sign is not available here: {reason}")]
+    UnsupportedWickSign { reason: &'static str },
+    #[error(
+        "internal error: the odd fields of the vertices do not match the odd lines and legs of the diagram"
+    )]
+    InconsistentWickContraction,
+    #[error(
+        "internal error: the external-only particle '{particle}' was generated on an internal line"
+    )]
+    InternalExternalOnlyLine { particle: String },
+    #[error(
+        "the {points}-point vertex rule '{rule}' can be inserted without bound and no budget limits the number of vertices, so the topology search would not terminate: give max_vertices, an upper coupling-order bound, a total loop order or a role maximum that counts the rule"
+    )]
+    UnboundedLowValentVertices { rule: String, points: usize },
+    #[error(
+        "split Lorentz spaces need a version-2 model whose regularization declares a 'dimension' symbol; model '{model}' does not"
+    )]
+    SplitLorentzSpacesWithoutDimension { model: String },
+    #[error("split Lorentz spaces are not supported {context}")]
+    UnsupportedSplitLorentzSpaces { context: &'static str },
     #[error("spanning-tree edge between nodes {node} and {parent} is missing")]
     MissingSpanningTreeEdge { node: usize, parent: usize },
     #[error("external node {node} has no incident edge")]
@@ -240,6 +284,8 @@ pub struct GenerationResult {
     pub diagrams: Vec<FeynmanDiagram>,
     pub groups: Vec<DiagramGroup>,
     pub report: GenerationReport,
+    /// The Lorentz index spaces the numerators were lowered with.
+    pub lorentz_spaces: LorentzSpaces,
 }
 
 impl GenerationResult {
@@ -250,6 +296,13 @@ impl GenerationResult {
     ) -> Result<feynkit_amplitude::Amplitude, GenerationError> {
         if !self.report.completed {
             return Err(GenerationError::IncompleteAmplitude);
+        }
+        // Promoting the four-dimensional slots would turn barred slots into
+        // full ones; split numerators already carry their dimensions.
+        if self.lorentz_spaces == LorentzSpaces::Split && options.dimension != 4 {
+            return Err(GenerationError::UnsupportedSplitLorentzSpaces {
+                context: "with an amplitude dimension other than 4: the numerators already carry their dimensions and are not promoted",
+            });
         }
         Ok(
             feynkit_amplitude::Amplitude::new(self.diagrams.into_iter().map(Arc::new), options)
@@ -381,6 +434,7 @@ struct NumeratorInstantiation<'a> {
     /// direction, so every `Q(edge)` the template produces is `-Q(edge)`.
     /// The `flow` of each leg still names the stored edge's endpoint.
     reversed: bool,
+    lowering: LorentzLowering,
 }
 
 impl NumeratorInstantiation<'_> {
@@ -559,6 +613,7 @@ impl NumeratorInstantiation<'_> {
         );
 
         let mut next_dummy = self.maximum_local_dummy(&atom)?;
+        let mut embeddings = Vec::new();
         let mut error = None;
         atom = atom.replace_map(|term, _, out| {
             if error.is_some() {
@@ -572,6 +627,7 @@ impl NumeratorInstantiation<'_> {
             if !Self::is_model_symbol(symbol, name) {
                 return;
             }
+            embeddings.clear();
             let arguments = function
                 .iter()
                 .map(|argument| argument.to_owned())
@@ -583,18 +639,27 @@ impl NumeratorInstantiation<'_> {
                         self.bispinor(args[1].clone()),
                     )
                 }),
-                "IdentityL" | "Metric" => self.exact_arguments(term, &arguments, 2).map(|args| {
-                    ETS.metric(
-                        self.minkowski(args[0].clone()),
-                        self.minkowski(args[1].clone()),
-                    )
-                }),
-                "Gamma" => self.exact_arguments(term, &arguments, 3).map(|args| {
-                    FunctionBuilder::new(AGS.gamma)
+                "IdentityL" | "Metric" => {
+                    self.exact_arguments(term, &arguments, 2).and_then(|args| {
+                        let spaces = [0, 1].map(|slot| self.lowering.space_of(args[slot].as_view()).0);
+                        if self.lowering.is_split() && spaces[0] != spaces[1] {
+                            return Err(self.invalid_tensor(
+                                term,
+                                "a metric between different index spaces has no split form; wrap both indices in the same space",
+                            ));
+                        }
+                        let first = self.lorentz_slot(term, &args[0], &mut next_dummy, &mut embeddings)?;
+                        let second = self.lorentz_slot(term, &args[1], &mut next_dummy, &mut embeddings)?;
+                        Ok(ETS.metric(first, second))
+                    })
+                }
+                "Gamma" => self.exact_arguments(term, &arguments, 3).and_then(|args| {
+                    let lorentz = self.lorentz_slot(term, &args[0], &mut next_dummy, &mut embeddings)?;
+                    Ok(FunctionBuilder::new(AGS.gamma)
                         .add_arg(self.bispinor(args[1].clone()))
                         .add_arg(self.bispinor(args[2].clone()))
-                        .add_arg(self.minkowski(args[0].clone()))
-                        .finish()
+                        .add_arg(lorentz)
+                        .finish())
                 }),
                 "Gamma5" => self.exact_arguments(term, &arguments, 2).map(|args| {
                     FunctionBuilder::new(AGS.gamma5)
@@ -614,20 +679,22 @@ impl NumeratorInstantiation<'_> {
                         .add_arg(self.bispinor(args[1].clone()))
                         .finish()
                 }),
-                "Sigma" => self.exact_arguments(term, &arguments, 4).map(|args| {
-                    FunctionBuilder::new(AGS.sigma)
+                "Sigma" => self.exact_arguments(term, &arguments, 4).and_then(|args| {
+                    let first = self.lorentz_slot(term, &args[0], &mut next_dummy, &mut embeddings)?;
+                    let second = self.lorentz_slot(term, &args[1], &mut next_dummy, &mut embeddings)?;
+                    Ok(FunctionBuilder::new(AGS.sigma)
                         .add_arg(self.bispinor(args[2].clone()))
                         .add_arg(self.bispinor(args[3].clone()))
-                        .add_arg(self.minkowski(args[0].clone()))
-                        .add_arg(self.minkowski(args[1].clone()))
-                        .finish()
+                        .add_arg(first)
+                        .add_arg(second)
+                        .finish())
                 }),
                 "PSlash" => {
                     self.exact_arguments(term, &arguments, 3).and_then(|args| {
                         next_dummy = next_dummy.checked_add(1).ok_or(
                             GenerationError::ArithmeticOverflow("a symbolic slash dummy index"),
                         )?;
-                        let index = self.minkowski(self.dummy(next_dummy)?);
+                        let index = self.lowering.full_slot(self.dummy(next_dummy)?);
                         let momentum = self.index_momentum(args[2].as_view(), index.clone())?;
                         Ok(FunctionBuilder::new(AGS.gamma)
                             .add_arg(self.bispinor(args[0].clone()))
@@ -641,15 +708,19 @@ impl NumeratorInstantiation<'_> {
                 // matching FeynRules), so Tr[γ5 γ^μ γ^ν γ^ρ γ^σ] = 4i ε^{μνρσ}
                 // for the same γ5 = diag(−1,−1,1,1). Idenso's epsilon is
                 // normalized by Tr[…] = 4 ε^{μνρσ}, i.e. ε^{0123} = −i.
-                "Epsilon" => self.exact_arguments(term, &arguments, 4).map(|args| {
-                    let epsilon = args
-                        .iter()
-                        .fold(
-                            FunctionBuilder::new(*EPSILON_SYMBOL),
-                            |builder, argument| builder.add_arg(self.minkowski(argument.clone())),
-                        )
-                        .finish();
-                    -Atom::i() * epsilon
+                "Epsilon" => self.exact_arguments(term, &arguments, 4).and_then(|args| {
+                    let mut epsilon = FunctionBuilder::new(*EPSILON_SYMBOL);
+                    for argument in args {
+                        if self.lowering.space_of(argument.as_view()).0 == IndexSpace::Hat {
+                            return Err(self.invalid_tensor(
+                                term,
+                                "Epsilon is four-dimensional and takes no hatted index",
+                            ));
+                        }
+                        epsilon = epsilon
+                            .add_arg(self.lorentz_slot(term, argument, &mut next_dummy, &mut embeddings)?);
+                    }
+                    Ok(-Atom::i() * epsilon.finish())
                 }),
                 "C" => self.exact_arguments(term, &arguments, 2).map(|args| {
                     FunctionBuilder::new(AGS.charge_conjugation)
@@ -663,7 +734,11 @@ impl NumeratorInstantiation<'_> {
                 _ => return,
             };
             match lowered {
-                Ok(replacement) => **out = replacement,
+                Ok(replacement) => {
+                    **out = embeddings
+                        .drain(..)
+                        .fold(replacement, |product, embedding| product * embedding);
+                }
                 Err(lowering_error) => error = Some(lowering_error),
             }
         });
@@ -675,6 +750,9 @@ impl NumeratorInstantiation<'_> {
         // Attach the Minkowski representation after all UFO indices have been
         // localized. PSlash momenta already carry the freshly allocated slot.
         atom = atom.replace_map(|term, _, out| {
+            if error.is_some() {
+                return;
+            }
             let AtomView::Fun(function) = term else {
                 return;
             };
@@ -687,11 +765,23 @@ impl NumeratorInstantiation<'_> {
             if Self::is_representation(index, "mink") {
                 return;
             }
-            **out = FunctionBuilder::new(momentum_symbol())
-                .add_arg(edge)
-                .add_arg(self.minkowski(index.to_owned()))
-                .finish();
+            embeddings.clear();
+            match self.lorentz_slot(term, &index.to_owned(), &mut next_dummy, &mut embeddings) {
+                Ok(slot) => {
+                    let momentum = FunctionBuilder::new(momentum_symbol())
+                        .add_arg(edge)
+                        .add_arg(slot)
+                        .finish();
+                    **out = embeddings
+                        .drain(..)
+                        .fold(momentum, |product, embedding| product * embedding);
+                }
+                Err(lowering_error) => error = Some(lowering_error),
+            }
         });
+        if let Some(error) = error {
+            return Err(error);
+        }
         self.reject_residual_tensors(&atom)?;
         Ok(atom)
     }
@@ -1101,8 +1191,36 @@ impl NumeratorInstantiation<'_> {
         Bispinor {}.new_rep(4).to_symbolic([index])
     }
 
-    fn minkowski(&self, index: Atom) -> Atom {
-        Minkowski {}.new_rep(4).to_symbolic([index])
+    /// Lower a localized Lorentz argument of `tensor` to its slot. A wrapped
+    /// leg index in the split mode gets a fresh vertex dummy in the subspace
+    /// and pushes its embedding from the full leg slot onto `embeddings`.
+    fn lorentz_slot(
+        &self,
+        tensor: AtomView<'_>,
+        argument: &Atom,
+        next_dummy: &mut usize,
+        embeddings: &mut Vec<Atom>,
+    ) -> Result<Atom, GenerationError> {
+        let (space, index) = self.lowering.space_of(argument.as_view());
+        let invalid = |message| self.invalid_tensor(tensor, message);
+        if !self.lowering.embeds(space, index) {
+            return self.lowering.slot(space, index.to_owned()).map_err(invalid);
+        }
+        *next_dummy = next_dummy
+            .checked_add(1)
+            .ok_or(GenerationError::ArithmeticOverflow(
+                "a symbolic subspace dummy index",
+            ))?;
+        let subspace = self
+            .lowering
+            .slot(space, self.dummy(*next_dummy)?)
+            .map_err(invalid)?;
+        embeddings.push(
+            self.lowering
+                .embedding(space, index.to_owned(), subspace.clone())
+                .map_err(invalid)?,
+        );
+        Ok(subspace)
     }
 
     fn is_representation(index: AtomView<'_>, name: &str) -> bool {
@@ -1219,6 +1337,13 @@ impl NumeratorInstantiation<'_> {
             if Self::is_model_symbol(function.get_symbol(), "dummy") {
                 return self.localize_dummy_function(argument);
             }
+        }
+        // A version-2 index-space wrapper keeps its space around the
+        // localized index; the slot is chosen when the tensor is lowered.
+        if let (space @ (IndexSpace::Bar | IndexSpace::Hat), index) =
+            self.lowering.space_of(argument)
+        {
+            return Ok(space.wrap(self.localize_index_argument(index)?));
         }
         Ok(argument.to_owned())
     }
@@ -1369,6 +1494,9 @@ impl NumeratorInstantiation<'_> {
 pub(crate) struct Generator {
     model: Arc<Model>,
     numerators: Arc<NumeratorCache>,
+    /// The Lorentz-space lowering of every numerator this generator builds;
+    /// its caches hold numerators of this lowering only.
+    lowering: LorentzLowering,
 }
 
 /// Localized factors depend on the immutable model and their index assignment,
@@ -1491,9 +1619,13 @@ impl FeynmanDiagramRulesExt for FeynmanDiagram {
 
 impl Generator {
     pub fn new(model: impl Into<Arc<Model>>) -> Self {
+        let model = model.into();
+        let lowering = LorentzLowering::new(LorentzSpaces::FourDimensional, &model)
+            .expect("the four-dimensional lowering needs no declarations");
         Self {
-            model: model.into(),
+            model,
             numerators: Arc::default(),
+            lowering,
         }
     }
 
@@ -1503,6 +1635,16 @@ impl Generator {
         options: &GenerationOptions,
         generation_type: GenerationType,
     ) -> Result<GenerationResult, GenerationError> {
+        let lowering = LorentzLowering::new(options.lorentz_space_mode(), &self.model)?;
+        if lowering != self.lowering {
+            // The numerator caches belong to one lowering.
+            return Self {
+                model: Arc::clone(&self.model),
+                numerators: Arc::default(),
+                lowering,
+            }
+            .generate(process, options, generation_type);
+        }
         process.validate()?;
         if generation_type == GenerationType::Amplitude
             && process.outgoing_alternatives().len() != 1
@@ -1526,8 +1668,17 @@ impl Generator {
         )?;
         let process = &expanded_process;
         let resolved = ResolvedProcess::new(&self.model, process, generation_type, options)?;
-        let signatures = InteractionSignatures::new(&self.model, options)?;
+        let grassmann_context: GrassmannContext = resolved.grassmann_context(options)?;
+        let mut signatures = InteractionSignatures::new(&self.model, options)?;
         let external_edges = resolved.external_edges(&self.model)?;
+        let external_only = ExternalOnlyLegs::new(&self.model, &external_edges)?;
+        let minimum_loops = *options.loop_count().start();
+        signatures.retain_external_only_matches(
+            &self.model,
+            &external_only,
+            minimum_loops > 0 && options.max_bridges(minimum_loops) == Some(0),
+        )?;
+        let external_only_particles = signatures.external_only_particles(&self.model)?;
         let generation_signatures: Vec<_> = signatures.keys().cloned().collect();
 
         let progress_count = Arc::new(Mutex::new(0));
@@ -1536,7 +1687,7 @@ impl Generator {
         // Fast cut filter switch multiplicity is no longer a separate CLI option;
         // FeynKit owns the physical-cut filtering strategy.
         let mut settings = GenerationSettings::new()
-            .max_loops(*options.loop_count().end())
+            .max_loops(options.maximum_enumerated_loops())
             .allow_self_loops(options.allow_self_loops)
             .allow_zero_flow_edges(options.allow_zero_flow_edges)
             .progress_fn(Box::new(move |_| {
@@ -1545,13 +1696,47 @@ impl Generator {
                 progress_options.report_progress("topologies", *count, None);
                 !progress_options.cancellation_requested()
             }));
-        if let Some(filter) = options.filter.clone() {
+        let user_filter = options.filter.clone();
+        if user_filter.is_some() || !external_only_particles.is_empty() {
             let filter_options = options.clone();
+            let external_only = external_only_particles.clone();
             settings = settings.filter_fn(Box::new(move |graph, completed_vertices| {
-                !filter_options.cancellation_requested() && filter(graph, completed_vertices)
+                !filter_options.cancellation_requested()
+                    && topology_bounds::internal_external_only_line(graph, &external_only).is_none()
+                    && user_filter
+                        .as_ref()
+                        .is_none_or(|filter| filter(graph, completed_vertices))
             }));
         }
-        if let Some(maximum) = options.max_vertices {
+        // An explicit bound wins; otherwise one- and two-point vertices get
+        // the exact Euler bound, without which their chains never terminate.
+        let max_vertices = match options.max_vertices {
+            Some(maximum) => Some(maximum),
+            None => topology_bounds::automatic_vertex_bound(
+                &self.model,
+                &signatures,
+                options,
+                external_edges.len(),
+                &external_only,
+            )?,
+        };
+        // Without any bound, low-valent rules that can be inserted without
+        // limit may make the search endless: search up to a safety bound and
+        // refuse a result that reaches into it (checked below).
+        let safety = match max_vertices {
+            Some(_) => None,
+            None => {
+                topology_bounds::unbounded_insertion(&self.model, &signatures)?.map(|insertion| {
+                    topology_bounds::SafetyBound::new(
+                        insertion,
+                        options.maximum_enumerated_loops(),
+                        external_edges.len(),
+                    )
+                })
+            }
+        };
+        let max_vertices = max_vertices.or(safety.as_ref().map(|safety| safety.search_limit()));
+        if let Some(maximum) = max_vertices {
             // Symbolica counts the degree-one external nodes as vertices. The
             // public FeynKit option counts interaction vertices instead.
             settings = settings.max_vertices(maximum.checked_add(external_edges.len()).ok_or(
@@ -1574,6 +1759,17 @@ impl Generator {
         }
 
         let mut raw_graphs: Vec<_> = raw_graphs.into_iter().collect();
+        if let Some(safety) = &safety {
+            safety.check(raw_graphs.iter().map(|(graph, _)| graph))?;
+        }
+        // The search filter already rejects these lines; a survivor is a bug.
+        if let Some(particle) = raw_graphs.iter().find_map(|(graph, _)| {
+            topology_bounds::internal_external_only_line(graph, &external_only_particles)
+        }) {
+            return Err(GenerationError::InternalExternalOnlyLine {
+                particle: self.model.particle_by_id(particle)?.name.clone(),
+            });
+        }
         // Sort for reproducible generated IDs, then discard contributions below
         // the requested loop range before more expensive processing.
         raw_graphs.sort_by(|left, right| left.0.cmp(&right.0));
@@ -1704,7 +1900,7 @@ impl Generator {
             if !self.passes_interaction_filters(&topology.graph, fermion_loop_count, options)? {
                 continue;
             }
-            let grassmann_loop_count = self.closed_fermion_loop_count(&topology.graph, true)?;
+            let grassmann_loop_count = self.closed_fermion_loop_count(&topology.graph, true);
             // Canonicalization fixes the stable vertex/edge-ID frame used by
             // cuts and routing.  The physical representative must still have
             // each fermion chain oriented consistently before its numerator
@@ -1712,6 +1908,20 @@ impl Generator {
             // only cut metadata that needs transport is the source/target
             // endpoint attached to each half-edge.
             let normalized = resolved.normalize_fermion_flows(&topology.graph, &self.model)?;
+            let chain_signs = match (grassmann_loop_count, normalized.chain_error) {
+                (Ok(loops), None) => Ok(FermionSigns {
+                    internal_loop_negative: loops % 2 == 1,
+                    ..normalized.signs
+                }),
+                (Err(error), _) | (Ok(_), Some(error)) => Err(error),
+            };
+            let sign = self.diagram_sign(
+                &normalized.graph,
+                chain_signs,
+                generation_type,
+                options,
+                &grassmann_context,
+            )?;
             let representative = ColoredTopology {
                 graph: normalized.graph,
                 symmetry: topology.symmetry,
@@ -1734,13 +1944,7 @@ impl Generator {
                 } else {
                     (topology, normalized.reversed_edges)
                 };
-            diagram_inputs.push((
-                topology,
-                representative,
-                grassmann_loop_count,
-                normalized.signs,
-                reversed_edges,
-            ));
+            diagram_inputs.push((topology, representative, sign, reversed_edges));
         }
         if !options.cancellation_requested() {
             options.report_progress(
@@ -1758,33 +1962,29 @@ impl Generator {
             options.report_progress("numerators", 0, Some(total));
             let width = total.saturating_sub(1).to_string().len();
             let streamed = std::sync::atomic::AtomicUsize::new(0);
-            let stream =
-                |(index, (comparison, _representative, grassmann_loop_count, signs, _)): (
-                    usize,
-                    (
-                        ColoredTopology,
-                        ColoredTopology,
-                        usize,
-                        FermionSigns,
-                        BTreeSet<EdgeId>,
-                    ),
-                )| {
-                    if options.cancellation_requested() {
-                        return Ok::<_, GenerationError>(());
-                    }
-                    let name = format!("{}{index:0width$}", options.graph_prefix);
-                    let signs = FermionSigns {
-                        internal_loop_negative: grassmann_loop_count % 2 == 1,
-                        ..signs
-                    };
-                    let diagram =
-                        self.to_diagram(name, generation_type, comparison, signs, options)?;
-                    sink(index, diagram)
-                        .map_err(|message| GenerationError::DiagramSink { index, message })?;
-                    let count = streamed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                    options.report_progress("numerators", count, Some(total));
-                    Ok(())
-                };
+            let stream = |(index, (comparison, _representative, sign, _)): (
+                usize,
+                (
+                    ColoredTopology,
+                    ColoredTopology,
+                    DiagramSign,
+                    BTreeSet<EdgeId>,
+                ),
+            )| {
+                if options.cancellation_requested() {
+                    return Ok::<_, GenerationError>(());
+                }
+                let name = format!("{}{index:0width$}", options.graph_prefix);
+                // The sign computed on the normalized representative, as in the
+                // collecting path.
+                let diagram =
+                    self.build_diagram(name, generation_type, comparison, sign, options)?;
+                sink(index, diagram)
+                    .map_err(|message| GenerationError::DiagramSink { index, message })?;
+                let count = streamed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                options.report_progress("numerators", count, Some(total));
+                Ok(())
+            };
             #[cfg(target_arch = "wasm32")]
             let outcome = diagram_inputs.into_iter().enumerate().try_for_each(stream);
             #[cfg(not(target_arch = "wasm32"))]
@@ -1820,22 +2020,19 @@ impl Generator {
                 },
                 diagrams: Vec::new(),
                 groups: Vec::new(),
+                lorentz_spaces: options.lorentz_space_mode(),
             });
         }
         let total = diagram_inputs.len();
         options.report_progress("numerators", 0, Some(total));
         let width = diagram_inputs.len().saturating_sub(1).to_string().len();
         let constructed = Mutex::new(0);
-        let construct = |(
-            index,
-            (comparison, representative, grassmann_loop_count, signs, reversed_edges),
-        ): (
+        let construct = |(index, (comparison, representative, sign, reversed_edges)): (
             usize,
             (
                 ColoredTopology,
                 ColoredTopology,
-                usize,
-                FermionSigns,
+                DiagramSign,
                 BTreeSet<EdgeId>,
             ),
         )| {
@@ -1852,10 +2049,6 @@ impl Generator {
                 None
             };
             let identical = comparison == representative;
-            let signs = FermionSigns {
-                internal_loop_negative: grassmann_loop_count % 2 == 1,
-                ..signs
-            };
             let internal_reversals = comparison
                 .graph
                 .edges()
@@ -1871,12 +2064,14 @@ impl Generator {
                 })
                 .map(|(edge, _)| reversed_edges.contains(&EdgeId(edge)))
                 .collect::<Vec<_>>();
+            // Both frames carry the sign computed on the normalized
+            // representative, whose slot assignment its numerator uses.
             let comparison =
-                self.to_diagram(name.clone(), generation_type, comparison, signs, options)?;
+                self.build_diagram(name.clone(), generation_type, comparison, sign, options)?;
             let representative = if identical {
                 comparison.clone()
             } else {
-                self.to_diagram(name, generation_type, representative, signs, options)?
+                self.build_diagram(name, generation_type, representative, sign, options)?
             };
             // Finalization orders external carriers before the internal edges.
             // Transport the comparison-to-representative reversals into that
@@ -2225,6 +2420,7 @@ impl Generator {
             },
             diagrams,
             groups,
+            lorentz_spaces: options.lorentz_space_mode(),
         };
         result.validate_groups()?;
         options.report_progress_with_zero_count(
@@ -2243,6 +2439,14 @@ impl Generator {
     ) -> Result<(), GenerationError> {
         if options.threads == Some(0) {
             return Err(GenerationError::InvalidThreadCount(0));
+        }
+        // Numerator comparisons sample four-dimensional components.
+        if self.lowering.is_split()
+            && !matches!(options.numerator_grouping, NumeratorGrouping::None)
+        {
+            return Err(GenerationError::UnsupportedSplitLorentzSpaces {
+                context: "with numerator grouping, whose comparisons sample four-dimensional components",
+            });
         }
         if matches!(
             &options.numerator_grouping,
@@ -2314,7 +2518,9 @@ impl Generator {
                     | GenerationFilter::CouplingOrders(_)
                     | GenerationFilter::LoopCountRange(_)
                     | GenerationFilter::FermionLoopCountRange(_)
-                    | GenerationFilter::FactorizedLoopTopologiesCountRange(_) => {}
+                    | GenerationFilter::FactorizedLoopTopologiesCountRange(_)
+                    | GenerationFilter::TotalLoopOrderRange(_)
+                    | GenerationFilter::RoleCounts(_) => {}
                     GenerationFilter::BlobRange(_) | GenerationFilter::SpectatorRange(_)
                         if generation_type == GenerationType::CrossSection => {}
                     GenerationFilter::BlobRange(_) | GenerationFilter::SpectatorRange(_) => {
@@ -2358,7 +2564,9 @@ impl Generator {
                         | GenerationFilter::SpectatorRange(_)
                         | GenerationFilter::PerturbativeOrders(_)
                         | GenerationFilter::FermionLoopCountRange(_)
-                        | GenerationFilter::FactorizedLoopTopologiesCountRange(_) => {
+                        | GenerationFilter::FactorizedLoopTopologiesCountRange(_)
+                        | GenerationFilter::TotalLoopOrderRange(_)
+                        | GenerationFilter::RoleCounts(_) => {
                             return Err(GenerationError::InvalidFilterScope {
                                 scope,
                                 filter: kind,
@@ -2402,7 +2610,9 @@ impl Generator {
                 | GenerationFilter::BlobRange(_)
                 | GenerationFilter::SpectatorRange(_)
                 | GenerationFilter::FermionLoopCountRange(_)
-                | GenerationFilter::FactorizedLoopTopologiesCountRange(_) => {}
+                | GenerationFilter::FactorizedLoopTopologiesCountRange(_)
+                | GenerationFilter::TotalLoopOrderRange(_)
+                | GenerationFilter::RoleCounts(_) => {}
             }
         }
         Ok(())
@@ -2422,9 +2632,18 @@ impl Generator {
                         _ => None,
                     })
             }
+            GenerationFilter::RoleCounts(required) => {
+                required
+                    .values()
+                    .find_map(|(minimum, maximum)| match maximum {
+                        Some(maximum) if minimum > maximum => Some((*minimum, *maximum)),
+                        _ => None,
+                    })
+            }
             GenerationFilter::LoopCountRange((minimum, maximum))
             | GenerationFilter::FermionLoopCountRange((minimum, maximum))
-            | GenerationFilter::FactorizedLoopTopologiesCountRange((minimum, maximum)) => {
+            | GenerationFilter::FactorizedLoopTopologiesCountRange((minimum, maximum))
+            | GenerationFilter::TotalLoopOrderRange((minimum, maximum)) => {
                 (minimum > maximum).then_some((*minimum, *maximum))
             }
             GenerationFilter::BlobRange(range) | GenerationFilter::SpectatorRange(range) => {
@@ -2614,7 +2833,9 @@ impl Generator {
                 | GenerationFilter::BlobRange(_)
                 | GenerationFilter::SpectatorRange(_)
                 | GenerationFilter::FactorizedLoopTopologiesCountRange(_)
-                | GenerationFilter::PerturbativeOrders(_) => {}
+                | GenerationFilter::PerturbativeOrders(_)
+                | GenerationFilter::TotalLoopOrderRange(_)
+                | GenerationFilter::RoleCounts(_) => {}
             }
         }
         Ok(true)
@@ -2979,6 +3200,33 @@ impl Generator {
                         return Ok(false);
                     }
                 }
+                GenerationFilter::TotalLoopOrderRange((minimum, maximum)) => {
+                    let mut total = graph.num_loops();
+                    for node in graph.nodes() {
+                        if let ColoredNode::Interaction(rule) = node.data {
+                            total += self.model.vertex_rule_by_id(rule)?.loop_order as usize;
+                        }
+                    }
+                    if !(*minimum..=*maximum).contains(&total) {
+                        return Ok(false);
+                    }
+                }
+                GenerationFilter::RoleCounts(required) => {
+                    let mut counts = BTreeMap::new();
+                    for node in graph.nodes() {
+                        if let ColoredNode::Interaction(rule) = node.data {
+                            *counts
+                                .entry(self.model.vertex_rule_by_id(rule)?.role)
+                                .or_insert(0_usize) += 1;
+                        }
+                    }
+                    if !required.iter().all(|(role, (minimum, maximum))| {
+                        let count = counts.get(role).copied().unwrap_or(0);
+                        count >= *minimum && maximum.is_none_or(|maximum| count <= maximum)
+                    }) {
+                        return Ok(false);
+                    }
+                }
                 GenerationFilter::ParticleVeto(_)
                 | GenerationFilter::MaxNumberOfBridges(_)
                 | GenerationFilter::LoopOneParticleIrreducible
@@ -3053,9 +3301,12 @@ impl Generator {
         Ok(result)
     }
 
-    // Count closed, non-branching fermion components, optionally including ghosts
-    // for the Grassmann sign. The fermion-loop filter excludes ghosts. Branching
-    // components are rejected explicitly below.
+    // Count closed, non-branching components of the spinor lines or, for the
+    // chain Grassmann sign, of all Grassmann-odd lines (fermions and ghosts
+    // by default). The fermion-loop filter excludes ghosts. More than two
+    // spinor legs at a vertex is a genuine fermion branching; odd lines that
+    // branch only through odd non-spinor legs (a ghost-fermion-antifermion
+    // vertex) leave the chain sign undefined.
     fn closed_fermion_loop_count(
         &self,
         graph: &Graph<ColoredNode, EdgeColor>,
@@ -3073,30 +3324,38 @@ impl Generator {
     ) -> Result<Vec<Vec<usize>>, GenerationError> {
         let mut adjacency = vec![Vec::new(); graph.nodes().len()];
         let mut degrees = vec![0; graph.nodes().len()];
+        let mut spinor_degrees = vec![0; graph.nodes().len()];
         // Build adjacency using only the selected Grassmann edges. A self-loop
         // contributes degree two.
         for (edge_id, edge) in graph.edges().iter().enumerate() {
             let particle = self.model.particle_by_id(edge.data.particle)?;
-            if !(particle.is_fermion() && !particle.is_ghost()
-                || include_ghosts && particle.is_ghost())
-            {
+            let spinor_line = is_spinor_line(particle);
+            if !(spinor_line || include_ghosts && particle.is_grassmann_odd()) {
                 continue;
             }
             let (left, right) = edge.vertices;
             if left == right {
                 degrees[left] += 2;
+                spinor_degrees[left] += 2 * usize::from(spinor_line);
                 adjacency[left].push((edge_id, right));
             } else {
-                degrees[left] += 1;
-                degrees[right] += 1;
+                for vertex in [left, right] {
+                    degrees[vertex] += 1;
+                    spinor_degrees[vertex] += usize::from(spinor_line);
+                }
                 adjacency[left].push((edge_id, right));
                 adjacency[right].push((edge_id, left));
             }
         }
 
-        for (vertex, degree) in degrees.iter().copied().enumerate() {
+        for (vertex, degree) in spinor_degrees.iter().copied().enumerate() {
             if degree > 2 {
                 return Err(GenerationError::UnsupportedFermionBranching { vertex, degree });
+            }
+        }
+        for (vertex, degree) in degrees.iter().copied().enumerate() {
+            if degree > 2 {
+                return Err(GenerationError::GrassmannChainBranching { vertex, degree });
             }
         }
 
@@ -3129,12 +3388,30 @@ impl Generator {
         Ok(closed_loops)
     }
 
+    #[cfg(test)]
     fn to_diagram(
         &self,
         name: String,
         generation_type: GenerationType,
         topology: ColoredTopology,
         fermion_signs: FermionSigns,
+        options: &GenerationOptions,
+    ) -> Result<FeynmanDiagram, GenerationError> {
+        self.build_diagram(
+            name,
+            generation_type,
+            topology,
+            DiagramSign::Chain(fermion_signs),
+            options,
+        )
+    }
+
+    fn build_diagram(
+        &self,
+        name: String,
+        generation_type: GenerationType,
+        topology: ColoredTopology,
+        sign: DiagramSign,
         options: &GenerationOptions,
     ) -> Result<FeynmanDiagram, GenerationError> {
         // Symbolica's automorphism factor is a denominator in the overall
@@ -3150,6 +3427,19 @@ impl Generator {
                     .call(topology.multiplicity),
             );
         }
+        let fermion_signs = match sign {
+            DiagramSign::Chain(signs) => signs,
+            DiagramSign::Wick { negative } => {
+                factors.push(
+                    symbol!("feynkit_generator_factor::GrassmannSign").call(if negative {
+                        -1
+                    } else {
+                        1
+                    }),
+                );
+                FermionSigns::default()
+            }
+        };
         if fermion_signs.internal_loop_negative {
             factors.push(symbol!("feynkit_generator_factor::InternalFermionLoopSign").call(-1));
         }
@@ -3304,6 +3594,7 @@ impl Generator {
                 .map(|leg| leg.expect("assigned interaction slot"))
                 .collect::<Vec<_>>();
             let instantiation = NumeratorInstantiation {
+                lowering: self.lowering,
                 owner: NumeratorOwner::Vertex(vertex.0),
                 legs: &legs,
                 reversed: false,
@@ -3421,6 +3712,11 @@ impl Generator {
     ) -> Result<Atom, GenerationError> {
         let index = feynkit_graph::symbols::hedge_index().call((hedge, 1_i64));
         let particle = self.model.particle_by_id(particle)?;
+        // An external-only particle (a BRST source) is a classical source:
+        // its leg keeps the open vertex slot and has no wavefunction.
+        if particle.is_external_only() {
+            return Ok(Atom::one());
+        }
         let (head, index) = match particle.spin {
             2 => {
                 let head = match (state, particle.is_antiparticle()) {
@@ -3436,7 +3732,8 @@ impl Generator {
                     ExternalState::Incoming => feynkit_graph::symbols::epsilon(),
                     ExternalState::Outgoing => feynkit_graph::symbols::epsilonbar(),
                 };
-                (head, Minkowski {}.new_rep(4).to_symbolic([index]))
+                // In the split mode the vertex slot of the leg is full.
+                (head, self.lowering.full_slot(index))
             }
             _ => return Ok(Atom::one()),
         };
@@ -3578,6 +3875,7 @@ impl Generator {
             color: particle.color,
         });
         let instantiation = NumeratorInstantiation {
+            lowering: self.lowering,
             owner: NumeratorOwner::Edge(edge),
             legs: &legs,
             reversed,
@@ -3945,11 +4243,31 @@ struct FermionSigns {
     antifermion_spin_sum_negative: bool,
 }
 
+impl FermionSigns {
+    /// The amplitude sign that the chain factors multiply to.
+    fn amplitude_negative(&self) -> bool {
+        self.internal_loop_negative
+            ^ (self.include_external_ordering && self.external_ordering_negative)
+    }
+}
+
+/// The Grassmann bookkeeping written into one diagram's overall factor.
+#[derive(Debug, Clone, Copy)]
+enum DiagramSign {
+    /// The chain factors of [`FermionSigns`].
+    Chain(FermionSigns),
+    /// One global `GrassmannSign(±1)`.
+    Wick { negative: bool },
+}
+
 struct NormalizedFermionFlow {
     #[cfg_attr(not(test), allow(dead_code))]
     graph: Graph<ColoredNode, EdgeColor>,
     reversed_edges: BTreeSet<EdgeId>,
     signs: FermionSigns,
+    /// Why the chain sign convention is undefined for this graph, if it is;
+    /// `signs` then carries no external-ordering information.
+    chain_error: Option<GenerationError>,
 }
 
 struct FermionNormalizationState<'a> {
@@ -4036,6 +4354,138 @@ fn all_incoming_particle<'model>(
         ExternalState::Incoming => Ok(particle),
         ExternalState::Outgoing => Ok(model.antiparticle(particle)?),
     }
+}
+
+/// The ends of one external Grassmann chain in the all-incoming convention.
+struct ExternalChainPair {
+    /// `(antiparticle PDG, particle PDG)`, the grouping key of the pairing.
+    pdgs: (i64, i64),
+    /// `(antiparticle leg, particle leg)`.
+    legs: (usize, usize),
+}
+
+/// The pairing of one external Grassmann chain, or why the chain has none.
+/// `legs` is sorted.
+fn external_chain_pair(
+    legs: &[usize],
+    external_nodes: &BTreeMap<usize, (usize, ExternalNode)>,
+    model: &Model,
+) -> Result<ExternalChainPair, GenerationError> {
+    let [first_leg, second_leg] = legs else {
+        return Err(GenerationError::InvalidExternalFermionLegCount {
+            legs: legs.to_vec(),
+        });
+    };
+    let first = external_nodes
+        .get(first_leg)
+        .ok_or(GenerationError::MissingExternalParticle { index: *first_leg })?;
+    let second = external_nodes
+        .get(second_leg)
+        .ok_or(GenerationError::MissingExternalParticle { index: *second_leg })?;
+    let first_particle = all_incoming_particle(&first.1, model)?;
+    let second_particle = all_incoming_particle(&second.1, model)?;
+    let (anti_leg, anti, particle_leg, particle) = match (
+        first_particle.is_grassmann_odd(),
+        first_particle.is_antiparticle(),
+        second_particle.is_grassmann_odd(),
+        second_particle.is_antiparticle(),
+    ) {
+        (true, true, true, false) => (*first_leg, first_particle, *second_leg, second_particle),
+        (true, false, true, true) => (*second_leg, second_particle, *first_leg, first_particle),
+        _ => {
+            return Err(GenerationError::InvalidExternalFermionPair {
+                legs: [*first_leg, *second_leg],
+                particles: [first_particle.pdg_code, second_particle.pdg_code],
+            });
+        }
+    };
+    Ok(ExternalChainPair {
+        pdgs: (anti.pdg_code, particle.pdg_code),
+        legs: (anti_leg, particle_leg),
+    })
+}
+
+/// The interaction vertices at which the lines of the `selected` legs do not
+/// form one chain, with the reason: more than two selected legs, or two that
+/// are both fields or both conjugate fields, so the line cannot keep its flow
+/// (as at a `zeta omega omega` source vertex). The legs are read from the
+/// vertex rule, so a graph whose stored edge orientations still need
+/// normalization is judged by its physics.
+fn chain_breaking_vertices(
+    graph: &Graph<ColoredNode, EdgeColor>,
+    model: &Model,
+    selected: impl Fn(&Particle) -> bool,
+) -> Result<BTreeMap<usize, GenerationError>, GenerationError> {
+    let mut broken = BTreeMap::new();
+    for (vertex, node) in graph.nodes().iter().enumerate() {
+        let ColoredNode::Interaction(rule) = &node.data else {
+            continue;
+        };
+        let mut legs = Vec::new();
+        for id in &model.vertex_rule_by_id(*rule)?.particles {
+            let particle = model.particle_by_id(*id)?;
+            if selected(particle) {
+                legs.push((
+                    model.particle_is_self_conjugate(*id),
+                    particle.is_antiparticle(),
+                ));
+            }
+        }
+        match legs[..] {
+            [(false, first), (false, second)] if first == second => {
+                broken.insert(vertex, GenerationError::GrassmannChainFlow { vertex });
+            }
+            _ if legs.len() > 2 => {
+                broken.insert(
+                    vertex,
+                    GenerationError::GrassmannChainBranching {
+                        vertex,
+                        degree: legs.len(),
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok(broken)
+}
+
+/// Component labels of the selected edges, which are joined through shared
+/// vertices; unselected edges get `usize::MAX`.
+fn chain_components(graph: &Graph<ColoredNode, EdgeColor>, selected: &[bool]) -> Vec<usize> {
+    fn root(parent: &mut [usize], mut node: usize) -> usize {
+        while parent[node] != node {
+            parent[node] = parent[parent[node]];
+            node = parent[node];
+        }
+        node
+    }
+    let mut parent = (0..graph.nodes().len()).collect::<Vec<_>>();
+    for (edge, data) in graph.edges().iter().enumerate() {
+        if selected[edge] {
+            let left = root(&mut parent, data.vertices.0);
+            let right = root(&mut parent, data.vertices.1);
+            parent[left] = right;
+        }
+    }
+    graph
+        .edges()
+        .iter()
+        .enumerate()
+        .map(|(edge, data)| {
+            if selected[edge] {
+                root(&mut parent, data.vertices.0)
+            } else {
+                usize::MAX
+            }
+        })
+        .collect()
+}
+
+/// A line with fermion flow: an even-UFO-spin field that is not a ghost. This
+/// includes commuting spinor sources, which still need u/v-type chains.
+fn is_spinor_line(particle: &Particle) -> bool {
+    particle.is_fermion() && !particle.is_ghost()
 }
 
 fn permutation_is_odd(values: &[usize]) -> bool {
@@ -4129,6 +4579,17 @@ impl InteractionSignatures {
                     if required.iter().any(|(name, (_, maximum))|
                         maximum.is_some_and(|maximum| orders.get(name).copied().unwrap_or(0) > maximum)))
             }) {
+                continue;
+            }
+            // Likewise for the total loop order (every graph has at least the
+            // minimum loop count) and for roles excluded by their count.
+            if options.total_loop_order().is_some_and(|total| {
+                rule.loop_order as usize + *options.loop_count().start() > *total.end()
+            }) || options
+                .role_counts()
+                .and_then(|counts| counts.get(&rule.role))
+                .is_some_and(|(_, maximum)| *maximum == Some(0))
+            {
                 continue;
             }
             let mut signature = Vec::new();
@@ -4817,31 +5278,92 @@ impl ResolvedProcess {
     // the orientation of its first external edge and all following edges are
     // oriented consistently with it. Purely virtual loops start from their
     // first edge in canonical edge order.
+    //
+    // Chains are the components of the fermion, ghost and Grassmann-odd
+    // lines. A component in which a vertex has more than two such legs (a
+    // ghost-fermion-antifermion insertion, a BRST-source vertex) is followed
+    // on its spinor lines only: those still form non-branching chains, while
+    // its other lines keep their canonical orientation. The chain sign
+    // (external pairing) is then undefined and reported in `chain_error`;
+    // more than two spinor legs at one vertex remains an error.
     fn normalize_fermion_flows(
         &self,
         graph: &Graph<ColoredNode, EdgeColor>,
         model: &Model,
     ) -> Result<NormalizedFermionFlow, GenerationError> {
-        let mut adjacency = vec![Vec::new(); graph.nodes().len()];
-        let mut degrees = vec![0; graph.nodes().len()];
+        let node_count = graph.nodes().len();
+        let mut chain_edge = vec![false; graph.edges().len()];
+        let mut spinor_edge = vec![false; graph.edges().len()];
+        let mut spinor_degrees = vec![0; node_count];
         for (edge_id, edge) in graph.edges().iter().enumerate() {
             let particle = model.particle_by_id(edge.data.particle)?;
-            if !(particle.is_fermion() || particle.is_ghost()) {
+            spinor_edge[edge_id] = is_spinor_line(particle);
+            chain_edge[edge_id] =
+                particle.is_fermion() || particle.is_ghost() || particle.is_grassmann_odd();
+            if !chain_edge[edge_id] {
+                continue;
+            }
+            // A self-loop contributes degree two.
+            for vertex in [edge.vertices.0, edge.vertices.1] {
+                spinor_degrees[vertex] += usize::from(spinor_edge[edge_id]);
+            }
+        }
+        for (vertex, degree) in spinor_degrees.iter().copied().enumerate() {
+            if degree > 2 {
+                return Err(GenerationError::UnsupportedFermionBranching { vertex, degree });
+            }
+        }
+        // A component is one chain only if no vertex has more than two of
+        // its legs and the line keeps its flow through every vertex (a field
+        // and a conjugate field, as in psibar psi). Otherwise follow only its
+        // spinor lines; a spinor line that breaks its flow is not followed.
+        let chain_leg = |particle: &Particle| {
+            particle.is_fermion() || particle.is_ghost() || particle.is_grassmann_odd()
+        };
+        let broken = chain_breaking_vertices(graph, model, chain_leg)?;
+        let mut broken_vertices = broken.keys().copied().collect::<Vec<_>>();
+        let mut chain_error = broken.into_values().next();
+        let no_edge = vec![false; chain_edge.len()];
+        for candidate in [&spinor_edge, &no_edge] {
+            if broken_vertices.is_empty() {
+                break;
+            }
+            let component = chain_components(graph, &chain_edge);
+            let affected = broken_vertices
+                .iter()
+                .filter_map(|vertex| {
+                    graph.nodes()[*vertex]
+                        .edges
+                        .iter()
+                        .find(|edge| chain_edge[**edge])
+                        .map(|edge| component[*edge])
+                })
+                .collect::<BTreeSet<_>>();
+            for (edge_id, chain) in chain_edge.iter_mut().enumerate() {
+                if *chain && affected.contains(&component[edge_id]) {
+                    *chain = candidate[edge_id];
+                }
+            }
+            broken_vertices = chain_breaking_vertices(graph, model, is_spinor_line)?
+                .into_keys()
+                .filter(|vertex| {
+                    graph.nodes()[*vertex]
+                        .edges
+                        .iter()
+                        .any(|edge| chain_edge[*edge])
+                })
+                .collect();
+        }
+
+        let mut adjacency = vec![Vec::new(); node_count];
+        for (edge_id, edge) in graph.edges().iter().enumerate() {
+            if !chain_edge[edge_id] {
                 continue;
             }
             let (left, right) = edge.vertices;
             adjacency[left].push((edge_id, right));
-            if left == right {
-                degrees[left] += 2;
-            } else {
+            if left != right {
                 adjacency[right].push((edge_id, left));
-                degrees[left] += 1;
-                degrees[right] += 1;
-            }
-        }
-        for (vertex, degree) in degrees.iter().copied().enumerate() {
-            if degree > 2 {
-                return Err(GenerationError::UnsupportedFermionBranching { vertex, degree });
             }
         }
 
@@ -4886,57 +5408,30 @@ impl ResolvedProcess {
                 model,
                 false,
             )?;
-            let legs = legs.into_iter().collect::<Vec<_>>();
             // Both spinor and ghost chains anticommute. Ghosts therefore
             // enter external permutation signs even though their scalar
             // propagators do not contribute antifermion spin sums.
-            if !model
-                .particle_by_id(external.particle)?
-                .is_anticommutating()
+            if chain_error.is_some() || !model.particle_by_id(external.particle)?.is_grassmann_odd()
             {
                 continue;
             }
-            let [first_leg, second_leg] = legs.as_slice() else {
-                return Err(GenerationError::InvalidExternalFermionLegCount { legs });
-            };
-            let first = external_nodes
-                .get(first_leg)
-                .ok_or(GenerationError::MissingExternalParticle { index: *first_leg })?;
-            let second = external_nodes
-                .get(second_leg)
-                .ok_or(GenerationError::MissingExternalParticle { index: *second_leg })?;
-            let first_particle = all_incoming_particle(&first.1, model)?;
-            let second_particle = all_incoming_particle(&second.1, model)?;
-            let (anti_leg, anti, particle_leg, particle) = match (
-                first_particle.is_anticommutating(),
-                first_particle.is_antiparticle(),
-                second_particle.is_anticommutating(),
-                second_particle.is_antiparticle(),
-            ) {
-                (true, true, true, false) => {
-                    (*first_leg, first_particle, *second_leg, second_particle)
+            let legs = legs.into_iter().collect::<Vec<_>>();
+            match external_chain_pair(&legs, &external_nodes, model) {
+                Ok(pair) => {
+                    pairings.entry(pair.pdgs).or_default().push(pair.legs);
+                    line_pairings.push((legs[0], legs[1]));
                 }
-                (true, false, true, true) => {
-                    (*second_leg, second_particle, *first_leg, first_particle)
-                }
-                _ => {
-                    return Err(GenerationError::InvalidExternalFermionPair {
-                        legs: [*first_leg, *second_leg],
-                        particles: [first_particle.pdg_code, second_particle.pdg_code],
-                    });
-                }
-            };
-            pairings
-                .entry((anti.pdg_code, particle.pdg_code))
-                .or_default()
-                .push((anti_leg, particle_leg));
-            line_pairings.push((*first_leg, *second_leg));
+                Err(error) => chain_error = Some(error),
+            }
         }
-        for edge_id in 0..graph.edges().len() {
-            let particle = model.particle_by_id(graph.edges()[edge_id].data.particle)?;
-            if (particle.is_fermion() || particle.is_ghost())
-                && !normalization.visited_edges[edge_id]
-            {
+        if self.generation_type == GenerationType::CrossSection
+            && let Some(error) = chain_error
+        {
+            // Sewing forward graphs relies on the chain pairing.
+            return Err(error);
+        }
+        for (edge_id, chain) in chain_edge.iter().enumerate() {
+            if *chain && !normalization.visited_edges[edge_id] {
                 normalize_fermion_component(
                     graph,
                     edge_id,
@@ -4964,7 +5459,7 @@ impl ResolvedProcess {
                     (ColoredNode::Interaction(_), ColoredNode::Interaction(_))
                 )
                 && particle.is_antiparticle()
-                && !(particle.is_fermion() || particle.is_ghost());
+                && !chain_edge[edge_id];
             let (left, right) = normalized_vertices[edge_id].unwrap_or({
                 if canonicalize_virtual_antiparticle {
                     (edge.vertices.1, edge.vertices.0)
@@ -5027,6 +5522,7 @@ impl ResolvedProcess {
                 include_antifermion_spin_sum: self.generation_type == GenerationType::CrossSection,
                 antifermion_spin_sum_negative,
             },
+            chain_error,
         })
     }
 
@@ -5043,7 +5539,7 @@ impl ResolvedProcess {
             connect(left, right);
         }
         for (index, particle) in self.incoming.iter().enumerate() {
-            if particle.is_anticommutating() {
+            if particle.is_grassmann_odd() {
                 connect(index, self.incoming.len() + index);
             }
         }
@@ -7136,6 +7632,7 @@ mod tests {
             },
         ];
         let localized = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Edge(internal_edge),
             legs: &legs,
             reversed: used_antiparticle_fallback,
@@ -7351,6 +7848,7 @@ mod tests {
                 color: 1,
             });
             NumeratorInstantiation {
+                lowering: LorentzLowering::default(),
                 owner: NumeratorOwner::Edge(0),
                 legs: &legs,
                 reversed: false,
@@ -7481,6 +7979,7 @@ mod tests {
         let generator = Generator::new(model.clone());
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs[..3],
             reversed: false,
@@ -7508,6 +8007,7 @@ mod tests {
         let generator = Generator::new(model.clone());
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs[..3],
             reversed: false,
@@ -7532,6 +8032,7 @@ mod tests {
     fn lowers_ufo_lorentz_tensors_to_spenso_structures() {
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs,
             reversed: false,
@@ -7574,6 +8075,7 @@ mod tests {
 
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Edge(30),
             legs: &legs[2..],
             reversed: false,
@@ -7631,6 +8133,7 @@ mod tests {
             leg.spin = 3;
         }
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs,
             reversed: false,
@@ -7727,6 +8230,7 @@ mod tests {
             color: 1,
         });
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs,
             reversed: false,
@@ -7770,6 +8274,7 @@ mod tests {
     fn lowers_ufo_charge_conjugation_and_rejects_invalid_arity() {
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs,
             reversed: false,
@@ -7806,6 +8311,7 @@ mod tests {
     fn lowers_ufo_color_tensors_with_dual_representations() {
         let legs = tensor_test_legs();
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(7),
             legs: &legs,
             reversed: false,
@@ -7841,6 +8347,7 @@ mod tests {
             },
         ];
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Edge(5),
             legs: &legs,
             reversed: false,
@@ -7891,6 +8398,7 @@ mod tests {
             color: 8,
         });
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(0),
             legs: &legs,
             reversed: false,
@@ -7931,6 +8439,7 @@ mod tests {
         );
         legs[0].color = 3;
         let incompatible = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(0),
             legs: &legs,
             reversed: false,
@@ -7968,6 +8477,7 @@ mod tests {
                 color,
             });
             let instantiation = NumeratorInstantiation {
+                lowering: LorentzLowering::default(),
                 owner: NumeratorOwner::Vertex(0),
                 legs: &legs,
                 reversed: false,
@@ -8021,6 +8531,7 @@ mod tests {
             assert_eq!(sum, Atom::num(2) * tensor);
         }
         let closed = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(3),
             legs: &[],
             reversed: false,
@@ -8060,6 +8571,7 @@ mod tests {
             color: 8,
         });
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(2),
             legs: &legs,
             reversed: false,
@@ -8115,6 +8627,7 @@ mod tests {
             },
         ];
         let instantiation = NumeratorInstantiation {
+            lowering: LorentzLowering::default(),
             owner: NumeratorOwner::Vertex(9),
             legs: &legs,
             reversed: false,

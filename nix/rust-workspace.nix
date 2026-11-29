@@ -499,7 +499,9 @@
     ];
     "feynkit-model" = [
       "crates/feynkit-model/tests/fixtures"
-      "assets/models/json/sm/sm.json"
+      "assets/models/json"
+      "crates/feynkit-generator/tests/fixtures/tt_higgs_nlo_model.json"
+      "crates/gammalooprs/src/test_resources/gammaloop_models/scalars.json"
     ];
     "feynkit-py" = [
       "crates/feynkit-model/tests/fixtures"

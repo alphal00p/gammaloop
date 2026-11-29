@@ -1,0 +1,17 @@
+{
+ "origin": "SCRATCHPAD/automation/ms27_driver/run_sm_one_family/ (stage A run of python -m hepkit_renorm sm_one_family, copied 2026-11-28)",
+ "files": {
+  "sm_one_family_tree.json": {
+   "sha256": "88d26654d8155c10fee56eb8b1cac83ca746a1ddf005a075406e732caa570cb7",
+   "bytes": 236296
+  },
+  "sm_one_family_renormalised.json": {
+   "sha256": "1f9c4e3b39ed89a5d8bdbf8224dfe4956add93773250e5a9fd3c805c774f840f",
+   "bytes": 1238690
+  },
+  "sm_one_family_store.json": {
+   "sha256": "27bb91f685e6a87bc8f8aceb998a17476d14098b539fa99e7a88a8922a347f4f",
+   "bytes": 1348864
+  }
+ }
+}
