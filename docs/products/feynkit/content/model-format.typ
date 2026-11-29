@@ -187,8 +187,21 @@ commuting spinor, the source of a scalar is an anticommuting scalar.
 `particle`. `idx(1,1)` labels the indices at the end where the particle leaves
 its source vertex, `idx(1,2)` those at the end where it enters its sink
 vertex; `P(idx(1,1))` (or `P(mu)`) is the line momentum along the particle
-flow. A particle without a propagator of its own uses its antiparticle's with
-the ends exchanged. Index-space wrappers are not allowed in propagators.
+flow. `PSlash(i, j)` is the slash of the line momentum with the spinor row
+index `i` and the column index `j`: the propagator `<psi psibar>` of a fermion
+has its row at the sink end, `PSlash(idx(1,2),idx(1,1))`, and the mass term
+`Identity(idx(1,2),idx(1,1))`. The numerator includes the factor `i`; the
+denominator is the inverse propagator without `i`, for example
+`P(idx(1,1))^2 - MZ^2` (the `+i0` is implicit). A particle without a propagator
+of its own uses its antiparticle's with the ends exchanged. Index-space
+wrappers are not allowed in propagators. A massless Dirac fermion, a ghost and
+a photon in the Feynman gauge:
+
+```json
+[{"name": "f_prop", "particle": "f", "numerator": "1𝑖*PSlash(idx(1,2),idx(1,1))", "denominator": "P(idx(1,1))^2"},
+ {"name": "gh_prop", "particle": "gh", "numerator": "1𝑖", "denominator": "P(idx(1,1))^2"},
+ {"name": "A_prop", "particle": "A", "numerator": "-1𝑖*Metric(idx(1,1),idx(1,2))", "denominator": "P(idx(1,1))^2"}]
+```
 
 == Lorentz structures and index spaces
 
@@ -243,7 +256,11 @@ in Python) chooses the Spenso representation of each space:
 `d` and `dh` are the `dimension` and `hat_dimension` symbols of the
 `regularization` block. The split mode needs a version-2 model that declares
 `dimension`; a hatted slot needs `hat_dimension`, and in the default mode a
-hatted slot is an error (it has no four-dimensional value). In version-1
+hatted slot is an error (it has no four-dimensional value): a model with
+evanescent counterterms or the breaking vertex `Delta_1` generates in the
+default mode only if those rules cannot occur, for example with
+`role_counts = {"breaking": 0}` or a `vertex_veto` of the evanescent rules.
+In version-1
 files the default mode lowers exactly as before version 2 (wrappers are
 opaque functions there). In the split mode:
 - a wrapped *leg* index is contracted with a propagator or an external state
@@ -378,7 +395,9 @@ free text (`"3"`, `"3bar"`, `"8"`, `"2"`). For U(1) it is the exact charge
 `D_mu = partial_mu - i g q A_mu` with the group's coupling `g`. For the
 hypercharge this is the `Y` of `Q = T3 + Y`; the particle field `y_charge`
 keeps FeynKit's convention `Q = T3 + Y/2`, i.e. `y_charge = 2 q`. Writers
-must convert.
+must convert. Every particle entry carries its own labels: an antiparticle
+entry has the conjugate representation (for example `"3bar"`, and the negated
+U(1) charge). This is not checked.
 
 A `multiplet` `{"name", "components"}` places the particle in a multiplet
 written in components: `components` maps a declared group name, or
@@ -620,14 +639,21 @@ it in Rust and Python. Diagram generation uses the declarations as follows.
   differ from it; where they agree (every standard model) the chain factors
   are kept. The generation option `grassmann_signs` (`"auto"`, `"wick"`,
   `"chain"`) and `grassmann_leg_order` (the order of the external legs, as
-  process leg indices) select the convention explicitly; see the generator's
-  `GrassmannSignMode`. A diagram with more than one Grassmann-odd vertex (two
+  process leg indices: incoming legs first, then outgoing, from 0) select the
+  convention explicitly; see the generator's `GrassmannSignMode`. For the
+  vertex function `Gamma_(Phi_1 ... Phi_n)` give the legs in the order of the
+  fields `Phi_k`, where an outgoing particle stands for the incoming field of
+  its antiparticle: for `Gamma_(gh psibar psi)` with the process
+  `(gh, psi) -> psi` the order is `[0, 2, 1]`. A diagram with more than one
+  Grassmann-odd vertex (two
   breaking insertions) is rejected, because its sign depends on the order of
   the insertions. Cross sections keep the chain factors.
 - *External-only particles.* A particle with `propagating: false` never
   appears on an internal line, its external legs carry no wavefunction (the
   vertex slot stays open), and vertex rules whose external-only legs cannot
-  all be external legs of the process are removed before enumeration.
+  all be external legs of the process are removed before enumeration. This
+  holds for version-1 models too (for example UFO models with non-propagating
+  auxiliary fields); generators before version 2 ignored the flag.
 - *Vertex bound.* Without an explicit `max_vertices`, one- and two-point
   vertices (two-point counterterms, source vertices) get the exact bound
   `2L - 2 + E + 2 N_1 + N_2` of Euler's formula, with `N_1`, `N_2` bounded by
