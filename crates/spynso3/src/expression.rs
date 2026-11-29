@@ -2383,6 +2383,11 @@ impl TensorExpression {
     ///     With reduced output, expand three compatible four-dimensional gammas
     ///     in a gamma5/epsilon basis; defaults to False. This can introduce sums
     ///     and epsilon tensors, but does not enable epsilon identities.
+    /// gamma_anticommuting_gamma5_pairs : bool, optional
+    ///     In a trace with two gamma5, let gamma5 anticommute with gammas of any
+    ///     Lorentz dimension before the pair cancels; defaults to False. This is
+    ///     naive dimensional regularization for traces with an even number of
+    ///     gamma5. By default gamma5 only moves through four-dimensional gammas.
     /// color_evaluate_traces : bool, optional
     ///     Evaluate supported closed color traces; defaults to True. False retains
     ///     unevaluated traces, but enabled Fierz identities may still join or change
@@ -2535,7 +2540,7 @@ impl TensorExpression {
     /// >>> assert pending.reduction_status == sp.ReductionStatus.Capped
     /// >>> assert pending == cycle
     /// >>> assert pending.simplify_algebra(**structural).to_expression() == 3
-    #[pyo3(signature=(*, gamma=true, color=true, epsilon=false, contract="fully", representations=None, collect_coefficients=true, gamma_output=None, gamma_ordering=None, gamma_evaluate_traces=None, gamma0=None, gamma_conjugate=None, gamma_expand_three_gamma_epsilon=None, color_evaluate_traces=None, color_expand_fierz=None, color_substitute_cof_dimension_invariants=None, max_steps_per_domain=None))]
+    #[pyo3(signature=(*, gamma=true, color=true, epsilon=false, contract="fully", representations=None, collect_coefficients=true, gamma_output=None, gamma_ordering=None, gamma_evaluate_traces=None, gamma0=None, gamma_conjugate=None, gamma_expand_three_gamma_epsilon=None, gamma_anticommuting_gamma5_pairs=None, color_evaluate_traces=None, color_expand_fierz=None, color_substitute_cof_dimension_invariants=None, max_steps_per_domain=None))]
     #[allow(clippy::too_many_arguments)]
     fn simplify_algebra(
         &self,
@@ -2556,6 +2561,7 @@ impl TensorExpression {
         gamma0: Option<bool>,
         gamma_conjugate: Option<bool>,
         gamma_expand_three_gamma_epsilon: Option<bool>,
+        gamma_anticommuting_gamma5_pairs: Option<bool>,
         color_evaluate_traces: Option<bool>,
         color_expand_fierz: Option<bool>,
         color_substitute_cof_dimension_invariants: Option<bool>,
@@ -2574,6 +2580,7 @@ impl TensorExpression {
             gamma0,
             gamma_conjugate,
             gamma_expand_three_gamma_epsilon,
+            gamma_anticommuting_gamma5_pairs,
             color_evaluate_traces,
             color_expand_fierz,
             color_substitute_cof_dimension_invariants,

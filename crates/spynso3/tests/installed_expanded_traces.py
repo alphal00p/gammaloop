@@ -29,6 +29,7 @@ class ExpandedTraceTests(unittest.TestCase):
             "gamma0": False,
             "gamma_conjugate": False,
             "gamma_expand_three_gamma_epsilon": False,
+            "gamma_anticommuting_gamma5_pairs": False,
         }
         with self.assertRaises(TypeError):
             self.trace_word(4, ["a", "b"]).simplify_algebra(

@@ -425,6 +425,7 @@ class FactorizedContractionTests(unittest.TestCase):
                     "gamma0": False,
                     "gamma_conjugate": False,
                     "gamma_expand_three_gamma_epsilon": False,
+                    "gamma_anticommuting_gamma5_pairs": False,
                 },
             ),
             (

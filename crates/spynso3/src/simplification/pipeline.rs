@@ -43,6 +43,7 @@ pub(crate) fn algebra_settings(
     gamma0: Option<bool>,
     gamma_conjugate: Option<bool>,
     gamma_expand_three_gamma_epsilon: Option<bool>,
+    gamma_anticommuting_gamma5_pairs: Option<bool>,
     color_evaluate_traces: Option<bool>,
     color_expand_fierz: Option<bool>,
     color_substitute_cof_dimension_invariants: Option<bool>,
@@ -83,6 +84,10 @@ pub(crate) fn algebra_settings(
                 (
                     "gamma_expand_three_gamma_epsilon",
                     gamma_expand_three_gamma_epsilon.is_some(),
+                ),
+                (
+                    "gamma_anticommuting_gamma5_pairs",
+                    gamma_anticommuting_gamma5_pairs.is_some(),
                 ),
             ],
         ),
@@ -147,6 +152,9 @@ pub(crate) fn algebra_settings(
     }
     if let Some(value) = gamma_expand_three_gamma_epsilon {
         gamma_settings.expand_three_gamma_epsilon = value;
+    }
+    if let Some(value) = gamma_anticommuting_gamma5_pairs {
+        gamma_settings.anticommute_gamma5_pairs_in_any_dimension = value;
     }
     let mut color_settings = ColorSimplifySettings::default();
     if let Some(value) = color_evaluate_traces {
