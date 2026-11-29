@@ -3213,6 +3213,13 @@ pub struct Vakint {
     /// vk5l WP4: the p master catalogue that finalizes five-loop p-integrals
     /// (`set_p_master_catalogue`); none by default (decision Q3: Retain only).
     p_master_catalogue: Option<Arc<p_integral::PMasterCatalogue>>,
+    /// The p-integral route's fail-closed guard (owner 2026-11-29: "we only
+    /// go through p-integrals! vacuum never needed"): when set
+    /// ([`Self::forbid_vacuum_data`]), no vacuum data is ever read. Loading
+    /// external vacuum data is refused, and every consumer of the RustRed
+    /// vacuum data (masters, constants, IBP packs, numerical evaluation) is
+    /// refused instead of falling back to the vendored data. Shared by clones.
+    vacuum_data_forbidden: bool,
     /// vk5l WP4: whether five-loop p results use the default catalogue when
     /// none is set ([`Vakint::disable_default_p_master_catalogue`]).
     p_master_catalogue_default: bool,
@@ -5959,6 +5966,7 @@ impl Vakint {
             p_library: None,
             p_master_catalogue: None,
             p_master_catalogue_default: true,
+            vacuum_data_forbidden: false,
         })
     }
 

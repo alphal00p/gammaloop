@@ -63,6 +63,10 @@ pub enum GenerationError {
     Amplitude(#[from] Box<feynkit_amplitude::AmplitudeError>),
     #[error("generation was cancelled; cannot construct a complete amplitude")]
     IncompleteAmplitude,
+    #[error("streaming generation (diagram_sink) cannot honour {0}; collect the diagrams instead")]
+    UnsupportedStreaming(&'static str),
+    #[error("the diagram sink failed on diagram {index}: {message}")]
+    DiagramSink { index: usize, message: String },
     #[error(transparent)]
     Model(#[from] ModelError),
     #[error(transparent)]
@@ -1511,6 +1515,11 @@ impl Generator {
             .resolve_selectors(&self.model)?;
         let options = &options;
         self.validate_options(generation_type, options)?;
+        if options.streams_diagrams()
+            && let Some(conflict) = options.streaming_conflict(generation_type)
+        {
+            return Err(GenerationError::UnsupportedStreaming(conflict));
+        }
         process.validate_covariant_cut_filters(&self.model, options, generation_type)?;
         let expanded_process = process.clone().with_final_state_alternatives(
             process.covariant_cut_states(&self.model, generation_type)?,
@@ -1739,6 +1748,79 @@ impl Generator {
                 interaction_assignment_count,
                 Some(interaction_assignment_count),
             );
+        }
+        // Streaming (`GenerationOptions::diagram_sink`): construct every diagram,
+        // hand it to the sink and drop it. Grouping is `None` (refused otherwise),
+        // so the comparison graph equals the representative and the diagram equals
+        // the collecting path's final diagram up to its name.
+        if let Some(sink) = &options.diagram_sink {
+            let total = diagram_inputs.len();
+            options.report_progress("numerators", 0, Some(total));
+            let width = total.saturating_sub(1).to_string().len();
+            let streamed = std::sync::atomic::AtomicUsize::new(0);
+            let stream =
+                |(index, (comparison, _representative, grassmann_loop_count, signs, _)): (
+                    usize,
+                    (
+                        ColoredTopology,
+                        ColoredTopology,
+                        usize,
+                        FermionSigns,
+                        BTreeSet<EdgeId>,
+                    ),
+                )| {
+                    if options.cancellation_requested() {
+                        return Ok::<_, GenerationError>(());
+                    }
+                    let name = format!("{}{index:0width$}", options.graph_prefix);
+                    let signs = FermionSigns {
+                        internal_loop_negative: grassmann_loop_count % 2 == 1,
+                        ..signs
+                    };
+                    let diagram =
+                        self.to_diagram(name, generation_type, comparison, signs, options)?;
+                    sink(index, diagram)
+                        .map_err(|message| GenerationError::DiagramSink { index, message })?;
+                    let count = streamed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    options.report_progress("numerators", count, Some(total));
+                    Ok(())
+                };
+            #[cfg(target_arch = "wasm32")]
+            let outcome = diagram_inputs.into_iter().enumerate().try_for_each(stream);
+            #[cfg(not(target_arch = "wasm32"))]
+            let outcome = if let Some(pool) = &pool {
+                pool.install(|| {
+                    diagram_inputs
+                        .into_par_iter()
+                        .enumerate()
+                        .try_for_each(stream)
+                })
+            } else {
+                diagram_inputs.into_iter().enumerate().try_for_each(stream)
+            };
+            outcome?;
+            if options.cancellation_requested() {
+                completed = false;
+            }
+            let retained_count = streamed.into_inner();
+            options.report_progress(
+                if completed { "complete" } else { "cancelled" },
+                retained_count,
+                Some(retained_count),
+            );
+            return Ok(GenerationResult {
+                report: GenerationReport {
+                    topology_count,
+                    interaction_assignment_count,
+                    retained_count,
+                    zero_numerator_count: 0,
+                    completed,
+                    orientation_zero_count: 0,
+                    orientation_test_skipped: 0,
+                },
+                diagrams: Vec::new(),
+                groups: Vec::new(),
+            });
         }
         let total = diagram_inputs.len();
         options.report_progress("numerators", 0, Some(total));
@@ -9170,4 +9252,6 @@ mod tests {
 
         include!("reversed-propagator-tests.rs");
     }
+
+    include!("streaming-tests.rs");
 }
