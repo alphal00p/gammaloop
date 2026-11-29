@@ -482,19 +482,41 @@ impl BmhvSpaces {
                     ));
                 }
             }
-            // The partner may sit inside a nested sum: distribute this product.
-            if factors.len() > 1
-                && factors
-                    .iter()
-                    .any(|other| matches!(other, AtomView::Add(_)) && Self::contains(*other, full))
-            {
-                let product = factors
-                    .iter()
-                    .fold(Atom::one(), |acc, factor| acc * *factor);
-                return Some(product.expand());
-            }
+        }
+        // An embedding and its partner in different factors of this product, at
+        // least one of them inside a nested sum: distribute the product so that
+        // they meet in one term.
+        if factors.len() > 1 && self.embedding_meets_across_sum(factors) {
+            let product = factors
+                .iter()
+                .fold(Atom::one(), |acc, factor| acc * *factor);
+            return Some(product.expand());
         }
         None
+    }
+
+    /// Whether the full slot of an embedding inside one factor occurs in another
+    /// factor, one of the two being a sum.
+    fn embedding_meets_across_sum(&self, factors: &[AtomView<'_>]) -> bool {
+        let mut slots = Vec::new();
+        for (position, factor) in factors.iter().enumerate() {
+            factor.visitor(&mut |node| {
+                if let Some((_, full, _)) = self.embedding_parts(node)
+                    && let Some((Some(LorentzSpace::Full), _)) = self.slot_parts(full)
+                {
+                    slots.push((position, full.to_owned()));
+                }
+                true
+            });
+        }
+        slots.iter().any(|(position, full)| {
+            factors.iter().enumerate().any(|(other, factor)| {
+                other != *position
+                    && (matches!(factor, AtomView::Add(_))
+                        || matches!(factors[*position], AtomView::Add(_)))
+                    && Self::contains(*factor, full.as_view())
+            })
+        })
     }
 
     /// The product of `factors` with the factors at `positions` replaced by `rewritten`.
@@ -865,6 +887,8 @@ impl BmhvSpaces {
         &self,
         tensor: &SymbolicTensor<PartialStructure>,
     ) -> Result<SymbolicTensor<PartialStructure>, BmhvError> {
+        // Embeddings in their canonical forms first.
+        let tensor = &self.apply_tensor_rules(tensor)?;
         // Per expanded term (a product of sums repeats a free index once per
         // term): a term with a hatted external object vanishes, whatever else
         // it contains; a remaining summed full or hatted index is refused.
@@ -925,10 +949,15 @@ impl BmhvSpaces {
                 dimension.to_owned()
             }
         })?;
-        // PiBar is now the identity of the barred space.
+        // PiBar is now the identity of the barred space: a metric, or the
+        // component of the barred vector its second port holds.
         let identified = mapped.expression.replace_map(|node, _, out| {
             if let Some((LorentzSpace::Bar, first, second)) = self.embedding_parts(node) {
-                **out = ETS.metric_literal(first, second);
+                **out = if self.vector_space(second).is_some() {
+                    Self::with_last_argument(second, first.to_owned())
+                } else {
+                    ETS.metric_literal(first, second)
+                };
             }
         });
         let identified = mapped.with_identity_result(identified, None)?;

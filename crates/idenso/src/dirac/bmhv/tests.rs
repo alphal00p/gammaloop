@@ -1046,3 +1046,45 @@ fn default_scheme_is_unchanged_on_mixed_words() {
     let word = closed(vec![g(Bar, "mu"), g(Hat, "nu")]);
     assert_eq!(simplify_with(&word, &default_settings()), word);
 }
+
+#[test]
+fn embeddings_meet_their_partners_across_sums() {
+    test_initialize();
+    let g = |space, name| gamma!(slot(space, name));
+    let q = |space| gamma!(vector("q", space));
+    // A free full index of a split word meets a pure full word in another
+    // factor; minimal contraction keeps sums factored, so the embeddings must
+    // reach their partner themselves.
+    let input = simplify(&open(vec![g(Full, "mu"), gamma5!()]))
+        * closed(vec![g(Full, "mu"), q(Full), g(Full, "nu"), q(Full)]);
+    let minimal = AlgebraSettings {
+        contract: crate::tensor::AlgebraContraction::Minimal,
+        ..bmhv_settings()
+    };
+    let result = simplify_with(&input, &minimal);
+    let mut embedded = false;
+    result.visitor(&mut |node| {
+        embedded |= BmhvSpaces::new(spaces().full(), spaces().hat())
+            .unwrap()
+            .embedding_parts(node)
+            .is_some_and(|(_, full, _)| full != slot(Full, "nu").as_view());
+        true
+    });
+    assert!(!embedded, "an embedding missed its partner: {result}");
+    let full = simplify_with(&input, &bmhv_settings());
+    assert_same(&canonical(&result.expand()), &canonical(&full.expand()));
+}
+
+#[test]
+fn projection_reads_a_barred_vector_with_a_full_index_as_its_component() {
+    test_initialize();
+    let pibar = BmhvSpaces::embedding(Bar, slot(Full, "mu"), vector("p", Bar));
+    let projected = spaces()
+        .physical_projection(&SymbolicTensor::infer(pibar).unwrap())
+        .unwrap()
+        .into_expression();
+    let component = FunctionBuilder::new(vector_symbol("p"))
+        .add_arg(slot(Bar, "mu"))
+        .finish();
+    assert_same(&projected, &component);
+}
