@@ -628,9 +628,9 @@ def test_v2_schema_option(sm, brst, written, hk):
         assert model.particle("gh_G").is_ghost and model.particle("gh_G").ghost_number == 1
         assert model.regularization["scheme"] == "BMHV"
         assert any(v.role == "breaking" and v.is_evanescent for v in model.vertex_rules)
-    # format version 2: multiplets are named by their field, d = 4 - 2 eps is implied
+    # format version 2: multiplets are named by their field; d is a symbol (d = 4 - 2 eps is fixed by the format)
     assert all(set(p["multiplet"]) == {"name", "components"} for p in d["particles"])
-    assert "dimension" not in d["regularization"] and written.data["regularization"]["dimension"] == "4-2*eps"
+    assert d["regularization"]["dimension"] == "d" and written.data["regularization"]["dimension"] == "4-2*eps"
 
 
 def test_v2_schema_option_counterterms(sm, ct_store, hk):
