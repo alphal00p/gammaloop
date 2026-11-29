@@ -11,9 +11,10 @@
   metric, so ``N1`` of ghost-number-0 graphs may differ by construction (the default run checks the classes below; the
   complete run over all 253 classes is marked slow).
 
-HepKIT lowers the UFO colour structure ``T(a, i, jb)`` (``i`` the quark leg) to ``t(coad(a), cof(i), dind(cof(jb)))``,
-which Idenso's colour algebra reads with the generators in the reversed order; the comparison passes every numerator
-through :func:`extraction_support.transposed_colour` (see that function and the extraction report).
+Colour: the generated numerators are passed unchanged; the writer realises the package's generators by the
+transposed matrices and writes ``f`` with two indices exchanged (:mod:`hepkit_renorm.output`), which
+:func:`extraction_support.to_package` reads back. ``test_quark_gluon_vertex_ratio`` checks the convention against the
+textbook value.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from conftest import DATA
-from symbolica import Expression
+from symbolica import Expression, S
 
 import extraction_support as es
 from hepkit_renorm import tensors as tn
@@ -200,7 +201,7 @@ SAMPLE = [
 def test_one_family_classes(sm, hepkit, one_family, fields, ghost):
     written, families, propagators = one_family
     res = es.class_comparison(
-        sm, written, families, propagators, fields, ghost, tuples_per_class=1, reverse_colour_lines=True
+        sm, written, families, propagators, fields, ghost, tuples_per_class=1
     )
     assert res.graphs > 0 and not res.errors
     assert not res.n0_failures and not res.class_n0_failures
@@ -225,11 +226,61 @@ def test_one_family_all_classes(sm, hepkit, one_family):
                 tuple(cls.fields),
                 ghost,
                 tuples_per_class=1,
-                reverse_colour_lines=True,
             )
             if res.errors or res.n0_failures or (ghost == 1 and res.n1_failures):
                 failures.append((cls.fields, ghost, res.errors, res.n0_failures, res.n1_failures))
     assert not failures
+
+
+def _vertex_graph_ratio(hepkit, sm, written, text: str):
+    model = hepkit.Model.from_json(text)
+    if getattr(model, "schema_version", 1) != 2:
+        pytest.skip("the installed HepKIT does not read format version 2")
+    diagrams = model.process(["D", "D~"], ["G"]).generate_diagrams(
+        loops=1,
+        total_loop_order=1,
+        role_counts={"breaking": (0, 0)},
+        lorentz_spaces="split",
+        grassmann_signs="wick",
+        self_energy=None,
+        tadpoles=None,
+        zero_snails=None,
+        progress=None,
+    )
+    n0 = {}
+    for d in diagrams:
+        internal = [e.particle_name for e in d.edges if not e.is_external]
+        if not set(internal) <= {"D", "D~", "G"}:
+            continue
+        kind = "non-abelian" if internal.count("G") == 2 else "abelian"
+        assert kind not in n0
+        n0[kind] = d.extract_counterterm().n0().to_expression()
+    assert set(n0) == {"non-abelian", "abelian"}
+    ratio = n0["non-abelian"] / n0["abelian"]
+    params = wms.file_parameters(sm, written.data, written.reverse_map)
+    for c in written.data["couplings"]:
+        ratio = ratio.replace(S(f"UFO::{c['name']}"), wms.ufo_scalar(c["expression"], params))
+    return ratio.expand()
+
+
+def test_quark_gluon_vertex_ratio(sm, hepkit):
+    """The colour convention of the writer (stage C review, finding A): through the generator, Idenso and the
+    extraction, the non-abelian over the abelian one-loop graph of the ``D Dbar G`` vertex of the written tree model
+    is the textbook ``(3/2) C_A / (C_F - C_A/2) = -27`` (Feynman gauge, ``N = 3``); the standard QCD UFO model gives
+    the same through this route. Negative control: the same file with ``f`` written unexchanged (the earlier
+    writer) gives ``+27``."""
+    import re
+
+    from hepkit_renorm.brst import BRST
+    from hepkit_renorm.orders import feynman_gauge
+    from hepkit_renorm.output import WriterOptions, tree_model
+
+    tree = tree_model(sm, WriterOptions(schema="v2", substitutions=feynman_gauge(sm)), brst=BRST(sm))
+    text = tree.json_string(None)
+    assert _vertex_graph_ratio(hepkit, sm, tree, text) == Expression.num(-27)
+    unexchanged = re.sub(r"f\(([^,()]+),([^,()]+),([^,()]+)\)", r"f(\1,\3,\2)", text)
+    assert unexchanged != text
+    assert _vertex_graph_ratio(hepkit, sm, tree, unexchanged) == Expression.num(27)
 
 
 def test_requests_beyond_one_loop_are_refused(hepkit):

@@ -181,8 +181,9 @@ def ufo_structure(text: str, kind: str, labels: _Labels) -> Expression:
             if kind == "colour":
                 if name == "T":
                     value = value * tn.T(col(args[0], "adjoint"), col(args[2], "fund"), col(args[1], "fund"))
-                elif name == "f":
-                    value = value * tn.f(*(col(a, "adjoint") for a in args))
+                elif name == "f":  # written f(a, b, c) = the package's f(a, c, b) (output module docstring)
+                    a, b, c = (col(x, "adjoint") for x in args)
+                    value = value * tn.f(a, c, b)
                 elif name == "d":
                     value = value * tn.dsym(*(col(a, "adjoint") for a in args))
                 elif name == "Identity":
@@ -316,8 +317,8 @@ def lowered_vertex(
                 value = value * (tn.g(*labs) if resolved[0][0] == "lorentz" else tn.delta(*labs))
             elif name == "t":
                 value = value * tn.T(labs[0], labs[2], labs[1])
-            elif name == "f":
-                value = value * tn.f(*labs)
+            elif name == "f":  # Idenso's f = the UFO f = the package's f with two indices exchanged
+                value = value * tn.f(labs[0], labs[2], labs[1])
             elif name == "epsilon":
                 value = value * IDENSO_EPSILON * tn.I * tn.eps(*labs)
             elif name == "PiBar":

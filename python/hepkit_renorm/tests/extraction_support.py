@@ -154,19 +154,6 @@ def explicit_indices(expr: Expression) -> Expression:
     return out
 
 
-def transposed_colour(numerator: Expression) -> Expression:
-    """Every fundamental colour line of a generated numerator reversed: ``t(a, cof(i), dind(cof(j)))`` ->
-    ``t(a, cof(j), dind(cof(i)))`` and ``g(cof(i), dind(cof(j)))`` -> ``g(cof(j), dind(cof(i)))``. HepKIT lowers
-    the UFO structure ``T(a, i, jb)`` (``i`` the quark leg) to ``t(coad(a), cof(i), dind(cof(jb)))``, which Idenso
-    reads as the matrix element ``(T^a)_(i, jb)``, while the model (and this package) mean ``(T^a)_(jb, i)``;
-    reversing every line restores the physical order of the generators, which matters wherever Idenso combines
-    them with a structure constant ``f`` (the relative sign of ``f T T``). See the extraction report."""
-    t, g, cof, dind = S("spenso::t"), S("spenso::g"), S("spenso::cof"), S("spenso::dind")
-    a_, n_, i_, j_ = S("es_a_", "es_n_", "es_i_", "es_j_")
-    swapped = numerator.replace(t(a_, cof(n_, i_), dind(cof(n_, j_))), t(a_, cof(n_, j_), dind(cof(n_, i_))))
-    return swapped.replace(g(cof(n_, i_), dind(cof(n_, j_))), g(cof(n_, j_), dind(cof(n_, i_))))
-
-
 @dataclass
 class DiagramLegs:
     """The external data of a generated diagram: half-edge id -> leg number, external edge id -> (leg, sign)."""
@@ -183,11 +170,10 @@ class DiagramLegs:
         return cls(hedge_leg, edge_momentum)
 
 
-def to_package(
-    expr: Expression, labels, legs: DiagramLegs, couplings: Mapping[str, Expression], *, reversed_colour: bool = False
-) -> Expression:
-    """An extraction coefficient (Spenso vocabulary of the diagram) as a package expression; ``reversed_colour``
-    reads the generators of a numerator passed through :func:`transposed_colour`."""
+def to_package(expr: Expression, labels, legs: DiagramLegs, couplings: Mapping[str, Expression]) -> Expression:
+    """An extraction coefficient (Spenso vocabulary of the diagram) as a package expression. Colour: Idenso's
+    ``t(a, i, j)`` is the package's ``T(a, j, i)`` and its ``f(a, b, c)`` the package's ``f(a, c, b)`` (the writer's
+    convention, :mod:`hepkit_renorm.output`)."""
     from symbolica.community.tensor import TensorExpression
 
     expr = symmetric_colour_traces(expr)
@@ -256,11 +242,9 @@ def to_package(
             elif name == "g":
                 value = value * (tn.g(*labs) if resolved[0][0] == "lorentz" else tn.delta(*labs))
             elif name == "t":
-                value = value * (
-                    tn.T(labs[0], labs[1], labs[2]) if reversed_colour else tn.T(labs[0], labs[2], labs[1])
-                )
+                value = value * tn.T(labs[0], labs[2], labs[1])
             elif name == "f":
-                value = value * tn.f(*labs)
+                value = value * tn.f(labs[0], labs[2], labs[1])
             elif name == "epsilon":
                 value = (
                     value
@@ -329,7 +313,6 @@ def class_comparison(
     samples: int = 2,
     processes: int = 1,
     prepared_cache=None,
-    reverse_colour_lines: bool = False,
     tuples=None,
 ) -> ClassResult:
     """Both back-ends on the one-loop graphs of one class (module docstring), on the given external component
@@ -367,7 +350,6 @@ def class_comparison(
         samples,
         processes,
         prepared,
-        reverse_colour_lines,
         couplings,
         keys,
         fp6,
@@ -407,7 +389,6 @@ def _compare(
     samples,
     processes,
     prepared,
-    reverse_colour_lines,
     couplings,
     keys,
     fp6,
@@ -457,11 +438,7 @@ def _compare(
             res.diagrams += 1
             t0 = time.perf_counter()
             try:
-                if reverse_colour_lines:
-                    numerator = transposed_colour(d.numerator_expression().to_expression())
-                    lau = d.extract_counterterm(numerator=numerator)
-                else:
-                    lau = d.extract_counterterm()
+                lau = d.extract_counterterm()
             except Exception as error:  # reported, not hidden
                 res.errors.append((tuple(tup), top.key, repr(error)))
                 continue
@@ -470,10 +447,8 @@ def _compare(
             if not lau.poles_independent_of(S("feynkit_counterterm::mUV")):
                 res.errors.append((tuple(tup), top.key, "a pole depends on the auxiliary mass"))
             dl = DiagramLegs.of(d, idx)
-            n0 = to_package(lau.n0().to_expression(), labels[6], dl, couplings, reversed_colour=reverse_colour_lines)
-            n1 = to_package(
-                lau.n1(projected=True).to_expression(), labels[4], dl, couplings, reversed_colour=reverse_colour_lines
-            )
+            n0 = to_package(lau.n0().to_expression(), labels[6], dl, couplings)
+            n1 = to_package(lau.n1(projected=True).to_expression(), labels[4], dl, couplings)
             v0 = fp6.evaluate(wms.numeric(n0), smp[6][1]) if n0 != Expression.num(0) else 0
             v1 = fp4.evaluate(wms.numeric(n1), smp[4][1]) if n1 != Expression.num(0) else 0
             res.translation_seconds += time.perf_counter() - t1

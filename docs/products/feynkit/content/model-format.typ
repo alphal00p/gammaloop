@@ -318,7 +318,13 @@ with one row per colour structure and one column per Lorentz structure, each
 entry a coupling name or null. The vertex is
 `sum_(c, l) couplings[c][l] * color_structures[c] * lorentz_structures[l]`,
 with all momenta incoming; it is the Feynman rule, `i` times the vertex
-function (see "Conventions of stored counterterms").
+function (see "Conventions of stored counterterms"). Colour structures follow
+UFO: `T(a, i, jb)` is the matrix element `(T^a)_(i jb)` with `i` the leg of the
+fundamental representation (the quark) and `jb` that of the antifundamental,
+`f` and `d` the structure constants and the symmetric tensor of these
+generators (`[T^a, T^b] = i f^(a b c) T^c`), `Identity` the Kronecker delta. A
+writer whose generators are the transposed matrices writes `f(a, c, b)` for its
+`f(a, b, c)` (the counterterm-extraction page explains why).
 
 #table(
   columns: (1.3fr, 1.3fr, .8fr, 3fr),

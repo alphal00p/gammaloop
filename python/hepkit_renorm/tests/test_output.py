@@ -18,6 +18,7 @@ from __future__ import annotations
 import itertools
 import json
 from collections import Counter
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -83,10 +84,13 @@ def ufo_expression(text: str) -> Expression:
 class UfoConverter:
     """Independent reader of the UFO strings: ``idx(1,k)`` / positive colour indices -> labels of leg ``k``,
     ``dummy(n)`` / negative colour indices -> fresh labels, ``bmhv::bar(x)`` / ``bmhv::hat(x)`` -> every occurrence
-    of ``x`` projected (gammabar, gbar, p.gbar; gammahat, ghat, p.ghat), ``P(x)`` -> ``p(0, x)``."""
+    of ``x`` projected (gammabar, gbar, p.gbar; gammahat, ghat, p.ghat), ``P(x)`` -> ``p(0, x)``. ``f_exchanged``:
+    ``f(a, b, c)`` is the package's ``f(a, c, b)`` (the writer's colour convention); the hand-written model of the
+    report writes the package's ``f`` unexchanged."""
 
-    def __init__(self, sm, legs, params, colour_factor="G"):
+    def __init__(self, sm, legs, params, colour_factor="G", f_exchanged=True):
         self.sm, self.legs, self.params = sm, legs, params
+        self.f_exchanged = f_exchanged
         fac = sm.factors[colour_factor]
         self.spaces = {"lorentz": tn.LORENTZ, "spinor": tn.SPINOR, "adj": fac.adjoint_space(),
                        "fund": fac.rep_space("F")}
@@ -160,8 +164,9 @@ class UfoConverter:
         if self.colour:
             if name == "T":
                 return tn.T(self._lab(args[0], "adj"), self._lab(args[2], "fund"), self._lab(args[1], "fund"))
-            if name == "f":
-                return tn.f(*(self._lab(a, "adj") for a in args))
+            if name == "f":  # the writer writes the package's f(a, b, c) as f(a, c, b)
+                a, b, c = (self._lab(x, "adj") for x in args)
+                return tn.f(a, c, b) if self.f_exchanged else tn.f(a, b, c)
             if name == "d":
                 return tn.dsym(*(self._lab(a, "adj") for a in args))
             if name == "Identity":
@@ -388,7 +393,8 @@ def test_tree_rules_equal_hand_written_rules(sm, written, hand, ev, field):
         order = [perm[i] for i in written_order(sm, [f for f, _ in hlegs])]
         odd = [j for j in order if sm.fields.odd(rec.fields[j])]
         sign = -1 if sum(1 for x, y in itertools.combinations(odd, 2) if x > y) % 2 else 1
-        theirs = json_rule_expression(sm, h, hand_coup, hand_lor, UfoConverter(sm, hand_legs, hand_params))
+        hconv = UfoConverter(sm, hand_legs, hand_params, f_exchanged=False)
+        theirs = json_rule_expression(sm, h, hand_coup, hand_lor, hconv)
         ours = json_rule_expression(sm, v, couplings, lorentz, UfoConverter(sm, legs, params))
         if not same_values(sm, ev, field, theirs, (sign * ours).expand(), legs, rec.components):
             bad.append(h["name"])
@@ -656,3 +662,76 @@ def test_component_samples_and_package_rules(sm, written):
     rule = written.package_rule("S0_W1_W2_W3")
     w = [(1, 0)]
     assert not np.any(fp.evaluate(rule.value, component_samples(fp, rule.fields, [w, w, w], 2)))
+
+
+# ---------------------------------------------------------------------------------------------- colour convention
+def _reader_value(strings, field, dims, swap_f=False):
+    """The written colour strings of one identity, summed with their coefficients, in the representation of the UFO
+    readers of this repository: ``T(a, i, jb) = (T^a)_(i jb)`` with the package's generator matrices, ``f``, ``d``
+    as given by the matrices, ``Identity`` the unit matrix. ``dims``: open token -> dimension; ``swap_f`` undoes
+    the writer's exchange of two indices of ``f`` (the earlier writer, negative control)."""
+    from hepkit_renorm.groups import su_d_tensor, su_generators, su_structure_constants
+
+    tensors = {"T": su_generators(3, field), "f": su_structure_constants(3, field), "d": su_d_tensor(3, field)}
+    out = sorted(dims)
+    total = 0
+    for coeff, text in strings:
+        letters, ops, spec = {}, [], []
+        for factor in text.split("*"):
+            head, args = factor[:-1].split("(")
+            args = args.split(",")
+            if head == "f" and swap_f:
+                args = [args[0], args[2], args[1]]
+            if head == "Identity":
+                ops.append(np.eye(dims[args[0]], dtype=object))
+            else:
+                ops.append(tensors[head])
+            spec.append("".join(letters.setdefault(x, "abcdefghijklmnopqrstuvwxyz"[len(letters)]) for x in args))
+        value = field.einsum(",".join(spec) + "->" + "".join(letters[x] for x in out), *ops)
+        total = field.reduce(total + coeff * value)
+    return total
+
+
+@pytest.mark.parametrize("swap_f", [False, True], ids=["writer", "f-unexchanged"])
+def test_written_colour_obeys_the_reader_algebra(field, swap_f):
+    """The colour strings the writer prints for package tensors satisfy, in the readers' representation
+    (``T(a, i, jb)`` the matrix element with row ``i``), every identity of the package's algebra:
+    ``[T^a, T^b] = i f^abc T^c``, ``{T^a, T^b} = delta^ab / 3 + d^abc T^c``, ``f^abc T^b T^c = (3 i / 2) T^a``,
+    ``tr(T^a T^b T^c) = (d^abc + i f^abc) / 4``, ``f^acd f^bcd = 3 delta^ab``. With ``f`` printed unexchanged (the
+    earlier writer) every identity with an odd number of ``f`` fails."""
+    from hepkit_renorm.output import _Printer
+
+    A, Fd = tn.adjoint_space("G", 8), tn.fundamental_space("G", 3)
+    a, b, c, e = (A.label(n) for n in (1, 2, 3, 4))
+    i, j, k, m = (Fd.label(n) for n in (5, 6, 7, 8))
+    I = field.i
+    names = {a: "1", b: "2", i: "5", j: "6"}
+    identities = {
+        "commutator": [(1, tn.T(a, i, k) * tn.T(b, k, j)), (-1, tn.T(b, i, k) * tn.T(a, k, j)),
+                       (-I, tn.f(a, b, c) * tn.T(c, i, j))],
+        "anticommutator": [(1, tn.T(a, i, k) * tn.T(b, k, j)), (1, tn.T(b, i, k) * tn.T(a, k, j)),
+                           (-field(Fraction(1, 3)), tn.delta(a, b) * tn.delta(i, j)),
+                           (-1, tn.dsym(a, b, c) * tn.T(c, i, j))],
+        "f T T": [(1, tn.f(a, c, e) * tn.T(c, i, k) * tn.T(e, k, j)), (-field(Fraction(3, 2)) * I, tn.T(a, i, j))],
+        "trace": [(1, tn.T(a, i, k) * tn.T(b, k, m) * tn.T(c, m, i)), (-field(Fraction(1, 4)), tn.dsym(a, b, c)),
+                  (-field(Fraction(1, 4)) * I, tn.f(a, b, c))],
+        "casimir": [(1, tn.f(a, c, e) * tn.f(b, c, e)), (-3, tn.delta(a, b))],
+    }
+    opens = {"commutator": "1256", "anticommutator": "1256", "f T T": "156", "trace": "123", "casimir": "12"}
+    failing = set()
+    for name, terms in identities.items():
+        index = {x.to_canonical_string(): s for x, s in {**names, c: "3"}.items() if s in opens[name]}
+        strings = []
+        for coeff, expr in terms:
+            pr = _Printer(index, colour=True)
+            factors = list(expr) if expr.get_type() == AtomType.Mul else [expr]
+            sign = 1
+            if factors and factors[0].get_type() == AtomType.Num:  # an antisymmetric f may be canonicalised to -f
+                sign = int(factors[0].to_canonical_string())
+                factors = factors[1:]
+            text = pr.render([p for fa in factors for p in pr.pieces(fa)], False)
+            strings.append((field(sign) * coeff % field.p, text))
+        dims = {s: 8 if s in "1234" else 3 for s in opens[name]}
+        if not field.is_zero(_reader_value(strings, field, dims, swap_f)):
+            failing.add(name)
+    assert failing == ({"commutator", "f T T", "trace"} if swap_f else set())
