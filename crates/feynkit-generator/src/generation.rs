@@ -153,6 +153,10 @@ pub enum GenerationError {
     )]
     InternalExternalOnlyLine { particle: String },
     #[error(
+        "the {points}-point vertex rule '{rule}' can be inserted without bound and no budget limits the number of vertices, so the topology search would not terminate: give max_vertices, an upper coupling-order bound, a total loop order or a role maximum that counts the rule"
+    )]
+    UnboundedLowValentVertices { rule: String, points: usize },
+    #[error(
         "split Lorentz spaces need a version-2 model whose regularization declares a 'dimension' symbol; model '{model}' does not"
     )]
     SplitLorentzSpacesWithoutDimension { model: String },
@@ -1883,6 +1887,9 @@ impl Generator {
                 &external_only,
             )?,
         };
+        if max_vertices.is_none() {
+            topology_bounds::reject_unbounded_insertions(&self.model, &signatures)?;
+        }
         if let Some(maximum) = max_vertices {
             // Symbolica counts the degree-one external nodes as vertices. The
             // public FeynKit option counts interaction vertices instead.

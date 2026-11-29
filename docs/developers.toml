@@ -234,7 +234,8 @@ anchor = "pub fn generate("
 # generation ownership is unchanged.
 # Reviewed 2026-11-28: generation follows fermion chains on spinor lines, chooses the chain or global Wick Grassmann sign (GrassmannSignMode), keeps external-only particles off internal lines, bounds one- and two-point vertices by Euler's formula and negates reversed version-2 propagator momenta; the current architecture records each.
 # Reviewed 2026-11-28: generation lowers the version-2 Bar/Hat index spaces under LorentzSpaces (split mode: mink(d), mink(4), mink(dh), wrapped legs through PiBar/PiHat; caches per lowering; split results refuse promotion and grouping) and selects on TotalLoopOrderRange and RoleCounts with pruning, a loop cap and Euler budgets; the current architecture records each.
-digest = "16f2580eb7e57c3617ba410498b8a253fbd4a35c"
+# Reviewed 2026-11-29: without a vertex bound, generation rejects one-point rules and two-point rules whose lines chain back to their own particle (UnboundedLowValentVertices) instead of recursing without end; generation ownership is unchanged.
+digest = "4b24092ad6b1371e7fc61c894c1fa294ee88f11e"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"

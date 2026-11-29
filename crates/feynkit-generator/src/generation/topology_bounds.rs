@@ -22,7 +22,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use feynkit_model::{Model, ParticleId, VertexRole};
+use feynkit_model::{Model, ParticleId, VertexRole, VertexRuleId};
 use symbolica::graph::{Graph, HalfEdge};
 
 use super::{EdgeColor, GenerationError, InteractionSignatures, NodeColor};
@@ -255,14 +255,85 @@ fn coupling_order_maxima(options: &GenerationOptions) -> BTreeMap<&str, usize> {
     maxima
 }
 
+/// Reject a topology search that cannot terminate. Without a vertex bound, a
+/// one-point vertex, or two-point vertices whose lines close a cycle, can be
+/// inserted any number of times (a chain `x -> x` of self-energy insertions
+/// on one line), and the enumeration recurses until its stack overflows. A
+/// two-point rule takes a line of the particle entering one slot to a line of
+/// the antiparticle of the other slot; if these steps form no cycle, chains
+/// have bounded length and the search ends without a bound. Vertices with an
+/// external-only leg are bounded by the external legs and never chain.
+pub(super) fn reject_unbounded_insertions(
+    model: &Model,
+    signatures: &InteractionSignatures,
+) -> Result<(), GenerationError> {
+    let mut steps: BTreeMap<ParticleId, Vec<(ParticleId, VertexRuleId)>> = BTreeMap::new();
+    for (signature, rules) in &signatures.0 {
+        if signature.len() > 2 || !external_only_legs(model, signature)?.is_empty() {
+            continue;
+        }
+        for id in rules {
+            let rule = model.vertex_rule_by_id(*id)?;
+            let [first, second] = rule.particles[..] else {
+                return Err(GenerationError::UnboundedLowValentVertices {
+                    rule: rule.name.clone(),
+                    points: rule.particles.len(),
+                });
+            };
+            for (entering, other) in [(first, second), (second, first)] {
+                let leaving = model.particle_by_id(other)?.antiparticle;
+                steps.entry(entering).or_default().push((leaving, *id));
+            }
+        }
+    }
+    let mut finished = BTreeSet::new();
+    for start in steps.keys() {
+        let mut path = BTreeSet::new();
+        if let Some(id) = cycle_through(*start, &steps, &mut path, &mut finished) {
+            let rule = model.vertex_rule_by_id(id)?;
+            return Err(GenerationError::UnboundedLowValentVertices {
+                rule: rule.name.clone(),
+                points: 2,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// A rule closing a cycle of `steps` reachable from `particle`, by depth-first
+/// search; `path` holds the particles of the current path and `finished` those
+/// whose successors are known to close no cycle.
+fn cycle_through(
+    particle: ParticleId,
+    steps: &BTreeMap<ParticleId, Vec<(ParticleId, VertexRuleId)>>,
+    path: &mut BTreeSet<ParticleId>,
+    finished: &mut BTreeSet<ParticleId>,
+) -> Option<VertexRuleId> {
+    if finished.contains(&particle) {
+        return None;
+    }
+    path.insert(particle);
+    for (next, rule) in steps.get(&particle).into_iter().flatten() {
+        if path.contains(next) {
+            return Some(*rule);
+        }
+        if let Some(rule) = cycle_through(*next, steps, path, finished) {
+            return Some(rule);
+        }
+    }
+    path.remove(&particle);
+    finished.insert(particle);
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use feynkit_model::{Model, VertexRole};
     use serde_json::{Value, json};
 
     use super::super::{InteractionSignatures, ResolvedProcess};
-    use super::{ExternalOnlyLegs, automatic_vertex_bound};
-    use crate::{GenerationFilter, GenerationOptions, GenerationType, Process};
+    use super::{ExternalOnlyLegs, automatic_vertex_bound, reject_unbounded_insertions};
+    use crate::{GenerationError, GenerationFilter, GenerationOptions, GenerationType, Process};
 
     /// A cubic scalar theory with a one-point and a two-point vertex of
     /// order `CT`.
@@ -389,6 +460,60 @@ mod tests {
                 [(VertexRole::CtSingular, (0, Some(2)))].into(),
             ));
         assert_eq!(bound(&model, &roles), Some(4));
+    }
+
+    fn unbounded(model: &Model, options: &GenerationOptions) -> Option<(String, usize)> {
+        let signatures = InteractionSignatures::new(model, options).unwrap();
+        match reject_unbounded_insertions(model, &signatures) {
+            Ok(()) => None,
+            Err(GenerationError::UnboundedLowValentVertices { rule, points }) => {
+                Some((rule, points))
+            }
+            Err(error) => panic!("unexpected error {error}"),
+        }
+    }
+
+    #[test]
+    fn unbounded_low_valent_insertions_are_rejected() {
+        let model = scalar_counterterm_model();
+        let tree = GenerationOptions::default();
+        // phi -> phi through the two-point vertex closes a cycle.
+        assert_eq!(unbounded(&model, &tree), Some(("V2".to_owned(), 2)));
+        // A coupling-order bound that excludes the rule leaves nothing to chain.
+        assert_eq!(
+            unbounded(&model, &tree.clone().with_graph_filter(ct_at_most(1))),
+            None
+        );
+
+        // A one-point vertex can always be attached again.
+        let mut definition: Value = serde_json::to_value(&model).unwrap();
+        definition["vertex_rules"][1] = json!({
+            "name": "V1", "particles": ["phi"], "color_structures": ["1"],
+            "lorentz_structures": ["S1"], "couplings": [["GC_CT1"]]
+        });
+        let tadpole = Model::from_json(&definition.to_string()).unwrap();
+        assert_eq!(unbounded(&tadpole, &tree), Some(("V1".to_owned(), 1)));
+    }
+
+    #[test]
+    fn acyclic_two_point_vertices_need_no_bound() {
+        // A complex scalar s mixing into the real phi: s -> phi -> s~, and no
+        // rule takes s~ further, so chains end after one insertion.
+        let mut definition: Value = serde_json::to_value(scalar_counterterm_model()).unwrap();
+        definition["particles"].as_array_mut().unwrap().extend([
+            json!({"pdg_code": 26, "name": "s", "antiname": "s~", "spin": 1, "color": 1,
+                   "mass": "ZERO", "width": "ZERO", "texname": "s", "antitexname": "s~",
+                   "charge": 0.0, "ghost_number": 0, "lepton_number": 0, "y_charge": 0}),
+            json!({"pdg_code": -26, "name": "s~", "antiname": "s", "spin": 1, "color": 1,
+                   "mass": "ZERO", "width": "ZERO", "texname": "s~", "antitexname": "s",
+                   "charge": 0.0, "ghost_number": 0, "lepton_number": 0, "y_charge": 0}),
+        ]);
+        definition["propagators"].as_array_mut().unwrap().push(
+            json!({"name": "s_prop", "particle": "s", "numerator": "1", "denominator": "P^2"}),
+        );
+        definition["vertex_rules"][1]["particles"] = json!(["s", "phi"]);
+        let model = Model::from_json(&definition.to_string()).unwrap();
+        assert_eq!(unbounded(&model, &GenerationOptions::default()), None);
     }
 
     #[test]

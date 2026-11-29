@@ -298,7 +298,11 @@ slot assignment, and `evaluate_overall_factor` evaluates its head. Particles
 with `propagating: false` are external-only: unmatched vertex signatures are
 removed before enumeration, a search filter rejects their internal lines and
 their legs have no wavefunction. Without an explicit vertex limit, one- and
-two-point signatures receive the exact Euler bound. Version-2 models read a
+two-point signatures receive the exact Euler bound; if a budget is missing and
+the low-valent rules can be inserted without limit (a one-point rule, or
+two-point rules whose lines chain back to their own particle), generation
+fails with `UnboundedLowValentVertices` instead of recursing without end.
+Version-2 models read a
 reversed propagator template with the edge momentum negated.
 
 The generation option `LorentzSpaces` owns the lowering of the version-2 index
