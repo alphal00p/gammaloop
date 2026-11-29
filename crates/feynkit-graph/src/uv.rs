@@ -41,6 +41,38 @@ impl FeynmanDiagram {
         numerator: Option<&Atom>,
         edge_powers: &BTreeMap<EdgeId, isize>,
     ) -> Result<Atom, DiagramError> {
+        self.uv_expansion_with_masses_of(
+            subgraph,
+            uv_mass,
+            dimension,
+            numerator,
+            edge_powers,
+            &BTreeMap::new(),
+        )
+    }
+
+    /// [`Self::uv_expansion_of`] with the squared masses of some propagators
+    /// given explicitly: an entry of `mass_squared` replaces the squared mass
+    /// of the particle of that edge (for example a mass term that a model
+    /// declares in a propagator denominator rather than as the particle's
+    /// mass). Entries outside the selected internal edges are ignored; the
+    /// other edges keep their particle's mass.
+    ///
+    /// # Examples
+    ///
+    /// The symbolic counterterm extraction of `feynkit-counterterm` passes the
+    /// squared masses that a version-2 model declares in its propagator
+    /// denominators (its test `tests/split_numerators.rs`); with an empty map
+    /// the result is that of [`Self::uv_expansion_of`].
+    pub fn uv_expansion_with_masses_of(
+        &self,
+        subgraph: &SuBitGraph,
+        uv_mass: &Atom,
+        dimension: i32,
+        numerator: Option<&Atom>,
+        edge_powers: &BTreeMap<EdgeId, isize>,
+        mass_squared: &BTreeMap<EdgeId, Atom>,
+    ) -> Result<Atom, DiagramError> {
         if subgraph.size() != self.graph.n_hedges() || dimension <= 0 {
             return Err(DiagramError::UvExpansion(
                 "expected a selection of this graph and a positive spacetime dimension".into(),
@@ -78,23 +110,27 @@ impl FeynmanDiagram {
         let denominator = self.graph.denominator_of(
             &selected.intersection(&self.internal_subgraph()),
             |edge, data| -> Result<Atom, DiagramError> {
-                let mass = self
-                    .model
-                    .particle_by_id(data.particle)?
-                    .symbolic_mass(&self.model)
-                    .replace(symbol!("UFO::ZERO"))
-                    .with(Atom::Zero);
+                let mass_squared = match mass_squared.get(&EdgeId(edge.0)) {
+                    Some(mass_squared) => mass_squared.clone(),
+                    None => self
+                        .model
+                        .particle_by_id(data.particle)?
+                        .symbolic_mass(&self.model)
+                        .replace(symbol!("UFO::ZERO"))
+                        .with(Atom::Zero)
+                        .pow(2),
+                };
                 let edge_momentum = symbols::momentum().call(edge.0);
                 let momentum = rescale(&edge_momentum);
                 let hard = (&momentum * scale).expand().replace(scale).with(Atom::Zero);
                 let quadratic =
-                    rescale(&metric.inner_product(&edge_momentum, &edge_momentum)) - mass.pow(2);
+                    rescale(&metric.inner_product(&edge_momentum, &edge_momentum)) - &mass_squared;
                 if hard == Atom::Zero {
                     // Bridges carry only soft momentum and remain spectator propagators.
                     return Ok(symbols::denominator().call_args([
                         Atom::num(edge.0),
                         momentum,
-                        mass.pow(2),
+                        mass_squared,
                         quadratic,
                     ]));
                 }
