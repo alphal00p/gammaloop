@@ -851,6 +851,196 @@ impl BmhvSpaces {
         Ok(tensor.with_identity_result(expression, None)?)
     }
 
+    /// Write every occurrence of the rank-one vectors `vectors` through their
+    /// full components, the inverse of the absorption rules: a loop momentum
+    /// prepared for a `d`-dimensional tensor reduction (eq:tensor-red-split).
+    ///
+    /// Each entry of `vectors` is the compact full form of a vector, for
+    /// example `k(mink(d))`; an occurrence is the same function with any
+    /// Minkowski representation in its last argument. In every expanded term
+    ///
+    /// - a barred or hatted component becomes a full component through an
+    ///   embedding, `k(mink(4, x)) -> PiBar(mink(d, a), mink(4, x)) k(mink(d, a))`
+    ///   and `k(mink(dh, y)) -> PiHat(mink(d, a), mink(dh, y)) k(mink(d, a))`;
+    /// - a scalar product of compact vectors in the barred or hatted space,
+    ///   `g(k(mink(4)), q(mink(4)))` or its `dot` form, becomes the product of
+    ///   the components `k(mink(4, x)) q(mink(4, x))`, then as above;
+    /// - a compact occurrence inside any other factor (a slashed matrix, an
+    ///   argument of the Levi-Civita tensor or of an embedding, also inside a
+    ///   chain or a trace) is replaced by a fresh slot of its space and the
+    ///   factor is multiplied by the component, then as above.
+    ///
+    /// Full components and scalar products of compact *full* vectors are
+    /// kept: they are what the `d`-dimensional tensor reducer of `feynkit-tensor`
+    /// consumes. Repeated
+    /// factors are rewritten copy by copy, each with its own dummies. Apply
+    /// [`SymbolicTensor::simplify_algebra`] with the scheme after the
+    /// reduction: the embeddings then close into `gbar`, `ghat`, `0` and the
+    /// tag `dh` of every closed hatted cycle.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a failure to establish the unchanged tensor interface.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings};
+    /// use idenso::tensor::{AlgebraSettings, SymbolicTensor};
+    /// use spenso::{network::{library::symbolic::ETS, tags::SPENSO_TAG}, structure::representation::{Minkowski, RepName}};
+    /// use symbolica::{atom::{FunctionBuilder, Symbol}, symbol};
+    ///
+    /// let (d, dh) = (symbol!("embed_doc::d"), symbol!("embed_doc::dh"));
+    /// let spaces = BmhvSpaces::new(d, dh)?;
+    /// let k = SPENSO_TAG.rank_one_tensor_symbol("embed_doc::k");
+    /// let compact = |dimension: Symbol| {
+    ///     FunctionBuilder::new(k).add_arg(Minkowski {}.new_rep(dimension).to_symbolic([])).finish()
+    /// };
+    /// // khat^2 = k^a k^b PiHat(a, y) PiHat(b, y): only full components of k remain.
+    /// let khat = compact(dh);
+    /// let square = SymbolicTensor::infer(ETS.metric_literal(&khat, &khat))?;
+    /// let embedded = spaces.embed_in_full_space(&square, [compact(d)])?;
+    /// assert!(!embedded.expression().to_string().contains("mink(embed_doc::dh))"));
+    /// // The scheme's absorption rules undo the rewrite.
+    /// let settings = AlgebraSettings {
+    ///     gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(spaces))),
+    ///     ..Default::default()
+    /// };
+    /// assert_eq!(embedded.simplify_algebra(&settings)?.expression(), square.expression());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn embed_in_full_space(
+        &self,
+        tensor: &SymbolicTensor<PartialStructure>,
+        vectors: impl IntoIterator<Item = Atom>,
+    ) -> Result<SymbolicTensor<PartialStructure>, BmhvError> {
+        let vectors = vectors.into_iter().collect::<Vec<_>>();
+        let full_compact = LibraryRep::from(Minkowski {}).to_symbolic([Atom::var(self.full)]);
+        let is_vector = |node: AtomView<'_>| -> bool {
+            matches!(node, AtomView::Fun(function)
+                if function.get_symbol().has_tag(&SPENSO_TAG.rank1) && function.get_nargs() > 0)
+                && vectors.contains(&Self::with_last_argument(node, full_compact.clone()))
+        };
+        let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
+        // The component of `vector` (an occurrence of a selected vector or any
+        // other rank-one vector) in `space` with index `index`, embedded from
+        // the full space when it is a selected vector of a subspace.
+        let component = |vector: AtomView<'_>, space: LorentzSpace, index: Atom| -> Atom {
+            if !is_vector(vector) || space == LorentzSpace::Full {
+                return Self::with_last_argument(vector, self.slot(space, index));
+            }
+            let full = dummies.fresh_index().to_atom();
+            Self::embedding(
+                space,
+                self.slot(LorentzSpace::Full, full.clone()),
+                self.slot(space, index),
+            ) * Self::with_last_argument(vector, self.slot(LorentzSpace::Full, full))
+        };
+        let contains_vector = |node: AtomView<'_>| -> bool {
+            let mut found = false;
+            node.visitor(&mut |inner| {
+                if found {
+                    return false;
+                }
+                if is_vector(inner) {
+                    found = true;
+                    return false;
+                }
+                true
+            });
+            found
+        };
+        // The rewritten form of one factor of a product, or `None` if it has no
+        // occurrence to rewrite.
+        let rewrite = |factor: AtomView<'_>| -> Option<Atom> {
+            if !contains_vector(factor) {
+                return None;
+            }
+            let AtomView::Fun(function) = factor else {
+                return None;
+            };
+            if is_vector(factor) {
+                let last = function.iter().last()?;
+                return match self.slot_parts(last) {
+                    Some((Some(space @ (LorentzSpace::Bar | LorentzSpace::Hat)), index)) => {
+                        Some(component(factor, space, index.to_owned()))
+                    }
+                    _ => None,
+                };
+            }
+            let symbol = function.get_symbol();
+            if (symbol == ETS.metric || symbol == SPENSO_TAG.dot) && function.get_nargs() == 2 {
+                let arguments = function.iter().collect::<Vec<_>>();
+                let spaces = arguments
+                    .iter()
+                    .map(|argument| self.vector_space(*argument))
+                    .collect::<Vec<_>>();
+                if let [Some(left), Some(right)] = spaces[..]
+                    && left == right
+                {
+                    if left == LorentzSpace::Full {
+                        return None;
+                    }
+                    let index = dummies.fresh_index().to_atom();
+                    return Some(
+                        component(arguments[0], left, index.clone())
+                            * component(arguments[1], left, index),
+                    );
+                }
+            }
+            // Any other factor: every compact occurrence becomes a fresh slot of
+            // its space, contracted with the component outside the factor.
+            let mut components = Vec::new();
+            let replaced = factor.replace_map(|node, _, out| {
+                if is_vector(node)
+                    && let AtomView::Fun(occurrence) = node
+                    && let Some(last) = occurrence.iter().last()
+                    && let Some(Some(space)) = self.compact_space(last)
+                {
+                    let index = dummies.fresh_index().to_atom();
+                    components.push(component(node, space, index.clone()));
+                    **out = self.slot(space, index);
+                }
+            });
+            (!components.is_empty()).then(|| {
+                components
+                    .into_iter()
+                    .fold(replaced, |product, component| product * component)
+            })
+        };
+        let expanded = tensor.expression.expand();
+        let terms = match expanded.as_view() {
+            AtomView::Add(sum) => sum.iter().collect::<Vec<_>>(),
+            view => vec![view],
+        };
+        let mut rewritten = Vec::with_capacity(terms.len());
+        for term in terms {
+            let factors = match term {
+                AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+                view => vec![view],
+            };
+            let mut product = Atom::one();
+            for factor in factors {
+                if let AtomView::Pow(power) = factor
+                    && let (base, exponent) = power.get_base_exp()
+                    && let Ok(exponent @ 2..) = i64::try_from(exponent)
+                    && rewrite(base).is_some()
+                {
+                    // Every copy of a repeated factor gets its own dummies.
+                    for _ in 0..exponent {
+                        product *= rewrite(base).expect("the rewrite applies to every copy");
+                    }
+                } else if let Some(replacement) = rewrite(factor) {
+                    product *= replacement;
+                } else {
+                    product *= factor;
+                }
+            }
+            rewritten.push(product);
+        }
+        Ok(tensor.with_identity_result(Atom::add_many(&rewritten), None)?)
+    }
+
     /// The physical projection `P` of eq:Pproj, the four-dimensional limit of an
     /// expression whose contractions are all carried out: every hatted object
     /// with an external index and every hatted external vector is set to zero,

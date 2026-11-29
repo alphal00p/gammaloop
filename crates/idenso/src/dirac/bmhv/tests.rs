@@ -1123,6 +1123,67 @@ fn reduced_tensor_integrals_project_through_the_embeddings() {
 }
 
 #[test]
+fn embedding_in_the_full_space_is_undone_by_the_scheme() {
+    test_initialize();
+    let k = vector_symbol("k");
+    let full_k = vector("k", Full);
+    let kbar = vector("k", Bar);
+    let khat = vector("k", Hat);
+    let p = vector("p", Bar);
+    let component = |space, name: &str| FunctionBuilder::new(k).add_arg(slot(space, name)).finish();
+    let cases = [
+        // a barred slash in a chiral chain and a hatted scalar product
+        open(vec![
+            gamma!(kbar.clone()),
+            projector(false),
+            gamma!(p.clone()),
+        ]) * ETS.metric_literal(&khat, &khat),
+        // free barred and hatted components, a barred embedding argument
+        component(Bar, "x") * component(Hat, "y") * metric(Bar, "x", "z") * metric(Hat, "y", "w"),
+        BmhvSpaces::embedding(Bar, slot(Full, "mu"), kbar.clone()) * ETS.metric_literal(&kbar, &p),
+        // the Levi-Civita tensor with a barred loop momentum
+        FunctionBuilder::new(*EPSILON_SYMBOL)
+            .add_arg(slot(Bar, "a"))
+            .add_arg(slot(Bar, "b"))
+            .add_arg(kbar.clone())
+            .add_arg(p.clone())
+            .finish()
+            * component(Bar, "a"),
+        // a full slash in a word of one space, and a repeated hatted factor
+        open(vec![gamma!(full_k.clone()), gamma!(slot(Full, "nu"))])
+            * ETS.metric_literal(&khat, p_hat()).pow(Atom::num(2)),
+    ];
+    for case in cases {
+        let tensor = SymbolicTensor::infer(case.clone()).unwrap();
+        let embedded = spaces()
+            .embed_in_full_space(&tensor, [full_k.clone()])
+            .unwrap();
+        // Only full components and full scalar products of k remain.
+        let mut subspace = false;
+        embedded.expression().visitor(&mut |node| {
+            if let AtomView::Fun(function) = node
+                && function.get_symbol() == k
+            {
+                let last = function.iter().last().unwrap();
+                subspace |= !matches!(spaces().slot_parts(last), Some((Some(Full), _)))
+                    && spaces().vector_space(node) != Some(Full);
+                return false;
+            }
+            true
+        });
+        assert!(!subspace, "{}", embedded.expression());
+        assert_same(
+            &canonical(&simplify(embedded.expression())),
+            &canonical(&simplify(&case)),
+        );
+    }
+}
+
+fn p_hat() -> Atom {
+    vector("p", Hat)
+}
+
+#[test]
 fn toolkit_readme_cases() {
     test_initialize();
     let (d, dh) = (Atom::var(spaces().full()), Atom::var(spaces().hat()));

@@ -1,0 +1,110 @@
+//! Typed failures of the extraction.
+
+use feynkit_graph::DiagramError;
+use feynkit_tensor::TensorReductionError;
+use idenso::{dirac::BmhvError, tensor::inference::TensorInferenceError};
+use thiserror::Error;
+
+/// A part of the order-`l` construction that is declared in the interface but
+/// not implemented yet. See [`CountertermRequest`](crate::CountertermRequest).
+///
+/// # Examples
+///
+/// ```
+/// use feynkit_counterterm::Unimplemented;
+///
+/// let missing = Unimplemented::LoopOrder { requested: 2 };
+/// assert!(missing.to_string().contains("loop order 2"));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Unimplemented {
+    /// A total loop order `l > 1` (forest subtraction `Rbar` and the
+    /// insertion of lower-order counterterm vertices).
+    LoopOrder {
+        /// The requested total loop order.
+        requested: usize,
+    },
+    /// A forest element with more than one loop (multi-loop vacuum integrals).
+    SubgraphLoops {
+        /// The number of loops of the selected forest element.
+        loops: usize,
+    },
+    /// Counterterm vertices of lower order inserted into the graph.
+    Insertions {
+        /// The number of insertions passed.
+        count: usize,
+    },
+}
+
+impl std::fmt::Display for Unimplemented {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::LoopOrder { requested } => write!(
+                f,
+                "total loop order {requested}: only loop order 1 is implemented \
+                 (the forest of Rbar and lower-order insertions are missing)"
+            ),
+            Self::SubgraphLoops { loops } => write!(
+                f,
+                "a forest element with {loops} loops: only one-loop vacuum integrals are implemented"
+            ),
+            Self::Insertions { count } => write!(
+                f,
+                "{count} counterterm insertion(s): insertions enter from loop order 2 on"
+            ),
+        }
+    }
+}
+
+/// Failures of [`CountertermExtractor::extract`](crate::CountertermExtractor::extract)
+/// and of the operations of [`CountertermLaurent`](crate::CountertermLaurent).
+///
+/// # Examples
+///
+/// ```
+/// use feynkit_counterterm::{ExtractionError, Unimplemented};
+///
+/// let error = ExtractionError::NotImplemented(Unimplemented::Insertions { count: 1 });
+/// assert!(error.to_string().starts_with("not implemented"));
+/// ```
+#[derive(Debug, Error)]
+pub enum ExtractionError {
+    /// The request asks for a part of the order-`l` construction that is not
+    /// implemented.
+    #[error("not implemented: {0}")]
+    NotImplemented(Unimplemented),
+    /// A symbol of the scheme is neither given nor declared by the model's
+    /// regularisation block.
+    #[error("the {0} symbol is neither given nor declared by the model's regularization block")]
+    MissingSymbol(&'static str),
+    /// A denominator of the expanded integrand is not the vacuum propagator
+    /// `1/(k^2 - M_UV^2)` of the forest element's loop momentum.
+    #[error("unexpected denominator after the Taylor operator: {0}")]
+    UnexpectedDenominator(String),
+    /// The loop momentum survived the tensor reduction outside `k^2`.
+    #[error("the loop momentum is left after the tensor reduction in {0}")]
+    LoopMomentumLeft(String),
+    /// The Laurent expansion in `eps` failed.
+    #[error("the Laurent expansion in eps failed: {0}")]
+    Series(String),
+    /// A one-loop accessor was called on a result of another loop count.
+    #[error("{accessor} is defined for one-loop results; this result has {loops} loops")]
+    NotOneLoop {
+        /// The accessor called.
+        accessor: &'static str,
+        /// The loop count of the result.
+        loops: usize,
+    },
+    /// The diagram could not provide its numerator, routing or expansion.
+    #[error(transparent)]
+    Diagram(#[from] DiagramError),
+    /// The tensor interface of an intermediate result could not be established.
+    #[error(transparent)]
+    Tensor(#[from] TensorInferenceError),
+    /// The BMHV scheme refused an operation.
+    #[error(transparent)]
+    Bmhv(#[from] BmhvError),
+    /// The tensor reduction failed.
+    #[error(transparent)]
+    Reduction(#[from] TensorReductionError),
+}
