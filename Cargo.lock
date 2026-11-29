@@ -1914,6 +1914,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "feynkit-counterterm"
+version = "0.1.0"
+dependencies = [
+ "feynkit-generator",
+ "feynkit-graph",
+ "feynkit-model",
+ "feynkit-tensor",
+ "idenso",
+ "linnet",
+ "spenso",
+ "symbolica",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "feynkit-generator"
 version = "0.1.0"
 dependencies = [
@@ -1987,6 +2002,7 @@ version = "0.1.0"
 dependencies = [
  "feynkit-amplitude",
  "feynkit-cff",
+ "feynkit-counterterm",
  "feynkit-generator",
  "feynkit-graph",
  "feynkit-kinematics",

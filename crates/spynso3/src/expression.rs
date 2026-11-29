@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use idenso::{
     IndexTooling,
     color::CS,
-    dirac::{AGS, spinor_matrix_structure},
+    dirac::{AGS, BmhvError, spinor_matrix_structure},
     epsilon::EPSILON_SYMBOL,
     tensor::{
         SymbolicTensor, composition,
@@ -156,6 +156,14 @@ pub struct TensorExpression {
 }
 
 impl TensorExpression {
+    /// A BMHV failure as a Python exception; tensor failures keep their own mapping.
+    fn bmhv_error(error: BmhvError) -> PyErr {
+        match error {
+            BmhvError::Tensor(error) => Self::inference_error(error),
+            other => PyValueError::new_err(other.to_string()),
+        }
+    }
+
     pub(crate) fn inference_error(error: TensorInferenceError) -> PyErr {
         let message = match error {
             TensorInferenceError::Interrupted => return PyKeyboardInterrupt::new_err(()),
@@ -2392,6 +2400,30 @@ impl TensorExpression {
     ///     With reduced output, expand three compatible four-dimensional gammas
     ///     in a gamma5/epsilon basis; defaults to False. This can introduce sums
     ///     and epsilon tensors, but does not enable epsilon identities.
+    /// gamma_scheme : {"four_dimensional", "bmhv"}, optional
+    ///     Dimensional scheme of gamma5 and of words mixing Lorentz dimensions;
+    ///     defaults to "four_dimensional", where gamma5, projector and epsilon
+    ///     rules apply only to gammas of dimension 4. "bmhv" selects the
+    ///     Breitenlohner-Maison-'t Hooft-Veltman scheme with full dimension
+    ///     bmhv_dimension (d) and hatted dimension bmhv_hat_dimension (dh = d - 4):
+    ///     Minkowski slots of dimension 4, dh and d are barred, hatted and full.
+    ///     gamma5 anticommutes with barred and commutes with hatted gammas, traces
+    ///     factorise into a four-dimensional and a hatted trace, the Levi-Civita
+    ///     tensor is barred, and a free full index of a word that needs the
+    ///     scheme is split through the embedding tensors spenso::PiBar and
+    ///     spenso::PiHat. Words of one space keep their own exact algebra. A full
+    ///     pair whose interior has no gamma5 (along either arc of a trace) is
+    ///     contracted in d, projectors there counting as (1 +- gamma5)/2; every
+    ///     other full gamma is split, so dh arises only from closed hatted
+    ///     cycles (the evanescent tag dh = -2 eta). Requires gamma=True.
+    /// bmhv_dimension, bmhv_hat_dimension : Expression, optional
+    ///     The single symbols d and dh of gamma_scheme="bmhv"; required with it
+    ///     and rejected without it. Substitutions such as dh -> -2 eta or
+    ///     d -> 4 - 2 eps belong to the caller.
+    /// bmhv_four_dimensional : sequence of Expression, optional
+    ///     Symbols of rank-one vectors declared four-dimensional under
+    ///     gamma_scheme="bmhv" (for example external momenta of physical legs):
+    ///     their hatted parts vanish before the reduction.
     /// color_evaluate_traces : bool, optional
     ///     Evaluate supported closed color traces; defaults to True. False retains
     ///     unevaluated traces, but enabled Fierz identities may still join or change
@@ -2442,9 +2474,12 @@ impl TensorExpression {
     ///
     /// Dimensions belong to the tensor representations. Set them before reduction,
     /// for example with with_lorentz_dimension(D). Ordinary Clifford contractions
-    /// support compatible symbolic Lorentz dimensions. Four-dimensional gamma5,
-    /// axial-trace and epsilon-basis rules are not a general D-dimensional gamma5
-    /// prescription; changing D after evaluation cannot recover lost dimension factors.
+    /// support compatible symbolic Lorentz dimensions. In the default scheme the
+    /// four-dimensional gamma5, axial-trace and epsilon-basis rules are not a
+    /// D-dimensional gamma5 prescription; changing D after evaluation cannot recover
+    /// lost dimension factors. gamma_scheme="bmhv" is the D-dimensional prescription
+    /// of Breitenlohner, Maison, 't Hooft and Veltman; see bmhv_physical_projection
+    /// for the four-dimensional limit of its results.
     ///
     /// Family-specific None values use the defaults documented above. Even an
     /// explicitly supplied False option requires its family to be enabled. Reusable
@@ -2544,7 +2579,18 @@ impl TensorExpression {
     /// >>> assert pending.reduction_status == sp.ReductionStatus.Capped
     /// >>> assert pending == cycle
     /// >>> assert pending.simplify_algebra(**structural).to_expression() == 3
-    #[pyo3(signature=(*, gamma=true, color=true, epsilon=false, contract="fully", representations=None, collect_coefficients=true, gamma_output=None, gamma_ordering=None, gamma_evaluate_traces=None, gamma0=None, gamma_conjugate=None, gamma_expand_three_gamma_epsilon=None, color_evaluate_traces=None, color_expand_fierz=None, color_substitute_cof_dimension_invariants=None, max_steps_per_domain=None))]
+    ///
+    /// In the BMHV scheme gamma5 commutes with hatted gammas, so
+    /// tr(gamma5 ghat^mu gamma5 ghat^nu) = +4 ghat^(mu nu).
+    ///
+    /// >>> d, dh = S("algebra_docs::d"), S("algebra_docs::dh")
+    /// >>> ghat = sp.TensorExpression.dirac_gamma(dh)
+    /// >>> g5 = sp.TensorExpression.gamma5(4)
+    /// >>> word = g5("a", "b") * ghat("b", "c", "mu") * g5("c", "e") * ghat("e", "a", "nu")
+    /// >>> bmhv = dict(color=False, gamma_scheme="bmhv", bmhv_dimension=d, bmhv_hat_dimension=dh)
+    /// >>> hat_metric = sp.TensorExpression.g(sp.Representation.mink(dh))
+    /// >>> assert word.simplify_algebra(**bmhv) == 4 * hat_metric("mu", "nu")
+    #[pyo3(signature=(*, gamma=true, color=true, epsilon=false, contract="fully", representations=None, collect_coefficients=true, gamma_output=None, gamma_ordering=None, gamma_evaluate_traces=None, gamma0=None, gamma_conjugate=None, gamma_expand_three_gamma_epsilon=None, gamma_scheme=None, bmhv_dimension=None, bmhv_hat_dimension=None, bmhv_four_dimensional=None, color_evaluate_traces=None, color_expand_fierz=None, color_substitute_cof_dimension_invariants=None, max_steps_per_domain=None))]
     #[allow(clippy::too_many_arguments)]
     fn simplify_algebra(
         &self,
@@ -2565,11 +2611,22 @@ impl TensorExpression {
         gamma0: Option<bool>,
         gamma_conjugate: Option<bool>,
         gamma_expand_three_gamma_epsilon: Option<bool>,
+        #[gen_stub(override_type(type_repr="typing.Optional[typing.Literal['four_dimensional', 'bmhv']]", imports=("typing")))]
+        gamma_scheme: Option<&str>,
+        bmhv_dimension: Option<PythonExpression>,
+        bmhv_hat_dimension: Option<PythonExpression>,
+        #[gen_stub(override_type(type_repr="typing.Optional[typing.Sequence[Expression]]", imports=("typing")))]
+        bmhv_four_dimensional: Option<Vec<PythonExpression>>,
         color_evaluate_traces: Option<bool>,
         color_expand_fierz: Option<bool>,
         color_substitute_cof_dimension_invariants: Option<bool>,
         max_steps_per_domain: Option<usize>,
     ) -> PyResult<Py<Self>> {
+        let bmhv = crate::simplification::bmhv_spaces(
+            gamma_scheme,
+            bmhv_dimension.as_ref(),
+            bmhv_hat_dimension.as_ref(),
+        )?;
         let settings = crate::simplification::algebra_settings(
             gamma,
             color,
@@ -2583,18 +2640,94 @@ impl TensorExpression {
             gamma0,
             gamma_conjugate,
             gamma_expand_three_gamma_epsilon,
+            bmhv,
             color_evaluate_traces,
             color_expand_fierz,
             color_substitute_cof_dimension_invariants,
             max_steps_per_domain,
         )?;
-        let value = self
-            .value
+        let declared = match (bmhv, bmhv_four_dimensional) {
+            (_, None) => None,
+            (Some(spaces), Some(vectors)) => {
+                let vectors = vectors
+                    .iter()
+                    .map(|vector| {
+                        crate::simplification::single_symbol(vector, "bmhv_four_dimensional")
+                    })
+                    .collect::<PyResult<Vec<_>>>()?;
+                Some(
+                    spaces
+                        .declare_four_dimensional(&self.value, vectors)
+                        .map_err(Self::bmhv_error)?,
+                )
+            }
+            (None, Some(_)) => {
+                return Err(PyValueError::new_err(
+                    "bmhv_four_dimensional requires gamma_scheme='bmhv'",
+                ));
+            }
+        };
+        let value = declared
+            .as_ref()
+            .unwrap_or(&self.value)
             .simplify_algebra(&settings)
             .map_err(Self::inference_error)?;
         let result = Self::from_shared(py, Arc::new(value), self.name, self.name_args.clone())?;
         crate::citations::USED.record_algebra(&settings);
         Ok(result)
+    }
+
+    /// The physical projection of the BMHV scheme: the four-dimensional limit of
+    /// a reduced expression.
+    ///
+    /// Every hatted object with an external index and every hatted external
+    /// vector is set to zero, spenso::PiBar identifies a full index with its
+    /// barred part, and every remaining full Minkowski representation becomes
+    /// four-dimensional. The scalars d and dh are kept: dh from closed hatted
+    /// cycles (the evanescent tag) survives the projection.
+    ///
+    /// Parameters
+    /// ----------
+    /// dimension, hat_dimension : Expression
+    ///     The single symbols d and dh of the BMHV scheme, as passed to
+    ///     simplify_algebra(gamma_scheme="bmhv", ...).
+    ///
+    /// Returns
+    /// -------
+    /// TensorExpression
+    ///     The projected tensor; its full ports become four-dimensional.
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     A full or hatted index is still summed: the projection does not commute
+    ///     with contractions, so reduce the expression first. Also raised for
+    ///     dimensions that are not two different single symbols.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community import tensor as sp
+    /// >>> d, dh = S("projection_docs::d"), S("projection_docs::dh")
+    /// >>> full = sp.TensorExpression.g(sp.Representation.mink(d))("mu", "nu")
+    /// >>> bar = sp.TensorExpression.g(sp.Representation.mink(4))("mu", "nu")
+    /// >>> assert (dh * full).bmhv_physical_projection(d, dh) == dh * bar
+    fn bmhv_physical_projection(
+        &self,
+        py: Python<'_>,
+        dimension: PythonExpression,
+        hat_dimension: PythonExpression,
+    ) -> PyResult<Py<Self>> {
+        let spaces = crate::simplification::bmhv_spaces(
+            Some("bmhv"),
+            Some(&dimension),
+            Some(&hat_dimension),
+        )?
+        .expect("the BMHV keywords give spaces");
+        let value = spaces
+            .physical_projection(&self.value)
+            .map_err(Self::bmhv_error)?;
+        Self::from_shared(py, Arc::new(value), self.name, self.name_args.clone())
     }
 
     /// Give explicit indices a scope that separates them from other copies.

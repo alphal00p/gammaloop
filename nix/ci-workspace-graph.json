@@ -63,6 +63,14 @@
       "spenso",
       "three-dimensional-reps"
     ],
+    "feynkit-counterterm": [
+      "feynkit-graph",
+      "feynkit-model",
+      "feynkit-tensor",
+      "idenso",
+      "linnet",
+      "spenso"
+    ],
     "feynkit-generator": [
       "feynkit-amplitude",
       "feynkit-graph",
@@ -91,6 +99,7 @@
     "feynkit-py": [
       "feynkit-amplitude",
       "feynkit-cff",
+      "feynkit-counterterm",
       "feynkit-generator",
       "feynkit-graph",
       "feynkit-kinematics",
@@ -330,6 +339,16 @@
       ],
       "three-dimensional-reps": []
     },
+    "feynkit-counterterm": {
+      "feynkit-graph": [],
+      "feynkit-model": [],
+      "feynkit-tensor": [],
+      "idenso": [],
+      "linnet": [],
+      "spenso": [
+        "shadowing"
+      ]
+    },
     "feynkit-generator": {
       "feynkit-amplitude": [],
       "feynkit-graph": [],
@@ -372,6 +391,7 @@
     "feynkit-py": {
       "feynkit-amplitude": [],
       "feynkit-cff": [],
+      "feynkit-counterterm": [],
       "feynkit-generator": [],
       "feynkit-graph": [
         "svg"
@@ -598,6 +618,7 @@
     "feynkit": "crates/feynkit",
     "feynkit-amplitude": "crates/feynkit-amplitude",
     "feynkit-cff": "crates/feynkit-cff",
+    "feynkit-counterterm": "crates/feynkit-counterterm",
     "feynkit-generator": "crates/feynkit-generator",
     "feynkit-graph": "crates/feynkit-graph",
     "feynkit-kinematics": "crates/feynkit-kinematics",
@@ -638,6 +659,7 @@
     "feynkit",
     "feynkit-amplitude",
     "feynkit-cff",
+    "feynkit-counterterm",
     "feynkit-generator",
     "feynkit-graph",
     "feynkit-kinematics",
@@ -746,6 +768,19 @@
       "symbolica-utils",
       "three-dimensional-reps"
     ],
+    "feynkit-counterterm": [
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-tensor",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
     "feynkit-generator": [
       "feynkit-amplitude",
       "feynkit-graph",
@@ -784,6 +819,7 @@
     "feynkit-py": [
       "feynkit-amplitude",
       "feynkit-cff",
+      "feynkit-counterterm",
       "feynkit-generator",
       "feynkit-graph",
       "feynkit-kinematics",
@@ -1056,6 +1092,22 @@
       "symbolica-utils",
       "three-dimensional-reps"
     ],
+    "feynkit-counterterm": [
+      "feynkit-amplitude",
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-kinematics",
+      "feynkit-model",
+      "feynkit-tensor",
+      "gammaloop-workspace-hack",
+      "idenso",
+      "linnet",
+      "spenso",
+      "spenso-hep-lib",
+      "spenso-macros",
+      "symbolica-notation",
+      "symbolica-utils"
+    ],
     "feynkit-generator": [
       "feynkit-amplitude",
       "feynkit-graph",
@@ -1094,6 +1146,7 @@
     "feynkit-py": [
       "feynkit-amplitude",
       "feynkit-cff",
+      "feynkit-counterterm",
       "feynkit-generator",
       "feynkit-graph",
       "feynkit-kinematics",
@@ -1293,6 +1346,7 @@
     "feynkit",
     "feynkit-amplitude",
     "feynkit-cff",
+    "feynkit-counterterm",
     "feynkit-generator",
     "feynkit-graph",
     "feynkit-kinematics",
@@ -1321,6 +1375,7 @@
     "feynkit",
     "feynkit-amplitude",
     "feynkit-cff",
+    "feynkit-counterterm",
     "feynkit-generator",
     "feynkit-graph",
     "feynkit-kinematics",
@@ -1411,6 +1466,15 @@
       "spenso",
       "three-dimensional-reps"
     ],
+    "feynkit-counterterm": [
+      "feynkit-generator",
+      "feynkit-graph",
+      "feynkit-model",
+      "feynkit-tensor",
+      "idenso",
+      "linnet",
+      "spenso"
+    ],
     "feynkit-generator": [
       "feynkit-amplitude",
       "feynkit-graph",
@@ -1439,6 +1503,7 @@
     "feynkit-py": [
       "feynkit-amplitude",
       "feynkit-cff",
+      "feynkit-counterterm",
       "feynkit-generator",
       "feynkit-graph",
       "feynkit-kinematics",
@@ -1685,6 +1750,17 @@
       ],
       "three-dimensional-reps": []
     },
+    "feynkit-counterterm": {
+      "feynkit-generator": [],
+      "feynkit-graph": [],
+      "feynkit-model": [],
+      "feynkit-tensor": [],
+      "idenso": [],
+      "linnet": [],
+      "spenso": [
+        "shadowing"
+      ]
+    },
     "feynkit-generator": {
       "feynkit-amplitude": [],
       "feynkit-graph": [],
@@ -1727,6 +1803,7 @@
     "feynkit-py": {
       "feynkit-amplitude": [],
       "feynkit-cff": [],
+      "feynkit-counterterm": [],
       "feynkit-generator": [],
       "feynkit-graph": [
         "svg"

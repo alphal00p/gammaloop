@@ -16,10 +16,14 @@ use feynkit_generator::{
 };
 use feynkit_graph::DiagramId;
 use feynkit_model::{Model, VertexRole};
+use idenso::color::ColorSimplifySettings;
+use idenso::dirac::{AGS, BMHV, BmhvSpaces, GammaScheme, GammaSimplifySettings, LorentzSpace};
+use idenso::tensor::AlgebraSettings;
 use idenso::{CookMode, CookSettings};
 use serde_json::{Value, json};
+use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::dimension::Dimension;
-use symbolica::atom::AtomCore;
+use symbolica::atom::{AtomCore, AtomView};
 use symbolica::symbol;
 
 fn example_definition() -> Value {
@@ -189,7 +193,7 @@ fn split_spaces_lower_full_barred_and_hatted_slots() {
     // Barred leg indices enter through PiBar from the full leg slot; barred
     // and hatted dummies are four- and (d-4)-dimensional.
     assert!(numerator.contains(&format!(
-        "feynkit_generator::PiBar({full}0,1)),{}",
+        "spenso::PiBar({full}0,1)),{}",
         mink("4", "vertex")
     )));
     assert!(numerator.contains(&format!("gammalooprs::Q(0,{}", mink("4", "vertex"))));
@@ -241,10 +245,10 @@ fn hatted_leg_indices_are_embedded_through_pihat() {
     let full = mink("UFO::d", "hedge");
     let hat = mink("UFO::dh", "vertex");
     assert!(
-        numerator.contains(&format!("feynkit_generator::PiHat({full}0,1)),{hat}")),
+        numerator.contains(&format!("spenso::PiHat({full}0,1)),{hat}")),
         "{numerator}"
     );
-    assert!(numerator.contains(&format!("feynkit_generator::PiHat({full}1,1)),{hat}")));
+    assert!(numerator.contains(&format!("spenso::PiHat({full}1,1)),{hat}")));
 }
 
 #[test]
@@ -413,4 +417,128 @@ fn role_counts_select_exactly_one_breaking_vertex() {
         generate(&model, &["G"], &["G"], &invalid),
         Err(GenerationError::InvalidFilterRange { .. })
     ));
+}
+
+/// The BMHV spaces of a model's regularisation block.
+fn bmhv_spaces(model: &Model) -> BmhvSpaces {
+    let regularization = model.regularization().unwrap();
+    BmhvSpaces::new(
+        regularization.dimension.unwrap(),
+        regularization.hat_dimension.unwrap(),
+    )
+    .unwrap()
+}
+
+/// Every word of a BMHV result is canonical: traces are evaluated, and a chain
+/// that mixes spaces or carries gamma5 or a projector lists its barred
+/// matrices, then its hatted ones, then at most one chiral matrix.
+fn assert_canonical(expression: AtomView<'_>, spaces: &BmhvSpaces) {
+    expression.visitor(&mut |node| {
+        let AtomView::Fun(function) = node else {
+            return true;
+        };
+        assert_ne!(function.get_symbol(), SPENSO_TAG.trace, "unevaluated trace in {expression}");
+        // Spinor chains only; colour chains share the head.
+        let spinor = |endpoint: Option<AtomView<'_>>| {
+            matches!(endpoint, Some(AtomView::Fun(rep)) if rep.get_symbol().get_stripped_name() == "bis")
+        };
+        if function.get_symbol() != SPENSO_TAG.chain || !spinor(function.iter().next()) {
+            return true;
+        }
+        // 0: barred, 1: hatted, 2: full, 3: chiral.
+        let ranks: Vec<u8> = function
+            .iter()
+            .skip(2)
+            .map(|factor| {
+                let AtomView::Fun(matrix) = factor else {
+                    panic!("unexpected chain factor {factor}");
+                };
+                if matrix.get_symbol() == AGS.gamma {
+                    let argument = matrix.iter().nth(2).unwrap();
+                    let space = spaces
+                        .vector_space(argument)
+                        .or_else(|| {
+                            let AtomView::Fun(slot) = argument else { return None };
+                            spaces.space(slot.iter().next()?)
+                        })
+                        .unwrap_or_else(|| panic!("unknown space of {factor}"));
+                    match space {
+                        LorentzSpace::Bar => 0,
+                        LorentzSpace::Hat => 1,
+                        LorentzSpace::Full => 2,
+                    }
+                } else if [AGS.gamma5, AGS.projp, AGS.projm].contains(&matrix.get_symbol()) {
+                    3
+                } else {
+                    panic!("unexpected chain factor {factor}");
+                }
+            })
+            .collect();
+        let mixed = ranks.contains(&3) || (ranks.contains(&2) && ranks.iter().any(|r| *r < 2));
+        if mixed || ranks.iter().any(|r| *r < 2) {
+            assert!(!ranks.contains(&2), "full matrix in a BMHV word: {node}");
+            assert!(ranks.is_sorted(), "non-canonical order: {node}");
+            assert!(ranks.iter().filter(|r| **r == 3).count() <= 1, "two chiral matrices: {node}");
+        }
+        false
+    });
+}
+
+#[test]
+fn split_numerators_simplify_to_canonical_bmhv_form() {
+    let model = example_model();
+    let spaces = bmhv_spaces(&model);
+    let settings = AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(spaces))),
+        color: Some(ColorSimplifySettings::default()),
+        epsilon: true,
+        ..Default::default()
+    };
+    let one_loop = split().with_loop_count(1, 1).unwrap();
+    let cases = [
+        // Delta_1: hatted slashes of the quark momenta with both projectors.
+        (
+            vec!["ghG", "Q"],
+            vec!["Q"],
+            split().with_graph_filter(orders(&[("DELTA", 1)])),
+        ),
+        // The two-point counterterms: full, barred and hatted structures,
+        // barred and hatted leg indices through PiBar and PiHat.
+        (
+            vec!["G"],
+            vec!["G"],
+            split().with_graph_filter(orders(&[("CT", 1), ("CTPOLE", 1)])),
+        ),
+        // One loop with the barred chiral gauge coupling: quark loop, gluon and
+        // ghost loops of the gluon self-energy.
+        (
+            vec!["G"],
+            vec!["G"],
+            one_loop.with_graph_filter(orders(&[("QCD", 2), ("CT", 0)])),
+        ),
+    ];
+    let mut diagrams = 0;
+    let mut embedded = 0;
+    for (incoming, outgoing, options) in cases {
+        let result = generate(&model, &incoming, &outgoing, &options).unwrap();
+        assert!(!result.diagrams.is_empty());
+        for diagram in &result.diagrams {
+            let numerator = diagram.numerator();
+            numerator.expression().visitor(&mut |node| {
+                if let AtomView::Fun(function) = node
+                    && [BMHV.bar, BMHV.hat].contains(&function.get_symbol())
+                {
+                    embedded += 1;
+                }
+                true
+            });
+            let simplified = numerator.simplify_algebra(&settings).unwrap();
+            assert_canonical(simplified.expression().as_view(), &spaces);
+            // The canonical form is a fixed point of the scheme.
+            assert_eq!(simplified.simplify_algebra(&settings).unwrap(), simplified);
+            diagrams += 1;
+        }
+    }
+    assert!(diagrams >= 4, "{diagrams} diagrams");
+    assert!(embedded > 0, "no embedding tensor in the split numerators");
 }

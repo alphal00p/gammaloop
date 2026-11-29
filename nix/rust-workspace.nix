@@ -493,6 +493,7 @@
     "alphal00p-docs-macros" = ["crates/alphal00p-docs-macros/tests/ui"];
     "alphal00p-docs-python-exporter" = ["crates/linnet-py/python/symbolica/community/graph/__init__.pyi" "docs/api/python"];
     "feynkit-cff" = ["crates/feynkit-model/tests/fixtures"];
+    "feynkit-counterterm" = ["crates/feynkit-model/tests/fixtures"];
     "feynkit-generator" = [
       "crates/feynkit-model/tests/fixtures"
       "crates/feynkit-generator/tests/fixtures"

@@ -20,6 +20,7 @@ linnet-py = { path = "../linnet-py", default-features = false, optional = true }
 spenso-macros = { workspace = true }
 feynkit-amplitude = { version = "0.1.0", path = "../feynkit-amplitude", default-features = false }
 feynkit-cff = { version = "0.1.0", path = "../feynkit-cff", default-features = false }
+feynkit-counterterm = { version = "0.1.0", path = "../feynkit-counterterm", default-features = false }
 feynkit-generator = { version = "0.1.0", path = "../feynkit-generator", default-features = false }
 feynkit-graph = { version = "0.1.0", path = "../feynkit-graph", default-features = false, features = ["svg"] }
 feynkit-kinematics = { version = "0.1.0", path = "../feynkit-kinematics", default-features = false }
@@ -50,8 +51,8 @@ default = ["ufo", "native"]
 # Generic Linnet graph exports are opt-in; callbacks use core Symbolica graphs.
 linnet-python = ["dep:linnet-py"]
 native = [
-  "linnet-render-py/native", "linnet-py?/native", "feynkit-amplitude/native", "spynso3/native", "feynkit-cff/native", "feynkit-generator/native", "feynkit-graph/native", "feynkit-tensor/native", "feynkit-kinematics/native", "idenso/native"]
+  "linnet-render-py/native", "linnet-py?/native", "feynkit-amplitude/native", "spynso3/native", "feynkit-cff/native", "feynkit-counterterm/native", "feynkit-generator/native", "feynkit-graph/native", "feynkit-tensor/native", "feynkit-kinematics/native", "idenso/native"]
 wasm = [
-  "linnet-render-py/wasm", "linnet-py?/wasm", "feynkit-amplitude/wasm", "spynso3/wasm", "feynkit-cff/wasm", "feynkit-generator/wasm", "feynkit-graph/wasm", "feynkit-tensor/wasm", "feynkit-kinematics/wasm", "idenso/wasm"]
+  "linnet-render-py/wasm", "linnet-py?/wasm", "feynkit-amplitude/wasm", "spynso3/wasm", "feynkit-cff/wasm", "feynkit-counterterm/wasm", "feynkit-generator/wasm", "feynkit-graph/wasm", "feynkit-tensor/wasm", "feynkit-kinematics/wasm", "idenso/wasm"]
 python_stubgen = ["linnet-render-py/python_stubgen", "linnet-py?/python_stubgen", "spynso3/python_stubgen", "dep:pyo3-stub-gen", "symbolica/python_stubgen"]
 ufo = ["dep:feynkit-ufo"]

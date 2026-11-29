@@ -27,6 +27,7 @@ dot-parser = { version = "0.5", path = "vendor/dot-parser" }
 eyre = "0.6.12"
 feynkit = { version = "0.1.0", path = "crates/feynkit/" }
 feynkit-cff = { version = "0.1.0", path = "crates/feynkit-cff/" }
+feynkit-counterterm = { version = "0.1.0", path = "crates/feynkit-counterterm/" }
 feynkit-generator = { version = "0.1.0", path = "crates/feynkit-generator/" }
 feynkit-graph = { version = "0.1.0", path = "crates/feynkit-graph/" }
 feynkit-kinematics = { version = "0.1.0", path = "crates/feynkit-kinematics/" }

@@ -1129,6 +1129,232 @@ class ClusteringResult:
             Whether this object is part of a recursive formatting cycle.
         """
 
+class CountertermError(FeynkitError):
+    r"""
+    Failure of the symbolic counterterm extraction, or a request beyond what is implemented (loop order > 1, insertions).
+
+    Examples
+    --------
+    >>> from symbolica import S, E
+    >>> from symbolica.community import hepkit as hep
+    >>> model = hep.Model.phi4()
+    >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1).diagrams[0]
+    >>> try:
+    ...     diagram.extract_counterterm(loop_order=2, dimension=S("d"), hat_dimension=S("dh"), epsilon=S("eps"), tag=S("eta"))
+    ... except hep.CountertermError as error:
+    ...     assert "not implemented" in str(error)
+    """
+    ...
+
+@typing.final
+class CountertermLaurent:
+    r"""
+    Local ultraviolet data of a graph: a Laurent series in ``eps`` whose
+    coefficients are polynomials in the evanescent tag ``eta``.
+
+    ``T G = (i/(16 pi^2))^L sum_(r, k) c[r, k] eta^r eps^k + O(eps^(K+1))``,
+    with ``T`` the Taylor operator to the superficial degree of divergence,
+    ``L`` the loop count and ``K`` the highest power kept. Every coefficient
+    is a tensor expression with the open ports of the graph (external indices,
+    spinor ends, colour indices and external momenta) in Idenso's BMHV
+    canonical form. ``eta`` comes only from closed hatted cycles
+    (``dh = -2 eta``); every other ``d`` is ``4 - 2 eps``. Returned by
+    :meth:`FeynmanDiagram.extract_counterterm`.
+
+    Examples
+    --------
+    The evanescent toy subgraph ``int qhat^2 / ((k^2 - m^2)(q^2 - m^2))``:
+
+    >>> from symbolica import S, E
+    >>> from symbolica.community import hepkit as hep
+    >>> model = hep.Model.phi4()
+    >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1).diagrams[0]
+    >>> numerator = E("gammalooprs::Q(5,spenso::mink(toy::dh,toy::c))^2")
+    >>> laurent = diagram.extract_counterterm(numerator=numerator, overall_factor=False,
+    ...     dimension=S("toy::d"), hat_dimension=S("toy::dh"), epsilon=S("toy::eps"), tag=S("toy::eta"))
+    >>> n0, n1 = laurent.n0(), laurent.n1()  # qhat^2/3 and q^2/6 - m^2
+    >>> assert laurent.poles_independent_of(E("feynkit_counterterm::mUV"))
+    """
+    @property
+    def loops(self) -> builtins.int:
+        r"""
+        The loop count ``L`` (the power of ``i/(16 pi^2)``).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> assert laurent.loops == 1
+        """
+    @property
+    def max_eps_power(self) -> builtins.int:
+        r"""
+        The highest power of ``eps`` kept.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> assert laurent.max_eps_power == 0
+        """
+    def coefficient(self, tag: builtins.int, eps: builtins.int) -> TensorExpression:
+        r"""
+        The coefficient ``c[tag, eps]`` of ``eta^tag eps^eps`` (zero if absent).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> pole = laurent.coefficient(0, -1)
+
+        Parameters
+        ----------
+        tag : int
+            Power of the evanescent tag ``eta``.
+        eps : int
+            Power of ``eps``.
+        """
+    def coefficients(self) -> dict:
+        r"""
+        The non-zero coefficients as a dictionary ``{(tag, eps): TensorExpression}``.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> keys = sorted(laurent.coefficients())
+        """
+    def n0(self) -> TensorExpression:
+        r"""
+        ``N_0``: the residue of the pole at ``eta = 0`` with its complete
+        ``d``-dimensional structure (one-loop results only).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> n0 = laurent.n0()
+        """
+    def n1(self, *, projected: builtins.bool = False) -> TensorExpression:
+        r"""
+        ``N_1``: the coefficient of ``eta/eps`` (one-loop results only),
+        optionally physically projected (hatted external quantities set to
+        zero, full ports four-dimensional), as the recipe uses it for graphs
+        with a ghost-number-one vertex.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> n1 = laurent.n1(projected=True)
+
+        Parameters
+        ----------
+        projected : bool, default False
+            Apply the physical projection.
+        """
+    def k(self) -> CountertermLaurent:
+        r"""
+        ``K``: ``eta -> eps`` first, then the pole part (a series in ``eps``).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> poles = laurent.k()
+        """
+    def k_f(self) -> CountertermLaurent:
+        r"""
+        ``K_f``: the pole part at fixed ``eta``, ``eta`` kept.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> poles = laurent.k_f()
+        """
+    def k_eta(self) -> CountertermLaurent:
+        r"""
+        ``K_eta``: ``K_f`` followed by ``eta -> eps`` (local finite terms kept).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> local = laurent.k_eta()
+        """
+    def physical_projection(self) -> CountertermLaurent:
+        r"""
+        The physical projection of every coefficient (the tag is kept).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> projected = laurent.physical_projection()
+        """
+    def poles_independent_of(self, expression: Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]) -> builtins.bool:
+        r"""
+        Whether no pole coefficient contains ``expression`` (for the auxiliary
+        mass: the locality check, ``M_UV`` cancels in ``K T G``).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> assert laurent.poles_independent_of(E("feynkit_counterterm::mUV"))
+
+        Parameters
+        ----------
+        expression : Expression
+            A symbol or subexpression.
+        """
+    def to_expression(self) -> Expression:
+        r"""
+        ``sum c[r, k] eta^r eps^k`` without the loop factor.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> series = laurent.to_expression()
+        """
+    def __add__(self, other: CountertermLaurent) -> CountertermLaurent:
+        r"""
+        The sum of two results (for example the graphs of one class).
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> doubled = laurent + laurent
+
+        Parameters
+        ----------
+        other : CountertermLaurent
+            A result with the same loop count and symbols.
+        """
+    def __str__(self) -> builtins.str:
+        r"""
+        Readable form ``(i/(16 pi^2))^L [...] + O(eps^(K+1))``.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> text = str(laurent)
+        """
+    def __repr__(self) -> builtins.str:
+        r"""
+        Summary with the loop count and the keys of the coefficients.
+
+        Examples
+        --------
+        Using the setup in the ``CountertermLaurent`` class example:
+
+        >>> text = repr(laurent)
+        """
+
 @typing.final
 class Coupling:
     r"""
@@ -3579,6 +3805,74 @@ class FeynmanDiagram:
             Signed propagator powers by diagram edge ID; omitted edges retain their stored powers.
             Zero omits the denominator; negative powers put it in the numerator.
             Entries outside the selected internal edges are ignored.
+        """
+    def extract_counterterm(self, *, uv_mass: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, loop_order: builtins.int = 1, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None, couplings: typing.Mapping[symbolica.Expression, symbolica.Expression] | None = None, max_eps_power: typing.Optional[builtins.int] = None, overall_factor: builtins.bool = True, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, hat_dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, epsilon: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, tag: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, scale: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, max_split_gammas: builtins.int = 12) -> CountertermLaurent:
+        r"""
+        Extract the local ultraviolet data of the graph symbolically: the
+        Laurent series in ``eps`` with the evanescent tag ``eta`` of BMHV
+        renormalisation (report sec:m-K, eq:N0N1).
+
+        The chain is: the Taylor operator to the superficial degree of
+        divergence with the auxiliary mass ``uv_mass`` on every line (as
+        :meth:`uv_expansion`, no ``gamma5`` gate), the overall factor; every
+        occurrence of the loop momentum written through its full components and
+        the embeddings ``PiBar``, ``PiHat`` and reduced in ``d`` dimensions
+        first; then the Dirac, colour and Levi-Civita algebra in Idenso's BMHV
+        scheme (closed hatted cycles give ``dh``), so that the tag does not
+        depend on how the integrand is written; the one-loop vacuum integrals in closed form exact in ``eps`` (MS-bar
+        measure); ``dh -> -2 eta`` and ``d -> 4 - 2 eps`` on scalar factors
+        only; the Laurent series. Generate the diagram with
+        ``lorentz_spaces="split"`` from a version-2 model, or supply a numerator
+        in that form. A selected region is the forest element. The symbols
+        default to the model's regularization block (``dimension``,
+        ``hat_dimension``, ``epsilon``, ``evanescent_tag``,
+        ``renormalization_scale``).
+
+        The interface is that of an order-``l`` calculation; only
+        ``loop_order=1`` (a one-loop forest element, no insertions) is
+        implemented, anything else raises :class:`CountertermError`.
+
+        Examples
+        --------
+        The pole of the one-loop bubble of ``phi^4``, with the symbols of the
+        scheme given explicitly (a version-2 model declares them in its
+        regularization block; generate its diagrams with
+        ``lorentz_spaces="split"``):
+
+        >>> from symbolica import S, E
+        >>> from symbolica.community import hepkit as hep
+        >>> model = hep.Model.phi4()
+        >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1).diagrams[0]
+        >>> laurent = diagram.extract_counterterm(dimension=S("d"), hat_dimension=S("dh"),
+        ...     epsilon=S("eps"), tag=S("eta"))
+        >>> n0 = laurent.n0()  # the pole of the phi^4 bubble
+
+        Parameters
+        ----------
+        uv_mass : Expression or None, optional
+            Auxiliary mass ``M_UV``; defaults to ``feynkit_counterterm::mUV``.
+        loop_order : int, default 1
+            Total loop order ``l`` of the calculation.
+        numerator : Expression or TensorExpression or None, optional
+            Replacement numerator in edge momenta (split Spenso slots).
+        edge_powers : mapping[int, int] or None, optional
+            Signed propagator powers by diagram edge ID, as in :meth:`uv_expansion`.
+        couplings : mapping[Expression, Expression] or None, optional
+            Values of couplings (or other scalars), possibly depending on ``eps`` and
+            ``eta`` with non-negative powers (a value with a pole raises
+            ``CountertermError``), substituted before the expansion.
+        max_eps_power : int or None, optional
+            Highest power of ``eps`` kept; defaults to ``loop_order - loops``.
+        overall_factor : bool, default True
+            Include the overall factor (symmetry factor, Grassmann sign) and the
+            numerator prefactor.
+        dimension, hat_dimension, epsilon, tag, scale : Expression or None, optional
+            The symbols ``d``, ``dh``, ``eps``, ``eta`` and the scale ``mu``,
+            overriding the model's regularization block; dimensions other than
+            the integrand's raise ``CountertermError``.
+        max_split_gammas : int, default 12
+            Most full gamma matrices one term may split into barred and hatted
+            parts (cost ``2^n``); a term with more raises ``CountertermError``.
         """
     def numerator_prefactor_expression(self) -> TensorExpression:
         r"""

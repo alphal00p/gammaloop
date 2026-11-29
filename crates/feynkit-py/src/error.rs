@@ -134,6 +134,17 @@ pub(crate) fn integral_family(error: feynkit_graph::IntegralFamilyError) -> PyEr
     IntegralFamilyError::new_err(error.to_string())
 }
 
+define_exception!(
+    CountertermError,
+    FeynkitError,
+    pyo3_stub_gen::TypeInfo::unqualified("FeynkitError"),
+    "Failure of the symbolic counterterm extraction, or a request beyond what is implemented (loop order > 1, insertions).\n\nExamples\n--------\n>>> from symbolica import S, E\n>>> from symbolica.community import hepkit as hep\n>>> model = hep.Model.phi4()\n>>> diagram = model.process([\"phi\", \"phi\"], [\"phi\", \"phi\"]).generate_diagrams(loops=1).diagrams[0]\n>>> try:\n...     diagram.extract_counterterm(loop_order=2, dimension=S(\"d\"), hat_dimension=S(\"dh\"), epsilon=S(\"eps\"), tag=S(\"eta\"))\n... except hep.CountertermError as error:\n...     assert \"not implemented\" in str(error)"
+);
+
+pub(crate) fn counterterm(error: feynkit_counterterm::ExtractionError) -> PyErr {
+    CountertermError::new_err(error.to_string())
+}
+
 pub(crate) fn tensor(error: feynkit_tensor::TensorReductionError) -> PyErr {
     TensorReductionError::new_err(error.to_string())
 }
@@ -153,6 +164,7 @@ pub(crate) fn register(module: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3:
     module.add("CffError", py.get_type::<CffError>())?;
     module.add("KinematicsError", py.get_type::<KinematicsError>())?;
     module.add("IntegralFamilyError", py.get_type::<IntegralFamilyError>())?;
+    module.add("CountertermError", py.get_type::<CountertermError>())?;
     module.add(
         "TensorReductionError",
         py.get_type::<TensorReductionError>(),

@@ -5,6 +5,7 @@
 #import "content/quickstart-python.typ": quickstart-python
 #import "content/tutorial.typ": tutorial
 #import "content/tensor-reduction.typ": tensor-reduction
+#import "content/counterterm-extraction.typ": counterterm-extraction
 #import "content/feyncalc-coverage.typ": feyncalc-coverage
 #import "content/integral-families.typ": integral-families
 #import "content/notebooks.typ": notebooks
@@ -33,6 +34,7 @@
     #quickstart-python
     #tutorial
     #tensor-reduction
+    #counterterm-extraction
     #feyncalc-coverage
     #integral-families
     #notebooks

@@ -7,6 +7,10 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+- `TensorExpression.simplify_algebra` accepts `gamma_scheme="bmhv"` with
+  `bmhv_dimension`, `bmhv_hat_dimension` and `bmhv_four_dimensional` (the BMHV
+  scheme of the gamma algebra); `TensorExpression.bmhv_physical_projection(d, dh)`
+  returns the four-dimensional limit of a reduced result.
 - MathML sums wrap automatically between top-level terms as the output width
   changes. Fractions, bracketed groups, and tensor indices stay together;
   individual terms wider than the output area remain horizontally scrollable.
