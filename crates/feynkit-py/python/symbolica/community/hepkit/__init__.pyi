@@ -3806,7 +3806,7 @@ class FeynmanDiagram:
             Zero omits the denominator; negative powers put it in the numerator.
             Entries outside the selected internal edges are ignored.
         """
-    def extract_counterterm(self, *, uv_mass: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, loop_order: builtins.int = 1, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None, couplings: typing.Mapping[symbolica.Expression, symbolica.Expression] | None = None, max_eps_power: typing.Optional[builtins.int] = None, overall_factor: builtins.bool = True, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, hat_dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, epsilon: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, tag: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, scale: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None) -> CountertermLaurent:
+    def extract_counterterm(self, *, uv_mass: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, loop_order: builtins.int = 1, numerator: symbolica.Expression | symbolica.community.tensor.TensorExpression | None = None, edge_powers: typing.Optional[typing.Mapping[builtins.int, builtins.int]] = None, couplings: typing.Mapping[symbolica.Expression, symbolica.Expression] | None = None, max_eps_power: typing.Optional[builtins.int] = None, overall_factor: builtins.bool = True, dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, hat_dimension: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, epsilon: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, tag: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, scale: typing.Optional[Expression | int | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | ComplexFloat | Float | builtins.int | builtins.float | builtins.str | decimal.Decimal | builtins.complex | tuple[Float | builtins.int | builtins.float | builtins.str | decimal.Decimal, Float | builtins.int | builtins.float | builtins.str | decimal.Decimal]] = None, max_split_gammas: builtins.int = 12) -> CountertermLaurent:
         r"""
         Extract the local ultraviolet data of the graph symbolically: the
         Laurent series in ``eps`` with the evanescent tag ``eta`` of BMHV
@@ -3814,12 +3814,12 @@ class FeynmanDiagram:
 
         The chain is: the Taylor operator to the superficial degree of
         divergence with the auxiliary mass ``uv_mass`` on every line (as
-        :meth:`uv_expansion`, no ``gamma5`` gate), the overall factor; the
-        Dirac, colour and Levi-Civita algebra in Idenso's BMHV scheme; the
-        barred and hatted loop momenta written through the full momentum and
-        the embeddings ``PiBar``, ``PiHat``, the ``d``-dimensional tensor
-        reduction, the scheme again (closed hatted cycles give ``dh``); the
-        one-loop vacuum integrals in closed form exact in ``eps`` (MS-bar
+        :meth:`uv_expansion`, no ``gamma5`` gate), the overall factor; every
+        occurrence of the loop momentum written through its full components and
+        the embeddings ``PiBar``, ``PiHat`` and reduced in ``d`` dimensions
+        first; then the Dirac, colour and Levi-Civita algebra in Idenso's BMHV
+        scheme (closed hatted cycles give ``dh``), so that the tag does not
+        depend on how the integrand is written; the one-loop vacuum integrals in closed form exact in ``eps`` (MS-bar
         measure); ``dh -> -2 eta`` and ``d -> 4 - 2 eps`` on scalar factors
         only; the Laurent series. Generate the diagram with
         ``lorentz_spaces="split"`` from a version-2 model, or supply a numerator
@@ -3868,7 +3868,11 @@ class FeynmanDiagram:
             numerator prefactor.
         dimension, hat_dimension, epsilon, tag, scale : Expression or None, optional
             The symbols ``d``, ``dh``, ``eps``, ``eta`` and the scale ``mu``,
-            overriding the model's regularization block.
+            overriding the model's regularization block; dimensions other than
+            the integrand's raise ``CountertermError``.
+        max_split_gammas : int, default 12
+            Most full gamma matrices one term may split into barred and hatted
+            parts (cost ``2^n``); a term with more raises ``CountertermError``.
         """
     def numerator_prefactor_expression(self) -> TensorExpression:
         r"""

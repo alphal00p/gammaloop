@@ -3726,12 +3726,12 @@ impl PyFeynmanDiagram {
     ///
     /// The chain is: the Taylor operator to the superficial degree of
     /// divergence with the auxiliary mass ``uv_mass`` on every line (as
-    /// :meth:`uv_expansion`, no ``gamma5`` gate), the overall factor; the
-    /// Dirac, colour and Levi-Civita algebra in Idenso's BMHV scheme; the
-    /// barred and hatted loop momenta written through the full momentum and
-    /// the embeddings ``PiBar``, ``PiHat``, the ``d``-dimensional tensor
-    /// reduction, the scheme again (closed hatted cycles give ``dh``); the
-    /// one-loop vacuum integrals in closed form exact in ``eps`` (MS-bar
+    /// :meth:`uv_expansion`, no ``gamma5`` gate), the overall factor; every
+    /// occurrence of the loop momentum written through its full components and
+    /// the embeddings ``PiBar``, ``PiHat`` and reduced in ``d`` dimensions
+    /// first; then the Dirac, colour and Levi-Civita algebra in Idenso's BMHV
+    /// scheme (closed hatted cycles give ``dh``), so that the tag does not
+    /// depend on how the integrand is written; the one-loop vacuum integrals in closed form exact in ``eps`` (MS-bar
     /// measure); ``dh -> -2 eta`` and ``d -> 4 - 2 eps`` on scalar factors
     /// only; the Laurent series. Generate the diagram with
     /// ``lorentz_spaces="split"`` from a version-2 model, or supply a numerator
@@ -3780,8 +3780,12 @@ impl PyFeynmanDiagram {
     ///     numerator prefactor.
     /// dimension, hat_dimension, epsilon, tag, scale : Expression or None, optional
     ///     The symbols ``d``, ``dh``, ``eps``, ``eta`` and the scale ``mu``,
-    ///     overriding the model's regularization block.
-    #[pyo3(signature = (*, uv_mass=None, loop_order=1, numerator=None, edge_powers=None, couplings=None, max_eps_power=None, overall_factor=true, dimension=None, hat_dimension=None, epsilon=None, tag=None, scale=None))]
+    ///     overriding the model's regularization block; dimensions other than
+    ///     the integrand's raise ``CountertermError``.
+    /// max_split_gammas : int, default 12
+    ///     Most full gamma matrices one term may split into barred and hatted
+    ///     parts (cost ``2^n``); a term with more raises ``CountertermError``.
+    #[pyo3(signature = (*, uv_mass=None, loop_order=1, numerator=None, edge_powers=None, couplings=None, max_eps_power=None, overall_factor=true, dimension=None, hat_dimension=None, epsilon=None, tag=None, scale=None, max_split_gammas=12))]
     #[allow(clippy::too_many_arguments)] // Python keyword arguments of one operation.
     fn extract_counterterm(
         &self,
@@ -3799,6 +3803,7 @@ impl PyFeynmanDiagram {
         epsilon: Option<ConvertibleToExpression>,
         tag: Option<ConvertibleToExpression>,
         scale: Option<ConvertibleToExpression>,
+        max_split_gammas: usize,
     ) -> PyResult<PyCountertermLaurent> {
         let numerator = numerator
             .map(|numerator| -> PyResult<Atom> {
@@ -3848,6 +3853,7 @@ impl PyFeynmanDiagram {
                 epsilon: to_atom(epsilon),
                 tag: to_atom(tag),
                 scale: to_atom(scale),
+                max_split_gammas,
             },
         )
     }

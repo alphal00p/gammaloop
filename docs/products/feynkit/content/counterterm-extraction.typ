@@ -85,6 +85,21 @@ n0, n1 = laurent.n0(), laurent.n1()   # qhat^2/3 and q^2/6 - m^2
 assert laurent.poles_independent_of(E("feynkit_counterterm::mUV"))
 ```
 
+== Errors and limits
+
+Every failure is a `CountertermError` in Python (an `ExtractionError` in Rust), never a
+panic: a supplied numerator whose index slots cannot form a tensor network (an index
+three times, or two upper colour indices) is refused before the algebra; dimension
+symbols that are not the integrand's are named in full; a coupling value with a pole is
+refused. Splitting full gamma matrices into barred and hatted parts costs `2^n` for `n`
+of them in a word with gamma5 (measured on a trace of gamma5 and `n` full slashes: 0.04 s
+at `n = 8`, 0.3 s at 10, about 3 s at 12, about a minute at 14, more than half an hour at
+16), so a term with more than `max_split_gammas` (default 12; a contracted pair counts
+once) full gamma matrices in a term that needs the scheme raises an error instead of
+running without bound. The count is per term, so it is conservative. Coupling names,
+dimension symbols and index names are matched literally (a name ending in `_` is not a
+wildcard).
+
 == Order `l`
 
 The request (`CountertermRequest` in Rust; keywords in Python) is that of an

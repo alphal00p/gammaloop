@@ -240,3 +240,26 @@ def test_requests_beyond_one_loop_are_refused(hepkit):
         diagram.extract_counterterm(
             loop_order=2, dimension=S("d"), hat_dimension=S("dh"), epsilon=S("eps"), tag=S("eta")
         )
+
+
+def test_invalid_inputs_raise_counterterm_errors(hepkit):
+    """Inputs that used to raise a ``PanicException`` (not an ``Exception``), run without bound or fail with a
+    misleading message raise ``CountertermError`` with the reason."""
+    from symbolica import E, S
+
+    model = hepkit.Model.from_json(SHIPPED.read_text())
+    diagrams = model.process(["B"], ["B"]).generate_diagrams(
+        loops=1, total_loop_order=1, role_counts={"breaking": (0, 0)}, lorentz_spaces="split",
+        grassmann_signs="wick", self_energy=None, tadpoles=None, zero_snails=None, progress=None)
+    diagram = next(d for d in diagrams if {e.particle_name for e in d.internal_edges} <= {"E", "E~"})
+    # Two upper colour indices i: Spenso cannot build the network.
+    bad = E("spenso::t(spenso::coad(8,rv::a),spenso::cof(3,rv::i),spenso::dind(spenso::cof(3,rv::j)))"
+            "*spenso::t(spenso::coad(8,rv::b),spenso::cof(3,rv::i),spenso::dind(spenso::cof(3,rv::k)))")
+    with pytest.raises(hepkit.CountertermError, match="not self-dual"):
+        diagram.extract_counterterm(numerator=bad * diagram.numerator_expression().to_expression())
+    # Dimension symbols that are not the model's own: named in full.
+    with pytest.raises(hepkit.CountertermError, match="rv::d"):
+        diagram.extract_counterterm(dimension=S("rv::d"), hat_dimension=S("rv::dh"))
+    # A lower split limit than the chiral loop needs.
+    with pytest.raises(hepkit.CountertermError, match="limit 0"):
+        diagram.extract_counterterm(max_split_gammas=0)
