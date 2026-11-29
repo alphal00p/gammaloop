@@ -247,7 +247,7 @@ the three-gamma epsilon expansion act on reduced output. The ordinary Clifford
 algebra and traces support a symbolic Lorentz dimension. Gamma-five, axial,
 Chisholm and three-gamma epsilon rules require their supported four-dimensional
 conventions; the operation does not invent a dimensional-regularization scheme
-for gamma-five. Spinor trace normalization belongs to the spinor representation,
+for gamma-five unless `gamma_scheme` selects one. Spinor trace normalization belongs to the spinor representation,
 independently of the Lorentz dimension. `dirac_gamma(D)` uses spinor dimension four.
 
 Trace collection and evaluation are separate requests:
