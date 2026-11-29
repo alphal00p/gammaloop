@@ -452,16 +452,42 @@ def test_stored_order_store_matches_stage_a():
     assert stored == golden["sm_one_family_store.json"]["sha256"]
 
 
+_SHIPPED = """
+import gzip, json, sys
+from hepkit_renorm import builtin_model
+from hepkit_renorm.brst import BRST
+from hepkit_renorm.orders import counterterm_model, feynman_gauge
+from hepkit_renorm.output import WriterOptions, tree_model
+from hepkit_renorm.store import OrderStore
+sm = builtin_model("sm_one_family")
+tree_model(sm, brst=BRST(sm))
+store = OrderStore.from_json(sm, gzip.open(sys.argv[1]).read().decode())
+written = counterterm_model(sm, store, WriterOptions(schema="v2", substitutions=feynman_gauge(sm)))
+open(sys.argv[2], "w").write(json.dumps(written.data))
+"""
+
+
 @pytest.mark.slow
-def test_shipped_model_is_current(renormalised):
+@pytest.mark.requires_licence
+def test_shipped_model_is_current(tmp_path):
     """The shipped ``assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json`` (the driver's ``--schema v2``
     file, README "The shipped model") equals the writer's output from the stored order store, up to the operator
-    definitions and coefficients that only a run provides; regenerate it when this fails."""
+    definitions and coefficients that only a run provides; regenerate it when this fails. The writer runs in a fresh
+    process: the factor order of the printed expressions follows Symbolica's symbol order, which depends on what the
+    process wrote before (the version-2 tree model of the other tests reorders them)."""
     shipped = Path(__file__).parents[3] / "assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json"
     if not shipped.exists():
         pytest.skip("the shipped model is outside this checkout")
     data = json.loads(shipped.read_text())
-    written = renormalised[1].data
+    package = Path(__file__).parent.parent
+    output = tmp_path / "renormalised_v2.json"
+    subprocess.run(
+        [sys.executable, "-c", _SHIPPED, str(DATA / "sm_one_family_store.json.gz"), str(output)],
+        cwd=package,
+        env=dict(os.environ, PYTHONPATH=str(package)),
+        check=True,
+    )
+    written = json.loads(output.read_text())
     assert {k: v for k, v in data.items() if k not in ("operators", "extensions")} == {
         k: v for k, v in written.items() if k not in ("operators", "extensions")
     }
