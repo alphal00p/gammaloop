@@ -8,8 +8,10 @@
 //! never changes the meaning of a model.
 
 use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 /// Version of the model file format.
 ///
@@ -282,9 +284,23 @@ impl Display for FieldKind {
 /// assert!(!VertexRole::Breaking.is_counterterm());
 /// assert!(VertexRole::default().is_tree());
 /// assert_eq!(VertexRole::CtSingular.to_string(), "ct_singular");
+/// assert_eq!("breaking".parse::<VertexRole>()?, VertexRole::Breaking);
+/// # Ok::<(), feynkit_model::UnknownVertexRole>(())
 /// ```
 #[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    bincode_trait_derive::Encode,
+    bincode_trait_derive::Decode,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum VertexRole {
@@ -344,15 +360,52 @@ impl VertexRole {
     }
 }
 
+impl VertexRole {
+    /// Every role with its name in model files.
+    const NAMES: [(Self, &'static str); 5] = [
+        (Self::Tree, "tree"),
+        (Self::CtSingular, "ct_singular"),
+        (Self::CtFinite, "ct_finite"),
+        (Self::Breaking, "breaking"),
+        (Self::Source, "source"),
+    ];
+}
+
 impl Display for VertexRole {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
-        formatter.write_str(match self {
-            Self::Tree => "tree",
-            Self::CtSingular => "ct_singular",
-            Self::CtFinite => "ct_finite",
-            Self::Breaking => "breaking",
-            Self::Source => "source",
-        })
+        let (_, name) = Self::NAMES
+            .iter()
+            .find(|(role, _)| role == self)
+            .expect("every role has a name");
+        formatter.write_str(name)
+    }
+}
+
+/// A name that is not one of the vertex roles of the model format.
+///
+/// # Examples
+///
+/// ```
+/// use feynkit_model::VertexRole;
+///
+/// let error = "counterterm".parse::<VertexRole>().unwrap_err();
+/// assert!(error.to_string().contains("counterterm"));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error(
+    "unknown vertex role '{0}'; expected 'tree', 'ct_singular', 'ct_finite', 'breaking' or 'source'"
+)]
+pub struct UnknownVertexRole(pub String);
+
+impl FromStr for VertexRole {
+    type Err = UnknownVertexRole;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::NAMES
+            .iter()
+            .find(|(_, known)| *known == name)
+            .map(|(role, _)| *role)
+            .ok_or_else(|| UnknownVertexRole(name.to_owned()))
     }
 }
 
