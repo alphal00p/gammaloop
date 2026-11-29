@@ -224,7 +224,7 @@ pub enum GammaScheme {
 pub struct GammaSimplifySettings {
     /// Select reduced gamma algebra or collected spinor chains.
     pub output: GammaOutput,
-    /// The dimensional scheme of `gamma5` and of mixed-dimension words.
+    /// The dimensional scheme of `gamma5`; see [`GammaScheme`].
     pub scheme: GammaScheme,
     /// Rewrite conjugated Dirac matrices into gamma-zero sandwiches first.
     pub conjugate: bool,
