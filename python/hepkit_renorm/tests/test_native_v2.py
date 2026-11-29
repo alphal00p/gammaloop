@@ -450,3 +450,22 @@ def test_stored_order_store_matches_stage_a():
     golden = json.loads((DATA / "stage_a_one_family_outputs.json").read_text())["files"]
     stored = hashlib.sha256(gzip.decompress((DATA / "sm_one_family_store.json.gz").read_bytes())).hexdigest()
     assert stored == golden["sm_one_family_store.json"]["sha256"]
+
+
+@pytest.mark.slow
+def test_shipped_model_is_current(renormalised):
+    """The shipped ``assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json`` (the driver's ``--schema v2``
+    file, README "The shipped model") equals the writer's output from the stored order store, up to the operator
+    definitions and coefficients that only a run provides; regenerate it when this fails."""
+    shipped = Path(__file__).parents[3] / "assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json"
+    if not shipped.exists():
+        pytest.skip("the shipped model is outside this checkout")
+    data = json.loads(shipped.read_text())
+    written = renormalised[1].data
+    assert {k: v for k, v in data.items() if k not in ("operators", "extensions")} == {
+        k: v for k, v in written.items() if k not in ("operators", "extensions")
+    }
+    assert [{k: v for k, v in o.items() if k != "definition"} for o in data["operators"]] == written["operators"]
+    ext, ours = data["extensions"]["hepkit_renorm"], written["extensions"]["hepkit_renorm"]
+    assert {k: v for k, v in ext.items() if k != "operators"} == {k: v for k, v in ours.items() if k != "operators"}
+    assert ext["operators"]["deltaS1"]["renormalisation_constants"]["Z[G]"] == "11/3*g_s^2"
