@@ -108,17 +108,56 @@ pub(super) fn prepare(
         .iter()
         .filter(|t| network.contains_symbol(**t))
         .find_map(|t| carried_degree(network.as_view(), *t, &external).map(|c| (*t, c)));
-    let input = match carried {
+    // the grade truncation inside the contraction: the post-filter below
+    // keeps no tag monomial above that tag's largest power in any block, every
+    // tag enters with non-negative powers and the frontier only multiplies, so
+    // idenso may drop a coefficient monomial above a ceiling at once
+    // (`idenso::grade_limit`; exact, and the post-filter stays as it is)
+    let ceilings = expansion
+        .tags
+        .iter()
+        .filter(|t| network.contains_symbol(**t))
+        .map(|t| {
+            let a = Atom::var(*t);
+            let c = expansion
+                .blocks
+                .iter()
+                .map(|block| tag_power(block, &a))
+                .max()
+                .unwrap_or(0);
+            (*t, u32::try_from(c.max(0)).unwrap_or(0))
+        })
+        .collect::<Vec<_>>();
+    // a carried tag of ceiling <= 1 stays symbolic: the frontier's power of
+    // it is then the grade and the cut removes ~3/4 of the frontier of such a
+    // record (degree-1 children, IR-hard and quotient records); the regrade
+    // below would give the same powers. A carried tag of ceiling 2 (the 5-loop
+    // roots) is contracted at τ = 1 as before: little of it is above the
+    // ceiling (0.7-16 % of the frontier) and the symbolic tag costs more
+    // (lane-capture-profile CONTRACTION-INVESTIGATION.md §A.2)
+    let symbolic = carried.filter(|(t, _)| ceilings.iter().any(|(s, c)| s == t && *c <= 1));
+    let carried_route = carried.filter(|_| symbolic.is_none());
+    let input = match carried_route {
         Some((t, _)) => network.replace(Atom::var(t)).with(Atom::num(1)),
         None => network.clone(),
     };
-    let contracted = super::super::oracle::contract_with_idenso_unexpanded(&input, false)?;
+    let guard = idenso::grade_limit::install(&ceilings);
+    let contracted = super::super::oracle::contract_with_idenso_unexpanded(&input, false);
+    drop(guard);
+    let contracted = contracted?;
     let idenso_seconds = started.elapsed().as_secs_f64() - network_seconds;
-    let contracted = match carried {
+    let contracted = match carried_route {
         Some((t, c)) => regrade(&contracted, t, &external).map_err(|detail| refuse(format!("{}: {detail}", value.label)))?
             * Atom::var(t).pow(Atom::num(-c)),
         None => contracted,
     };
+    // the symbolic route skips the regrade, not its refusal: every external
+    // momentum of the output in a scalar product or a port vector, under an
+    // integer power, and the tag nowhere else than as a factor
+    if let Some((t, _)) = symbolic {
+        regrade_check(&contracted, t, &external)
+            .map_err(|detail| refuse(format!("{}: {detail}", value.label)))?;
+    }
     if std::env::var("VAKINT_CLOSURE_PROFILE").is_ok() {
         eprintln!(
             "EXPANDED_PROFILE label=\"{}\" carried={carried:?} network_bytes={} network_s={network_seconds:.4} idenso_s={idenso_seconds:.4} contracted_terms={} contracted_bytes={}",
@@ -475,6 +514,76 @@ fn carried_degree(view: AtomView<'_>, tag: Symbol, external: &impl Fn(i64) -> bo
     }
 }
 
+/// The external momenta of a momentum or of a scalar product (or metric) of
+/// single momenta; `None` for anything else, also a scalar product with a
+/// graded argument that is no single momentum.
+fn external_count(view: AtomView<'_>, tag: Symbol, external: &impl Fn(i64) -> bool) -> Option<i64> {
+    if let Some((e, _)) = momentum_parts(view) {
+        return Some(i64::from(external(e)));
+    }
+    let args = momentum_pair(view)?;
+    let mut n = 0;
+    for a in args {
+        match momentum_parts(a) {
+            Some((e, _)) => n += i64::from(external(e)),
+            None if graded_atom(a, tag, external) => return None,
+            None => {}
+        }
+    }
+    Some(n)
+}
+
+/// The refusal of [`regrade`] without the regrade, for a contraction with the
+/// tag kept symbolic: the same walk (a power of a graded momentum or scalar
+/// product and such a function are not entered), the same failures. The tag
+/// itself counts as graded (as in [`graded_atom`]): a tag inside any other
+/// function would hide its power from the split by the blocks.
+fn regrade_check(
+    contracted: &Atom,
+    tag: Symbol,
+    external: &impl Fn(i64) -> bool,
+) -> std::result::Result<(), String> {
+    let mut failure = None::<String>;
+    contracted.as_view().visitor(&mut |part| {
+        if failure.is_some() {
+            return false;
+        }
+        match part {
+            AtomView::Pow(p) => {
+                let (base, exponent) = p.get_base_exp();
+                match external_count(base, tag, external) {
+                    Some(n) if n > 0 => {
+                        if i64::try_from(exponent).is_err() {
+                            failure = Some(format!(
+                                "an external momentum under a non-integer power: {}",
+                                part.to_owned()
+                            ));
+                        }
+                        false
+                    }
+                    _ => true,
+                }
+            }
+            AtomView::Fun(_) => match external_count(part, tag, external) {
+                Some(n) => n <= 0,
+                None if graded_atom(part, tag, external) => {
+                    failure = Some(format!(
+                        "an external momentum outside a scalar product or port vector: {}",
+                        part.to_owned()
+                    ));
+                    false
+                }
+                None => true,
+            },
+            _ => true,
+        }
+    });
+    match failure {
+        Some(detail) => Err(format!("the tag-carrying contraction: {detail}")),
+        None => Ok(()),
+    }
+}
+
 /// The contracted scalar of the network at tag = 1 with the tag restored:
 /// every external momentum (an open-port vector, or an argument of a scalar
 /// product of two momenta) gains one power of the tag, powers included. An
@@ -482,21 +591,7 @@ fn carried_degree(view: AtomView<'_>, tag: Symbol, external: &impl Fn(i64) -> bo
 /// dots and port vectors only).
 fn regrade(contracted: &Atom, tag: Symbol, external: &impl Fn(i64) -> bool) -> std::result::Result<Atom, String> {
     let t = Atom::var(tag);
-    let count = |view: AtomView<'_>| -> Option<i64> {
-        if let Some((e, _)) = momentum_parts(view) {
-            return Some(i64::from(external(e)));
-        }
-        let args = momentum_pair(view)?;
-        let mut n = 0;
-        for a in args {
-            match momentum_parts(a) {
-                Some((e, _)) => n += i64::from(external(e)),
-                None if graded_atom(a, tag, external) => return None,
-                None => {}
-            }
-        }
-        Some(n)
-    };
+    let count = |view: AtomView<'_>| external_count(view, tag, external);
     let failure = std::cell::Cell::new(None::<String>);
     let restored = contracted.replace_map(|part, _, out| match part {
         AtomView::Pow(p) => {

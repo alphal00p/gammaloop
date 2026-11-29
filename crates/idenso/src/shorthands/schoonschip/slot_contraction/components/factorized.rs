@@ -408,6 +408,33 @@ fn budget_checkpoint() {
     }
 }
 
+/// Grade truncation ([`crate::grade_limit`]): drop the monomials of `poly`
+/// with an exponent above its ceiling at a limited position.
+fn truncate_over(poly: &mut ScalarPolynomial, limits: &[(usize, u32)]) {
+    let nvars = poly.nvars();
+    if poly.is_zero() || !limits.iter().any(|(p, _)| *p < nvars) {
+        return;
+    }
+    let n = poly.nterms();
+    let mut write = 0;
+    for read in 0..n {
+        let keep = {
+            let e = &poly.exponents[read * nvars..(read + 1) * nvars];
+            limits.iter().all(|&(p, l)| p >= nvars || e[p] <= l)
+        };
+        if keep {
+            if write != read {
+                poly.coefficients.swap(write, read);
+                poly.exponents
+                    .copy_within(read * nvars..(read + 1) * nvars, write * nvars);
+            }
+            write += 1;
+        }
+    }
+    poly.coefficients.truncate(write);
+    poly.exponents.truncate(write * nvars);
+}
+
 /// Largest exponent of every variable of `weight`.
 fn max_degrees(weight: &ScalarPolynomial) -> Vec<u32> {
     let nvars = weight.nvars();
@@ -2751,6 +2778,13 @@ impl<'a> ComponentSum<'a, '_> {
             crate::reference_cases::timing::Phase::ContractionStates,
         );
         let mut states = vec![(remaining, ScalarPolynomial::new_one(&Q))];
+        // Grade truncation (`crate::grade_limit`): the installed tag ceilings
+        // and, once a tag has a position in the shared map, that position.
+        let grade_limits = crate::grade_limit::current();
+        let mut limit_positions: Vec<(usize, u32)> = Vec::new();
+        // Shared positions known at the last lookup of the tags (a lookup
+        // can only change when a position is added).
+        let mut limits_seen = usize::MAX;
         let mut budget_checks = 0usize;
         let mut emitted: FxMap<usize, Atom> = FxMap::default();
         // The scalar index of a variable is fixed by its first emission.
@@ -2844,6 +2878,22 @@ impl<'a> ComponentSum<'a, '_> {
             let mut small_bytes = 0usize;
             for (origin, (remaining, weight)) in states.iter().enumerate() {
                 let degrees = max_degrees(weight);
+                // Grade truncation: per limited position the ceiling left
+                // after this state's least power of that tag.
+                let mut residual_limits: Vec<(usize, u32)> = limit_positions
+                    .iter()
+                    .map(|&(p, l)| {
+                        let m = if p < weight.nvars() && !weight.is_zero() {
+                            (0..weight.nterms())
+                                .map(|t| weight.exponents(t)[p])
+                                .min()
+                                .unwrap_or(0)
+                        } else {
+                            0
+                        };
+                        (p, l.saturating_sub(m))
+                    })
+                    .collect();
                 let source = remaining
                     .factors
                     .iter()
@@ -3015,6 +3065,26 @@ impl<'a> ComponentSum<'a, '_> {
                             monomial = &monomial * expanded;
                         }
                     }
+                    if let Some(limits) = &grade_limits {
+                        if limit_positions.len() < limits.len()
+                            && shared.positions.len() != limits_seen
+                        {
+                            limits_seen = shared.positions.len();
+                            for (atom, ceiling) in limits {
+                                if let Some(&p) = shared.positions.get(atom)
+                                    && !limit_positions.iter().any(|(q, _)| *q == p)
+                                {
+                                    limit_positions.push((p, *ceiling));
+                                    // found during this state, whose weight
+                                    // does not hold it yet: the whole ceiling
+                                    residual_limits.push((p, *ceiling));
+                                }
+                            }
+                        }
+                        if !residual_limits.is_empty() {
+                            truncate_over(&mut monomial, &residual_limits);
+                        }
+                    }
                     if monomial.is_zero() || weight.is_zero() {
                         continue;
                     }
@@ -3138,6 +3208,12 @@ impl<'a> ComponentSum<'a, '_> {
                         frontier_sum(&mut sources, &mut uses, &contributions, &shared.map)?
                     }
                 };
+                // Grade truncation: the target's coefficient without its
+                // monomials above a ceiling (a state left without any vanishes).
+                let mut weight = weight;
+                if !limit_positions.is_empty() {
+                    truncate_over(&mut weight, &limit_positions);
+                }
                 if !weight.is_zero() {
                     #[cfg(feature = "reference-cases")]
                     {
