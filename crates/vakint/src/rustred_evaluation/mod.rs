@@ -63,6 +63,7 @@ mod p_reciprocal_review_tests;
 #[cfg(test)]
 mod p_reciprocal_tests;
 pub(crate) mod p_relations;
+pub mod p_route;
 pub(crate) mod p_shipped_cache;
 #[cfg(test)]
 mod p_shipped_cache_tests;

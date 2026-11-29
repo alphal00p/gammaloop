@@ -3736,6 +3736,12 @@ pub struct ReduceStats {
     /// Dispositions of the remnant carried along.
     pub remnant_dispositions: usize,
     pub per_request: Vec<RustRedRequestStats>,
+    /// INBOX 311: the RustRed p route switches the requests ran with
+    /// (`orbit_routes=off route_staged=1` by vakint's default,
+    /// [`crate::rustred_evaluation::p_route`]); empty in a record written
+    /// before the field existed.
+    #[serde(default)]
+    pub p_route: String,
 }
 
 /// What one stage e) call did (A7 of the design).
@@ -3814,6 +3820,7 @@ pub fn reduce(
     let mut stats = ReduceStats {
         contexts: input.groups.len(),
         remnant_dispositions: input.remnant.dispositions.len(),
+        p_route: crate::rustred_evaluation::p_route::record_line(&handle.library),
         ..ReduceStats::default()
     };
     {
