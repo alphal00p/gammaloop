@@ -2412,8 +2412,9 @@ impl TensorExpression {
     ///     tensor is barred, and a free full index of a word that needs the
     ///     scheme is split through the embedding tensors spenso::PiBar and
     ///     spenso::PiHat. Words of one space keep their own exact algebra. A full
-    ///     pair whose interior has no gamma5 or projector is contracted in d;
-    ///     every other full gamma is split, so dh arises only from closed hatted
+    ///     pair whose interior has no gamma5 (along either arc of a trace) is
+    ///     contracted in d, projectors there counting as (1 +- gamma5)/2; every
+    ///     other full gamma is split, so dh arises only from closed hatted
     ///     cycles (the evanescent tag dh = -2 eta). Requires gamma=True.
     /// bmhv_dimension, bmhv_hat_dimension : Expression, optional
     ///     The single symbols d and dh of gamma_scheme="bmhv"; required with it
