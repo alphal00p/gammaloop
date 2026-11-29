@@ -274,7 +274,9 @@ opaque functions there). In the split mode:
   full;
 - a `Metric` or `IdentityL` between two different spaces is rejected (it has
   no admissible Spenso form): wrap both indices in the same space;
-- `Epsilon` takes no hatted index;
+- `Epsilon` takes no hatted index, and its unwrapped indices are lowered to
+  the full space like any other: write them barred for the four-dimensional
+  Levi-Civita symbol of BMHV (the `hepkit_renorm` writer does);
 - the lowered numerators are the faithful representation of the structures
   and are never promoted to `d` dimensions afterwards: an amplitude of a
   split result with a dimension other than 4 is rejected, numerator grouping
