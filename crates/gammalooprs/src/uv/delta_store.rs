@@ -265,13 +265,17 @@ pub fn set_context_part(name: &str, value: serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-/// The value-path environment (design §1.5 `env`).
+/// The value-path environment (design §1.5 `env`). vakint's RustRed p route
+/// switches are not part of it (INBOX 311: they change no value, and vakint
+/// sets `RUSTRED_P_ROUTE_STAGED` in its own process when it is unset, so a
+/// context built before or after that would otherwise differ).
 pub fn context_env() -> Vec<String> {
     let mut lines = std::env::vars()
         .filter(|(name, _)| {
             ["GAMMALOOP_", "IDENSO_", "VAKINT_", "BETA_P_", "RUSTRED_"]
                 .iter()
                 .any(|prefix| name.starts_with(prefix))
+                && !vakint::rustred_evaluation::p_route::P_ROUTE_SWITCHES.contains(&name.as_str())
                 && name != "SYMBOLICA_LICENSE"
                 && !name.starts_with("GAMMALOOP_DELTA_")
                 && !name.ends_with("_LOG")

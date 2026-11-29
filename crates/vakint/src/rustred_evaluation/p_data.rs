@@ -353,6 +353,8 @@ impl PLibraryHandle {
         library: Arc<PLibrary>,
         origin: PLibraryOrigin,
     ) -> Result<Self, RustRedEvaluationError> {
+        // INBOX 311: vakint's RustRed p route switches, before any request
+        super::p_route::apply(&library);
         let scope = library.scope();
         let scope_usize = usize::from(*scope.start())..=usize::from(*scope.end());
         if scope.is_empty()

@@ -476,10 +476,14 @@ struct Validated {
 /// The prefixes of the controlled environment (bound at validation).
 const CONTROLLED_PREFIXES: &[&str] = &["VAKINT_", "GAMMALOOP_", "PINT6_", "BETA_", "IDENSO_", "RUSTRED_"];
 
+/// vakint's RustRed p route switches are not controlled (INBOX 311: they
+/// change no value, and vakint sets `RUSTRED_P_ROUTE_STAGED` in its own
+/// process at its first p library, after the validation).
 fn controlled(env: &EnvSnapshot) -> BTreeMap<String, String> {
     env.0
         .iter()
         .filter(|(name, _)| CONTROLLED_PREFIXES.iter().any(|prefix| name.starts_with(prefix)))
+        .filter(|(name, _)| !vakint::rustred_evaluation::p_route::P_ROUTE_SWITCHES.contains(&name.as_str()))
         .map(|(name, value)| (name.clone(), value.trim().to_owned()))
         .collect()
 }
