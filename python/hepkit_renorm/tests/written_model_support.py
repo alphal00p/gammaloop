@@ -553,8 +553,10 @@ def lowered_vertex_check(
                         else (cpl["expression"] if k == 0 else None)
                     )
                     gcs[cname] = ufo_scalar(term, params) if term is not None else Expression.num(0)
+                # The vertex numerator in source notation: the retained tensor of
+                # numerator_expression() keeps Idenso's reversible index encoding.
                 got = got + lowered_vertex(
-                    d.vertices[0].numerator_expression().to_expression(),
+                    Expression.parse(d.vertices[0].numerator),
                     leg_labels(model, legs),
                     hedge_leg,
                     edge_momentum,
