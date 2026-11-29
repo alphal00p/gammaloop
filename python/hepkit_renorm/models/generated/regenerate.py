@@ -3,7 +3,7 @@
     cd python/hepkit_renorm
     SYMBOLICA_LICENSE=... python models/generated/regenerate.py WORK [-j 56] [--only sm_one_family|sm]
 
-``WORK`` (outside the repository, for example under ``/common/build-cache``) receives the run directories
+``WORK`` (a directory outside the repository) receives the run directories
 ``WORK/sm_one_family`` and ``WORK/sm`` with their per-graph caches; a rerun with the same ``WORK`` is warm. The
 one-family run takes about 20 min cold on 48 workers, the three-family run (general and mass basis) about 1.5 h cold
 on 56 workers. The files copied here:

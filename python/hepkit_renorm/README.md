@@ -312,8 +312,7 @@ substitution (10 occurrences in the tree file, 50 in the renormalised file; `tes
 ### Which HepKIT
 
 Reading version 2 needs a HepKIT built from this branch (Community wheel: `nix develop -c just python-develop
-community --python <venv>/bin/python`; on this host the environment of the merged branch is
-`/common/build-cache/vhirschi/gamma5/venv-integration`). Older
+community --python <venv>/bin/python`). Older
 HepKIT releases (the PyPI wheel) load a version-2 file without validation, drop the new fields and treat `Bar`/`Hat`
 as unknown functions, so its numerators are wrong without an error (and the Higgs is massless). The tests that need
 a version-2 reader (`tests/test_native_v2.py`, `tests/test_extraction.py`, the version-2 round trips of
