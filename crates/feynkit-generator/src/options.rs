@@ -201,14 +201,16 @@ impl FromStr for GrassmannSignMode {
 /// their lowering in the default mode (wrappers are opaque functions there).
 ///
 /// In the split mode a wrapped *leg* index, which a propagator or an external
-/// state contracts in the full space, is embedded through an opaque projector:
-/// `Bar(idx(1,k))` becomes `PiBar(mink(d, leg), mink(4, x))` times the
-/// structure with the vertex dummy `x`, and `Hat` uses `PiHat(mink(d, leg),
-/// mink(dh, y))`. A wrapped vertex dummy is lowered directly. Propagators,
-/// the slash of `PSlash` and external polarisation vectors are full. The
-/// lowered numerator is the faithful representation of the structures; it is
-/// not promoted to `d` dimensions afterwards, and evaluating it needs a
-/// BMHV-aware Dirac algebra.
+/// state contracts in the full space, is embedded through a projector:
+/// `Bar(idx(1,k))` becomes `spenso::PiBar(mink(d, leg), mink(4, x))` times the
+/// structure with the vertex dummy `x`, and `Hat` uses
+/// `spenso::PiHat(mink(d, leg), mink(dh, y))` (Idenso's
+/// [`BMHV`](idenso::dirac::BMHV) embeddings). A wrapped vertex dummy is
+/// lowered directly. Propagators, the slash of `PSlash` and external
+/// polarisation vectors are full. The lowered numerator is the faithful
+/// representation of the structures; it is not promoted to `d` dimensions
+/// afterwards, and it is evaluated by Idenso's BMHV scheme
+/// ([`GammaScheme::Bmhv`](idenso::dirac::GammaScheme::Bmhv)).
 ///
 /// # Examples
 ///
