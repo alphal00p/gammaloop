@@ -457,6 +457,18 @@ Cells without a counterpart are listed as added or removed. A baseline that
 predates the combined native notebook host gets an explicit baseline-unavailable
 result after the candidate examples have executed successfully.
 
+The numerical CFF/LTD notebook times construction of the native OneLOop C0
+expression evaluator in a fresh interpreter. Its setup cell has a one-second
+median wall-time budget. The previous combined cell took at most 0.83 seconds
+in 35 hosted baseline observations on `cd79757a`. The runner checks the budget
+even when the setup cell first appears. A breach needs independent confirmation.
+The reference cell then evaluates the current kinematics with the prepared
+evaluator and uses the usual paired thresholds. When the baseline still has
+the combined C0 cell, the runner also executes the split notebook with the
+baseline interpreter for the warm comparison. The other cells keep their
+original baseline measurements. Native timing requires the reference to be
+available.
+
 The job summary names affected cells; its `notebook-cells-` artifact retains
 the individual timings, source identities, interaction settings and verdicts.
 To run one comparison locally, use the same pinned gammabench framework and

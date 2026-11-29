@@ -197,12 +197,18 @@ def measure(path):
             )
             Widget.on_widget_constructed(widgets.append)
             stack.callback(Widget.on_widget_constructed, None)
-        app.run()
+        _, definitions = app.run()
     missing = keys.keys() - seconds.keys()
     if missing:
         raise RuntimeError(
             f"Enabled cells did not finish in {path}: {[keys[c] for c in sorted(missing)]}"
         )
+    if (
+        control == "integration_settings"
+        and "named.oneloop_c0_reference" in keys.values()
+        and definitions.get("reference") is None
+    ):
+        raise RuntimeError("Native notebook timing requires the OneLOop C0 reference")
     if control and not submitted:
         raise RuntimeError(f"Scenario {scenario} never activated {control}")
     if layout_stream and not submitted:

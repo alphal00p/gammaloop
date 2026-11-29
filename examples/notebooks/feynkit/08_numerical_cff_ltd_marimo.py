@@ -569,24 +569,38 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(integrable, mass, mo, np, p, q):
-    import importlib.util
-    import sys
+def oneloop_c0_setup():
+    import importlib.util as _importlib_util
+    import sys as _sys
 
-    _available = "symbolica.community.hepkit_oneloop_native" in sys.modules or (
-        importlib.util.find_spec("symbolica.community.hepkit_oneloop_native")
-        is not None
+    _native_module = "symbolica.community.hepkit_oneloop_native"
+    _available = (
+        _native_module in _sys.modules
+        or _importlib_util.find_spec(_native_module) is not None
     )
-    reference = None
-    if _available and integrable:
-        from symbolica.community.hepkit import oneloop
+    c0_evaluator = None
+    if _available:
+        from symbolica.community.hepkit import oneloop as _oneloop
 
-        _finite, _pole, _double_pole = oneloop.c0(
-            p.mass_squared,
-            q.mass_squared,
-            (p + q).mass_squared,
-            *([mass.value**2] * 3),
-            backend="expression",
+        c0_evaluator = _oneloop.Evaluator(_oneloop.C0, backend="expression")
+    return (c0_evaluator,)
+
+
+@app.cell(hide_code=True)
+def oneloop_c0_reference(c0_evaluator, integrable, mass, mo, np, p, q):
+    reference = None
+    if c0_evaluator is not None and integrable:
+        _mass_squared = mass.value**2
+        _finite, _pole, _double_pole = c0_evaluator.evaluate(
+            [
+                p.mass_squared,
+                q.mass_squared,
+                (p + q).mass_squared,
+                _mass_squared,
+                _mass_squared,
+                _mass_squared,
+                1.0,
+            ]
         )
         assert abs(_pole) < 1e-12 and abs(_double_pole) < 1e-12
         assert abs(_finite.imag) < 1e-10 * max(1, abs(_finite.real))
@@ -594,7 +608,7 @@ def _(integrable, mass, mo, np, p, q):
 
     mo.md(
         "The independent **OneLOop** reference is available."
-        if _available
+        if c0_evaluator is not None
         else "The multiloop gallery, symbolic CFF/LTD checks, plots and sampling run here. "
         "Only the independent **OneLOop reference** requires the native host: the pinned "
         "adapter currently links native code generation and SymJIT. No replacement reference is used."
