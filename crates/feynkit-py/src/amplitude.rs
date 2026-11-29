@@ -175,6 +175,34 @@ pub struct PyAmplitude {
     pub(crate) inner: Amplitude,
 }
 
+impl PyAmplitude {
+    /// The amplitude options of the Python `dimension` and `real` arguments.
+    pub(crate) fn options(
+        dimension: Option<ConvertibleToExpression>,
+        real: Option<Vec<PythonExpression>>,
+    ) -> PyResult<AmplitudeOptions> {
+        let mut options = AmplitudeOptions::default();
+        if let Some(dimension) = dimension {
+            options.dimension = dimension
+                .to_expression()
+                .expr
+                .as_view()
+                .try_into()
+                .map_err(|_| {
+                    error::AmplitudeError::new_err(
+                        "dimension must be a positive integer or a symbol",
+                    )
+                })?;
+        }
+        options.real = real
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| r.expr)
+            .collect();
+        Ok(options)
+    }
+}
+
 #[cfg_attr(feature = "python_stubgen", gen_stub_pymethods)]
 #[spenso_macros::track_usage(crate::record_usage)]
 #[pymethods]
@@ -202,24 +230,7 @@ impl PyAmplitude {
         dimension: Option<ConvertibleToExpression>,
         real: Option<Vec<PythonExpression>>,
     ) -> PyResult<Self> {
-        let mut options = AmplitudeOptions::default();
-        if let Some(dimension) = dimension {
-            options.dimension = dimension
-                .to_expression()
-                .expr
-                .as_view()
-                .try_into()
-                .map_err(|_| {
-                    error::AmplitudeError::new_err(
-                        "dimension must be a positive integer or a symbol",
-                    )
-                })?;
-        }
-        options.real = real
-            .unwrap_or_default()
-            .into_iter()
-            .map(|r| r.expr)
-            .collect();
+        let options = Self::options(dimension, real)?;
         if diagrams.iter().any(|d| !d.is_whole_diagram()) {
             return Err(error::AmplitudeError::new_err(
                 "an amplitude requires complete diagrams, not selected regions",
