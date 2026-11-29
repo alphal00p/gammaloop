@@ -20,6 +20,11 @@ Python symbolic constants are now static methods: use `Symbols.dimension()`,
 follow this convention, as does the tensor module's `Nc()`. Deferring their construction lets
 callers set a license key after import.
 
+The new crate `feynkit-counterterm` (Python `FeynmanDiagram.extract_counterterm`,
+`CountertermLaurent`, `CountertermError`) extracts symbolic ultraviolet counterterms with the
+BMHV evanescent tag at one loop, with the interfaces of an order-`l` calculation.
+`FeynmanDiagram::uv_expansion_with_masses_of` takes explicit squared propagator masses.
+
 The current toolkit provides canonical model and graph ownership, deterministic generation,
 shared CFF arenas, native rank-20 vacuum tensor projection, and notebook diagram rendering.
 Use the #link("reference/interfaces/")[component references] to inspect the exact shipped surface.
