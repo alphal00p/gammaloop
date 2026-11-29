@@ -438,6 +438,12 @@ three families, including epsilon. The BMHV scheme is
 `GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(BmhvSpaces::new(d, dh)?))`;
 `BmhvSpaces::physical_projection` and `BmhvSpaces::declare_four_dimensional` are the
 native forms of the Python projection and of `bmhv_four_dimensional`.
+`BmhvSpaces::embed_in_full_space(tensor, [k])` is the inverse of the absorption rules for a
+loop momentum: barred and hatted components, scalar products of compact barred or hatted
+vectors and compact occurrences inside other factors are written through full components
+`k(mink(d,a))` and the embeddings, so that a `d`-dimensional tensor reducer sees only full
+slots; the scheme closes the embeddings again after the reduction (FeynKit's counterterm
+extraction uses it).
 
 `AlgebraContraction` has `Fully`, `Dots`, `Selected(Vec<LibraryRep>)`, `Minimal`
 and `None`.

@@ -15,6 +15,9 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
   the embedding tensors `spenso::PiBar` / `spenso::PiHat` (shared with FeynKit's split
   lowering), the barred Levi-Civita tensor, `BmhvSpaces::declare_four_dimensional` and
   `BmhvSpaces::physical_projection`
+- `BmhvSpaces::embed_in_full_space`, which writes barred, hatted and compact occurrences of a
+  loop momentum through its full components and the embeddings before a `d`-dimensional
+  tensor reduction
 
 == #link("https://github.com/alphal00p/spenso/compare/idenso-v0.2.4...idenso-v0.2.5")[0.2.5] - 2026-01-08
 
