@@ -480,14 +480,15 @@ fn rejects_inconsistent_laurent_blocks() {
     coupling["expression"] = "-5*1𝑖*gs^2/(16*pi^2*ep)".into();
     assert!(matches!(
         validation_error(&value),
-        ModelValidationError::LaurentVariable { coupling, .. } if coupling == "GC_CT1_GG_T"
+        ModelValidationError::LaurentVariable { coupling, reason, .. }
+            if coupling == "GC_CT1_GG_T" && reason.contains("epsilon")
     ));
 
     let mut value = example();
     entry(&mut value, "couplings", "GC_CT1_GG_T")["laurent"]["variable"] = "2*eps".into();
     assert!(matches!(
         validation_error(&value),
-        ModelValidationError::LaurentVariable { .. }
+        ModelValidationError::LaurentVariable { reason, .. } if reason.contains("single symbol")
     ));
 
     let mut value = example();
@@ -596,6 +597,37 @@ fn rejects_vertex_semantics_that_contradict_the_rule() {
                 if vertex == "V_DELTA_GHG_QQ" && odd_legs == [0, 1, 2]
         ));
     }
+}
+
+/// Rules of the action are Grassmann even with ghost number 0, rules of the
+/// breaking insertion odd with ghost number 1.
+#[test]
+fn rejects_rules_whose_ghost_number_contradicts_their_role() {
+    // Delta_1 (ghost, quark, antiquark) declared as part of the tree action.
+    let mut value = example();
+    entry(&mut value, "vertex_rules", "V_DELTA_GHG_QQ")["role"] = "tree".into();
+    entry(&mut value, "vertex_rules", "V_DELTA_GHG_QQ")["operator"] = "S0".into();
+    entry(&mut value, "couplings", "GC_DELTA")["orders"] = json!([["QCD", 1]]);
+    assert!(matches!(
+        validation_error(&value),
+        ModelValidationError::RoleGhostNumber { vertex, role: VertexRole::Tree, ghost_number: 1, odd_legs: 3 }
+            if vertex == "V_DELTA_GHG_QQ"
+    ));
+
+    // An even rule of ghost number 0 declared as a breaking vertex.
+    let mut value = example();
+    entry(&mut value, "vertex_rules", "V_QQG")["role"] = "breaking".into();
+    entry(&mut value, "vertex_rules", "V_QQG")["operator"] = "Delta_1".into();
+    entry(&mut value, "couplings", "GC_QQG")["orders"] = json!([["DELTA", 1], ["QCD", 1]]);
+    assert!(matches!(
+        validation_error(&value),
+        ModelValidationError::RoleGhostNumber {
+            role: VertexRole::Breaking,
+            ghost_number: 0,
+            odd_legs: 2,
+            ..
+        }
+    ));
 }
 
 #[test]

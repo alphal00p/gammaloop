@@ -148,6 +148,15 @@ pub enum ModelValidationError {
         sources: usize,
     },
     #[error(
+        "vertex rule '{vertex}' with role {role} has ghost number {ghost_number} and {odd_legs} Grassmann-odd legs; rules of the action are even with ghost number 0, rules of the breaking insertion odd with ghost number 1"
+    )]
+    RoleGhostNumber {
+        vertex: String,
+        role: VertexRole,
+        ghost_number: i64,
+        odd_legs: usize,
+    },
+    #[error(
         "the couplings of vertex rule '{vertex}' (role {role}) carry different coupling orders"
     )]
     MixedCouplingOrders { vertex: String, role: VertexRole },
@@ -174,8 +183,12 @@ pub enum ModelValidationError {
         operator: String,
         reason: String,
     },
-    #[error("the Laurent variable '{variable}' of coupling '{coupling}' is not a single symbol")]
-    LaurentVariable { coupling: String, variable: String },
+    #[error("the Laurent variable '{variable}' of coupling '{coupling}' {reason}")]
+    LaurentVariable {
+        coupling: String,
+        variable: String,
+        reason: &'static str,
+    },
     #[error("invalid Laurent block of coupling '{coupling}': {source}")]
     LaurentCoefficient {
         coupling: String,
