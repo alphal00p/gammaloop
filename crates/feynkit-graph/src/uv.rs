@@ -53,17 +53,14 @@ impl FeynmanDiagram {
 
     /// [`Self::uv_expansion_of`] with the squared masses of some propagators
     /// given explicitly: an entry of `mass_squared` replaces the squared mass
-    /// of the particle of that edge (for example a mass term that a model
-    /// declares in a propagator denominator rather than as the particle's
-    /// mass). Entries outside the selected internal edges are ignored; the
-    /// other edges keep their particle's mass.
+    /// of the particle of that edge (by default
+    /// `Particle::symbolic_mass_squared`, which includes a declared
+    /// `mass_squared`). Entries outside the selected internal edges are
+    /// ignored; the other edges keep their particle's squared mass.
     ///
     /// # Examples
     ///
-    /// The symbolic counterterm extraction of `feynkit-counterterm` passes the
-    /// squared masses that a version-2 model declares in its propagator
-    /// denominators (its test `tests/split_numerators.rs`); with an empty map
-    /// the result is that of [`Self::uv_expansion_of`].
+    /// With an empty map the result is that of [`Self::uv_expansion_of`].
     pub fn uv_expansion_with_masses_of(
         &self,
         subgraph: &SuBitGraph,
@@ -115,10 +112,9 @@ impl FeynmanDiagram {
                     None => self
                         .model
                         .particle_by_id(data.particle)?
-                        .symbolic_mass(&self.model)
+                        .symbolic_mass_squared(&self.model)
                         .replace(symbol!("UFO::ZERO"))
-                        .with(Atom::Zero)
-                        .pow(2),
+                        .with(Atom::Zero),
                 };
                 let edge_momentum = symbols::momentum().call(edge.0);
                 let momentum = rescale(&edge_momentum);

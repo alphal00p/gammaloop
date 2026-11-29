@@ -14,9 +14,9 @@ Idenso and Spenso only. In Python the operation is
 For the selected forest element (by default the whole one-loop graph):
 
 + the Taylor operator to the superficial degree of divergence, every propagator
-  expanded around the auxiliary mass `M_UV` (FeynKit's `uv_expansion_of`; a
-  mass that a version-2 model writes in a propagator denominator `P^2 - X` is
-  used as `X`);
+  expanded around the auxiliary mass `M_UV` (FeynKit's `uv_expansion_of`; line
+  masses are the particles' squared masses, including a declared
+  `mass_squared`, see the model format page);
 + the tensor reduction first, on the integrand as generated: every occurrence of
   the loop momentum (slashes, barred and hatted components, scalar products of
   barred or hatted vectors) written through its full components and the

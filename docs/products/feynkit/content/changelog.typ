@@ -27,6 +27,12 @@ momentum is reduced in `d` dimensions before the BMHV algebra, so the tag does n
 how the integrand is written.
 `FeynmanDiagram::uv_expansion_with_masses_of` takes explicit squared propagator masses.
 
+Model format version 2 gains the particle key `mass_squared`: a particle with `mass: "ZERO"` and
+no parameter for its mass (the Higgs doublet of the unbroken phase) declares its squared mass,
+which every line denominator uses (`Particle::symbolic_mass_squared`; `is_massless` is false); the
+loader checks the propagator denominator against it. The counterterm extraction no longer reads
+masses from propagator denominators.
+
 The current toolkit provides canonical model and graph ownership, deterministic generation,
 shared CFF arenas, native rank-20 vacuum tensor projection, and notebook diagram rendering.
 Use the #link("reference/interfaces/")[component references] to inspect the exact shipped surface.

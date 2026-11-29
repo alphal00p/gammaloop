@@ -183,6 +183,8 @@ pub enum ModelValidationError {
         operator: String,
         reason: String,
     },
+    #[error("invalid squared mass of particle '{particle}': {reason}")]
+    MassSquared { particle: String, reason: String },
     #[error("the Laurent variable '{variable}' of coupling '{coupling}' {reason}")]
     LaurentVariable {
         coupling: String,

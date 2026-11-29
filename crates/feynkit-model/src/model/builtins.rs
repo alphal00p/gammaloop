@@ -210,6 +210,7 @@ impl Model {
                 spin: 1,
                 color: 1,
                 mass: "mass".to_owned(),
+                mass_squared: None,
                 width: "ZERO".to_owned(),
                 chemical_potential: None,
                 texname: "\\phi".to_owned(),

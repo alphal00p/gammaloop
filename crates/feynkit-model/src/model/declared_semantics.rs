@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use symbolica::atom::{Atom, AtomCore};
+use symbolica::{function, symbol};
 
 use super::declarations::OperatorDefinition;
 use super::quantum_number;
@@ -101,6 +102,50 @@ impl Model {
         Ok(())
     }
 
+    /// A declared squared mass `X` (version 2) needs `mass: ZERO` and fixes the
+    /// line: the particle's propagator denominator must be `P^2 - X` exactly,
+    /// so that the denominator and the mass FeynKit reads cannot disagree.
+    fn validate_mass_squared(&self, particle: &Particle) -> Result<(), ModelError> {
+        let Some(id) = particle.mass_squared else {
+            return Ok(());
+        };
+        let invalid = |reason: String| ModelValidationError::MassSquared {
+            particle: particle.name.clone(),
+            reason,
+        };
+        let mass = self.parameter_by_id(particle.mass)?;
+        let zero_mass = mass.name == "ZERO"
+            || (mass.nature == super::ParameterNature::Internal
+                && mass.expression.as_ref().is_some_and(Atom::is_zero));
+        if !zero_mass {
+            return Err(invalid(format!(
+                "'mass_squared' requires the mass 'ZERO', found '{}'",
+                mass.name
+            ))
+            .into());
+        }
+        let name = &self.parameter_by_id(id)?.name;
+        let squared = Atom::var(symbol!(&format!("UFO::{name}")));
+        if let Some((propagator, _)) = self.particle_propagator(particle)? {
+            let denominator = &self.propagator_by_id(propagator)?.denominator;
+            let momentum = symbol!("UFO::P");
+            let arguments = symbol!("feynkit_model::momentum_args___");
+            let line = Atom::var(symbol!("feynkit_model::line_momentum"));
+            let difference = denominator
+                .replace(function!(momentum, arguments).to_pattern())
+                .with(line.to_pattern())
+                - (line.pow(Atom::num(2)) - &squared);
+            if difference.expand() != Atom::Zero {
+                return Err(invalid(format!(
+                    "the propagator denominator {} is not P^2 - {name}",
+                    export_expression(denominator)
+                ))
+                .into());
+            }
+        }
+        Ok(())
+    }
+
     fn validate_particle_semantics(&self, particle: &Particle) -> Result<(), ModelError> {
         let antiparticle = self.antiparticle(particle)?;
         let mismatch = |property| ModelValidationError::ConjugationMismatch {
@@ -111,6 +156,10 @@ impl Model {
         if particle.statistics() != antiparticle.statistics() {
             return Err(mismatch("statistics").into());
         }
+        if particle.mass_squared != antiparticle.mass_squared {
+            return Err(mismatch("squared mass").into());
+        }
+        self.validate_mass_squared(particle)?;
         let kind = particle.field_kind();
         if antiparticle.field_kind() != kind.conjugate() {
             return Err(mismatch("field kind").into());

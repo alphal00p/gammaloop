@@ -236,7 +236,8 @@ anchor = "pub fn generate("
 # Reviewed 2026-11-28: generation lowers the version-2 Bar/Hat index spaces under LorentzSpaces (split mode: mink(d), mink(4), mink(dh), wrapped legs through PiBar/PiHat; caches per lowering; split results refuse promotion and grouping) and selects on TotalLoopOrderRange and RoleCounts with pruning, a loop cap and Euler budgets; the current architecture records each.
 # Reviewed 2026-11-29: without a vertex bound, generation rejects one-point rules and two-point rules whose lines chain back to their own particle (UnboundedLowValentVertices) instead of recursing without end; generation ownership is unchanged.
 # Reviewed 2026-11-29: the static rejection of unbounded insertions is replaced by a safety bound (search to 2L - 2 + E + 2 vertices, refuse a result that reaches it), so searches in which the insertions cannot occur keep their output; generation ownership is unchanged.
-digest = "7b49ca2c237d9ef177ddcbec771532c427e7f729"
+# No-impact attestation 2026-11-29: optional version-2 particle key mass_squared (declared squared line mass, loader check against the propagator denominator); the architecture of model ownership and generation is unchanged.
+digest = "6bd7f834b91d58fda51319008d1edc06df360488"
 
 [[section.note.scope]]
 path = "crates/feynkit-model/src/model.rs"
@@ -277,7 +278,8 @@ anchor = "pub struct Model {"
 # and states are unchanged. The architecture records it; the FeynKit model-
 # format page specifies it.
 # Reviewed 2026-11-28: VertexRole parses from its file name; couplings with a Laurent block take coefficient values from EvaluatedValues::laurent_couplings (Coupling::laurent_values, written as the block's values); the current architecture records the coefficient-wise evaluation.
-digest = "7eb873cf2e9a80976f87fac450fc6a78a1763b84"
+# No-impact attestation 2026-11-29: optional version-2 particle key mass_squared (declared squared line mass, loader check against the propagator denominator); the architecture of model ownership and generation is unchanged.
+digest = "ab122bc308dd2657ec863f72419bc421ba3e33bb"
 
 [[section.note.scope]]
 path = "crates/feynkit-graph/src/lib.rs"

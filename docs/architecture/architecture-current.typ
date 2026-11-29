@@ -277,8 +277,10 @@ The model file carries a format version. Version 2 adds optional, validated
 declarations: spin-independent statistics and field kinds (including BRST
 sources), the loop order, role, operator and Grassmann-odd leg order of
 vertex rules, Laurent blocks of counterterm couplings, `Bar`/`Hat` Lorentz
-index spaces, and regularisation, gauge-group, multiplet, flavour, operator
-and extension blocks. They are read only from files that declare version 2
+index spaces, a declared squared mass of particles without a mass parameter
+(used by every line denominator and checked against the propagator), and
+regularisation, gauge-group, multiplet, flavour, operator and extension
+blocks. They are read only from files that declare version 2
 and are omitted at their defaults, so version-1 JSON, fingerprints and saved
 states are unchanged. Their derived defaults reproduce the version-1 parity
 and ghost predicates, which generation and GammaLoop graph parsing read
