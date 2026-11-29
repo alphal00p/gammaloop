@@ -2002,6 +2002,7 @@ version = "0.1.0"
 dependencies = [
  "feynkit-amplitude",
  "feynkit-cff",
+ "feynkit-counterterm",
  "feynkit-generator",
  "feynkit-graph",
  "feynkit-kinematics",

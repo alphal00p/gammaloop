@@ -5,19 +5,16 @@ use feynkit_counterterm::{
 };
 use feynkit_graph::{EdgeId, FeynmanDiagram};
 use feynkit_model::Model;
-use idenso::{dirac::BmhvSpaces, tensor::SymbolicTensor};
+use idenso::dirac::BmhvSpaces;
+use idenso::tensor::SymbolicTensor;
 use linnet::half_edge::subgraph::SuBitGraph;
-use pyo3::{
-    exceptions::PyValueError,
-    prelude::*,
-    types::{PyDict, PyModule},
-};
+use pyo3::exceptions::PyValueError;
+use pyo3::types::{PyDict, PyDictMethods, PyModule, PyModuleMethods};
+use pyo3::{Bound, Py, PyResult, Python, pyclass, pymethods};
 use spenso::structure::partial::PartialStructure;
 use spynso3::expression::TensorExpression;
-use symbolica::{
-    api::python::{ConvertibleToExpression, PythonExpression},
-    atom::{Atom, AtomView, Symbol},
-};
+use symbolica::api::python::{ConvertibleToExpression, PythonExpression};
+use symbolica::atom::{Atom, AtomView, Symbol};
 
 #[cfg(feature = "python_stubgen")]
 use pyo3_stub_gen_derive::{gen_stub_pyclass, gen_stub_pymethods};
@@ -385,6 +382,11 @@ impl PyCountertermLaurent {
     /// Using the setup in the ``CountertermLaurent`` class example:
     ///
     /// >>> doubled = laurent + laurent
+    ///
+    /// Parameters
+    /// ----------
+    /// other : CountertermLaurent
+    ///     A result with the same loop count and symbols.
     fn __add__(&self, other: &Self) -> PyResult<Self> {
         Ok(self.wrap(
             self.inner

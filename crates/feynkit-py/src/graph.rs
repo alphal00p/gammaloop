@@ -25,7 +25,7 @@ use pyo3::{
     PyTraverseError, PyVisit,
     exceptions::{PyIndexError, PyTypeError, PyValueError},
     prelude::*,
-    types::{PyAny, PyModule},
+    types::{PyAny, PyDict, PyModule},
 };
 use spenso::structure::partial::PartialStructure;
 use spynso3::{expression::TensorExpression, structure::SpensoName};
@@ -45,6 +45,7 @@ use pyo3_stub_gen::{
 
 use crate::{
     cff::{PyCffRepresentation, PyCutPropagator},
+    counterterm::{CountertermArguments, PyCountertermLaurent},
     display::escape_html,
     error,
     integrals::PyIntegralFamily,
@@ -3717,6 +3718,137 @@ impl PyFeynmanDiagram {
         let expanded = self.uv_expansion(py, uv_mass, dimension, numerator, edge_powers)?;
         let counterterm = -expanded.borrow(py).structured().clone();
         TensorExpression::from_structured(py, counterterm)
+    }
+
+    /// Extract the local ultraviolet data of the graph symbolically: the
+    /// Laurent series in ``eps`` with the evanescent tag ``eta`` of BMHV
+    /// renormalisation (report sec:m-K, eq:N0N1).
+    ///
+    /// The chain is: the Taylor operator to the superficial degree of
+    /// divergence with the auxiliary mass ``uv_mass`` on every line (as
+    /// :meth:`uv_expansion`, no ``gamma5`` gate), the overall factor; the
+    /// Dirac, colour and Levi-Civita algebra in Idenso's BMHV scheme; the
+    /// barred and hatted loop momenta written through the full momentum and
+    /// the embeddings ``PiBar``, ``PiHat``, the ``d``-dimensional tensor
+    /// reduction, the scheme again (closed hatted cycles give ``dh``); the
+    /// one-loop vacuum integrals in closed form exact in ``eps`` (MS-bar
+    /// measure); ``dh -> -2 eta`` and ``d -> 4 - 2 eps`` on scalar factors
+    /// only; the Laurent series. Generate the diagram with
+    /// ``lorentz_spaces="split"`` from a version-2 model, or supply a numerator
+    /// in that form. A selected region is the forest element. The symbols
+    /// default to the model's regularization block (``dimension``,
+    /// ``hat_dimension``, ``epsilon``, ``evanescent_tag``,
+    /// ``renormalization_scale``).
+    ///
+    /// The interface is that of an order-``l`` calculation; only
+    /// ``loop_order=1`` (a one-loop forest element, no insertions) is
+    /// implemented, anything else raises :class:`CountertermError`.
+    ///
+    /// Examples
+    /// --------
+    /// The pole of the one-loop bubble of ``phi^4``, with the symbols of the
+    /// scheme given explicitly (a version-2 model declares them in its
+    /// regularization block; generate its diagrams with
+    /// ``lorentz_spaces="split"``):
+    ///
+    /// >>> from symbolica import S, E
+    /// >>> from symbolica.community import hepkit as hep
+    /// >>> model = hep.Model.phi4()
+    /// >>> diagram = model.process(["phi", "phi"], ["phi", "phi"]).generate_diagrams(loops=1).diagrams[0]
+    /// >>> laurent = diagram.extract_counterterm(dimension=S("d"), hat_dimension=S("dh"),
+    /// ...     epsilon=S("eps"), tag=S("eta"))
+    /// >>> n0 = laurent.n0()  # the pole of the phi^4 bubble
+    ///
+    /// Parameters
+    /// ----------
+    /// uv_mass : Expression or None, optional
+    ///     Auxiliary mass ``M_UV``; defaults to ``feynkit_counterterm::mUV``.
+    /// loop_order : int, default 1
+    ///     Total loop order ``l`` of the calculation.
+    /// numerator : Expression or TensorExpression or None, optional
+    ///     Replacement numerator in edge momenta (split Spenso slots).
+    /// edge_powers : mapping[int, int] or None, optional
+    ///     Signed propagator powers by diagram edge ID, as in :meth:`uv_expansion`.
+    /// couplings : mapping[Expression, Expression] or None, optional
+    ///     Values of couplings (or other scalars), possibly Laurent in ``eps``,
+    ///     substituted before the expansion.
+    /// max_eps_power : int or None, optional
+    ///     Highest power of ``eps`` kept; defaults to ``loop_order - loops``.
+    /// overall_factor : bool, default True
+    ///     Include the overall factor (symmetry factor, Grassmann sign) and the
+    ///     numerator prefactor.
+    /// dimension, hat_dimension, epsilon, tag, scale : Expression or None, optional
+    ///     The symbols ``d``, ``dh``, ``eps``, ``eta`` and the scale ``mu``,
+    ///     overriding the model's regularization block.
+    #[pyo3(signature = (*, uv_mass=None, loop_order=1, numerator=None, edge_powers=None, couplings=None, max_eps_power=None, overall_factor=true, dimension=None, hat_dimension=None, epsilon=None, tag=None, scale=None))]
+    #[allow(clippy::too_many_arguments)] // Python keyword arguments of one operation.
+    fn extract_counterterm(
+        &self,
+        uv_mass: Option<ConvertibleToExpression>,
+        loop_order: usize,
+        #[gen_stub(override_type(type_repr="symbolica.Expression | symbolica.community.tensor.TensorExpression | None", imports=("symbolica", "symbolica.community.tensor")))]
+        numerator: Option<&Bound<'_, PyAny>>,
+        edge_powers: Option<BTreeMap<usize, isize>>,
+        #[gen_stub(override_type(type_repr="typing.Mapping[symbolica.Expression, symbolica.Expression] | None", imports=("typing", "symbolica")))]
+        couplings: Option<&Bound<'_, PyDict>>,
+        max_eps_power: Option<i32>,
+        overall_factor: bool,
+        dimension: Option<ConvertibleToExpression>,
+        hat_dimension: Option<ConvertibleToExpression>,
+        epsilon: Option<ConvertibleToExpression>,
+        tag: Option<ConvertibleToExpression>,
+        scale: Option<ConvertibleToExpression>,
+    ) -> PyResult<PyCountertermLaurent> {
+        let numerator = numerator
+            .map(|numerator| -> PyResult<Atom> {
+                match numerator.extract::<PyRef<'_, TensorExpression>>() {
+                    Ok(value) => Ok(value.structured().expression().clone()),
+                    Err(_) => Ok(numerator
+                        .extract::<ConvertibleToExpression>()?
+                        .to_expression()
+                        .expr),
+                }
+            })
+            .transpose()?;
+        let couplings = couplings
+            .map(|couplings| {
+                couplings
+                    .iter()
+                    .map(|(key, value)| {
+                        Ok((
+                            key.extract::<ConvertibleToExpression>()?
+                                .to_expression()
+                                .expr,
+                            value
+                                .extract::<ConvertibleToExpression>()?
+                                .to_expression()
+                                .expr,
+                        ))
+                    })
+                    .collect::<PyResult<Vec<_>>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
+        let to_atom =
+            |value: Option<ConvertibleToExpression>| value.map(|value| value.to_expression().expr);
+        PyCountertermLaurent::extract(
+            &self.inner,
+            CountertermArguments {
+                forest_element: self.selected_region.is_some().then(|| self.selection()),
+                uv_mass: to_atom(uv_mass),
+                loop_order,
+                numerator,
+                edge_powers: edge_powers.unwrap_or_default(),
+                couplings,
+                max_eps_power,
+                overall_factor,
+                dimension: to_atom(dimension),
+                hat_dimension: to_atom(hat_dimension),
+                epsilon: to_atom(epsilon),
+                tag: to_atom(tag),
+                scale: to_atom(scale),
+            },
+        )
     }
 
     /// Return the request-wide numerator multiplier with its tensor interface.
