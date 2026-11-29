@@ -29,6 +29,10 @@ pub(super) fn vendored_files() -> &'static [(&'static str, &'static [u8])] {
 }
 
 pub(super) const RELEASE_SCHEMA: &str = "vakint.external-data.v1";
+/// The refusal of a vacuum-data read on an engine that forbids it
+/// ([`Vakint::forbid_vacuum_data`]).
+pub(crate) const VACUUM_FORBIDDEN: &str = "this engine forbids vacuum data (the p-integral route reads none: \
+     Vakint::forbid_vacuum_data); a vacuum master, constant, IBP pack or numerical evaluation was requested";
 const LOOP_SCHEMA: &str = "vakint.external-data.loop.v1";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -716,10 +720,38 @@ impl Vakint {
     }
 
     pub(crate) fn rustred_data(&self) -> Result<Arc<RustRedData>, RustRedEvaluationError> {
+        if self.vacuum_data_forbidden {
+            return Err(RustRedEvaluationError::ExternalData {
+                detail: VACUUM_FORBIDDEN.into(),
+            });
+        }
         self.rustred_data
             .clone()
             .map(Ok)
             .unwrap_or_else(RustRedData::vendored)
+    }
+
+    /// Forbid every read of vacuum data on this engine and its clones (the
+    /// p-integral route, owner 2026-11-29: "vacuum never needed"). Refused
+    /// when vacuum data are already loaded; afterwards loading them is
+    /// refused and every vacuum consumer fails with a named error instead of
+    /// falling back to the vendored data.
+    pub fn forbid_vacuum_data(&mut self) -> Result<(), VakintError> {
+        if self.rustred_data.is_some() {
+            return Err(RustRedEvaluationError::ExternalData {
+                detail: format!(
+                    "{VACUUM_FORBIDDEN} (vacuum data are already loaded on this engine)"
+                ),
+            }
+            .into());
+        }
+        self.vacuum_data_forbidden = true;
+        Ok(())
+    }
+
+    /// Whether [`Self::forbid_vacuum_data`] was called.
+    pub fn vacuum_data_forbidden(&self) -> bool {
+        self.vacuum_data_forbidden
     }
 
     /// Load all loop packs up to the requested maximum from an existing checkout.
@@ -809,6 +841,12 @@ impl Vakint {
         data: Arc<RustRedData>,
         n_cores: usize,
     ) -> Result<(), VakintError> {
+        if self.vacuum_data_forbidden {
+            return Err(RustRedEvaluationError::ExternalData {
+                detail: format!("{VACUUM_FORBIDDEN}: loading external vacuum data refused"),
+            }
+            .into());
+        }
         let mut staged = self.clone();
         staged.rustred_data = Some(Arc::clone(&data));
         staged.rustred_application = Arc::default();
@@ -846,6 +884,32 @@ mod tests {
     /// data lacks (an L6 ladder needs the 5L vacuum pack; the ladder's master
     /// cache had 1L-4L only, and the error was a bare "No such file or
     /// directory") is refused naming the pack, the release and the path.
+    /// The p-integral route's guard (owner 2026-11-29, "vacuum never
+    /// needed"): a forbidding engine and its clones never fall back to the
+    /// vendored vacuum data, refuse to load external vacuum data, and an
+    /// engine that already holds vacuum data cannot be marked forbidding.
+    #[test]
+    fn a_forbidding_engine_reads_no_vacuum_data() {
+        let mut engine = Vakint::new().unwrap();
+        assert!(engine.rustred_data().is_ok(), "the default engine falls back to the vendored data");
+        engine.forbid_vacuum_data().unwrap();
+        assert!(engine.vacuum_data_forbidden());
+        let clone = engine.clone();
+        for e in [&engine, &clone] {
+            let error = e.rustred_data().unwrap_err().to_string();
+            assert!(error.contains("forbids vacuum data"), "{error}");
+            assert!(e.constant_symbols().unwrap_err().to_string().contains("forbids vacuum data"));
+        }
+        let directory = vendored_directory();
+        let error = engine.load_external_data(directory.path(), 3).unwrap_err().to_string();
+        assert!(error.contains("forbids vacuum data"), "{error}");
+        assert!(engine.rustred_data.is_none(), "nothing was loaded");
+        let mut loaded = Vakint::new().unwrap();
+        loaded.load_external_data(directory.path(), 1).unwrap();
+        assert!(loaded.forbid_vacuum_data().unwrap_err().to_string().contains("already loaded"));
+        assert!(!loaded.vacuum_data_forbidden());
+    }
+
     #[test]
     fn a_listed_but_missing_pack_is_named() {
         let directory = vendored_directory();
