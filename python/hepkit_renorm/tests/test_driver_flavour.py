@@ -135,7 +135,7 @@ def test_toy_end_to_end(tmp_path):
     }
     assert res["beta"]["e"] == {"1": "3*e^3"} and len(res["restoring"]) == 10
     mb = json.loads((out / "toy_flavour_renormalised_mass_basis.json").read_text())
-    assert mb["flavour"]["mass_basis"] == {"diagonal": ["y_a"], "mixed": {"y_b": {"unitary": "CKM", "side": "row"}}}
+    assert _flavour_metadata(mb)["mass_basis"] == {"diagonal": ["y_a"], "mixed": {"y_b": {"unitary": "CKM", "side": "row"}}}
     assert (out / "toy_flavour_summary.txt").read_text().startswith("hepkit_renorm results: model toy_flavour")
 
 
@@ -143,6 +143,12 @@ def test_toy_end_to_end(tmp_path):
 def _text(name: str) -> str:
     return gzip.decompress((DATA / name).read_bytes()).decode()
 
+
+
+def _flavour_metadata(doc: dict) -> dict:
+    """The writer's flavour metadata: the top-level block of a version-1 file, ``extensions.hepkit_renorm.flavour``
+    of a file in format version 2."""
+    return doc["extensions"]["hepkit_renorm"]["flavour"] if doc.get("schema_version") == 2 else doc["flavour"]
 
 @pytest.fixture(scope="module")
 def sm3_run(tmp_path_factory):
@@ -240,7 +246,7 @@ def test_sm3_flavour_structures_and_mass_basis(sm3_run, sm3_report):
         "Tr(y_e y_e^dag)",
     }
     mb = json.loads((sm3_run / "sm_renormalised_mass_basis.json").read_text())
-    assert mb["flavour"]["mass_basis"] == {
+    assert _flavour_metadata(mb)["mass_basis"] == {
         "diagonal": ["y_u", "y_e"],
         "mixed": {"y_d": {"unitary": "CKM", "side": "row"}},
     }
