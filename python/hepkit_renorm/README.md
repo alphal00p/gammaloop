@@ -91,6 +91,20 @@ Long end-to-end tests are marked `slow` and skipped by default; run them with `-
 host with `HEPKIT_RENORM_PROCESSES=96` and a warm per-graph cache `HEPKIT_RENORM_CACHE=<dir outside the repository>`
 (`test_class_results.py::test_all_classes`, which never uses a cache, takes 29 min of it).
 
+## Quick reference (merged state of stages A to D)
+
+| task | command (from `python/hepkit_renorm`, licence inline) | wheel |
+|---|---|---|
+| one-family SM, renormalised model | `python -m hepkit_renorm sm_one_family -o OUT -j 48 [--schema v2]` (section "Running the one-family Standard Model") | any (PyPI is enough) |
+| full SM, three families and CKM | `python -m hepkit_renorm sm -o OUT -j 56 --mass-basis [--reference ONE_FAMILY_RUN] [--schema v2]` (section "Running the full Standard Model") | any (PyPI is enough) |
+| default tests | `python -m pytest` | PyPI: the version-2 reader tests skip; a wheel of this branch runs them |
+| read a version-2 file, generate diagrams from it, symbolic counterterm extraction | `tests/test_native_v2.py`, `tests/test_extraction.py`, section "Model files in format version 2" | a wheel built from this branch (`nix develop -c just python-develop community --python <venv>/bin/python`) |
+| regenerate the generated models | `python models/generated/regenerate.py WORK` | any |
+
+The loop back-end of the runs is the package's Python implementation (`loops.py`); the driver needs no HepKIT
+feature beyond the PyPI wheel. The generated renormalised models (format version 2) are in `models/generated/`
+(section "Generated models"); they need a HepKIT built from this branch to be read with their meaning.
+
 ## User guide: from a model specification to the renormalised model
 
 ### What it does
@@ -170,7 +184,10 @@ Conventions (binding; `stageD/DESIGN.md` secs. 1, 3, 11):
   blocks `Y_U`, `IMY_U`, code `[i, j]`, 1-based, first index the doublet), internal `y_u_i_j = Re + i Im`; the
   conjugate entries are `complexconjugate(y_u_i_j)`. Particles: the field name, its group components, then `_g` for
   the generation (`Q1_2_3`, `U_3~`), PDG codes sequential from 9000001; the metadata block `flavour` records the
-  matrices, the index convention, the field-renormalisation convention and the mass-basis restriction.
+  matrices, the index convention, the field-renormalisation convention and the mass-basis restriction (in format
+  version 2 this block is `extensions.hepkit_renorm.flavour`, and the format's own `flavour` block lists the
+  families and the matrices with their entries as parameter names; in the mass basis a diagonal matrix lists its
+  eigenvalues, `y_d` gets internal entries `y_d_i_j = CKM_i_j y_d_j`).
 - **Mass basis** (`--mass-basis`; an output restriction, never an assumption of the calculation; derived from the
   specification by `output.mass_basis`): `y_u = diag(y_u_1, y_u_2, y_u_3)`, `y_e = diag(y_e_1, ...)`, `y_d = V
   diag(y_d_1, y_d_2, y_d_3)` with `V` the CKM matrix acting on the doublet index. With `<H> = (0, v/sqrt2)` the down
@@ -277,15 +294,30 @@ index wrappers (the four `Epsilon` indices barred); the `regularization` block (
 one `operators` record per store entry with its definition; and, in `extensions.hepkit_renorm` (preserved by the
 reader), the reverse map, the conventions, the `eps` powers and the coefficients of the counterterm entries (the
 renormalisation constants of `deltaS^(l)` in units of `(1/(16 pi^2))^l / eps`, the `r_alpha` of `DeltaS^(l)`). The
-default stays v1, which every HepKIT reads; the v1 files are byte-identical to those of stage A.
+Higgs doublet declares `mass_squared: m2` (its propagator is `i / (k^2 - m2)`; FeynKit takes line masses from the
+particle, never from the denominator, and checks the two agree). With several generations the format's `flavour`
+block lists the matrices with their entries as parameter names (the writer's flavour metadata is in
+`extensions.hepkit_renorm.flavour`). Version-2 files and multi-generation files print sums and products in a
+canonical order, so their bytes do not depend on what the process did before (output module docstring, "Printing
+order"). The default stays v1, which every HepKIT reads; the one-family v1 files are those of stage A except for the
+colour convention below.
+
+Colour: the readers of this repository read UFO `T(a, i, jb)` as `(T^a)_(i jb)` (row the quark leg), while the
+package's generators have the antiquark leg as row; the writer therefore writes the package's `f(a, b, c)` as
+`f(a, c, b)` (transposed generators obey `[T^a, T^b] = -i f T^c`; `d` unchanged). Through the generator, Idenso and
+the extraction the non-abelian over the abelian one-loop quark-gluon vertex graph is then the textbook `-27`
+(`tests/test_extraction.py::test_quark_gluon_vertex_ratio`). The one-family v1 files are stage A's with exactly this
+substitution (10 occurrences in the tree file, 50 in the renormalised file; `tests/data/stage_a_one_family_outputs.json`).
 
 ### Which HepKIT
 
 Reading version 2 needs a HepKIT built from this branch (Community wheel: `nix develop -c just python-develop
-community --python <venv>/bin/python`; stage-B environment `/common/build-cache/vhirschi/gamma5/venv-bmhv`). Older
+community --python <venv>/bin/python`; on this host the environment of the merged branch is
+`/common/build-cache/vhirschi/gamma5/venv-integration`). Older
 HepKIT releases (the PyPI wheel) load a version-2 file without validation, drop the new fields and treat `Bar`/`Hat`
-as unknown functions, so its numerators are wrong without an error. The tests that need a version-2 reader
-(`tests/test_native_v2.py`) are skipped with a message on such a wheel.
+as unknown functions, so its numerators are wrong without an error (and the Higgs is massless). The tests that need
+a version-2 reader (`tests/test_native_v2.py`, `tests/test_extraction.py`, the version-2 round trips of
+`tests/test_output_flavour.py`) are skipped with a message on such a wheel.
 
 ### Generating diagrams from the written model
 
@@ -297,7 +329,7 @@ from symbolica.community import hepkit as hk
 from hepkit_renorm import builtin_model
 from hepkit_renorm.output import WrittenModel
 
-text = open("assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json").read()
+text = open("models/generated/sm_one_family_bmhv.json").read()
 model = hk.Model.from_json(text)
 common = dict(lorentz_spaces="split", self_energy=None, tadpoles=None, zero_snails=None, progress=None)
 # gluon self-energy at total loop order 1: the one-loop graphs and the counterterm vertices deltaS1_G_G, DeltaS1_G_G
@@ -319,19 +351,39 @@ vertex group of the renormalised file equals `i V` of the order store, every spl
 on explicit components, the generator's signs and symmetry factors equal the package's on all 253 classes of ghost
 number 0 and 1, and the loop poles plus the counterterm vertices of the written file cancel at ghost number 0.
 
-### The shipped model
+### Generated models
 
-`assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json` (1.26 MB) is the renormalised one-family model in
-format version 2. It is regenerated (a few minutes with a warm per-graph cache, about 25 min cold on 64 workers) by
+`models/generated/` (next to the package, not installed with it) holds the renormalised models in format version 2,
+written by the driver with `--schema v2`:
+
+| file | content | size |
+|---|---|---|
+| `sm_one_family_bmhv.json` | one-family Standard Model (`sm_one_family`) | 1.26 MB, 912 vertex rules |
+| `sm_bmhv.json` | three families, general complex Yukawa matrices (`sm`) | 4.47 MB, 2876 vertex rules |
+| `sm_bmhv_mass_basis.json` | three families in the mass basis (diagonal `y_u`, `y_e`, `y_d = V diag`, CKM in the PDG parametrisation) | 3.52 MB, 2414 vertex rules |
+
+Regenerate them with `models/generated/regenerate.py` (its docstring: about 20 min cold for one family, 1.5 h for
+three; a rerun with the same work directory is warm):
 
 ```
 cd python/hepkit_renorm
-SYMBOLICA_LICENSE=... python -m hepkit_renorm sm_one_family -o OUT --schema v2 --cache CACHE -j 64
-cp OUT/sm_one_family_renormalised.json ../../assets/models/json/sm_one_family_bmhv/sm_one_family_bmhv.json
+SYMBOLICA_LICENSE=... python models/generated/regenerate.py /path/outside/the/repository/work -j 56
 ```
 
-GammaLoop embeds `assets/models/json` (`load_generic_model("sm_one_family_bmhv")`); its physical-process
-generation excludes the breaking and source rules and refuses split Lorentz spaces.
+Checks: `tests/test_generated_models.py` loads every file in a version-2 HepKIT (validation, canonical round trip,
+loop orders kept apart, the Higgs `mass_squared`, the flavour block; default suite, skipped on the PyPI wheel) and,
+slow, compares the three-family files with the writer's output from the stored order store
+(`tests/data/sm_store.json.gz`); `tests/test_native_v2.py::test_shipped_model_is_current` (slow) does the same for the
+one-family file. The files of the integration came from runs whose checks all passed (16 of 16 for one family, 30 of
+30 for three families) and whose order stores are byte-identical to stage A's and stage D's.
+
+Counterterms of different loop orders stay separate entries: a vertex rule has one leg set, one role and one
+`loop_order`; every store entry is one operator per role and loop order (`S0`, `Delta1`, `deltaS1`, `DeltaS1`,
+`bd_deltaS1`, `bd_DeltaS1`, and at order `l` the entries of order `l`); every coupling of an entry of order `l >= 1`
+has its own Laurent block. Nothing merges orders into one coupling, so the generator selects them individually
+(`total_loop_order`, `role_counts`); the order-2 and order-3 entries will be further operators of the same kind. They are not in `assets/models/json`: GammaLoop embeds that directory in its binaries
+and lists every model there as built in, and it cannot use these (hatted counterterm rules, split Lorentz spaces,
+Laurent couplings without numerical values).
 
 ## Conventions (report 03_setup, 03b; binding)
 
