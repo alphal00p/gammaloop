@@ -255,18 +255,17 @@ fn coupling_order_maxima(options: &GenerationOptions) -> BTreeMap<&str, usize> {
     maxima
 }
 
-/// Reject a topology search that cannot terminate. Without a vertex bound, a
-/// one-point vertex, or two-point vertices whose lines close a cycle, can be
-/// inserted any number of times (a chain `x -> x` of self-energy insertions
-/// on one line), and the enumeration recurses until its stack overflows. A
-/// two-point rule takes a line of the particle entering one slot to a line of
-/// the antiparticle of the other slot; if these steps form no cycle, chains
-/// have bounded length and the search ends without a bound. Vertices with an
-/// external-only leg are bounded by the external legs and never chain.
-pub(super) fn reject_unbounded_insertions(
+/// A low-valent rule that may be inserted without limit when nothing bounds
+/// the number of vertices: a one-point rule, or a two-point rule on a cycle of
+/// line particles. A two-point rule takes a line of the particle entering one
+/// slot to a line of the antiparticle of the other slot; if these steps form
+/// no cycle, chains have bounded length and the search ends without a bound.
+/// Vertices with an external-only leg are bounded by the external legs and
+/// never chain. Returns the rule's name and number of legs.
+pub(super) fn unbounded_insertion(
     model: &Model,
     signatures: &InteractionSignatures,
-) -> Result<(), GenerationError> {
+) -> Result<Option<(String, usize)>, GenerationError> {
     let mut steps: BTreeMap<ParticleId, Vec<(ParticleId, VertexRuleId)>> = BTreeMap::new();
     for (signature, rules) in &signatures.0 {
         if signature.len() > 2 || !external_only_legs(model, signature)?.is_empty() {
@@ -275,10 +274,7 @@ pub(super) fn reject_unbounded_insertions(
         for id in rules {
             let rule = model.vertex_rule_by_id(*id)?;
             let [first, second] = rule.particles[..] else {
-                return Err(GenerationError::UnboundedLowValentVertices {
-                    rule: rule.name.clone(),
-                    points: rule.particles.len(),
-                });
+                return Ok(Some((rule.name.clone(), rule.particles.len())));
             };
             for (entering, other) in [(first, second), (second, first)] {
                 let leaving = model.particle_by_id(other)?.antiparticle;
@@ -290,14 +286,59 @@ pub(super) fn reject_unbounded_insertions(
     for start in steps.keys() {
         let mut path = BTreeSet::new();
         if let Some(id) = cycle_through(*start, &steps, &mut path, &mut finished) {
-            let rule = model.vertex_rule_by_id(id)?;
-            return Err(GenerationError::UnboundedLowValentVertices {
-                rule: rule.name.clone(),
-                points: 2,
-            });
+            return Ok(Some((model.vertex_rule_by_id(id)?.name.clone(), 2)));
         }
     }
-    Ok(())
+    Ok(None)
+}
+
+/// The search limit used when an unbounded insertion is possible and nothing
+/// else bounds the number of vertices.
+///
+/// Whether the insertions can actually occur depends on the process (a chain
+/// of gluon self-energy counterterms needs a gluon line), so the search runs
+/// to `2L - 2 + E + 2` interaction vertices, where `2L - 2 + E` bounds the
+/// vertices of degree three or more. A graph of that size needs two two-point
+/// insertions or a one-point one (which adds a three-point vertex); every
+/// endless family of chains or tadpoles reaches it, so such a graph refuses
+/// the result instead of returning a truncated set. Searches whose graphs all
+/// stay below it return what an unbounded search returns.
+pub(super) struct SafetyBound {
+    insertion: (String, usize),
+    euler: usize,
+}
+
+impl SafetyBound {
+    pub(super) fn new(insertion: (String, usize), loops: usize, external_legs: usize) -> Self {
+        Self {
+            insertion,
+            euler: (2 * loops + external_legs).saturating_sub(2),
+        }
+    }
+
+    pub(super) fn search_limit(&self) -> usize {
+        self.euler + 2
+    }
+
+    /// Refuse the generated topologies if one of them reaches the limit.
+    pub(super) fn check<'a>(
+        &self,
+        graphs: impl IntoIterator<Item = &'a Graph<NodeColor, EdgeColor>>,
+    ) -> Result<(), GenerationError> {
+        let reached = graphs.into_iter().any(|graph| {
+            graph
+                .nodes()
+                .iter()
+                .filter(|node| node.data.external.is_none())
+                .count()
+                >= self.search_limit()
+        });
+        if reached {
+            let (rule, points) = self.insertion.clone();
+            return Err(GenerationError::UnboundedLowValentVertices { rule, points });
+        }
+        Ok(())
+    }
 }
 
 /// A rule closing a cycle of `steps` reachable from `particle`, by depth-first
@@ -332,8 +373,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::super::{InteractionSignatures, ResolvedProcess};
-    use super::{ExternalOnlyLegs, automatic_vertex_bound, reject_unbounded_insertions};
-    use crate::{GenerationError, GenerationFilter, GenerationOptions, GenerationType, Process};
+    use super::{ExternalOnlyLegs, automatic_vertex_bound, unbounded_insertion};
+    use crate::{GenerationFilter, GenerationOptions, GenerationType, Process};
 
     /// A cubic scalar theory with a one-point and a two-point vertex of
     /// order `CT`.
@@ -464,17 +505,11 @@ mod tests {
 
     fn unbounded(model: &Model, options: &GenerationOptions) -> Option<(String, usize)> {
         let signatures = InteractionSignatures::new(model, options).unwrap();
-        match reject_unbounded_insertions(model, &signatures) {
-            Ok(()) => None,
-            Err(GenerationError::UnboundedLowValentVertices { rule, points }) => {
-                Some((rule, points))
-            }
-            Err(error) => panic!("unexpected error {error}"),
-        }
+        unbounded_insertion(model, &signatures).unwrap()
     }
 
     #[test]
-    fn unbounded_low_valent_insertions_are_rejected() {
+    fn unbounded_low_valent_insertions_are_found() {
         let model = scalar_counterterm_model();
         let tree = GenerationOptions::default();
         // phi -> phi through the two-point vertex closes a cycle.

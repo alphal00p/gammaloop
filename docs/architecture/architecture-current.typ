@@ -300,8 +300,9 @@ removed before enumeration, a search filter rejects their internal lines and
 their legs have no wavefunction. Without an explicit vertex limit, one- and
 two-point signatures receive the exact Euler bound; if a budget is missing and
 the low-valent rules can be inserted without limit (a one-point rule, or
-two-point rules whose lines chain back to their own particle), generation
-fails with `UnboundedLowValentVertices` instead of recursing without end.
+two-point rules whose lines chain back to their own particle), the search stops
+at a safety bound and generation fails with `UnboundedLowValentVertices` when a
+graph reaches it, instead of recursing without end.
 Version-2 models read a
 reversed propagator template with the edge momentum negated.
 
