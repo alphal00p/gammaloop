@@ -77,6 +77,7 @@ units of ``(1/(16 pi^2))^l``); ``X_l`` and ``r_alpha`` in units of ``(1/(16 pi^2
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import platform
@@ -351,12 +352,14 @@ def _check_detail(check: FlavourCheck, what: str) -> str:
 @dataclass
 class ReferenceRun:
     """A finished run of the same specification with one generation (``RunOptions.reference``): its model (named
-    in its ``run_report.json``), order store and order data."""
+    in its ``run_report.json``), order store and order data. The store and the order data are read when first used:
+    Symbolica prints the factors of a product in the order in which the process created their symbols, so reading
+    the reference before the run's own symbols exist would change the printed couplings of the written models."""
 
     model: Model
-    store: OrderStore
-    order_data: list[dict[str, Any]]
     directory: Path
+    store_path: Path
+    order_data_path: Path
 
     @classmethod
     def load(cls, directory: Path | str, model: Model) -> ReferenceRun:
@@ -374,7 +377,18 @@ class ReferenceRun:
         outputs = report.get("outputs", {})
         store = d / Path(outputs.get("store", f"{ref.name}_store.json")).name
         data = d / Path(outputs.get("order_data", f"{ref.name}_order_data.json")).name
-        return cls(ref, OrderStore.from_json(ref, store.read_text()), json.loads(data.read_text())["orders"], d)
+        missing = [str(f) for f in (store, data) if not f.is_file()]
+        if missing:
+            raise RunOptionsError(f"the reference run in {d} lacks {missing}")
+        return cls(ref, d, store, data)
+
+    @functools.cached_property
+    def store(self) -> OrderStore:
+        return OrderStore.from_json(self.model, self.store_path.read_text())
+
+    @functools.cached_property
+    def order_data(self) -> list[dict[str, Any]]:
+        return json.loads(self.order_data_path.read_text())["orders"]
 
     def breaking(self, order: int) -> LocalFunctional:
         """``X_order`` of the reference (its order data)."""
