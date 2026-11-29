@@ -255,7 +255,9 @@ scheme are rewritten: a word with a full gamma, a word mixing spaces, or a word 
 a projector and a hatted gamma; words of barred gammas alone, or of hatted gammas alone
 without gamma5, keep the algebra of their space. In that order, every full gamma is split
 (none is contracted in `d`; this step also runs before every round of the algebra, so a
-trace closed from open chains is split too), a contracted
+trace closed from open chains is split too; a trace of full gammas alone, written at once or
+as separate gammas whose spinor indices close, is instead evaluated by the trace kernel in
+dimension `4 + dh`, with `PiBar PiBar + PiHat PiHat` for two free full indices), a contracted
 pair into a barred and a hatted pair, a slash into its barred and hatted parts, and a free
 full index through the embedding tensors `spenso::PiBar(mink(d,mu), mink(4,x))` and
 `spenso::PiHat(mink(d,mu), mink(dh,y))`; the word is ordered as barred gammas, hatted

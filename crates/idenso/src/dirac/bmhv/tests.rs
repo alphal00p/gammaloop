@@ -1804,3 +1804,225 @@ fn alpha_projection_of_an_even_full_trace_is_the_barred_trace() {
     );
     assert_same(&canonical(&projected), &canonical(&barred));
 }
+
+/// `words` written as separate gamma matrices with explicit spinor indices
+/// (word `w` runs over the spinor indices `s{w}_0, s{w}_1, ...`), as a
+/// numerator of vertices and propagators is.
+fn separate(words: &[Vec<Spec>]) -> Atom {
+    let mut product = Atom::one();
+    for (w, word) in words.iter().enumerate() {
+        let spin = |n: usize| bis!(4, symbol!(&format!("bmhv_test::s{w}_{}", n % word.len())));
+        for (n, spec) in word.iter().enumerate() {
+            let argument = match spec {
+                Spec::Slash(space, k) => vector(&format!("p{k}"), *space),
+                Spec::Summed(space, k) => slot(*space, &format!("a{k}")),
+                Spec::Shared(k) => slot(Full, &format!("m{k}")),
+                Spec::Gamma5 | Spec::Projector(_) => {
+                    panic!("only gamma matrices are written separately")
+                }
+            };
+            product *= FunctionBuilder::new(AGS.gamma)
+                .add_arg(spin(n))
+                .add_arg(spin(n + 1))
+                .add_arg(argument)
+                .finish();
+        }
+    }
+    product
+}
+
+/// `words` written as separate matrices simplify to the oracle value and to
+/// the canonical form of the traces written at once.
+#[track_caller]
+fn assert_separate_matches(kinematics: &Kinematics, words: &[Vec<Spec>]) {
+    assert_trace_matches(kinematics, words);
+    let at_once = words
+        .iter()
+        .fold(Atom::one(), |product, word| product * trace_of(word));
+    let at_once = simplify(&at_once);
+    let joined = simplify(&separate(words));
+    assert!(
+        !leaves_full_dimension(&joined),
+        "a joined word left the full dimension: {joined}"
+    );
+    let expected = Atom::num(kinematics.oracle_trace_product(words));
+    assert_same(&kinematics.scalar(joined.as_view()), &expected);
+    assert_same(&canonical(&joined), &canonical(&at_once));
+}
+
+/// Full slashes written as separate matrices in a word that also has barred or
+/// hatted matrices: each full slash is split, `kslash = kbar-slash +
+/// khat-slash`, before the algebra joins the word. Dropping the hatted part
+/// of the slash changes the value (`gbar_a khat-slash gbar^a = -4 khat-slash`).
+#[test]
+fn alpha_separate_full_slashes_in_a_mixed_word_are_split() {
+    test_initialize();
+    let mut seed = 0x5eed_00a3;
+    for dimension in [6, 8] {
+        let kinematics = Kinematics::new(dimension, 3, &mut seed);
+        for space in [Bar, Hat] {
+            assert_separate_matches(
+                &kinematics,
+                &[vec![
+                    Spec::Slash(Full, 0),
+                    Spec::Summed(space, 0),
+                    Spec::Slash(Full, 1),
+                    Spec::Summed(space, 0),
+                ]],
+            );
+            assert_separate_matches(
+                &kinematics,
+                &[vec![
+                    Spec::Slash(Full, 0),
+                    Spec::Slash(space, 2),
+                    Spec::Summed(Full, 0),
+                    Spec::Slash(Full, 1),
+                    Spec::Summed(Full, 0),
+                    Spec::Slash(space, 1),
+                ]],
+            );
+        }
+    }
+}
+
+/// A trace of full matrices alone, written at once or as separate matrices
+/// (the reviewer's case `tr(kslash g^a pslash g_a)` among them), is evaluated
+/// by the kernel in `4 + dh` without the `2^n` split; random words with full
+/// slashes, summed pairs and free full indices shared between two traces
+/// agree with the oracle and with each other.
+#[test]
+fn alpha_pure_full_traces_use_the_kernel_in_four_plus_dh() {
+    test_initialize();
+    let mut seed = 0x5eed_00a4;
+    for dimension in [6, 8] {
+        let kinematics = Kinematics::new(dimension, 4, &mut seed);
+        assert_separate_matches(
+            &kinematics,
+            &[vec![
+                Spec::Slash(Full, 0),
+                Spec::Summed(Full, 0),
+                Spec::Slash(Full, 1),
+                Spec::Summed(Full, 0),
+            ]],
+        );
+        for length in [2, 3, 4, 5, 6, 8] {
+            let mut word = random_word(&mut seed, length, 0, 0, 0);
+            for spec in &mut word {
+                match spec {
+                    Spec::Slash(space, _) | Spec::Summed(space, _) => *space = Full,
+                    _ => {}
+                }
+            }
+            assert_separate_matches(&kinematics, std::slice::from_ref(&word));
+        }
+        use Spec::{Shared, Slash, Summed};
+        let pairs = [
+            (
+                vec![
+                    Slash(Full, 0),
+                    Shared(0),
+                    Summed(Full, 0),
+                    Slash(Full, 1),
+                    Summed(Full, 0),
+                    Slash(Full, 2),
+                ],
+                vec![Shared(0), Slash(Full, 3), Slash(Full, 1), Slash(Full, 0)],
+            ),
+            (
+                vec![
+                    Shared(0),
+                    Slash(Full, 0),
+                    Summed(Full, 0),
+                    Shared(1),
+                    Summed(Full, 0),
+                    Slash(Full, 1),
+                ],
+                vec![Shared(1), Slash(Full, 2), Shared(0), Slash(Full, 3)],
+            ),
+        ];
+        for (first, second) in pairs {
+            assert_separate_matches(&kinematics, &[first, second]);
+        }
+    }
+}
+
+/// A long vector-like fermion loop: twelve full matrices (eight slashes, two
+/// summed pairs), written at once and as separate matrices. The kernel avoids
+/// the `2^12` split (measured in debug: see the stage-E report of
+/// `idenso_alpha`); the value is the oracle's in `D = 6`.
+#[test]
+fn alpha_long_pure_full_trace_is_evaluated_without_the_split() {
+    test_initialize();
+    let mut seed = 0x5eed_00a5;
+    let kinematics = Kinematics::new(6, 4, &mut seed);
+    let word = vec![
+        Spec::Slash(Full, 0),
+        Spec::Summed(Full, 0),
+        Spec::Slash(Full, 1),
+        Spec::Slash(Full, 2),
+        Spec::Summed(Full, 1),
+        Spec::Slash(Full, 3),
+        Spec::Summed(Full, 0),
+        Spec::Slash(Full, 0),
+        Spec::Slash(Full, 2),
+        Spec::Summed(Full, 1),
+        Spec::Slash(Full, 1),
+        Spec::Slash(Full, 3),
+    ];
+    assert_separate_matches(&kinematics, &[word]);
+}
+
+/// The pure-full kernel is the path taken, not the split: a trace node of full
+/// matrices alone and a closed cycle of separate full matrices are replaced by
+/// a scalar in one step, with no gamma matrix and no trace left (the split
+/// would leave `2^n` barred and hatted words for the scheduler). A cycle with
+/// a barred matrix is not taken by the kernel.
+#[test]
+fn alpha_pure_full_kernel_replaces_the_word_in_one_step() {
+    test_initialize();
+    let spaces = spaces();
+    let has_gamma = |atom: &Atom| {
+        let mut found = false;
+        atom.visitor(&mut |node| {
+            found |= matches!(node, AtomView::Fun(f)
+                if f.get_symbol() == AGS.gamma || f.get_symbol() == SPENSO_TAG.trace);
+            !found
+        });
+        found
+    };
+    let word = vec![
+        Spec::Slash(Full, 0),
+        Spec::Summed(Full, 0),
+        Spec::Shared(0),
+        Spec::Slash(Full, 1),
+        Spec::Summed(Full, 0),
+        Spec::Shared(1),
+    ];
+    let trace = trace_of(&word);
+    let tensor = SymbolicTensor::infer(trace.clone()).unwrap();
+    let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([&tensor]);
+    let evaluated = spaces
+        .split_full_word(trace.as_view(), &dummies)
+        .expect("a pure-full trace is rewritten");
+    assert!(!has_gamma(&evaluated), "not evaluated: {evaluated}");
+    let product = separate(std::slice::from_ref(&word));
+    let AtomView::Mul(factors) = product.as_view() else {
+        panic!("a product of matrices");
+    };
+    let factors: Vec<_> = factors.iter().collect();
+    let evaluated = spaces
+        .full_cycles(&factors, &dummies)
+        .expect("a closed cycle of full matrices is evaluated");
+    assert!(!has_gamma(&evaluated), "not evaluated: {evaluated}");
+    let mixed = separate(&[vec![
+        Spec::Slash(Full, 0),
+        Spec::Summed(Bar, 0),
+        Spec::Slash(Full, 1),
+        Spec::Summed(Bar, 0),
+    ]]);
+    let AtomView::Mul(factors) = mixed.as_view() else {
+        panic!("a product of matrices");
+    };
+    let factors: Vec<_> = factors.iter().collect();
+    assert_eq!(spaces.full_cycles(&factors, &dummies), None);
+}

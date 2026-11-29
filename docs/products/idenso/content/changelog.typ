@@ -25,9 +25,14 @@ the space of dimension `4 + dh`, also in a word of full gammas without gamma5: s
 now split into barred and hatted gammas like every other word with a full gamma, before any
 kernel evaluates it, so no Dirac word gives `d` (`tr(gamma^a gamma^c gamma_a gamma_c)` is
 `-4 (2 + dh) (4 + dh)`, formerly `-4 d (d - 2)`; the value at `dh = d - 4` is unchanged). A
-chain then carries the same tag alone and inside a larger word. Results of such words change
-their printed form: a free full index appears through the embedding tensors
-`spenso::PiBar` and `spenso::PiHat`, and a full slash as its barred and hatted parts.
+chain then carries the same tag alone and inside a larger word. A trace of full gammas alone,
+written at once or as separate gammas whose spinor indices close, is evaluated without the
+split by the trace kernel in dimension `4 + dh`. Printed forms change for every expression
+with a full gamma in the BMHV scheme, also where the value does not: a free full index appears
+through the embedding tensors `spenso::PiBar` and `spenso::PiHat`, a full slash as its barred
+and hatted parts, and separate full gammas with spinor indices, also in words with gamma5,
+are split before the algebra joins them. Callers that compare canonical strings should
+compare values or regenerate their references.
 
 == Upgrade checklist
 

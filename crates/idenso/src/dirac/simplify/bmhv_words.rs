@@ -6,7 +6,7 @@
 //! one space ever crosses.
 
 use spenso::{
-    network::{parsing::ParseState, tags::SPENSO_TAG},
+    network::{library::symbolic::ETS, parsing::ParseState, tags::SPENSO_TAG},
     shadowing,
     structure::{
         abstract_index::{AIND_SYMBOLS, AbstractIndex},
@@ -139,15 +139,39 @@ impl BmhvSpaces {
         } else {
             return None;
         };
-        let full = factors.iter().any(|factor| {
-            self.parse_factor(*factor).is_some_and(|letters| {
-                letters
-                    .iter()
-                    .any(|(_, letter)| letter.space() == Some(LorentzSpace::Full))
-            })
+        let parsed: Vec<_> = factors
+            .iter()
+            .map(|factor| self.parse_factor(*factor))
+            .collect();
+        let full = parsed.iter().flatten().any(|letters| {
+            letters
+                .iter()
+                .any(|(_, letter)| letter.space() == Some(LorentzSpace::Full))
         });
         if !full {
             return None;
+        }
+        if let DiracWord::Trace(rep) = word
+            && has_four_dimensional_trace_rep(rep)
+        {
+            // A trace of full matrices alone (no weighted slash, no other
+            // letter): the kernel in `4 + dh`, without the `2^n` split.
+            let arguments: Option<Vec<_>> = parsed
+                .iter()
+                .map(|letters| match letters.as_deref()? {
+                    [(coefficient, Letter::Gamma { space, argument })]
+                        if *space == LorentzSpace::Full && coefficient.is_one() =>
+                    {
+                        Some(argument.as_view())
+                    }
+                    _ => None,
+                })
+                .collect();
+            if let Some(arguments) = arguments
+                && let Some(trace) = self.full_trace(&arguments, dummies)
+            {
+                return Some(trace);
+            }
         }
         self.normalize_word(word, &factors, dummies)
     }
@@ -157,37 +181,16 @@ impl BmhvSpaces {
     /// PiHat(mu, y) gammahat^y` or `kslash = kbar-slash + khat-slash`, or `None`
     /// for any other factor. Separate matrices that the scheduler would join
     /// into a word (a trace written with explicit spinor indices) are split
-    /// before it does, so the joined word carries no full matrix either.
+    /// before it does, so the joined word carries no full matrix either. A
+    /// closed cycle of separate full matrices alone never reaches this split:
+    /// [`Self::full_cycles`] evaluates it first.
     pub(crate) fn split_full_gamma(
         &self,
         factor: AtomView<'_>,
         dummies: &ParseState<AbstractIndex>,
     ) -> Option<Atom> {
-        let AtomView::Fun(function) = factor else {
-            return None;
-        };
-        if function.get_symbol() != AGS.gamma || function.get_nargs() != 3 {
-            return None;
-        }
-        let mut arguments = function.iter();
-        let (start, end, argument) = (arguments.next()?, arguments.next()?, arguments.next()?);
-        if !has_four_dimensional_spin_endpoints(start, end) {
-            return None;
-        }
-        let slot = match self.slot_parts(argument) {
-            Some((Some(LorentzSpace::Full), index)) => {
-                if matches!(index, AtomView::Fun(function)
-                    if [AIND_SYMBOLS.cind, AIND_SYMBOLS.find].contains(&function.get_symbol()))
-                {
-                    // A concrete component has no barred-hatted split here.
-                    return None;
-                }
-                true
-            }
-            Some(_) => return None,
-            None if self.vector_space(argument) == Some(LorentzSpace::Full) => false,
-            None => return None,
-        };
+        let (start, end, argument) = self.full_gamma_parts(factor)?;
+        let slot = self.slot_parts(argument).is_some();
         let gamma = |argument: Atom| {
             FunctionBuilder::new(AGS.gamma)
                 .add_arg(start)
@@ -205,6 +208,183 @@ impl BmhvSpaces {
         });
         let [bar, hat] = parts;
         Some(bar + hat)
+    }
+
+    /// The spinor slots and the argument of a separate full gamma matrix with
+    /// four-dimensional spinor slots and an abstract full index or a full
+    /// slashed vector, or `None` for any other factor. A concrete component
+    /// (`cind`/`find`) has no barred-hatted split here.
+    fn full_gamma_parts<'a>(
+        &self,
+        factor: AtomView<'a>,
+    ) -> Option<(AtomView<'a>, AtomView<'a>, AtomView<'a>)> {
+        let AtomView::Fun(function) = factor else {
+            return None;
+        };
+        if function.get_symbol() != AGS.gamma || function.get_nargs() != 3 {
+            return None;
+        }
+        let mut arguments = function.iter();
+        let (start, end, argument) = (arguments.next()?, arguments.next()?, arguments.next()?);
+        if !has_four_dimensional_spin_endpoints(start, end) {
+            return None;
+        }
+        let full = match self.slot_parts(argument) {
+            Some((Some(LorentzSpace::Full), index)) => !matches!(index, AtomView::Fun(function)
+                if [AIND_SYMBOLS.cind, AIND_SYMBOLS.find].contains(&function.get_symbol())),
+            Some(_) => false,
+            None => self.vector_space(argument) == Some(LorentzSpace::Full),
+        };
+        full.then_some((start, end, argument))
+    }
+
+    /// Rule alpha for the closed cycles of separate full matrices in one
+    /// product (a fermion loop of full vertices and propagators written with
+    /// explicit spinor indices): each cycle is replaced by its trace from
+    /// [`Self::full_trace`], or `None` if the product has no such cycle. A
+    /// cycle is a sequence of full matrices whose spinor slots join end to
+    /// start and close, each spinor index occurring exactly twice in the
+    /// product; any other matrix in the cycle (barred, hatted, `gamma5`, a
+    /// projector) leaves it to the split.
+    pub(crate) fn full_cycles(
+        &self,
+        factors: &[AtomView<'_>],
+        dummies: &ParseState<AbstractIndex>,
+    ) -> Option<Atom> {
+        let gammas: Vec<_> = factors
+            .iter()
+            .enumerate()
+            .filter_map(|(position, factor)| {
+                self.full_gamma_parts(*factor)
+                    .map(|(start, end, argument)| (position, start, end, argument))
+            })
+            .collect();
+        if gammas.is_empty() {
+            return None;
+        }
+        let occurrences = |needle: AtomView<'_>| {
+            let mut count = 0;
+            for factor in factors {
+                factor.visitor(&mut |node| {
+                    if node == needle {
+                        count += 1;
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            count
+        };
+        let mut used = vec![false; gammas.len()];
+        let mut replaced = Vec::new();
+        let mut traces = Atom::one();
+        for first in 0..gammas.len() {
+            if used[first] {
+                continue;
+            }
+            let mut cycle = vec![first];
+            let mut current = first;
+            let closed = loop {
+                let end = gammas[current].2;
+                if occurrences(end) != 2 {
+                    break false;
+                }
+                if end == gammas[first].1 {
+                    break true;
+                }
+                let Some(next) = gammas
+                    .iter()
+                    .position(|gamma| gamma.1 == end)
+                    .filter(|next| !cycle.contains(next) && !used[*next])
+                else {
+                    break false;
+                };
+                cycle.push(next);
+                current = next;
+            };
+            if !closed {
+                continue;
+            }
+            let arguments: Vec<_> = cycle.iter().map(|&at| gammas[at].3).collect();
+            let Some(trace) = self.full_trace(&arguments, dummies) else {
+                continue;
+            };
+            for &at in &cycle {
+                used[at] = true;
+                replaced.push(gammas[at].0);
+            }
+            traces *= trace;
+        }
+        (!replaced.is_empty()).then(|| {
+            factors
+                .iter()
+                .enumerate()
+                .filter(|(position, _)| !replaced.contains(position))
+                .fold(traces, |product, (_, factor)| product * *factor)
+        })
+    }
+
+    /// Rule alpha for a trace of full matrices alone, given by their
+    /// arguments (abstract full slots and full slashed vectors), without the
+    /// `2^n` split: the dimension-generic trace kernel in the Dirac dimension
+    /// `4 + dh`. A summed pair gives `4 + dh`; the pairing of two arguments is
+    /// the metric of the Dirac space, `gbar + ghat`, written through the
+    /// embeddings for a free full index (`PiBar(mu, x) PiBar(nu, x) +
+    /// PiHat(mu, y) PiHat(nu, y)`) and as `kbar.pbar + khat.phat` for slashed
+    /// vectors, which is what the split word gives term by term. `None` if a
+    /// slot occurs more than twice.
+    fn full_trace(
+        &self,
+        arguments: &[AtomView<'_>],
+        dummies: &ParseState<AbstractIndex>,
+    ) -> Option<Atom> {
+        if arguments.iter().any(|argument| {
+            arguments.iter().filter(|other| *other == argument).count() > 2
+                && self.slot_parts(*argument).is_some()
+        }) {
+            return None;
+        }
+        let dirac_dimension = Atom::num(4) + self.dimension(LorentzSpace::Hat);
+        let unit = Atom::num(4);
+        let part = |space: LorentzSpace, argument: AtomView<'_>, sub: &Atom| {
+            if self.slot_parts(argument).is_some() {
+                (
+                    Self::embedding(space, argument.to_owned(), sub.clone()),
+                    sub.clone(),
+                )
+            } else {
+                (Atom::one(), self.compact_vector_in(argument, space))
+            }
+        };
+        let metric = |left: AtomView<'_>, right: AtomView<'_>| {
+            if left == right && self.slot_parts(left).is_some() {
+                return Some(dirac_dimension.clone());
+            }
+            Some(Atom::add_many([LorentzSpace::Bar, LorentzSpace::Hat].map(
+                |space| {
+                    let sub = self.slot(space, dummies.fresh_index().to_atom());
+                    let (left_embedding, left) = part(space, left, &sub);
+                    let (right_embedding, right) = part(space, right, &sub);
+                    if self.slot_parts(left.as_view()).is_some()
+                        && self.slot_parts(right.as_view()).is_some()
+                    {
+                        // Two free full indices meet through the subspace slot.
+                        left_embedding * right_embedding
+                    } else {
+                        left_embedding * right_embedding * ETS.metric_literal(&left, &right)
+                    }
+                },
+            )))
+        };
+        super::trace_kernel::evaluate_generic_with_metrics(
+            arguments,
+            unit.as_view(),
+            true,
+            super::trace_kernel::TraceOutput::Factored,
+            None,
+            metric,
+        )
     }
 
     /// Rewrite a word into its canonical BMHV form, or `None` if the word does

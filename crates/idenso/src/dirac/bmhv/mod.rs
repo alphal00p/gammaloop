@@ -132,7 +132,11 @@ pub enum LorentzSpace {
 /// (through the embeddings, or `kslash = kbar-slash + khat-slash`), so a word
 /// of full matrices is split before any kernel of one space sees it, and a
 /// trace that the algebra joins from chains or separate matrices carries no
-/// full matrix.
+/// full matrix. The one exception avoids the `2^n` split without changing the
+/// value: a trace of full matrices alone (written at once, or as separate
+/// matrices whose spinor indices close) is evaluated by the trace kernel in
+/// the Dirac dimension `4 + dh`, with the pairing `gbar + ghat` (through the
+/// embeddings for free full indices).
 ///
 /// The order fixes where `dh` appears, and `dh` is the evanescent tag of the
 /// report's rule (each closed hatted cycle gives `dh = -2 eta`; `d` is never
@@ -479,6 +483,11 @@ impl BmhvSpaces {
         factors: &[AtomView<'_>],
         dummies: &ParseState<AbstractIndex>,
     ) -> Option<Atom> {
+        // Rule alpha for closed cycles of separate full matrices, before the
+        // single-factor split below would cut them into `2^n` terms.
+        if let Some(rewritten) = self.full_cycles(factors, dummies) {
+            return Some(rewritten);
+        }
         // Single-factor rules: the Levi-Civita tensor on the barred subspace and
         // embeddings of compact vectors.
         for (position, factor) in factors.iter().enumerate() {
