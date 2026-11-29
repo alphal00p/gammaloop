@@ -10,6 +10,7 @@ use feynkit_tensor::TensorReducer;
 use idenso::color::ColorSimplifySettings;
 use idenso::dirac::{AGS, BmhvSpaces, GammaScheme, GammaSimplifySettings};
 use idenso::tensor::{AlgebraSettings, SymbolicTensor};
+use idenso::{CookMode, CookSettings};
 use spenso::network::library::symbolic::ETS;
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AbstractIndex;
@@ -286,6 +287,7 @@ impl CountertermExtractor {
             request.numerator(),
             request.edge_powers(),
         )?;
+        let expanded = decode_index_labels(&expanded);
         let expanded = self.to_full_dimension(&expanded);
         self.check_dimensions(&expanded)?;
         let integrand = self.vacuum_propagators(&expanded, &loop_momentum)?;
@@ -293,7 +295,7 @@ impl CountertermExtractor {
             OverallFactor::Included => {
                 integrand
                     * evaluate_overall_factor(diagram.overall_factor().as_view())
-                    * diagram.numerator_prefactor().expression()
+                    * decode_index_labels(diagram.numerator_prefactor().expression())
             }
             OverallFactor::Omitted => integrand,
         };
@@ -700,6 +702,18 @@ fn replace_literally(expression: &Atom, replacements: &[(Atom, Atom)]) -> Atom {
             **out = to.clone();
         }
     })
+}
+
+/// The diagram's own index labels (`hedge(..)`, `vertex(..)`) of an
+/// expression taken from a diagram. Diagram numerators keep Idenso's
+/// reversible index encoding (`NumeratorInterface::admit`); the extraction
+/// works on, and returns, the decoded labels, as
+/// `NumeratorInterface::export` does. Plain labels are left unchanged.
+fn decode_index_labels(expression: &Atom) -> Atom {
+    CookSettings::indices()
+        .with_mode(CookMode::ReversibleEncoding)
+        .with_representation_payloads(true, true)
+        .uncook(expression.as_view())
 }
 
 /// Refuse a supplied numerator whose index slots cannot form a tensor

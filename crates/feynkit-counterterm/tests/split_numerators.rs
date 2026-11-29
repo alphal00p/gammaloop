@@ -142,3 +142,18 @@ fn breaking_ghost_gluon_graph_has_n0_and_n1_of_the_same_form() {
             .is_some()
     );
 }
+
+/// Generated numerators keep Idenso's reversible index encoding; the
+/// extraction works on, and returns, the diagram's own index labels.
+#[test]
+fn poles_carry_the_diagram_index_labels() {
+    let model = example_model();
+    let extractor = CountertermExtractor::from_model(&model).unwrap();
+    let diagrams = one_loop(&["ghG"], &["G"], 1);
+    let laurent = extractor
+        .extract(&diagrams[0], &CountertermRequest::one_loop())
+        .unwrap();
+    let n0 = laurent.n0().unwrap().expression().to_canonical_string();
+    assert!(!n0.contains("cooked_"), "N0 = {n0}");
+    assert!(n0.contains("::hedge(1,1)"), "N0 = {n0}");
+}
