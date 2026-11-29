@@ -194,6 +194,9 @@ struct ComponentSum<'a, 'b> {
     variables: Vec<Variable<'a>>,
     positions: FxMap<Variable<'a>, usize>,
     nodes: Vec<Node<'a>>,
+    // Allocations of dropped terms, reused by the next term of the frontier.
+    terminal_pool: Vec<Vec<Terminal<'a>>>,
+    argument_pool: Vec<Vec<Argument<'a>>>,
     // (space, interned index) of every incidence node of this term.
     occurrences: FxMap<(usize, u32), usize>,
     factors: Vec<(usize, u32)>,
@@ -456,6 +459,8 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
             variables: Vec::new(),
             positions: FxMap::default(),
             nodes: Vec::new(),
+            terminal_pool: Vec::new(),
+            argument_pool: Vec::new(),
             occurrences: FxMap::default(),
             factors: Vec::new(),
             coefficient: Rational::one(),
@@ -1071,7 +1076,7 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
                 degree: 0,
                 space,
                 slot: value,
-                terminals: Vec::new(),
+                terminals: self.terminal_pool.pop().unwrap_or_default(),
                 metrics: 0,
             });
             next
@@ -1094,6 +1099,10 @@ impl<'a, 'b> ComponentSum<'a, 'b> {
 
     fn variable(&mut self, variable: Variable<'a>, exponent: u32) {
         let position = if let Some(&position) = self.positions.get(&variable) {
+            if let Variable::Tensor(_, mut arguments) = variable {
+                arguments.clear();
+                self.argument_pool.push(arguments);
+            }
             position
         } else {
             let position = self.variables.len();

@@ -2544,8 +2544,9 @@ impl<'a> ComponentSum<'a, '_> {
 
     fn opaque_factor(&mut self, position: usize, arguments: &[Argument<'a>]) -> Option<()> {
         let tensor = self.tensors.len();
-        self.tensors
-            .push((TensorSource::Factor(position), arguments.to_vec()));
+        let mut owned = self.argument_pool.pop().unwrap_or_default();
+        owned.extend_from_slice(arguments);
+        self.tensors.push((TensorSource::Factor(position), owned));
         for (port, &argument) in arguments.iter().enumerate() {
             if let Argument::Original(slot) = argument {
                 if !self.permits_slot(slot) {
@@ -2592,10 +2593,17 @@ impl<'a> ComponentSum<'a, '_> {
     }
 
     fn reset_components(&mut self, coefficient: &Rational) {
-        self.nodes.clear();
+        for node in self.nodes.drain(..) {
+            let mut terminals = node.terminals;
+            terminals.clear();
+            self.terminal_pool.push(terminals);
+        }
         self.occurrences.clear();
         self.factors.clear();
-        self.tensors.clear();
+        for (_, mut arguments) in self.tensors.drain(..) {
+            arguments.clear();
+            self.argument_pool.push(arguments);
+        }
         self.metrics = 0;
         self.coefficient = coefficient.clone();
     }
@@ -2625,6 +2633,14 @@ impl<'a> ComponentSum<'a, '_> {
         let mut scalar_index: FxMap<usize, usize> = FxMap::default();
         // Flat integer code of a state's key (see `state_code`).
         let mut code: Vec<u64> = Vec::new();
+        // Per-term scratch, reused: a new state key is built only for a new target.
+        let mut key_factors: Vec<(usize, usize)> = Vec::new();
+        let mut key_residual: Vec<(usize, u32)> = Vec::new();
+        let mut variables: Vec<PolyVariable> = Vec::new();
+        let mut exponents: Vec<u32> = Vec::new();
+        let mut shared_exponents: Vec<(usize, u32)> = Vec::new();
+        let mut composites: Vec<(usize, u32)> = Vec::new();
+        let mut subtree_arguments: Vec<Argument<'a>> = Vec::new();
         #[cfg(feature = "reference-cases")]
         let mut emitted_bytes = 0usize;
         let mut scalar_variables: AHashMap<Atom, usize> = AHashMap::new();
@@ -2706,12 +2722,14 @@ impl<'a> ComponentSum<'a, '_> {
                     .factors
                     .iter()
                     .find(|(position, _)| *position == selected)?;
-                self.overrides = self.opaque_factors[selected]
-                    .1
-                    .iter()
-                    .copied()
-                    .zip(source.1.iter().copied())
-                    .collect();
+                self.overrides.clear();
+                self.overrides.extend(
+                    self.opaque_factors[selected]
+                        .1
+                        .iter()
+                        .copied()
+                        .zip(source.1.iter().copied()),
+                );
                 for (factors, coefficient) in &terms {
                     // Cooperative resource budgets (none by default) see a
                     // growing frontier here; a product of many index-sharing
@@ -2741,11 +2759,10 @@ impl<'a> ComponentSum<'a, '_> {
                                     if exponent != 1 {
                                         return None;
                                     }
-                                    let arguments = ports
-                                        .iter()
-                                        .map(|&slot| self.argument(slot))
-                                        .collect::<Vec<_>>();
-                                    self.opaque_factor(position, &arguments)?;
+                                    subtree_arguments.clear();
+                                    subtree_arguments
+                                        .extend(ports.iter().map(|&slot| self.argument(slot)));
+                                    self.opaque_factor(position, &subtree_arguments)?;
                                 }
                             }
                         }
@@ -2759,21 +2776,17 @@ impl<'a> ComponentSum<'a, '_> {
                         }
                     }
                     self.reduce_components()?;
-                    let mut key = Remaining {
-                        factors: Vec::new(),
-                        residual: Vec::new(),
-                    };
-                    let mut variables = Vec::new();
-                    let mut exponents: Vec<u32> = Vec::new();
+                    key_factors.clear();
+                    key_residual.clear();
+                    variables.clear();
+                    exponents.clear();
                     for factor in 0..self.factors.len() {
                         let (variable, exponent) = self.factors[factor];
-                        match self.variables[variable].clone() {
-                            Variable::Tensor(TensorSource::Factor(position), arguments) => {
-                                key.factors.push((position, arguments));
+                        match &self.variables[variable] {
+                            &Variable::Tensor(TensorSource::Factor(position), _) => {
+                                key_factors.push((position, variable));
                             }
-                            value @ (Variable::Scalar(_)
-                            | Variable::Subtree(_)
-                            | Variable::Dot(_, _)) => {
+                            Variable::Scalar(_) | Variable::Subtree(_) | Variable::Dot(_, _) => {
                                 if let Some(&index) = scalar_index.get(&variable) {
                                     let variable = PolyVariable::Temporary(index);
                                     if let Some(position) =
@@ -2790,6 +2803,7 @@ impl<'a> ComponentSum<'a, '_> {
                                 let atom = if let Some(value) = emitted.get(&variable) {
                                     value.clone()
                                 } else {
+                                    let value = self.variables[variable].clone();
                                     // Dot-notation emission discharges dot work.
                                     let dot_notation = self.contractor.dot_notation;
                                     scalar_form = scalar_form
@@ -2818,13 +2832,15 @@ impl<'a> ComponentSum<'a, '_> {
                                     exponents.push(exponent);
                                 }
                             }
-                            _ => key.residual.push((variable, exponent)),
+                            _ => key_residual.push((variable, exponent)),
                         }
                     }
-                    key.factors.sort_unstable_by_key(|(position, _)| *position);
-                    key.residual.sort_unstable();
-                    let mut shared_exponents = Vec::with_capacity(variables.len());
-                    let mut composites = Vec::new();
+                    // Factor positions of one state are distinct; the variable
+                    // breaks no tie.
+                    key_factors.sort_unstable();
+                    key_residual.sort_unstable();
+                    shared_exponents.clear();
+                    composites.clear();
                     for (variable, exponent) in variables.iter().zip(&exponents) {
                         let PolyVariable::Temporary(index) = variable else {
                             unreachable!()
@@ -2853,7 +2869,7 @@ impl<'a> ComponentSum<'a, '_> {
                     // nested `dot(p,q)` and this frontier's `g(p,q)`), so
                     // their exponents add.
                     let mut full = vec![0u32; shared.map.len()];
-                    for (position, exponent) in shared_exponents {
+                    for &(position, exponent) in &shared_exponents {
                         full[position] = full[position].checked_add(exponent)?;
                     }
                     for (position, &exponent) in full.iter().enumerate().take(weight.nvars()) {
@@ -2865,7 +2881,7 @@ impl<'a> ComponentSum<'a, '_> {
                     }
                     let mut monomial = ScalarPolynomial::new(&Q, Some(1), shared.map.clone())
                         .monomial(self.coefficient.clone(), full);
-                    for (index, exponent) in composites {
+                    for &(index, exponent) in &composites {
                         let Expansion::Composite(expanded) = &shared.expansions[&index] else {
                             unreachable!()
                         };
@@ -2880,11 +2896,25 @@ impl<'a> ComponentSum<'a, '_> {
                     if monomial.get_vars_ref() != &shared.map[..monomial.nvars()] {
                         return None;
                     }
-                    self.state_code(&key, &mut code);
+                    self.state_code(&key_factors, &key_residual, &mut code);
                     let target = match positions.get(code.as_slice()) {
                         Some(&target) => target,
                         None => {
                             positions.insert(code.clone(), next.len());
+                            let key = Remaining {
+                                factors: key_factors
+                                    .iter()
+                                    .map(|&(position, variable)| {
+                                        let Variable::Tensor(_, arguments) =
+                                            &self.variables[variable]
+                                        else {
+                                            unreachable!()
+                                        };
+                                        (position, arguments.clone())
+                                    })
+                                    .collect(),
+                                residual: key_residual.clone(),
+                            };
                             next.push((key, Vec::new(), None));
                             next.len() - 1
                         }
@@ -3265,13 +3295,24 @@ impl<'a> ComponentSum<'a, '_> {
 
     /// An injective integer code of a state key: equal codes exactly when the
     /// keys are equal (`Original` arguments by interned bytes).
-    fn state_code(&mut self, key: &Remaining<'a>, code: &mut Vec<u64>) {
+    fn state_code(
+        &mut self,
+        factors: &[(usize, usize)],
+        residual: &[(usize, u32)],
+        code: &mut Vec<u64>,
+    ) {
         code.clear();
-        for (position, arguments) in &key.factors {
-            code.push(*position as u64);
+        for &(position, variable) in factors {
+            let Variable::Tensor(_, arguments) = &self.variables[variable] else {
+                unreachable!()
+            };
+            code.push(position as u64);
             code.push(arguments.len() as u64);
-            for argument in arguments {
-                match *argument {
+            for index in 0..arguments.len() {
+                let Variable::Tensor(_, arguments) = &self.variables[variable] else {
+                    unreachable!()
+                };
+                match arguments[index] {
                     Argument::Original(value) => code.push(u64::from(self.content_id(value)) << 1),
                     Argument::Vector(space, head) => {
                         code.push(((space as u64) << 1) | 1);
@@ -3281,7 +3322,7 @@ impl<'a> ComponentSum<'a, '_> {
             }
         }
         code.push(u64::MAX);
-        for &(variable, exponent) in &key.residual {
+        for &(variable, exponent) in residual {
             code.push(variable as u64);
             code.push(u64::from(exponent));
         }
