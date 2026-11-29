@@ -56,6 +56,8 @@ fn same(actual: &Atom, expected: &Atom) -> bool {
         .unwrap()
         .simplify_algebra(&settings)
         .unwrap()
+        .to_dots()
+        .unwrap()
         .expression()
         .expand()
         == Atom::Zero

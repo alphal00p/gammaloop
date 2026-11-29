@@ -1,11 +1,11 @@
 //! The Laurent object in `eps` with the evanescent tag `eta`.
 
-use std::{collections::BTreeMap, fmt};
+use std::collections::BTreeMap;
+use std::fmt::{Display, Formatter, Result as FmtResult};
 
-use idenso::{
-    dirac::BmhvSpaces,
-    tensor::{SymbolicTensor, inference::TensorInferenceError},
-};
+use idenso::dirac::BmhvSpaces;
+use idenso::tensor::SymbolicTensor;
+use idenso::tensor::inference::TensorInferenceError;
 use spenso::structure::partial::PartialStructure;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 
@@ -431,8 +431,8 @@ impl CountertermLaurent {
     }
 }
 
-impl fmt::Display for CountertermLaurent {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for CountertermLaurent {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         write!(
             f,
             "(i/(16 pi^2))^{} [{}] + O({}^{})",

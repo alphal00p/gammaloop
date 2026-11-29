@@ -2,31 +2,26 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use feynkit_graph::{FeynmanDiagram, expressions::evaluate_overall_factor, symbols};
+use feynkit_graph::expressions::evaluate_overall_factor;
+use feynkit_graph::symbols;
+use feynkit_graph::{DiagramError, EdgeId, FeynmanDiagram};
 use feynkit_model::Model;
 use feynkit_tensor::TensorReducer;
-use idenso::{
-    color::ColorSimplifySettings,
-    dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings},
-    tensor::{AlgebraSettings, SymbolicTensor},
-};
-use spenso::{
-    network::tags::SPENSO_TAG,
-    structure::{
-        partial::PartialStructure,
-        representation::{Minkowski, RepName},
-    },
-};
-use symbolica::{
-    atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol},
-    id::Replacement,
-    symbol,
-};
+use idenso::color::ColorSimplifySettings;
+use idenso::dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings};
+use idenso::tensor::{AlgebraSettings, SymbolicTensor};
+use spenso::network::library::symbolic::ETS;
+use spenso::network::tags::SPENSO_TAG;
+use spenso::structure::partial::PartialStructure;
+use spenso::structure::representation::{Minkowski, RepName};
+use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
+use symbolica::id::Replacement;
+use symbolica::{function, symbol};
 
+use crate::symbols::{SYMBOLS, power_of};
 use crate::{
     CountertermLaurent, CountertermRequest, ExtractionError, LaurentKey, OverallFactor,
     VacuumIntegral,
-    symbols::{SYMBOLS, power_of},
 };
 
 /// The symbolic counterterm extraction of a Feynman diagram (report
@@ -273,12 +268,13 @@ impl CountertermExtractor {
         let loop_momentum = symbols::momentum().call((loop_edge.0, full.to_symbolic([])));
 
         // 1. Taylor operator, in the scheme's full dimension.
-        let expanded = diagram.uv_expansion_of(
+        let expanded = diagram.uv_expansion_with_masses_of(
             &selected,
             &self.uv_mass,
             4,
             request.numerator(),
             request.edge_powers(),
+            &declared_masses(diagram)?,
         )?;
         let expanded = self.to_full_dimension(&expanded);
         let integrand = self.vacuum_propagators(&expanded, &loop_momentum)?;
@@ -293,14 +289,23 @@ impl CountertermExtractor {
 
         // 2. The algebra in the BMHV scheme.
         let settings = self.algebra_settings();
-        let algebra = SymbolicTensor::infer(integrand)?.simplify_algebra(&settings)?;
+        // The expanded integrand simplifies several times faster than the
+        // nested output of the Taylor operator (measured: 1.7 s against 8.7 s
+        // for a triangle through the breaking vertex).
+        let algebra = SymbolicTensor::infer(integrand.expand())?.simplify_algebra(&settings)?;
 
         // 3. Loop momenta through the embeddings, reduction in d, the scheme again.
         let embedded = self
             .spaces
             .embed_in_full_space(&algebra, [loop_momentum.clone()])?;
         let reduced = self.reduce(&embedded, &loop_momentum)?;
-        let reduced = reduced.simplify_algebra(&settings)?;
+        // The colour algebra is complete after the first pass and the reduction
+        // does not touch colour; without it the second pass is about twenty
+        // times faster (0.37 s against 7.8 s for the same triangle).
+        let reduced = reduced.simplify_algebra(&AlgebraSettings {
+            color: None,
+            ..self.algebra_settings()
+        })?;
 
         // 4. and 5. Vacuum integrals, substitutions on scalars, Laurent series.
         let integrated = self.integrate(reduced.expression(), &loop_momentum, request)?;
@@ -308,9 +313,23 @@ impl CountertermExtractor {
         let coefficients = coefficients
             .into_iter()
             .map(|(key, value)| {
+                // The tensor structure is already in the scheme's canonical
+                // form; only the pole coefficients, the local data, are
+                // brought to canonical dummies, so that equal terms with
+                // differently named dummies cancel (the M_UV terms). The
+                // coefficients of eps^k, k >= 0, are kept as produced (their
+                // canonicalisation dominated the cost of large graphs).
+                if key.eps >= 0 {
+                    return Ok((key, SymbolicTensor::infer(value.expand())?));
+                }
+                let canonical = SymbolicTensor::infer(value)?.canonize()?;
+                let canonical = SymbolicTensor::infer(canonical.expression().expand())?;
                 Ok((
                     key,
-                    SymbolicTensor::infer(value)?.simplify_algebra(&settings)?,
+                    canonical.simplify_algebra(&AlgebraSettings {
+                        color: None,
+                        ..self.algebra_settings()
+                    })?,
                 ))
             })
             .collect::<Result<Vec<_>, ExtractionError>>()?;
@@ -406,25 +425,76 @@ impl CountertermExtractor {
             let mut spectators = Atom::one();
             for factor in product_factors(term) {
                 if contains_vector(factor, head, loop_momentum) {
-                    monomial = monomial * factor;
+                    monomial *= factor;
                 } else {
-                    spectators = spectators * factor;
+                    spectators *= factor;
                 }
             }
-            let reduced = match cache.get(&monomial) {
+            // The reduction of `k^(a_1) ... k^(a_n) (k.p)...` depends on the
+            // free indices only through their names: reduce once per pattern,
+            // with the indices replaced by placeholders, and rename back.
+            let (pattern, renaming) = self.index_pattern(&monomial, head, loop_momentum);
+            let reduced = match cache.get(&pattern) {
                 Some(reduced) => reduced.clone(),
                 None => {
                     let reduced = reducer
-                        .reduce(&reducer.admit(monomial.clone())?)?
+                        .reduce(&reducer.admit(pattern.clone())?)?
                         .into_expression()?
                         .into_expression();
-                    cache.insert(monomial, reduced.clone());
+                    cache.insert(pattern, reduced.clone());
                     reduced
                 }
             };
-            terms.push(spectators * reduced);
+            terms.push(spectators * reduced.replace_multiple(&renaming));
         }
         Ok(SymbolicTensor::infer(Atom::add_many(&terms))?)
+    }
+
+    /// The monomial with the indices of the loop momentum's full components
+    /// replaced by placeholders (in order of appearance) and the replacements
+    /// that restore them.
+    fn index_pattern(
+        &self,
+        monomial: &Atom,
+        head: Symbol,
+        loop_momentum: &Atom,
+    ) -> (Atom, Vec<Replacement>) {
+        let mut indices: Vec<Atom> = Vec::new();
+        monomial.as_view().visitor(&mut |node| {
+            if let AtomView::Fun(function) = node
+                && function.get_symbol() == head
+                && contains_vector(node, head, loop_momentum)
+            {
+                // A full component `k(..., mink(d, index))`.
+                if let Some(AtomView::Fun(slot)) = function.iter().last()
+                    && slot.get_nargs() == 2
+                    && let Some(index) = slot.iter().nth(1)
+                    && !indices.iter().any(|known| known.as_view() == index)
+                {
+                    indices.push(index.to_owned());
+                }
+                return false;
+            }
+            true
+        });
+        let placeholders = (0..indices.len())
+            .map(|n| Atom::var(symbol!(&format!("feynkit_counterterm::slot{n}"))))
+            .collect::<Vec<_>>();
+        let forward = indices
+            .iter()
+            .zip(&placeholders)
+            .map(|(index, placeholder)| {
+                Replacement::new(index.to_pattern(), placeholder.to_pattern())
+            })
+            .collect::<Vec<_>>();
+        let backward = indices
+            .iter()
+            .zip(&placeholders)
+            .map(|(index, placeholder)| {
+                Replacement::new(placeholder.to_pattern(), index.to_pattern())
+            })
+            .collect::<Vec<_>>();
+        (monomial.replace_multiple(&forward), backward)
     }
 
     /// Replace `(k^2)^a vacuum_propagator^b` by the rational factor of
@@ -441,8 +511,7 @@ impl CountertermExtractor {
             .add_arg(loop_momentum)
             .add_arg(loop_momentum)
             .finish();
-        let metric_square =
-            spenso::network::library::symbolic::ETS.metric_literal(loop_momentum, loop_momentum);
+        let metric_square = ETS.metric_literal(loop_momentum, loop_momentum);
         let head = function_symbol(loop_momentum);
         let mass_squared = self.uv_mass.pow(Atom::num(2));
         let scalar_replacements = [
@@ -497,9 +566,9 @@ impl CountertermExtractor {
                     ));
                 }
                 if has_representation(factor) {
-                    tensor = tensor * factor;
+                    tensor *= factor;
                 } else {
-                    scalar = scalar * factor;
+                    scalar *= factor;
                 }
             }
             if b == 0 {
@@ -566,6 +635,47 @@ impl CountertermExtractor {
         }
         Ok(coefficients)
     }
+}
+
+/// The squared masses of the propagators whose particle is massless but whose
+/// model propagator declares a denominator `P^2 - X` with `X != 0` (a version-2
+/// model may write a mass term there, as the renormalised one-family model does
+/// for the Higgs doublet): `X` per edge. FeynKit's graph layer reads masses from
+/// the particles only.
+fn declared_masses(diagram: &FeynmanDiagram) -> Result<BTreeMap<EdgeId, Atom>, ExtractionError> {
+    let model = diagram.model();
+    let momentum = symbol!("UFO::P");
+    let arguments = symbol!("feynkit_counterterm::momentum_args___");
+    let mut masses = BTreeMap::new();
+    for (pair, edge_id, edge) in diagram.underlying().iter_edges() {
+        if !pair.is_paired() {
+            continue;
+        }
+        let particle = model
+            .particle_by_id(edge.data.particle)
+            .map_err(DiagramError::from)?;
+        if !particle.is_massless(model) {
+            continue;
+        }
+        let Some((propagator, _)) = model
+            .particle_propagator(particle)
+            .map_err(DiagramError::from)?
+        else {
+            continue;
+        };
+        let denominator = &model
+            .propagator_by_id(propagator)
+            .map_err(DiagramError::from)?
+            .denominator;
+        let constant = denominator
+            .replace(function!(momentum, arguments).to_pattern())
+            .with(Atom::Zero)
+            .expand();
+        if constant != Atom::Zero {
+            masses.insert(EdgeId(edge_id.0), -constant);
+        }
+    }
+    Ok(masses)
 }
 
 /// The head of a rank-one vector.

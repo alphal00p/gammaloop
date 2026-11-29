@@ -23,6 +23,7 @@
         "feynkit"
         "feynkit-amplitude"
         "feynkit-cff"
+        "feynkit-counterterm"
         "feynkit-generator"
         "feynkit-graph"
         "feynkit-kinematics"

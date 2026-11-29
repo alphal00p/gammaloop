@@ -1,8 +1,12 @@
 //! Typed failures of the extraction.
 
+use std::fmt::{Display, Formatter, Result as FmtResult};
+
 use feynkit_graph::DiagramError;
 use feynkit_tensor::TensorReductionError;
-use idenso::{dirac::BmhvError, tensor::inference::TensorInferenceError};
+use idenso::CanonicalizationError;
+use idenso::dirac::BmhvError;
+use idenso::tensor::inference::TensorInferenceError;
 use thiserror::Error;
 
 /// A part of the order-`l` construction that is declared in the interface but
@@ -36,8 +40,8 @@ pub enum Unimplemented {
     },
 }
 
-impl std::fmt::Display for Unimplemented {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for Unimplemented {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::LoopOrder { requested } => write!(
                 f,
@@ -104,6 +108,9 @@ pub enum ExtractionError {
     /// The BMHV scheme refused an operation.
     #[error(transparent)]
     Bmhv(#[from] BmhvError),
+    /// The canonical relabelling of dummy indices failed.
+    #[error(transparent)]
+    Canonicalization(#[from] CanonicalizationError),
     /// The tensor reduction failed.
     #[error(transparent)]
     Reduction(#[from] TensorReductionError),
