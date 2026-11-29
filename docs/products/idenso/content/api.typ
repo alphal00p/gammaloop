@@ -239,14 +239,41 @@ when supplying a value equal to its default.
   [`gamma0`], [Default `False`: enables additional gamma-zero preparation and factoring. It is not an off switch for every supported gamma-zero identity.],
   [`gamma_conjugate`], [Default `False`: prepares explicitly conjugated Dirac matrices for reduction; does not conjugate the whole expression.],
   [`gamma_expand_three_gamma_epsilon`], [Default `False`: allows the four-dimensional three-gamma expansion in the gamma5/epsilon basis, without enabling epsilon identities.],
+  [`gamma_scheme`], [Default `"four_dimensional"`: gamma5, projector and epsilon rules need gammas of dimension 4. `"bmhv"` selects the Breitenlohner--Maison--'t Hooft--Veltman scheme (below); it requires `bmhv_dimension` and `bmhv_hat_dimension`.],
+  [`bmhv_dimension`, `bmhv_hat_dimension`], [The single symbols `d` and `dh = d - 4` of the BMHV scheme: `mink(4)` slots are barred, `mink(dh)` hatted, `mink(d)` full.],
+  [`bmhv_four_dimensional`], [Symbols of rank-one vectors without hatted part (external momenta of physical legs), declared before the reduction.],
 )
+
+==== The BMHV scheme
+
+With `gamma_scheme="bmhv"` gamma5 anticommutes with barred and commutes with hatted
+gammas, barred and hatted gammas anticommute without a metric term, the projectors pass a
+barred gamma as the opposite projector, and the Levi-Civita tensor lives on the barred
+subspace (its pair rule gives `det` of the barred metric). Only words that need the scheme
+are rewritten: a word mixing spaces, or with gamma5 or a projector and a gamma that is not
+barred. In that order, a full pair whose interior contains no gamma5 or projector (along
+either arc of a trace) is contracted in `d`; every other full gamma is split, a contracted
+pair into a barred and a hatted pair, a slash into its barred and hatted parts, and a free
+full index through the embedding tensors `spenso::PiBar(mink(d,mu), mink(4,x))` and
+`spenso::PiHat(mink(d,mu), mink(dh,y))`; the word is ordered as barred gammas, hatted
+gammas, then at most one gamma5 or projector, and a trace factorises into a
+four-dimensional trace and a hatted trace divided by four. Words of one space keep their
+exact algebra, so a word of full gammas without gamma5 stays `d`-dimensional. The scheme
+contracts the embedding tensors with gammas, rank-one vectors, metrics, the Levi-Civita
+tensor and with each other (`PiBar PiBar` gives the barred metric, `PiBar PiHat` zero).
+`dh` therefore arises only from closed hatted cycles and is the evanescent tag `dh = -2 eta`
+of a calculation; substitutions of `dh` and `d` belong to the caller.
+`bmhv_physical_projection(d, dh)` returns the four-dimensional limit of a reduced result:
+hatted external objects vanish, full ports become four-dimensional, and the scalars `d` and
+`dh` are kept. It refuses an expression with a summed full or hatted index, since the
+projection does not commute with contractions.
 
 `gamma0` and `gamma_conjugate` preparation can run with chain output. Ordering and
 the three-gamma epsilon expansion act on reduced output. The ordinary Clifford
-algebra and traces support a symbolic Lorentz dimension. Gamma-five, axial,
-Chisholm and three-gamma epsilon rules require their supported four-dimensional
-conventions; the operation does not invent a dimensional-regularization scheme
-for gamma-five. Spinor trace normalization belongs to the spinor representation,
+algebra and traces support a symbolic Lorentz dimension. In the default scheme
+gamma-five, axial, Chisholm and three-gamma epsilon rules require their supported
+four-dimensional conventions; the default does not invent a dimensional-regularization
+scheme for gamma-five. The BMHV scheme above is the explicit opt-in prescription. Spinor trace normalization belongs to the spinor representation,
 independently of the Lorentz dimension. `dirac_gamma(D)` uses spinor dimension four.
 
 Trace collection and evaluation are separate requests:
@@ -406,7 +433,10 @@ and `max_passes=None`.
 This differs from Python's enabled gamma/colour default. Enable a native family
 with `Some(GammaSimplifySettings::default())` or
 `Some(ColorSimplifySettings::default())`; `AlgebraSettings::hep()` enables all
-three families, including epsilon.
+three families, including epsilon. The BMHV scheme is
+`GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(BmhvSpaces::new(d, dh)?))`;
+`BmhvSpaces::physical_projection` and `BmhvSpaces::declare_four_dimensional` are the
+native forms of the Python projection and of `bmhv_four_dimensional`.
 
 `AlgebraContraction` has `Fully`, `Dots`, `Selected(Vec<LibraryRep>)`, `Minimal`
 and `None`.

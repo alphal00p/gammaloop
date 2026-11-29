@@ -347,6 +347,25 @@ space. Open words and enabled traces share this pair-contraction owner. Fixed
 components, compact slashes, distinct or incompatible ports, and formal spin
 dimensions do not enter that summed-index rule.
 
+The BMHV scheme (`GammaScheme::Bmhv(BmhvSpaces { d, dh })`, module `dirac::bmhv`) is an
+opt-in layer with two hooks. In the Dirac pass, `simplify_chain_node` and
+`simplify_trace_node` first hand a word to `BmhvSpaces::normalize_word`
+(`dirac/simplify/bmhv_words.rs`): a word with gammas of several spaces (`mink(4)`,
+`mink(dh)`, `mink(d)`), or with gamma5 or a projector and a gamma that is not barred, has
+its chiral-free full pairs contracted in `d`, its other full gammas split (relabelled pairs,
+split slashes, free indices through the embedding tensors `spenso::PiBar` and
+`spenso::PiHat`), its letters ordered (barred, hatted, then one gamma5 or projector, with
+the exchange signs of the scheme), and a trace factorised into a barred and a hatted trace.
+The existing kernels then reduce the barred block in four dimensions and the hatted block
+generically in `dh`; no rule of one space crosses into another, and the two-gamma5 trace
+pair admits only barred matrices and `gamma0` in this scheme. In `simplify_algebra`, the
+shared scheduler alternates with the tensor-level rules of the scheme
+(`BmhvSpaces::simplify_algebra`): embedding contractions with gammas, rank-one vectors,
+metrics, the Levi-Civita tensor and each other, the barred Levi-Civita tensor, and scalar
+products of compact vectors of different spaces, until both are at a fixed point. The
+default scheme is untouched by both hooks. `BmhvSpaces::physical_projection` and
+`BmhvSpaces::declare_four_dimensional` are separate explicit operations.
+
 Uniformly reversed closed gamma and gamma5 words use the trace transpose
 identity before entering those same kernels: reverse the factor order and
 restore forward endpoints. The normalization remains local to the trace, so
@@ -536,7 +555,10 @@ Each family retains its internal kernel:
 - the shared component contractor and internal chain/dot normalization own metric
   contraction, compact scalar products, open chains and closed traces;
 - the Dirac pass collects bispinor chains and applies dimension-gated Clifford, trace,
-  projector, gamma5, and optional four-dimensional epsilon rules;
+  projector, gamma5, and optional four-dimensional epsilon rules; under
+  `GammaScheme::Bmhv` it first rewrites the words that need the BMHV scheme into canonical
+  words (barred, hatted, then one chiral matrix; traces factorised), so the dimension-gated
+  rules only see words of one space (see below);
 - `ColorSimplifier` collects fundamental color lines, closes traces, applies generator,
   structure-constant, Fierz, and Casimir rules, prunes antisymmetric zero terms, and iterates to a
   fixed point;
@@ -1008,7 +1030,8 @@ representation-bearing factors when completeness matters.
 - Dummy indices introduced by parsing or shorthand expansion are fresh only within that parse
   state. Cross-expression hygiene remains explicit through wrapping or canonicalization.
 - Dimension-specific identities fire only when the required representation dimension can be
-  established; four-dimensional gamma/epsilon rules are not generic-dimensional rules.
+  established; four-dimensional gamma/epsilon rules are not generic-dimensional rules. The
+  BMHV scheme is the only place where words of different Lorentz dimensions interact.
 - Fixed-point simplifiers compare whole Symbolica atoms, so canonical ordering and normalization
   are part of their termination contract.
 - A reversible cooked symbol is meaningful only with its Symbolica user data and matching tag

@@ -7,6 +7,15 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+=== Added
+
+- the BMHV scheme of the gamma algebra, `GammaScheme::Bmhv(BmhvSpaces)` in
+  `GammaSimplifySettings` (the default `GammaScheme::FourDimensional` is unchanged):
+  barred, hatted and full Minkowski slots, canonical BMHV words, trace factorisation,
+  the embedding tensors `spenso::PiBar` / `spenso::PiHat` (shared with FeynKit's split
+  lowering), the barred Levi-Civita tensor, `BmhvSpaces::declare_four_dimensional` and
+  `BmhvSpaces::physical_projection`
+
 == #link("https://github.com/alphal00p/spenso/compare/idenso-v0.2.4...idenso-v0.2.5")[0.2.5] - 2026-01-08
 
 === Fixed
