@@ -120,10 +120,11 @@ impl NumeratorAtomExt for Atom {
     }
 }
 
-/// Upper bounds before rational polynomial conversion, including the expanded
+/// Upper bounds before scalar polynomial conversion or finite-coordinate collection,
+/// including the expanded
 /// denominator of a sum. Saturating arithmetic makes compact high powers cheap
 /// to reject; a post-conversion byte limit would be too late.
-struct ScalarRationalSize {
+pub(crate) struct ScalarRationalSize {
     numerator_terms: usize,
     denominator_terms: usize,
     numerator_degree: usize,
@@ -131,7 +132,7 @@ struct ScalarRationalSize {
 }
 
 impl ScalarRationalSize {
-    fn estimate(atom: AtomView<'_>) -> Option<Self> {
+    pub(crate) fn estimate(atom: AtomView<'_>) -> Option<Self> {
         let leaf = Self {
             numerator_terms: 1,
             denominator_terms: 1,
@@ -839,7 +840,29 @@ impl NumeratorAtomExt for AtomView<'_> {
         );
         let series = native_series.to_atom();
         if numerator_family_keys.is_empty() {
-            return Ok((independent * series).collect_compact_factors());
+            let started = std::time::Instant::now();
+            crate::debug_tags!(#generation, #profile, #uv, #numerator, #summary;
+                stage = "factor_preserving_series_join_start", depth,
+                independent_bytes = independent.as_view().get_byte_size(),
+                series_bytes = series.as_view().get_byte_size(),
+                "Joining the independent factor with the Taylor coefficients"
+            );
+            let joined = independent * series;
+            crate::debug_tags!(#generation, #profile, #uv, #numerator, #summary;
+                stage = "factor_preserving_series_collect_start", depth,
+                elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+                input_bytes = joined.as_view().get_byte_size(),
+                "Collecting compact Taylor factors"
+            );
+            let started = std::time::Instant::now();
+            let collected = joined.collect_compact_factors();
+            crate::debug_tags!(#generation, #profile, #uv, #numerator, #summary;
+                stage = "factor_preserving_series_collect_done", depth,
+                elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+                output_bytes = collected.as_view().get_byte_size(),
+                "Collected compact Taylor factors"
+            );
+            return Ok(collected);
         }
         // Reject nonlinear or hidden occurrences before polynomial collection
         // can distribute powers or products of coefficient families.

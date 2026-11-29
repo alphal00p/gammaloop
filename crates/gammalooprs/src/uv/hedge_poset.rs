@@ -1302,15 +1302,25 @@ impl Forests {
         {
             debug!(order, nidx=%nidx, key=%self.graph[nidx], "Computing hedge-poset 4D term");
             let operation = self.graph[nidx].clone();
+            let node_started = std::time::Instant::now();
             let (local_4d, integrated) =
                 self.compute_4d_for_node(nidx, graph, model, vakint, settings)?;
+            let node_elapsed = node_started.elapsed();
             let cover = operation
                 .covers()
                 .unwrap_or_else(|| self.graph.empty_subgraph())
                 .string_label();
             let source = self.source_spinney(nidx).filter().string_label();
-            debug_tags!(#generation, #uv, #integrated, #graph, #term, #inspect;
+            debug_tags!(#generation, #uv, #integrated, #graph, #term, #inspect, #profile, #summary;
                 stage = "hedge_poset_4d_node_done",
+                graph_name = %graph.name,
+                empty_history = operation.key.is_empty(),
+                elapsed_ms = node_elapsed.as_secs_f64() * 1000.0,
+                finished_unix_milliseconds = u64::try_from(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_millis(),
+                )?,
                 order,
                 node_index = %nidx,
                 forest_term = %operation,
@@ -1604,7 +1614,9 @@ impl Forests {
                         .require(component_key)?
                         .integrated(component_key)?;
                     let projection = match self.source_spinney(component).renormalization_scheme {
-                        ApproximationType::MUV | ApproximationType::IR => {
+                        // The OS integral owns the vacuum scheme correction;
+                        // its physical mass term stays in the local operator.
+                        ApproximationType::MUV | ApproximationType::IR | ApproximationType::OS => {
                             integrated.physical_finite_counterterm()?
                         }
                         ApproximationType::PolePart => integrated.physical_pole()?,
@@ -1716,9 +1728,14 @@ impl Display for Forests {
 }
 
 #[cfg(test)]
+#[path = "native_mass_inventory_tests.rs"]
+mod native_mass_inventory_tests;
+
+#[cfg(test)]
 mod tests {
     use crate::initialisation;
     use crate::utils;
+    use crate::uv::approx::integrated::native_mass_tests::QcdMassReference;
     use crate::uv::uv_graph::UVE;
     use crate::{
         finalized_runtime_dot,
@@ -1963,6 +1980,264 @@ mod tests {
             }
         }
 
+        Ok(())
+    }
+
+    #[test]
+    fn integrated_os_rainbow_retains_nonzero_owned_scheme_coefficients() -> Result<()> {
+        use crate::numerator::symbolica_ext::NumeratorAtomExt;
+        use crate::uv::{
+            CTIdentifier, CTRenormalizationRule, orchestrator::validate_local_counterterm_schemes,
+        };
+
+        test_initialise()?;
+        // Exactly the public run-card graph, before external on-shell spinors
+        // can annihilate its field-like finite scheme correction.
+        let mut graphs = Graph::import_dot(
+            include_str!(
+                "../../../../tests/resources/graphs/local_nested_soft_top_self_energy.dot"
+            ),
+            &standard_model(),
+        )?;
+        assert_eq!(graphs.len(), 1);
+        let graph = graphs.remove(0);
+        let identifier = CTIdentifier::new(BTreeSet::from([-6, 6]), Some(BTreeSet::from([6, 21])));
+        let settings = GenerationSettings {
+            explicit_orientation_sum_only: true,
+            uv: UVgenerationSettings {
+                generate_integrated: true,
+                local_uv_cts_from_expanded_4d_integrands: true,
+                orchestrator: crate::uv::UVOrchestrator::HedgePoset,
+                add_marker: false,
+                renormalization_prescription: RenormalizationPrescriptionSettings {
+                    overrides: vec![CTRenormalizationRule::new(
+                        identifier.clone(),
+                        ApproximationType::OS,
+                    )],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let cuts = CutStructure::empty(&graph);
+        assert!(validate_local_counterterm_schemes(
+            &graph,
+            &cuts,
+            &settings.uv
+        )?);
+        let mut forests = Wood::new(cuts, &graph, &graph.model, &settings)?.unfold();
+        assert_eq!(
+            forests
+                .wood
+                .vakint_settings
+                .number_of_terms_in_epsilon_expansion,
+            3
+        );
+        // [], [child], [parent], [child,parent]; no disjoint or extra history.
+        assert_eq!(forests.graph.n_nodes(), 4);
+        let mut histories = BTreeSet::new();
+        let mut child_node = None;
+        let mut nested_parent_node = None;
+        for (node, _, operation) in forests.graph.iter_nodes() {
+            assert!(!forests.graph.is_disjoint_union(node));
+            let source = forests.source_spinney(node);
+            let edges = graph
+                .paired_edges(source.filter())
+                .into_iter()
+                .map(|edge| edge.0)
+                .collect::<Vec<_>>();
+            histories.insert((edges.clone(), operation.key.op_count()));
+            if edges == [3, 4] {
+                child_node = Some(node);
+            } else if edges == [2, 3, 4, 5, 6] && operation.key.op_count() == 2 {
+                nested_parent_node = Some(node);
+            }
+            if !operation.key.is_empty() {
+                assert_eq!(source.renormalization_scheme, ApproximationType::OS);
+                assert_eq!(source.dod, 1);
+                assert_eq!(
+                    graph.ct_identifier(source.filter(), &graph.model),
+                    identifier
+                );
+            }
+        }
+        assert_eq!(
+            histories,
+            BTreeSet::from([
+                (vec![], 0),
+                (vec![3, 4], 1),
+                (vec![2, 3, 4, 5, 6], 1),
+                (vec![2, 3, 4, 5, 6], 2),
+            ])
+        );
+        forests.integrate(&graph, &graph.model, crate::utils::vakint()?, &settings.uv)?;
+
+        let scale_log = function!(
+            symbolica::atom::Symbol::LOG,
+            Atom::var(GS.m_uv_vacuum).pow(2) / Atom::var(GS.mu_r_sq)
+        );
+        let mut nonzero = BTreeSet::new();
+        for (node, _, operation) in forests.graph.iter_nodes() {
+            if operation.key.is_empty() {
+                continue;
+            }
+            let computed = forests.compute_store.require(operation)?;
+            let local = computed.local_4d(operation)?;
+            let finite = computed
+                .integrated(operation)?
+                .physical_finite_counterterm()?;
+            assert_eq!(
+                finite.structure().logical_slots(),
+                local.atom().structure().logical_slots()
+            );
+            assert!(
+                !finite.is_zero(),
+                "{operation}: integrated finite payload disappeared"
+            );
+            let source = forests.source_spinney(node);
+            let loops = graph.n_loops(source.filter());
+            // The source has already completed its actual operators and analytic
+            // integration. Keep the original positive-epsilon payload unchanged;
+            // inspect a separate constant-epsilon, generic-scale coefficient.
+            let constant = finite.with_checked_expression(
+                finite.expression().replace(GS.dim_epsilon).with(Atom::Zero),
+            )?;
+            let normalized = constant.simplify_algebra(&idenso::tensor::AlgebraSettings {
+                color: Some(ColorSimplifySettings::default().with_cof_dimension_invariants()),
+                ..Default::default()
+            })?;
+            let rows = normalized
+                .expression()
+                .coefficient_list_exact(std::slice::from_ref(&scale_log))
+                .ok_or_else(|| eyre!("{operation}: finite scale-log polynomial was refused"))?;
+            assert_eq!(
+                rows.iter()
+                    .map(|(monomial, _)| monomial.clone())
+                    .collect::<BTreeSet<_>>(),
+                (0..=loops)
+                    .map(|power| scale_log.pow(power as i64))
+                    .collect::<BTreeSet<_>>(),
+                "{operation}: complete finite scale-log degree follows the source loop count",
+            );
+            let recomposed = Atom::add_many(
+                rows.iter()
+                    .map(|(monomial, coefficient)| monomial * coefficient),
+            );
+            let difference =
+                normalized.with_checked_expression(normalized.expression() - &recomposed)?;
+            // Check the complete finite tensor, including equivalent factored
+            // scalar forms that generic coefficient collection cannot certify.
+            let wrong = normalized
+                .with_checked_expression(difference.expression() + normalized.expression())?;
+            QcdMassReference::certify_finite_tagged_rows_zero(
+                &format!(
+                    "{operation}: scale-log rows exactly reconstruct the original finite tensor"
+                ),
+                difference,
+            )?;
+            assert!(
+                QcdMassReference::certify_finite_tagged_rows_zero(
+                    &format!(
+                        "{operation}: nonzero finite tensor perturbation of scale-log recomposition"
+                    ),
+                    wrong,
+                )
+                .is_err()
+            );
+            let coefficient = rows
+                .iter()
+                .find(|(monomial, _)| *monomial == scale_log.pow(loops as i64))
+                .expect("the independently bounded highest scale-log row exists")
+                .1
+                .clone();
+            let mut exact = true;
+            coefficient.visitor(&mut |view| {
+                if let symbolica::atom::AtomView::Num(number) = view {
+                    exact &= matches!(
+                        number.get_coeff_view(),
+                        symbolica::coefficient::CoefficientView::Natural(..)
+                            | symbolica::coefficient::CoefficientView::Large(..)
+                    );
+                }
+                true
+            });
+            assert!(
+                exact,
+                "{operation}: the nonzero witness must have exact rational coefficients"
+            );
+            // A nonzero retained coefficient at generic auxiliary scale, not
+            // completeness of an independent open tensor basis. Numerical
+            // master constants stay untouched in the unselected constant row.
+            assert!(
+                normalized
+                    .with_checked_expression(coefficient)?
+                    .coefficients_are_zero(TensorCollectFilter::<0>::Tensors)?
+                    .is_false(),
+                "{operation}: need an exactly nonzero highest scale-log coefficient",
+            );
+            nonzero.insert((loops, operation.key.op_count()));
+        }
+        assert_eq!(nonzero, BTreeSet::from([(1, 1), (2, 1), (2, 2)]));
+
+        let child = child_node.expect("the physical one-loop OS child exists");
+        let operation = &forests.graph[child];
+        let integrated = forests
+            .compute_store
+            .require(operation)?
+            .integrated(operation)?;
+        let expected = integrated.finite_counterterm()?;
+        assert!(
+            expected.expression().contains_symbol(GS.dim_epsilon),
+            "the finite child retains positive epsilon orders for the parent pole"
+        );
+        let complete_child = forests.recursion_input_4d(child)?;
+        let frozen = complete_child
+            .sectors()
+            .filter(|sector| !sector.frozen_lmbs().is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(frozen.len(), 1);
+        assert!(frozen[0].active_components.is_empty());
+        assert_eq!(
+            frozen[0].frozen_lmbs(),
+            std::slice::from_ref(&forests.source_spinney(child).lmb)
+        );
+        assert_eq!(
+            frozen[0].atom, expected,
+            "recursion carries the actual positive-epsilon coefficient exactly once"
+        );
+
+        let parent = nested_parent_node.expect("the completed-child parent history exists");
+        let operation = &forests.graph[parent];
+        let local = forests
+            .compute_store
+            .require(operation)?
+            .local_4d(operation)?;
+        let sectors = local.active_sectors();
+        assert_eq!(
+            sectors.len(),
+            2,
+            "the parent acts on both local-child and finite-child sectors"
+        );
+        assert_eq!(
+            sectors
+                .iter()
+                .filter(|sector| sector.frozen_lmbs().is_empty())
+                .count(),
+            1
+        );
+        let frozen_parent = sectors
+            .iter()
+            .filter(|sector| !sector.frozen_lmbs().is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(frozen_parent.len(), 1);
+        assert_eq!(frozen_parent[0].active_components.len(), 1);
+        assert_eq!(frozen_parent[0].frozen_lmbs(), frozen[0].frozen_lmbs());
+        assert_ne!(
+            frozen_parent[0].integration_atom().expression(),
+            frozen_parent[0].atom.expression(),
+            "the OS mass branch stays local while the vacuum remainder is integrated"
+        );
         Ok(())
     }
 

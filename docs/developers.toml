@@ -58,8 +58,18 @@ anchor = "load_state_manifest(&save_path)?"
 # Reviewed 2026-10-17: The architecture records state version 19 for retained tensor payloads, checked symbol-remapped loading, and unchanged standalone scalar evaluator versions.
 # Reviewed 2026-10-17: Full state version 20 retains global numerator/projector interfaces in addition to version19 runtime tensors; standalone evaluator formats remain unchanged.
 # Reviewed 2026-10-18: Full state 21 stores explicit indexed tensor slots and rejects unresolved runtime ports; architecture-current records regeneration of earlier full states and unchanged standalone formats.
+# Historical OS state21 added fixed-frame metadata to the old partial
+# interfaces; it is incompatible with the upstream Indexed state21 layout.
+# Reviewed 2026-10-18 at 89e6043c: combined state22 and named interfaces
+# passed the strict version, no-write and nonempty fixed-frame codec controls.
 # Reviewed 2026-11-17: Combined state22 retains indexed interfaces and main ordered representation payloads; incompatible main20 and published FeynKit21 states are rejected before model parsing and symbolic import.
-digest = "97187f66a086f1e220f72743cd3c173e7c341215"
+# Reviewed 2026-11-19. Full state version 23 retains ordered CFF/LTD payloads
+# and the generated OS frame. Both version-22 layouts require regeneration.
+# The fresh-process UFO symbol round trip checks the version-23 manifest.
+# Reviewed 2026-11-28. Combined state version 24 preserves the full cut
+# inventory and generated fixed OS frames. The version guard rejects both
+# version-23 predecessors before positional process decoding.
+digest = "edb9f7c865740e76ba64caf8fccd35bc74718889"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/integrate.rs"
@@ -116,12 +126,21 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-10-15: The current architecture covers Fermi-surface evaluation and
 # weighted precise profiles alongside canonical FeynKit models.
 # Reviewed 2026-10-16: Authored warm-up fixtures declare a physical loop basis and only real endpoint rule slots. Production warm-up ownership is unchanged.
+# Reviewed 2026-10-15: Generated OS spatial references survive selection and
+# reload; warm-up admits only rotations that preserve every fixed reference.
+# Reviewed 2026-10-18: both runtime warm-up paths validate every persisted
+# generated OS reference; runtime rotations cannot redefine that frame.
 # Reviewed 2026-11-17: Architecture records main sample evaluation separated from complete per-sample observable accumulation and representation selection alongside canonical FeynKit models.
 # Reviewed 2026-11-17: the private parameter-pair wire module preserves public
 # binding ownership while making full-state identities portable and lossless.
 # architecture-current.typ records exact coefficient leaves and stable slots;
 # warm-up, sample evaluation and explicit accumulation algorithms are unchanged.
-digest = "74f9a464b951f927e8f538496d7e3b56b59e8d2f"
+# Reviewed 2026-11-19. Ordered representation selection and portable
+# parameter pairs coexist with the validation of persisted fixed OS frames at
+# warm-up.
+# Reviewed 2026-11-28. Rebinding term graphs to the state model invalidates
+# their runtime caches; warm-up still checks generated fixed OS velocities.
+digest = "603f0e7e4c1421acc0f7f7fc4ba162e36d5ede78"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
@@ -433,7 +452,7 @@ digest = "10b5cbde9020ec5915c7bfe9f35367e508b1043f"
 [[section.note]]
 id = "uv-renormalization"
 title = "UV renormalization architecture"
-summary = "Orchestrator ownership, sign conventions, projections, disconnected composition, and current boundaries."
+summary = "Orchestrator ownership, signed local and analytic scheme inputs, component-local OS and soft forest composition, and current boundaries."
 source = "docs/architecture/uv-renormalization.typ"
 kind = "System architecture"
 status = "Implemented"
@@ -464,12 +483,33 @@ anchor = "impl Graph {"
 # generation settings for medium-dependent forest selection.
 # Reviewed 2026-10-16: Only comparison fixtures changed: shared normalization contracts dummy charts; exact equivalence and retained scalar factors remain asserted. UV ownership is unchanged.
 # Reviewed 2026-10-18: UV owners retain IndexedStructure and strictly admit explicit public ports; the UV note preserves logical axes, ranked zeros, formal dimensions and existing Taylor/Vakint boundaries without changing forest or routing algorithms.
+# OS port review 2026-10-15: component-local degree-one fermion admission,
+# canonical-rule Ward checks for IR-over-OS, and direct proper/disjoint history
+# limits agree with the maintained UV note. Numerical validation status is
+# recorded separately in the in-progress OS note.
+# Reviewed 2026-10-18: retained-tensor migration preserves the component-local
+# prescription guards, source-rule Ward certificate and direct history bounds.
+# Reviewed 2026-10-18 at 89e6043c: native carrier publication and existing OS
+# source/rule/history guards passed the scoped 135-case replay frontier.
+# Reviewed 2026-10-18: fixed-frame metadata is retained only for a generated
+# massive-boundary OS component; existing prescription/history guards remain.
+# Fixture review 2026-10-18: restrict light quarks through the canonical model
+# owner before checking a massless parent with a still-massive top bubble.
+# Reviewed 2026-10-18 at 89e6043c: native carriers and fixed-frame ownership
+# passed the local, analytic, route and persistence controls in the OS note.
+# Reviewed 2026-10-21: complete-forest projection accepts an explicit diagnostic
+# context; production callers retain their default and all subtraction ownership.
 # Reviewed 2026-11-17: UV note records shared four-dimensional preparation and per-representation projection, retaining indexed numerator and exact source certificates.
 # Reviewed 2026-11-17: Graph owns parametric_integrands and dispatches from the
 # supplied settings, eliminating the duplicate orchestrator selector while
 # retaining the explicit model, validation order and first-orientation shared
 # preparation described in uv-renormalization.typ.
-digest = "254ca4c2a13e36ec05e6f3d034393557c880b5be"
+# Reviewed 2026-11-19. Graph-owned representation dispatch and shared
+# preparation retain the component-local OS admission and source and frame
+# checks described in the UV note.
+# Reviewed 2026-11-28. Both UV entry points validate that the graph is bound
+# to the supplied model before constructing the same OS forest operators.
+digest = "1cc8f4d8bd4b66640d121283ff6b676767b15a1c"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -480,7 +520,11 @@ end_anchor = "                coefficient = Atom::from(integrand_vakint).replace
 # algebra, then scalar Laurent evaluation. This range owns the phase ordering required
 # by evanescent coefficients.
 # Reviewed 2026-10-17: Scalar stage timers preserve tensor projection, native dimensional algebra and scalar backend evaluation order.
-digest = "46b735343d9c8be6b69c1bf738fda6a0733a2f4c"
+# Reviewed 2026-10-20: a cfg(test) observer borrows completed angular terms
+# before scalar-master evaluation, restoring their reversible native ports only
+# in a checked copy. Projection, dimensional algebra, Laurent depth and settings
+# remain owned by the same production sequence; no coefficient is replaced.
+digest = "6c5428121e1a615f25febf802b11aac36ce2fe58"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -582,7 +626,14 @@ end_anchor = "\n#[cfg(test)]"
 # Native-component zero/nonzero controls and the complete three-loop identity
 # certify this selection repair without changing production normalization.
 # Reviewed 2026-10-18: UV owners retain IndexedStructure and strictly admit explicit public ports; the UV note preserves logical axes, ranked zeros, formal dimensions and existing Taylor/Vakint boundaries without changing forest or routing algorithms.
-digest = "5422656f0c564e911f364e3c37da799493d519fc"
+# Reviewed 2026-10-18: finite scalar entries use the existing bounded preflight
+# before native zero certification; only explicit True removes an entry.
+# Nonzero/unproved content and complete graph numerator factors are retained.
+# Scope review 2026-11-18 against ad413346. The UV note now describes
+# exact zero proofs on bounded scalar factors at fixed tensor coordinates.
+# The captured IR-parent regression checks both a zero with an oversized
+# spectator and perturbed nonzero controls. This module is test-only.
+digest = "ec19cc6dd3544f1a8c7d8464eb9cfb5fbbb56ff6"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/local_3d/integrated_localizer.rs"
@@ -1456,6 +1507,21 @@ title = "Design proposals"
 summary = "Possible changes that are deliberately kept separate from the implemented architecture."
 
 [[section.note]]
+id = "on-shell-counterterms"
+title = "On-shell counterterms for massive fermions"
+summary = "Ordered component-local OS subtraction, vacuum-only scheme correction, independent one-loop references, and exact reconstruction and forest validation boundaries."
+source = "docs/architecture/on-shell-counterterms.typ"
+kind = "Physics design and validation contract"
+status = "Implementation in progress"
+lifecycle = "proposal"
+owner = "unassigned"
+reviewed_at = "2026-10-18"
+review_ref = "jj:01e2fb61d1d11cfd1431510d6e3a7b9f680b0803; arXiv:2203.11038v1"
+products = ["gammaloop"]
+topics = ["uv", "renormalization", "on-shell", "cff"]
+review_triggers = ["crates/gammalooprs/src/uv/**", "tests/resources/graphs/local_os_top_self_energy.dot", "tests/resources/graphs/local_nested_soft_top_self_energy.dot"]
+
+[[section.note]]
 id = "gammaloop-roadmap"
 title = "GammaLoop architecture roadmap"
 summary = "Candidate service boundaries, cache sessions, pipeline unification, error handling, orchestration, and observability improvements."
@@ -1958,7 +2024,9 @@ end_anchor = "documentationRegistry = builtins.fromTOML"
 # Reviewed 2026-11-19: Reusable documentation Cargo and terminal sources exclude crate-owned unit test modules while retaining their compile and documentation inputs.
 # Reviewed against f2e18b57: retain the Idenso FORM source-link targets in
 # the site snapshot. The reusable Cargo producer still excludes those tests.
-digest = "9a0f9688b5bbb0ed7df57257a35c6f3a7816454b"
+# The site renderer reads the eight DOT integration fixtures illustrated in
+# the on-shell counterterm note. They belong to the documentation source.
+digest = "f5a4cac0fc420f63a0c02ec3ee50d25dbbd478c7"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
@@ -2041,7 +2109,23 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # plus FeynKit's installed_squared_amplitude_display.py to compile-time test inputs.
 # The documented source ownership and producer/runtime boundaries are unchanged.
 # Reviewed 2026-11-19: Parameter binding fixtures are owned by the core test source tier. Test and lint retain them; production and docs Cargo exclude them.
-digest = "fd2cfcd2a8e909dff4187f17b2355a5c105cb0f1"
+# Reviewed 2026-10-18: The native mass reference embeds its pinned Python consumer
+# in the core test source. Its locked external runtime is supplied by a separate
+# mandatory full-main consumer; ordinary source and runtime owners are unchanged.
+# Reviewed 2026-10-20: rebase retains the latest UFO metadata helper and
+# STIX runtime inputs together with OS reference compile-time fixtures; package
+# source ownership and producer/runtime partitioning remain unchanged.
+# Reviewed 2026-10-20: the emitted D09 field checks share an embedded JSON
+# reference with the Python owner. It is a compile-time test input; the existing
+# dedicated Python runtime and production/cache ownership are unchanged.
+# Reviewed 2026-11-16: the FeynKit replay retains both OS reference fixtures
+# in the core compile-time inputs alongside the current rendering and UFO owners.
+# Reviewed 2026-11-19. The workspace source partition retains both OS
+# reference fixtures as compile-time test inputs. Production consumers use
+# the production Cargo source subset.
+# Reviewed 2026-11-28. The core test source tier owns the parameter binding
+# fixtures and both OS mass reference inputs.
+digest = "2a642a81eb04ced999d8344f35207c41153ffc1a"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"

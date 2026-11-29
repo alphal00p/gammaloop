@@ -15,8 +15,8 @@ use idenso::{
 use linnet::half_edge::{
     HedgeGraph,
     builder::HedgeGraphBuilder,
-    involution::{EdgeIndex, HedgePair},
-    subgraph::{ModifySubSet, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps},
+    involution::{EdgeIndex, Flow, HedgePair},
+    subgraph::{Inclusion, ModifySubSet, SuBitGraph, SubGraphLike, SubSetLike, SubSetOps},
 };
 use spenso::{
     network::{
@@ -44,8 +44,8 @@ use vakint::{Vakint, VakintExpression, vakint_symbol};
 
 use crate::{
     debug_tags,
-    graph::{LMBext, LoopMomentumBasis},
-    numerator::aind::Aind,
+    graph::{Graph, LMBext, LoopMomentumBasis},
+    numerator::{aind::Aind, ufo::UFO},
     utils::{GS, W_},
     uv::{
         ApproximationType, UltravioletGraph,
@@ -178,7 +178,281 @@ impl Rooted for IntegratedCts {
     }
 }
 
-fn simplify(
+impl Graph {
+    /// Certify the minimal-QCD two-loop insertion for which the parent soft
+    /// jet integrates to zero: a quark self-energy in an equal-mass quark
+    /// bubble with two external gluons. Scheme and completed-child ownership
+    /// are checked by the caller; this certifies topology and actual rules.
+    pub(crate) fn has_qcd_self_energy_insertion_ward_identity(
+        &self,
+        model: &crate::model::Model,
+        parent: &SuBitGraph,
+        child: &SuBitGraph,
+    ) -> bool {
+        if parent == child
+            || !parent.includes(child)
+            || self.n_loops(parent) != 2
+            || self.n_loops(child) != 1
+            || self.underlying.connected_components(parent).len() != 1
+            || self.underlying.connected_components(child).len() != 1
+        {
+            return false;
+        }
+        let child_crown = self.dummy_less_full_crown(child);
+        let boundary = child_crown.included_iter().collect::<Vec<_>>();
+        if boundary.len() != 2 || self.flow(boundary[0]) == self.flow(boundary[1]) {
+            return false;
+        }
+        let reference = &self[self[&boundary[0]]];
+        let Some(quark) = reference
+            .particle
+            .particle()
+            .and_then(|id| model.particle_by_id(id).ok())
+        else {
+            return false;
+        };
+        let mass = reference.mass_atom(model);
+        let flavour = quark.pdg_code.abs();
+        if mass.is_zero()
+            || !quark.is_spinor()
+            || quark.color.abs() != 3
+            || !(1..=6).contains(&flavour)
+        {
+            return false;
+        }
+        let is_quark = |edge: &crate::graph::Edge| {
+            edge.mass_atom(model) == mass
+                && edge
+                    .particle
+                    .particle()
+                    .and_then(|id| model.particle_by_id(id).ok())
+                    .is_some_and(|particle| {
+                        particle.is_spinor()
+                            && particle.color.abs() == 3
+                            && particle.pdg_code.abs() == flavour
+                    })
+        };
+        let is_gluon = |edge: &crate::graph::Edge| {
+            edge.mass_atom(model).is_zero()
+                && edge
+                    .particle
+                    .particle()
+                    .and_then(|id| model.particle_by_id(id).ok())
+                    .is_some_and(|particle| {
+                        particle.pdg_code == 21 && particle.is_vector() && particle.color == 8
+                    })
+        };
+        if !boundary.iter().all(|hedge| is_quark(&self[self[hedge]])) {
+            return false;
+        }
+        let parent_crown = self.dummy_less_full_crown(parent);
+        if parent_crown.included_iter().count() != 2
+            || !parent_crown
+                .included_iter()
+                .all(|hedge| is_gluon(&self[self[&hedge]]))
+        {
+            return false;
+        }
+        let child_edges = self.iter_edges_of(child).collect::<Vec<_>>();
+        if child_edges.len() != 2
+            || child_edges
+                .iter()
+                .filter(|(_, _, edge)| is_quark(edge.data))
+                .count()
+                != 1
+            || child_edges
+                .iter()
+                .filter(|(_, _, edge)| is_gluon(edge.data))
+                .count()
+                != 1
+        {
+            return false;
+        }
+        let cograph = parent.subtract(child);
+        let cograph_edges = self.iter_edges_of(&cograph).collect::<Vec<_>>();
+        if cograph_edges.len() != 3 || !cograph_edges.iter().all(|(_, _, edge)| is_quark(edge.data))
+        {
+            return false;
+        }
+        // Compare actual tensors in the source frame. Native and legacy
+        // propagators can differ only by compact slashes or dummy labels;
+        // the shared typed algebra certifies that normal-form equivalence.
+        let same_tensor = |expected: Atom, actual: &SymbolicTensor<IndexedStructure>| {
+            let certificate = (|| -> Result<bool> {
+                let expected =
+                    crate::graph::parse::NumeratorInterface::admit(expected.clone(), None)?
+                        .try_into_indexed()?;
+                let difference = expected.try_sub(actual)?;
+                Ok(simplify(&difference)?
+                    .coefficients_are_zero(spenso::shadowing::TensorCollectFilter::<0>::Tensors)?
+                    .is_true())
+            })();
+            if !certificate.as_ref().is_ok_and(|value| *value) {
+                debug_tags!(#uv, #integrated, #ward, #inspect;
+                    stage = "qcd_insertion_ward_tensor_certificate",
+                    graph = %self.name,
+                    result = ?certificate,
+                    file.expected = %expected.to_canonical_string(),
+                    file.actual = %actual.expression().to_canonical_string(),
+                    "Actual source tensor did not certify the minimal QCD Ward rule"
+                );
+            }
+            certificate.unwrap_or(false)
+        };
+        if !self.iter_nodes_of(parent).all(|(node, hedges, vertex)| {
+            let Some(rule) = vertex
+                .vertex_rule
+                .and_then(|id| model.vertex_rule_by_id(id).ok())
+            else {
+                return false;
+            };
+            if rule.particles.len() != 3 {
+                return false;
+            }
+            let position = |pdg| {
+                rule.particles
+                    .iter()
+                    .position(|id| {
+                        model
+                            .particle_by_id(*id)
+                            .is_ok_and(|particle| particle.pdg_code == pdg)
+                    })
+                    .map(|index| index + 1)
+            };
+            let (Some(anti), Some(fermion), Some(gluon)) =
+                (position(-flavour), position(flavour), position(21))
+            else {
+                return false;
+            };
+            let minimal_spin = function!(
+                UFO.gamma,
+                UFO.idx(gluon, 1),
+                UFO.idx(anti, 1),
+                UFO.idx(fermion, 1)
+            );
+            let minimal_color = function!(UFO.t, gluon, fermion, anti);
+            if rule.lorentz_structures.len() != 1
+                || !model
+                    .lorentz_structure_by_id(rule.lorentz_structures[0])
+                    .is_ok_and(|lorentz| lorentz.structure == minimal_spin)
+                || rule.color_structures != [minimal_color.clone()]
+                || rule.couplings.len() != 1
+                || rule.couplings[0].len() != 1
+            {
+                return false;
+            }
+            let Some(coupling) = rule.couplings[0][0].and_then(|id| model.coupling_by_id(id).ok())
+            else {
+                return false;
+            };
+            let Ok(node_label) = u16::try_from(node.0) else {
+                return false;
+            };
+            let mut hedges = hedges.collect::<Vec<_>>();
+            hedges.sort_by_key(|hedge| self.underlying[*hedge].ufo_order.value);
+            if hedges.len() != 3
+                || hedges.iter().enumerate().any(|(slot, hedge)| {
+                    usize::from(self.underlying[*hedge].ufo_order.value) != slot
+                })
+            {
+                return false;
+            }
+            let spin_slots = hedges
+                .iter()
+                .map(|hedge| {
+                    &self.underlying[*hedge]
+                        .num_indices
+                        .spin_indices
+                        .vertex_indices
+                })
+                .collect::<Vec<_>>();
+            let color_slots = hedges
+                .iter()
+                .map(|hedge| {
+                    &self.underlying[*hedge]
+                        .num_indices
+                        .color_indices
+                        .vertex_indices
+                })
+                .collect::<Vec<_>>();
+            let momenta = hedges
+                .iter()
+                .map(|hedge| (self.flow(*hedge), self[hedge]))
+                .collect::<Vec<_>>();
+            let Ok(spin) = UFO.reindex_spin(&spin_slots, &momenta, minimal_spin, |index| {
+                Aind::Vertex(node_label, index as u16)
+            }) else {
+                return false;
+            };
+            let Ok(color) = UFO.reindex_color(&color_slots, minimal_color, |index| {
+                Aind::Vertex(node_label, index as u16)
+            }) else {
+                return false;
+            };
+            same_tensor(
+                Atom::var(symbolica::symbol!(&format!("UFO::{}", coupling.name))) * color * spin,
+                &vertex.num.value,
+            )
+        }) {
+            return false;
+        }
+        self.iter_edges_of(parent).all(|(pair, edge_id, edge)| {
+            let HedgePair::Paired { source, sink } = pair else {
+                return false;
+            };
+            if edge
+                .data
+                .extra_data
+                .vakint_edge_power
+                .is_some_and(|power| power != 1)
+            {
+                return false;
+            }
+            let first = UFO.idx(1, 1);
+            let second = UFO.idx(2, 1);
+            let propagator = if is_quark(edge.data) {
+                let (left, right, sign) = if model
+                    .particle_by_id(edge.data.particle.particle().unwrap())
+                    .unwrap()
+                    .pdg_code
+                    > 0
+                {
+                    (second, first, 1)
+                } else {
+                    (first, second, -1)
+                };
+                Atom::i()
+                    * (Atom::num(sign) * function!(UFO.pslash, &left, &right)
+                        + &mass * function!(UFO.identity, left, right))
+            } else if is_gluon(edge.data) {
+                -Atom::i() * function!(UFO.metric, first, second)
+            } else {
+                return false;
+            };
+            let spin_slots = [
+                &self.underlying[source]
+                    .num_indices
+                    .spin_indices
+                    .edge_indices,
+                &self.underlying[sink].num_indices.spin_indices.edge_indices,
+            ];
+            UFO.reindex_spin(
+                &spin_slots,
+                &[(Flow::Source, edge_id), (Flow::Sink, edge_id)],
+                propagator,
+                |index| Aind::Edge(edge_id.0 as u16, index as u16),
+            )
+            .is_ok_and(|spin| {
+                same_tensor(
+                    spin * self.underlying[source].color_kronekers(&self.underlying[sink]),
+                    &edge.data.num.value,
+                )
+            })
+        })
+    }
+}
+
+pub(super) fn simplify(
     integrand: &SymbolicTensor<IndexedStructure>,
 ) -> Result<SymbolicTensor<IndexedStructure>> {
     let started = std::time::Instant::now();
@@ -249,9 +523,25 @@ fn simplify(
     Ok(dotted)
 }
 
+#[cfg(test)]
+type AngularObserver<'a> = dyn Fn(&Atom, &SymbolicTensor<IndexedStructure>) -> Result<()> + 'a;
+
 pub(crate) struct Integrated<'a> {
     pub vakint: &'a Vakint,
     pub vakint_settings: &'a vakint::VakintSettings,
+    #[cfg(test)]
+    angular_observer: Option<&'a AngularObserver<'a>>,
+}
+
+#[cfg(test)]
+impl<'a> Integrated<'a> {
+    pub(in crate::uv) fn with_angular_observer(
+        mut self,
+        observer: &'a AngularObserver<'a>,
+    ) -> Self {
+        self.angular_observer = Some(observer);
+        self
+    }
 }
 
 impl Integrated<'_> {
@@ -292,6 +582,8 @@ impl Integrated<'_> {
         Integrated {
             vakint,
             vakint_settings,
+            #[cfg(test)]
+            angular_observer: None,
         }
     }
 
@@ -310,18 +602,26 @@ impl Integrated<'_> {
 
         let scheme = current.renormalization_scheme();
         match scheme {
-            ApproximationType::MUV | ApproximationType::PolePart | ApproximationType::IR => {
-                // Integrate the complete signed operator in each retained frame.
-                // Linearity permits this sector sum; no soft branch is discarded
-                // before the nested forest has supplied its completed coefficient.
+            ApproximationType::MUV
+            | ApproximationType::PolePart
+            | ApproximationType::IR
+            | ApproximationType::OS => {
+                // The local operation owns its integration policy. In the OS
+                // scheme this is the signed vacuum remainder -(U - UO); the
+                // physical O branch already supplies the on-shell mass shift
+                // and must never enter the finite MS-bar addback. An enclosing
+                // soft operation can supply a vacuum-only payload after its
+                // integrated soft jet has been certified to vanish. Other
+                // components retain their complete signed expression.
                 let mut integrated = integrand.atom().with_checked_expression(Atom::Zero)?;
                 for sector in integrand.active_sectors() {
                     let physical = sector
-                        .atom
+                        .integration_atom()
                         .expression()
                         .replace(GS.integrated_loop_scale)
                         .with(Atom::one());
-                    let physical = sector.atom.with_algebra_result(physical)?;
+                    let physical = GS.resolve_os_momenta(&physical);
+                    let physical = sector.integration_atom().with_algebra_result(physical)?;
                     let simplified = simplify(&physical)?;
                     if !simplified.is_zero() {
                         let coefficient = self
@@ -369,7 +669,6 @@ impl Integrated<'_> {
                 // marker independent of mUV so enclosing limits still rescale the vacuum mass.
                 IntegratedCts::from_series(&integrated, &expansion, 4 * n_loops as i64)
             }
-            ApproximationType::OS => Err(eyre!("Not yet implemented OS")),
             ApproximationType::Unsubtracted => {
                 panic!("should have been kept out of the wood");
             }
@@ -819,6 +1118,24 @@ impl Integrated<'_> {
                         log.numerator = term.numerator,
                         "Completed projected numerator algebra before Laurent expansion"
                     );
+                }
+                #[cfg(test)]
+                if let Some(observer) = self.angular_observer {
+                    let cooking = CookSettings::indices()
+                        .with_mode(CookMode::ReversibleEncoding)
+                        .with_representation_payloads(true, true);
+                    for term in &integrand_vakint.0 {
+                        let restored =
+                            Self::restore_numerator(term.numerator.clone(), current.topo_order());
+                        let coefficient = integrand
+                            .with_checked_expression(cooking.try_cook(restored.as_view())?)?;
+                        let coefficient = if source_ports.is_empty() {
+                            coefficient
+                        } else {
+                            coefficient.reindex_interface_ports(&source_ports)?
+                        };
+                        observer(&term.integral, &coefficient)?;
+                    }
                 }
                 let started = std::time::Instant::now();
                 debug_tags!(#uv, #integrated, #diagnostic_stage;
@@ -2356,6 +2673,21 @@ mod tests {
 
     use super::*;
 
+    fn exact_one_loop_constants(atom: &Atom) -> Atom {
+        // MATAD's symbolic mode retains Gamma/PolyGamma atoms, whereas AlphaLoop
+        // uses z3. Its numerical constant substitution would approximate zeta(3),
+        // so compare the two backends using only these exact identities. They
+        // cover the Gamma(1+epsilon) expansion needed through epsilon^2 of I2.
+        atom.replace(function!(vakint_symbol!("Gamma"), 1))
+            .with(Atom::one())
+            .replace(function!(vakint_symbol!("PolyGamma"), 0, 1))
+            .with(-Atom::var(vakint_symbol!("EulerGamma")))
+            .replace(function!(vakint_symbol!("PolyGamma"), 1, 1))
+            .with(Atom::var(symbolica::atom::Symbol::PI).pow(2) / Atom::num(6))
+            .replace(function!(vakint_symbol!("PolyGamma"), 2, 1))
+            .with(-Atom::num(2) * Atom::var(vakint_symbol!("z3")))
+    }
+
     #[test]
     fn fixed_momentum_components_have_the_formal_dimensional_wick_projection() {
         test_initialise().unwrap();
@@ -2414,6 +2746,227 @@ mod tests {
     }
 
     #[test]
+    fn physical_four_components_keep_joint_dimensional_angular_moments() -> Result<()> {
+        use crate::numerator::symbolica_ext::NumeratorAtomExt;
+
+        test_initialise()?;
+        let vakint = crate::utils::vakint()?;
+        let settings = VakintSettings::default().true_settings();
+        assert_eq!(
+            settings.tensor_reduction_method,
+            vakint::TensorReductionMethod::FeynKit
+        );
+        let integrated = Integrated::new(vakint, &settings);
+        let epsilon_symbol = vakint_symbol!(&settings.epsilon_symbol);
+        let epsilon = Atom::var(epsilon_symbol);
+        assert_eq!(epsilon_symbol, GS.dim_epsilon);
+        let dimension = Atom::num(4) - Atom::num(2) * &epsilon;
+        let spectator = parse!("(angular_lift_spectator_a+angular_lift_spectator_b)^11");
+        let component = |loop_id, axis| function!(GS.loop_mom, loop_id, GS.cind(axis));
+        let physical_pair = |left, right| {
+            Atom::add_many((0..4).map(|axis| {
+                let sign = if (Minkowski {}).is_neg(axis) { -1 } else { 1 };
+                Atom::num(sign) * component(left, axis) * component(right, axis)
+            }))
+        };
+        let k_four = physical_pair(1, 1);
+        let l_four = physical_pair(2, 2);
+        let mixed_four = physical_pair(1, 2);
+        let k = function!(vakint::symbols::S.k, 1);
+        let l = function!(vakint::symbols::S.k, 2);
+        let kk = vakint::symbols::S.dot(&k, &k);
+        let ll = vakint::symbols::S.dot(&l, &l);
+        let kl = vakint::symbols::S.dot(&k, &l);
+        let invariant_a = &kk * &ll;
+        let invariant_b = kl.pow(2);
+        let keys = [kk.clone(), ll.clone(), kl.clone()];
+        let assert_coefficients_zero = |label: &str, expression: &Atom| -> Result<()> {
+            let rows = expression
+                .coefficient_list_exact(&keys)
+                .ok_or_else(|| eyre!("{label}: bounded invariant collection refused"))?;
+            for (_, coefficient) in rows {
+                assert!(coefficient.together().is_zero(), "{label}: {coefficient}");
+            }
+            Ok(())
+        };
+
+        // Joint O(D) isotropy gives T_mnrs=a*g_mn*g_rs
+        // + b*(g_mr*g_ns+g_ms*g_nr). The two full-D contractions
+        // determine a,b from kk*ll and (k.l)^2, independently of a projector.
+        let denominator = &dimension * (&dimension - Atom::one()) * (&dimension + Atom::num(2));
+        let a = ((&dimension + Atom::one()) * &invariant_a - Atom::num(2) * &invariant_b)
+            / &denominator;
+        let b = (&dimension * &invariant_b - &invariant_a) / &denominator;
+        assert_coefficients_zero(
+            "isotropy full trace",
+            &(dimension.pow(2) * &a + Atom::num(2) * &dimension * &b - &invariant_a),
+        )?;
+        assert_coefficients_zero(
+            "isotropy crossed trace",
+            &(&dimension * &a + &dimension * (&dimension + Atom::one()) * &b - &invariant_b),
+        )?;
+        let rank = Atom::num(4);
+        let expected_kl = rank.pow(2) * &a + Atom::num(2) * &rank * &b;
+        let expected_mixed_square = &rank * &a + &rank * (&rank + Atom::one()) * &b;
+        assert_coefficients_zero(
+            "physical-four double trace",
+            &(&expected_kl
+                - (Atom::num(8) * (Atom::num(2) * &dimension + Atom::one()) * &invariant_a
+                    + Atom::num(8) * (&dimension - Atom::num(4)) * &invariant_b)
+                    / &denominator),
+        )?;
+        assert_coefficients_zero(
+            "physical-four crossed trace",
+            &(&expected_mixed_square
+                - (Atom::num(4) * (&dimension - Atom::num(4)) * &invariant_a
+                    + Atom::num(4) * (Atom::num(5) * &dimension - Atom::num(2)) * &invariant_b)
+                    / &denominator),
+        )?;
+
+        // For z=n.P.n, these are <z^2> and <z^3> for a rank-r
+        // projector. Conditional isotropy, Tr(P)=r and P^2=P give
+        // B=(r E2-E3)/(D-1), C=(E2-E3)/(D-1). Keep the same joint
+        // angular dimension for both loop vectors at rank six.
+        let e2 = &rank * (&rank + Atom::num(2)) / (&dimension * (&dimension + Atom::num(2)));
+        let e3 = &e2 * (&rank + Atom::num(4)) / (&dimension + Atom::num(4));
+        let b6 = (&rank * &e2 - &e3) / (&dimension - Atom::one());
+        let c6 = (&e2 - &e3) / (&dimension - Atom::one());
+        let invariant_six_a = &kk * ll.pow(2);
+        let invariant_six_b = &ll * kl.pow(2);
+        let expected_kl_squared = &b6 * &invariant_six_a + (&e3 - &b6) * &invariant_six_b;
+        let expected_mixed_square_l = &c6 * &invariant_six_a + (&e3 - &c6) * &invariant_six_b;
+        let denominator_six = &denominator * (&dimension + Atom::num(4));
+        assert_coefficients_zero(
+            "physical-four rank-six K L squared",
+            &(&expected_kl_squared
+                - (Atom::num(96) * (&dimension + Atom::num(2)) * &invariant_six_a
+                    + Atom::num(96) * (&dimension - Atom::num(4)) * &invariant_six_b)
+                    / &denominator_six),
+        )?;
+        assert_coefficients_zero(
+            "physical-four rank-six M squared L",
+            &(&expected_mixed_square_l
+                - (Atom::num(24) * (&dimension - Atom::num(4)) * &invariant_six_a
+                    + Atom::num(24)
+                        * (Atom::num(7) * &dimension - Atom::num(4))
+                        * &invariant_six_b)
+                    / &denominator_six),
+        )?;
+
+        for (label, physical, expected) in [
+            ("K", k_four.clone(), Atom::num(4) * &kk / &dimension),
+            ("L", l_four.clone(), Atom::num(4) * &ll / &dimension),
+            ("K L", &k_four * &l_four, expected_kl.clone()),
+            (
+                "M squared",
+                mixed_four.pow(2),
+                expected_mixed_square.clone(),
+            ),
+            (
+                "K L squared",
+                &k_four * l_four.pow(2),
+                expected_kl_squared.clone(),
+            ),
+            (
+                "M squared L",
+                mixed_four.pow(2) * &l_four,
+                expected_mixed_square_l.clone(),
+            ),
+        ] {
+            let source = &spectator * physical;
+            let retained_source = source.clone();
+            let mut term = vakint::VakintTerm {
+                // This connected vacuum topology requires one JOINT angular
+                // average; its mixed moments do not factor into powers of 4/D.
+                integral: vakint::vakint_parse!("topo(I2L(angular_lift_mass_squared,1,1,1))")
+                    .unwrap(),
+                numerator: to_vakint_numerator(&source)?,
+                vectors: vec![("k".into(), 1), ("k".into(), 2)],
+            };
+            term.tensor_reduce(vakint, &settings)?;
+            let resolved = integrated.simplify_projected_numerator(&term.numerator, 0)?;
+            assert!(
+                resolved
+                    .pattern_match(&spectator.to_pattern(), None, None)
+                    .next()
+                    .is_some(),
+                "{label}: powered scalar spectator must remain a literal factor"
+            );
+            // Strip only the unchanged spectator. Collect complete radial
+            // invariants; together receives their rational coefficients only.
+            let actual = resolved.replace(spectator.to_pattern()).with(1);
+            assert_coefficients_zero(label, &(actual - expected))?;
+            assert_eq!(source, retained_source, "{label}: source mutation");
+        }
+
+        // Freezing the angular dimension at four before Laurent expansion
+        // loses these independently nonzero finite rank-four and rank-six coefficients.
+        for (label, expected, wrong, finite_control, double_pole_control) in [
+            (
+                "K L",
+                expected_kl,
+                invariant_a.clone(),
+                Atom::num((19, 18)) * &invariant_a - Atom::num((2, 9)) * &invariant_b,
+                Atom::num((31, 36)) * &invariant_a - Atom::num((1, 3)) * &invariant_b,
+            ),
+            (
+                "M squared",
+                expected_mixed_square,
+                invariant_b.clone(),
+                -Atom::num((1, 9)) * &invariant_a + Atom::num((17, 18)) * &invariant_b,
+                -Atom::num((1, 6)) * &invariant_a + Atom::num((25, 36)) * &invariant_b,
+            ),
+            (
+                "K L squared",
+                expected_kl_squared,
+                invariant_six_a.clone(),
+                Atom::num((17, 12)) * &invariant_six_a - Atom::num((1, 3)) * &invariant_six_b,
+                Atom::num((199, 144)) * &invariant_six_a - Atom::num((7, 12)) * &invariant_six_b,
+            ),
+            (
+                "M squared L",
+                expected_mixed_square_l,
+                invariant_six_b.clone(),
+                -Atom::num((1, 12)) * &invariant_six_a + Atom::num((7, 6)) * &invariant_six_b,
+                -Atom::num((7, 48)) * &invariant_six_a + Atom::num((17, 18)) * &invariant_six_b,
+            ),
+        ] {
+            assert_coefficients_zero(
+                "early-four angular value",
+                &(expected.replace(epsilon_symbol).with(0) - &wrong),
+            )?;
+            let difference = expected - wrong;
+            let lost = truncate(&series(&(&difference / &epsilon), 0)?, true);
+            assert_coefficients_zero(label, &(lost - &finite_control))?;
+            // A double enclosing pole consumes the independently retained
+            // epsilon-squared angular coefficient as a finite contribution.
+            let double_pole = series(&(&difference / epsilon.pow(2)), 0)?;
+            assert_coefficients_zero(
+                "double-pole angular Laurent series",
+                &(double_pole.to_atom() - &finite_control / &epsilon - &double_pole_control),
+            )?;
+            assert_coefficients_zero(
+                "double-pole finite angular loss",
+                &(truncate(&double_pole, true) - &double_pole_control),
+            )?;
+            for control in [&finite_control, &double_pole_control] {
+                let rows = control
+                    .coefficient_list_exact(&keys)
+                    .ok_or_else(|| eyre!("{label}: finite negative-control collection refused"))?;
+                assert_eq!(rows.len(), 2);
+                assert!(
+                    rows.iter()
+                        .all(|(_, coefficient)| !coefficient.together().is_zero())
+                );
+            }
+        }
+        // These admit angular mechanisms, without asserting that an actual W
+        // input needs rank six. They are not an actual D09 R2 numerator, UV/IR
+        // separation or finite renormalization-condition proof.
+        Ok(())
+    }
+
+    #[test]
     fn projected_loop_dummies_do_not_capture_retained_numeric_ports() {
         test_initialise().unwrap();
         let vakint = crate::utils::vakint().unwrap();
@@ -2451,6 +3004,411 @@ mod tests {
                 .is_zero()
         );
         assert!(source.contains(&spectator));
+    }
+
+    #[test]
+    fn qcd_insertion_ward_certificate_checks_rules_and_propagators() -> Result<()> {
+        test_initialise()?;
+        let model = crate::utils::load_generic_model("sm");
+        let source = include_str!(
+            "../../../../../tests/resources/graphs/paper_appendix_b1_nested_gluon_self_energy.dot"
+        );
+        let mut graphs = Graph::import_dot(source, &model)?;
+        assert_eq!(graphs.len(), 1);
+        let graph = graphs.remove(0);
+        let external: SuBitGraph = graph.external_filter();
+        let parent = graph.full_filter().subtract(&external);
+        let mut child = graph.empty_subgraph::<SuBitGraph>();
+        for edge in [EdgeIndex(3), EdgeIndex(4)] {
+            child.add(graph[&edge].1);
+        }
+        assert!(graph.has_qcd_self_energy_insertion_ward_identity(&model, &parent, &child));
+
+        let node = graph.iter_nodes_of(&parent).next().unwrap().0;
+        let mut explicit = graph.clone();
+        explicit.underlying[node].num.autogenerated = false;
+        let original = &explicit.underlying[node].num.value;
+        explicit.underlying[node].num.value = original
+            .with_checked_expression(original.expression() * parse!("ward_noncanonical_vertex"))?;
+        assert!(!explicit.has_qcd_self_energy_insertion_ward_identity(&model, &parent, &child));
+        // The metadata bit cannot certify the actual rule: a custom factor
+        // marked generated must fail the same native tensor comparison.
+        explicit.underlying[node].num.autogenerated = true;
+        assert!(!explicit.has_qcd_self_energy_insertion_ward_identity(&model, &parent, &child));
+
+        let mut altered_propagator = graph.clone();
+        let original = &altered_propagator.underlying[EdgeIndex(2)].num.value;
+        altered_propagator.underlying[EdgeIndex(2)].num.value = original.with_checked_expression(
+            original.expression() * parse!("ward_noncanonical_propagator"),
+        )?;
+        assert!(
+            !altered_propagator
+                .has_qcd_self_energy_insertion_ward_identity(&model, &parent, &child)
+        );
+
+        // Canonical model records are immutable. Rebuild through their
+        // validated serialization boundary, then instantiate the changed rule
+        // in a newly imported graph instead of mutating an Arc or a runtime ID.
+        let rule = model.vertex_rule_by_id(graph.underlying[node].vertex_rule.unwrap())?;
+        let lorentz_name = &model
+            .lorentz_structure_by_id(rule.lorentz_structures[0])?
+            .name;
+        let mut definition = serde_json::to_value(&model)?;
+        let lorentz = definition["lorentz_structures"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry["name"] == *lorentz_name)
+            .unwrap();
+        lorentz["structure"] = serde_json::to_value(
+            (function!(UFO.identity, UFO.idx(1, 1), UFO.idx(2, 1))
+                * function!(UFO.momentum, UFO.idx(3, 1), 1))
+            .to_canonical_string(),
+        )?;
+        let nonminimal_model: crate::model::Model = serde_json::from_value(definition)?;
+        let mut graphs = Graph::import_dot(source, &nonminimal_model)?;
+        assert_eq!(graphs.len(), 1);
+        let mut nonminimal = graphs.remove(0);
+        assert_ne!(
+            nonminimal.underlying[node].num.value,
+            graph.underlying[node].num.value
+        );
+        nonminimal.underlying[node].num.autogenerated = true;
+        assert!(nonminimal.underlying[node].num.autogenerated);
+        assert!(!nonminimal.has_qcd_self_energy_insertion_ward_identity(
+            &nonminimal_model,
+            &parent,
+            &child
+        ));
+
+        let mut graphs = Graph::import_dot(
+            include_str!(
+                "../../../../../tests/resources/graphs/local_nested_soft_top_self_energy.dot"
+            ),
+            &model,
+        )?;
+        assert_eq!(graphs.len(), 1);
+        let quark_parent = graphs.remove(0);
+        let external: SuBitGraph = quark_parent.external_filter();
+        assert!(!quark_parent.has_qcd_self_energy_insertion_ward_identity(
+            &model,
+            &quark_parent.full_filter().subtract(&external),
+            &child
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn equal_mass_gluon_bubble_and_mass_insertion_obey_dimensional_ward_identity() -> Result<()> {
+        test_initialise()?;
+        let settings = vakint::VakintSettings {
+            number_of_terms_in_epsilon_expansion: 5,
+            ..VakintSettings::default().true_settings()
+        };
+        let vakint = crate::utils::vakint()?;
+        let integrator = Integrated::new(vakint, &settings);
+        let mink = Minkowski {}.new_rep(GS.dim);
+        let mu = mink.to_symbolic([Aind::new_dummy().to_atom()]);
+        let nu = mink.to_symbolic([Aind::new_dummy().to_atom()]);
+        let momentum = function!(GS.loop_mom, 1, mink.to_symbolic([]));
+        let radial = function!(SPENSO_TAG.dot, &momentum, &momentum);
+        let mass = parse!("ward_quark_mass");
+        let gamma =
+            |index: &Atom| function!(AGS.gamma, SPENSO_TAG.chain_in, SPENSO_TAG.chain_out, index);
+        let trace_two = function!(
+            SPENSO_TAG.trace,
+            Bispinor {}.new_rep(4).to_symbolic([]),
+            gamma(&mu),
+            gamma(&nu)
+        );
+        let trace_four = function!(
+            SPENSO_TAG.trace,
+            Bispinor {}.new_rep(4).to_symbolic([]),
+            gamma(&mu),
+            gamma(&momentum),
+            gamma(&nu),
+            gamma(&momentum)
+        );
+        let bubble = &trace_four + mass.pow(2) * &trace_two;
+        // S(r)^2 = dS(r)/dm. This is one insertion on the equal-mass
+        // fermion loop, equivalently half the mass derivative at q=0.
+        let mass_insertion =
+            &mass * (&radial + mass.pow(2)) * &trace_two + Atom::num(2) * &mass * &trace_four;
+
+        for (label, numerator, power) in
+            [("bubble", bubble, 2), ("mass insertion", mass_insertion, 3)]
+        {
+            let mut term = vakint::VakintTerm {
+                integral: function!(
+                    vakint::symbols::S.topo,
+                    function!(vakint_symbol!("I1L"), mass.pow(2), power)
+                ),
+                numerator: to_vakint_numerator(&simplify(&numerator)?)?,
+                vectors: vec![("k".into(), 1)],
+            };
+            term.tensor_reduce(vakint, &settings)?;
+            debug_tags!(#uv, #integrated, #vakint, #trace;
+                stage = "ward_reference_after_tensor_projection",
+                label,
+                file.numerator = %term.numerator.to_canonical_string(),
+                file.restored = %Integrated::restore_numerator(term.numerator.clone(), 0).to_canonical_string(),
+                "Dimensional Ward reference at the native tensor boundary"
+            );
+            term.numerator = integrator
+                .simplify_projected_numerator(&term.numerator, 0)
+                .wrap_err_with(|| {
+                    format!("{label}: dimensional algebra after tensor projection")
+                })?;
+            term.evaluate_integral(vakint, &settings)?;
+            assert!(
+                series(&term.numerator, 2)?.to_atom().expand().is_zero(),
+                "the {label} constant soft coefficient must vanish before multiplication by any Laurent-series child: {}",
+                term.numerator
+            );
+        }
+
+        // Independently certify the all-d identity before choosing an epsilon
+        // depth. The two IBP recurrences are exact meromorphic identities.
+        let d = Atom::var(GS.dim);
+        let i1 = parse!("ward_I1");
+        let i2 = (&d - Atom::num(2)) * &i1 / (Atom::num(2) * mass.pow(2));
+        let i3 = (&d - Atom::num(4)) * &i2 / (Atom::num(4) * mass.pow(2));
+        for identity in [
+            (Atom::num(2) / &d - Atom::one()) * &i1 + Atom::num(2) * mass.pow(2) / &d * &i2,
+            (Atom::num(4) / &d - Atom::one()) * &i2 + Atom::num(4) * mass.pow(2) / &d * &i3,
+        ] {
+            assert!(
+                identity
+                    .try_to_rational_polynomial::<_, _, u32>(&*Q_I, &*Q_I, None)?
+                    .numerator
+                    .is_zero()
+            );
+        }
+        // The linear soft jet has an odd number of loop vectors and vanishes
+        // under the same d-dimensional angular projector, not by setting d=4.
+        let mut odd = vakint::VakintTerm {
+            integral: function!(
+                vakint::symbols::S.topo,
+                function!(vakint_symbol!("I1L"), mass.pow(2), 3)
+            ),
+            numerator: to_vakint_numerator(&(radial * function!(GS.loop_mom, 1, &mu)))?,
+            vectors: vec![("k".into(), 1)],
+        };
+        odd.tensor_reduce(vakint, &settings)?;
+        assert!(odd.numerator.is_zero());
+        Ok(())
+    }
+
+    #[test]
+    fn physical_on_shell_finite_prefix_keeps_epsilon_squared_for_two_enclosing_poles() -> Result<()>
+    {
+        test_initialise()?;
+        let epsilon = Atom::var(GS.dim_epsilon);
+        let pi = Atom::var(symbolica::atom::Symbol::PI);
+        let zeta_three = Atom::var(vakint_symbol!("z3"));
+        let normalization = Atom::i() / (Atom::num(16) * pi.pow(2));
+        for (backend, evaluation_order) in [
+            (
+                "AlphaLoop",
+                vakint::EvaluationOrder(vec![vakint::EvaluationMethod::AlphaLoop(
+                    vakint::AlphaLoopOptions {
+                        susbstitute_masters: false,
+                    },
+                )]),
+            ),
+            (
+                "MATAD",
+                vakint::EvaluationOrder::matad_only(Some(vakint::MATADOptions {
+                    susbstitute_masters: false,
+                    direct_numerical_substition: false,
+                    ..Default::default()
+                })),
+            ),
+        ] {
+            let settings = vakint::VakintSettings {
+                // A one-loop child times two enclosing poles needs precisely
+                // epsilon^-1, epsilon^0, epsilon^1 and epsilon^2.
+                number_of_terms_in_epsilon_expansion: 4,
+                evaluation_order,
+                ..VakintSettings::default().true_settings()
+            };
+            let mut vacuum = vakint::VakintTerm {
+                integral: function!(
+                    vakint::symbols::S.topo,
+                    function!(vakint_symbol!("I1L"), Atom::var(GS.m_uv_vacuum).pow(2), 2)
+                ),
+                // Before the forest minus V=-(1-epsilon) I2 (p-slash-m).
+                // The signed local counterterm therefore integrates -V.
+                numerator: Atom::one() - &epsilon,
+                vectors: vec![("k".into(), 1)],
+            };
+            vacuum.evaluate_integral(crate::utils::vakint()?, &settings)?;
+            let child_expansion = series(
+                &exact_one_loop_constants(&vacuum.numerator)
+                    .replace(GS.mu_r_sq)
+                    .with(Atom::one())
+                    .replace(GS.m_uv_vacuum)
+                    .with(Atom::one()),
+                2,
+            )?;
+            let child_source = SymbolicTensor::infer_indexed(child_expansion.to_atom())?;
+            let child = IntegratedCts::from_series(&child_source, &child_expansion, 4)?;
+            let finite_child = child.physical_finite_counterterm()?;
+            // log(exp(gamma_E epsilon) Gamma(1+epsilon)) has coefficients
+            // zeta(2)/2 and -zeta(3)/3. At mu=M, the finite addback is
+            // N[1-zeta(2) epsilon/2+(zeta(2)/2+zeta(3)/3) epsilon^2].
+            for (enclosing_poles, child_coefficient) in [
+                (1, -pi.pow(2) / Atom::num(12)),
+                (2, pi.pow(2) / Atom::num(12) + &zeta_three / Atom::num(3)),
+            ] {
+                let parent_poles = (-&normalization * epsilon.pow(-1)).pow(enclosing_poles);
+                let complete_source = finite_child
+                    .with_checked_expression(finite_child.expression() * &parent_poles)?;
+                let complete = IntegratedCts::from_series(
+                    &complete_source,
+                    &series(complete_source.expression(), 0)?,
+                    4 * (1 + enclosing_poles),
+                )?;
+                let insufficient_child =
+                    series(finite_child.expression(), (enclosing_poles - 1) as usize)?.to_atom();
+                let insufficient_source =
+                    finite_child.with_checked_expression(insufficient_child * &parent_poles)?;
+                let insufficient = IntegratedCts::from_series(
+                    &insufficient_source,
+                    &series(insufficient_source.expression(), 0)?,
+                    complete.scale_power,
+                )?;
+                let finite = complete.physical_finite_counterterm()?;
+                let expected =
+                    -&normalization * (-&normalization).pow(enclosing_poles) * child_coefficient;
+                assert!(
+                    (finite.expression() - &expected).expand().is_zero(),
+                    "{backend}: a one-loop OS prefix lost the finite term from {enclosing_poles} enclosing poles"
+                );
+                assert!(!expected.is_zero());
+                assert!(
+                    insufficient.physical_finite_counterterm()?.is_zero(),
+                    "{backend}: truncating below epsilon^{enclosing_poles} must lose this nonzero finite contribution"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn nested_os_child_gluon_parent_keeps_local_mass_and_vacuum_scheme_input() -> Result<()> {
+        use crate::uv::{
+            UVgenerationSettings,
+            approx::local_4d::{
+                FourDTerm, Full4dCts, on_shell_forest_tests::nested_gluon_fixture, uv_limit,
+            },
+        };
+
+        test_initialise()?;
+        let (graph, parent, child, root) = nested_gluon_fixture()?;
+        assert!(graph.has_qcd_self_energy_insertion_ward_identity(
+            &graph.model,
+            parent.subgraph(),
+            child.subgraph()
+        ));
+        let settings = UVgenerationSettings {
+            generate_integrated: true,
+            add_marker: false,
+            ..Default::default()
+        };
+        let ctx = UVCtx::new(&graph, &graph.model, &settings);
+        let seed = Full4dCts::from_factorized_local(&Local4dCts::root());
+        let child_local = uv_limit(&seed, &ctx, &child, &root, &child, &root)?;
+        let vakint_settings = vakint::VakintSettings {
+            number_of_terms_in_epsilon_expansion: 4,
+            ..settings.vakint.true_settings()
+        };
+        let child_integrated = Integrated::new(crate::utils::vakint()?, &vakint_settings).run(
+            &child_local,
+            &ctx,
+            &child,
+            &root,
+            &child,
+            &root,
+        )?;
+        assert!(
+            !child_integrated
+                .physical_finite_counterterm()?
+                .expression()
+                .derivative(GS.dim_epsilon)
+                .replace(GS.dim_epsilon)
+                .with(Atom::Zero)
+                .is_zero()
+        );
+        let completed = Full4dCts::recursion_input(
+            &child_local,
+            &child_integrated,
+            ApproximationType::OS,
+            false,
+            child.lmb(),
+        )?;
+        let parent_local = uv_limit(&completed, &ctx, &parent, &child, &parent, &child)?;
+        assert!(
+            parent_local.atom().expression().contains_symbol(GS.os_mom),
+            "the local parent H must retain the physical child on-shell contribution"
+        );
+        let mass = graph[EdgeIndex(3)].mass_atom(&graph.model);
+        let mut frozen_prefixes = 0;
+        for sector in parent_local.active_sectors() {
+            assert_ne!(
+                sector.integration_atom(),
+                &sector.atom,
+                "the completed-child soft branch stays local under the certified Ward policy"
+            );
+            let analytic = GS.resolve_os_momenta(sector.integration_atom().expression());
+            assert!(!analytic.contains_symbol(GS.os_mom));
+            let terms = FourDTerm::from_view(analytic.as_view())?;
+            assert!(!terms.is_empty());
+            for denominator in terms.iter().flat_map(|term| &term.denominators) {
+                assert!(
+                    denominator.mass_squared == Atom::var(GS.m_uv_expansion).pow(2)
+                        || denominator.mass_squared == Atom::var(GS.m_uv_vacuum).pow(2),
+                    "the analytic policy retained a non-vacuum mass: {}",
+                    denominator.mass_squared,
+                );
+                assert!(
+                    denominator
+                        .full_expr
+                        .pattern_match(&mass.to_pattern(), None, None)
+                        .next()
+                        .is_none()
+                );
+                assert!(!denominator.momentum.contains_symbol(GS.os_mom));
+            }
+            if !sector.frozen_lmbs().is_empty() {
+                frozen_prefixes += 1;
+                assert_eq!(sector.frozen_lmbs(), std::slice::from_ref(child.lmb()));
+                assert!(
+                    sector.atom.expression().contains_symbol(GS.dim_epsilon),
+                    "the enclosing Taylor operation must retain the finite child's positive epsilon orders"
+                );
+                assert_eq!(sector.active_components.len(), 1);
+                assert!(
+                    sector.active_components[0]
+                        .2
+                        .loop_edges
+                        .iter()
+                        .all(|edge| { !child.lmb().loop_edges.contains(edge) })
+                );
+            }
+        }
+        assert_eq!(
+            frozen_prefixes, 1,
+            "the integrated child coefficient has one localization owner"
+        );
+
+        // The same physical graph without a completed child is not covered
+        // by this Ward proof: its bare two-loop soft branch remains analytic.
+        let bare_parent = uv_limit(&seed, &ctx, &parent, &root, &parent, &root)?;
+        for sector in bare_parent.active_sectors() {
+            assert_eq!(sector.integration_atom(), &sector.atom);
+        }
+        Ok(())
     }
 
     #[test]
@@ -2755,6 +3713,801 @@ mod tests {
                     assert!(prematurely_four_dimensional.is_zero());
                 }
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn production_on_shell_scheme_integral_matches_bare_fermion_reference() -> Result<()> {
+        use crate::uv::{
+            UVgenerationSettings,
+            approx::local_4d::{Full4dCts, on_shell_tests::fixture, uv_limit},
+        };
+
+        test_initialise()?;
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let (graph, current, root) = fixture(false)?;
+        for velocity in [
+            ["1", "0", "0", "0"],
+            ["5/4", "3/4", "0", "0"],
+            ["5/4", "1/4", "1/2", "1/2"],
+        ] {
+            let settings = UVgenerationSettings {
+                on_shell_subtraction_velocity: velocity.map(str::to_owned),
+                generate_integrated: true,
+                add_marker: false,
+                ..Default::default()
+            };
+            let ctx = UVCtx::new(&graph, &graph.model, &settings);
+            let local = uv_limit(
+                &Full4dCts::from_factorized_local(&Local4dCts::root()),
+                &ctx,
+                &current,
+                &root,
+                &current,
+                &root,
+            )?;
+            let mass = graph[EdgeIndex(2)].mass_atom(&graph.model);
+
+            // Determine only the graph's Feynman-rule phase, coupling, color, and
+            // open-spin normalization from its bare numerator N=C[(2-d)k/+dm].
+            // No Taylor result enters the oracle. The integrated field matrix is
+            // C(p/-m), independently of which internal line carries the loop k.
+            let numerator = graph
+                .numerator(current.subgraph(), root.subgraph())?
+                .to_d_dim(GS.dim)?
+                .color_simplify()?
+                .state
+                .expr;
+            let numerator = cooking.uncook(numerator.expression().as_view());
+            let massless = numerator.replace(mass.to_pattern()).with(Atom::Zero);
+            let external_slash = massless
+                .replace(function!(GS.emr_mom, 2, W_.x___))
+                .with(function!(GS.emr_mom, 0, W_.x___).to_pattern());
+            let field_matrix = simplify(
+                &(external_slash / (Atom::num(2) - Atom::var(GS.dim))
+                    - (&numerator - &massless) / Atom::var(GS.dim)),
+            )?;
+            let field_matrix = field_matrix.replace(GS.dim).with(4);
+            assert!(!field_matrix.is_zero());
+            assert!(field_matrix.contains_symbol(GS.emr_mom));
+
+            let pi = Atom::var(symbolica::atom::Symbol::PI);
+            let normalization = Atom::i() / (Atom::num(16) * pi.pow(2));
+            let epsilon = Atom::var(GS.dim_epsilon);
+            let zeta_three = Atom::var(vakint_symbol!("z3"));
+            for (backend, evaluation_order) in [
+                (
+                    "AlphaLoop",
+                    vakint::EvaluationOrder(vec![vakint::EvaluationMethod::AlphaLoop(
+                        vakint::AlphaLoopOptions {
+                            susbstitute_masters: false,
+                        },
+                    )]),
+                ),
+                (
+                    "MATAD",
+                    vakint::EvaluationOrder::matad_only(Some(vakint::MATADOptions {
+                        susbstitute_masters: false,
+                        direct_numerical_substition: false,
+                        ..Default::default()
+                    })),
+                ),
+            ] {
+                for project_onto_tensor_integrals in [true, false] {
+                    for enclosing_poles in [1, 2] {
+                        let vakint_settings = vakint::VakintSettings {
+                            // Whole-forest depth: three terms for one enclosing pole,
+                            // four for two. The one-loop run must preserve that request.
+                            number_of_terms_in_epsilon_expansion: enclosing_poles as i64 + 2,
+                            project_onto_tensor_integrals,
+                            evaluation_order: evaluation_order.clone(),
+                            ..settings.vakint.true_settings()
+                        };
+                        let integrated = Integrated::new(crate::utils::vakint()?, &vakint_settings)
+                            .run(&local, &ctx, &current, &root, &current, &root)?;
+                        let pole = integrated.physical_pole()?;
+                        let pole = cooking.uncook(pole.expression().as_view());
+                        assert!(
+                            !pole.contains_symbol(GS.m_uv_vacuum)
+                                && !pole.contains_symbol(GS.m_uv_expansion),
+                            "the integrated field pole must be auxiliary-scale independent before choosing a scale"
+                        );
+                        let pole = pole.replace(GS.dim).with(4);
+                        let expected_pole = &normalization * &field_matrix * epsilon.pow(-1);
+                        let mut comparisons =
+                            vec![("signed field pole".to_owned(), &pole - expected_pole, 0)];
+                        for vacuum_mass in [1, 2] {
+                            // For real positive scales, L = log(mu²)-log(M²) is also
+                            // -log(M²/mu²). Use the ratio form without assuming a generic
+                            // complex-log product identity inside the symbolic engine.
+                            let logarithm = -function!(
+                                symbolica::atom::Symbol::LOG,
+                                Atom::num(vacuum_mass).pow(2) / Atom::var(GS.mu_r_sq)
+                            );
+                            let finite = integrated.physical_finite_counterterm()?;
+                            let finite = cooking
+                                .uncook(finite.expression().as_view())
+                                .replace(GS.m_uv_vacuum)
+                                .with(Atom::num(vacuum_mass))
+                                .replace(GS.dim)
+                                .with(4);
+                            let expected_finite = &normalization
+                                * &field_matrix
+                                * (Atom::one() - &logarithm
+                                    + &epsilon
+                                        * (&logarithm
+                                            - logarithm.pow(2) / Atom::num(2)
+                                            - pi.pow(2) / Atom::num(12))
+                                    + epsilon.pow(2)
+                                        * (-logarithm.pow(3) / Atom::num(6)
+                                            + logarithm.pow(2) / Atom::num(2)
+                                            + (Atom::one() - &logarithm) * pi.pow(2)
+                                                / Atom::num(12)
+                                            + &zeta_three / Atom::num(3)));
+                            // Spin coefficients four, but the same D-dimensional
+                            // angular/radial measure: -V4 = I2 * C(p-slash-m).
+                            // The independent vacuum test below derives this from
+                            // I2 and I3; this Gamma series is not read from the CT.
+                            let vacuum_master = epsilon.pow(-1)
+                                + &logarithm
+                                + &epsilon
+                                    * (logarithm.pow(2) / Atom::num(2) + pi.pow(2) / Atom::num(12))
+                                + epsilon.pow(2)
+                                    * (logarithm.pow(3) / Atom::num(6)
+                                        + &logarithm * pi.pow(2) / Atom::num(12)
+                                        - &zeta_three / Atom::num(3));
+                            let signed_four_vacuum =
+                                &normalization * &field_matrix * &vacuum_master;
+                            // Actual -VD = pole - finite; hence VD - V4 below.
+                            comparisons.push((
+                                format!("dimensional vacuum bridge at M={vacuum_mass}"),
+                                &finite - &pole + signed_four_vacuum
+                                    - &normalization * &field_matrix * &epsilon * vacuum_master,
+                                enclosing_poles,
+                            ));
+                            comparisons.push((
+                                format!("finite scheme correction at M={vacuum_mass}"),
+                                finite - expected_finite,
+                                enclosing_poles,
+                            ));
+                        }
+                        for (label, difference, depth) in comparisons {
+                            let difference =
+                                series(&simplify(&exact_one_loop_constants(&difference))?, depth)?
+                                    .to_atom();
+                            assert!(
+                                difference
+                                    .try_to_rational_polynomial::<_, _, u32>(&*Q_I, &*Q_I, None)?
+                                    .numerator
+                                    .is_zero(),
+                                "{backend}, velocity={velocity:?}, project={project_onto_tensor_integrals}, enclosing poles={enclosing_poles}: {label} differs from the independent one-loop fermion reference: {difference}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn boosted_on_shell_production_branches_obey_the_integrated_pole_condition() -> Result<()> {
+        use crate::{
+            numerator::symbolica_ext::NumeratorAtomExt,
+            uv::{
+                UVgenerationSettings,
+                approx::local_4d::{
+                    Full4dCts,
+                    on_shell_tests::{
+                        SpinReduction, assert_rational_zero, fixture, gamma_velocity_at_port,
+                    },
+                    uv_limit,
+                },
+                overlap_numerators::NumeratorJetCache,
+            },
+        };
+        use idenso::{color::ColorSimplifier, shorthands::UndoShorthands};
+        use linnet::half_edge::involution::Hedge;
+        use spenso::structure::slot::IsAbstractSlot;
+
+        test_initialise()?;
+        let (graph, current, root) = fixture(false)?;
+        let cooking = CookSettings::indices()
+            .with_mode(CookMode::ReversibleEncoding)
+            .with_representation_payloads(true, true);
+        let numerator_source = graph
+            .numerator(current.subgraph(), root.subgraph())?
+            .to_d_dim(GS.dim)?
+            .color_simplify()?
+            .state
+            .expr;
+        let bare = numerator_source.with_checked_expression(
+            numerator_source.expression()
+                * graph.denominator(current.subgraph(), &graph.model, |_| -1),
+        )?;
+        let numerator = cooking.uncook(numerator_source.expression().as_view());
+        let mass = graph[EdgeIndex(2)].mass_atom(&graph.model);
+        let epsilon = Atom::var(GS.dim_epsilon);
+        let dimension = Atom::num(4) - Atom::num(2) * &epsilon;
+        let normalization =
+            Atom::i() / (Atom::num(16) * Atom::var(symbolica::atom::Symbol::PI).pow(2));
+        // This common scalar master is exp(gamma_E*epsilon) Gamma(epsilon)
+        // (mu^2/m^2)^epsilon. Keep it independent: the pole condition below is
+        // an exact meromorphic identity, not a cancellation at one scale.
+        let physical_master = Atom::var(symbol!("boosted_os_reference::physical_master"));
+        // With the massive quark routed as k, Feynman combination and a shift
+        // give Delta=x^2 m^2 and <k>=(1-x)p. These two independent moments are
+        // int_0^1 dx x^(-2epsilon) and int_0^1 dx (1-x)x^(-2epsilon).
+        let j0 = Atom::one() / (Atom::one() - Atom::num(2) * &epsilon);
+        let j1 = &j0 / (Atom::num(2) - Atom::num(2) * &epsilon);
+        let evaluate_vector = |atom: &Atom, edge: usize, value: &Atom| {
+            GS.resolve_os_momenta(&GS.erase_uv_momentum_provenance(atom).replace_map(
+                |view, _, output| {
+                    if let AtomView::Fun(momentum) = view
+                        && momentum.get_symbol() == GS.emr_mom
+                        && momentum.get_nargs() > 0
+                        && usize::try_from(momentum.get(0)).ok() == Some(edge)
+                    {
+                        let indices = momentum
+                            .iter()
+                            .skip(1)
+                            .map(|index| index.to_owned())
+                            .collect::<Vec<_>>();
+                        **output = GS.indexed_momentum(value, &indices);
+                    }
+                },
+            ))
+        };
+        let regulate = |atom: &Atom| -> Result<Atom> {
+            Ok(Integrated::dimensionally_regularized(&simplify(atom)?).map_mink_dim(4))
+        };
+        let assert_integrated_zero = |label: &str, atom: &Atom| -> Result<()> {
+            let reduced = simplify(atom)?;
+            let certificate =
+                NumeratorJetCache::default().canonicalize(&reduced.undo_dots::<Aind>()?)?;
+            assert!(
+                certificate.is_zero,
+                "{label}: nonzero finite spinor tensor certificate {}",
+                certificate.key,
+            );
+            Ok(())
+        };
+        let numerator = regulate(&numerator)?;
+        let at_zero = evaluate_vector(&numerator, 2, &Atom::Zero);
+        let mass_matrix = &at_zero / &dimension;
+        let expected_mass = &mass_matrix * (Atom::num(3) - Atom::num(2) * &epsilon) * &j0;
+        // Freeze only scalar spin coefficients after native contraction and
+        // dimensional regularization. The same D-dimensional j0/j1 moments
+        // below continue the four-dimensional numerator; do not freeze them.
+        let four_numerator = numerator.replace(GS.dim_epsilon).with(0);
+        let four_at_zero = at_zero.replace(GS.dim_epsilon).with(0);
+        let loop_vector = function!(GS.emr_mom, 2);
+
+        // A nonzero trace of one exact physical specialization proves that the
+        // complete matrix is not identically zero. At mu=m, the physical master
+        // is 1/epsilon + O(epsilon): its zero-order coefficient vanishes.
+        // J0=1+2*epsilon+... and (2-d)*J1=-J0 therefore give
+        // Fin[R/normalization] = -2*C*(p-slash-m). Its spin trace, with the
+        // fixture's normalized color closure, is twice the trace of C*m.
+        let ports = [0, 1].map(|hedge| {
+            graph.underlying[Hedge(hedge)]
+                .edge_spin_slots()
+                .next()
+                .expect("the primitive fermion has one spinor port per boundary edge")
+                .to_atom()
+        });
+        let trace_projection = function!(ETS.metric, &ports[0], &ports[1])
+            * cooking.uncook(graph.global_prefactor.num.expression().as_view());
+        let strong_coupling = Atom::from(crate::model::UFOSymbol::from("G"));
+        let vertex_coupling = Atom::from(crate::model::UFOSymbol::from("GC_11"));
+        let coupling_at_unit_g = graph
+            .model
+            .coupling("GC_11")?
+            .expression
+            .replace(strong_coupling.to_pattern())
+            .with(1);
+        assert_eq!(
+            coupling_at_unit_g,
+            Atom::i(),
+            "the model's quark-gluon coupling is i*g_s at the exact point g_s=1"
+        );
+        let specialize_witness = |atom: &Atom| {
+            atom.to_cof_dimension_invariants()
+                .replace(mass.to_pattern())
+                .with(1)
+                .replace(vertex_coupling.to_pattern())
+                .with(coupling_at_unit_g.clone())
+        };
+        let mass_trace = specialize_witness(&(&trace_projection * &mass_matrix))
+            .replace(GS.dim_epsilon)
+            .with(0);
+        let mut witness_tensors = NumeratorJetCache::default();
+        let mass_trace = witness_tensors.canonicalize(&mass_trace.undo_dots::<Aind>()?)?;
+        assert_eq!(
+            mass_trace.key,
+            Atom::one(),
+            "the reference trace is an exact scalar"
+        );
+        assert!(
+            matches!(mass_trace.scalar_prefactor.as_view(), AtomView::Num(_))
+                && !mass_trace.scalar_prefactor.is_zero(),
+            "the independent bare mass matrix must give a nonzero exact number at m=g_s=1"
+        );
+        let expected_finite_trace = Atom::num(2) * &mass_trace.scalar_prefactor;
+
+        for velocity in [
+            ["1", "0", "0", "0"],
+            ["5/4", "3/4", "0", "0"],
+            ["5/4", "1/4", "1/2", "1/2"],
+        ] {
+            let settings = UVgenerationSettings {
+                on_shell_subtraction_velocity: velocity.map(str::to_owned),
+                generate_integrated: true,
+                add_marker: false,
+                ..Default::default()
+            };
+            let velocity = settings.on_shell_velocity()?;
+            let branches = graph.on_shell_branches(
+                &graph.model,
+                &bare,
+                current.subgraph(),
+                current.lmb(),
+                &velocity,
+            )?;
+            let mut on_shell_moment = Atom::Zero;
+            let mut four_on_shell_moment = Atom::Zero;
+            for (sigma, branch) in [1, -1].into_iter().zip(branches) {
+                // Certify the factorized source and full denominator data
+                // before replacing the two physical propagators by moments.
+                let sector = FourDSector::new(
+                    branch.clone(),
+                    vec![(
+                        current.subgraph().clone(),
+                        current.subgraph().clone(),
+                        current.lmb().clone(),
+                    )],
+                    Vec::new(),
+                );
+                let _certificate = sector.canonical_projection(&graph)?;
+                let point =
+                    GS.on_shell_momentum(EdgeIndex(0), &(Atom::num(sigma) * &mass), &velocity);
+                assert!(
+                    !branch
+                        .expression()
+                        .contains_symbol(GS.integrated_loop_scale)
+                );
+                for term in sector.physical_terms()? {
+                    assert_eq!(term.denominators.len(), 2);
+                    assert_eq!(
+                        term.denominators
+                            .iter()
+                            .map(|denominator| denominator.source_edge)
+                            .collect::<std::collections::BTreeSet<_>>(),
+                        std::collections::BTreeSet::from([EdgeIndex(2), EdgeIndex(3)]),
+                    );
+                    for denominator in &term.denominators {
+                        let (momentum, mass_squared) = if denominator.source_edge == EdgeIndex(2) {
+                            (loop_vector.clone(), mass.pow(2))
+                        } else {
+                            (&loop_vector - &point, Atom::Zero)
+                        };
+                        assert_eq!(denominator.mass_squared, mass_squared);
+                        let expected = (0..4).fold(-mass_squared, |sum, mu| {
+                            sum + Atom::num(if mu == 0 { 1 } else { -1 })
+                                * GS.indexed_momentum(&momentum, &[GS.cind(mu)]).pow(2)
+                        });
+                        // This is only a quadratic denominator polynomial;
+                        // expand its fixed components, never the numerator.
+                        let expected = GS.resolve_os_momenta(&expected).expand();
+                        assert_rational_zero(
+                            "Feynman-parameter source denominator",
+                            &graph,
+                            &current,
+                            &(GS.erase_uv_momentum_provenance(&denominator.full_expr) - expected),
+                            SpinReduction::SymbolicFirst,
+                        )?;
+                    }
+                    let numerator =
+                        regulate(&cooking.uncook(term.numerator.expression().as_view()))?;
+                    let zero = evaluate_vector(&numerator, 2, &Atom::Zero);
+                    let endpoint = evaluate_vector(&numerator, 2, &point);
+                    on_shell_moment += &zero * &j0 + (endpoint - zero) * &j1;
+                    // The companion uses this same certified production branch
+                    // and both complete source denominators, not a second O oracle.
+                    let four = numerator.replace(GS.dim_epsilon).with(0);
+                    let four_zero = evaluate_vector(&four, 2, &Atom::Zero);
+                    let four_endpoint = evaluate_vector(&four, 2, &point);
+                    four_on_shell_moment += &four_zero * &j0 + (four_endpoint - four_zero) * &j1;
+                }
+            }
+            assert_integrated_zero(
+                "integrated production O is the boost-independent mass counterterm",
+                &(&on_shell_moment - &expected_mass),
+            )?;
+
+            let os_difference =
+                series(&((&on_shell_moment - &four_on_shell_moment) / &epsilon), 0)?.to_atom();
+            assert_integrated_zero(
+                "the standalone dimensional O difference is minus the mass matrix",
+                &(&os_difference + &mass_matrix),
+            )?;
+            let os_difference_trace = specialize_witness(&(&trace_projection * &os_difference));
+            let os_difference_trace =
+                witness_tensors.canonicalize(&os_difference_trace.undo_dots::<Aind>()?)?;
+            assert_eq!(os_difference_trace.key, Atom::one());
+            assert_eq!(
+                os_difference_trace.scalar_prefactor,
+                -&mass_trace.scalar_prefactor
+            );
+            assert!(!os_difference_trace.scalar_prefactor.is_zero());
+
+            let ctx = UVCtx::new(&graph, &graph.model, &settings);
+            let local = uv_limit(
+                &Full4dCts::from_factorized_local(&Local4dCts::root()),
+                &ctx,
+                &current,
+                &root,
+                &current,
+                &root,
+            )?;
+            let vakint_settings = settings.vakint.true_settings();
+            let integrated = Integrated::new(crate::utils::vakint()?, &vakint_settings)
+                .run(&local, &ctx, &current, &root, &current, &root)?;
+            let signed_field_pole = integrated.physical_pole()?;
+            let signed_field_pole = cooking.uncook(signed_field_pole.expression().as_view());
+            let actual_finite_addback = integrated.physical_finite_counterterm()?;
+            let actual_finite_addback =
+                cooking.uncook(actual_finite_addback.expression().as_view());
+            for external_velocity in [
+                ["1", "0", "0", "0"],
+                ["5/4", "3/4", "0", "0"],
+                ["5/4", "1/4", "1/2", "1/2"],
+            ] {
+                let external_velocity = UVgenerationSettings {
+                    on_shell_subtraction_velocity: external_velocity.map(str::to_owned),
+                    ..Default::default()
+                }
+                .on_shell_velocity()?;
+                let point = GS.on_shell_momentum(EdgeIndex(0), &mass, &external_velocity);
+                let bare_moment =
+                    &at_zero * &j0 + (evaluate_vector(&numerator, 2, &point) - &at_zero) * &j1;
+                // The local forest has -O-V, and the analytic addback is
+                // +Fin(V). Its remaining field contribution is -Pole(V),
+                // exactly the signed pole returned by the production policy.
+                let pole =
+                    evaluate_vector(&evaluate_vector(&signed_field_pole, 0, &point), 1, &point);
+                let renormalized =
+                    &normalization * &physical_master * (&bare_moment - &on_shell_moment)
+                        + regulate(&pole)?;
+                let right_projected = (&renormalized
+                    + gamma_velocity_at_port(&graph, &renormalized, 0, &external_velocity))
+                    / Atom::num(2);
+                assert_integrated_zero(
+                    "integrated boosted on-shell spinor condition",
+                    &right_projected,
+                )?;
+                // Only the required epsilon^0 coefficient is extracted.
+                // O(epsilon) terms of the physical master cannot contribute to
+                // this finite coefficient, since the moment matrix is regular.
+                let at_reference_scale = renormalized
+                    .replace(physical_master.to_pattern())
+                    .with(epsilon.pow(-1))
+                    / &normalization;
+                let finite_matrix = truncate(&series(&at_reference_scale, 0)?, true);
+                let finite_trace = specialize_witness(&(&trace_projection * finite_matrix));
+                let finite_trace =
+                    witness_tensors.canonicalize(&finite_trace.undo_dots::<Aind>()?)?;
+                assert_eq!(
+                    finite_trace.key,
+                    Atom::one(),
+                    "the physical finite trace must reduce to an exact scalar"
+                );
+                assert_eq!(
+                    finite_trace.scalar_prefactor, expected_finite_trace,
+                    "a nonzero finite trace proves the complete MS-bar-field matrix survives"
+                );
+
+                let four_bare_moment = &four_at_zero * &j0
+                    + (evaluate_vector(&four_numerator, 2, &point) - &four_at_zero) * &j1;
+                let external_slash = (evaluate_vector(&numerator, 2, &point) - &at_zero)
+                    / (Atom::num(2) - &dimension);
+                let field_matrix = simplify(&(&external_slash - &mass_matrix))?;
+                let bare_difference =
+                    series(&((&bare_moment - &four_bare_moment) / &epsilon), 0)?.to_atom();
+                assert_integrated_zero(
+                    "the dimensional bare difference is C(p-slash-2m)",
+                    &(bare_difference - &external_slash + Atom::num(2) * &mass_matrix),
+                )?;
+                let physical_log = -function!(
+                    symbolica::atom::Symbol::LOG,
+                    mass.pow(2) / Atom::var(GS.mu_r_sq)
+                );
+                // Only the finite open matrix is compared here. These common
+                // masters need the pole and constant, not a D=4 angular average.
+                let bare_master = epsilon.pow(-1) + &physical_log;
+                let formal_finite = truncate(
+                    &series(
+                        &(renormalized
+                            .replace(physical_master.to_pattern())
+                            .with(bare_master.clone())
+                            / &normalization),
+                        0,
+                    )?,
+                    true,
+                );
+                assert_integrated_zero(
+                    "the formal finite open matrix has MS-bar field normalization",
+                    &(&formal_finite + (&physical_log + Atom::num(2)) * &field_matrix),
+                )?;
+                for vacuum_mass in [1, 2] {
+                    let vacuum_log = -function!(
+                        symbolica::atom::Symbol::LOG,
+                        Atom::num(vacuum_mass).pow(2) / Atom::var(GS.mu_r_sq)
+                    );
+                    // The existing fixed_boosted_os_matches_compact_operator_and_local_shell_projection
+                    // certifies the actual physical V4 source. Together with that
+                    // prerequisite, the radial test transfers -V4 = I2*C(p/-m).
+                    // Its contribution here is local; the addback is the actual
+                    // same-production Integrated value, with its one loop scale consumed.
+                    let local_four = &bare_master * (&four_bare_moment - &four_on_shell_moment)
+                        + (epsilon.pow(-1) + &vacuum_log) * &field_matrix;
+                    let addback = actual_finite_addback
+                        .replace(GS.m_uv_vacuum)
+                        .with(Atom::num(vacuum_mass));
+                    let addback = evaluate_vector(&evaluate_vector(&addback, 0, &point), 1, &point);
+                    let emitted_finite = truncate(
+                        &series(&(&local_four + regulate(&addback)? / &normalization), 0)?,
+                        true,
+                    );
+                    assert_integrated_zero(
+                        "emitted spin-four local terms plus actual dimensional addback",
+                        &(&emitted_finite - &formal_finite),
+                    )?;
+                    let four_addback = -&vacuum_log * &field_matrix;
+                    let missing_rational =
+                        truncate(&series(&(local_four + four_addback), 0)?, true);
+                    assert_integrated_zero(
+                        "prematurely spin-four addback misses exactly the field matrix",
+                        &(&emitted_finite - missing_rational - &field_matrix),
+                    )?;
+                    // It is not enough to project this negative onto an on-shell
+                    // spinor, where it vanishes. Keep its nonzero open-matrix trace.
+                    let field_trace = specialize_witness(&(&trace_projection * &field_matrix));
+                    let field_trace =
+                        witness_tensors.canonicalize(&field_trace.undo_dots::<Aind>()?)?;
+                    assert_eq!(field_trace.key, Atom::one());
+                    assert_eq!(field_trace.scalar_prefactor, -&mass_trace.scalar_prefactor);
+                    assert!(!field_trace.scalar_prefactor.is_zero());
+                }
+                // A finite bridge is not an all-epsilon child identity. At
+                // mu=M=m, the exact local difference starts at 3*epsilon*C(p/-m).
+                // This scalar +1/epsilon residue is a mechanism control only.
+                let local_difference = (&bare_moment - &on_shell_moment - &four_bare_moment
+                    + &four_on_shell_moment)
+                    / &epsilon
+                    - &field_matrix;
+                assert_integrated_zero(
+                    "the local dimensional difference has zero finite coefficient",
+                    &series(&local_difference, 0)?.to_atom(),
+                )?;
+                let enclosing_pole_finite =
+                    truncate(&series(&(local_difference / &epsilon), 0)?, true);
+                assert_integrated_zero(
+                    "a positive-epsilon difference survives a scalar enclosing pole",
+                    &(enclosing_pole_finite - Atom::num(3) * &field_matrix),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn on_shell_vacuum_remainder_matches_dimensional_one_loop_reference() -> Result<()> {
+        test_initialise()?;
+        let vakint = crate::utils::vakint()?;
+        let epsilon = Atom::var(GS.dim_epsilon);
+        let dimension = Atom::num(4) - Atom::num(2) * &epsilon;
+        let mass_squared = Atom::var(GS.m_uv_vacuum).pow(2);
+        let pi = Atom::var(symbolica::atom::Symbol::PI);
+        let zeta_three = Atom::var(vakint_symbol!("z3"));
+        let normalization = Atom::i() / (Atom::num(16) * pi.pow(2));
+
+        // Independently contract the Feynman-gauge numerator before comparing
+        // its angular average. Internal gamma algebra is d-dimensional; the
+        // on-shell projector and external spinor slots are four-dimensional.
+        let mink = Minkowski {}.new_rep(GS.dim);
+        let mu = mink.to_symbolic([Aind::new_dummy().to_atom()]);
+        let rho = mink.to_symbolic([Aind::new_dummy().to_atom()]);
+        let bis = Bispinor {}.new_rep(4);
+        let [a, b, c, d] = std::array::from_fn(|_| bis.to_symbolic([Aind::new_dummy().to_atom()]));
+        let contracted = simplify(
+            &(function!(AGS.gamma, &a, &b, &mu)
+                * function!(AGS.gamma, &b, &c, &rho)
+                * function!(AGS.gamma, &c, &d, &mu)),
+        )?;
+        let expected =
+            simplify(&((Atom::num(2) - Atom::var(GS.dim)) * function!(AGS.gamma, &a, &d, &rho)))?;
+        assert!((contracted - expected).expand().is_zero());
+
+        // Feynman parameters give int_0^1 dt t^(-2 epsilon)[2+(2-2 epsilon)t].
+        // Derive its coefficients from exact logarithmic moments
+        // int_0^1 dt t^a log(t)^n = (-1)^n n!/(a+1)^(n+1).
+        // The scalar master has one pole, so epsilon^3 of this weight is
+        // necessary and sufficient for the physical mass term at epsilon^2.
+        let mut on_shell_weight = Atom::Zero;
+        for order in 0..=3_i64 {
+            let factorial = (1..=order).product::<i64>();
+            let exponential_coefficient =
+                Atom::num((-2_i64).pow(order as u32)) / Atom::num(factorial);
+            for radial_power in [0_i64, 1] {
+                let moment = Atom::num((-1_i64).pow(order as u32) * factorial)
+                    / Atom::num(radial_power + 1).pow(order + 1);
+                let contribution =
+                    Atom::num(2) * &exponential_coefficient * moment * epsilon.pow(order);
+                on_shell_weight += &contribution;
+                if radial_power == 1 && order < 3 {
+                    on_shell_weight -= contribution * &epsilon;
+                }
+            }
+        }
+        let closed_weight =
+            (Atom::num(3) - Atom::num(2) * &epsilon) / (Atom::one() - Atom::num(2) * &epsilon);
+        assert!(
+            series(&(&on_shell_weight - closed_weight), 3)?
+                .to_atom()
+                .is_zero()
+        );
+
+        for (backend, evaluation_order) in [
+            (
+                "AlphaLoop",
+                vakint::EvaluationOrder(vec![vakint::EvaluationMethod::AlphaLoop(
+                    vakint::AlphaLoopOptions {
+                        susbstitute_masters: false,
+                    },
+                )]),
+            ),
+            (
+                "MATAD",
+                vakint::EvaluationOrder::matad_only(Some(vakint::MATADOptions {
+                    susbstitute_masters: false,
+                    direct_numerical_substition: false,
+                    ..Default::default()
+                })),
+            ),
+        ] {
+            let settings = vakint::VakintSettings {
+                number_of_terms_in_epsilon_expansion: 4,
+                evaluation_order,
+                ..VakintSettings::default().true_settings()
+            };
+            let evaluate = |numerator: Atom, power| -> Result<Atom> {
+                let mut term = vakint::VakintTerm {
+                    integral: function!(
+                        vakint::symbols::S.topo,
+                        function!(vakint_symbol!("I1L"), &mass_squared, power)
+                    ),
+                    numerator,
+                    vectors: vec![("k".into(), 1)],
+                };
+                term.evaluate_integral(vakint, &settings)?;
+                Ok(exact_one_loop_constants(&term.numerator))
+            };
+
+            // V=-(1-epsilon) I2 (p-slash-m) precedes the forest minus.
+            // The signed local counterterm -V has radial coefficient
+            // (d-2)[I2-2/d (I2+M^2 I3)]. Evaluate the two denominator
+            // topologies independently instead of assuming the IBP identity.
+            // Evaluate each scalar topology once and reuse it for both spin
+            // dimensions. Angular dimension D remains unchanged in either lift.
+            let i2 = evaluate(Atom::one(), 2)?;
+            let i3 = evaluate(Atom::one(), 3)?;
+            let tensor_reduced = series(
+                &((&dimension - Atom::num(2)) * (Atom::one() - Atom::num(2) / &dimension) * &i2
+                    - Atom::num(2) * (&dimension - Atom::num(2)) * &mass_squared / &dimension
+                        * &i3),
+                2,
+            )?
+            .to_atom();
+            // The quark-loop chart gives -V4 = 4/D * <k^2/Dvac^3>.
+            // Its radial numerator is I2+M^2 I3; this also tests the tensor
+            // integration identity without substituting a counterterm result.
+            let signed_four_vacuum = series(
+                &(Atom::num(4) / &dimension * (&i2 + &mass_squared * &i3)),
+                2,
+            )?
+            .to_atom();
+            assert!(
+                series(&(&signed_four_vacuum - &i2), 2)?
+                    .to_atom()
+                    .expand()
+                    .is_zero()
+            );
+            assert!(
+                series(&(&signed_four_vacuum - &tensor_reduced - &epsilon * &i2), 2)?
+                    .to_atom()
+                    .expand()
+                    .is_zero()
+            );
+            // Deliberately alter only the lifted-four angular average. The
+            // formal-D tensor_reduced reference must remain unchanged.
+            let wrong_angular_four = &i2 + &mass_squared * &i3;
+            let wrong_bridge = truncate(
+                &series(
+                    &((wrong_angular_four - &tensor_reduced) / &normalization),
+                    0,
+                )?,
+                true,
+            );
+            assert!(
+                (wrong_bridge - Atom::num((1, 2))).expand().is_zero(),
+                "freezing the D angular average early must lose half the rational bridge"
+            );
+            let scalar_reference = evaluate(Atom::one() - &epsilon, 2)?;
+            assert!(
+                series(&(&tensor_reduced - &scalar_reference), 2)?
+                    .to_atom()
+                    .expand()
+                    .is_zero(),
+                "{backend}: the signed OS vacuum remainder must equal (1-epsilon) I2 through epsilon^2"
+            );
+
+            // exp(gamma_E epsilon) Gamma(epsilon) at mu=M follows from
+            // log Gamma(1+epsilon)=-gamma_E epsilon+zeta(2)epsilon^2/2
+            // -zeta(3)epsilon^3/3+... . Multiplication by (1-epsilon)
+            // also contributes -zeta(2)/2 to the epsilon^2 coefficient.
+            let at_reference_scale = tensor_reduced
+                .replace(GS.mu_r_sq)
+                .with(mass_squared.clone());
+            let expected = &normalization
+                * (epsilon.pow(-1) - Atom::one() + pi.pow(2) * &epsilon / Atom::num(12)
+                    - (pi.pow(2) / Atom::num(12) + &zeta_three / Atom::num(3)) * epsilon.pow(2));
+            assert!(
+                series(&(at_reference_scale - expected), 2)?
+                    .to_atom()
+                    .expand()
+                    .is_zero(),
+                "{backend}: the vacuum Gamma-function reference differs through epsilon^2"
+            );
+
+            let physical_mass = Atom::var(symbol!("os_reference_physical_mass"));
+            let logarithm = -function!(
+                symbolica::atom::Symbol::LOG,
+                physical_mass.pow(2) / Atom::var(GS.mu_r_sq)
+            );
+            let mass_reference = evaluate(on_shell_weight.clone(), 2)?
+                .replace(GS.m_uv_vacuum)
+                .with(physical_mass);
+            // O = exp(gamma_E epsilon) Gamma(epsilon) (mu^2/m^2)^epsilon
+            // times the independently integrated Feynman-parameter weight.
+            let expected_mass = &normalization
+                * (Atom::num(3) * epsilon.pow(-1)
+                    + Atom::num(3) * &logarithm
+                    + Atom::num(4)
+                    + &epsilon
+                        * (Atom::num(3) * logarithm.pow(2) / Atom::num(2)
+                            + Atom::num(4) * &logarithm
+                            + Atom::num(8)
+                            + pi.pow(2) / Atom::num(4))
+                    + epsilon.pow(2)
+                        * (logarithm.pow(3) / Atom::num(2)
+                            + Atom::num(2) * logarithm.pow(2)
+                            + Atom::num(8) * &logarithm
+                            + Atom::num(16)
+                            + &logarithm * pi.pow(2) / Atom::num(4)
+                            + pi.pow(2) / Atom::num(3)
+                            - &zeta_three));
+            let difference = series(&(mass_reference - expected_mass), 2)?.to_atom();
+            assert!(
+                difference
+                    .try_to_rational_polynomial::<_, _, u32>(&*Q_I, &*Q_I, None)?
+                    .numerator
+                    .is_zero(),
+                "{backend}: the physical OS mass reference differs through epsilon^2: {difference}"
+            );
         }
         Ok(())
     }
@@ -4894,3 +6647,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "integrated_native_mass_tests.rs"]
+pub(in crate::uv) mod native_mass_tests;
