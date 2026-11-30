@@ -819,6 +819,10 @@ fn swept_five_loop_input() {
         std::env::var_os("VAKINT_TEST_P_LIBRARY_1_5"),
         std::env::var("VAKINT_SWEEP_INPUT"),
     ) else {
+        eprintln!(
+            "swept_five_loop_input: skipped (VAKINT_TEST_P_LIBRARY_1_5 and VAKINT_SWEEP_INPUT are not \
+             both set)"
+        );
         return;
     };
     let library = load_p_library(
