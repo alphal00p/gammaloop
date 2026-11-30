@@ -71,10 +71,15 @@ def _canonical(sm, fields):
 
 def test_families(sm, setup):
     _, _, fams, props = setup
-    assert [(f.name, f.dimension, f.loop_order, f.power, f.insertion) for f in fams] == [
-        ("S0", 4, 0, 0, False),
-        ("Delta1", 5, 0, 0, True),
+    assert [(f.name, f.keys, f.loop_order, f.power, f.insertion, f.bookkeeping) for f in fams] == [
+        ("S0", ((0, 0),), 0, 0, False, ""),
+        ("Delta1", ((0, 0),), 0, 0, True, ""),
     ]
+    # the actual (weighted) dimension of every rule equals the dimension bound in the Standard Model, so no omega
+    # changes (risk R2 of DESIGN 14): 4 for S_0, 5 for Delta_1 = s S_0
+    assert set(fams[0].dimension) == set(fams[0].rules) and set(fams[0].dimension.values()) == {4}
+    assert set(fams[1].dimension) == set(fams[1].rules) and set(fams[1].dimension.values()) == {5}
+    assert all(f.plain and f.laurent(c) is None for f in fams for c in f.classes)
     s0 = fams[0].rules
     two_point = [c for c in s0 if len(c) == 2]
     assert two_point and all(any(sm.fields[f].is_source for f in c) for c in two_point)  # rho omega, ...
