@@ -60,6 +60,8 @@ initialize!(|| {
         let _ = CS.force_in_initializer().cas;
         let _ = ETS.force_in_initializer().delta;
         let _ = ETS.force_in_initializer().metric;
+        // Registered last: earlier registrations keep their symbol order.
+        let _ = dirac::BMHV.force_in_initializer().bar;
     });
 });
 
