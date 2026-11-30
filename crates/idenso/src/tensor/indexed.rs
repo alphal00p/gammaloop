@@ -10,7 +10,7 @@ use super::composition::TensorCompositionError;
 use super::inference::{BorrowedTensorParts, TensorInferenceError};
 use super::simplification::{ReductionRequest, ReductionStatus};
 use super::{AlgebraSettings, ContractSettings, SymbolicTensor};
-use crate::{AdjointError, CanonicalizationError};
+use crate::{AdjointError, CanonicalizationError, dirac::BmhvSpaces};
 #[cfg(feature = "bincode")]
 use bincode::de::Decoder;
 #[cfg(feature = "bincode")]
@@ -462,9 +462,12 @@ impl IndexedTensor {
     }
 
     pub fn simplify_algebra(&self, settings: &AlgebraSettings) -> Result<Self> {
-        self.partial_engine()
-            .into_plan_reduction(ReductionRequest::Algebra(settings))?
-            .try_into_indexed()
+        let partial = self.partial_engine();
+        match BmhvSpaces::of(settings) {
+            Some(spaces) => spaces.simplify_algebra(&partial, settings)?,
+            None => partial.into_plan_reduction(ReductionRequest::Algebra(settings))?,
+        }
+        .try_into_indexed()
     }
 
     pub fn contract(&self, settings: ContractSettings<'_>) -> Result<Self> {
