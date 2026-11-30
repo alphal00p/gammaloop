@@ -53,7 +53,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 
-from .diagrams import Topology, VertexFamily, _canonical, automorphisms, line_fields, line_keys
+from .diagrams import Topology, VertexFamily, canonical_topology, automorphisms, line_fields, line_keys
 from .output import WrittenModel
 from .spec import Model
 
@@ -191,7 +191,7 @@ def _topology(
         a_is_x, xy = line_fields(vertices[a[0]][1][a[1]], vertices[b[0]][1][b[1]], keys)
         lines.append((a, b, xy) if a_is_x else (b, a, xy))
     exts = [externals[k] for k in range(len(externals))]
-    key, canonical = _canonical(vertices, exts, lines)
+    key, canonical = canonical_topology(vertices, exts, lines)
     new = {old: n for n, old in enumerate(canonical)}  # vertices in the canonical order, as the enumeration
     verts = tuple(vertices[old] for old in canonical)
     exts = tuple((new[v], j) for v, j in exts)

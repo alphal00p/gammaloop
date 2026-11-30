@@ -72,6 +72,7 @@ __all__ = [
     "Topology",
     "VertexFamily",
     "automorphisms",
+    "canonical_topology",
     "enumerate_graphs",
     "graph_propagators",
     "line_fields",
@@ -404,7 +405,7 @@ class _Search:
             fa, fb = self.vertices[a[0]][1][a[1]], self.vertices[b[0]][1][b[1]]
             a_is_x, xy = line_fields(fa, fb, self.keys)
             lines.append((a, b, xy) if a_is_x else (b, a, xy))
-        key, order = _canonical(self.vertices, self.externals, lines)
+        key, order = canonical_topology(self.vertices, self.externals, lines)
         if key in self.found:
             return
         # relabel the vertices into the canonical order
@@ -461,7 +462,9 @@ def _relabellings(labels: Sequence[tuple]) -> tuple[list[int], Iterable[dict[int
     return base, gen()
 
 
-def _canonical(vertices, externals, lines) -> tuple[tuple, list[int]]:
+def canonical_topology(vertices, externals, lines) -> tuple[tuple, list[int]]:
+    """The canonical key of a graph (:func:`topology_key`) and the vertex order that realises it (old vertex
+    indices in canonical order)."""
     labels = _vertex_labels(vertices, externals)
     _, perms = _relabellings(labels)
     best, best_perm = None, None
@@ -481,7 +484,7 @@ def topology_key(
 ) -> tuple:
     """The canonical key (module docstring) of a graph given by its vertices ``(family index, leg class)``, the
     slots of the external legs and its lines ``(X slot, Y slot, (X, Y))``; equal keys iff isomorphic graphs."""
-    return _canonical(list(vertices), list(externals), list(lines))[0]
+    return canonical_topology(list(vertices), list(externals), list(lines))[0]
 
 
 def automorphisms(top: Topology) -> list[tuple[dict[int, int], dict[Slot, Slot]]]:
@@ -608,4 +611,5 @@ def record(
         tuple(props),
         symmetry_factor=top.symmetry_factor,
         name=name or top.describe(families),
+        key=top.key,
     )
