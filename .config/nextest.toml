@@ -307,7 +307,6 @@ threads-required = "num-test-threads"
 [[profile.default.overrides]]
 filter = "package(gammaloop-integration-tests) and binary(uv) and (test(/^local_os_performance_/) or test(/^slow::local_os_/))"
 test-group = "soft-ct-serial"
-
 [[profile.default.overrides]]
 filter = "test(=test_generate_amplitude_1l_sm_jets_with_grouping) or test(=test_dis_isr) or test(=test_vacuum_amplitude_generation_full_sm_three_loop_raw)"
 threads-required = "num-test-threads"
