@@ -436,14 +436,39 @@ def _bridgeless(lines: Sequence[int], ends: Sequence[tuple[int, int]], verts: Se
     return True
 
 
+def _stored_leg(model: Model) -> dict[str, str]:
+    """``{antighost: source of the gauge field of its factor}`` (:func:`subgraph_classes`)."""
+    table = model.fields
+    out = {}
+    for name, info in table.items():
+        if info.kind == "antighost":
+            gauge = [g for g, gi in table.items() if gi.kind == "gauge" and gi.factor == info.factor]
+            if len(gauge) != 1 or table[gauge[0]].source is None:
+                raise ValueError(f"antighost {name!r}: no gauge field with a source in factor {info.factor!r}")
+            out[name] = table[gauge[0]].source
+    return out
+
+
 def subgraph_classes(graph: GraphRecord, model: Model) -> frozenset[tuple[int, tuple[str, ...], int]]:
     """``{(ghost number, leg class, order)}`` of the proper one-particle-irreducible subgraphs of ``graph`` with
     loops and superficial degree ``omega >= 0`` (the actual vertex dimensions, the weighted degree of
     ``GENERAL_BOOKKEEPING`` 2.2): the classes of the elements of its forest, the input of check C10. By brute force
     over the proper subsets of lines (each with the vertices it touches); the leg class of a subgraph is the fields of
     its vertex legs that are external legs of the graph or ends of lines outside it, in canonical order; its order is
-    its loop number plus the loop orders of its vertices."""
+    its loop number plus the loop orders of its vertices.
+
+    An antighost leg ``agh_r`` is reported as the source ``src_A~`` of the gauge field of its factor (the source
+    ``src_A`` of the table): no class with an antighost leg is stored, the stored functionals depend on ``agh`` only
+    through ``src_A~ = src_A + d agh`` (``GENERAL_BOOKKEEPING`` 2.2, C10 (c)), so the element is covered by that
+    class. Ghost number and dimension agree (``agh`` with its derivative has those of ``src_A``).
+
+    The weighted degree counts the momenta of the element's vertices also where they sit on its own external legs, so
+    a class can be reported beyond the dimension bound of its ghost number (in Yang-Mills ``(X, X, gh_X, src_X)``,
+    from the derivative on the antighost leg): such an element has a vanishing ``K_f`` (the momentum on its external
+    leg is an explicit factor, and what multiplies it has a negative degree). A consumer that compares the classes
+    with ``leg_classes`` drops the classes beyond :func:`~hepkit_renorm.classes.dimension_bound` first."""
     table = model.fields
+    stored = _stored_leg(model)
     nprop = len(graph.propagators)
     ends = [(graph.attachment(PropagatorEnd(e, 0))[0], graph.attachment(PropagatorEnd(e, 1))[0]) for e in range(nprop)]
     out: set[tuple[int, tuple[str, ...], int]] = set()
@@ -463,7 +488,7 @@ def subgraph_classes(graph: GraphRecord, model: Model) -> frozenset[tuple[int, t
                 order += vert.order
                 for leg, end in zip(vert.legs, vert.ends):
                     if isinstance(end, ExternalEnd) or end.propagator not in inside:
-                        legs.append(leg.field)
+                        legs.append(stored.get(leg.field, leg.field))
             for e in sub:
                 prop = graph.propagators[e]
                 omega += table[prop.fields[0]].dimension + table[prop.fields[1]].dimension - 4
