@@ -27,7 +27,9 @@ prescription. A trace with two gamma-five is therefore reduced only when one of 
 arcs between them holds four-dimensional gammas alone; otherwise it stays unevaluated.
 `gamma_scheme="anticommuting_gamma5_pairs"` (Rust:
 `with_scheme(GammaScheme::AnticommutingGamma5Pairs)`) selects the naive anticommuting
-prescription for such traces explicitly.
+prescription for such traces explicitly, and `gamma_scheme="bmhv"` (Rust:
+`with_scheme(GammaScheme::Bmhv(BmhvSpaces::new(d, dh)?))`) selects the
+Breitenlohner--Maison--'t Hooft--Veltman scheme.
 Mixed dimensions and unsupported transposed words can remain unevaluated.
 The notebook checks these boundaries as well as successful reductions.
 
