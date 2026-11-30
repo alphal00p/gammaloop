@@ -140,8 +140,32 @@ is missing), `-j/--processes` (forked workers for the graphs), `--cache DIR` (pe
 `<output>/graph_cache`; a rerun with a warm cache evaluates no graph), `--no-cache`, `--normalisation full|minimal`,
 `--fermion-kinetic` (the representative with fermion kinetic restoring counterterms), `--no-fallback`,
 `--no-pole-identity` (skips the most expensive loop pass, the check of the ghost-number-1 poles in `D = 6`),
-`--cohomology`, `--schema v1|v2`, `--seed`, `--name`, `-q`. Exit status 0: finished and every check passed; 1: a check
-failed; 2: stopped with an error (anomaly, data outside a basis, unsupported order).
+`--cohomology`, `--schema v1|v2`, `--seed`, `--name`, `--loop-backend python|gammaloop`, `--gammaloop BINARY`
+(section "Loop back-ends"), `-q`. Exit status 0: finished and every check passed; 1: a check failed; 2: stopped with an
+error (anomaly, data outside a basis, unsupported order) or options refused before any computation.
+
+### Loop back-ends
+
+The graphs are evaluated by the loop back-end that `--loop-backend` (`RunOptions.loop_backend`) names:
+
+| name | back-end | state |
+|---|---|---|
+| `python` (default) | `loops.OneLoopBackend`, the package's own one-loop back-end | registered |
+| `gammaloop` | GammaLoop's UV forest through the command-line binary given by `--gammaloop BINARY` (`RunOptions.gammaloop`) | not yet registered: a run that names it is refused by that name (exit status 2) |
+
+A name works once a factory is registered under it (`driver.LOOP_BACKENDS`, `driver.register_loop_backend(name,
+factory)`, `factory(model, store, order, options) -> LoopBackend`, called once per order with the store of the lower
+orders). `--gammaloop` with a back-end other than `gammaloop` is refused as well. `--loop-backend python` writes the
+same files as no option; the step `graphs` of `run_report.json` names the back-end and its `cache_id` (the identity
+in the per-graph cache keys, so values of two back-ends never mix). Gate commands (stage E, from the package
+directory):
+
+```
+python -m pytest -q tests/test_loop_backend_options.py        # options, refusals, python = default byte for byte
+python -m hepkit_renorm sm_one_family --schema v2 -j 16 -q -o OUT_A --no-cache
+python -m hepkit_renorm sm_one_family --schema v2 -j 16 -q -o OUT_B --no-cache --loop-backend python
+# OUT_A and OUT_B: equal sm_one_family_{tree,renormalised,store,order_data}.json
+```
 
 Cost (one-family SM, 128 worker processes on a shared, fully loaded host, no cache): about 25 min, of which the
 pole identity (ghost-number-1 poles in `D = 6`) takes 17 min, `P N1` in `D = 4` (both embeddings of `i` and the
@@ -620,7 +644,8 @@ Import paths are `hepkit_renorm.<module>`; the names re-exported by `hepkit_reno
 - `generated_keys(written, model, fields, families, propagators, *, loops=1, order=None, insertions=0,
   tuples=None) -> {key: [Generated(particles, lines, symmetry_factor, sign, topology, determined)]}`: HepKIT's one- or
   l-loop 1PI diagrams on all component tuples (`component_tuples(written, fields)`) mapped to multiplet-level keys
-  through the reverse map. `generation_options(written, model, fields, *, loops, order, insertions)`: on a v1 file
+  through the reverse map. `generation_options(written, model, fields, *, loops, order, insertions)` (always
+  `threads=1`: one generator thread per call, whatever the number of worker processes): on a v1 file
   the workarounds of the generation scout (vertex bound from Euler, exact DELTA/SRC/CT orders, no internal sources);
   on a file in format version 2 only the declared semantics (`total_loop_order`, `role_counts`, split Lorentz
   spaces, the Wick sign in the class leg order), and every component diagram carries the generator's Wick sign and
@@ -656,8 +681,7 @@ Import paths are `hepkit_renorm.<module>`; the names re-exported by `hepkit_reno
 
 - Class data (units of `class_results`): `ClassData` protocol (`values(quantity, fields, fp, samples)`), quantities
   `POLE` (`N0`) and `BREAKING` (`P N1`); `FunctionalData(brst, counterterm=C, breaking=X, counterterm_variation=None)`
-  (golden data or symbolic results; also parametric), `LoopData(ClassComputer)` (values at one point: fix every
-  parameter), `CombinedData(default, {class: provider})`.
+  (golden data or symbolic results; also parametric), `CombinedData(default, {class: provider})`.
 - `OrderContext(model, order=1, brst=None, fixed=None (Feynman gauge), Q=None, N=None, singular=None, seed=0)`: bases
   (built on first use), fingerprinters per prime, sample blocks, supports.
 - `match_singular(ctx, data, dimensions=(6,)) -> SingularResult`: `coefficients` on the singular basis,
@@ -708,20 +732,24 @@ Import paths are `hepkit_renorm.<module>`; the names re-exported by `hepkit_reno
   -> LocalForm`: the data as a local functional on the elements, coefficients exact polynomials on their graded
   supports, reconstructed at one prime (both embeddings of `i` if complex) and confirmed at a further prime
   (`MatchingError` with the failing classes outside the span). `LocalForm.functional(ctx)`, `.nonzero()`.
-- `loops.evaluate_jobs([(prepared, fingerprinter, samples)], processes=N)`: the batch evaluator behind
-  `evaluate_graphs`; `parametric.interpolate_outputs` (one prime of `reconstruct`); `linalg.reconstruct_all`.
+- `backend.evaluate_jobs([(prepared, fingerprinter, samples)], processes=N)` (re-exported by `loops`): the batch
+  evaluator behind `evaluate_graphs`; `parametric.interpolate_outputs` (one prime of `reconstruct`);
+  `linalg.reconstruct_all`.
 
 ### driver
 
 - `renormalise(spec, RunOptions(...)) -> RunResult(model, brst, store, orders, contexts, written, report,
   loop_data)`; `RunOptions(output, order=1, cache=None, processes, normalisation="full", fermion_kinetic=False,
   fallback=True, pole_identity=True, cohomology=False, schema="v1", seed=0, name=None, mass_basis=False,
-  reference=None, log=None)`; `RunReport` (`steps`, `checks`, `results`, `outputs`, `status`, `passed`, `to_dict()`,
+  reference=None, loop_backend="python", gammaloop=None, log=None)`; loop back-ends: `LOOP_BACKEND_NAMES`,
+  `LOOP_BACKENDS`, `register_loop_backend(name, factory)`, `loop_backend_factory(options)`, `LoopBackendFactory`
+  (section "Loop back-ends"); `RunReport` (`steps`, `checks`, `results`, `outputs`, `status`, `passed`, `to_dict()`,
   `text()`, `summary()`); `Check`, `Step`; `missing_for_order(l)`, `OrderNotSupported`; `RunOptionsError` (options
   that cannot apply to the model, raised before any computation); `ReferenceRun.load(directory, model)` (a finished
   one-generation run of the same specification); `flavour_checks(model, store, order, breaking, reference=None, *,
   seed=0, dimensions=(4, 6)) -> (checks, summary)`; `resolve_model(spec)` (model, `.toml` file or built-in name);
-  `ORDER_DATA`. Command line: `python -m hepkit_renorm --help` (`--mass-basis`, `--reference DIR`).
+  `ORDER_DATA`. Command line: `python -m hepkit_renorm --help` (`--mass-basis`, `--reference DIR`, `--loop-backend`,
+  `--gammaloop`).
 - `flavour_checks` (module): `covariance(model, functional, *, dimension=4, samples=3, seed=3) -> FlavourCheck`,
   `diagonal_reduction(model, reference, functional, reference_functional, scalars, families, *, bosonic="sum" |
   "flavour", dimension=4, ...) -> FlavourCheck(classes, nonzero, failed, passed)`, `reference_mismatch(model,
@@ -732,7 +760,9 @@ Import paths are `hepkit_renorm.<module>`; the names re-exported by `hepkit_reno
   on the golden three-family run against stage A, default) and `tests/test_driver_flavour.py` (report formatting and
   refused options, default; `--runslow`: the toy end to end, the three-family SM end to end with the literature beta
   functions, the golden constants and store, the flavour structures and the mass basis; `HEPKIT_RENORM_SM3_RUN`
-  checks a finished run instead of running).
+  checks a finished run instead of running); `tests/test_loop_backend_options.py` (the loop-back-end options and
+  their refusals; chiral QED with `--loop-backend python` equal to the default byte for byte; a back-end registered
+  under `gammaloop` is the one the driver builds and names).
 
 ## Interfaces for the next modules
 
@@ -871,7 +901,7 @@ the loop cost is that of one family (module docstrings of `graphs`, section *Fla
   Laurent}` the flavour-blind sums; `GraphResult` gains `structure`, `identity_loops`, `blind` (one per piece).
   Cache keys: blind graph and blind samples (no matrices; matrices fixed in `values` enter conservatively); with one
   generation they are the stage A keys (frozen in `tests/test_flavour_loops.py`; a one-family driver run on a copy of
-  the stage A cache evaluates no graph and writes byte-identical files). `_samples_digest` includes per-sample
+  the stage A cache evaluates no graph and writes byte-identical files). `samples_digest` includes per-sample
   matrices if the samples carry any. `physical_samples` keeps the flavour data.
 - **loopdata**: `ResolvedLoopData` resolves and caches per flavour piece (supports of the flavour-blind graphs: the
   scalar support of a piece of structure degree `k` has weight `n - k`), contracts on the request's samples (`values`,
