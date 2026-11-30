@@ -12,11 +12,11 @@ use idenso::dirac::{BMHV, BmhvSpaces, GammaScheme, GammaSimplifySettings};
 use idenso::tensor::AlgebraSettings;
 use symbolica::atom::Symbol;
 
-use super::options_tests::{
-    BIS, DH, DIM, DOT, EDGE, GAMMA, METRIC, assert_equal, atom, by_vakint, compact, dummy, evaluate, line, opaque,
-    port, q, settings, spinor, tadpole,
-};
 use super::super::FactorizedVertex;
+use super::options_tests::{
+    BIS, DH, DIM, DOT, EDGE, GAMMA, METRIC, assert_equal, atom, by_vakint, compact, dummy,
+    evaluate, line, opaque, port, q, settings, spinor, tadpole,
+};
 use super::*;
 use crate::utils::vakint_macros::vk_symbol;
 
@@ -31,7 +31,11 @@ fn epsilon() -> Symbol {
 /// The algebra of the BMHV scheme with the full dimension of the values and
 /// the hatted dimension `dh`, spectators `Opaque`.
 fn bmhv() -> VacuumOptions {
-    let spaces = BmhvSpaces::new(FactorizedNumerator::default_dimension(), symbolica::symbol!(DH)).unwrap();
+    let spaces = BmhvSpaces::new(
+        FactorizedNumerator::default_dimension(),
+        symbolica::symbol!(DH),
+    )
+    .unwrap();
     VacuumOptions {
         algebra: Some(AlgebraSettings {
             gamma: Some(GammaSimplifySettings::canonical().with_scheme(GammaScheme::Bmhv(spaces))),
@@ -50,24 +54,41 @@ fn hat_dummy(k: usize) -> String {
 /// `PiHat(mink(D, a), mink(dh, y)) Q(e, mink(D, a))`: the hatted component of
 /// `Q(e)` with the index `hat`, embedded (full dummy `a`).
 fn hat_of(e: usize, a: usize, hat: &str) -> String {
-    format!("{}({},{hat})*{}", BMHV.hat.get_name(), dummy(DIM, a), q(e, &dummy(DIM, a)))
+    format!(
+        "{}({},{hat})*{}",
+        BMHV.hat.get_name(),
+        dummy(DIM, a),
+        q(e, &dummy(DIM, a))
+    )
 }
 
 /// `PiBar(mink(D, a), mink(4, x)) Q(e, mink(D, a))`.
 fn bar_of(e: usize, a: usize, bar: &str) -> String {
-    format!("{}({},{bar})*{}", BMHV.bar.get_name(), dummy(DIM, a), q(e, &dummy(DIM, a)))
+    format!(
+        "{}({},{bar})*{}",
+        BMHV.bar.get_name(),
+        dummy(DIM, a),
+        q(e, &dummy(DIM, a))
+    )
 }
 
 /// `lhat^2` of the loop momentum of edge 1 (full dummies `a`, `a + 1`, hatted `y`).
 fn hat_square(e: usize, a: usize, y: usize) -> String {
-    format!("{}*{}", hat_of(e, a, &hat_dummy(y)), hat_of(e, a + 1, &hat_dummy(y)))
+    format!(
+        "{}*{}",
+        hat_of(e, a, &hat_dummy(y)),
+        hat_of(e, a + 1, &hat_dummy(y))
+    )
 }
 
 /// The conventional value (default options) of the tadpole with `numerator`.
 fn conventional(numerator: &str, power: i64) -> Atom {
-    evaluate(&tadpole("conventional", power, numerator, &[]), &VacuumOptions::default())
-        .unwrap()
-        .value
+    evaluate(
+        &tadpole("conventional", power, numerator, &[]),
+        &VacuumOptions::default(),
+    )
+    .unwrap()
+    .value
 }
 
 /// The value of `factor` on the tadpole of power `power` with open `ports`, under BMHV.
@@ -135,14 +156,25 @@ fn t5_the_hatted_one_loop_child_piece_by_piece() {
     let lk = format!("{DOT}({},{})", compact(1, DIM), compact(K, DIM));
     let kk = format!("{DOT}({},{})", compact(K, DIM), compact(K, DIM));
     let ll = format!("{DOT}({},{})", compact(1, DIM), compact(1, DIM));
-    let lhatkhat = format!("{}*{}", hat_of(1, 3, &hat_dummy(102)), q(K, &hat_dummy(102)));
+    let lhatkhat = format!(
+        "{}*{}",
+        hat_of(1, 3, &hat_dummy(102)),
+        q(K, &hat_dummy(102))
+    );
     let khat2 = format!("{DOT}({},{})", compact(K, DH), compact(K, DH));
     let (dh, m2, d_f, d_h) = (dh(), atom("muvsq"), k_square(), khat_square());
     let calibration = conventional("1", 2);
 
     // (label, factor, power, exact value, pole ratio to int 1/P^2, weight in the toy)
     let pieces = [
-        ("T1", lhat2.clone(), 2, &dh * conventional(&format!("{ll}/{DIM}"), 2), &m2 * &dh / Atom::num(2), 1),
+        (
+            "T1",
+            lhat2.clone(),
+            2,
+            &dh * conventional(&format!("{ll}/{DIM}"), 2),
+            &m2 * &dh / Atom::num(2),
+            1,
+        ),
         ("T2", format!("{lhat2}*{lk}"), 3, Atom::Zero, Atom::Zero, -2),
         (
             "T3",
@@ -156,7 +188,8 @@ fn t5_the_hatted_one_loop_child_piece_by_piece() {
             "T4",
             format!("{lhat2}*({lk})^2"),
             4,
-            (&dh * &d_f + Atom::num(2) * &d_h) * conventional(&format!("({ll})^2/({DIM}*({DIM}+2))"), 4),
+            (&dh * &d_f + Atom::num(2) * &d_h)
+                * conventional(&format!("({ll})^2/({DIM}*({DIM}+2))"), 4),
             &d_h / Atom::num(12) + &d_f * &dh / Atom::num(24),
             4,
         ),
@@ -208,7 +241,14 @@ fn t6_open_split_ports_back_untouched() {
         q(7, &port(DH, 14)),
         q(8, &port("4", 15))
     );
-    let ports = [port(DIM, 10), port(DIM, 11), port(DH, 12), port(DH, 13), port(DH, 14), port("4", 15)];
+    let ports = [
+        port(DIM, 10),
+        port(DIM, 11),
+        port(DH, 12),
+        port(DH, 13),
+        port(DH, 14),
+        port("4", 15),
+    ];
     let got = by_bmhv("open split ports", 3, &factor, &ports);
     let spectators = atom(&format!(
         "{METRIC}({},{})*{}*{}",
@@ -232,8 +272,17 @@ fn t6_open_split_ports_back_untouched() {
     let factor = format!("{}*{}", hat_of(1, 1, &port(DH, 12)), q(1, &port(DIM, 10)));
     let got = by_bmhv("lhat^y l^b", 3, &factor, &[port(DH, 12), port(DIM, 10)]);
     let ll = format!("{DOT}({},{})", compact(1, DIM), compact(1, DIM));
-    let embedding = atom(&format!("{}({},{})", BMHV.hat.get_name(), port(DIM, 10), port(DH, 12)));
-    assert_equal("lhat^y l^b", &got, &(embedding * conventional(&format!("{ll}/{DIM}"), 3)));
+    let embedding = atom(&format!(
+        "{}({},{})",
+        BMHV.hat.get_name(),
+        port(DIM, 10),
+        port(DH, 12)
+    ));
+    assert_equal(
+        "lhat^y l^b",
+        &got,
+        &(embedding * conventional(&format!("{ll}/{DIM}"), 3)),
+    );
 }
 
 /// T7: the open word `gamma_mu gamma^mu` (full index) on `int 1/P^2` is
@@ -242,7 +291,11 @@ fn t6_open_split_ports_back_untouched() {
 fn t7_an_open_word_gamma_mu_gamma_mu() {
     let m = format!("{BIS}(4,{EDGE}(1,3))");
     let u = dummy(DIM, 1);
-    let factor = format!("{GAMMA}({},{m},{u})*{GAMMA}({m},{},{u})", spinor(20), spinor(21));
+    let factor = format!(
+        "{GAMMA}({},{m},{u})*{GAMMA}({m},{},{u})",
+        spinor(20),
+        spinor(21)
+    );
     let ports = [spinor(20), spinor(21)];
     let unit = atom(&format!("{METRIC}({},{})", spinor(20), spinor(21)));
     let calibration = conventional("1", 2);
@@ -261,7 +314,8 @@ fn t7_an_open_word_gamma_mu_gamma_mu() {
     );
     assert_zero(
         "conventional pole 4/eps",
-        &(coefficient(&conventional_word, -1) - Atom::num(4) * &unit * coefficient(&calibration, -1)),
+        &(coefficient(&conventional_word, -1)
+            - Atom::num(4) * &unit * coefficient(&calibration, -1)),
     );
 }
 
@@ -272,16 +326,27 @@ fn t7_an_open_word_gamma_mu_gamma_mu() {
 #[test]
 fn t8_barred_minus_hatted_and_a_closed_bosonic_trace() {
     let ll = format!("{DOT}({},{})", compact(1, DIM), compact(1, DIM));
-    let bar2 = format!("{}*{}", bar_of(1, 1, &dummy("4", 201)), bar_of(1, 2, &dummy("4", 201)));
+    let bar2 = format!(
+        "{}*{}",
+        bar_of(1, 1, &dummy("4", 201)),
+        bar_of(1, 2, &dummy("4", 201))
+    );
     let hat2 = hat_square(1, 3, 101);
     let calibration = conventional("1", 2);
 
-    let got = by_bmhv("kbar^2 - khat^2 + M^2", 3, &format!("{bar2}-{hat2}+muvsq"), &[]);
-    let expected = (Atom::num(4) - dh()) * conventional(&format!("{ll}/{DIM}"), 3) + conventional("muvsq", 3);
+    let got = by_bmhv(
+        "kbar^2 - khat^2 + M^2",
+        3,
+        &format!("{bar2}-{hat2}+muvsq"),
+        &[],
+    );
+    let expected =
+        (Atom::num(4) - dh()) * conventional(&format!("{ll}/{DIM}"), 3) + conventional("muvsq", 3);
     assert_equal("kbar^2 - khat^2 + M^2", &got, &expected);
     assert_zero(
         "pole (1 + eta/2)/eps",
-        &(coefficient(&got, -1) - (Atom::num(1) - dh() / Atom::num(4)) * coefficient(&calibration, -1)),
+        &(coefficient(&got, -1)
+            - (Atom::num(1) - dh() / Atom::num(4)) * coefficient(&calibration, -1)),
     );
 
     let trace = format!("{METRIC}({},{})", dummy(DIM, 5), dummy(DIM, 5));
@@ -298,7 +363,11 @@ fn t8_barred_minus_hatted_and_a_closed_bosonic_trace() {
 fn sunrise(label: &str, factor: &str) -> FactorizedNumerator {
     let mut v = tadpole(label, 1, factor, &[]);
     v.loop_edges = vec![Some(1), Some(2)];
-    v.edges = vec![line(1, 0, 1, &[1, 0], 1), line(2, 0, 1, &[0, 1], 1), line(3, 1, 0, &[1, 1], 1)];
+    v.edges = vec![
+        line(1, 0, 1, &[1, 0], 1),
+        line(2, 0, 1, &[0, 1], 1),
+        line(3, 1, 0, &[1, 1], 1),
+    ];
     v.vertices.push(FactorizedVertex {
         id: 1,
         rule: "test".into(),
@@ -323,10 +392,18 @@ fn t9_rank_four_averages_on_two_loops() {
         )
     };
     let hat_pair = |a: usize, y: usize| {
-        format!("{}*{}", component(BMHV.hat, a, &hat_dummy(y)), component(BMHV.hat, a + 1, &hat_dummy(y)))
+        format!(
+            "{}*{}",
+            component(BMHV.hat, a, &hat_dummy(y)),
+            component(BMHV.hat, a + 1, &hat_dummy(y))
+        )
     };
     let bar_pair = |a: usize, x: usize| {
-        format!("{}*{}", component(BMHV.bar, a, &dummy("4", x)), component(BMHV.bar, a + 1, &dummy("4", x)))
+        format!(
+            "{}*{}",
+            component(BMHV.bar, a, &dummy("4", x)),
+            component(BMHV.bar, a + 1, &dummy("4", x))
+        )
     };
     let v2 = format!(
         "({DOT}({a},{a})+4*{DOT}({a},{b})+4*{DOT}({b},{b}))",
@@ -335,14 +412,33 @@ fn t9_rank_four_averages_on_two_loops() {
     );
     let vakint = Vakint::new().unwrap();
     let value = |numerator: &str, options: &VacuumOptions| {
-        evaluate_factorized_vacuum_with(&vakint, &settings(), &sunrise("v", numerator), &Atom::num(1), options)
-            .unwrap_or_else(|e| panic!("{numerator}: {e}"))
-            .value
+        evaluate_factorized_vacuum_with(
+            &vakint,
+            &settings(),
+            &sunrise("v", numerator),
+            &Atom::num(1),
+            options,
+        )
+        .unwrap_or_else(|e| panic!("{numerator}: {e}"))
+        .value
     };
-    let average = value(&format!("{v2}^2/({DIM}*({DIM}+2))"), &VacuumOptions::default());
-    let got = value(&format!("{}*{}", hat_pair(1, 101), hat_pair(3, 102)), &bmhv());
-    assert_equal("(vhat^2)^2", &got, &(dh() * (dh() + Atom::num(2)) * &average));
-    let got = value(&format!("{}*{}", bar_pair(5, 201), hat_pair(7, 103)), &bmhv());
+    let average = value(
+        &format!("{v2}^2/({DIM}*({DIM}+2))"),
+        &VacuumOptions::default(),
+    );
+    let got = value(
+        &format!("{}*{}", hat_pair(1, 101), hat_pair(3, 102)),
+        &bmhv(),
+    );
+    assert_equal(
+        "(vhat^2)^2",
+        &got,
+        &(dh() * (dh() + Atom::num(2)) * &average),
+    );
+    let got = value(
+        &format!("{}*{}", bar_pair(5, 201), hat_pair(7, 103)),
+        &bmhv(),
+    );
     assert_equal("vbar^2 vhat^2", &got, &(Atom::num(4) * dh() * &average));
 }
 
@@ -359,25 +455,42 @@ fn t10_the_counterterm_of_a_two_loop_toy_graph() {
     const P: usize = 21;
     let kp = format!("{DOT}({},{})", compact(3, DIM), compact(P, DIM));
     // the parent: l (edge 1) and k (edge 3) from vertex 0 to 1, q = l + k (edge 2) back
-    let mut parent = tadpole("toy (a)", 1, &format!("2*({kp})^2*{}", hat_square(2, 1, 101)), &[]);
+    let mut parent = tadpole(
+        "toy (a)",
+        1,
+        &format!("2*({kp})^2*{}", hat_square(2, 1, 101)),
+        &[],
+    );
     parent.loop_edges = vec![Some(1), Some(3)];
-    parent.edges = vec![line(1, 0, 1, &[1, 0], 1), line(2, 1, 0, &[1, 1], 1), line(3, 0, 1, &[0, 1], 4)];
+    parent.edges = vec![
+        line(1, 0, 1, &[1, 0], 1),
+        line(2, 1, 0, &[1, 1], 1),
+        line(3, 0, 1, &[0, 1], 4),
+    ];
     parent.vertices.push(FactorizedVertex {
         id: 1,
         rule: "test".into(),
         factor: Atom::num(1),
     });
     let vakint = Vakint::new().unwrap();
-    let graph = evaluate_factorized_vacuum_with(&vakint, &settings(), &parent, &Atom::num(1), &bmhv())
-        .unwrap()
-        .value;
+    let graph =
+        evaluate_factorized_vacuum_with(&vakint, &settings(), &parent, &Atom::num(1), &bmhv())
+            .unwrap()
+            .value;
 
     // the subtraction on the reduced graph (the k line alone, edge 1 here):
     // Z(k) = -(kappa / eps) (khat^2/3 - dh k^2/12 + dh M^2/2), kappa the pole of int 1/P^2
     let kappa = coefficient(&conventional("1", 2), -1);
     let kp = format!("{DOT}({},{})", compact(1, DIM), compact(P, DIM));
     let kk = format!("{DOT}({},{})", compact(1, DIM), compact(1, DIM));
-    let reduced = |insertion: &str| by_bmhv("toy (a) reduced", 4, &format!("2*({kp})^2*{insertion}"), &[]);
+    let reduced = |insertion: &str| {
+        by_bmhv(
+            "toy (a) reduced",
+            4,
+            &format!("2*({kp})^2*{insertion}"),
+            &[],
+        )
+    };
     let eps = Atom::var(epsilon());
     let subtraction = -(&kappa / &eps)
         * (reduced(&hat_square(1, 1, 101)) / Atom::num(3) - dh() * reduced(&kk) / Atom::num(12)
@@ -392,11 +505,17 @@ fn t10_the_counterterm_of_a_two_loop_toy_graph() {
     let kappa2 = &kappa * &kappa;
     let expected = [
         (-2, &dh() * &pp / Atom::num(144) - &pph / Atom::num(36)),
-        (-1, Atom::num(-17) * dh() * &pp / Atom::num(864) + &pph / Atom::num(108)),
+        (
+            -1,
+            Atom::num(-17) * dh() * &pp / Atom::num(864) + &pph / Atom::num(108),
+        ),
     ];
     for (order, value) in expected {
         let got = coefficient(&total, order);
-        assert!(!got.to_canonical_string().contains("log"), "eps^{order}: {got}");
+        assert!(
+            !got.to_canonical_string().contains("log"),
+            "eps^{order}: {got}"
+        );
         assert_zero(&format!("toy (a) eps^{order}"), &(got - &kappa2 * value));
     }
 }
@@ -423,9 +542,15 @@ fn t10_a_hatted_three_loop_basketball() {
     };
     let vakint = Vakint::new().unwrap();
     let value = |factor: &str, options: &VacuumOptions| {
-        evaluate_factorized_vacuum_with(&vakint, &settings(), &basketball(factor), &Atom::num(1), options)
-            .unwrap_or_else(|e| panic!("{factor}: {e}"))
-            .value
+        evaluate_factorized_vacuum_with(
+            &vakint,
+            &settings(),
+            &basketball(factor),
+            &Atom::num(1),
+            options,
+        )
+        .unwrap_or_else(|e| panic!("{factor}: {e}"))
+        .value
     };
     let k2 = format!("{DOT}({},{})", compact(1, DIM), compact(1, DIM));
     let got = value(&hat_square(1, 1, 101), &bmhv());

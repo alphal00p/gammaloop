@@ -47,7 +47,10 @@ pub fn default_algebra(colour: bool) -> AlgebraSettings {
 /// [`contract_with_idenso`] with the caller's Idenso algebra, passed through
 /// unread (e.g. another gamma scheme): cook, `infer_indexed`,
 /// `simplify_algebra(settings)`, `to_dots`, uncook, `expand`.
-pub fn contract_with_idenso_settings(expression: &Atom, settings: &AlgebraSettings) -> Result<Atom> {
+pub fn contract_with_idenso_settings(
+    expression: &Atom,
+    settings: &AlgebraSettings,
+) -> Result<Atom> {
     let _step = crate::timing::contract();
     Ok(contract_with_algebra(expression, settings)?.expand())
 }

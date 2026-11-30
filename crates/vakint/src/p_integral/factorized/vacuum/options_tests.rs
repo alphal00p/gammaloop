@@ -8,7 +8,8 @@
 use std::collections::BTreeMap;
 
 use super::super::{
-    Expansion, ExpansionPattern, FactorLocation, FactorizedEdge, FactorizedVertex, LineKind, Prefactor,
+    Expansion, ExpansionPattern, FactorLocation, FactorizedEdge, FactorizedVertex, LineKind,
+    Prefactor,
 };
 use super::*;
 use crate::utils::vakint_macros::vk_parse;
@@ -73,7 +74,12 @@ pub(super) fn line(id: usize, s: usize, t: usize, momentum: &[i64], power: i64) 
 
 /// A one-loop tadpole (line 1 of power `power`) with the numerator `factor`
 /// on its vertex and the open slots `ports`.
-pub(super) fn tadpole(label: &str, power: i64, factor: &str, ports: &[String]) -> FactorizedNumerator {
+pub(super) fn tadpole(
+    label: &str,
+    power: i64,
+    factor: &str,
+    ports: &[String],
+) -> FactorizedNumerator {
     let mut ports = ports.iter().map(|p| atom(p)).collect::<Vec<_>>();
     ports.sort_by_key(|p| p.to_canonical_string());
     FactorizedNumerator {
@@ -120,7 +126,10 @@ pub(super) fn opaque() -> VacuumOptions {
     }
 }
 
-pub(super) fn evaluate(value: &FactorizedNumerator, options: &VacuumOptions) -> Result<VacuumValue> {
+pub(super) fn evaluate(
+    value: &FactorizedNumerator,
+    options: &VacuumOptions,
+) -> Result<VacuumValue> {
     let vakint = Vakint::new().unwrap();
     evaluate_factorized_vacuum_with(&vakint, &settings(), value, &Atom::num(1), options)
 }
@@ -129,7 +138,9 @@ pub(super) fn evaluate(value: &FactorizedNumerator, options: &VacuumOptions) -> 
 /// power `power`.
 pub(super) fn by_vakint(numerator: &str, power: i64) -> Atom {
     let vakint = Vakint::new().unwrap();
-    let input = atom(&format!("({numerator})*topo(prop(1,edge(0,0),k(1),muvsq,{power}))"));
+    let input = atom(&format!(
+        "({numerator})*topo(prop(1,edge(0,0),k(1),muvsq,{power}))"
+    ));
     vakint.evaluate(&settings(), input.as_view()).unwrap()
 }
 
@@ -151,7 +162,11 @@ fn a_loop_momentum_in_another_space_is_refused_under_every_policy() {
     for options in [VacuumOptions::default(), opaque()] {
         for (label, factor, ports) in [
             ("k_dh.k_dh", hat_square.clone(), vec![]),
-            ("k_dh^mu k^nu", hat_port.clone(), vec![port(DH, 10), port(DIM, 11)]),
+            (
+                "k_dh^mu k^nu",
+                hat_port.clone(),
+                vec![port(DH, 10), port(DIM, 11)],
+            ),
         ] {
             let error = evaluate(&tadpole(label, 3, &factor, &ports), &options)
                 .err()
@@ -182,8 +197,19 @@ fn objects_of_other_spaces() {
         q(7, &port(DH, 14)),
         q(8, &port("4", 15))
     );
-    let ports = [port(DIM, 10), port(DIM, 11), port(DH, 12), port(DH, 13), port(DH, 14), port("4", 15)];
-    let got = evaluate(&tadpole("open split ports", 3, &factor, &ports), &VacuumOptions::default()).unwrap();
+    let ports = [
+        port(DIM, 10),
+        port(DIM, 11),
+        port(DH, 12),
+        port(DH, 13),
+        port(DH, 14),
+        port("4", 15),
+    ];
+    let got = evaluate(
+        &tadpole("open split ports", 3, &factor, &ports),
+        &VacuumOptions::default(),
+    )
+    .unwrap();
     let spectators = atom(&format!(
         "{METRIC}({},{})*{}*{}",
         port(DH, 12),
@@ -192,11 +218,20 @@ fn objects_of_other_spaces() {
         q(8, &port("4", 15))
     ));
     let d_only = evaluate(
-        &tadpole("k^a k^b", 3, &format!("{}*{}", q(1, &port(DIM, 10)), q(1, &port(DIM, 11))), &[port(DIM, 10), port(DIM, 11)]),
+        &tadpole(
+            "k^a k^b",
+            3,
+            &format!("{}*{}", q(1, &port(DIM, 10)), q(1, &port(DIM, 11))),
+            &[port(DIM, 10), port(DIM, 11)],
+        ),
         &VacuumOptions::default(),
     )
     .unwrap();
-    assert_equal("open split ports", &got.value, &(spectators * &d_only.value));
+    assert_equal(
+        "open split ports",
+        &got.value,
+        &(spectators * &d_only.value),
+    );
 
     // an external scalar product in dh times k.k
     let factor = format!(
@@ -207,7 +242,10 @@ fn objects_of_other_spaces() {
         q(1, &dummy(DIM, 2))
     );
     let value = tadpole("p7.p8 (dh) k.k", 3, &factor, &[]);
-    let refused = evaluate(&value, &VacuumOptions::default()).err().unwrap().to_string();
+    let refused = evaluate(&value, &VacuumOptions::default())
+        .err()
+        .unwrap()
+        .to_string();
     assert!(refused.contains("outside the vacuum scope"), "{refused}");
     let got = evaluate(&value, &opaque()).unwrap();
     let hat_dot = atom(&format!("{DOT}({},{})", compact(7, DH), compact(8, DH)));
@@ -233,8 +271,16 @@ fn an_open_dirac_word_with_slashed_loop_momenta() {
         spinor(21),
         q(1, &w)
     );
-    let value = tadpole("open word", 3, &factor, &[spinor(20), spinor(21), a.clone()]);
-    let refused = evaluate(&value, &VacuumOptions::default()).err().unwrap().to_string();
+    let value = tadpole(
+        "open word",
+        3,
+        &factor,
+        &[spinor(20), spinor(21), a.clone()],
+    );
+    let refused = evaluate(&value, &VacuumOptions::default())
+        .err()
+        .unwrap()
+        .to_string();
     assert!(refused.contains("only Lorentz ports"), "{refused}");
     let got = evaluate(&value, &opaque()).unwrap();
     let word = atom(&format!("{GAMMA}({},{},{a})", spinor(20), spinor(21)));
@@ -260,7 +306,12 @@ fn an_open_word_with_a_slashed_external_momentum() {
         spinor(21),
         q(1, &w)
     );
-    let value = tadpole("open word with pslash", 3, &factor, &[spinor(20), spinor(21)]);
+    let value = tadpole(
+        "open word with pslash",
+        3,
+        &factor,
+        &[spinor(20), spinor(21)],
+    );
     let got = evaluate(&value, &opaque()).unwrap();
     let eps = crate::utils::vakint_macros::vk_symbol!(&settings().epsilon_symbol);
     let mut cast_left = false;
@@ -272,11 +323,24 @@ fn an_open_word_with_a_slashed_external_momentum() {
         }
         !cast_left
     });
-    assert!(!cast_left, "a representation in 4 - 2 eps is left: {}", got.value);
-    let slash = atom(&format!("{GAMMA}({},{},{})", spinor(20), spinor(21), compact(30, DIM)));
+    assert!(
+        !cast_left,
+        "a representation in 4 - 2 eps is left: {}",
+        got.value
+    );
+    let slash = atom(&format!(
+        "{GAMMA}({},{},{})",
+        spinor(20),
+        spinor(21),
+        compact(30, DIM)
+    ));
     let reference = slash * by_vakint("(2-(4-2*ε))/(4-2*ε)*dot(k(1),k(1))", 3);
     let reduce = |x: &Atom| super::super::contract_with_idenso(x, false).unwrap();
-    assert_equal("open word with pslash", &reduce(&got.value), &reduce(&reference));
+    assert_equal(
+        "open word with pslash",
+        &reduce(&got.value),
+        &reduce(&reference),
+    );
 }
 
 /// Rule P4: colour rides along. `f(c20, x, y) f(c21, x, y) k^a k^b` with open
@@ -304,8 +368,11 @@ fn colour_rides_along() {
     let value = tadpole("colour", 3, &format!("{colour}*{lorentz}"), &ports);
     assert!(evaluate(&value, &VacuumOptions::default()).is_err());
     let got = evaluate(&value, &opaque()).unwrap();
-    let d_only = evaluate(&tadpole("k^a k^b", 3, &lorentz, &[port(DIM, 10), port(DIM, 11)]), &VacuumOptions::default())
-        .unwrap();
+    let d_only = evaluate(
+        &tadpole("k^a k^b", 3, &lorentz, &[port(DIM, 10), port(DIM, 11)]),
+        &VacuumOptions::default(),
+    )
+    .unwrap();
     let reduce = |x: &Atom| super::super::contract_with_idenso(x, true).unwrap();
     assert_equal(
         "colour",
@@ -332,8 +399,16 @@ fn external_invariants_without_a_port_in_both_notations() {
         let mut s = settings();
         s.use_dot_product_notation = dots;
         let got = evaluate_factorized_vacuum(&vakint, &s, &value, &Atom::num(1)).unwrap();
-        assert!(!got.value.contains_symbol(S.p), "dots={dots}: {}", got.value);
-        assert!(got.value.to_canonical_string().contains("dot("), "dots={dots}: {}", got.value);
+        assert!(
+            !got.value.contains_symbol(S.p),
+            "dots={dots}: {}",
+            got.value
+        );
+        assert!(
+            got.value.to_canonical_string().contains("dot("),
+            "dots={dots}: {}",
+            got.value
+        );
         values.push(got.value);
     }
     assert_equal("both notations", &values[0], &values[1]);
@@ -344,7 +419,16 @@ fn external_invariants_without_a_port_in_both_notations() {
 #[test]
 fn lines_are_numbered_one_to_n() {
     let sunrise = |ids: [usize; 3]| {
-        let mut v = tadpole("sunrise", 1, &format!("{}*{}", q(ids[0], &dummy(DIM, 1)), q(ids[1], &dummy(DIM, 1))), &[]);
+        let mut v = tadpole(
+            "sunrise",
+            1,
+            &format!(
+                "{}*{}",
+                q(ids[0], &dummy(DIM, 1)),
+                q(ids[1], &dummy(DIM, 1))
+            ),
+            &[],
+        );
         v.loop_edges = vec![Some(ids[0]), Some(ids[1])];
         v.edges = vec![
             line(ids[0], 0, 1, &[1, 0], 1),
@@ -382,7 +466,11 @@ fn lines_are_numbered_one_to_n() {
 fn an_expansion_equals_its_patterns() {
     let (a, b) = (port(DIM, 10), port(DIM, 11));
     let n0 = format!("{}*{}", q(1, &a), q(1, &b));
-    let n1 = format!("{METRIC}({a},{b})*{}*{}", q(1, &dummy(DIM, 1)), q(1, &dummy(DIM, 1)));
+    let n1 = format!(
+        "{METRIC}({a},{b})*{}*{}",
+        q(1, &dummy(DIM, 1)),
+        q(1, &dummy(DIM, 1))
+    );
     let k2 = format!("{DOT}({},{})", compact(1, DIM), compact(1, DIM));
     // an external vector that only a coefficient carries
     let p2 = format!("{DOT}({},{})", compact(20, DIM), compact(20, DIM));
@@ -394,7 +482,9 @@ fn an_expansion_equals_its_patterns() {
     let expansion = Expansion {
         tags: tags.to_vec(),
         locations: vec![FactorLocation::Vertex(0)],
-        numerator: atom(&format!("vacuum_options_test::tau1*{n0}+vacuum_options_test::tau2*{n1}")),
+        numerator: atom(&format!(
+            "vacuum_options_test::tau1*{n0}+vacuum_options_test::tau2*{n1}"
+        )),
         blocks: vec![Atom::var(tags[0]), Atom::var(tags[1])],
         patterns: vec![
             ExpansionPattern {
@@ -418,9 +508,20 @@ fn an_expansion_equals_its_patterns() {
             &options,
         )
         .unwrap();
-        let first = tadpole("pattern 0", 1, &format!("{n0}+muvsq*{n1}"), &[a.clone(), b.clone()]);
-        let second = tadpole("pattern 1", 3, &format!("{p2}*{n0}+{k2}*{n1}"), &[a.clone(), b.clone()]);
-        let reference = evaluate(&first, &options).unwrap().value + evaluate(&second, &options).unwrap().value;
+        let first = tadpole(
+            "pattern 0",
+            1,
+            &format!("{n0}+muvsq*{n1}"),
+            &[a.clone(), b.clone()],
+        );
+        let second = tadpole(
+            "pattern 1",
+            3,
+            &format!("{p2}*{n0}+{k2}*{n1}"),
+            &[a.clone(), b.clone()],
+        );
+        let reference =
+            evaluate(&first, &options).unwrap().value + evaluate(&second, &options).unwrap().value;
         assert_equal("expansion", &got.value, &reference);
     }
 }

@@ -148,10 +148,20 @@ fn assert_defaults_identical(
     value: &FactorizedNumerator,
     got: &VacuumValue,
 ) {
-    let with = evaluate_factorized_vacuum_with(vakint, settings, value, &Atom::num(1), &VacuumOptions::default())
-        .unwrap_or_else(|e| panic!("{}: with defaults: {e}", value.label));
+    let with = evaluate_factorized_vacuum_with(
+        vakint,
+        settings,
+        value,
+        &Atom::num(1),
+        &VacuumOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("{}: with defaults: {e}", value.label));
     assert_eq!(with.value, got.value, "{}: value", value.label);
-    assert_eq!(with.vakint_value, got.vakint_value, "{}: vakint value", value.label);
+    assert_eq!(
+        with.vakint_value, got.vakint_value,
+        "{}: vakint value",
+        value.label
+    );
     assert_eq!(with.input, got.input, "{}: integrand", value.label);
 }
 

@@ -66,7 +66,10 @@ pub(super) fn is_loop_edge(value: &FactorizedNumerator, id: i64) -> bool {
 /// LIMIT 4d, under every policy: the first loop momentum `Q(e, mink(d', ..))`
 /// (in a slot or a compact scalar product) with `d'` not the value's
 /// dimension, as a refusal naming it.
-pub(super) fn check_foreign_loop_momenta(value: &FactorizedNumerator, contracted: &Atom) -> Result<()> {
+pub(super) fn check_foreign_loop_momenta(
+    value: &FactorizedNumerator,
+    contracted: &Atom,
+) -> Result<()> {
     let mut found = None;
     contracted.as_view().visitor(&mut |part| {
         if found.is_some() {
@@ -105,7 +108,9 @@ pub(super) fn embed_loop_momenta(
     contracted: &Atom,
     algebra: Option<&idenso::tensor::AlgebraSettings>,
 ) -> Result<Atom> {
-    let Some(idenso::dirac::GammaScheme::Bmhv(spaces)) = algebra.and_then(|a| a.gamma).map(|g| g.scheme) else {
+    let Some(idenso::dirac::GammaScheme::Bmhv(spaces)) =
+        algebra.and_then(|a| a.gamma).map(|g| g.scheme)
+    else {
         return Ok(contracted.clone());
     };
     if spaces.full() != value.dimension {
@@ -216,8 +221,12 @@ pub(super) fn unslash_loop_momenta(value: &FactorizedNumerator, expression: &Ato
         other => vec![other],
     };
     let is_dot = |f: AtomView<'_>| match f {
-        AtomView::Fun(g) => g.get_symbol().get_name() == names::DOT || g.get_symbol() == SPENSO_TAG.dot,
-        AtomView::Pow(p) => matches!(p.get_base_exp().0, AtomView::Fun(g) if g.get_symbol().get_name() == names::DOT || g.get_symbol() == SPENSO_TAG.dot),
+        AtomView::Fun(g) => {
+            g.get_symbol().get_name() == names::DOT || g.get_symbol() == SPENSO_TAG.dot
+        }
+        AtomView::Pow(p) => {
+            matches!(p.get_base_exp().0, AtomView::Fun(g) if g.get_symbol().get_name() == names::DOT || g.get_symbol() == SPENSO_TAG.dot)
+        }
         _ => false,
     };
     let mut rebuilt = Vec::with_capacity(terms.len());
@@ -234,7 +243,9 @@ pub(super) fn unslash_loop_momenta(value: &FactorizedNumerator, expression: &Ato
             }
             let vectors = std::cell::RefCell::new(Vec::<Atom>::new());
             let replaced = factor.to_owned().replace_map(|part, _, out| {
-                let Some((edge, rep)) = super::momentum_parts(part) else { return };
+                let Some((edge, rep)) = super::momentum_parts(part) else {
+                    return;
+                };
                 if !(rep == function!(mink, d.clone()).as_view() && is_loop_edge(value, edge)) {
                     return;
                 }
@@ -437,7 +448,9 @@ pub(super) fn finish_open_words(
     };
     // the integration's cast back to D, inside slots only; a raw port index
     // inside a slot is the port's slot
-    let is_cast = |dim: Option<AtomView<'_>>| dim.is_some_and(|dim| (dim.to_owned() - &cast).expand().is_zero());
+    let is_cast = |dim: Option<AtomView<'_>>| {
+        dim.is_some_and(|dim| (dim.to_owned() - &cast).expand().is_zero())
+    };
     let restored = caller.replace_map(|part, _, out| {
         let AtomView::Fun(f) = part else { return };
         if f.get_symbol().get_name() != names::MINK {
@@ -471,12 +484,17 @@ pub(super) fn finish_open_words(
     if let Some(detail) = failure.take() {
         return Err(error(detail));
     }
-    let closed = super::super::oracle::contract_with_idenso_settings(&spenso, algebra).map_err(|e| {
-        error(format!(
-            "the open words after the integration: {e}: {}",
-            spenso.to_canonical_string().chars().take(4000).collect::<String>()
-        ))
-    })?;
+    let closed =
+        super::super::oracle::contract_with_idenso_settings(&spenso, algebra).map_err(|e| {
+            error(format!(
+                "the open words after the integration: {e}: {}",
+                spenso
+                    .to_canonical_string()
+                    .chars()
+                    .take(4000)
+                    .collect::<String>()
+            ))
+        })?;
     if !closed.contains_symbol(value.dimension) {
         return Ok(closed);
     }
@@ -523,7 +541,9 @@ fn epsilon_power(term: AtomView<'_>, epsilon: Symbol) -> i64 {
         match factor {
             AtomView::Var(v) if v.get_symbol() == epsilon => 1,
             AtomView::Pow(p) => match p.get_base_exp() {
-                (AtomView::Var(v), exponent) if v.get_symbol() == epsilon => i64::try_from(exponent).unwrap_or(0),
+                (AtomView::Var(v), exponent) if v.get_symbol() == epsilon => {
+                    i64::try_from(exponent).unwrap_or(0)
+                }
                 _ => 0,
             },
             _ => 0,
@@ -544,7 +564,10 @@ pub(super) fn close_external_pairs(
     is_port: &dyn Fn(AtomView<'_>) -> bool,
     vector: &dyn Fn(AtomView<'_>) -> Option<Atom>,
 ) -> Atom {
-    fn external(view: AtomView<'_>, is_port: &dyn Fn(AtomView<'_>) -> bool) -> Option<(Atom, Atom)> {
+    fn external(
+        view: AtomView<'_>,
+        is_port: &dyn Fn(AtomView<'_>) -> bool,
+    ) -> Option<(Atom, Atom)> {
         match view {
             AtomView::Fun(f) if f.get_symbol() == S.p && f.get_nargs() == 2 => {
                 let mut args = f.iter();
@@ -561,11 +584,18 @@ pub(super) fn close_external_pairs(
         vector: &dyn Fn(AtomView<'_>) -> Option<Atom>,
     ) -> Atom {
         let dot = |a: &Atom, b: &Atom| -> Option<Atom> {
-            Some(function!(SPENSO_TAG.dot, vector(a.as_view())?, vector(b.as_view())?))
+            Some(function!(
+                SPENSO_TAG.dot,
+                vector(a.as_view())?,
+                vector(b.as_view())?
+            ))
         };
         match view {
             AtomView::Add(sum) => {
-                let terms = sum.iter().map(|t| close(t, is_port, vector)).collect::<Vec<_>>();
+                let terms = sum
+                    .iter()
+                    .map(|t| close(t, is_port, vector))
+                    .collect::<Vec<_>>();
                 Atom::add_many(terms.iter())
             }
             AtomView::Pow(p) => {

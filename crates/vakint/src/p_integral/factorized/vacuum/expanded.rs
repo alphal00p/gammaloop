@@ -20,8 +20,8 @@ use symbolica::atom::{Atom, AtomCore};
 use super::super::{Expansion, FactorLocation, FactorizedKind, FactorizedNumerator, Result};
 use super::{
     SpectatorPolicy, VacuumBackend, VacuumOptions, VacuumValue, distributed_lorentz_monomials,
-    error, map_to_vakint_vacuum_with, merge_equal_momenta, spectators, to_caller_notation, vacuum_backend,
-    vacuum_lines, vacuum_topology_numbered, validate_vacuum_with,
+    error, map_to_vakint_vacuum_with, merge_equal_momenta, spectators, to_caller_notation,
+    vacuum_backend, vacuum_lines, vacuum_topology_numbered, validate_vacuum_with,
 };
 use crate::symbols::S;
 use crate::utils::vakint_macros::vk_symbol;
@@ -39,7 +39,9 @@ pub fn evaluate_factorized_vacuum_expanded(
     options: &VacuumOptions,
 ) -> Result<VacuumValue> {
     if value.kind != FactorizedKind::Direct {
-        return Err(error("an expansion on the vacuum entry needs the direct kind"));
+        return Err(error(
+            "an expansion on the vacuum entry needs the direct kind",
+        ));
     }
     if super::super::is_marked(value) {
         super::super::check_master_modes(settings)?;
@@ -100,12 +102,17 @@ pub fn evaluate_factorized_vacuum_expanded(
         None => super::super::contract_with_idenso(&network, false)?,
         Some(algebra) => super::super::oracle::contract_with_idenso_settings(&network, algebra)?,
     };
-    let contracted = spectators::embed_loop_momenta(value_for_notation, &contracted, options.algebra.as_ref())?;
+    let contracted =
+        spectators::embed_loop_momenta(value_for_notation, &contracted, options.algebra.as_ref())?;
     let contract_seconds = started.elapsed().as_secs_f64();
     let mapped = map_to_vakint_vacuum_with(value_for_notation, &contracted, options.spectators)?;
 
     // split by tag monomial
-    let tags = expansion.tags.iter().map(|t| Atom::var(*t)).collect::<Vec<_>>();
+    let tags = expansion
+        .tags
+        .iter()
+        .map(|t| Atom::var(*t))
+        .collect::<Vec<_>>();
     let mut blocks = vec![Atom::Zero; expansion.blocks.len()];
     for (monomial, coefficient) in mapped.coefficient_list::<i16>(&tags) {
         if coefficient.is_zero() {
@@ -131,17 +138,23 @@ pub fn evaluate_factorized_vacuum_expanded(
             }
         }
         let lines = vacuum_lines(&raised);
-        if !matches!(vacuum_backend(&lines, value.loops())?, VacuumBackend::Family) {
+        if !matches!(
+            vacuum_backend(&lines, value.loops())?,
+            VacuumBackend::Family
+        ) {
             return Err(error(format!(
                 "expansion pattern {n}: not every line massive with the one mass (the patterns of the vacuum entry use vakint's families only)"
             )));
         }
         let mut numerator = Atom::Zero;
         for (b, coefficient) in &pattern.terms {
-            let coefficient = map_to_vakint_vacuum_with(value_for_notation, coefficient, options.spectators)?;
+            let coefficient =
+                map_to_vakint_vacuum_with(value_for_notation, coefficient, options.spectators)?;
             numerator += coefficient * &blocks[*b];
         }
-        integrand += numerator * S.topo.call(vacuum_topology_numbered(&merge_equal_momenta(&lines)));
+        integrand += numerator
+            * S.topo
+                .call(vacuum_topology_numbered(&merge_equal_momenta(&lines)));
     }
     let mut shield = spectators::Shield::default();
     let integrand = match options.spectators {
