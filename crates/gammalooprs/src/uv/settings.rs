@@ -12,6 +12,7 @@ use crate::utils::{
         show_defaults_helper,
     },
 };
+use crate::uv::lorentz::UvLorentzScheme;
 use bincode_trait_derive::{Decode, Encode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -632,6 +633,9 @@ pub struct UVgenerationSettings {
     /// Vakint backend configuration for integrated ultraviolet counterterms.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub vakint: VakintSettings,
+    /// Lorentz and Dirac scheme of the forest; see [`UvLorentzScheme`].
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub lorentz_scheme: UvLorentzScheme,
 }
 
 impl Default for UVgenerationSettings {
@@ -647,6 +651,7 @@ impl Default for UVgenerationSettings {
             keep_marker: true,
             renormalization_prescription: RenormalizationPrescriptionSettings::default(),
             vakint: VakintSettings::default(),
+            lorentz_scheme: UvLorentzScheme::default(),
         }
     }
 }

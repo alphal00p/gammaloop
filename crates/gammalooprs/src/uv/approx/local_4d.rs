@@ -5,8 +5,7 @@ use eyre::eyre;
 use gammaloop_tracing_filter::debug_instrument;
 use idenso::{
     CookMode, CookSettings,
-    dirac::GammaSimplifySettings,
-    tensor::{AlgebraContraction, AlgebraSettings, SymbolicTensor},
+    tensor::{AlgebraSettings, SymbolicTensor},
 };
 
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike};
@@ -21,6 +20,7 @@ use crate::{
     uv::{
         ApproximationType, UltravioletGraph,
         approx::{ForestNodeLike, Rooted, UVCtx, integrated::IntegratedCts},
+        lorentz::LorentzCtx,
         marker::{UvMarker, UvOperation},
     },
 };
@@ -227,12 +227,13 @@ fn grow<S: super::ForestNodeLike>(
     let n_loops = graph.n_loops(current.subgraph());
 
     let numerator_stage = StageSpan::new("gamma.local.feynman_numerator");
-    let mut t_arg = ctx
-        .graph
-        .numerator(&reduced, given.subgraph())
-        .to_d_dim(GS.dim)
-        .get_single_atom()
-        .unwrap();
+    let lorentz = LorentzCtx::new(ctx.settings, ctx.model)?;
+    let mut t_arg = lorentz.numerator_dimensions(
+        ctx.graph
+            .numerator(&reduced, given.subgraph())
+            .get_single_atom()
+            .unwrap(),
+    );
     drop(numerator_stage);
 
     let denominator_stage = StageSpan::new("gamma.local.feynman_denominator");
@@ -252,16 +253,13 @@ fn local_cooking() -> CookSettings {
 }
 
 /// Fill in and contract a tensor product to dot products, keeping
-/// factorization, with gamma-matrix and epsilon-tensor simplification.
-fn contract_to_dots(expression: &Atom) -> Result<Atom> {
+/// factorization, with the local algebra of the Lorentz scheme
+/// ([`LorentzCtx::local_algebra`]: gamma-matrix and epsilon-tensor
+/// simplification in the conventional scheme).
+fn contract_to_dots(expression: &Atom, algebra: &AlgebraSettings) -> Result<Atom> {
     let cooking = local_cooking();
     let contracted = SymbolicTensor::infer_indexed(cooking.try_cook(expression.as_view())?)?
-        .simplify_algebra(&AlgebraSettings {
-            gamma: Some(GammaSimplifySettings::default()),
-            epsilon: true,
-            contract: AlgebraContraction::Dots,
-            ..Default::default()
-        })?;
+        .simplify_algebra(algebra)?;
     Ok(cooking.uncook(contracted.expression().as_view()))
 }
 
@@ -290,7 +288,7 @@ fn integer_exponent(exponent: &Rational) -> Option<i64> {
 ///
 /// Returns `None` when the expansion is not an integer power series or would
 /// need more than [`MAX_TRUNCATED_NETWORKS`] products.
-fn contract_truncated(rescaled: &Atom) -> Result<Option<Atom>> {
+fn contract_truncated(rescaled: &Atom, algebra: &AlgebraSettings) -> Result<Option<Atom>> {
     let _stage = StageSpan::new("gamma.local.truncated_contraction");
     let factors: Vec<Atom> = match rescaled.as_view() {
         AtomView::Mul(product) => product.iter().map(|factor| factor.to_owned()).collect(),
@@ -365,7 +363,7 @@ fn contract_truncated(rescaled: &Atom) -> Result<Option<Atom>> {
 
     let mut contracted = Atom::Zero;
     for (_, network) in &networks {
-        contracted += contract_to_dots(network)?;
+        contracted += contract_to_dots(network, algebra)?;
     }
     Ok(Some(scalars * contracted))
 }
@@ -381,12 +379,13 @@ fn t<S: super::ForestNodeLike>(
     given: &S,
 ) -> Result<Local4dCts> {
     let _stage = StageSpan::new("gamma.local.taylor");
-    let _ = (ctx, current, given);
+    let _ = (current, given);
+    let algebra = LorentzCtx::new(ctx.settings, ctx.model)?.local_algebra();
 
     let contraction_stage = StageSpan::new("gamma.local.contraction");
-    let contracted = match contract_truncated(rescaled)? {
+    let contracted = match contract_truncated(rescaled, &algebra)? {
         Some(contracted) => contracted,
-        None => contract_to_dots(rescaled)?,
+        None => contract_to_dots(rescaled, &algebra)?,
     };
     drop(contraction_stage);
 
@@ -406,12 +405,7 @@ fn t<S: super::ForestNodeLike>(
     let algebra_stage = StageSpan::new("gamma.local.gamma_metric_algebra");
     let cooking = local_cooking();
     let simplified = SymbolicTensor::infer_indexed(cooking.try_cook(evalutated.as_view())?)?
-        .simplify_algebra(&AlgebraSettings {
-            gamma: Some(GammaSimplifySettings::default()),
-            epsilon: true,
-            contract: AlgebraContraction::Dots,
-            ..Default::default()
-        })?
+        .simplify_algebra(&algebra)?
         .to_dots()?;
     let dotted = cooking.uncook(simplified.expression().as_view());
     drop(algebra_stage);
@@ -489,7 +483,9 @@ mod tests {
         GenerationFilter, GenerationOptions, NumeratorGrouping, Process, VertexSelector,
     };
 
-    use idenso::{color::ColorSimplifySettings, tensor::ContractSettings};
+    use idenso::{
+        color::ColorSimplifySettings, dirac::GammaSimplifySettings, tensor::ContractSettings,
+    };
 
     use crate::{
         feyngen::feynkit::FeynmanDiagramGammaLoopExt,
