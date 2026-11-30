@@ -6,7 +6,7 @@ samples, and sums them (report 02_method sec:m-algorithm steps 2-4 and 7-8)::
 
     T Gamma_{Phi_1..Phi_n}^(l)  =  (i/(16 pi^2))^L  sum_{r, k}  c[r, k]  eta^r / eps^k  + ...
 
-``c[r, k]`` is a value on every sample (:class:`~hepkit_renorm.loops.Laurent`). At one loop the two numbers the
+``c[r, k]`` is a value on every sample (:class:`~hepkit_renorm.laurent.Laurent`). At one loop the two numbers the
 recipe needs are
 
 * ``N0 = c[0, 1]`` (every class): the pole. At ghost number zero it equals ``-16 pi^2 eps V_{deltaS}`` (the vertex
@@ -55,8 +55,9 @@ The value of one graph on one set of samples is stored as a JSON file under a di
 by a SHA-256 key of everything it depends on: the graph record (vertex functions, ends, dimensions and orders,
 propagators, symmetry factor), the back-end, the prime, the dimension, the embedding of ``i``, the parameter values
 and the sample arrays (with flavour: the per-sample flavour matrices, if the samples carry any). A changed rule or
-sample gives a new key. The back-end's code enters only through its class name and :data:`CACHE_VERSION`, which
-must be bumped when a back-end changes its values. With flavour the cached values are those of the flavour-blind
+sample gives a new key. The back-end's code enters only through its
+:attr:`~hepkit_renorm.backend.LoopBackend.cache_id` (default: its class name) and :data:`CACHE_VERSION`, one of
+which must change when a back-end changes its values. With flavour the cached values are those of the flavour-blind
 graphs on the flavour-blind samples, which carry no flavour matrices: they do not depend on the matrices (nor on
 the structure of the piece, which multiplies them afterwards), so a cache stays valid for any per-sample matrices;
 matrices fixed in the fingerprinter's values enter the key (conservatively). Without flavour the keys are those of
@@ -76,16 +77,26 @@ from pathlib import Path
 
 import numpy as np
 
-from .classes import _spinor_chirality
+from .backend import LoopBackend
+from .classes import spinor_chirality
 from .diagrams import Enumeration, VertexFamily, enumerate_graphs, graph_propagators, store_families
 from .fingerprint import Fingerprinter, Samples
 from .flavour import FlavourAlgebra, Structure, flavour_blind, flavour_role, structure_values
 from .graphs import NO_FLAVOUR, ExternalEnd, FlavourPiece, GraphPropagator, GraphRecord, flavour_pieces
-from .loops import Laurent, LoopBackend, OneLoopBackend, evaluate_graphs
+from .laurent import Laurent
+from .loops import OneLoopBackend, evaluate_graphs
 from .spec import Model
 from .store import OrderStore
 
-__all__ = ["ClassComputer", "ClassResult", "FlavourContraction", "GraphResult", "ResultCache", "physical_samples"]
+__all__ = [
+    "ClassComputer",
+    "ClassResult",
+    "FlavourContraction",
+    "GraphResult",
+    "ResultCache",
+    "physical_samples",
+    "samples_digest",
+]
 
 CACHE_VERSION = "1"
 """Version of the cache layout and of the key; bumped whenever a value could change for an unchanged key."""
@@ -105,7 +116,7 @@ def physical_samples(fp: Fingerprinter, samples: Samples) -> Samples:
         out = pol
         for axis, slot in enumerate(fi.slots, start=1):
             if slot.space.kind == "spinor":
-                m = proj[_spinor_chirality(fp.model, fi)]
+                m = proj[spinor_chirality(fp.model, fi)]
                 moved = np.moveaxis(out.astype(object), axis, -1)
                 out = np.moveaxis(moved.dot(m.T) % p, -1, axis).astype(np.int64)
         pols.append(out)
@@ -271,7 +282,9 @@ def graph_digest(graph: GraphRecord) -> str:
     return "\n".join(parts)
 
 
-def _samples_digest(fp: Fingerprinter, samples: Samples) -> str:
+def samples_digest(fp: Fingerprinter, samples: Samples) -> str:
+    """SHA-256 of everything the samples' values depend on besides the graph (module docstring, cache): model, prime,
+    dimension, embedding of ``i``, parameter values, momenta, polarisations and per-sample flavour matrices."""
     h = hashlib.sha256()
     h.update(
         repr(
@@ -281,7 +294,7 @@ def _samples_digest(fp: Fingerprinter, samples: Samples) -> str:
                 fp.dimension,
                 fp.rep.i_sign,
                 sorted(
-                    (k, np.asarray(v).tolist() if isinstance(v, np.ndarray) else int(v)) for k, v in fp._values.items()
+                    (k, np.asarray(v).tolist() if isinstance(v, np.ndarray) else int(v)) for k, v in fp.values.items()
                 ),
             )
         ).encode()
@@ -308,7 +321,7 @@ class ResultCache:
     @staticmethod
     def key(graph: GraphRecord, backend: LoopBackend, fp: Fingerprinter, samples: Samples) -> str:
         h = hashlib.sha256()
-        for part in (CACHE_VERSION, type(backend).__qualname__, graph_digest(graph), _samples_digest(fp, samples)):
+        for part in (CACHE_VERSION, backend.cache_id, graph_digest(graph), samples_digest(fp, samples)):
             h.update(part.encode())
             h.update(b"\0")
         return h.hexdigest()
@@ -426,7 +439,9 @@ class ClassComputer:
                     continue
             todo.append(k)
         if todo:
-            prepared = [self.backend.prepare(pieces[k][1].graph, self.model) for k in todo]
+            prepared = self.backend.prepare_many(
+                [pieces[k][1].graph for k in todo], self.model, processes=self.processes
+            )
             for k, lau in zip(
                 todo,
                 evaluate_graphs(prepared, fp, {fields: flavour.blind}, backend=self.backend, processes=self.processes),

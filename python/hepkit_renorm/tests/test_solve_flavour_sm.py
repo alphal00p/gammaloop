@@ -45,7 +45,7 @@ from hepkit_renorm.matching import (
     match_breaking,
     match_singular,
 )
-from hepkit_renorm.parametric import _monomial_exponents
+from hepkit_renorm.parametric import monomial_exponents as _monomial_exponents
 from hepkit_renorm.st_solve import solve_restoring
 from hepkit_renorm.store import OrderStore
 

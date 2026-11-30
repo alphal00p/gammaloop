@@ -50,7 +50,7 @@ from .bases import OperatorBasis
 from .exact import PrimeField
 from .fingerprint import Fingerprinter, Samples
 from .functional import LocalFunctional
-from .matching import BREAKING, AnomalyReport, ClassData, OrderContext, _data_rows, match_breaking
+from .matching import BREAKING, AnomalyReport, ClassData, OrderContext, data_rows, match_breaking
 from .parametric import ParametricMatrix, Polynomial
 from .spec import Model
 
@@ -367,9 +367,9 @@ class RestoringResult:
 
     def functional(self) -> LocalFunctional:
         """``sum r_alpha Q_alpha`` (four-dimensional, symbolic in the free parameters)."""
-        from .matching import _combine
+        from .matching import combine
 
-        return _combine(self.context, self.basis.elements, self.coefficients)
+        return combine(self.context, self.basis.elements, self.coefficients)
 
     def nonzero(self) -> dict[str, Polynomial]:
         return {k: v for k, v in self.coefficients.items() if v}
@@ -397,7 +397,7 @@ def _b_images(ctx: OrderContext, basis: OperatorBasis) -> list[LocalFunctional]:
     """``b Q_alpha`` of a basis, cached in the context per basis object (the entry keeps the basis alive and is
     checked by identity, so a reused ``id`` of another basis never returns stale images); for the context's own
     ``Q`` the images shared with :func:`~hepkit_renorm.matching.match_breaking`."""
-    if basis is ctx._Q:
+    if ctx.is_Q(basis):
         return ctx.cached(("bQ",), lambda: [LocalFunctional.integrate(ctx.brst.b(e.functional)) for e in basis])
     key = ("b", id(basis))
     hit = ctx.cached(
@@ -430,7 +430,7 @@ def solve_restoring(
         fp = ctx.fingerprinter(field_, 4, i_sign)
         blocks = ctx.blocks(fp, counts, salt=31, physical=True)
         A = ctx.rows(fp, images, blocks)
-        X = _data_rows(data, BREAKING, fp, space, blocks)
+        X = data_rows(data, BREAKING, fp, space, blocks)
         crows = [c.rows(ctx, basis, fp).padded(len(space)) for c in norm.conditions]
         if "selection" not in plan:
             _analyse(ctx, data, norm, A, X, crows, blocks, field_, plan)

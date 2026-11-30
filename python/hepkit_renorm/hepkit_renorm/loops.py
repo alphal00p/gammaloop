@@ -99,26 +99,39 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from functools import cached_property
-from typing import Protocol
 
 import numpy as np
 from symbolica import AtomType, Expression, Replacement, S
 
 from . import linalg as la
 from . import tensors as tn
-from .exact import PrimeField
+from .backend import (
+    ONE_LOOP,
+    BookkeepingError,
+    Capabilities,
+    LoopBackend,
+    LoopRequest,
+    PreparedGraph,
+    evaluate_jobs,
+    local_uv,
+)
 from .fields import FieldTable
-from .fingerprint import Fingerprinter, Representation, Samples, _closed_spinor_cycles, _pair
+from .fingerprint import Fingerprinter, Representation, Samples, closed_spinor_cycles, contract_pair
 from .graphs import LOOP_MOMENTUM, ExternalEnd, GraphRecord, PropagatorEnd
+from .laurent import Laurent
 from .rules import PROPAGATOR_MOMENTUM
 from .spec import Model
 
 __all__ = [
+    "ONE_LOOP",
+    "BookkeepingError",
+    "Capabilities",
     "Laurent",
     "LoopBackend",
+    "LoopRequest",
     "OneLoopBackend",
     "PreparedGraph",
     "divergent_subgraphs",
@@ -130,114 +143,6 @@ __all__ = [
 
 _LETTERS = list("abcdefghijklmnopqrstuvwxyABCDEFGHIJKLMNOPQRSTUVWXYZ")
 _BATCH = "#batch"
-
-
-# ---------------------------------------------------------------------------------------------- results
-@dataclass(frozen=True)
-class Laurent:
-    """Local ultraviolet data on samples: ``T G = (i/(16 pi^2))^loops sum c[r, k] eta^r / eps^k + ...``.
-
-    ``coefficients[(r, k)]`` are arrays of values (one per sample) in ``GF(p)`` (module docstring). Graph values
-    add: ``a + b`` is the sum of the two graphs (same samples and loop order).
-    """
-
-    loops: int
-    field: PrimeField
-    n: int
-    coefficients: Mapping[tuple[int, int], np.ndarray]
-
-    def coefficient(self, r: int, k: int) -> np.ndarray:
-        """``c[r, k]`` (zeros if absent)."""
-        c = self.coefficients.get((r, k))
-        return c if c is not None else np.zeros(self.n, dtype=np.int64)
-
-    @property
-    def N0(self) -> np.ndarray:
-        """One loop: ``N0 = c[0, 1]``, the residue of the pole (eq:N0N1)."""
-        self._one_loop()
-        return self.coefficient(0, 1)
-
-    @property
-    def N1(self) -> np.ndarray:
-        """One loop: ``N1 = c[1, 1]``, the coefficient of ``eta / eps`` (eq:N0N1)."""
-        self._one_loop()
-        return self.coefficient(1, 1)
-
-    def _one_loop(self) -> None:
-        if self.loops != 1:
-            raise ValueError("N0 and N1 are one-loop names; use coefficient(r, k)")
-
-    def K(self) -> dict[int, np.ndarray]:
-        """``K``: ``eta = eps`` first, then the pole part: ``{k - r: sum c[r, k]}`` over ``r < k``."""
-        out: dict[int, np.ndarray] = {}
-        for (r, k), c in self.coefficients.items():
-            if r < k:
-                out[k - r] = (out.get(k - r, 0) + c) % self.field.p
-        return out
-
-    def Kf(self) -> dict[tuple[int, int], np.ndarray]:
-        """``K_f``: the pole part at fixed ``eta``, ``eta`` kept: ``{(r, k): c[r, k]}`` for ``k > 0``."""
-        return {rk: c for rk, c in self.coefficients.items() if rk[1] > 0}
-
-    def Ke(self) -> dict[int, np.ndarray]:
-        """``K_eta = [K_f]_{eta = eps}``: ``{k - r: sum c[r, k]}`` over all ``r`` (keys ``<= 0`` are finite and
-        positive powers of ``eps``)."""
-        out: dict[int, np.ndarray] = {}
-        for (r, k), c in self.Kf().items():
-            out[k - r] = (out.get(k - r, 0) + c) % self.field.p
-        return out
-
-    def __add__(self, other: Laurent) -> Laurent:
-        if other.loops != self.loops or other.field.p != self.field.p or other.n != self.n:
-            raise ValueError("incompatible Laurent data")
-        keys = set(self.coefficients) | set(other.coefficients)
-        p = self.field.p
-        return Laurent(
-            self.loops, self.field, self.n, {k: (self.coefficient(*k) + other.coefficient(*k)) % p for k in keys}
-        )
-
-    def scale(self, factor: int | Fraction) -> Laurent:
-        """The data times a rational number."""
-        f = self.field(factor)
-        return Laurent(self.loops, self.field, self.n, {k: c * f % self.field.p for k, c in self.coefficients.items()})
-
-
-@dataclass
-class PreparedGraph:
-    """The dimension-independent part of a back-end's work on one graph (symbolic integrand, parts, combinations).
-
-    ``data`` is private to the back-end that prepared it; ``degree`` bounds the polynomial degree in the internal
-    hatted dimension (module docstring).
-    """
-
-    graph: GraphRecord
-    loops: int
-    omega: Fraction
-    degree: int
-    data: object = field(repr=False, default=None)
-
-
-class LoopBackend(Protocol):
-    """The interface of a loop back-end (module docstring)."""
-
-    def supports(self, graph: GraphRecord) -> bool:
-        """True if the back-end can treat the graph (loop order, forest)."""
-
-    def prepare(self, graph: GraphRecord, model: Model) -> PreparedGraph:
-        """Symbolic, dimension-independent preparation (can be reused for any samples and dimension)."""
-
-    def evaluate(self, prepared: PreparedGraph, fingerprinter: Fingerprinter, samples: Samples) -> Laurent:
-        """The local ultraviolet data on the samples (in ``fingerprinter.dimension`` dimensions)."""
-
-
-def local_uv(
-    graph: GraphRecord, model: Model, fingerprinter: Fingerprinter, samples: Samples, backend: LoopBackend | None = None
-) -> Laurent:
-    """``backend.evaluate(backend.prepare(graph, model), fingerprinter, samples)`` (default: one loop)."""
-    be = backend or OneLoopBackend()
-    if not be.supports(graph):
-        raise NotImplementedError(f"the back-end does not support the graph {graph.name or ''}")
-    return be.evaluate(be.prepare(graph, model), fingerprinter, samples)
 
 
 def divergent_subgraphs(graph: GraphRecord, table: FieldTable) -> list[frozenset[int]]:
@@ -399,7 +304,9 @@ def _pairwise(
             total = part if total is None else (total + part) % p
         return total
     letters = {lab: _LETTERS[n] for n, lab in enumerate(dict.fromkeys(list(la_) + list(lb)))}
-    c, _ = _pair(a, "".join(letters[x] for x in la_), b, "".join(letters[x] for x in lb), {letters[x] for x in keep}, p)
+    c, _ = contract_pair(
+        a, "".join(letters[x] for x in la_), b, "".join(letters[x] for x in lb), {letters[x] for x in keep}, p
+    )
     return c
 
 
@@ -414,7 +321,7 @@ class _Dense:
 
     def dim(self, label: Expression) -> int:
         kind, _, fac = tn.label_space(label).partition(":")
-        return self.fp._space_dim(kind, fac or None)
+        return self.fp.space_dim(kind, fac or None)
 
     def tensor(self, expr: Expression, open_labels: Sequence[Expression]) -> tuple[np.ndarray, bool]:
         """``(array, batched)``: the tensor of ``expr`` over ``open_labels`` (contravariant components; labels that
@@ -465,10 +372,10 @@ class _Dense:
                 and base.get_name() == "symbolica::conj"
                 and next(iter(base)).get_type() == AtomType.Var
             ):
-                coeff = coeff * pow(fp._scalar(base), reps, p) % p
+                coeff = coeff * pow(fp.scalar(base), reps, p) % p
             elif t == AtomType.Fn:
                 for _ in range(reps):
-                    raw.append(fp._head(base, labels_of))
+                    raw.append(fp.head(base, labels_of))
             else:
                 raise ValueError(f"cannot evaluate {fa}")
         counts: dict[str, int] = {}
@@ -517,7 +424,7 @@ class _Dense:
         for k, sp in label_space.items():
             if sp == "lorentz" and k not in opened:
                 ops.append((fp.rep.metric, [k]))
-        closed = _closed_spinor_cycles(raw, label_space, opened)
+        closed = closed_spinor_cycles(raw, label_space, opened)
         coeff = coeff * pow(fp.rep.trace_norm, closed, p) % p
         return coeff, ops, batched
 
@@ -661,17 +568,21 @@ class _OneLoopData:
     leg_labels: tuple[tuple[Expression, ...], ...]
 
 
-class OneLoopBackend:
-    """The one-loop back-end (module docstring)."""
+class OneLoopBackend(LoopBackend):
+    """The one-loop back-end (module docstring). It serves the request of order 1 (any bookkeeping: the forest is
+    empty) and ignores its other fields."""
 
     max_loops = 1
+    capabilities = Capabilities(max_order=1, bookkeepings=frozenset({"A", "B"}), exact_finite=False)
 
-    def supports(self, graph: GraphRecord) -> bool:
-        return graph.loops == 1
+    def supports(self, graph: GraphRecord, request: LoopRequest = ONE_LOOP) -> bool:
+        return graph.loops == 1 and request.order == 1
 
     # ------------------------------------------------------------------ preparation
-    def prepare(self, graph: GraphRecord, model: Model) -> PreparedGraph:
+    def prepare(self, graph: GraphRecord, model: Model, request: LoopRequest = ONE_LOOP) -> PreparedGraph:
         table = model.fields
+        if request.order != 1:
+            raise NotImplementedError(f"the one-loop back-end serves requests of order 1, not {request.order}")
         if graph.loops != 1:
             raise NotImplementedError("the one-loop back-end needs a one-loop graph")
         if not graph.is_one_particle_irreducible():
@@ -1127,46 +1038,6 @@ def _inner_lorentz(expr: Expression, open_labels: Sequence[Expression]) -> int:
 
 
 # ---------------------------------------------------------------------------------------------- many graphs
-_POOL_STATE: dict[str, object] = {}
-
-
-def _pool_task(index: int) -> tuple[int, dict[tuple[int, int], np.ndarray]]:
-    backend, jobs = _POOL_STATE["backend"], _POOL_STATE["jobs"]
-    pg, fp, smp = jobs[index]
-    return index, dict(backend.evaluate(pg, fp, smp).coefficients)
-
-
-def evaluate_jobs(
-    jobs: Sequence[tuple[PreparedGraph, Fingerprinter, Samples]],
-    *,
-    backend: LoopBackend | None = None,
-    processes: int = 1,
-) -> list[Laurent]:
-    """:meth:`LoopBackend.evaluate` for many ``(prepared graph, fingerprinter, samples)`` jobs (any mix of classes,
-    primes, dimensions and parameter points). With ``processes > 1`` the jobs are distributed over forked worker
-    processes, the most expensive first (estimated by the number of part combinations and the degree in the hatted
-    dimension); the results are identical, since everything is exact and deterministic."""
-    be = backend or OneLoopBackend()
-    jobs = list(jobs)
-    if processes <= 1 or len(jobs) < 2:
-        return [be.evaluate(pg, fp, smp) for pg, fp, smp in jobs]
-    import multiprocessing
-
-    def cost(k: int) -> int:
-        pg, fp, _ = jobs[k]
-        combos = len(getattr(pg.data, "combinations", ()) or ())
-        return (combos + 1) * (pg.degree + 1) * fp.dimension
-
-    order = sorted(range(len(jobs)), key=lambda k: -cost(k))
-    _POOL_STATE.update(backend=be, jobs=jobs)
-    try:
-        with multiprocessing.get_context("fork").Pool(min(processes, len(jobs))) as pool:
-            results = dict(pool.imap_unordered(_pool_task, order))
-    finally:
-        _POOL_STATE.clear()
-    return [Laurent(pg.loops, fp.field, smp.n, results[k]) for k, (pg, fp, smp) in enumerate(jobs)]
-
-
 def evaluate_graphs(
     prepared: Sequence[PreparedGraph],
     fingerprinter: Fingerprinter,

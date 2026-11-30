@@ -102,6 +102,7 @@ __all__ = [
     "kind_signature",
     "leg_classes",
     "sector",
+    "spinor_chirality",
     "structure_counts",
 ]
 
@@ -227,7 +228,7 @@ def external_fields(model: Model) -> list[str]:
     return [n for n, fi in model.fields.items() if fi.kind not in EXCLUDED_KINDS]
 
 
-def _spinor_chirality(model: Model, fi: FieldInfo) -> str:
+def spinor_chirality(model: Model, fi: FieldInfo) -> str:
     """Physical chirality label of the spinor slot (module docstring): ``P_c`` for ``Psi``, ``P_cbar`` for
     ``Psibar``, that of the field for a source."""
     base = model.fields[fi.source_of] if fi.is_source else fi
@@ -243,7 +244,7 @@ def _lorentz_character(model: Model, name: str, physical: bool) -> Laurent:
         if slot.space.kind == "lorentz":
             out = _mul(out, _VECTOR)
         elif slot.space.kind == "spinor":
-            out = _mul(out, _SPINOR[_spinor_chirality(model, fi)] if physical else _DIRAC)
+            out = _mul(out, _SPINOR[spinor_chirality(model, fi)] if physical else _DIRAC)
     return out
 
 

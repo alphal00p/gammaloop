@@ -87,6 +87,8 @@ __all__ = [
     "Fingerprinter",
     "Representation",
     "Samples",
+    "closed_spinor_cycles",
+    "contract_pair",
     "is_zero",
     "shared_fingerprinter",
 ]
@@ -98,7 +100,7 @@ _CONJ = "symbolica::conj"
 
 
 # ---------------------------------------------------------------------------------------------- modular einsum
-def _pair(a: np.ndarray, sa: str, b: np.ndarray, sb: str, keep: set[str], p: int) -> tuple[np.ndarray, str]:
+def contract_pair(a: np.ndarray, sa: str, b: np.ndarray, sb: str, keep: set[str], p: int) -> tuple[np.ndarray, str]:
     """``sum`` over the letters of ``sa + sb`` not in ``keep`` of ``a * b``, modulo ``p`` (``b`` split into 16-bit
     limbs so that no intermediate exceeds 63 bits)."""
     out = "".join(dict.fromkeys(c for c in sa + sb if c in keep))
@@ -125,7 +127,7 @@ def _contract(ops: list[np.ndarray], subs: list[str], out: str, p: int) -> np.nd
             for k in range(1, len(sel)):
                 b, sb = sel[k]
                 keep = set("".join(subs)) | set(out) | set("".join(s for _, s in sel[k + 1 :]))
-                a, sa = _pair(a, sa, b, sb, keep, p)
+                a, sa = contract_pair(a, sa, b, sb, keep, p)
             ops.append(a)
             subs.append(sa)
     return np.einsum(f"{subs[0]}->{out}", ops[0]) % p
@@ -393,6 +395,13 @@ class Fingerprinter:
     def dimension(self) -> int:
         return self.rep.dimension
 
+    @property
+    def values(self) -> Mapping[str, object]:
+        """The parameter values of the fingerprinter by value key (do not modify): the symbol name of every scalar
+        parameter and coupling (``"symbolica::conj:<name>"`` for a conjugate) with its image in ``GF(p)``, the
+        dimension symbol ``d``, and the flavour matrices fixed by the constructor's ``values`` as arrays."""
+        return self._values
+
     def replace(
         self,
         *,
@@ -493,9 +502,10 @@ class Fingerprinter:
     # ------------------------------------------------------------------ samples
     def slot_dims(self, field_name: str) -> tuple[int, ...]:
         """Component dimensions of the slots of a field."""
-        return tuple(self._space_dim(s.space.kind, s.space.factor) for s in self.model.fields[field_name].slots)
+        return tuple(self.space_dim(s.space.kind, s.space.factor) for s in self.model.fields[field_name].slots)
 
-    def _space_dim(self, kind: str, factor: str | None) -> int:
+    def space_dim(self, kind: str, factor: str | None) -> int:
+        """Component dimension of a space ``kind`` (``factor``: the gauge factor of a group space)."""
         if kind == "lorentz":
             return self.dimension
         if kind == "spinor":
@@ -696,12 +706,12 @@ class Fingerprinter:
             elif t == AtomType.Var or (
                 t == AtomType.Fn and base.get_name() == _CONJ and next(iter(base)).get_type() == AtomType.Var
             ):
-                coeff = coeff * pow(self._scalar(base), reps, p) % p
+                coeff = coeff * pow(self.scalar(base), reps, p) % p
             elif t == AtomType.Fn:
                 if reps < 1:
                     raise ValueError(f"negative power of a tensor {fa}")
                 for _ in range(reps):
-                    raw.append(self._head(base, labels_of))
+                    raw.append(self.head(base, labels_of))
             else:
                 raise ValueError(f"cannot evaluate {fa} (expand first)")
         leg_letters: dict[str, int] = {}
@@ -727,11 +737,12 @@ class Fingerprinter:
         for k, sp in label_space.items():
             if sp == "lorentz":
                 operands.append(_Operand("const", letters[k], self.rep.metric))
-        closed = _closed_spinor_cycles(raw, label_space, set(leg_letters))
+        closed = closed_spinor_cycles(raw, label_space, set(leg_letters))
         coeff = coeff * pow(self.rep.trace_norm, closed, p) % p
         return _Term(coeff, tuple(operands))
 
-    def _scalar(self, e: Expression) -> int:
+    def scalar(self, e: Expression) -> int:
+        """The value of a scalar parameter symbol ``e`` (or of ``conj(e)``) at the fingerprinter's point."""
         if e.get_type() == AtomType.Fn:
             key = f"{_CONJ}:{next(iter(e)).get_name()}"
         else:
@@ -743,7 +754,10 @@ class Fingerprinter:
             raise TypeError(f"{e} is a flavour matrix and needs flavour labels")
         return int(v)
 
-    def _head(self, fn: Expression, labels_of) -> tuple[str, list[str], object]:
+    def head(self, fn: Expression, labels_of) -> tuple[str, list[str], object]:
+        """The operand of one tensor factor ``fn``: ``(kind, label keys, data)`` with ``kind`` ``"const"`` (an array),
+        ``"mom"`` (a momentum number), ``"sp"`` (a scalar product) or ``"par"`` (a per-sample flavour matrix);
+        ``labels_of`` maps the label arguments to their keys."""
         name = fn.get_name()
         args = list(fn)
         rep = self.rep
@@ -776,7 +790,7 @@ class Fingerprinter:
             return "const", keys, rep.projectors[1]
         if name == tn.delta.get_name():
             kind, _, fac = tn.label_space(args[0]).partition(":")
-            return "const", keys, np.eye(self._space_dim(kind, fac or None), dtype=np.int64)
+            return "const", keys, np.eye(self.space_dim(kind, fac or None), dtype=np.int64)
         if name in (tn.T.get_name(), tn.f.get_name(), tn.dsym.get_name(), tn.epsf.get_name()):
             return "const", keys, self._group_array(name, tn.label_space(args[0]).split(":")[1])
         raise ValueError(f"cannot evaluate the head {name}")
@@ -919,7 +933,7 @@ def _by_class(functional: LocalFunctional) -> dict[tuple[str, ...], LocalFunctio
     return {k: LocalFunctional.integrate(Density.from_monomials(functional.fields, ms)) for k, ms in groups.items()}
 
 
-def _closed_spinor_cycles(
+def closed_spinor_cycles(
     raw: Sequence[tuple[str, list[str], object]], label_space: Mapping[str, str], leg_labels: set[str]
 ) -> int:
     """Number of connected components of spinor labels that touch no leg (closed traces)."""

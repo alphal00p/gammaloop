@@ -13,11 +13,10 @@ gives ``T Gamma = (i/(16 pi^2))^l sum c[r, k] eta^r / eps^k``. Two quantities ar
   in units of ``1/(16 pi^2)`` (eq:m-X1).
 
 Providers: :class:`FunctionalData` (local functionals ``C`` and ``X``: golden data, or any symbolic result) and
-:class:`LoopData` (the diagram pipeline, :class:`~hepkit_renorm.class_results.ClassComputer`). Both serve values at
-the parameter point of a fingerprinter; :class:`FunctionalData` also serves them as polynomials in the free
-parameters (:func:`hepkit_renorm.parametric.parametric_rows`), which is what an exact symbolic result needs. Loop data
-are values at one point: use a :class:`~hepkit_renorm.parametric.ParameterSpace` with every parameter fixed (to
-rational values; the result is then exact at that point).
+:class:`~hepkit_renorm.loopdata.ResolvedLoopData` (the diagram pipeline,
+:class:`~hepkit_renorm.class_results.ClassComputer`, resolved in the free parameters). Both serve values at the
+parameter point of a fingerprinter and as polynomials in the free parameters (:func:`data_rows`;
+:func:`hepkit_renorm.parametric.parametric_rows` for functionals), which is what an exact symbolic result needs.
 
 Outputs
 -------
@@ -55,7 +54,7 @@ from symbolica import Expression
 
 from . import linalg
 from . import tensors as tn
-from .baction import _yukawa_class, yukawa_direction
+from .baction import yukawa_class, yukawa_direction
 from .bases import (
     BasisElement,
     FlavourStructures,
@@ -66,8 +65,8 @@ from .bases import (
     singular_basis,
 )
 from .brst import BRST
-from .class_results import ClassComputer, physical_samples
-from .classes import _spinor_chirality, leg_classes
+from .class_results import physical_samples
+from .classes import leg_classes, spinor_chirality
 from .exact import PrimeField, default_field
 from .fingerprint import Fingerprinter, Samples, is_zero
 from .flavour import FIELD_RENORMALISATION, Structure, flavour_role
@@ -84,7 +83,6 @@ __all__ = [
     "CombinedData",
     "Direction",
     "FunctionalData",
-    "LoopData",
     "MatchingError",
     "OrderContext",
     "PoleIdentity",
@@ -92,8 +90,11 @@ __all__ = [
     "SingularResult",
     "anomalous_dimensions",
     "beta_functions",
+    "combine",
     "constant_matrices",
+    "data_rows",
     "evanescent_basis",
+    "failing_classes",
     "feynman_gauge",
     "field_directions",
     "match_breaking",
@@ -171,26 +172,6 @@ class FunctionalData:
         return parametric_rows(fp, space, [f], [(fields, samples)]).scale(sign)
 
 
-class LoopData:
-    """Class data from the diagram pipeline (:class:`~hepkit_renorm.class_results.ClassComputer`, order 1):
-    ``pole`` is ``N0``, ``breaking`` is ``N1`` (``P N1`` on physical samples in ``D = 4``)."""
-
-    def __init__(self, computer: ClassComputer) -> None:
-        if computer.order != 1:
-            raise NotImplementedError("the loop readout is implemented at one loop (N0, N1)")
-        self.computer = computer
-        self.results: dict[tuple, object] = {}
-
-    def values(self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, samples: Samples) -> np.ndarray:
-        res = self.computer.compute(fields, fp, samples)
-        self.results[(quantity, fields, fp.field.p, fp.dimension)] = res
-        if quantity == POLE:
-            return res.N0 % fp.field.p
-        if quantity == BREAKING:
-            return res.N1 % fp.field.p
-        raise ValueError(f"unknown quantity {quantity!r}")
-
-
 class CombinedData:
     """Class data from several providers: ``providers[class]`` for the listed classes, ``default`` for the others
     (e.g. loop data for a selection of classes and golden data elsewhere)."""
@@ -208,16 +189,20 @@ class CombinedData:
     def parametric(
         self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, space: ParameterSpace, samples: Samples
     ) -> ParametricMatrix:
-        return _data_rows(self._pick(fields), quantity, fp, space, [(tuple(fields), samples)])
+        return data_rows(self._pick(fields), quantity, fp, space, [(tuple(fields), samples)])
 
 
-def _data_rows(
+def data_rows(
     data: ClassData,
     quantity: str,
     fp: Fingerprinter,
     space: ParameterSpace,
     blocks: Sequence[tuple[tuple[str, ...], Samples]],
 ) -> ParametricMatrix:
+    """The data of ``quantity`` on the sample blocks ``(class, samples)``, stacked in block order, as polynomials in
+    the free parameters of ``space`` (a one-column :class:`~hepkit_renorm.parametric.ParametricMatrix`): from
+    ``data.parametric`` when the provider has it, else from ``data.values`` at the point of ``fp`` (then every
+    parameter of ``space`` must be fixed)."""
     parts = []
     for cls, smp in blocks:
         if hasattr(data, "parametric"):
@@ -284,6 +269,10 @@ class OrderContext:
         if self._Q is None:
             self._Q = counterterm_basis(self.model, order=self.order)
         return self._Q
+
+    def is_Q(self, basis: OperatorBasis) -> bool:
+        """True if ``basis`` is the context's own ``Q`` (without building it)."""
+        return basis is self._Q
 
     @property
     def N(self) -> OperatorBasis:
@@ -444,7 +433,7 @@ def _chiral_image(
         return Density.monomial(model.fields, factor, Occurrence(name, slots))
     k = spin[0]
     inner = tn.fresh(tn.SPINOR)
-    proj = tn.PL if _spinor_chirality(model, fi) == "L" else tn.PR
+    proj = tn.PL if spinor_chirality(model, fi) == "L" else tn.PR
     slots = slots[:k] + (inner,) + slots[k + 1 :]
     coeff = proj(labels[k], inner) if fi.kind == "fermion" else proj(inner, labels[k])
     return Density.monomial(model.fields, coeff * factor, Occurrence(name, slots))
@@ -605,7 +594,7 @@ def parameter_directions(model: Model, action: LocalFunctional, *, order: int = 
                 out.append(Direction(f"d[{name}]" + _suffix(w, 1), "parameter", f, (), f"d[{name}]", w, 1))
     for name, par in model.parameters.items():
         if model.is_matrix(name):
-            cls = _yukawa_class(model, name)
+            cls = yukawa_class(model, name)
             ws = _by_degree_list(flavour.by_degree(cls, 2 - len(cls)))
             for w in ws:
                 for part in (1, -1):
@@ -659,10 +648,10 @@ class SingularResult:
 
     def functional(self) -> LocalFunctional:
         """``C`` as a local functional (d-dimensional, symbolic in the free parameters)."""
-        return _combine(self.context, self.elements, self.coefficients)
+        return combine(self.context, self.elements, self.coefficients)
 
     def four_dimensional_functional(self) -> LocalFunctional:
-        return _combine(self.context, self.context.Q.elements, self.four_dimensional)
+        return combine(self.context, self.context.Q.elements, self.four_dimensional)
 
     def relative(self, name: str) -> Expression:
         """``delta p / p`` for a parameter (the report's ``delta Z_{c_r}`` for a gauge coupling)."""
@@ -759,11 +748,13 @@ def _scaled_constants(singular: SingularResult, prefix: str, factor: int) -> dic
     return out
 
 
-def _combine(
+def combine(
     ctx: OrderContext,
     elements: Sequence[BasisElement],
     coefficients: Mapping[str, Polynomial],
 ) -> LocalFunctional:
+    """``sum_alpha c_alpha E_alpha`` over ``elements`` with the coefficients ``coefficients[name]`` (polynomials in the
+    free parameters of ``ctx.space``; absent or empty ones are zero), integrated."""
     total = Density(ctx.model.fields)
     for e in elements:
         poly = coefficients.get(e.name)
@@ -776,11 +767,13 @@ def _solve_point(a: np.ndarray, b: np.ndarray, field_: PrimeField, blocks_layout
     try:
         return linalg.solve(a, b, field_, require_unique=True)
     except linalg.InconsistentSystemError:
-        bad = _failing_classes(a, b, field_, blocks_layout)
+        bad = failing_classes(a, b, field_, blocks_layout)
         raise MatchingError(f"{what}: the data are not in the span of the basis", bad) from None
 
 
-def _failing_classes(a, b, field_, layout) -> list[tuple[str, ...]]:
+def failing_classes(a, b, field_, layout) -> list[tuple[str, ...]]:
+    """The classes whose own rows of ``a x = b`` (``layout``: ``(class, number of rows)`` in row order) have no
+    solution over ``field_``."""
     bad, start = [], 0
     for cls, n in layout:
         try:
@@ -813,7 +806,7 @@ def match_singular(
             fp = ctx.fingerprinter(field_, D, i_sign)
             blocks = ctx.blocks(fp, counts, salt=11)
             mats.append(ctx.rows(fp, [e.functional for e in elements], blocks))
-            rhs.append(_data_rows(data, POLE, fp, space, blocks))
+            rhs.append(data_rows(data, POLE, fp, space, blocks))
         A, R = ParametricMatrix.vstack(mats), ParametricMatrix.vstack(rhs)
         fp4 = ctx.fingerprinter(field_, 4, i_sign)
         # b on the four-dimensional limit: images of Q on the ghost-number-1 classes (closure condition)
@@ -912,7 +905,7 @@ def pole_identity(
     elements = [e for e in singular.elements if singular.coefficients.get(e.name)]
     images = [LocalFunctional.integrate(ctx.brst.b_d(e.functional)) for e in elements]
     V = ctx.rows(fp, images, blocks)
-    R = _data_rows(data, POLE, fp, ctx.space, blocks)
+    R = data_rows(data, POLE, fp, ctx.space, blocks)
     pts = ctx.space.random_points(field_, points, seed=ctx.seed + 101) if len(ctx.space) else np.zeros((1, 0), int)
     failed: set[tuple[str, ...]] = set()
     p = field_.p
@@ -973,7 +966,7 @@ class BreakingResult:
     def functional(self) -> LocalFunctional:
         if self.polynomials is None:
             raise ValueError("reconstruct the coordinates first (match_breaking(..., reconstruct_coordinates=True))")
-        return _combine(self.context, self.context.N.elements, self.polynomials)
+        return combine(self.context, self.context.N.elements, self.polynomials)
 
 
 def _breaking_rows(ctx: OrderContext, data: ClassData, fp: Fingerprinter):
@@ -981,7 +974,7 @@ def _breaking_rows(ctx: OrderContext, data: ClassData, fp: Fingerprinter):
     counts = [(c, n) for c, n in N.layout]
     blocks = ctx.blocks(fp, counts, salt=23, physical=True)
     nm = ctx.rows(fp, N.functionals, blocks)
-    xr = _data_rows(data, BREAKING, fp, ctx.space, blocks)
+    xr = data_rows(data, BREAKING, fp, ctx.space, blocks)
     return blocks, nm, xr
 
 
@@ -1061,7 +1054,7 @@ class RemainderResult:
     classes: list[tuple[str, ...]]
 
     def functional(self) -> LocalFunctional:
-        return _combine(self.context, self.elements, self.coefficients)
+        return combine(self.context, self.elements, self.coefficients)
 
 
 def evanescent_basis(
@@ -1070,7 +1063,7 @@ def evanescent_basis(
     """Independent evanescent local monomials of the given classes (complete hatted basis: hatted derivatives and
     hatted field components, :func:`hepkit_renorm.bases.candidates` with ``hats`` and ``hatted_fields``), reduced
     by the exact rank of fingerprints in ``dimensions`` jointly."""
-    from .bases import _Reducer, candidates
+    from .bases import Reducer, candidates
 
     model = ctx.model
     info = {
@@ -1089,7 +1082,7 @@ def evanescent_basis(
                     cands.append((degree, f))
         n = len(cands) + ctx.margin
         fps = [Fingerprinter(model, default_field(), D, seed=ctx.seed) for D in dimensions]
-        reducer = _Reducer([(fp, fp.samples(list(cls), n, salt=41)) for fp in fps])
+        reducer = Reducer([(fp, fp.samples(list(cls), n, salt=41)) for fp in fps])
         for degree, f in cands:
             if reducer.offer(f):
                 out.append(
@@ -1131,9 +1124,9 @@ def match_remainder(
             fp = ctx.fingerprinter(field_, D, i_sign)
             blocks = ctx.blocks(fp, counts, salt=43)
             mats.append(ctx.rows(fp, [e.functional for e in elements], blocks))
-            data_rows = _data_rows(data, BREAKING, fp, space, blocks)
+            loop_rows = data_rows(data, BREAKING, fp, space, blocks)
             xr = ctx.rows(fp, [X], blocks)
-            rhs.append(ParametricMatrix.hstack([data_rows, xr.scale(-1)]))
+            rhs.append(ParametricMatrix.hstack([loop_rows, xr.scale(-1)]))
         A, R = ParametricMatrix.vstack(mats), ParametricMatrix.vstack(rhs)
 
         def evaluate(point: np.ndarray) -> np.ndarray:

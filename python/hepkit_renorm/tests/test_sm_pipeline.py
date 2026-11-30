@@ -1,8 +1,9 @@
 """The diagram pipeline's results through the interface of the algebraic modules (slow: a few minutes; run with
 ``pytest --runslow tests/test_sm_pipeline.py``).
 
-Loop data (``LoopData``: :class:`~hepkit_renorm.class_results.ClassComputer` with the one-loop back-end, from the
-tree-level store) are values at one parameter point. At the rational point of ``tests/data/class_results_golden.json``
+Loop data (:class:`~hepkit_renorm.loopdata.ResolvedLoopData` over a :class:`~hepkit_renorm.class_results.ClassComputer`
+with the one-loop back-end, from the tree-level store) are resolved in the free parameters of the context, which are
+none here: at the rational point of ``tests/data/class_results_golden.json``
 every parameter is fixed, and the matching and the restoring solve give exact numbers there. A selection of classes
 (gauge, fermion and Higgs two-point functions at ghost number 0; ghost-gauge, ghost-fermion and ghost-Higgs classes
 at ghost number 1) is served by the pipeline, the others by the golden functionals (``CombinedData``): the
@@ -20,7 +21,8 @@ from symbolica import Expression
 
 from hepkit_renorm.brst import BRST
 from hepkit_renorm.class_results import ClassComputer
-from hepkit_renorm.matching import CombinedData, FunctionalData, LoopData, OrderContext, match_singular, pole_identity
+from hepkit_renorm.loopdata import ResolvedLoopData
+from hepkit_renorm.matching import CombinedData, FunctionalData, OrderContext, match_singular, pole_identity
 from hepkit_renorm.st_solve import solve_restoring
 from hepkit_renorm.store import tree_store
 
@@ -41,6 +43,22 @@ POLES = [("G", "G"), ("W", "W"), ("B", "B"), ("Q", "Qbar"), ("H", "Hdag")]
 GHOST = [("G", "gh_G"), ("W", "gh_W"), ("B", "gh_B"), ("gh_G", "Q", "Qbar"), ("gh_W", "L", "Lbar")]
 
 
+class Recording(ResolvedLoopData):
+    """Loop data that record the ``(quantity, class)`` of every request they serve."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.served: set[tuple[str, tuple[str, ...]]] = set()
+
+    def values(self, quantity, fields, fp, samples):
+        self.served.add((quantity, tuple(fields)))
+        return super().values(quantity, fields, fp, samples)
+
+    def parametric(self, quantity, fields, fp, space, samples):
+        self.served.add((quantity, tuple(fields)))
+        return super().parametric(quantity, fields, fp, space, samples)
+
+
 def at_point(sm, e: Expression) -> Fraction:
     for name, v in POINT.items():
         e = e.replace(sm.param(name), Expression.num(v.numerator) / v.denominator)
@@ -54,7 +72,7 @@ def setup(sm, golden_counterterms):
     gold = Golden(sm)
     q = gold.q_basis()
     ctx = OrderContext(sm, brst=brst, fixed=POINT)
-    loop = LoopData(ClassComputer(sm, tree_store(sm, brst)))
+    loop = Recording(ClassComputer(sm, tree_store(sm, brst)), ctx.space)
     C, X = gold.counterterm(golden_counterterms, q), gold.breaking(golden_counterterms)
     return brst, ctx, loop, C, X
 
@@ -68,7 +86,7 @@ def test_pipeline_poles(sm, setup, golden_counterterms):
         assert res.constants[f"Z[{r}]"] == {(): at_point(sm, parse(sm, z["dZ_A"][r]))}
     assert res.constants["Z[Q]"] == {(): at_point(sm, parse(sm, z["dZ_f"]["Q"]))}
     assert res.constants["Z[H]"] == {(): at_point(sm, parse(sm, z["dZ_H"]))}
-    assert {k[:2] for k in loop.results} >= {("pole", c) for c in POLES}
+    assert loop.served >= {("pole", c) for c in POLES}
     ident = pole_identity(ctx, res, data, classes=GHOST)
     assert ident.holds
 

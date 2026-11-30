@@ -83,6 +83,7 @@ __all__ = [
     "global_symmetries",
     "invariant_directions",
     "spurion_charges",
+    "yukawa_class",
     "yukawa_direction",
 ]
 
@@ -519,7 +520,7 @@ def _phase_part(model: Model, functional: LocalFunctional) -> LocalFunctional:
     return LocalFunctional.integrate(total)
 
 
-def _yukawa_class(model: Model, name: str) -> tuple[str, ...]:
+def yukawa_class(model: Model, name: str) -> tuple[str, ...]:
     """The legs ``(fbar_row, f_column, phi)`` of a Yukawa term of the matrix ``name``, in canonical order."""
     y = next(t for t in model.yukawas if t.coupling == name)
     bar = next(
@@ -601,7 +602,7 @@ def invariant_directions(table: BTable, brst: BRST | None = None) -> KernelAnaly
     for name, par in model.parameters.items():
         if model.is_matrix(name):
             m = model.flavour_matrices[name]
-            cls = _yukawa_class(model, name)
+            cls = yukawa_class(model, name)
             for ws in flavour.by_degree(cls, 2 - len(cls)).values():
                 for w in ws:
                     for phase, kind, label in ((False, "coupling", ""), (True, "phase", "i ")):

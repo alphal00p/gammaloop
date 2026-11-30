@@ -122,6 +122,7 @@ __all__ = [
     "FlavourStructures",
     "IncompleteBasisError",
     "OperatorBasis",
+    "Reducer",
     "SingularBasis",
     "breaking_basis",
     "candidates",
@@ -722,7 +723,7 @@ def candidates(
 
 
 # ---------------------------------------------------------------------------------------------- reduction
-class _Reducer:
+class Reducer:
     """Greedy exact selection of independent columns on fixed rows: ``(fingerprinter, samples)`` per row block;
     a column is kept when it raises the rank (:func:`linalg.rank`)."""
 
@@ -751,7 +752,7 @@ class _Reducer:
 class _Selection:
     """The greedy exact selection of one unit of classes and one momentum degree (module docstring): ``count``
     flavour-free structures times the independent flavour structures of every degree (``structures``), one
-    :class:`_Reducer` per flavour degree.
+    :class:`Reducer` per flavour degree.
 
     Without flavour this is the stage A loop over the candidates. With flavour the tensor product is used. Stage 1:
     the candidates are reduced with one reference structure ``w0`` (self-conjugate if the class has one, so that the
@@ -776,7 +777,7 @@ class _Selection:
         self.hermitian, self.count, self.structures = hermitian, count, structures
         self.targets = {k: count * len(ws) for k, ws in structures.items()}
         self.reducers = {
-            k: _Reducer([(fp, fp.samples(c, t + _MARGIN, salt=degree + _FLAVOUR_SALT * k)) for c in unit])
+            k: Reducer([(fp, fp.samples(c, t + _MARGIN, salt=degree + _FLAVOUR_SALT * k)) for c in unit])
             for k, t in self.targets.items()
         }
         self.found: dict[int, list[BasisElement]] = {k: [] for k in structures}
@@ -814,7 +815,7 @@ class _Selection:
         """Stage 1: the candidates that are independent with the reference structure, on the stage A rows."""
         self_conjugate = [w for ws in self.structures.values() for w in ws if w.conjugate() == w]
         w0 = self_conjugate[0] if self_conjugate else next(iter(self.structures.values()))[0]
-        reducer = _Reducer([(self.fp, self.fp.samples(c, self.count + _MARGIN, salt=self.degree)) for c in self.unit])
+        reducer = Reducer([(self.fp, self.fp.samples(c, self.count + _MARGIN, salt=self.degree)) for c in self.unit])
         rests, kept, seen = [], 0, set()
         for mono in pool:
             f = LocalFunctional.integrate(Density.from_monomials(self.model.fields, [self.flavour.attach(mono, w0)]))
@@ -1064,7 +1065,7 @@ def singular_basis(
     )
     per_class = {c: sum(1 for cand in cands if c in external_classes(model, cand[3])) + _MARGIN for c in classes}
     layout = tuple((c, per_class[c]) for c in classes)
-    reducer = _Reducer([(fp, fp.samples(c, n, salt=7)) for fp in fps for c, n in layout])
+    reducer = Reducer([(fp, fp.samples(c, n, salt=7)) for fp in fps for c, n in layout])
     found = []
     for cls, degree, origin, f, w in cands:
         if reducer.offer(f):
