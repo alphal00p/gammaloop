@@ -121,6 +121,7 @@ pub use rustred_evaluation::{
     PRelationCacheLocation, PRelationCacheSettings, PRelationCacheStatistics, PTerminalRecord,
     VAKINT_CACHE_DIR_VARIABLE,
 };
+pub use rustred_evaluation::{PSweepCampaign, PSweepCampaignUnit};
 pub use rustred_evaluation::{RustRedEvaluationError, RustRedEvaluationOptions, RustRedMasterMode};
 pub use truncation_guard::{
     MissingMasterOrder, MissingMasterOrders, UnknownMasterCoefficient, UnknownMasterCoefficients,
@@ -2592,6 +2593,55 @@ pub enum RustRedPUncoveredPolicy {
     Retain,
 }
 
+/// When RustRed p requests take the tangent-field sweep
+/// ([`RustRedPSweepSettings::policy`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RustRedPSweepPolicy {
+    /// Never: the p library's tables reduce every request.
+    #[default]
+    Off,
+    /// The tables first; a topology with a key that they refuse
+    /// (`NodeNotClosed`, `OutsideBox`, `OutsideCertifiedSet`) goes to the
+    /// sweep with all its keys of that channel.
+    WhenRefused,
+    /// Every request of a topology that the sweep supports (tests,
+    /// comparisons); the tables reduce the others.
+    Always,
+}
+
+/// The default of [`RustRedPSweepSettings::cost_limit_core_hours`].
+pub const DEFAULT_P_SWEEP_COST_LIMIT_CORE_HOURS: f64 = 2.0;
+
+/// The tangent-field sweep of the RustRed p requests
+/// ([`VakintSettings::rustred_p_sweep`]): the solver for keys the p tables do
+/// not cover. One sweep reduces the weighted sums of one top topology, one
+/// right-hand side per channel (spectator), exactly in `d`, onto the masters
+/// of the p library. Every value is certified.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RustRedPSweepSettings {
+    pub policy: RustRedPSweepPolicy,
+    /// The estimated cost (RustRed's estimate of the WHOLE exact result; it is
+    /// off by more than a factor two, see `docs/p_integrals.md`, so a sweep may
+    /// run inline or be packaged where the other would have been better: it
+    /// costs time, never a value) up to which vakint runs a sweep itself. A dearer sweep
+    /// is written as a campaign package instead. `0` always writes one.
+    pub cost_limit_core_hours: f64,
+    /// Where campaign packages are written and their results are read
+    /// (one subdirectory per sweep, named after the digest of its demand).
+    /// Without it a sweep above the limit is an error.
+    pub campaign_directory: Option<PathBuf>,
+}
+
+impl Default for RustRedPSweepSettings {
+    fn default() -> Self {
+        Self {
+            policy: RustRedPSweepPolicy::Off,
+            cost_limit_core_hours: DEFAULT_P_SWEEP_COST_LIMIT_CORE_HOURS,
+            campaign_directory: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct VakintSettings {
     #[allow(unused)]
@@ -2687,6 +2737,9 @@ pub struct VakintSettings {
     /// the typed refusal; `Retain` keeps the key as a `PResidual(node, k..)`
     /// symbol with a warning, under `master_mode=retain` only.
     pub rustred_p_uncovered: RustRedPUncoveredPolicy,
+    /// The tangent-field sweep for p-integrals the p library's tables refuse
+    /// (off by default): [`RustRedPSweepSettings`].
+    pub rustred_p_sweep: RustRedPSweepSettings,
     /// The persistent relation cache of boxed nodes (keys solved by a recipe
     /// at run time are saved there and reused by later runs and other
     /// processes) and the read-only shipped relation roots. Default:
@@ -3164,6 +3217,7 @@ impl Default for VakintSettings {
             rustred_product_limits: Default::default(),
             rustred_momentum_match_limits: Default::default(),
             rustred_p_uncovered: RustRedPUncoveredPolicy::Reject,
+            rustred_p_sweep: RustRedPSweepSettings::default(),
             rustred_p_relation_cache: PRelationCacheSettings::default(),
             rustred_p_outside: RustRedPOutsideSettings::default(),
             p_master_basis: PMasterBasis::Original,
@@ -10551,6 +10605,7 @@ mod tests {
             n_cores: _,
             p_checkpoint_dir: _,
             rustred_p_uncovered: _,
+            rustred_p_sweep: _,
             p_master_basis: _,
             allow_unknown_master_coefficients: _,
             tensor_reduction_method: _,
@@ -10587,6 +10642,11 @@ mod tests {
             n_cores: base.n_cores + 7,
             p_checkpoint_dir: Some("/the-normalization-key-test/checkpoints".into()),
             rustred_p_uncovered: RustRedPUncoveredPolicy::Retain,
+            rustred_p_sweep: RustRedPSweepSettings {
+                policy: RustRedPSweepPolicy::Always,
+                cost_limit_core_hours: 0.0,
+                campaign_directory: Some("/the-normalization-key-test/campaign".into()),
+            },
             p_master_basis: PMasterBasis::PoleBounded,
             allow_unknown_master_coefficients: !base.allow_unknown_master_coefficients,
             tensor_reduction_method: TensorReductionMethod::AlphaLoop,

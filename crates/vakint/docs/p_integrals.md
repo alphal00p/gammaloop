@@ -736,6 +736,46 @@ Five-loop p-integrals (vk5l WP4):
 - Coverage policy `VakintSettings::rustred_p_uncovered`: `Reject` (default) fails with the typed refusal; `Retain`
   (decision Q9, the vacuum path's retained unresolved masters) keeps such a key as `PResidual(node, k..)` with a
   warning, under `master_mode=retain` only (the other modes reject); a Retain request runs without the step cache.
+- Sweep `VakintSettings::rustred_p_sweep` (`RustRedPSweepSettings`): RustRed's tangent-field sweep (RustRed
+  `docs/tangent_sweep.md`) for keys the tables refuse. It solves weighted sums of one top topology with relations that
+  never raise a denominator power, exactly in `d`, and returns them on the masters of the p library.
+  - `policy`: `Off` (default: the tables only, results unchanged); `WhenRefused`: the tables first; a topology with a
+    key refused as `NodeNotClosed`, `OutsideBox` or `OutsideCertifiedSet` goes to the sweep with all keys of that
+    folded channel (RustRed's `sweep_refusal` finds the certain refusals without table work, the others are found by
+    the attempt, which is repeated per topology: wasted work, never a wrong value); `Always`: every topology the sweep
+    supports (tests, comparisons), the others by the tables. A refusal of another kind, and a topology the sweep does
+    not support (lines with a power shift), keep today's behaviour, including `rustred_p_uncovered = Retain`.
+  - Unit: one sweep per top presentation of a call, one right-hand side per folded channel, i.e. per spectator
+    monomial and scale power (`spectator_terms` and the fold separate everything that is not rational in `d`). The
+    diagnostic `VAKINT_P_FOLD=off` and `basis` do not form such channels: with a policy other than `Off` they are
+    refused by name. Channel replay (`VAKINT_P_CHANNEL_REPLAY`) is not used for swept channels.
+  - Cost: `cost_limit_core_hours` (default 2) bounds RustRed's estimate of the whole exact result of one unit (values
+    times primes, plus the learning). The estimate is a guide only: it was found 8 to 16 times too high at three
+    loops and 3 to 4 times too low at five loops (RustRed recalibrates it), so an inline run or a package can be
+    chosen where the other is better; it costs time, never a value. Below the limit vakint runs the sweep with the
+    certificate of
+    every value on. Above it nothing is run: the packages are written to `campaign_directory` and the call returns
+    `RustRedEvaluationError::PSweepCampaign` (`directory`, per package the digest, the number of keys and the
+    estimate). `0` always writes a package; without a directory a sweep above the limit is an error. `n_cores = 1`
+    runs on the calling thread.
+  - Campaign: each package is a subdirectory `<loops>L-<family>-<first 16 digits of the digest>` with RustRed's
+    `spec.json` and `demand.json` and vakint's `vakint.json` (what the demand came from; not read back). Run
+    `rustred tangent-sweep --spec <package>/spec.json` (or its plan / points / finish modes as a cluster array), which
+    writes `<package>/result.json`, then repeat the evaluation with the same `campaign_directory`: vakint reads the
+    results, and continues as if it had swept itself. The digest is RustRed's; a result of another demand is refused
+    (`RustRedEvaluationError::PSweep`). A call with any package still missing its result returns
+    `PSweepCampaign` again and runs nothing. `vakint.json` is information only.
+  - Measured cost (2026-11-30, a busy shared machine; none of it comes from the estimate): one sweep of a three-loop
+    top (a corner, a dot or a linear numerator) 8 to 30 s on one thread; the four-loop P4L_LA4 top (with its table
+    comparison) 1009 s on one thread (570 s at a lower load); a five-loop 12-line key of the T266 presentation
+    (`Pbc09329a50dbf2f3_e1`, lines 8 and 9 pinched) 647 s on 16 cores, 1.9 core-hours (estimate 2.4), memory peak
+    9 GB, equal to the tables; run with the five-loop build (`vakint/five-loop-p` and
+    `RUSTRED_RUNTIME_ARITIES=1,..,16,20`). The hard sums of a six-loop calculation (several spectators, high rank)
+    are of campaign size: they go through the campaign directory.
+  - Builds: a five-loop key needs the arity-20 build (above). On a build without it the sweep is refused by name
+    before anything runs (RustRed itself would otherwise work for hours and end in an `Unsupported`).
+  - Residual terminals: integrals of a node the package declares not closed stay `PResidual(node, k..)` as under the
+    tables; everything else is mapped to masters by RustRed, or the sweep is an error.
 - Terminals: residual terminals render as `PResidual(node, k..)`; the finalizer resolves them through the p master
   source (`finalize_with`): five-loop channels use the engine's catalogue (`Vakint::set_p_master_catalogue`), one to
   four loops the Forcer table. Without a catalogue `Retain` returns them and `Symbolic`/`Numerical` refuse

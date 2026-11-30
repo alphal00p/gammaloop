@@ -1,0 +1,645 @@
+//! The sweep route of the p requests against the p library's tables: exactly
+//! equal values, the units and right-hand sides it forms, the campaign
+//! packages and their results, and the refusals.
+
+use std::path::Path;
+
+use symbolica::atom::{Atom, AtomCore, Symbol};
+
+use super::super::p_integral::{
+    FoldMode, last_stats, reduce_requests_folded, reduce_requests_unfolded,
+};
+use super::*;
+use crate::p_integral::compare::tag_basis_difference;
+use crate::utils::vakint_macros::{vk_parse, vk_symbol};
+use crate::{
+    EvaluationMethod, EvaluationOrder, LoopNormalizationFactor, RustRedEvaluationOptions,
+    RustRedMasterMode, RustRedPSweepSettings, Vakint,
+};
+
+fn parse(text: &str) -> Atom {
+    Vakint::initialize_vakint_symbols();
+    vk_parse!(text).unwrap()
+}
+
+/// RustRed alone, masters retained, the sweep by `policy` up to `limit`
+/// core-hours.
+fn settings(policy: RustRedPSweepPolicy, limit: f64, directory: Option<&Path>) -> VakintSettings {
+    VakintSettings {
+        evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(
+            RustRedEvaluationOptions {
+                master_mode: RustRedMasterMode::Retain,
+            },
+        )]),
+        form_exe_path: "/the-sweep-must-not-call-form".into(),
+        integral_normalization_factor: LoopNormalizationFactor::GScheme,
+        use_dot_product_notation: true,
+        n_cores: 1,
+        rustred_p_sweep: RustRedPSweepSettings {
+            policy,
+            cost_limit_core_hours: limit,
+            campaign_directory: directory.map(Path::to_path_buf),
+        },
+        ..VakintSettings::default()
+    }
+}
+
+fn epsilon(settings: &VakintSettings) -> Symbol {
+    vk_symbol!(&settings.epsilon_symbol)
+}
+
+/// `a - b` is an exact zero in the tag basis, and `a` is not.
+fn assert_equal(a: &Atom, b: &Atom, what: &str) {
+    let difference = tag_basis_difference(a, b, epsilon(&VakintSettings::default())).unwrap();
+    assert!(difference.is_empty(), "{what}: {difference:?}");
+    assert!(
+        !a.is_zero(),
+        "{what}: the value is zero, nothing was compared"
+    );
+}
+
+/// `input` by the tables and, with the policy `Always`, by the sweep: exactly
+/// equal, and each route did the work alone.
+fn assert_always_equals_tables(engine: &Vakint, input: &str) {
+    let atom = parse(input);
+    let tables = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::Off, 1.0, None),
+            atom.as_view(),
+        )
+        .unwrap();
+    let stats = last_stats();
+    assert!(
+        stats.reductions > 0 && stats.sweeps == 0,
+        "{input}: {stats:?}"
+    );
+    let swept = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::Always, f64::INFINITY, None),
+            atom.as_view(),
+        )
+        .unwrap();
+    let stats = last_stats();
+    assert!(
+        stats.reductions == 0 && stats.sweeps > 0,
+        "{input}: {stats:?}"
+    );
+    assert_equal(&swept, &tables, input);
+}
+
+/// Spectators (a symbol, a power of it, an epsilon-rational factor) and two
+/// topologies of one loop count: one sweep per top presentation, one
+/// right-hand side per folded channel (spectator and scale power), the
+/// epsilon-rational factors inside the coefficients.
+#[test]
+fn swept_spectators_share_one_sweep_per_topology() {
+    let engine = Vakint::new().unwrap();
+    let input = "muvsq*topo(P3L_LA(p(1),1,1,1,1,1,1,1,1)) \
+                 + muvsq^2*(1-ε)/(3-2*ε)*topo(P3L_NO(p(1),1,1,1,1,1,1,1,1)) \
+                 + 5*ca*topo(P3L_LA(p(1),2,1,1,1,1,1,1,1))";
+    let atom = parse(input);
+    let off = settings(RustRedPSweepPolicy::Off, 1.0, None);
+    let always = settings(RustRedPSweepPolicy::Always, f64::INFINITY, None);
+    let tables = engine.evaluate(&off, atom.as_view()).unwrap();
+    let swept = engine.evaluate(&always, atom.as_view()).unwrap();
+    let stats = last_stats();
+    assert_eq!((stats.sweeps, stats.sweep_sums), (2, 3), "{stats:?}");
+    assert_eq!(stats.sweep_keys, 3, "{stats:?}");
+    assert_equal(&swept, &tables, input);
+}
+
+fn campaign(error: VakintError) -> PSweepCampaign {
+    match error {
+        VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepCampaign(campaign)) => {
+            *campaign
+        }
+        other => panic!("expected a campaign, got {other}"),
+    }
+}
+
+/// Above the limit (here 0) the package is written, named by the digest, and
+/// nothing is swept; a call without the result says so again.
+#[test]
+fn a_sweep_above_the_limit_is_written_as_a_package() {
+    let engine = Vakint::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let atom =
+        parse("topo(P3L_LA(p(1),2,1,1,1,1,1,1,1)) + muvsq*topo(P3L_LA(p(1),1,2,1,1,1,1,1,1))");
+    let settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+    let first = campaign(engine.evaluate(&settings, atom.as_view()).unwrap_err());
+    assert_eq!(last_stats().sweeps, 0);
+    assert_eq!(first.directory, directory.path());
+    assert_eq!(first.units.len(), 1);
+    let unit = &first.units[0];
+    assert_eq!((unit.loops, unit.right_hand_sides, unit.keys), (3, 2, 2));
+    assert!(
+        unit.directory
+            .ends_with(format!("3L-{}-{}", unit.family, &unit.digest[..16]))
+    );
+    for file in ["spec.json", "demand.json", "vakint.json"] {
+        assert!(unit.directory.join(file).is_file(), "{file}");
+    }
+    let demand = std::fs::read_to_string(unit.directory.join("demand.json")).unwrap();
+    assert!(demand.contains(&unit.digest), "{demand}");
+    let second = campaign(engine.evaluate(&settings, atom.as_view()).unwrap_err());
+    assert_eq!(second, first);
+    let text = first.to_string();
+    assert!(
+        text.contains("rustred tangent-sweep") && text.contains(&unit.family),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_sweep_above_the_limit_without_a_directory_is_an_error() {
+    let engine = Vakint::new().unwrap();
+    let error = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::Always, 0.0, None),
+            parse("topo(P3L_LA(p(1),2,1,1,1,1,1,1,1))").as_view(),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("core-hours") && error.contains("campaign_directory"),
+        "{error}"
+    );
+}
+
+/// The two fold modes without exact folded channels refuse the setting.
+#[test]
+fn diagnostic_fold_modes_refuse_the_sweep() {
+    let engine = Vakint::new().unwrap();
+    let on = settings(RustRedPSweepPolicy::WhenRefused, 1.0, None);
+    let unfolded = reduce_requests_unfolded(&engine, &on, &[], None, false).unwrap_err();
+    assert!(
+        unfolded.to_string().contains("VAKINT_P_FOLD=off"),
+        "{unfolded}"
+    );
+    let basis =
+        reduce_requests_folded(&engine, &on, &[], None, FoldMode::Basis, false).unwrap_err();
+    assert!(basis.to_string().contains("VAKINT_P_FOLD=basis"), "{basis}");
+    let off = settings(RustRedPSweepPolicy::Off, 1.0, None);
+    reduce_requests_unfolded(&engine, &off, &[], None, false).unwrap();
+}
+
+/// `WhenRefused` leaves a request that the tables cover to the tables.
+#[test]
+fn covered_requests_stay_with_the_tables() {
+    let engine = Vakint::new().unwrap();
+    let atom = parse("topo(P2L(p(1),2,1,1,1,1))");
+    let off = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::Off, 1.0, None),
+            atom.as_view(),
+        )
+        .unwrap();
+    let when = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::WhenRefused, 1.0, None),
+            atom.as_view(),
+        )
+        .unwrap();
+    let stats = last_stats();
+    assert!(stats.reductions > 0 && stats.sweeps == 0, "{stats:?}");
+    assert_eq!(when, off);
+}
+
+/// Off leaves the route identity of captures as it was; on, the policy is in
+/// it. The cost limit and the directory are not (they change no value).
+#[test]
+fn the_route_identity_records_the_sweep_only_when_it_is_on() {
+    let off = settings(
+        RustRedPSweepPolicy::Off,
+        5.0,
+        Some(Path::new("/a/directory")),
+    );
+    assert_eq!(route_line(&off), "");
+    let when = settings(RustRedPSweepPolicy::WhenRefused, 5.0, None);
+    assert_eq!(route_line(&when), " sweep=WhenRefused");
+    let always = settings(
+        RustRedPSweepPolicy::Always,
+        0.0,
+        Some(Path::new("/a/directory")),
+    );
+    assert_eq!(route_line(&always), " sweep=Always");
+}
+
+/// The one- and two-loop families, which have no numerator slot, are swept too.
+#[test]
+fn swept_one_and_two_loop_integrals_equal_the_tables() {
+    let engine = Vakint::new().unwrap();
+    for input in [
+        "topo(P1L(p(1),2,1))",
+        "dot(k(1),p(1))*topo(P1L(p(1),1,2))",
+        "topo(P2L(p(1),1,1,1,1,1))",
+        "topo(P2L(p(1),2,1,1,1,1))",
+        "dot(k(1),p(1))*dot(k(2),p(1))^2*topo(P2L(p(1),1,2,1,1,1))",
+    ] {
+        assert_always_equals_tables(&engine, input);
+    }
+}
+
+/// The sweep and the tables, exactly equal, one input per three-loop top: a
+/// corner, a dot and a numerator (tests of `swept_` names run sweeps, seconds
+/// to minutes each on one thread, and are not part of the fast gate).
+#[test]
+fn swept_three_loop_tops_equal_the_tables() {
+    let engine = Vakint::new().unwrap();
+    for input in [
+        "topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))",
+        "topo(P3L_BE(p(1),2,1,1,1,1,1,1,1))",
+        "dot(k(2),p(1))*topo(P3L_NO(p(1),1,1,1,1,1,1,1,1))",
+    ] {
+        assert_always_equals_tables(&engine, input);
+    }
+}
+
+/// The whole matrix: every three-loop top with a corner, a dot, a linear
+/// numerator and a rank-two numerator with a dot.
+#[test]
+#[ignore = "twelve sweeps: five minutes on one thread"]
+fn swept_three_loop_matrix_equals_the_tables() {
+    let engine = Vakint::new().unwrap();
+    for family in ["P3L_LA", "P3L_BE", "P3L_NO"] {
+        for input in [
+            format!("topo({family}(p(1),1,1,1,1,1,1,1,1))"),
+            format!("topo({family}(p(1),2,1,1,1,1,1,1,1))"),
+            // (k(1).p and k(3).p of the ladder are exact zeros: nothing to compare.)
+            format!("dot(k(2),p(1))*topo({family}(p(1),1,1,1,1,1,1,1,1))"),
+            format!("dot(k(1),k(2))*dot(k(3),p(1))*topo({family}(p(1),1,1,2,1,1,1,1,1))"),
+        ] {
+            assert_always_equals_tables(&engine, &input);
+        }
+    }
+}
+
+/// A level-1 checkpoint of a swept channel is reused, under its own key.
+#[test]
+fn swept_channels_are_checkpointed() {
+    let engine = Vakint::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let mut on = settings(RustRedPSweepPolicy::Always, f64::INFINITY, None);
+    on.p_checkpoint_dir = Some(directory.path().to_path_buf());
+    let atom = parse("topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))");
+    let first = engine.evaluate(&on, atom.as_view()).unwrap();
+    assert_eq!(
+        (last_stats().sweeps, last_stats().checkpoints_written),
+        (1, 1)
+    );
+    let second = engine.evaluate(&on, atom.as_view()).unwrap();
+    assert_eq!(
+        (last_stats().sweeps, last_stats().checkpoints_resumed),
+        (0, 1)
+    );
+    assert_eq!(first, second);
+}
+
+/// The campaign round trip: the package vakint writes, run by the command's
+/// own function, its result read back, exactly equal to the inline result and
+/// to the tables. The result of another demand is refused.
+#[test]
+fn swept_campaign_round_trip() {
+    let engine = Vakint::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let inputs = [
+        "muvsq*topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))",
+        "muvsq^2*topo(P3L_LA(p(1),2,1,1,1,1,1,1,1))",
+    ];
+    let first = parse(&inputs.join(" + "));
+    let campaign_settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+    let outcome = campaign(
+        engine
+            .evaluate(&campaign_settings, first.as_view())
+            .unwrap_err(),
+    );
+    assert_eq!(outcome.units.len(), 1);
+    let unit = outcome.units[0].directory.clone();
+    let report = rustred_app::tangent_sweep(
+        &unit.join("spec.json"),
+        &rustred_app::TangentSweepMode::Exact,
+    )
+    .unwrap();
+    assert_eq!(report.report.status, "ok");
+    let read = engine
+        .evaluate(&campaign_settings, first.as_view())
+        .unwrap();
+    assert_eq!(
+        (last_stats().sweeps, last_stats().sweep_results_read),
+        (0, 1)
+    );
+    let inline = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::Always, f64::INFINITY, None),
+            first.as_view(),
+        )
+        .unwrap();
+    let tables = engine
+        .evaluate(
+            &settings(RustRedPSweepPolicy::Off, 1.0, None),
+            first.as_view(),
+        )
+        .unwrap();
+    assert_equal(&read, &inline, "the round trip against the inline sweep");
+    assert_equal(&read, &tables, "the round trip against the tables");
+    // A result of another demand, put where this demand's is expected.
+    let second = parse(
+        "muvsq*topo(P3L_LA(p(1),1,1,1,1,1,1,1,1)) + 3*muvsq^2*topo(P3L_LA(p(1),2,1,1,1,1,1,1,1))",
+    );
+    let other = campaign(
+        engine
+            .evaluate(&campaign_settings, second.as_view())
+            .unwrap_err(),
+    );
+    std::fs::copy(
+        unit.join("result.json"),
+        other.units[0].directory.join("result.json"),
+    )
+    .unwrap();
+    let refused = engine
+        .evaluate(&campaign_settings, second.as_view())
+        .unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            VakintError::RustRedEvaluation(RustRedEvaluationError::PSweep { error, .. })
+                if matches!(&**error, PError::Sweep(failure)
+                    if failure.kind == rustred::propagator::sweep::PSweepFailureKind::Digest)
+        ),
+        "{refused}"
+    );
+}
+
+/// A five-loop sweep needs the arity-20 build; without it the sweep is refused
+/// by name, before anything runs.
+#[test]
+fn five_loop_sweeps_need_the_arity_twenty_build() {
+    let compiled = crate::p_integral::compiled_rustred_arities();
+    for loops in 1..=4 {
+        refuse_missing_arities(std::iter::once(loops)).unwrap();
+    }
+    match refuse_missing_arities(std::iter::once(5)) {
+        Ok(()) => assert!(compiled.contains(&20)),
+        Err(error) => {
+            assert!(!compiled.contains(&20));
+            let text = error.to_string();
+            assert!(
+                text.contains("sweep") && text.contains("RUSTRED_RUNTIME_ARITIES"),
+                "{text}"
+            );
+        }
+    }
+    refuse_missing_arities(std::iter::empty()).unwrap();
+}
+
+/// The captured route (stage d of the staged pipeline) with the sweep records
+/// the same channels, terms, tags and digests as with the tables.
+#[test]
+fn swept_captured_reductions_equal_the_tables() {
+    use super::super::p_integral::{fold_requests, reduce_folded_channels_captured};
+    use crate::p_integral::PropagatorRequest;
+    use crate::p_integral::forcer::fixtures::registry_family;
+    let engine = Vakint::new().unwrap();
+    let handle = engine.p_library().unwrap();
+    let numerator = parse("muvsq");
+    let request = PropagatorRequest {
+        family: registry_family("P3L_LA").unwrap(),
+        powers: &[1, 1, 1, 1, 1, 1, 1, 1],
+        canonical_numerator: numerator.as_view(),
+        external: parse("p(1)"),
+    };
+    let captured = |policy| {
+        let settings = settings(policy, f64::INFINITY, None);
+        let folded = fold_requests(&handle, &settings, std::slice::from_ref(&request)).unwrap();
+        let mut stats = Vec::new();
+        let channels =
+            reduce_folded_channels_captured(&engine, &settings, &handle, folded, &mut stats)
+                .unwrap();
+        assert_eq!(stats.len(), channels.len());
+        assert!(!channels.is_empty());
+        (channels, last_stats())
+    };
+    let (tables, table_stats) = captured(RustRedPSweepPolicy::Off);
+    let (swept, sweep_stats) = captured(RustRedPSweepPolicy::Always);
+    assert!(table_stats.sweeps == 0 && sweep_stats.sweeps == 1);
+    assert_eq!(swept.len(), tables.len());
+    for ((channel, a), (reference, b)) in swept.iter().zip(&tables) {
+        assert_eq!(channel, reference);
+        assert_eq!(a.digest, b.digest, "{channel:?}");
+        assert_eq!(a.integrals, b.integrals);
+        assert_eq!(a.terms.len(), b.terms.len());
+    }
+}
+
+/// The four-loop package of `VAKINT_TEST_P_LIBRARY_1_4`, if it is set.
+fn four_loop_engine() -> Option<Vakint> {
+    use rustred_app::propagator::{PLibraryOptions, PLibrarySource, load_p_library};
+    let directory = std::env::var_os("VAKINT_TEST_P_LIBRARY_1_4")?;
+    let library = load_p_library(
+        PLibrarySource::Directory(directory.into()),
+        &PLibraryOptions {
+            verify_descent: false,
+        },
+    )
+    .unwrap();
+    let mut engine = Vakint::new().unwrap();
+    engine.inject_p_library(library).unwrap();
+    Some(engine)
+}
+
+/// `copy` of the package directory `source`.
+fn copy_package(source: &Path, copy: &Path) {
+    std::fs::create_dir_all(copy).unwrap();
+    for entry in std::fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let target = copy.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_package(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// The classes of `owners` in `library.json` whose label ends with `class`.
+fn owner_labels(package: &Path) -> Vec<String> {
+    let library: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(package.join("library.json")).unwrap()).unwrap();
+    library["owners"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|owner| owner["class"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn open_nodes_engine(package: &Path, classes: &[String]) -> Vakint {
+    use rustred_app::propagator::loader::{OPEN_NODES_FILE, P_OPEN_NODES_SCHEMA};
+    use rustred_app::propagator::{PLibraryOptions, PLibrarySource, load_p_library};
+    let nodes: Vec<serde_json::Value> = classes
+        .iter()
+        .map(
+            |class| serde_json::json!({"class": class, "node": "OPEN", "status": "test: no rules"}),
+        )
+        .collect();
+    std::fs::write(
+        package.join(OPEN_NODES_FILE),
+        serde_json::to_vec(&serde_json::json!({"schema": P_OPEN_NODES_SCHEMA, "nodes": nodes}))
+            .unwrap(),
+    )
+    .unwrap();
+    let library = load_p_library(
+        PLibrarySource::Directory(package.into()),
+        &PLibraryOptions {
+            verify_descent: false,
+        },
+    )
+    .unwrap();
+    let mut engine = Vakint::new().unwrap();
+    engine.inject_p_library(library).unwrap();
+    engine
+}
+
+/// `WhenRefused` on the three-loop ladder as a node without rules (a copy of
+/// the four-loop package of `VAKINT_TEST_P_LIBRARY_1_4` with an
+/// `open-nodes.json`; its sector reduces completely, so no terminal of the open
+/// node is left): the tables refuse its keys with `NodeNotClosed`, and a sum of
+/// refused keys, of covered keys in the same channel and of other channels
+/// equals the complete library exactly. The independent source is the complete
+/// library (the same package without the sidecar).
+#[test]
+fn swept_refused_keys_of_an_open_node_equal_the_complete_library() {
+    let Some(package) = std::env::var_os("VAKINT_TEST_P_LIBRARY_1_4") else {
+        eprintln!("VAKINT_TEST_P_LIBRARY_1_4 unset: skipped");
+        return;
+    };
+    let package = Path::new(&package);
+    let scratch = tempfile::tempdir().unwrap();
+    let copy = scratch.path().join("package");
+    copy_package(package, &copy);
+    let complete = four_loop_engine().unwrap();
+    // Which class owns the key of the ladder's corner: with every class of
+    // three loops open, its refusal names it.
+    let corner = parse("topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))");
+    let labels = owner_labels(&copy);
+    let off = settings(RustRedPSweepPolicy::Off, f64::INFINITY, None);
+    let all = open_nodes_engine(&copy, &labels);
+    let error = all.evaluate(&off, corner.as_view()).unwrap_err();
+    let class = match &error {
+        VakintError::RustRedEvaluation(error) => match error.p_refusal() {
+            Some(PError::NodeNotClosed { class, .. }) => format!("{:016x}", class.0),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other}"),
+    };
+    let label: Vec<String> = labels
+        .into_iter()
+        .filter(|label| label.ends_with(&class))
+        .collect();
+    assert_eq!(label.len(), 1, "class {class}: {label:?}");
+    let open = open_nodes_engine(&copy, &label);
+    // Only the ladder is refused.
+    let _ = open
+        .evaluate(&off, parse("topo(P3L_NO(p(1),1,1,1,1,1,1,1,1))").as_view())
+        .unwrap();
+    for input in [
+        "topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))",
+        "topo(P3L_LA(p(1),2,1,1,1,1,1,1,1))",
+        "dot(k(2),p(1))*topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))",
+        // refused and covered keys in one channel, and covered channels
+        "muvsq*(topo(P3L_LA(p(1),1,1,1,1,1,1,1,1)) + 3*topo(P3L_NO(p(1),1,1,1,1,1,1,1,1))) \
+         + muvsq^2*(1-ε)/(3-2*ε)*topo(P3L_LA(p(1),2,1,1,1,1,1,1,1)) \
+         + ca*topo(P3L_BE(p(1),1,1,1,1,1,1,1,1))",
+    ] {
+        let atom = parse(input);
+        let refused = open.evaluate(&off, atom.as_view()).unwrap_err();
+        assert!(
+            matches!(&refused, VakintError::RustRedEvaluation(error)
+                if matches!(error.p_refusal(), Some(PError::NodeNotClosed { .. }))),
+            "{input}: {refused}"
+        );
+        let swept = open
+            .evaluate(
+                &settings(RustRedPSweepPolicy::WhenRefused, f64::INFINITY, None),
+                atom.as_view(),
+            )
+            .unwrap();
+        assert!(last_stats().sweeps > 0, "{input}");
+        let complete = complete.evaluate(&off, atom.as_view()).unwrap();
+        assert_equal(&swept, &complete, input);
+    }
+}
+
+/// A four-loop top, when the four-loop package is given.
+#[test]
+#[ignore = "a four-loop sweep (VAKINT_TEST_P_LIBRARY_1_4)"]
+fn swept_four_loop_top_equals_the_tables() {
+    let Some(engine) = four_loop_engine() else {
+        return;
+    };
+    assert_always_equals_tables(&engine, "topo(P4L_LA4(p(1),1,1,1,1,1,1,1,1,1,1,1))");
+}
+
+/// The five-loop evidence on real keys: `VAKINT_SWEEP_INPUT` (an input over
+/// families of the package `VAKINT_TEST_P_LIBRARY_1_5`), `VAKINT_SWEEP_CORES`
+/// cores and, with `VAKINT_SWEEP_EXPECT=tables`, the tables' value to equal
+/// (otherwise the tables must refuse the key). The swept value goes to the
+/// file `VAKINT_SWEEP_OUT`.
+#[test]
+#[ignore = "five-loop sweep (VAKINT_TEST_P_LIBRARY_1_5, five-loop build)"]
+fn swept_five_loop_input() {
+    use rustred_app::propagator::{PLibraryOptions, PLibrarySource, load_p_library};
+    let (Some(directory), Ok(input)) = (
+        std::env::var_os("VAKINT_TEST_P_LIBRARY_1_5"),
+        std::env::var("VAKINT_SWEEP_INPUT"),
+    ) else {
+        return;
+    };
+    let library = load_p_library(
+        PLibrarySource::Directory(directory.into()),
+        &PLibraryOptions {
+            verify_descent: false,
+        },
+    )
+    .unwrap();
+    let mut engine = Vakint::new().unwrap();
+    engine.inject_p_library(library).unwrap();
+    let cores: usize = std::env::var("VAKINT_SWEEP_CORES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(1);
+    let atom = parse(&input);
+    let run = |policy| {
+        let mut settings = settings(policy, f64::INFINITY, None);
+        settings.n_cores = cores;
+        let clock = std::time::Instant::now();
+        let value = engine.evaluate(&settings, atom.as_view());
+        println!(
+            "FIVE_LOOP {policy:?} {:.1} s stats {:?} value {}",
+            clock.elapsed().as_secs_f64(),
+            last_stats(),
+            value
+                .as_ref()
+                .map(|v| v.to_string().len().to_string())
+                .unwrap_or_else(|e| format!("ERR {e}"))
+        );
+        value
+    };
+    let tables = run(RustRedPSweepPolicy::Off);
+    if std::env::var("VAKINT_SWEEP_EXPECT").as_deref() == Ok("tables") {
+        let tables = tables.unwrap();
+        let swept = run(RustRedPSweepPolicy::Always).unwrap();
+        assert!(last_stats().sweeps > 0);
+        assert_equal(&swept, &tables, &input);
+    } else {
+        assert!(
+            matches!(&tables, Err(VakintError::RustRedEvaluation(error)) if error.p_refusal().is_some()),
+            "the tables must refuse {input}"
+        );
+        let swept = run(RustRedPSweepPolicy::WhenRefused).unwrap();
+        assert!(last_stats().sweeps > 0);
+        if let Some(path) = std::env::var_os("VAKINT_SWEEP_OUT") {
+            std::fs::write(path, swept.to_canonical_string()).unwrap();
+        }
+    }
+}

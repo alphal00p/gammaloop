@@ -3125,8 +3125,9 @@ fn reduction_line(settings: &VakintSettings) -> String {
             .iter()
             .any(|method| matches!(method, EvaluationMethod::RustRed(_)));
     format!(
-        "uncovered={} onto_masters=true",
-        if retain { "Retain" } else { "Reject" }
+        "uncovered={} onto_masters=true{}",
+        if retain { "Retain" } else { "Reject" },
+        crate::rustred_evaluation::p_sweep::route_line(settings),
     )
 }
 
