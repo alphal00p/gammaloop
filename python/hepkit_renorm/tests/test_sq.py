@@ -23,11 +23,19 @@ section 5 and risk 3: the source/kinetic example of the report cannot fix every 
 * ``(sign, side)`` of ``quadratic_bilinear`` relative to ``s_Phi``: fixed by ``glue == quadratic_bilinear`` with the
   independent signs, class by class (worked example, store classes, the whole-action check).
 * the order of the bilinear (which functional gives the source): ``S_q(z Y_R, k K)`` is the report's vertex and
-  ``S_q(k K, z Y_R)`` vanishes on that class; ``S_q(A, B) != S_q(B, A)`` on the one-family store.
+  ``S_q(k K, z Y_R)`` vanishes on that class; ``S_q(A, B) != S_q(B, A)`` on the one-family store, with the glue of
+  each ordering separately on the classes where they differ. (Polarisation ``S_q(A + B) = S_q(A) + S_q(B) + S_q(A, B)
+  + S_q(B, A)`` holds for every bilinear with ``S_q(F) = S_q(F, F)``, a symmetrised or reversed one included: it is a
+  consistency check of ``quadratic_part`` against the bilinear, not a check of the order.)
 * the grade and Laurent combination at order three (grades ``(1, 2)`` and ``(2, 1)``): fixed by the ``t^3`` coefficient
   of the glue of the whole action ``S_0 + t C^(1)(eps) + t^2 C^(2)(eps)`` with formal ``t`` and ``eps``
   (:func:`test_grades_1_2_and_2_1_from_the_whole_action`), every open vertex in ``D = 6`` before any projection, at
   every power of ``eps`` (poles, constant, positive powers).
+
+``C^(L) = deltaS<L> + DeltaS<L>``, never a remainder (``GENERAL_BOOKKEEPING`` 2.1): the stores of
+:func:`test_counterterms_are_never_the_remainders`, of the order-three checks and of the glue on the one-family store
+also hold every other entry of the lower orders (bookkeeping B*: ``E<L>``, ``hatDelta<L>``, ``deltaS<L>_eta``,
+``Lambda<L>``; bookkeeping A: ``bd_*<L>``, ``Sq<L>``) with content that would change ``[S_q(C)]`` if it entered ``C``.
 """
 
 from __future__ import annotations
@@ -53,7 +61,7 @@ from hepkit_renorm.functional import Density, Leg, LocalFunctional, Occurrence, 
 from hepkit_renorm.groups import casimir_value
 from hepkit_renorm.orders import loop_factor
 from hepkit_renorm.quadratic import counterterm_series, laurent_bilinear, quadratic_pieces
-from hepkit_renorm.spec import Model
+from hepkit_renorm.spec import GaugeFixing, Model
 from hepkit_renorm.store import OrderStore, Role, StoreEntry
 
 DATA = Path(__file__).parent / "data"
@@ -250,8 +258,10 @@ def report_vertex(sm, legs, coefficient: Expression) -> Expression:
 @pytest.mark.parametrize("D", [4, 6])
 def test_worked_example(sm, brst, D):
     """``[S_q(C)]^(2)`` on ``(gh_G(q), Qbar(p'), Q(p))`` with ``C = z Y_R + k K`` is ``+ i z k g_s T^a slashbar(q)
-    P_L`` (report sec:m-beyond): ``quadratic_bilinear(C, C) = quadratic_part(C) = glue`` (independent signs) ``=``
-    the second difference of ``ST(S_0 + t C)`` ``=`` the report's vertex; ``S_q(z Y_R, k K)`` alone is the vertex and
+    P_L`` (report sec:m-beyond). Two independent checks of ``quadratic_bilinear(C, C)``: the report's vertex and the
+    glue oracle (vertex functions, signs from ``L_ext``). Two consistency checks that run the same
+    ``quadratic_bilinear``: ``quadratic_part(C)`` and the second difference of ``ST(S_0 + t C)`` (they pin
+    ``quadratic_part = S_q(F, F)`` and ``ST = S_q + linear part``). ``S_q(z Y_R, k K)`` alone is the vertex and
     ``S_q(k K, z Y_R)`` vanishes on the class (the source comes from the first argument)."""
     Y_R, K = worked_example_pieces(sm, brst)
     z, k = num("3/7"), num("5/11")
@@ -358,9 +368,11 @@ def test_pair_signs_from_L_ext(sm, brst):
 # ---------------------------------------------------------------------------------------------- the store
 def test_polarisation_and_order_on_the_store(sm, brst, store):
     """``S_q(A + B) = S_q(A) + S_q(B) + S_q(A, B) + S_q(B, A)`` with ``A = deltaS1``, ``B = DeltaS1`` of the
-    one-family store; ``S_q(A, B) != S_q(B, A)`` (certified non-zero difference); on the classes where they differ
-    (up to four legs) the glue of ``(A, B)`` and of ``(B, A)`` (independent signs) equals each ordering separately in
-    ``D = 6``, so a symmetrised or reversed bilinear fails."""
+    one-family store (a consistency check of ``quadratic_part`` against the bilinear: it holds for any bilinear with
+    ``S_q(F) = S_q(F, F)``, also a symmetrised or reversed one); ``S_q(A, B) != S_q(B, A)`` (certified non-zero
+    difference); on the classes where they differ (up to four legs) the glue of ``(A, B)`` and of ``(B, A)``
+    (independent signs) equals each ordering separately in ``D = 6``: this is what fails for a symmetrised or reversed
+    bilinear."""
     A, B = unit(store, "deltaS1", -1), unit(store, "DeltaS1", 0)
     ab, ba = brst.quadratic_bilinear(A, B), brst.quadratic_bilinear(B, A)
     rest = integrate(brst.quadratic_part(integrate(A + B)) - brst.quadratic_part(A) - brst.quadratic_part(B) - ab - ba)
@@ -417,6 +429,105 @@ def test_evanescent_bd_DeltaS1_is_eq_c_bd_DS(sm, brst, store):
     nonzero = nonzero_classes(sm, evanescent)
     assert nonzero == nonzero_classes(sm, expected)
     assert len(nonzero) == 5
+
+
+# ---------------------------------------------------------------------------------------------- C^(L) (GB 2.1)
+def _store_with(base: OrderStore, extra: Sequence[StoreEntry], target: int) -> OrderStore:
+    """A copy of ``base`` with the target order ``target`` and the entries ``extra`` added."""
+    out = OrderStore(base.fields, target=target)
+    for entry in [*base, *extra]:
+        out.add(entry)
+    return out
+
+
+def _not_in_c(
+    sm, brst, store: OrderStore, order: int, target: int, scale: Expression | None = None
+) -> list[StoreEntry]:
+    """The entries of loop order ``order`` other than ``deltaS<order>`` and ``DeltaS<order>`` that a store computed
+    for the target ``target`` holds (DESIGN 7, the table of :mod:`hepkit_renorm.store`), those ``store`` lacks:
+    bookkeeping B* ``E<L>`` (ct_finite, a vertex, keys ``(n, 0)`` with ``n <= target - L``), ``hatDelta<L>``
+    (breaking, a vertex, the same keys), ``deltaS<L>_eta`` (ct_singular, auxiliary, keys ``(r, -k)`` with
+    ``1 <= k <= L``, ``1 <= r <= k + target - L``), ``Lambda<L>`` (breaking, auxiliary, the same keys); bookkeeping A
+    ``bd_deltaS<L>``, ``bd_DeltaS<L>`` and ``Sq<L>`` (``L >= 2``). The ghost-number-0 entries hold distinct multiples
+    of ``Y_R + K`` (a BRST source and its field, so each would change ``[S_q(C)]`` if it entered ``C``), the
+    ghost-number-1 entries multiples of ``b_d (Y_R + K)``; ``scale`` multiplies every coefficient (the loop factor of
+    a store that carries it)."""
+    Y_R, K = worked_example_pieces(sm, brst)
+    even = integrate(Y_R + K) if scale is None else integrate((Y_R + K).scale(scale))
+    odd = integrate(brst.b_d(even))
+    depth = target - order
+    lifted = [(n, 0) for n in range(depth + 1)]
+    tagged = [(r, -k) for k in range(1, order + 1) for r in range(1, k + depth + 1)]
+    shapes = [
+        (f"E{order}", Role.CT_FINITE, "B", True, lifted, even),
+        (f"hatDelta{order}", Role.BREAKING, "B", True, lifted, odd),
+        (f"deltaS{order}_eta", Role.CT_SINGULAR, "B", False, tagged, even),
+        (f"Lambda{order}", Role.BREAKING, "B", False, tagged, odd),
+        (f"bd_deltaS{order}", Role.BREAKING, "A", True, [(0, -k) for k in range(1, order + 1)], odd),
+        (f"bd_DeltaS{order}", Role.BREAKING, "A", True, [(0, 0)], odd),
+    ]
+    if order >= 2:
+        shapes.append((f"Sq{order}", Role.BREAKING, "A", True, [(0, -k) for k in range(order + 1)], odd))
+    have = {entry.name for entry in store}
+    out = []
+    for i, (name, role, bookkeeping, vertex, keys, f) in enumerate(shapes):
+        if name in have:
+            continue
+        laurent = {key: integrate(f.scale(num(Fraction(j + 1, i + 2)))) for j, key in enumerate(keys)}
+        out.append(StoreEntry(name, order, role, laurent, "not part of C (test)", bookkeeping, vertex))
+    return out
+
+
+def _nonzero_difference(model, a: dict, b: dict, e: int) -> bool:
+    """Whether the ``eps^e`` coefficients of two ``quadratic_pieces`` results differ (certified)."""
+    zero = LocalFunctional(model.fields)
+    return not is_zero(model, integrate(a.get(e, zero) - b.get(e, zero)))
+
+
+def test_counterterms_are_never_the_remainders(sm, brst, store):
+    """``GENERAL_BOOKKEEPING`` 2.1: ``C^(L) = deltaS^(L) + DeltaS^(L)``, the true counterterms, never the remainders.
+    A store that also holds every other entry of order 1 (:func:`_not_in_c`, target 2: ``E1`` of role ``ct_finite``
+    and a vertex like ``DeltaS1``, ``hatDelta1``, ``deltaS1_eta``, ``Lambda1``, ``bd_*1``) gives the
+    ``counterterm_series`` and ``quadratic_pieces`` of the store without them: on the worked-example store and on the
+    one-family store. Control: ``E1``'s ``(0, 0)`` coefficient added to ``DeltaS1`` (what a ``C`` that took ``E1``
+    would be) changes ``[S_q(C)]^(2)`` at ``eps^-1`` and ``eps^0``, so the content is not inert. ``deltaS1`` and
+    ``DeltaS1`` that are not counterterms of every bookkeeping are refused, not skipped."""
+    Y_R, K = worked_example_pieces(sm, brst)
+    zs, ks, zf = num("3/7"), num("5/11"), num("-2/13")
+    plain = OrderStore(sm.fields)
+    plain.add(StoreEntry("deltaS1", 1, Role.CT_SINGULAR, {-1: integrate(Y_R.scale(zs) + K.scale(ks))}))
+    plain.add(StoreEntry("DeltaS1", 1, Role.CT_FINITE, {0: integrate(Y_R.scale(zf))}))
+    extra = _not_in_c(sm, brst, plain, 1, 2)
+    assert {e.name for e in extra} == {"E1", "hatDelta1", "deltaS1_eta", "Lambda1", "bd_deltaS1", "bd_DeltaS1"}
+    full = _store_with(plain, extra, 2)
+    assert counterterm_series(full, 1) == counterterm_series(plain, 1)
+    pieces = quadratic_pieces(plain, 2, brst)
+    assert quadratic_pieces(full, 2, brst) == pieces
+
+    e1 = next(e for e in extra if e.name == "E1").coefficient(0)
+    folded = OrderStore(sm.fields)
+    folded.add(plain.entry("deltaS1"))
+    folded.add(StoreEntry("DeltaS1", 1, Role.CT_FINITE, {0: integrate(plain.entry("DeltaS1").coefficient(0) + e1)}))
+    with_e1 = quadratic_pieces(folded, 2, brst)
+    assert [e for e in (-2, -1, 0) if _nonzero_difference(sm, with_e1, pieces, e)] == [-1, 0]
+
+    lf = loop_factor(1)
+    one_family = _store_with(store, _not_in_c(sm, brst, store, 1, 2, lf), 2)
+    assert {"E1", "hatDelta1", "deltaS1_eta", "Lambda1"} <= {e.name for e in one_family}
+    assert counterterm_series(one_family, 1) == counterterm_series(store, 1)
+    assert quadratic_pieces(one_family, 2, brst) == quadratic_pieces(store, 2, brst)
+
+    even, odd = e1, integrate(brst.b_d(e1))
+    for bad in (
+        StoreEntry("deltaS1", 1, Role.CT_SINGULAR, {-1: even}, bookkeeping="B"),
+        StoreEntry("DeltaS1", 1, Role.CT_FINITE, {0: even}, vertex=False),
+        StoreEntry("deltaS1", 1, Role.BREAKING, {-1: odd}),
+        StoreEntry("DeltaS1", 1, Role.CT_SINGULAR, {0: even}),
+    ):
+        wrong = OrderStore(sm.fields)
+        wrong.add(bad)
+        with pytest.raises(ValueError, match="not a counterterm"):
+            counterterm_series(wrong, 1)
 
 
 # ---------------------------------------------------------------------------------------------- order three
@@ -478,8 +589,11 @@ def _coefficients(expr: Expression, t_power: int, shift: int) -> dict[int, Expre
 
 def _check_grades_1_2_and_2_1(sm, brst, st: OrderStore, D: int = 6) -> dict:
     """``[S_q(C)]^(3)`` of :func:`quadratic_pieces` against the ``t^3`` coefficient of the glue of the whole action
-    (independent signs) on every class either side reaches, every power of ``eps``, ``D`` open (no projection)."""
-    pieces = quadratic_pieces(st, 3, brst)
+    (independent signs) on every class either side reaches, every power of ``eps``, ``D`` open (no projection).
+    ``quadratic_pieces`` runs on ``st`` with every other entry of orders 1 and 2 added (:func:`_not_in_c`, target 3);
+    the whole action is built from ``st`` alone (``GENERAL_BOOKKEEPING`` 2.1)."""
+    extra = _not_in_c(sm, brst, st, 1, 3) + _not_in_c(sm, brst, st, 2, 3)
+    pieces = quadratic_pieces(_store_with(st, extra, 3), 3, brst)
     action = _whole_action(sm, brst, st)
     pairs = independent_pairs(sm, brst)
     shift = 4
@@ -548,8 +662,10 @@ def test_quadratic_pieces_input_checks(sm, brst, store):
 def test_glue_equals_quadratic_pieces_on_the_store(sm, brst, store):
     """``[S_q(C)]^(2)`` of the one-family store (``C^(1) = deltaS1 + DeltaS1``) against the glue of the store's
     coefficients (independent signs), every class, ``eps^-2, -1, 0``, D = 6: equal everywhere; 70 classes, 41 with a
-    non-zero coefficient (the counts of the scout ``scout_delta`` sec. 3, cited)."""
-    pieces = {e: integrate(f.scale(loop_factor(-2))) for e, f in quadratic_pieces(store, 2, brst).items()}
+    non-zero coefficient (the counts of the scout ``scout_delta`` sec. 3, cited). ``quadratic_pieces`` runs on the store
+    with the other order-1 entries of a target-2 store added (:func:`_not_in_c`; ``GENERAL_BOOKKEEPING`` 2.1)."""
+    full = _store_with(store, _not_in_c(sm, brst, store, 1, 2, loop_factor(1)), 2)
+    pieces = {e: integrate(f.scale(loop_factor(-2))) for e, f in quadratic_pieces(full, 2, brst).items()}
     Cs, DS = unit(store, "deltaS1", -1), unit(store, "DeltaS1", 0)
     pairs = independent_pairs(sm, brst)
     combos = {-2: [(Cs, Cs)], -1: [(Cs, DS), (DS, Cs)], 0: [(DS, DS)]}
@@ -573,15 +689,22 @@ def test_glue_equals_quadratic_pieces_on_the_store(sm, brst, store):
 
 
 # ---------------------------------------------------------------------------------------------- field names
+_NEW_PREFIX = {"ghost": "omega_", "antighost": "omegabar_", "auxiliary": "nl_"}
+
+
 class _RenamedGhosts(Model):
     """The model with non-default names of the ghosts, antighosts and ghost sources (open issue 7); ``renaming`` maps
-    every default name to the new one. The auxiliary fields ``b_F`` keep their names: ``spec.parameter_dimensions``
-    (run when a model is built) looks them up as ``f"b_{factor}"``."""
+    every default name to the new one. The auxiliary fields ``b_F`` keep their names here (with a symbolic gauge
+    parameter ``spec.parameter_dimensions``, run when a model is built, looks them up as ``f"b_{factor}"``; see
+    :class:`_RenamedGaugeSector`), and so do the gauge fields: ``spec.parameter_dimensions`` and ``action.py``
+    (covariant derivative, field strength, fermion gauge vertices) take the gauge field of a factor to be named after
+    the factor."""
+
+    renamed_kinds = ("ghost", "antighost")
 
     def _derive_fields(self):
         infos = super()._derive_fields()
-        prefix = {"ghost": "omega_", "antighost": "omegabar_"}
-        ren = {fi.name: prefix[fi.kind] + fi.factor for fi in infos if fi.kind in prefix}
+        ren = {fi.name: _NEW_PREFIX[fi.kind] + fi.factor for fi in infos if fi.kind in self.renamed_kinds}
         ren.update({fi.source: "zeta_" + fi.factor for fi in infos if fi.kind == "ghost"})
         self.renaming = ren
 
@@ -596,8 +719,39 @@ class _RenamedGhosts(Model):
         ]
 
 
-def renamed_model(sm) -> _RenamedGhosts:
-    return _RenamedGhosts(**{f.name: getattr(sm, f.name) for f in dataclasses.fields(sm) if f.init})
+class _RenamedGaugeSector(_RenamedGhosts):
+    """:class:`_RenamedGhosts` with the auxiliary fields renamed as well (``b_F -> nl_F``). Needs a numeric gauge
+    parameter: ``spec.parameter_dimensions`` reads ``f"b_{factor}"`` only for a symbolic ``xi``."""
+
+    renamed_kinds = ("ghost", "antighost", "auxiliary")
+
+
+def renamed_model(sm, cls: type[Model] = _RenamedGhosts, **changes) -> Model:
+    """The model ``sm`` rebuilt as ``cls`` (default names for ``cls = Model``) with the spec fields ``changes``."""
+    spec = {f.name: getattr(sm, f.name) for f in dataclasses.fields(sm) if f.init}
+    return cls(**{**spec, **changes})
+
+
+def _mapped(f: LocalFunctional, mapping, fields) -> LocalFunctional:
+    """``f`` over the field table ``fields`` with the field symbols renamed by ``mapping``."""
+    expr = f.expr
+    for a, b in mapping.items():
+        expr = expr.replace(a, b)
+    return LocalFunctional(fields, expr)
+
+
+def _symbols(renaming: dict[str, str]) -> tuple[dict, dict]:
+    """The renaming as symbol maps ``(new -> old, old -> new)``."""
+    back = {field_symbol(new): field_symbol(old) for old, new in renaming.items()}
+    forth = {field_symbol(old): field_symbol(new) for old, new in renaming.items()}
+    return back, forth
+
+
+def _same(model, back, f1: LocalFunctional, f2: LocalFunctional) -> bool:
+    """``f1`` (over ``model``) equals ``f2`` of the renamed model mapped back: exact equality of the canonical densities,
+    else the certified zero test."""
+    diff = integrate(f1 - _mapped(f2, back, model.fields))
+    return diff.is_zero() or is_zero(model, diff)
 
 
 def test_field_names_are_looked_up(sm, brst, store):
@@ -607,19 +761,11 @@ def test_field_names_are_looked_up(sm, brst, store):
     other = renamed_model(sm)
     ren = other.renaming
     assert set(ren) & set(other.fields) == set()
-    back = {field_symbol(new): field_symbol(old) for old, new in ren.items()}
-    forth = {field_symbol(old): field_symbol(new) for old, new in ren.items()}
+    back, forth = _symbols(ren)
     b2 = BRST(other)
 
-    def mapped(f: LocalFunctional, mapping, fields) -> LocalFunctional:
-        expr = f.expr
-        for a, b in mapping.items():
-            expr = expr.replace(a, b)
-        return LocalFunctional(fields, expr)
-
     def same(f1: LocalFunctional, f2: LocalFunctional) -> bool:
-        diff = integrate(f1 - mapped(f2, back, sm.fields))
-        return diff.is_zero() or is_zero(sm, diff)
+        return _same(sm, back, f1, f2)
 
     assert b2.gauge_sector("G").ghost == ren["gh_G"]
     assert brst.gauge_sector("W").antighost == "agh_W"
@@ -633,8 +779,39 @@ def test_field_names_are_looked_up(sm, brst, store):
         assert same(ghost_direction(brst, factor), ghost_direction(b2, factor))
         assert same(coupling_direction(brst, factor), coupling_direction(b2, factor))
     F = unit(store, "DeltaS1", 0)
-    for x, y in zip(bd_split(brst, F), bd_split(b2, mapped(F, forth, other.fields))):
+    for x, y in zip(bd_split(brst, F), bd_split(b2, _mapped(F, forth, other.fields))):
         assert same(x, y)
     C = unit(store, "deltaS1", -1)
-    C2 = mapped(C, forth, other.fields)
-    assert same(brst.quadratic_bilinear(C, F), b2.quadratic_bilinear(C2, mapped(F, forth, other.fields)))
+    C2 = _mapped(C, forth, other.fields)
+    assert same(brst.quadratic_bilinear(C, F), b2.quadratic_bilinear(C2, _mapped(F, forth, other.fields)))
+
+
+def test_auxiliary_names_are_looked_up(sm):
+    """Open issue 7 for the auxiliary fields: in Feynman gauge (``xi = 1``, the report's gauge) a model whose
+    auxiliary fields are renamed together with the ghosts, antighosts and ghost sources (:class:`_RenamedGaugeSector`)
+    gives the results of the default-named model in the same gauge: ``gauge_sector``; ``S_0`` (its gauge-fixing part
+    is ``s`` of ``omegabar (d.A + xi/2 b)``: the auxiliary field of the gauge fermion and the image ``s omegabar =
+    b``); ``Delta_1``; the pairs; and the linear identities of report eq:linear-ids on ``S_0`` (``gauge_condition``,
+    ``ghost_equation``; the latter fails on ``L_gf`` alone)."""
+    feynman = GaugeFixing("linear_covariant", Expression.num(1))
+    plain = renamed_model(sm, Model, gauge_fixing=feynman)
+    other = renamed_model(sm, _RenamedGaugeSector, gauge_fixing=feynman)
+    ren = other.renaming
+    assert {"b_G", "b_W", "b_B"} <= set(ren)
+    assert set(ren) & set(other.fields) == set()
+    back, _ = _symbols(ren)
+    b1, b2 = BRST(plain), BRST(other)
+    for factor in sm.factors:
+        assert b1.gauge_sector(factor).auxiliary == f"b_{factor}"
+        assert b2.gauge_sector(factor).auxiliary == ren[f"b_{factor}"]
+    assert _same(plain, back, b1.gauge_fixing, b2.gauge_fixing)
+    assert _same(plain, back, b1.action, b2.action)
+    assert _same(plain, back, b1.breaking, b2.breaking)
+    assert {(ren.get(p.field, p.field), ren.get(p.source, p.source), p.sign, p.side) for p in b1.pairs} == {
+        (p.field, p.source, p.sign, p.side) for p in b2.pairs
+    }
+    simp = other.simplifier()
+    for factor in sm.factors:
+        assert b2.gauge_condition(b2.action, factor).simplify(simp).is_zero(), factor
+        assert b2.ghost_equation(b2.action, factor).simplify(simp).is_zero(), factor
+        assert not b2.ghost_equation(b2.gauge_fixing, factor).simplify(simp).is_zero(), factor
