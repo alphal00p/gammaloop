@@ -129,10 +129,7 @@ check-symbolica-feature-isolation:
     done
 
     for manifest in tydenso/Cargo.toml examples/notebooks/symbolica-host/Cargo.toml; do
-      if ! cargo metadata --locked --offline --format-version 1 --manifest-path "$root/$manifest" > /dev/null; then
-        echo "${manifest%Cargo.toml}Cargo.lock is stale or cannot resolve offline; refresh it with cargo metadata --offline --manifest-path $manifest" >&2
-        exit 1
-      fi
+      cargo metadata --locked --format-version 1 --manifest-path "$root/$manifest" > /dev/null
     done
     python3 - "$root" <<'PYTHON'
     import pathlib
