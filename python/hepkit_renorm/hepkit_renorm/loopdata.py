@@ -34,7 +34,7 @@ Batching
 --------
 Requests ``(class, fingerprinter, samples)`` are collected and evaluated together (:meth:`ResolvedLoopData.prefetch`):
 all graphs of all classes and all parameter points go into one pool of forked workers
-(:func:`hepkit_renorm.loops.evaluate_jobs`), with the per-graph :class:`~hepkit_renorm.class_results.ResultCache`
+(:func:`hepkit_renorm.backend.evaluate_jobs`), with the per-graph :class:`~hepkit_renorm.class_results.ResultCache`
 on disk. A consumer that requests classes one by one can be served in one batch after a dry run that records its
 requests (:class:`RequestRecorder`).
 
@@ -63,22 +63,23 @@ import numpy as np
 from symbolica import Expression
 
 from . import linalg
+from .backend import PreparedGraph, evaluate_jobs
 from .bases import BasisElement
-from .class_results import ClassComputer, FlavourContraction, ResultCache, _samples_digest, _shift
+from .class_results import ClassComputer, FlavourContraction, ResultCache, _shift, samples_digest
 from .exact import PrimeField
 from .fingerprint import Fingerprinter, Samples
 from .flavour import Structure
 from .functional import Density, LocalFunctional
 from .graphs import FlavourPiece, GraphRecord
-from .loops import Laurent, PreparedGraph, evaluate_jobs
-from .matching import BREAKING, POLE, MatchingError, OrderContext, _data_rows, _failing_classes
+from .laurent import Laurent
+from .matching import BREAKING, POLE, MatchingError, OrderContext, data_rows, failing_classes
 from .parametric import (
     Exponent,
     ParameterSpace,
     ParametricMatrix,
     Polynomial,
-    _monomial_exponents,
     interpolate_outputs,
+    monomial_exponents,
 )
 
 __all__ = [
@@ -114,7 +115,7 @@ def _exponents(expr: Expression, space: ParameterSpace) -> set[Exponent]:
         return {()}
     if e == Expression.num(0):
         return set()
-    return {_monomial_exponents(key, space.symbols) for key, _ in e.coefficient_list(*space.symbols)}
+    return {monomial_exponents(key, space.symbols) for key, _ in e.coefficient_list(*space.symbols)}
 
 
 def graph_support(graph: GraphRecord, space: ParameterSpace, omega: Fraction) -> list[Exponent]:
@@ -212,7 +213,9 @@ class ResolvedLoopData:
     def _class(self, fields: tuple[str, ...]):
         if fields not in self._records:
             enum, recs, pieces = self.computer.pieces(fields)
-            prepared = [self.computer.backend.prepare(pc.graph, self.computer.model) for _, pc in pieces]
+            prepared = self.computer.backend.prepare_many(
+                [pc.graph for _, pc in pieces], self.computer.model, processes=self.processes
+            )
             supports = [graph_support(pc.graph, self.space, pg.omega) for (_, pc), pg in zip(pieces, prepared)]
             self._records[fields] = (enum, recs, pieces, prepared, supports)
         return self._records[fields]
@@ -248,7 +251,7 @@ class ResolvedLoopData:
             req.fp.dimension,
             req.fp.rep.i_sign,
             req.resolved,
-            _samples_digest(req.fp, req.samples),
+            samples_digest(req.fp, req.samples),
         )
 
     # ------------------------------------------------------------------ evaluation
@@ -519,7 +522,7 @@ def localise(
             fp = ctx.fingerprinter(field_, dimension, i_sign)
             bl = bls[i_sign]
             A = ctx.rows(fp, [e.functional for e in elements], bl)
-            R = _data_rows(data, quantity, fp, space, bl).padded(len(space))
+            R = data_rows(data, quantity, fp, space, bl).padded(len(space))
             start, where = 0, {}
             for c, smp in bl:
                 where[c] = list(range(start, start + smp.n))
@@ -540,7 +543,7 @@ def localise(
                     except linalg.InconsistentSystemError:
                         layout = [(c, len(where[c])) for c in cls]
                         bad = (
-                            _failing_classes(sub, rhs[:, None], field_, layout)
+                            failing_classes(sub, rhs[:, None], field_, layout)
                             if cols
                             else [c for c in cls if np.any(r[where[c]] % field_.p)]
                         )

@@ -77,6 +77,7 @@ __all__ = [
     "ParametricMatrix",
     "Polynomial",
     "interpolate_outputs",
+    "monomial_exponents",
     "parametric_rows",
     "reconstruct",
 ]
@@ -96,7 +97,7 @@ def _num(q: Fraction | int) -> Expression:
     return Expression.num(q.numerator) / q.denominator
 
 
-def _monomial_exponents(key: Expression, symbols: Sequence[Expression]) -> Exponent:
+def monomial_exponents(key: Expression, symbols: Sequence[Expression]) -> Exponent:
     """Exponents of a product of powers of ``symbols`` (a key of ``Expression.coefficient_list``; a symbol may be
     ``conj(y)``)."""
     names = {s.to_canonical_string(): k for k, s in enumerate(symbols)}
@@ -197,7 +198,7 @@ class ParameterSpace:
         if not functional.is_zero():
             pairs = expr.coefficient_list(*self.symbols) if self.symbols else [(Expression.num(1), expr)]
             for key, coeff in pairs:
-                e = _monomial_exponents(key, self.symbols)
+                e = monomial_exponents(key, self.symbols)
                 part = LocalFunctional(functional.fields, coeff)
                 if not part.is_zero():
                     out[e] = part
