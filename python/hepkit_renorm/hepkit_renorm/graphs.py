@@ -223,7 +223,12 @@ def split_denominators(value: Expression) -> tuple[Expression, tuple[tuple[Expre
 
 @dataclass(frozen=True)
 class GraphRecord:
-    """One graph of ``Gamma_{legs}`` (module docstring)."""
+    """One graph of ``Gamma_{legs}`` (module docstring).
+
+    ``key`` is the canonical topology key of the graph (:func:`~hepkit_renorm.diagrams.topology_key`) when it comes
+    from an enumeration (:func:`~hepkit_renorm.diagrams.record`; kept by :func:`flavour_pieces`), else ``None``. It
+    names the graph and takes no part in its value, its equality or its digest.
+    """
 
     legs: tuple[Leg, ...]
     vertices: tuple[GraphVertex, ...]
@@ -231,6 +236,7 @@ class GraphRecord:
     symmetry_factor: Fraction = Fraction(1)
     name: str = ""
     tags: tuple[str, ...] = field(default_factory=tuple)
+    key: tuple | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "symmetry_factor", Fraction(self.symmetry_factor))
@@ -494,6 +500,7 @@ def flavour_pieces(graph: GraphRecord, model: Model) -> list[FlavourPiece]:
                 graph.symmetry_factor,
                 graph.name,
                 graph.tags,
+                graph.key,
             )
             out.append(FlavourPiece(structure, loops, blind))
     return out
