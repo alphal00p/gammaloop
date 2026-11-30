@@ -1,12 +1,12 @@
 //! Preserve tensor binding scopes while scalar expansion distributes terms.
 use super::{ExplicitIndexOccurrences, PortRewriteState};
 use crate::tensor::SymbolicTensor;
-use crate::tensor::inference::InterfaceInference;
+use crate::tensor::inference::{InterfaceInference, TensorInferenceError};
 use crate::tensor::network::RenamedLeafPorts;
 use ahash::{AHashMap, AHashSet};
 use spenso::network::tags::SPENSO_TAG;
 use spenso::structure::abstract_index::AbstractIndex;
-use spenso::structure::partial::PartialStructure;
+use spenso::structure::partial::{PartialStructure, PartialStructureExt};
 use spenso::structure::representation::{LibraryRep, RepName};
 use spenso::structure::slot::{IsAbstractSlot, Slot, SlotMatcher};
 use std::borrow::Cow;
@@ -325,6 +325,53 @@ impl<'a, F: FnMut() -> AbstractIndex> FreshDummies<'a, F> {
 }
 
 impl ExplicitIndexOccurrences {
+    /// Raise a rewritten tensor base without sharing its internal sums between
+    /// copies. Ports exported by the base retain their names and contract across
+    /// the power. The original scalar boundary keeps closed powers compact.
+    pub(crate) fn rewritten_power(
+        original: AtomView<'_>,
+        rewritten: Atom,
+        exponent: AtomView<'_>,
+        fresh: &mut impl FnMut() -> AbstractIndex,
+    ) -> Result<Atom, TensorInferenceError> {
+        let mut slots = SlotMatcher::default();
+        if InterfaceInference::replacement_interface(original)?
+            .logical_slots()
+            .is_empty()
+        {
+            return Ok(SymbolicTensor::<PartialStructure>::scalar_power_expression(
+                rewritten, None,
+            )
+            .pow(exponent));
+        }
+        let Ok(multiplicity @ (-2 | 2)) = i64::try_from(exponent) else {
+            // Admission lowers automatic tensor powers before a rewrite. A
+            // raw higher power of explicitly indexed data inside an opaque
+            // argument has no established pairing.
+            return Err(TensorInferenceError::invalid(format!(
+                "cannot contract the open tensor `{original}` at exponent `{exponent}` without an established pairing"
+            )));
+        };
+        let base = rewritten.as_view();
+        let exported = Self::from_atom(base, &mut slots);
+        let mut bound = Self::written_slots(base, &mut slots);
+        bound.retain(|slot| exported.count(*slot) != 1);
+        let square = if bound.is_empty() {
+            rewritten.pow(2)
+        } else {
+            let mut dummies = FreshDummies::new(fresh, RenamedLeafPorts::default());
+            let copies = (0..2).map(|_| Self::renamed(base, &bound, &mut slots, &mut dummies));
+            Atom::mul_many(copies)
+        };
+        if multiplicity == -2 {
+            // Take the reciprocal of the contracted scalar. A raw negative
+            // power of its product would invert its individual tensor factors.
+            Ok(SymbolicTensor::<PartialStructure>::scalar_power_expression(square, None).pow(-1))
+        } else {
+            Ok(square)
+        }
+    }
+
     /// Keep each closed scope which an expansion distributes in its own factors.
     ///
     /// A sum binds its internal pairs, so the same name may also occur in a
