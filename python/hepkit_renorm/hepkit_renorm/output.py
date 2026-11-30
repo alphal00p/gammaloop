@@ -73,6 +73,68 @@ as ``4 - 2 eps``), the regulator printed as ``eps`` and the evanescent tag as ``
 counterterm entry carries its own orders (no mixing of orders inside a rule: terms with different parameter
 orders become separate rules with the same particles).
 
+Laurent keys
+------------
+A store entry is ``sum_(r, e) eta^r eps^e C_(r, e)`` (:data:`hepkit_renorm.store.LaurentKey`; the coefficients are free
+of ``eta``): the coupling of a rule is ``sum_(r, e) eta^r eps^e c_(r, e)``, every coupling with ``eps`` or ``eta`` has
+a Laurent block in ``eps`` (format version 2), and the tag stays in the coefficients of the block (``{"0": eta*...}``),
+where GammaLoop identifies it. Each entry is its own operator per loop order; the keys of an entry with a power of
+the tag are recorded (``laurent_keys`` in the operator annotations, ``keys`` in the reverse map). An auxiliary entry
+(``vertex = False``: ``deltaS<L>_eta``, ``Lambda<L>``) is never a vertex: it is written to
+``extensions.hepkit_renorm.auxiliary`` only (its Laurent coefficients as in the order store and, with the parameter
+form, its coordinate table on the all-order basis). The keys of the bookkeeping-B* entries are checked against the
+window of the store's target ``T`` (``E<L>``, ``hatDelta<L>``: ``(n, 0)``, ``n <= T - L``; auxiliary: ``(r, -k)``,
+``1 <= k <= L``, ``r - k <= T - L``), and a bookkeeping-B* coupling may not contain ``eps`` (:class:`WriterError`).
+
+Two files
+---------
+The renormalised model (:func:`write_model`, the physical file) contains ``S_0``, ``Delta_1``, ``deltaS<L>``,
+``DeltaS<L>`` and the bookkeeping-A breaking entries (``bd_*<L>``, ``Sq<L>``), never the bookkeeping-B* remainders
+``E<L>`` and ``hatDelta<L>``: a ``ct_finite`` rule of ``E<L>`` would enter every physical selection of finite
+counterterms. The insertion model (:func:`insertion_model`, ``<name>_bstar_insertions``) is the renormalised model
+plus these remainders, each its own operator per loop order (``bookkeeping: "B"``, ``insertion_only: true`` in
+``extensions.hepkit_renorm.operators``; ``extensions.hepkit_renorm.insertion_model`` says it is not a physical model).
+
+Internal-parameter form (``WriterOptions.coefficient_parameters``)
+------------------------------------------------------------------
+Every counterterm and insertion entry of loop order ``l >= 1`` is written on one all-order operator basis
+(:func:`hepkit_renorm.bases.all_order_basis`, one per ghost number; names ``<class>_<form><n>``): its coefficients are
+internal parameters ``<object><l>__<alpha>__<key>[__<kappa>][__f<i>_<j>]`` and the couplings are
+``i (1/(16 pi^2))^l sum_alpha u_alpha eps^e eta^r P`` with ``u_alpha`` the unit rule of ``Q_alpha`` (the same Lorentz
+and colour structures at every loop order):
+
+* ``object``: ``C`` (``deltaS<l>``, ``DeltaS<l>``), ``E`` (``E<l>``), ``hD`` (``hatDelta<l>``), ``Sq`` (``Sq<l>``);
+  ``bd_<entry>`` (``b_d`` of an entry of the store, checked by the zero test) has no parameters of its own: its rules
+  are ``b_d`` of the parametrised entry (the unit rules of ``b_d Q_alpha``); ``key``: ``em<k>`` (``eps^-k``), ``e0``,
+  ``ep<k>``, ``t<r>`` in front for ``eta^r``; ``alpha``: the stable name, a sterile marker ``~s`` written ``_sterile``.
+* The coordinates are exact: per monomial in the parameters, the coupling-free coefficient is decomposed by
+  :meth:`hepkit_renorm.bases.AllOrderBasis.change_of_basis` (Gaussian rationals reconstructed over several primes),
+  then the zero test of the difference (every class, ``D = 4, 6, 8, 10``) checks the result; a stored decomposition
+  (``StoreEntry.coefficients``, orders ``>= 2``) must equal it. ``d`` in a coefficient is re-expanded into the keys
+  first; the loop factor is taken out (expressions are free of ``pi``, ``eps``, ``eta`` and ``d``).
+* ``kappa``: a coefficient spanning several coupling-order classes has one parameter per class (FeynKit forbids mixed
+  orders in a non-tree rule), the classes as sorted ``<order><power>``; their sum ``<...>__total`` is derived and no
+  coupling refers to it (switch one ``Q_alpha`` at one order off by overriding its parts).
+* Flavour (several generations): operators have open flavour indices on their two flavour legs (a leg and its
+  conjugate field share the index); the coefficient is a matrix of component parameters ``__f<i>_<j>``: hermiticity
+  ``"self"``: ``i <= j``, the transposed component is ``complexconjugate`` of it; ``"pair"``: real components for every
+  ``i, j``; ghost number 1 (``"complex"``): complex components. Their expressions use the flavour invariants
+  ``F__<word>__<i>_<j>`` (one matrix product per definition: ``F__<w>__i_j = sum_k F__<w without its last letter>__i_k
+  [last letter]_kj``) and ``F__Tr_<word>``.
+* Parameter types: ``real`` at ghost number 0 without flavour and for ``"pair"`` components, ``complex`` otherwise;
+  ``value: null``; named constants (:attr:`WriterOptions.constants`) are parameters with a value and no expression.
+* Marker orders (kind ``coupling``): ``BDPOLE`` on ``b_d`` of a pole entry, ``REMB`` on the B* remainders, ``SQ`` on
+  ``Sq<l>``, so that no two rules share particles and coupling orders.
+* The rules of an operator whose unit rule vanishes by the Lie algebra on a class are not written; a class on which
+  the store entry vanishes is not written either. A B* remainder whose operator has an explicit ``d`` (a unit rule
+  with ``eps^j``, ``j != 0``) is refused.
+* ``extensions.hepkit_renorm.basis``: the complete basis of every ghost number written (definition, digest, form,
+  classes, sterile legs, flavour legs, hermiticity, the parameters of each operator, and at ghost number 0 the
+  coordinates ``tree_coefficient`` of ``S_0``, its physical chirality projected; the gauge fixing, antighost classes and
+  sterile kinetic terms are outside the basis), ``extensions.hepkit_renorm.lagrangian``: the formula, units and the
+  conventions. ``WriterOptions.basis_rules = "complete"`` gives every operator of the basis its rules with a parameter
+  (of value zero where the coefficient vanishes) instead of the populated ones only (decision D23).
+
 Flavour, complex and matrix-valued parameters (stage D; nothing of this exists with one generation and real
 parameters, whose files are unchanged)
 ------------------------------------------------------------------------------------------------------------
@@ -175,6 +237,7 @@ from .exact import default_field
 from .fields import FieldInfo, FieldTable
 from .fingerprint import Fingerprinter, Samples
 from .flavour import FIELD_RENORMALISATION, split_flavour
+from .functional import Density, LocalFunctional, Monomial, Occurrence
 from .groups import complex_rational
 from .linalg import reconstruct_rationals, split_gaussian
 from .rules import VertexRule, is_vertex_class, propagators, vertex_rule
@@ -188,9 +251,11 @@ __all__ = [
     "PropagatorRecord",
     "ReverseMap",
     "VertexRecord",
+    "WriterError",
     "WriterOptions",
     "WrittenModel",
     "component_samples",
+    "insertion_model",
     "mass_basis",
     "tree_model",
     "write_model",
@@ -240,7 +305,9 @@ _CONJUGATE_KINDS = (("fermion", "fermion_bar"), ("ghost", "antighost"), ("scalar
 # ---------------------------------------------------------------------------------------------- options
 @dataclass(frozen=True)
 class OrderNames:
-    """Names of the coupling orders (module docstring). ``gauge`` is a template with ``{factor}``."""
+    """Names of the coupling orders (module docstring). ``gauge`` is a template with ``{factor}``. The marker orders
+    ``bd_pole``, ``remainder`` and ``quadratic`` (kind ``coupling``) are written only with
+    :attr:`WriterOptions.coefficient_parameters` (section "Internal-parameter form")."""
 
     gauge: str = "G{factor}"
     yukawa: str = "YUK"
@@ -250,6 +317,14 @@ class OrderNames:
     loop: str = "CT"
     singular: str = "CTPOLE"
     finite: str = "CTFIN"
+    bd_pole: str = "BDPOLE"
+    remainder: str = "REMB"
+    quadratic: str = "SQ"
+
+
+class WriterError(ValueError):
+    """A store entry the writer refuses to write (the message names the entry and, where it applies, the basis
+    operator)."""
 
 
 @dataclass(frozen=True)
@@ -268,7 +343,20 @@ class WriterOptions:
     Format version 2 only: ``dimension``, ``hat_dimension``, ``scale``: the symbols of ``d``, ``d - 4`` and the
     renormalisation scale in the ``regularization`` block (``scale=None`` omits it); ``operators``: per store
     entry name, a mapping with an optional ``definition`` (text of the operator record) and further JSON data
-    (coefficients, renormalisation constants) written to ``extensions.hepkit_renorm.operators``.
+    (coefficients, renormalisation constants) written to ``extensions.hepkit_renorm.operators``; it may name entries of
+    the store that this file does not write (the remainders of an insertion model, auxiliary entries).
+
+    ``insertion_model``: ``False`` writes the renormalised (physical) model, without the bookkeeping-B* remainders
+    (store entries of bookkeeping ``"B"``: ``E<L>``, ``hatDelta<L>``); ``True`` writes the insertion model, the same
+    model plus these remainders (:func:`insertion_model`; section "Two files").
+    ``coefficient_parameters``: write every counterterm and insertion coefficient as internal parameters on the
+    all-order operator basis (section "Internal-parameter form"); ``False`` writes today's couplings. ``basis_rules``:
+    ``"populated"`` (vertex rules and parameters for the basis operators with a non-zero coefficient, the complete
+    basis listed in the extension) or ``"complete"`` (every operator of the basis of an object's ghost number gets its
+    rules, with a parameter of value zero where the coefficient vanishes). ``bases``: the all-order bases by ghost
+    number (:func:`hepkit_renorm.bases.all_order_basis` of the model; computed when absent). ``constants``: named
+    constants that coefficients may contain, Symbolica name -> ``(UFO name, value)``, written as internal parameters
+    with a value and no expression.
     """
 
     schema: str = "v1"
@@ -288,10 +376,17 @@ class WriterOptions:
     hat_dimension: str = "dh"
     scale: str | None = "mu"
     operators: Mapping[str, Mapping] = field(default_factory=dict)
+    insertion_model: bool = False
+    coefficient_parameters: bool = False
+    basis_rules: str = "populated"
+    bases: Mapping[int, object] | None = None
+    constants: Mapping[str, tuple[str, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.schema not in ("v1", "v2"):
             raise ValueError("schema is 'v1' or 'v2'")
+        if self.basis_rules not in ("populated", "complete"):
+            raise ValueError("basis_rules is 'populated' or 'complete'")
 
 
 # ---------------------------------------------------------------------------------------------- reverse map
@@ -318,7 +413,9 @@ class ParticleRecord:
 @dataclass(frozen=True)
 class VertexRecord:
     """A vertex rule: legs = ``fields`` (the package leg class, in this order) with ``components`` per leg; the
-    rule is ``i V`` of the store entry ``entry`` (``sum_k eps^k`` over ``powers``) for that leg order."""
+    rule is ``i V`` of the store entry ``entry`` (``sum_k eps^k`` over ``powers``) for that leg order. ``keys``: the
+    store keys ``(r, e)`` of an entry with a power of the tag ``eta`` (``sum eta^r eps^e``; ``powers`` then lists the
+    distinct ``e``), ``None`` for an entry without (written only when present)."""
 
     name: str
     entry: str
@@ -330,9 +427,10 @@ class VertexRecord:
     orders: tuple[tuple[str, int], ...]
     powers: tuple[int, ...]
     evanescent: bool
+    keys: tuple[tuple[int, int], ...] | None = None
 
     def to_dict(self) -> dict:
-        return {
+        out = {
             "entry": self.entry,
             "loop_order": self.loop_order,
             "role": self.role,
@@ -343,6 +441,9 @@ class VertexRecord:
             "powers": list(self.powers),
             "evanescent": self.evanescent,
         }
+        if self.keys is not None:
+            out["keys"] = [list(k) for k in self.keys]
+        return out
 
 
 @dataclass(frozen=True)
@@ -430,6 +531,7 @@ class ReverseMap:
         for k, v in doc["particles"].items():
             out.particles[k] = ParticleRecord(k, v["field"], comps(v["components"]), v["antiname"], v["pdg_code"])
         for k, v in doc["vertices"].items():
+            keys = tuple((int(r), int(e)) for r, e in v["keys"]) if "keys" in v else None
             out.vertices[k] = VertexRecord(
                 k,
                 v["entry"],
@@ -441,6 +543,7 @@ class ReverseMap:
                 tuple((o, int(n)) for o, n in v["orders"]),
                 tuple(v["powers"]),
                 v["evanescent"],
+                keys,
             )
         for k, v in doc["propagators"].items():
             out.propagators[k] = PropagatorRecord(k, v["particle"], tuple(v["fields"]), v["reversed"])
@@ -493,10 +596,10 @@ class WrittenModel:
 
         return hepkit.Model.from_json(self.json_string(None))
 
-    def package_rule(self, vertex: str, power: int = 0) -> VertexRule:
+    def package_rule(self, vertex: str, power: int | tuple[int, int] = 0) -> VertexRule:
         """The package's vertex rule (``V``, all momenta kept, legs in the order of the HepKIT rule) behind a written
-        vertex, for the coefficient of ``eps^power`` of its store entry; the components of the legs are in
-        :attr:`VertexRecord.components` (evaluate with :func:`component_samples`)."""
+        vertex, for the coefficient of ``eps^power`` (a key ``(r, e)``: of ``eta^r eps^e``) of its store entry; the
+        components of the legs are in :attr:`VertexRecord.components` (evaluate with :func:`component_samples`)."""
         rec = self.reverse_map.vertices[vertex]
         entry = self.store.entry(rec.entry)
         rule = vertex_rule(
@@ -539,6 +642,7 @@ class _Symbol:
     kind: str
     ref: str
     order: str | None
+    orders: tuple[tuple[str, int], ...] = ()  # several coupling orders (a coefficient part of the parameter form)
 
 
 def _parameter_order(model: Model, options: WriterOptions, name: str) -> str | None:
@@ -573,6 +677,8 @@ def _symbol_table(model: Model, options: WriterOptions) -> dict[str, _Symbol]:
     table[Expression.PI.get_name()] = _Symbol("pi", "constant", "pi", None)
     for sym, ufo in options.symbols.items():
         table[sym] = _Symbol(ufo, "symbol", sym, None)
+    for sym, (ufo, _) in options.constants.items():
+        table[sym] = _Symbol(ufo, "named_constant", sym, None)
     for name in options.substitutions:
         if not any(s.ufo == name and s.kind in ("coupling", "parameter", "gauge_parameter") for s in table.values()):
             raise KeyError(f"cannot substitute the unknown parameter {name!r}")
@@ -917,6 +1023,9 @@ def _orders_of(scalar: Expression, table: Mapping[str, _Symbol]) -> dict[str, in
             sym = table.get(base.get_name())
             if sym is not None and sym.order is not None:
                 out[sym.order] = out.get(sym.order, 0) + n
+            if sym is not None:
+                for o, m in sym.orders:
+                    out[o] = out.get(o, 0) + m * n
     return out
 
 
@@ -1134,10 +1243,16 @@ def _split_term(term: Expression, native: str | None, flavoured: bool = False, c
     return _Term(number, scalar, group, tuple(colour), tuple(lorentz), flavour)
 
 
-def _flavour_factors(model: Model, flavour: Expression) -> list[tuple[str | None, bool, tuple[str, str]]]:
+def _flavour_factors(
+    model: Model,
+    flavour: Expression,
+    extra: Mapping[str, str] | None = None,
+) -> list[tuple[str | None, bool, tuple[str, str]]]:
     """The factors of a flavour factor as ``(matrix or None for a delta, conjugated, (label, label))``; the labels
-    of a matrix are its ``(row, column)`` labels."""
+    of a matrix are its ``(row, column)`` labels. ``extra``: further matrix heads (Symbolica name -> key), the
+    coefficient matrices of the internal-parameter form."""
     names = {model.param(n).get_name(): n for n in model.flavour_matrices}
+    names.update(extra or {})
     out = []
     for fa in _factor_list(flavour):
         if fa.get_type() == AtomType.Num:
@@ -1313,7 +1428,16 @@ class _Writer:
         self.subs = _substitution_rules(model, options)
         self.readable = model.simplifier(expand_projectors=False)
         self.fps = [Fingerprinter(model, dimension=dim, seed=options.seed) for dim in options.dimensions]
-        self.entries = store.entries(options.max_loop_order)
+        # vertex entries only (an auxiliary entry is never a vertex: extension block); the physical model has no
+        # bookkeeping-B* remainder (section "Two files")
+        self.entries = [
+            e
+            for e in store.entries(options.max_loop_order, vertex=True)
+            if options.insertion_model or e.bookkeeping != "B"
+        ]
+        self.auxiliary = store.entries(options.max_loop_order, vertex=False)
+        for e in self.entries + self.auxiliary:
+            _check_window(store, e)
         self.native = _native_factor(model, options.native_colour)
         self.v2 = options.schema == "v2"
         self.flavour = _FlavourParameters(model, options)
@@ -1334,10 +1458,33 @@ class _Writer:
         self.canonical = self.v2 or model.generations > 1
         self.symbol_values = []
         for name, sym in self.table.items():
-            if sym.kind in ("regulator", "constant", "symbol"):
+            if sym.kind in ("regulator", "constant", "symbol", "named_constant"):
                 digest = hashlib.sha256(repr((name, options.seed)).encode()).digest()
                 symbol = Expression.PI if name == Expression.PI.get_name() else Expression.parse(name)
                 self.symbol_values.append((symbol, Expression.num(2 + int.from_bytes(digest[:3], "little"))))
+        self.form = None
+        if options.coefficient_parameters:
+            self.form = _ParameterForm(self)
+            self.entries = self.form.entries(self.entries)
+
+    # ------------------------------------------------------------------ helpers of the parameter form
+    def letter(self, name: str, conjugate: bool, i: int, j: int) -> Expression:
+        """The written value of ``y(i, j)`` of a flavour matrix (:meth:`_FlavourParameters.letter`) or of a
+        coefficient matrix of the internal-parameter form."""
+        if self.form is not None and name in self.form.letters:
+            if conjugate:
+                raise ValueError(f"the coefficient matrix {name} appears conjugated")
+            return self.form.letters[name].get((i, j), Expression.num(0))
+        return self.flavour.letter(name, conjugate, i, j)
+
+    def factor_orders(self, name: str | None) -> dict[str, int]:
+        """The coupling orders of one flavour factor (a matrix: its order; a coefficient matrix: its part's)."""
+        if name is None:
+            return {}
+        if self.form is not None and name in self.form.letters:
+            return dict(self.form.head_orders[name])
+        o = _parameter_order(self.model, self.options, name)
+        return {o: 1} if o is not None else {}
 
     # ------------------------------------------------------------------ classes
     def vertex_classes(self, entry: StoreEntry) -> list[tuple[str, ...]]:
@@ -1362,8 +1509,10 @@ class _Writer:
         for name, sym in self.table.items():
             if sym.kind in ("coupling", "parameter", "gauge_parameter") and sym.ufo not in self.options.substitutions:
                 self.reverse.parameters[sym.ufo] = (sym.kind, sym.ref)
-            elif sym.kind in ("regulator", "symbol"):
+            elif sym.kind in ("regulator", "symbol", "named_constant"):
                 self.reverse.parameters[sym.ufo] = (sym.kind, name)
+        if self.form is not None:
+            self.reverse.parameters.update(self.form.reverse())
         for name, sym in self.table.items():
             if sym.kind == "parameter" and not model.parameters[sym.ref].real:
                 for part in ("Re", "Im"):
@@ -1613,20 +1762,33 @@ class _Writer:
             out[on.singular] = 1
         if entry.role is Role.CT_FINITE:
             out[on.finite] = 1
+        if self.form is not None and entry.loop_order:
+            marker = self.form.marker(entry)
+            if marker is not None:
+                out[marker] = 1
         return out
 
     def vertex_class(self, entry: StoreEntry, cls: tuple[str, ...]) -> None:
         model, lay = self.model, self.layout
         table = model.fields
         rules = {}
-        for k in entry.powers:
+        remainder = entry.bookkeeping == "B"
+        for k in entry.keys:
             rule = vertex_rule(entry.coefficient(k), cls, self.readable, eliminate=None)
             value = _substitute(rule.value, self.subs)
             group_labels = [
                 lab for leg in rule.legs for lab, sl in zip(leg.labels, table[leg.field].slots) if sl.factor is not None
             ]
+            if self.form is not None and value != Expression.num(0):
+                # unit rules are tested operator by operator: a part that vanishes by the Lie algebra is dropped
+                value = self.form.living(entry, value, group_labels)
             # classes that vanish by the Lie algebra (e.g. four-point classes of s S_0) are dropped exactly
             if value != Expression.num(0) and not model.vanishes_modulo_group(value, group_labels, default_field()):
+                if remainder and value.contains(tn.d):
+                    raise WriterError(
+                        f"entry {entry.name}: the vertex rule of {cls} has an explicit d (an untagged "
+                        "eps in a bookkeeping-B* vertex)"
+                    )
                 rules[k] = replace(rule, value=value)
         if not rules:
             return
@@ -1649,7 +1811,8 @@ class _Writer:
             re, im = _exact_group_values(
                 model, [t.number * t.group for t in terms], [open_slots[n][0] for n in group_pos]
             )
-            factors = [_flavour_factors(model, t.flavour) for t in terms]
+            extra = self.form.heads if self.form is not None else None
+            factors = [_flavour_factors(model, t.flavour, extra) for t in terms]
             decomposed[k] = (terms, re, im, factors)
         flavour_values: dict[tuple[int, int, tuple[int, ...]], Expression] = {}
 
@@ -1657,7 +1820,7 @@ class _Writer:
             key = (k, n, comps)
             if key not in flavour_values:
                 flavour_values[key] = _flavour_value(
-                    decomposed[k][3][n], flavour_keys, comps, model.generations, self.flavour.letter
+                    decomposed[k][3][n], flavour_keys, comps, model.generations, self.letter
                 )
             return flavour_values[key]
 
@@ -1715,14 +1878,21 @@ class _Writer:
                             continue
                         number = number * fval
                         for name, _, _ in factors[n]:
-                            o = _parameter_order(model, self.options, name) if name is not None else None
-                            if o is not None:
-                                orders[o] = orders.get(o, 0) + 1
+                            for o, m in self.factor_orders(name).items():
+                                orders[o] = orders.get(o, 0) + m
                     cpr = _Printer(colour_index, colour=True)
                     colour = cpr.render([pc for fa in term.colour for pc in cpr.pieces(fa)], False)
                     lname, ev, sign = self.lorentz_structure(term.lorentz, leg_index, spins)
                     evanescent = evanescent or ev
-                    coeff = (tn.I * number * sign * term.scalar * _E**k).replace(tn.d, 4 - 2 * _E)
+                    r, e = k
+                    coeff = (tn.I * number * sign * term.scalar * _E**e).replace(tn.d, 4 - 2 * _E)
+                    if r:
+                        coeff = coeff * EVANESCENT_TAG**r
+                    if remainder and coeff.contains(_E):
+                        raise WriterError(
+                            f"entry {entry.name}: a bookkeeping-B* coupling of {cls} contains eps "
+                            "(only the tag eta may appear)"
+                        )
                     key = (tuple(sorted(orders.items())), colour, lname)
                     acc[key] = (acc[key] + coeff) if key in acc else coeff
             self.emit(entry, cls, choice, comps, role, acc, evanescent)
@@ -1731,7 +1901,11 @@ class _Writer:
         """Exact zero test at the components: fingerprints in every ``D`` of ``options.dimensions``; symbols that are
         not model parameters (the tag, ``pi``, user symbols) take deterministic random integer values
         (Schwartz-Zippel)."""
-        value = rule.value
+        if self.form is not None and self.form.heads.keys() & {x.get_name() for x in rule.value.get_all_symbols()}:
+            # a coefficient matrix contracts the flavour labels of the legs: the components are its letters, tested
+            # when the couplings are assembled (a vanishing piece is not written)
+            return True
+        value = rule.value if self.form is None else self.form.numeric(rule.value)
         for sym, val in self.symbol_values:
             value = value.replace(sym, val)
         value = value.expand()
@@ -1763,8 +1937,8 @@ class _Writer:
     def coupling(self, expr: Expression, orders: tuple[tuple[str, int], ...], laurent: bool) -> str:
         text = self.scalar_string(expr)
         key = (text, orders)
-        # format version 2: every coupling with the regulator has its Laurent block
-        laurent = laurent or (self.v2 and expr.contains(_E))
+        # format version 2: every coupling with the regulator or the tag has its Laurent block
+        laurent = laurent or (self.v2 and (expr.contains(_E) or expr.contains(EVANESCENT_TAG)))
         if key not in self.couplings:
             rec = {
                 "name": f"GC_{len(self.couplings) + 1}",
@@ -1791,11 +1965,15 @@ class _Writer:
             if expr == Expression.num(0):
                 continue
             by_orders.setdefault(orders, {})[(colour, lname)] = expr
+        if self.form is not None and self.options.basis_rules == "populated":
+            by_orders = {o: e for o, e in by_orders.items() if not self.form.vanishes(e.values())}
+            if not by_orders:
+                return  # vanishes at the coefficients of the store entry
         if not by_orders:
             if self.options.mass_basis is not None:
                 return  # vanishes in the mass basis
             raise ArithmeticError(f"component vertex {particles} of {entry.name} is non-zero but its terms cancel")
-        laurent = entry.loop_order > 0 or entry.powers != (0,)
+        laurent = entry.loop_order > 0 or entry.keys != ((0, 0),)
         base = entry.name + "_" + "_".join(p.replace("~", "bar") for p in particles)
         for n, (orders, entries) in enumerate(sorted(by_orders.items())):
             colours = list(dict.fromkeys(c for c, _ in entries))
@@ -1833,8 +2011,9 @@ class _Writer:
                 comps,
                 tuple(particles),
                 orders,
-                entry.powers,
+                _powers(entry),
                 evanescent,
+                _tagged_keys(entry),
             )
 
     # ------------------------------------------------------------------ document
@@ -1891,7 +2070,8 @@ class _Writer:
                 "loop_order": e.loop_order,
                 "role": e.role.value,
                 "description": e.description,
-                "laurent_powers": list(e.powers),
+                "laurent_powers": list(_powers(e)),
+                **_operator_annotations(e),
                 "vertex_rules": [v["name"] for v in self.vertices if v["operator"] == e.name],
             }
             for e in self.entries
@@ -1926,6 +2106,7 @@ class _Writer:
                 "reverse_map": self.reverse.to_dict(),
             },
         }
+        data["hepkit_renorm"].update(self.extension_blocks())
         flavour = self.flavour.metadata()
         if flavour is not None:
             data["flavour"] = flavour
@@ -1937,9 +2118,12 @@ class _Writer:
         """Format version 2: ``schema_version`` first; the writer's annotations (reverse map, conventions, ``eps``
         powers and coefficient data of the operators, ``sterile_partners``) in ``extensions.hepkit_renorm``."""
         opt = self.options
-        unknown = set(opt.operators) - {e.name for e in self.entries}
+        unknown = set(opt.operators) - {e.name for e in self.store}
         if unknown:
-            raise KeyError(f"WriterOptions.operators names entries that are not written: {sorted(unknown)}")
+            raise KeyError(
+                f"WriterOptions.operators names entries that are not written and not in the store: {sorted(unknown)}"
+            )
+
         ext = data.pop("hepkit_renorm")
         metadata = data.pop("flavour", None)
         if metadata is not None:
@@ -1963,6 +2147,7 @@ class _Writer:
             annotations[entry.name] = {
                 "laurent_powers": op["laurent_powers"],
                 **({"bookkeeping": entry.bookkeeping} if entry.bookkeeping else {}),
+                **{k: v for k, v in _operator_annotations(entry).items() if k != "bookkeeping"},
                 **meta,
             }
         data["operators"] = operators
@@ -2031,13 +2216,910 @@ class _Writer:
                 )
                 continue
             params.append(_record(sym.ufo, "external", "real", (1.0, 0.0), block="HEPKITRENORM", code=[n]))
-        return params + self.flavour.externals + internals + self.flavour.internals
+        constants = [
+            {
+                "name": ufo,
+                "lhablock": None,
+                "lhacode": None,
+                "nature": "internal",
+                "parameter_type": "real",
+                "value": [float(value), 0.0],
+                "expression": None,
+            }
+            for ufo, value in opt.constants.values()
+        ]
+        form = self.form.records() if self.form is not None else []
+        return params + self.flavour.externals + internals + self.flavour.internals + constants + form
+
+    def extension_blocks(self) -> dict:
+        """The writer's further blocks of ``extensions.hepkit_renorm`` (each only when it applies): ``auxiliary`` (the
+        entries that are never vertices, section "Laurent keys"), ``insertion_model`` (section "Two files"),
+        ``basis`` and ``lagrangian`` (section "Internal-parameter form")."""
+        out: dict = {}
+        if self.auxiliary:
+            out["auxiliary"] = {e.name: self.auxiliary_record(e) for e in self.auxiliary}
+        if self.options.insertion_model:
+            out["insertion_model"] = {
+                "physical": False,
+                "description": "not a physical model: the renormalised model plus the bookkeeping-B* remainders "
+                "E<L> (role ct_finite) and hatDelta<L> (role breaking), one operator per loop order, "
+                "inserted into the graphs of the higher orders only",
+                "remainders": [e.name for e in self.entries if e.bookkeeping == "B"],
+            }
+        if self.form is not None:
+            out.update(self.form.extension())
+        return out
+
+    def auxiliary_record(self, entry: StoreEntry) -> dict:
+        """An auxiliary store entry (``vertex = False``) in the extension: its record, its Laurent coefficients as
+        canonical density strings (as in the order store) and, with the parameter form, their coordinates on the
+        all-order basis (``{alpha: {key: expression}}``, keys ``t<r>em<k>``)."""
+        out = {
+            "loop_order": entry.loop_order,
+            "role": entry.role.value,
+            "bookkeeping": entry.bookkeeping,
+            "description": entry.description,
+            "laurent": entry.to_dict()["laurent"],
+        }
+        if self.form is not None:
+            out["coefficients"] = self.form.table(entry)
+        return out
+
+
+# ---------------------------------------------------------------------------------------------- keys and windows
+def _powers(entry: StoreEntry) -> tuple[int, ...]:
+    """The powers of ``eps`` of an entry (``StoreEntry.powers``; for an entry with keys ``(r, e)``, ``r > 0``, the
+    distinct ``e``)."""
+    return tuple(sorted({e for _, e in entry.keys}))
+
+
+def _tagged_keys(entry: StoreEntry) -> tuple[tuple[int, int], ...] | None:
+    """The keys ``(r, e)`` of an entry with a power of the tag, ``None`` for an entry without (records unchanged)."""
+    return entry.keys if any(r for r, _ in entry.keys) else None
+
+
+def _operator_annotations(entry: StoreEntry) -> dict:
+    """Annotations of an operator that exist only for the new kinds of entries (none for a one-loop store): the
+    bookkeeping-B* remainders are insertion-only; the keys of an entry with a power of the tag."""
+    out: dict = {}
+    if entry.bookkeeping == "B" and entry.vertex:
+        out.update({"bookkeeping": "B", "insertion_only": True})
+    keys = _tagged_keys(entry)
+    if keys is not None:
+        out["laurent_keys"] = [list(k) for k in keys]
+    return out
+
+
+def _check_window(store: OrderStore, entry: StoreEntry) -> None:
+    """The keys of a bookkeeping-B* entry against the window of the store's target ``T`` (module docstring, section
+    "Laurent keys"): a remainder ``E<L>`` / ``hatDelta<L>`` has keys ``(n, 0)``, ``0 <= n <= T - L``; an auxiliary
+    entry ``(r, -k)`` with ``1 <= k <= L`` and ``r - k <= T - L``. Raises :class:`WriterError` naming the entry."""
+    if entry.bookkeeping != "B":
+        return
+    depth = store.target - entry.loop_order
+    if entry.vertex:
+        bad = [k for k in entry.keys if k[1] != 0 or k[0] > depth]
+        what = f"(n, 0) with 0 <= n <= T - L = {depth}"
+    else:
+        bad = [k for k in entry.keys if not (1 <= -k[1] <= entry.loop_order and k[0] + k[1] <= depth)]
+        what = f"(r, -k) with 1 <= k <= {entry.loop_order} and r - k <= T - L = {depth}"
+    if bad:
+        raise WriterError(f"entry {entry.name}: keys {bad} outside the window of target {store.target}: {what}")
+
+
+def _key_token(key: tuple[int, int]) -> str:
+    """The ``<key>`` of a parameter name: ``em<k>`` (``eps^-k``), ``e0``, ``ep<k>``, prefixed by ``t<r>`` for
+    ``eta^r``."""
+    r, e = key
+    eps = "e0" if e == 0 else f"em{-e}" if e < 0 else f"ep{e}"
+    return f"t{r}{eps}" if r else eps
+
+
+def _alpha_token(alpha: str) -> str:
+    """The ``<alpha>`` of a parameter name: the stable name with its sterile marker ``~s`` written ``_sterile`` (a UFO
+    identifier has no ``~``); the basis record of the extension lists the parameters of each operator."""
+    return alpha.replace("~s", "_sterile")
+
+
+def _kappa_token(kappa: tuple[tuple[str, int], ...]) -> str:
+    """The ``<kappa>`` of a parameter part: the coupling-order class as sorted ``<order><power>`` (``K0`` for none)."""
+    return "".join(f"{o}{p}" for o, p in kappa) or "K0"
+
+
+def _leg_position(table: FieldTable, legs: Sequence[str], name: str) -> int:
+    """The flavour index (0 or 1) of an occurrence of ``name`` on an operator with flavour legs ``legs``: its own leg,
+    else the leg of its conjugate field (the conjugate class of a ``"pair"`` element)."""
+    if name in legs:
+        return legs.index(name)
+    return legs.index(table[name].conjugate)
+
+
+def _terms_of(expr: Expression) -> list[Expression]:
+    if expr.get_type() == AtomType.Add:
+        return list(expr)
+    return [] if expr == Expression.num(0) else [expr]
+
+
+def _base(fa: Expression) -> Expression:
+    return next(iter(fa)) if fa.get_type() == AtomType.Pow else fa
+
+
+# ---------------------------------------------------------------------------------------------- parameter form
+@dataclass
+class _Group:
+    """One flavour group of a store coefficient: the monomials with the flavour structure ``structure`` between the
+    start field ``start`` and the end field ``end`` (``None`` without flavour legs), as a flavour-free functional."""
+
+    structure: object | None
+    start: str | None
+    end: str | None
+    functional: LocalFunctional
+    orders: dict[str, int]
+
+
+class _ParameterForm:
+    """The internal-parameter form of one writer run (module docstring, section "Internal-parameter form").
+
+    It replaces every counterterm and insertion entry of loop order ``>= 1`` by the same entry written on parameter
+    symbols: ``sum_alpha sum_kappa P(<object><l>__<alpha>__<key>[__<kappa>]) (16 pi^2)^-l Q_alpha`` per key (a
+    coefficient matrix ``P(i, j)`` on the flavour legs of a flavoured operator), so that the writer's rule assembly
+    produces couplings in the parameters with the unit structures of the operators; the parameters carry the exact
+    coordinates of the entry on the all-order basis (:meth:`decompose`)."""
+
+    _NS = "hepkit_renorm_output::"
+
+    def __init__(self, writer: _Writer) -> None:
+        self.w = writer
+        self.model = writer.model
+        self.options = writer.options
+        self.records_: dict[str, dict] = {}
+        self.reverse_: dict[str, tuple[str, str]] = {}
+        self.alpha: dict[str, str] = {}  # Symbolica name of a parameter symbol or head -> basis operator
+        self.heads: dict[str, str] = {}  # Symbolica name of a coefficient matrix head -> letter key (itself)
+        self.letters: dict[str, dict[tuple[int, int], Expression]] = {}
+        self.head_orders: dict[str, tuple[tuple[str, int], ...]] = {}
+        self.uses: dict[str, list[str]] = {}
+        self.objects: dict[str, str] = {}
+        self.ghosts: set[int] = {0}
+        self.values: list[tuple[Expression, Expression]] = []
+        self.head_values: list[tuple[Expression, Expression]] = []
+        self.words: dict[str, tuple] = {}
+        self._bases = dict(self.options.bases or {})
+        self._brst = None
+        self._done: dict[str, StoreEntry | None] = {}
+        self.value_of: dict[str, Expression] = {}  # Symbolica name of a coefficient parameter -> its closed form
+        self._classes: dict[str, set] = {}
+
+    # ------------------------------------------------------------------ bases
+    def basis(self, ghost: int):
+        """The all-order basis of a ghost number (:attr:`WriterOptions.bases` or computed once)."""
+        from .bases import all_order_basis
+
+        if ghost not in self._bases:
+            self._bases[ghost] = all_order_basis(self.model, ghost)
+        return self._bases[ghost]
+
+    def element(self, ghost: int, name: str):
+        basis = self.basis(ghost)
+        return basis[basis.index(name)]
+
+    def brst(self):
+        from .brst import BRST
+
+        if self._brst is None:
+            self._brst = BRST(self.model)
+        return self._brst
+
+    # ------------------------------------------------------------------ entries
+    def object_of(self, entry: StoreEntry) -> str:
+        """``C`` (deltaS, DeltaS), ``E`` (``E<L>``), ``hD`` (``hatDelta<L>``), ``Sq`` (``Sq<L>``) or ``bd`` (``b_d`` of
+        an entry of the store: rules from the parameters of that entry)."""
+        names = {e.name for e in self.w.store}
+        if entry.role is Role.BREAKING and entry.name.startswith("bd_") and entry.name[3:] in names:
+            return "bd"
+        if entry.role in (Role.CT_SINGULAR, Role.CT_FINITE) and entry.bookkeeping == "":
+            return "C"
+        if entry.role is Role.CT_FINITE and entry.bookkeeping == "B":
+            return "E"
+        if entry.role is Role.BREAKING and entry.bookkeeping == "B":
+            return "hD"
+        if entry.role is Role.BREAKING and entry.bookkeeping == "A" and entry.name.startswith("Sq"):
+            return "Sq"
+        raise WriterError(
+            f"entry {entry.name}: no parameter object for role {entry.role.value}, bookkeeping "
+            f"{entry.bookkeeping!r} (the internal-parameter form writes C, E, hD, Sq and b_d entries)"
+        )
+
+    def entries(self, entries: Sequence[StoreEntry]) -> list[StoreEntry]:
+        """The entries to write: tree entries (loop order 0) unchanged, every other one on parameter symbols."""
+        out = []
+        for e in entries:
+            if e.role is Role.TREE or e.loop_order == 0:
+                out.append(e)
+                continue
+            p = self.parametrised(e)
+            if p is not None:
+                out.append(p)
+        return out
+
+    def parametrised(self, entry: StoreEntry) -> StoreEntry | None:
+        if entry.name in self._done:
+            return self._done[entry.name]
+        obj = self.object_of(entry)
+        self.objects[entry.name] = obj
+        if obj == "bd":
+            source = self.w.store.entry(entry.name[3:])
+            src = self.parametrised(source)
+            self.check_bd(entry, source)
+            laurent = {}
+            for key in entry.keys:
+                if src is None or key not in src.laurent:
+                    raise WriterError(f"entry {entry.name}: key {key} has no counterpart in {source.name}")
+                image = LocalFunctional.integrate(self.brst().b_d(src.laurent[key]))
+                laurent[key] = self.restricted(image, entry.coefficient(key))
+            out = self.entry_like(entry, laurent)
+        else:
+            ghost = 1 if entry.role is Role.BREAKING else 0
+            self.ghosts.add(ghost)
+            coords = self.decompose(entry, ghost)
+            self.check_stored(entry, coords)
+            laurent = {
+                key: self.restricted(self.functional(entry, obj, ghost, key, parts), entry)
+                for key, parts in coords.items()
+            }
+            out = self.entry_like(entry, laurent)
+        self._done[entry.name] = out
+        return out
+
+    def entry_like(self, entry: StoreEntry, laurent: Mapping) -> StoreEntry | None:
+        laurent = {k: f for k, f in laurent.items() if not f.is_zero()}
+        if not laurent:
+            return None
+        return StoreEntry(entry.name, entry.loop_order, entry.role, laurent, entry.description, entry.bookkeeping)
+
+    def restricted(self, functional: LocalFunctional, like) -> LocalFunctional:
+        """``functional`` on the leg classes of ``like`` (an entry or a functional) only: a class on which the store
+        entry vanishes (e.g. by the relations of its coefficients) is not written. With ``basis_rules="complete"``
+        every class is kept."""
+        if self.options.basis_rules == "complete":
+            return functional
+        classes = {tuple(sorted(c)) for c in like.leg_classes()}
+        keep = [m for m in functional.monomials() if tuple(sorted(m.fields())) in classes]
+        return LocalFunctional.integrate(Density.from_monomials(functional.fields, keep))
+
+    def check_bd(self, entry: StoreEntry, source: StoreEntry) -> None:
+        """The ``b_d`` entry is ``b_d`` of its source, key by key (the package's zero test of the difference)."""
+        from .fingerprint import is_zero
+
+        if set(entry.keys) != set(source.keys):
+            raise WriterError(f"entry {entry.name}: keys {entry.keys} differ from those of {source.name} {source.keys}")
+        for key in entry.keys:
+            diff = LocalFunctional.integrate(entry.coefficient(key) - self.brst().b_d(source.coefficient(key)))
+            if not is_zero(self.model, self.numeric(diff)):
+                raise WriterError(
+                    f"entry {entry.name}: the coefficient {key} is not b_d of {source.name}; it cannot "
+                    "be written through the parameters of that entry"
+                )
+
+    def check_stored(self, entry: StoreEntry, coords: Mapping) -> None:
+        """``StoreEntry.coefficients``, when present, equal the writer's coordinates (MODEL_REPRESENTATION 5.3)."""
+        if entry.coefficients is None:
+            return
+        if self.model.generations > 1:
+            raise WriterError(
+                f"entry {entry.name}: a stored decomposition of a flavoured entry (no component "
+                "convention for StoreEntry.coefficients yet)"
+            )
+        if set(entry.coefficients) != set(coords):
+            raise WriterError(
+                f"entry {entry.name}: stored decomposition keys {sorted(entry.coefficients)} differ "
+                f"from the computed {sorted(coords)}"
+            )
+        for key, parts in coords.items():
+            mine: dict[str, Expression] = {}
+            for (alpha, _, _), v in parts.items():
+                mine[alpha] = mine.get(alpha, Expression.num(0)) + v
+            stored = entry.coefficients[key]
+            for alpha in set(mine) | set(stored):
+                d = (mine.get(alpha, Expression.num(0)) - stored.get(alpha, Expression.num(0))).expand()
+                if d != Expression.num(0):
+                    raise WriterError(
+                        f"entry {entry.name}, key {key}: the stored coordinate of {alpha} differs from the writer's"
+                    )
+
+    # ------------------------------------------------------------------ decomposition
+    def expanded(self, entry: StoreEntry) -> dict[tuple[int, int], LocalFunctional]:
+        """The coefficients with ``d = 4 - 2 eps`` re-expanded into the keys, in loop-factor units, the writer's
+        substitutions applied."""
+        fields = entry.fields
+        scale = (Expression.num(16) * Expression.PI**2) ** entry.loop_order
+        acc: dict[tuple[int, int], Expression] = {}
+        for (r, e), f in entry.laurent.items():
+            expr = _substitute(f.expr * scale, self.w.subs)
+            parts = _laurent(expr.replace(tn.d, 4 - 2 * _E)) if expr.contains(tn.d) else {0: expr}
+            for k, c in parts.items():
+                acc[(r, e + k)] = acc.get((r, e + k), Expression.num(0)) + c
+        out = {}
+        for key in sorted(acc):
+            f = LocalFunctional(fields, acc[key])
+            if not f.is_zero():
+                out[key] = f
+        return out
+
+    def decompose(self, entry: StoreEntry, ghost: int) -> dict[tuple[int, int], dict[tuple, Expression]]:
+        """``{key: {(alpha, component, kappa): coefficient}}``: the exact coordinates of every key of ``entry`` on the
+        basis of ghost number ``ghost`` in loop-factor units, per flavour component of the operator (``()`` without
+        flavour legs; ``"self"``: ``i <= j``) and coupling-order class ``kappa``; closed forms in the external
+        parameters and the flavour invariants (:meth:`word_value`)."""
+        out = {}
+        if entry.bookkeeping == "B" and entry.vertex and any(k[1] != 0 for k in self.expanded(entry)):
+            raise WriterError(
+                f"entry {entry.name}: a bookkeeping-B* remainder has keys (n, 0) only after d = 4 - 2 "
+                "eps is re-expanded"
+            )
+        for key, f in self.expanded(entry).items():
+            parts: dict[tuple, Expression] = {}
+            for group in self.groups(entry, f, ghost):
+                coords = self.solve(entry, key, group.functional, ghost)
+                for alpha, terms in coords.items():
+                    el = self.element(ghost, alpha)
+                    for comp in self.basis(ghost).components(el):
+                        value = self.group_value(group, el, comp)
+                        if value == Expression.num(0):
+                            continue
+                        for scalar, number in terms:
+                            kappa = dict(group.orders)
+                            for o, m in _orders_of(scalar, self.w.table).items():
+                                kappa[o] = kappa.get(o, 0) + m
+                            k = (alpha, comp, tuple(sorted((o, m) for o, m in kappa.items() if m)))
+                            parts[k] = parts.get(k, Expression.num(0)) + number * scalar * value
+            out[key] = {k: v.expand() for k, v in parts.items() if v.expand() != Expression.num(0)}
+        return out
+
+    def groups(self, entry: StoreEntry, functional: LocalFunctional, ghost: int) -> list[_Group]:
+        """The flavour groups of a coefficient on the flavour-free model of the basis (one group without flavour)."""
+        from .flavour import FlavourAlgebra, flavour_role
+
+        free = self.basis(ghost).free
+        model = self.model
+        if model.generations == 1 or not model.flavour_matrices:
+            return [_Group(None, None, None, LocalFunctional(free.fields, functional.expr), {})]
+        algebra = FlavourAlgebra(model)
+        found: dict[tuple, tuple] = {}
+        for m in functional.monomials():
+            roles = [(flavour_role(model, o.field), o) for o in m.occurrences]
+            starts = [o for r, o in roles if r == "start"]
+            ends = [o for r, o in roles if r == "end"]
+            if len(starts) > 1 or len(ends) > 1:
+                raise WriterError(
+                    f"entry {entry.name}: a monomial with {len(starts) + len(ends)} flavoured legs (the "
+                    "parameter form writes at most one start and one end leg)"
+                )
+            occs = tuple(Occurrence(o.field, o.slots[:-1] if r else o.slots, o.derivatives) for r, o in roles)
+            for flav, rest in split_flavour(m.coefficient.expand()):
+                st, loops = algebra.structure(flav, [o.slots[-1] for o in starts], [o.slots[-1] for o in ends])
+                key = (str(st), starts[0].field if starts else None, ends[0].field if ends else None)
+                if key not in found:
+                    orders: dict[str, int] = {}
+                    for word in [w for _, w, _ in st.chains] + list(st.traces):
+                        for name, _ in word:
+                            o = _parameter_order(model, self.options, name)
+                            if o is not None:
+                                orders[o] = orders.get(o, 0) + 1
+                    found[key] = (st, orders, [])
+                found[key][2].append(Monomial(rest * Expression.num(model.generations) ** loops, occs))
+        return [
+            _Group(st, k[1], k[2], LocalFunctional.integrate(Density.from_monomials(free.fields, monos)), orders)
+            for k, (st, orders, monos) in found.items()
+        ]
+
+    def solve(
+        self,
+        entry: StoreEntry,
+        key,
+        functional: LocalFunctional,
+        ghost: int,
+    ) -> dict[str, list[tuple[Expression, Expression]]]:
+        """``{alpha: [(parameter monomial, exact number)]}`` with ``functional = sum alpha (sum number * monomial)
+        Q_alpha``: one coupling-free functional per monomial in the parameters, exact coordinates by
+        :meth:`hepkit_renorm.bases.AllOrderBasis.change_of_basis`, then the zero test of the difference (every class,
+        dimensions 4 to 10)."""
+        from .bases import external_classes
+        from .fingerprint import is_zero
+        from .linalg import InconsistentSystemError
+
+        basis = self.basis(ghost)
+        free = basis.free
+        groups: dict[str, list] = {}
+        for term in _terms_of(functional.expr):
+            scalar, rest = Expression.num(1), Expression.num(1)
+            for fa in _factor_list(term) if term.get_type() == AtomType.Mul else [term]:
+                b = _base(fa)
+                if b.get_type() == AtomType.Var and fa.get_type() in (AtomType.Var, AtomType.Pow):
+                    scalar = scalar * fa
+                else:
+                    rest = rest * fa
+            for bad in (_E, EVANESCENT_TAG, tn.d, Expression.PI):
+                if scalar.contains(bad):
+                    raise WriterError(
+                        f"entry {entry.name}, key {key}: a coefficient contains {bad} after the loop "
+                        "factor is taken out (it must be a polynomial in the parameters)"
+                    )
+            groups.setdefault(scalar.to_canonical_string(), [scalar, Expression.num(0)])[1] += rest
+        if not groups:
+            return {}
+        classes = external_classes(free, functional)
+        sub = basis.restrict(classes)
+        try:
+            if not len(sub):
+                raise InconsistentSystemError([0])
+            matrix = sub.change_of_basis([LocalFunctional(free.fields, rest) for _, rest in groups.values()])
+        except InconsistentSystemError as err:
+            raise WriterError(
+                f"entry {entry.name}, key {key}: the coefficient is not in the span of the all-order "
+                f"basis of ghost number {ghost} on its classes {classes}"
+            ) from err
+        coords: dict[str, list[tuple[Expression, Expression]]] = {}
+        total = Density(free.fields)
+        remainder = entry.bookkeeping == "B" and entry.vertex
+        for g, (scalar, _) in enumerate(groups.values()):
+            for a, el in enumerate(sub):
+                re, im = matrix[g, a]
+                if re == 0 and im == 0:
+                    continue
+                if remainder and el.functional.expr.contains(tn.d):
+                    raise WriterError(
+                        f"entry {entry.name}: the basis operator {el.name} has an explicit d (its unit rule has an "
+                        "eps^j, j != 0: an untagged eps in a bookkeeping-B* coupling)"
+                    )
+                number = (
+                    Expression.num(re.numerator) / re.denominator + tn.I * Expression.num(im.numerator) / im.denominator
+                )
+                coords.setdefault(el.name, []).append((scalar, number))
+                total = total + el.functional.scale(number * scalar)
+        difference = self.numeric(LocalFunctional.integrate(functional - total))
+        if not is_zero(free, difference, dimensions=(4, 6, 8, 10)):
+            raise WriterError(
+                f"entry {entry.name}, key {key}: the coordinates on the all-order basis do not "
+                "reproduce the coefficient (zero test of the difference failed)"
+            )
+        return coords
+
+    # ------------------------------------------------------------------ flavour
+    def group_value(self, group: _Group, el, comp: tuple[int, ...]) -> Expression:
+        """The value of a flavour group at the component ``comp`` (1-based, in the order of the operator's flavour
+        legs): the product of its traces and of its chain between the components of its start and end legs."""
+        st = group.structure
+        if st is None:
+            return Expression.num(1)
+        value = Expression.num(1)
+        for word in st.traces:
+            value = value * self.trace_value(word)
+        if not el.flavour_legs:
+            if st.chains:
+                raise WriterError(f"operator {el.name}: a flavour chain on an operator without flavour legs")
+            return value
+        table = self.model.fields
+
+        def position(field_: str) -> int:
+            return _leg_position(table, el.flavour_legs, field_)
+
+        if not st.chains or group.start is None or group.end is None:
+            raise WriterError(f"operator {el.name}: a flavour group without a chain between its flavour legs")
+        ((_, word, _),) = st.chains
+        start, end = comp[position(group.start)] - 1, comp[position(group.end)] - 1
+        return value * self.word_value(word, start, end)
+
+    def letter_value(self, letter, i: int, j: int) -> Expression:
+        """``[y]_ij`` or ``[y^dagger]_ij = conj(y_ji)`` (0-based) in writer symbols."""
+        name, dagger = letter
+        if not dagger:
+            return self.w.letter(name, False, i, j)
+        real = self.model.parameters[name].real and self.options.mass_basis is None
+        return self.w.letter(name, not real, j, i)
+
+    def token(self, word) -> str:
+        tok = "".join(n.replace("_", "") + ("H" if dg else "") for n, dg in word)
+        if self.words.setdefault(tok, tuple(word)) != tuple(word):
+            raise WriterError(f"the flavour words {self.words[tok]} and {word} have the same name token {tok!r}")
+        return tok
+
+    def word_value(self, word, i: int, j: int) -> Expression:
+        """``[W]_ij`` (0-based): a delta for the empty word, the letter for one letter, else the flavour invariant
+        ``F__<word>__<i>_<j> = sum_k F__<word without its last letter>__<i>_<k> [last letter]_kj`` (defined once)."""
+        if not word:
+            return Expression.num(1 if i == j else 0)
+        if len(word) == 1:
+            return self.letter_value(word[0], i, j)
+        name = f"F__{self.token(word)}__{i + 1}_{j + 1}"
+        n = self.model.generations
+        if name not in self.records_:
+            expr = sum(
+                (self.word_value(word[:-1], i, k) * self.letter_value(word[-1], k, j) for k in range(n)),
+                Expression.num(0),
+            )
+            self.declare(name, expr.expand(), "complex", "flavour_invariant", self.token(word))
+        return S(self._NS + name)
+
+    def trace_value(self, word) -> Expression:
+        name = f"F__Tr_{self.token(word)}"
+        if name not in self.records_:
+            n = self.model.generations
+            expr = sum((self.word_value(word, a, a) for a in range(n)), Expression.num(0))
+            self.declare(name, expr.expand(), "complex", "flavour_invariant", "Tr " + self.token(word))
+        return S(self._NS + name)
+
+    # ------------------------------------------------------------------ parameters
+    def declare(
+        self,
+        name: str,
+        expr: Expression | None,
+        ptype: str,
+        kind: str,
+        ref: str,
+        orders: tuple[tuple[str, int], ...] = (),
+        text: str | None = None,
+    ) -> Expression:
+        """An internal parameter ``name`` (record, symbol in the writer's table, reverse-map entry); its symbol."""
+        if name in self.records_ or any(s.ufo == name for s in self.w.table.values()):
+            raise WriterError(f"the parameter name {name} is not unique")
+        sym = S(self._NS + name)
+        if kind in ("coefficient", "flavour_invariant", "coefficient_total"):
+            self.w.table[sym.get_name()] = _Symbol(name, kind, ref, None, orders)
+        if text is None:
+            text = self.w.scalar_string(expr) if expr is not None else None
+        if kind == "coefficient" and expr is not None:
+            self.value_of[sym.get_name()] = expr
+        self.records_[name] = {
+            "name": name,
+            "lhablock": None,
+            "lhacode": None,
+            "nature": "internal",
+            "parameter_type": ptype,
+            "value": None,
+            "expression": text,
+        }
+        self.reverse_[name] = (kind, ref)
+        return sym
+
+    def functional(self, entry: StoreEntry, obj: str, ghost: int, key, parts: Mapping) -> LocalFunctional:
+        """The coefficient of ``key`` on parameter symbols (class docstring); declares the parameters."""
+        order = entry.loop_order
+        basis = self.basis(ghost)
+        by_alpha: dict[str, dict[tuple, dict[tuple, Expression]]] = {}
+        for (alpha, comp, kappa), v in parts.items():
+            by_alpha.setdefault(alpha, {}).setdefault(kappa, {})[comp] = v
+        if self.options.basis_rules == "complete":  # decision D23 (b): every operator, zero where not populated
+            for el in basis:
+                if el.name not in by_alpha:
+                    by_alpha[el.name] = {(): {c: Expression.num(0) for c in basis.components(el)}}
+        total = Density(self.model.fields)
+        ptype_scalar = "complex" if ghost else "real"
+        for alpha in sorted(by_alpha):
+            el = self.element(ghost, alpha)
+            kappas = by_alpha[alpha]
+            base = f"{obj}{order}__{_alpha_token(alpha)}__{_key_token(key)}"
+            flavoured = bool(el.flavour_legs) and self.model.generations > 1
+            ptype = ptype_scalar if not flavoured else ("real" if el.hermiticity == "pair" else "complex")
+            parts_by_comp: dict[tuple, list[str]] = {}
+            for kappa in sorted(kappas):
+                name = base if len(kappas) == 1 else f"{base}__{_kappa_token(kappa)}"
+                ref = f"{obj}{order}:{alpha}:{_key_token(key)}" + (
+                    "" if len(kappas) == 1 else f":{_kappa_token(kappa)}"
+                )
+                comps = kappas[kappa]
+                if not flavoured:
+                    sym = self.declare(name, comps[()], ptype, "coefficient", ref, kappa)
+                    self.alpha[sym.get_name()] = alpha
+                    self.values.append((sym, self.random(sym.get_name())))
+                    total = total + self.lift(el, sym, ghost)
+                    parts_by_comp.setdefault((), []).append(name)
+                else:
+                    head = S(self._NS + name)
+                    letters: dict[tuple[int, int], Expression] = {}
+                    for comp in sorted(comps):
+                        cname = f"{name}__f{comp[0]}_{comp[1]}"
+                        csym = self.declare(cname, comps[comp], ptype, "coefficient", f"{ref}:f{comp[0]}_{comp[1]}")
+                        letters[(comp[0] - 1, comp[1] - 1)] = csym
+                        if el.hermiticity == "self" and comp[0] != comp[1]:
+                            conj = S(self._NS + "conj__" + cname)
+                            self.w.table[conj.get_name()] = _Symbol(
+                                f"complexconjugate({cname})", "conjugate", f"{ref}:f{comp[0]}_{comp[1]}", None
+                            )
+                            letters[(comp[1] - 1, comp[0] - 1)] = conj
+                        parts_by_comp.setdefault(comp, []).append(cname)
+                    self.heads[head.get_name()] = head.get_name()
+                    self.letters[head.get_name()] = letters
+                    self.head_orders[head.get_name()] = kappa
+                    self.alpha[head.get_name()] = alpha
+                    self.head_values.append((head, self.random(head.get_name())))
+                    total = total + self.lift(el, head, ghost)
+                self.uses.setdefault(alpha, []).append(name)
+            if len(kappas) > 1:
+                for comp, names in sorted(parts_by_comp.items()):
+                    suffix = f"__f{comp[0]}_{comp[1]}" if comp else ""
+                    ref = f"{obj}{order}:{alpha}:{_key_token(key)}:total" + (f":f{comp[0]}_{comp[1]}" if comp else "")
+                    self.declare(f"{base}__total{suffix}", None, ptype, "coefficient_total", ref, text="+".join(names))
+        scale = (Expression.num(16) * Expression.PI**2) ** (-order)
+        return LocalFunctional.integrate(total.scale(scale))
+
+    def random(self, name: str) -> Expression:
+        digest = hashlib.sha256(repr((name, self.options.seed)).encode()).digest()
+        return Expression.num(2 + int.from_bytes(digest[:3], "little"))
+
+    def lift(self, el, coefficient: Expression, ghost: int) -> Density:
+        """``coefficient * Q_alpha`` on the model's fields: for a flavoured operator in a model with several
+        generations, ``coefficient`` is a matrix head applied to the flavour labels of the occurrences of its two
+        flavour legs (a leg and its conjugate field share the index)."""
+        from .flavour import flavour_role
+
+        model = self.model
+        if model.generations == 1 or not model.flavour_matrices:
+            if el.functional.fields is model.fields:
+                return el.functional.scale(coefficient)
+        table = model.fields
+        out = []
+        for m in el.functional.monomials():
+            labels = []
+            occs = []
+            for o in m.occurrences:
+                if flavour_role(model, o.field) is None:
+                    occs.append(Occurrence(o.field, o.slots, o.derivatives))
+                    continue
+                if not el.flavour_legs:
+                    raise WriterError(f"operator {el.name}: a flavoured occurrence of {o.field} but no flavour legs")
+                position = _leg_position(table, el.flavour_legs, o.field)
+                lab = table[o.field].slots[-1].space.label(9_100_000 + position)
+                labels.append((position, lab))
+                occs.append(Occurrence(o.field, o.slots + (lab,), o.derivatives))
+            c = m.coefficient
+            if el.flavour_legs:
+                if sorted(p for p, _ in labels) != [0, 1]:
+                    raise WriterError(f"operator {el.name}: a monomial without one occurrence per flavour leg")
+                at = dict(labels)
+                c = c * coefficient(at[0], at[1])
+            else:
+                c = c * coefficient
+            out.append(Monomial(c, tuple(occs)))
+        return Density.from_monomials(table, out)
+
+    # ------------------------------------------------------------------ the writer's hooks
+    def marker(self, entry: StoreEntry) -> str | None:
+        """The coupling-kind marker order of an entry (``BDPOLE``: ``b_d`` of a pole entry; ``REMB``: a B*
+        remainder; ``SQ``: a quadratic piece), ``None`` for the others."""
+        on = self.options.orders
+        obj = self.objects.get(entry.name)
+        if obj == "bd" and any(e < 0 for _, e in entry.keys):
+            return on.bd_pole
+        if obj in ("E", "hD"):
+            return on.remainder
+        if obj == "Sq":
+            return on.quadratic
+        return None
+
+    def parameter_of(self, term: Expression) -> str | None:
+        for fa in _factor_list(term) if term.get_type() == AtomType.Mul else [term]:
+            b = _base(fa)
+            if b.get_type() in (AtomType.Var, AtomType.Fn) and b.get_name() in self.alpha:
+                return b.get_name()
+        return None
+
+    def living(self, entry: StoreEntry, value: Expression, group_labels) -> Expression:
+        """A rule value without the parts of the operators whose unit rule vanishes by the Lie algebra; a B*
+        remainder whose operator has an explicit ``d`` (an untagged ``eps``) is refused."""
+        parts: dict[str | None, Expression] = {}
+        for term in _terms_of(value.expand()):
+            key = self.parameter_of(term)
+            parts[key] = parts.get(key, Expression.num(0)) + term
+        out = Expression.num(0)
+        for key, part in parts.items():
+            if key is None:
+                out = out + part
+                continue
+            if entry.bookkeeping == "B" and part.contains(tn.d):
+                raise WriterError(
+                    f"entry {entry.name}: the unit rule of the basis operator {self.alpha[key]} has an "
+                    "explicit d (an eps in a bookkeeping-B* coupling)"
+                )
+            if not self.model.vanishes_modulo_group(part, group_labels, default_field()):
+                out = out + part
+        return out
+
+    def numeric(self, value):
+        """A rule value (or a functional) with every parameter symbol, coefficient matrix and symbol that is not a
+        model parameter (named constants, user symbols) replaced by a fixed integer (zero tests, Schwartz-Zippel)."""
+        if isinstance(value, LocalFunctional):
+            return LocalFunctional(value.fields, self.numeric(value.expr))
+        for sym, val in self.w.symbol_values:
+            if sym != Expression.PI:
+                value = value.replace(sym, val)
+        for sym, val in self.values:
+            value = value.replace(sym, val)
+        for head, val in self.head_values:
+            value = value.replace(head(_w["s"], _w["t"]), val)
+        return value
+
+    def records(self) -> list[dict]:
+        return list(self.records_.values())
+
+    def vanishes(self, couplings: Iterable[Expression]) -> bool:
+        """True if every coupling of a rule vanishes once its coefficient parameters take their closed forms (a piece of
+        a rule that cancels between operators at the computed coefficients, e.g. by the relations of an invariant
+        counterterm, is not written)."""
+        for expr in couplings:
+            value = expr
+            for sym in expr.get_all_symbols():
+                if sym.get_name() in self.value_of:
+                    value = value.replace(sym, self.value_of[sym.get_name()])
+            if value.expand() != Expression.num(0):
+                return False
+        return True
+
+    def reverse(self) -> dict[str, tuple[str, str]]:
+        return dict(self.reverse_)
+
+    def table(self, entry: StoreEntry) -> dict[str, dict[str, str]]:
+        """The coefficient table of an auxiliary entry: ``{alpha: {<key>[__f<i>_<j>]: expression}}``."""
+        ghost = 1 if entry.role is Role.BREAKING else 0
+        out: dict[str, dict[str, str]] = {}
+        for key, parts in self.decompose(entry, ghost).items():
+            summed: dict[tuple, Expression] = {}
+            for (alpha, comp, _), v in parts.items():
+                summed[(alpha, comp)] = summed.get((alpha, comp), Expression.num(0)) + v
+            for (alpha, comp), v in sorted(summed.items()):
+                suffix = f"__f{comp[0]}_{comp[1]}" if comp else ""
+                out.setdefault(alpha, {})[_key_token(key) + suffix] = self.w.scalar_string(v.expand())
+        return out
+
+    def extension(self) -> dict:
+        """``basis`` (the complete basis of every ghost number written, with the parameters of each operator and the
+        tree-level coordinates of ``S_0``) and ``lagrangian``."""
+        basis = {}
+        tree, untreed = self.tree_coefficients()
+        for ghost in sorted(self.ghosts):
+            for el in self.basis(ghost):
+                if el.name in basis:
+                    raise WriterError(f"the basis name {el.name} is not unique")
+                rec = {
+                    "ghost_number": ghost,
+                    "form": el.form,
+                    "leg_class": list(el.leg_class),
+                    "classes": [list(c) for c in el.classes],
+                    "sterile": list(el.sterile),
+                    "flavour_legs": list(el.flavour_legs),
+                    "hermitian": el.hermiticity,
+                    "degree": el.degree,
+                    "kind": el.kind,
+                    "definition": el.functional.expr.to_canonical_string(),
+                    "origin": el.origin,
+                    "digest": el.digest,
+                    "parameters": sorted(self.uses.get(el.name, [])),
+                }
+                if ghost == 0:
+                    rec["tree_coefficient"] = tree.get(el.name)
+                basis[el.name] = rec
+        lagrangian = {
+            "formula": "S_ren = S_0 + sum_{l >= 1} (1/(16 pi^2))^l sum_alpha [sum_(r, e) eta^r eps^e "
+            "P(<object><l>__<alpha>__<key>)] Q_alpha",
+            "objects": {
+                "C": "deltaS^(l) (e < 0) and DeltaS^(l) (e = 0): the action",
+                "E": "E*^(l), bookkeeping B*, insertion model only",
+                "hD": "hatDelta*^(l), bookkeeping B*, insertion model only",
+                "Sq": "[S_q(C)]^(l), bookkeeping A",
+            },
+            "keys": "em<k>: eps^-k; e0: eps^0; t<n>e0: eta^n (B* remainders); an auxiliary table uses t<r>em<k>",
+            "units": "the coefficients are in loop-factor units: the couplings carry i (1/(16 pi^2))^l and the powers "
+            "of eps and eta",
+            "parts": "a coefficient that spans several coupling-order classes is the sum of its parts "
+            "<...>__<kappa>, which the couplings use; <...>__total is their sum and no coupling uses it: "
+            "to switch one Q_alpha at one order off, override its parts",
+            "flavour": "<...>__f<i>_<j>: the component of the coefficient matrix on the flavour legs of Q_alpha "
+            "(hermitian 'self': i <= j, the transposed component is its complexconjugate; 'pair': two "
+            "real matrices, every i, j; ghost number 1: complex)",
+            "bd": "b_d deltaS<l>, b_d DeltaS<l> (bookkeeping A) use the parameters of deltaS<l>, DeltaS<l> with the "
+            "unit rules of b_d Q_alpha",
+            "tree": "tree_coefficient: the coordinate of S_0 (physical chirality projected) on each ghost-number-0 "
+            "operator; S_0 keeps its own couplings in the vertex rules",
+        }
+        if untreed:
+            lagrangian["tree_not_in_basis"] = untreed
+        return {"basis": basis, "lagrangian": lagrangian}
+
+    def tree_coefficients(self) -> tuple[dict[str, str], list[list[str]]]:
+        """The coordinates of ``S_0`` on the four-dimensional and hatted elements of the ghost-number-0 basis
+        (MODEL_REPRESENTATION 2.5, "Order 0"), per class unit (a class and its conjugate), every element of a unit
+        (``"(0)"`` where ``S_0`` has no coordinate; the antighost terms of ``S_0`` go with the class of the gauge
+        source, as in ``rhotilde``); the gauge fixing and the sterile partners are outside the basis: a fermion leg is
+        projected on its physical chirality first. Also the units whose part of
+        ``S_0`` is not in the span of the basis after the projection (their elements have no tree coefficient)."""
+        from .bases import external_classes
+        from .linalg import InconsistentSystemError
+
+        if self.model.generations > 1:
+            return {}, []
+        tree = self.w.store.tree_action()
+        if not len(tree):
+            return {}, []
+        basis = self.basis(0)
+        free = basis.free
+        known = {c for el in basis for c in el.classes}
+        units: dict[tuple, list] = {}
+        for el in basis:
+            units.setdefault(tuple(sorted(el.classes)), []).append(el)
+        tree = LocalFunctional(free.fields, _substitute(tree.expr, self.w.subs))
+        table = free.fields
+
+        def unit_field(name: str) -> str:
+            # the antighost terms of S_0 belong to the class of the gauge source (rhotilde = rho + d omegabar)
+            info = table[name]
+            if info.kind == "antighost" and info.factor is not None and table[info.factor].source is not None:
+                return table[info.factor].source
+            return name
+
+        by_class: dict[tuple, list] = {}
+        for m in tree.monomials():
+            by_class.setdefault(tuple(sorted(unit_field(f) for f in m.fields())), []).append(m)
+        out: dict[str, str] = {}
+        failed: list[list[str]] = []
+        for unit, elements in units.items():
+            monos = [m for c in unit for m in by_class.get(tuple(sorted(c)), [])]
+            coords: dict = {}
+            if monos:
+                part = LocalFunctional.integrate(Density.from_monomials(free.fields, self.physical(monos)))
+                if not part.is_zero():
+                    try:
+                        if not set(external_classes(free, part)) <= known:
+                            raise InconsistentSystemError([0])
+                        coords = self.solve(StoreEntry("S0", 0, Role.TREE, {0: part}), (0, 0), part, 0)
+                    except (WriterError, InconsistentSystemError):
+                        failed.append([" ".join(c) for c in unit])
+                        continue
+            for el in elements:
+                value = sum((n * s for s, n in coords.get(el.name, [])), Expression.num(0)).expand()
+                out[el.name] = self.w.scalar_string(value)
+        return out, failed
+
+    def physical(self, monos: Sequence[Monomial]) -> list[Monomial]:
+        """Monomials with every chiral fermion leg projected on its physical chirality (``P psi`` for a column
+        spinor, ``psibar P'`` for a row spinor)."""
+        table = self.model.fields
+        out = []
+        for m in monos:
+            c = m.coefficient
+            occs = []
+            for k, o in enumerate(m.occurrences):
+                info = table[o.field]
+                spin = [j for j, s in enumerate(info.slots) if s.space.kind == "spinor"]
+                if info.kind not in ("fermion", "fermion_bar") or info.chirality not in ("L", "R") or not spin:
+                    occs.append(o)
+                    continue
+                j = spin[0]
+                old = o.slots[j]
+                new = info.slots[j].space.label(9_200_000 + k)
+                left = info.chirality == "L"
+                if info.kind == "fermion":
+                    c = c * (tn.PL if left else tn.PR)(old, new)
+                else:
+                    c = c * (tn.PR if left else tn.PL)(new, old)
+                occs.append(Occurrence(o.field, o.slots[:j] + (new,) + o.slots[j + 1 :], o.derivatives))
+            out.append(Monomial(c, tuple(occs)))
+        return out
 
 
 def write_model(model: Model, store: OrderStore, options: WriterOptions | None = None) -> WrittenModel:
     """Write the entries of ``store`` (up to ``options.max_loop_order``) as a HepKIT JSON model (module
     docstring) with its reverse map."""
     return _Writer(model, store, options or WriterOptions()).run()
+
+
+def insertion_model(model: Model, store: OrderStore, options: WriterOptions | None = None) -> WrittenModel:
+    """The bookkeeping-B* insertion model of ``store`` (section "Two files"): the renormalised model of
+    :func:`write_model` with ``options`` plus the remainders ``E<L>``, ``hatDelta<L>`` (store entries of bookkeeping
+    ``"B"`` that are vertices), each its own operator per loop order; named ``<name>_bstar_insertions``. Not a
+    physical model: it is the model the graphs of the higher orders are generated from."""
+    options = options or WriterOptions()
+    name = (options.name or f"{model.name}_bmhv") + "_bstar_insertions"
+    return write_model(model, store, replace(options, insertion_model=True, name=name))
 
 
 def tree_model(model: Model, options: WriterOptions | None = None, brst=None) -> WrittenModel:
