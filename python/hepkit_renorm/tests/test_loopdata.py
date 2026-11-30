@@ -19,19 +19,27 @@ from hepkit_renorm.store import tree_store
 
 pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
 
-QED = {"name": "chiral_qed", "gauge": {"X": {"group": "U(1)", "coupling": "e"}},
-       "fermions": {"P": {"chirality": "L", "X": "1"}, "N": {"chirality": "R", "X": "1"}},
-       "gauge_fixing": {"kind": "linear_covariant", "xi": "xi"}}
+QED = {
+    "name": "chiral_qed",
+    "gauge": {"X": {"group": "U(1)", "coupling": "e"}},
+    "fermions": {"P": {"chirality": "L", "X": "1"}, "N": {"chirality": "R", "X": "1"}},
+    "gauge_fixing": {"kind": "linear_covariant", "xi": "xi"},
+}
 """A Dirac fermion of charge 1 written as two chiral multiplets (anomaly free)."""
 
-YUKAWA = {"name": "yukawa_u1", "gauge": {"X": {"group": "U(1)", "coupling": "e"}},
-          "fermions": {"P": {"chirality": "L", "X": "1"}, "N": {"chirality": "R", "X": "0"}},
-          "scalars": {"phi": {"complex": True, "X": "1"}},
-          "parameters": {"m2": {}, "lam": {}, "y": {}},
-          "potential": [{"coupling": "m2", "bilinears": [["phi", "phi"]]},
-                        {"coupling": "lam", "bilinears": [["phi", "phi"], ["phi", "phi"]]}],
-          "yukawa": [{"coupling": "y", "fermion_bar": "P", "scalar": "phi", "fermion": "N"}],
-          "gauge_fixing": {"kind": "linear_covariant", "xi": "xi"}}
+YUKAWA = {
+    "name": "yukawa_u1",
+    "gauge": {"X": {"group": "U(1)", "coupling": "e"}},
+    "fermions": {"P": {"chirality": "L", "X": "1"}, "N": {"chirality": "R", "X": "0"}},
+    "scalars": {"phi": {"complex": True, "X": "1"}},
+    "parameters": {"m2": {}, "lam": {}, "y": {}},
+    "potential": [
+        {"coupling": "m2", "bilinears": [["phi", "phi"]]},
+        {"coupling": "lam", "bilinears": [["phi", "phi"], ["phi", "phi"]]},
+    ],
+    "yukawa": [{"coupling": "y", "fermion_bar": "P", "scalar": "phi", "fermion": "N"}],
+    "gauge_fixing": {"kind": "linear_covariant", "xi": "xi"},
+}
 """A massive complex scalar with a Yukawa coupling (supports with mass monomials)."""
 
 
@@ -130,4 +138,4 @@ def test_dry_run_records_the_requests_of_a_consumer(qed):
     data.prefetch(reqs)
     assert data.stats.batches == before + 1
     res = pole_identity(ctx, singular, data, classes=classes)
-    assert res.holds and data.stats.batches == before + 1        # served from the batch
+    assert res.holds and data.stats.batches == before + 1  # served from the batch
