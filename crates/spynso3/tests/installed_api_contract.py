@@ -452,7 +452,7 @@ class FactorizedContractionTests(unittest.TestCase):
                 tensor.simplify_algebra(gamma=True, **{option: "invalid"})
         with self.assertRaises(ValueError) as error:
             tensor.simplify_algebra(gamma=True, gamma_scheme="larin")
-        for accepted in ("four_dimensional", "anticommuting_gamma5_pairs"):
+        for accepted in ("four_dimensional", "anticommuting_gamma5_pairs", "bmhv"):
             self.assertIn(f"'{accepted}'", str(error.exception))
         for representations in (
             None,
