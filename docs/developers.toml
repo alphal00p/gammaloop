@@ -1373,11 +1373,11 @@ anchor = "pub struct AlgebraSettings {"
 # Post-stack source reconciliation. The current note describes the observed colour domains and contraction paths.
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 moved frontier
 # and domain observations into tensor work state); planner policies and scheduling are unchanged.
-# Reviewed 2026-11-30: simplify_algebra dispatches opt-in GammaScheme::Bmhv
-# through BmhvSpaces::simplify_algebra (documented in idenso-architecture.typ)
-# and treats a complete epsilon round that rewrites no row as a no-op so
-# colour+epsilon simplification reaches a fixed point.
-digest = "2fe8fc9e96b15e80d4ab3cf2c8f5c7fb651c5581"
+# Reviewed 2026-11-30: the shared planner schedules BMHV rewrites ahead of
+# generic Dirac reduction and counts them against the requested pass budget.
+# At the budget boundary, a no-op BMHV step can certify completion.
+# A complete epsilon round that rewrites no row preserves the planner input.
+digest = "6ab3876cc37a019e6c157060af7438c6b0998126"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"

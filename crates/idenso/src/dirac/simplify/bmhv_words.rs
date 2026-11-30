@@ -587,23 +587,22 @@ impl BmhvSpaces {
         let parts = [LorentzSpace::Bar, LorentzSpace::Hat].map(|space| {
             let mut letters = term.letters.clone();
             let mut tensors = term.tensors.clone();
-            if let Some((_, index)) = self.slot_parts(argument.as_view()) {
+            if self.slot_parts(argument.as_view()).is_some() {
+                let sub = self.slot(space, dummies.fresh_index().to_atom());
                 let partner = letters.iter().enumerate().position(|(other, letter)| {
                     other != position && letter.slot() == Some(&argument)
                 });
                 if let Some(partner) = partner {
-                    // A contracted pair: both occurrences move into the
-                    // subspace (the mixed terms vanish), g = gbar + ghat.
-                    let slot = self.slot(space, index.to_owned());
+                    // Both ends move into the same subspace. Their former
+                    // label may already bind an independent subspace pair.
                     for at in [position, partner] {
                         letters[at] = Letter::Gamma {
                             space,
-                            argument: slot.clone(),
+                            argument: sub.clone(),
                         };
                     }
                 } else {
                     // A free index: through the embedding tensor.
-                    let sub = self.slot(space, dummies.fresh_index().to_atom());
                     tensors *= Self::embedding(space, argument.clone(), sub.clone());
                     letters[position] = Letter::Gamma {
                         space,

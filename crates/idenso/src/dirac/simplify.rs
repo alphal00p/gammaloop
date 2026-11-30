@@ -154,6 +154,8 @@ pub enum GammaOutput {
 /// The scheme decides which gammas `gamma5` may cross. Moving `gamma5` through
 /// a gamma of symbolic or unknown dimension chooses a dimensional-regularization
 /// prescription, so the default scheme never does it.
+/// The implemented schemes use cyclic traces. A prescription that needs a
+/// reading point must receive the ordered fermion line before trace construction.
 ///
 /// # Examples
 ///
@@ -205,6 +207,7 @@ pub enum GammaOutput {
 /// # Ok::<(), TensorInferenceError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum GammaScheme {
     /// `gamma5` anticommutes only with `gamma0` and with gammas whose Lorentz
     /// dimension is visibly 4; its trace and Levi-Civita identities apply only

@@ -383,3 +383,29 @@ fn an_indexed_operand_contracts_with_the_declared_vector_on_a_local_label() {
         assert_same(&canonical(declared.expression()), &canonical(&expected));
     }
 }
+
+#[test]
+fn a_declared_epsilon_power_keeps_each_copy_in_its_own_scope() {
+    test_initialize();
+    let epsilon = epsilon([
+        vector("p", Full),
+        vector("q", Full),
+        vector("r", Full),
+        vector("s", Full),
+    ]);
+    let scalar = declare(epsilon.clone(), &["p"]);
+    let reduce = |tensor: &SymbolicTensor<PartialStructure>| {
+        tensor
+            .simplify_algebra(&bmhv_settings())
+            .unwrap()
+            .into_expression()
+    };
+    for exponent in [2, -1] {
+        let declared = declare(epsilon.pow(Atom::num(exponent)), &["p"]);
+        assert_admissible(&declared);
+        let typed = scalar
+            .pow(&SymbolicTensor::infer(Atom::num(exponent)).unwrap())
+            .unwrap();
+        assert_same(&reduce(&declared), &reduce(&typed));
+    }
+}

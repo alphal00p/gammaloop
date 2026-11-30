@@ -3,7 +3,8 @@
 use super::{BMHV, BmhvError, BmhvSpaces, LorentzSpace};
 use crate::dirac::AGS;
 use crate::epsilon::EPSILON_SYMBOL;
-use crate::tensor::SymbolicTensor;
+use crate::tensor::composition::ExplicitIndexOccurrences;
+use crate::tensor::{SymbolicTensor, TensorProofs};
 use spenso::network::library::symbolic::ETS;
 use spenso::network::parsing::ParseState;
 use spenso::network::tags::SPENSO_TAG;
@@ -21,6 +22,8 @@ type LinearTerm<'a> = (Atom, AtomView<'a>);
 pub(super) struct Declaration<'a> {
     spaces: &'a BmhvSpaces,
     tensor: &'a SymbolicTensor<PartialStructure>,
+    /// The producer's retained facts, which also receive renamed power copies.
+    facts: &'a TensorProofs,
     vectors: &'a [Symbol],
     dummies: ParseState<AbstractIndex>,
 }
@@ -29,11 +32,13 @@ impl<'a> Declaration<'a> {
     pub(super) fn new(
         spaces: &'a BmhvSpaces,
         tensor: &'a SymbolicTensor<PartialStructure>,
+        facts: &'a TensorProofs,
         vectors: &'a [Symbol],
     ) -> Self {
         Self {
             spaces,
             tensor,
+            facts,
             vectors,
             dummies: SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]),
         }
@@ -68,7 +73,19 @@ impl<'a> Declaration<'a> {
                                 .expect("the declaration applies to every copy")
                     }));
                 }
-                Ok(self.rewrite(base)?.pow(self.rewrite(exponent)?))
+                let rewritten = self.rewrite(base)?;
+                let exponent = self.rewrite(exponent)?;
+                if rewritten.as_view() == base {
+                    return Ok(rewritten.pow(exponent));
+                }
+                // Each copy of a rewritten base keeps its own contraction scope.
+                Ok(ExplicitIndexOccurrences::rewritten_power(
+                    base,
+                    rewritten,
+                    exponent.as_view(),
+                    Some(self.facts),
+                    &mut || self.dummies.fresh_index(),
+                )?)
             }
             AtomView::Fun(function) => self.function(node, function, coefficient),
             _ => Ok(node.to_owned()),

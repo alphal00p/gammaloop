@@ -5,17 +5,14 @@
 use super::inference::{FactorIndexKeys, TensorInferenceError};
 use super::planning::PlanningNetwork;
 use super::{ContractSettings, SymbolicTensor};
-use crate::epsilon::EPSILON_SYMBOL;
+use crate::color::ColorSimplifySettings;
+use crate::dirac::{BmhvSpaces, GammaSimplifySettings};
+use crate::epsilon::{EPSILON_SYMBOL, EpsilonSimplifierPass};
 use crate::representations::Bispinor;
-use crate::{
-    color::ColorSimplifySettings,
-    dirac::{BmhvSpaces, GammaSimplifySettings},
-    epsilon::EpsilonSimplifierPass,
-};
 use spenso::network::library::symbolic::ETS;
 use spenso::shadowing::TensorCollectFilter;
 use spenso::structure::partial::PartialStructure;
-use spenso::structure::representation::{LibraryRep, RepName};
+use spenso::structure::representation::{LibraryRep, Minkowski, RepName};
 use spenso::structure::{Canonicalized, TensorStructure};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -209,6 +206,7 @@ const GAMMA: u8 = 2;
 pub(crate) const COLOR: u8 = 4;
 const EPSILON: u8 = 8;
 const DOTS: u8 = 16;
+const BMHV: u8 = 32;
 
 impl ReductionRequest<'_> {
     fn policy(self) -> ReductionPolicy {
@@ -276,7 +274,16 @@ impl DomainPlan {
     }
 
     fn local_candidates(&self) -> u8 {
+        // All scheme rules need a Minkowski port. A kernel can publish an
+        // incomplete inventory, in which case the BMHV pass must inspect it.
+        let bmhv = self.pending & BMHV != 0
+            && (!self.observed.candidates.traversal_complete
+                || self
+                    .observed
+                    .representations
+                    .contains(&LibraryRep::from(Minkowski {})));
         self.observed.identity_candidates()
+            | (u8::from(bmhv) * BMHV)
             | STRUCTURE
             | if self.observed.needs_dot_normalization() {
                 DOTS
@@ -311,19 +318,13 @@ impl SymbolicTensor<PartialStructure> {
     /// their required contractions, including under [`AlgebraContraction::Minimal`].
     /// Colour rounds isolate independent product factors and return the full
     /// tensor. The shared planner reports completion relative to this policy.
-    ///
-    /// Under [`GammaScheme::Bmhv`](crate::dirac::GammaScheme::Bmhv) the
-    /// scheduler alternates with the tensor-level rules of the scheme
-    /// (embedding contractions, the barred Levi-Civita tensor) until both are
-    /// at a fixed point; see [`BmhvSpaces`].
+    /// With BMHV enabled, tensor-level splitting precedes ordinary Dirac reduction.
+    /// Each change to the expression counts toward the shared pass budget.
     pub fn simplify_algebra(
         &self,
         settings: &AlgebraSettings,
     ) -> Result<Self, TensorInferenceError> {
-        match BmhvSpaces::of(settings) {
-            Some(spaces) => spaces.simplify_algebra(self, settings),
-            None => self.plan_reduction(ReductionRequest::Algebra(settings)),
-        }
+        self.plan_reduction(ReductionRequest::Algebra(settings))
     }
 
     pub fn reduction_status(&self) -> ReductionStatus {
@@ -378,7 +379,11 @@ impl SymbolicTensor<PartialStructure> {
             result.work.get_mut().record.as_mut().unwrap().status = ReductionStatus::Complete;
             return Ok(result);
         }
-        let enabled = request.enabled();
+        let bmhv = match request {
+            ReductionRequest::Algebra(settings) => BmhvSpaces::of(settings),
+            ReductionRequest::Contract(_) => None,
+        };
+        let enabled = request.enabled() | (u8::from(bmhv.is_some()) * BMHV);
         // Identity prerequisites are independent of the additional structural
         // filter. Both requests use the same contractor with different scope.
         let prerequisite_settings = ContractSettings {
@@ -436,6 +441,20 @@ impl SymbolicTensor<PartialStructure> {
                     plan.status = ReductionStatus::Complete;
                 }
             }
+            let exhausted = request.budget().is_some_and(|limit| plan.changes >= limit);
+            // A Minkowski port only makes a region a BMHV candidate. At the
+            // pass limit, confirm that there is a rewrite before declaring a
+            // scalar or a same-space metric polynomial capped. Other pending
+            // identity/structural work already requires a pass.
+            if exhausted
+                && eligible & BMHV != 0
+                && eligible & !(BMHV | DOTS) == 0
+                && let (Some(spaces), ReductionRequest::Algebra(settings)) = (bmhv, request)
+                && spaces.tensor_step(&plan.value, settings)? == plan.value
+            {
+                plan.pending &= !BMHV;
+                eligible &= !BMHV;
+            }
             // Exact notation work can discharge a no-op without charging budget.
             let dot_result = if eligible == DOTS {
                 let value = plan.value.to_dots()?;
@@ -450,18 +469,21 @@ impl SymbolicTensor<PartialStructure> {
             if eligible == 0 {
                 break;
             }
-            if request.budget().is_some_and(|limit| plan.changes >= limit) {
+            if exhausted {
                 plan.status = ReductionStatus::Capped;
                 break;
             }
             // Prefer an eligible identity before optional notation can hide it.
             // Recompute costs only when the region's observations have changed.
-            let operation = [STRUCTURE, GAMMA, COLOR, EPSILON, DOTS]
+            let operation = [BMHV, STRUCTURE, GAMMA, COLOR, EPSILON, DOTS]
                 .into_iter()
                 .filter(|operation| eligible & operation != 0)
                 .min_by_key(|operation| {
                     let counts = &plan.observed.candidates.counts;
                     match *operation {
+                        // Split full words before a generic trace or contraction
+                        // can eliminate their evanescent dimension.
+                        BMHV => 0,
                         STRUCTURE => usize::MAX - 1,
                         GAMMA => (1 + counts[8..17].iter().sum::<usize>())
                             .saturating_mul(plan.observed.identity_branch_cost(GAMMA)),
@@ -495,7 +517,13 @@ impl SymbolicTensor<PartialStructure> {
                     (value, status)
                 }
                 ReductionRequest::Algebra(settings) => {
-                    if operation == DOTS {
+                    if operation == BMHV {
+                        let spaces = bmhv.expect("only the BMHV scheme enables this domain");
+                        (
+                            spaces.tensor_step(&before, settings)?,
+                            ReductionStatus::Complete,
+                        )
+                    } else if operation == DOTS {
                         (
                             dot_result.expect("dot notation follows eligible identities"),
                             ReductionStatus::Complete,
@@ -698,7 +726,7 @@ impl SymbolicTensor<PartialStructure> {
                 // does not unset another family's settled inputs; structural
                 // output and newly affected identities still need consideration.
                 plan.pending |=
-                    enabled & dirty.map_or(enabled, |families| STRUCTURE | DOTS | families);
+                    enabled & dirty.map_or(enabled, |families| BMHV | STRUCTURE | DOTS | families);
                 if colour_settled {
                     plan.pending &= !COLOR;
                 }
