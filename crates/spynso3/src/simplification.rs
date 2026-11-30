@@ -7,7 +7,9 @@ mod pipeline;
 mod tooling;
 
 pub use pipeline::PyReductionStatus;
-pub(crate) use pipeline::{algebra_settings, contraction_representations};
+pub(crate) use pipeline::{
+    algebra_settings, bmhv_spaces_from_args, contraction_representations, single_symbol,
+};
 
 pub(crate) use tooling::{
     CanonicalizationError, CookingError, DiracAdjointError, Intern, NetworkToolingError,
@@ -271,7 +273,7 @@ assert hasattr(sp.Tensor, 'contract_ports')
                     py.get_type::<TensorExpression>()
                         .getattr("simplify_algebra")
                         .unwrap(),
-                    "($self, *, gamma=True, color=True, epsilon=False, contract=\"fully\", representations=None, collect_coefficients=True, gamma_output=None, gamma_ordering=None, gamma_evaluate_traces=None, gamma0=None, gamma_conjugate=None, gamma_expand_three_gamma_epsilon=None, gamma_scheme=None, color_evaluate_traces=None, color_expand_fierz=None, color_substitute_cof_dimension_invariants=None, max_steps_per_domain=None)",
+                    "($self, *, gamma=True, color=True, epsilon=False, contract=\"fully\", representations=None, collect_coefficients=True, gamma_output=None, gamma_ordering=None, gamma_evaluate_traces=None, gamma0=None, gamma_conjugate=None, gamma_expand_three_gamma_epsilon=None, gamma_scheme=None, bmhv_dimension=None, bmhv_hat_dimension=None, bmhv_four_dimensional=None, color_evaluate_traces=None, color_expand_fierz=None, color_substitute_cof_dimension_invariants=None, max_steps_per_domain=None)",
                 ),
             ] {
                 let name = class.getattr("__name__").unwrap();
