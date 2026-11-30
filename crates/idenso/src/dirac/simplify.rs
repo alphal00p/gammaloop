@@ -47,10 +47,11 @@ use crate::{
     },
 };
 
-use super::AGS;
 #[cfg(test)]
 use super::id_atom;
+use super::{AGS, BmhvSpaces};
 
+mod bmhv_words;
 mod trace_kernel;
 
 // gamma(a) gamma(b) gamma(c): the metric part of the 4D decomposition.
@@ -149,11 +150,44 @@ pub enum GammaOutput {
     Chains,
 }
 
+/// The dimensional scheme of the gamma algebra.
+///
+/// Both implemented schemes use cyclic traces. A prescription with a reading
+/// point must receive the ordered fermion line before it is closed into a
+/// cyclic trace.
+///
+/// # Examples
+///
+/// ```
+/// use idenso::dirac::{BmhvError, BmhvSpaces, GammaScheme, GammaSimplifySettings};
+/// use symbolica::symbol;
+///
+/// assert_eq!(GammaSimplifySettings::default().scheme, GammaScheme::FourDimensional);
+/// let spaces = BmhvSpaces::new(symbol!("scheme_doc::d"), symbol!("scheme_doc::dh"))?;
+/// let settings = GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(spaces));
+/// assert_eq!(settings.scheme, GammaScheme::Bmhv(spaces));
+/// # Ok::<(), BmhvError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum GammaScheme {
+    /// Use the existing Idenso dimension gates. In particular, the paired
+    /// `gamma5` trace rule anticommutes the pair past ordinary gamma matrices
+    /// even when their Lorentz dimension is symbolic.
+    #[default]
+    FourDimensional,
+    /// The BMHV scheme with full dimension `d` and hatted dimension `dh`; see
+    /// [`BmhvSpaces`] for the rules and the canonical form.
+    Bmhv(BmhvSpaces),
+}
+
 /// Settings for the chain-based Dirac simplifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GammaSimplifySettings {
     /// Select reduced gamma algebra or collected spinor chains.
     pub output: GammaOutput,
+    /// The dimensional scheme of `gamma5` and of mixed-dimension words.
+    pub scheme: GammaScheme,
     /// Rewrite conjugated Dirac matrices into gamma-zero sandwiches first.
     pub conjugate: bool,
     /// Apply gamma-zero factoring and repeated gamma-zero identities first.
@@ -170,6 +204,7 @@ impl Default for GammaSimplifySettings {
     fn default() -> Self {
         Self {
             output: GammaOutput::Reduced,
+            scheme: GammaScheme::FourDimensional,
             conjugate: false,
             gamma0: false,
             chain_ordering: GammaChainOrdering::RepeatedPairs,
@@ -203,6 +238,27 @@ impl GammaSimplifySettings {
     /// metric terms plus a gamma5-epsilon term.
     pub fn with_gamma5_epsilon_expansion(mut self) -> Self {
         self.expand_three_gamma_epsilon = true;
+        self
+    }
+
+    /// Selects the dimensional scheme of the gamma algebra; see [`GammaScheme`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::{BmhvError, BmhvSpaces, GammaScheme, GammaSimplifySettings};
+    /// use symbolica::symbol;
+    ///
+    /// let (d, dh) = (symbol!("with_scheme_doc::d"), symbol!("with_scheme_doc::dh"));
+    /// let spaces = BmhvSpaces::new(d, dh)?;
+    /// let bmhv = GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(spaces));
+    /// assert_eq!(bmhv.scheme, GammaScheme::Bmhv(spaces));
+    /// let back = bmhv.with_scheme(GammaScheme::FourDimensional);
+    /// assert_eq!(back, GammaSimplifySettings::default());
+    /// # Ok::<(), BmhvError>(())
+    /// ```
+    pub fn with_scheme(mut self, scheme: GammaScheme) -> Self {
+        self.scheme = scheme;
         self
     }
 
@@ -1497,6 +1553,13 @@ impl<'settings> DiracSimplifier<'settings> {
             return Some(normalized);
         }
 
+        if let GammaScheme::Bmhv(spaces) = self.settings.scheme
+            && let Some(normalized) =
+                spaces.normalize_word(DiracWord::Chain(*start, *end), factors, dummies)
+        {
+            return Some(normalized);
+        }
+
         if let Some(normalized) =
             Self::normalize_temporal_basis_slash(DiracWord::Chain(*start, *end), factors)
         {
@@ -2330,6 +2393,13 @@ impl DiracSimplifier<'_> {
             return Some(normalized);
         }
 
+        if let GammaScheme::Bmhv(spaces) = self.settings.scheme
+            && let Some(normalized) =
+                spaces.normalize_word(DiracWord::Trace(rep), &factors, dummies)
+        {
+            return Some(normalized);
+        }
+
         if factors
             .iter()
             .any(|factor| matches!(factor, AtomView::Add(_) | AtomView::Mul(_)))
@@ -2673,7 +2743,12 @@ impl DiracSimplifier<'_> {
         match gamma5_positions.len() {
             0 => None,
             1 => self.simplify_single_gamma5_trace(rep, factors, gamma5_positions[0], dummies),
-            _ => Self::reduce_gamma5_trace_pair(rep, factors, gamma5_positions[0]),
+            _ => Self::reduce_gamma5_trace_pair(
+                rep,
+                factors,
+                gamma5_positions[0],
+                self.settings.scheme,
+            ),
         }
     }
 
@@ -2717,6 +2792,7 @@ impl DiracSimplifier<'_> {
         rep: AtomView<'_>,
         factors: &[DiracFactor<'_>],
         first_gamma5_position: usize,
+        scheme: GammaScheme,
     ) -> Option<Atom> {
         // Rotate one gamma5 to the front. If every intervening factor
         // anticommutes with gamma5, move the second gamma5 next to it:
@@ -2730,11 +2806,11 @@ impl DiracSimplifier<'_> {
 
         let crossing_count = factors[1..second_gamma5_position]
             .iter()
-            .filter(|factor| Self::factor_anticommutes_with_gamma5(factor))
+            .filter(|factor| Self::factor_anticommutes_with_gamma5(factor, scheme))
             .count();
         if factors[1..second_gamma5_position]
             .iter()
-            .any(|factor| !Self::factor_anticommutes_with_gamma5(factor))
+            .any(|factor| !Self::factor_anticommutes_with_gamma5(factor, scheme))
         {
             return None;
         }
@@ -2751,8 +2827,18 @@ impl DiracSimplifier<'_> {
         })
     }
 
-    fn factor_anticommutes_with_gamma5(factor: &DiracFactor<'_>) -> bool {
-        factor.anticommutes_with_gamma5()
+    /// Whether `gamma5` may cross `factor` with a sign `-1`. In the BMHV scheme
+    /// only barred matrices and `gamma0` anticommute with `gamma5` (the default
+    /// scheme also admits matrices of other dimensions).
+    fn factor_anticommutes_with_gamma5(factor: &DiracFactor<'_>, scheme: GammaScheme) -> bool {
+        match scheme {
+            GammaScheme::FourDimensional => factor.anticommutes_with_gamma5(),
+            GammaScheme::Bmhv(_) => match factor {
+                DiracFactor::Gamma { dimension, .. } => dimension.is_some_and(is_four_dimension),
+                DiracFactor::Gamma0(_) => true,
+                _ => false,
+            },
+        }
     }
 
     fn cyclic_without_position<T: Clone>(items: &[T], position: usize) -> Vec<T> {

@@ -35,9 +35,9 @@ use symbolica::{
 };
 use thiserror::Error;
 
+use crate::dirac::{AGS, BMHV};
 use crate::{
     color::{CS, color_conj_impl},
-    dirac::AGS,
     epsilon::EPSILON_SYMBOL,
     rep_symbols::RS,
     representations::{Bispinor, ColorAdjoint, ColorFundamental, ColorSextet, SpinFundamental},
@@ -61,6 +61,8 @@ initialize!(|| {
         let _ = CS.force_in_initializer().cas;
         let _ = ETS.force_in_initializer().delta;
         let _ = ETS.force_in_initializer().metric;
+        // Registered last: earlier registrations keep their symbol order.
+        let _ = BMHV.force_in_initializer().bar;
     });
 });
 

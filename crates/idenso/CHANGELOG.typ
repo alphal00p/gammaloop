@@ -7,6 +7,26 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 
 == Unreleased
 
+=== Added
+
+- the BMHV scheme of the gamma algebra, `GammaScheme::Bmhv(BmhvSpaces)` in
+  `GammaSimplifySettings` (the default `GammaScheme::FourDimensional` is unchanged):
+  barred, hatted and full Minkowski slots, canonical BMHV words, trace factorisation,
+  the embedding tensors `spenso::PiBar` / `spenso::PiHat`, the barred Levi-Civita tensor,
+  `BmhvSpaces::declare_four_dimensional` and `BmhvSpaces::physical_projection`; every gamma
+  matrix of the scheme lives in `4 + dh` dimensions and every full gamma of a word that needs
+  the scheme is split (no contraction in `d`), so the tag `dh` does not depend on how a word
+  is written
+- `BmhvSpaces::embed_in_full_space`, which writes barred, hatted and compact occurrences of a
+  loop momentum through its full components and the embeddings before a `d`-dimensional
+  tensor reduction
+
+=== Changed
+
+- Rust callers that initialize every field of `GammaSimplifySettings` must add
+  `scheme: GammaScheme::FourDimensional` to retain their previous behavior.
+  Struct literals using `..Default::default()` already select this scheme.
+
 == #link("https://github.com/alphal00p/spenso/compare/idenso-v0.2.4...idenso-v0.2.5")[0.2.5] - 2026-01-08
 
 === Fixed
