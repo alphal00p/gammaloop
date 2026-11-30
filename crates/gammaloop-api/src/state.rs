@@ -3320,6 +3320,12 @@ impl State {
         self.ensure_generation_consumes_the_effective_model(global_settings, runtime_default)?;
         self.run_generation_with_monitor(global_settings, move |state, generation_pool| {
             let p = &mut state.process_list.processes[process_id];
+            global_settings
+                .generation
+                .validate_for_process(p.definition.request.kind())?;
+            global_settings
+                .generation
+                .validate_for_grouping(&p.definition.grouping)?;
             let process_name = p.definition.folder_name.clone();
             if let Some(name) = &integrand_name {
                 let _ = p.get_integrand(name)?;

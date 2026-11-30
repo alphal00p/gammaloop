@@ -445,6 +445,12 @@ impl Process {
         locked_runtime_settings: &LockedRuntimeSettings,
         thread_pool: &ThreadPool,
     ) -> Result<Vec<GeneratedGraphReport>> {
+        settings
+            .generation
+            .validate_for_process(self.definition.request.kind())?;
+        settings
+            .generation
+            .validate_for_grouping(&self.definition.grouping)?;
         let reports = self.collection.preprocess(
             model,
             &self.definition,
@@ -968,6 +974,12 @@ impl Process {
         runtime_default: LockedRuntimeSettings,
         thread_pool: &ThreadPool,
     ) -> Result<Vec<GeneratedGraphReport>> {
+        global_settings
+            .generation
+            .validate_for_process(self.definition.request.kind())?;
+        global_settings
+            .generation
+            .validate_for_grouping(&self.definition.grouping)?;
         let reports = self.collection.generate_integrands(
             model,
             &self.definition,
