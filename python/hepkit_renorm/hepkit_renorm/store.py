@@ -78,11 +78,15 @@ for a hatted element). The writer computes the coordinates of an order-1 entry i
 
     laurent[(r, e)] == sum_alpha coefficients[(r, e)][alpha] * Q_alpha        (exact, on fingerprints)
 
-with one mapping (basis name -> exact coefficient in loop-factor units, free of ``epsilon``, ``eta`` and ``d``)
-per Laurent key of the entry. The basis elements it uses are :class:`BasisRecord` s of :attr:`OrderStore.basis`
-(name, digest, canonical definition, ghost number, form, hermiticity kind, sterile leg, flavour legs), and
-:meth:`StoreEntry.check_decomposition` checks the identity exactly on fingerprints. Order-1 entries never carry a
-decomposition, so every one-loop store is unchanged.
+with one mapping (basis name -> exact rational coefficient in loop-factor units, free of ``epsilon``, ``eta`` and
+``d``) per Laurent key of the entry. An entry with a decomposition has Laurent coefficients free of ``d`` (a
+``d``-dependent coefficient is re-expanded into ``epsilon`` keys first), so both sides are ``d``-free and the identity
+holds in every dimension. The basis elements it uses are :class:`BasisRecord` s of :attr:`OrderStore.basis` (name,
+digest, canonical definition, ghost number, form, hermiticity kind, sterile leg, flavour legs; every field that the
+definition decides is checked against it), and :meth:`StoreEntry.check_decomposition` checks the identity with the
+package's zero test on every leg class of the difference, in every dimension of :data:`DECOMPOSITION_DIMENSIONS`
+(the evanescent fit dimensions of orders ``>= 2``). Order-1 entries never carry a decomposition, so every one-loop
+store is unchanged.
 
 Remainder classes
 -----------------
@@ -91,8 +95,9 @@ computed and zero on every other class, so a class that was never computed canno
 :attr:`OrderStore.remainder_classes` records, per remainder entry, the leg classes that were computed (computed
 zeros included): for ``E<L>`` at least the ghost-0 classes with an order-``L`` 1PI graph, for ``hatDelta<L>`` at
 least the ghost-1 classes with an order-``L`` 1PI graph or a non-zero tree side (``b_d deltaS^(L)``, the quadratic
-pieces and ``b_d DeltaS^(L)`` in the stored window). The class-coverage check compares these lists with the sets it
-enumerates; the store only keeps them.
+pieces and ``b_d DeltaS^(L)`` in the stored window). A class is a field multiset of at least two legs, of the ghost
+number of its entry (0 for ``E<L>``, 1 for ``hatDelta<L>``), without an antighost or auxiliary leg; the store refuses
+any other. The class-coverage check compares these lists with the sets it enumerates; the store only keeps them.
 
 Serialisation: :meth:`OrderStore.to_dict` stores every coefficient as the canonical Symbolica string of its
 density, under the key ``"e"`` for ``r = 0`` and ``"r,e"`` otherwise (e.g. ``"-1"``, ``"2,0"``, ``"1,-1"``);
@@ -113,17 +118,19 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from symbolica import Expression, S
+from symbolica import AtomType, Expression, S
 
 from . import tensors as tn
 from .fields import FieldTable
+from .fingerprint import is_zero
 from .functional import Density, LocalFunctional
 from .spec import Model
 
 if TYPE_CHECKING:
-    from .fingerprint import Fingerprinter
+    from .exact import PrimeField
 
 __all__ = [
+    "DECOMPOSITION_DIMENSIONS",
     "EVANESCENT_TAG",
     "BasisRecord",
     "DecompositionError",
@@ -206,12 +213,81 @@ class DecompositionError(ValueError):
     """A Laurent coefficient of a store entry differs from its recorded decomposition on the basis."""
 
 
+DECOMPOSITION_DIMENSIONS = (6, 8, 10)
+"""The dimensions ``D`` in which :meth:`StoreEntry.check_decomposition` tests a decomposition (the evanescent fit
+dimensions of orders ``>= 2``). Every dimension must be at least 6 (at ``D = 4`` every hatted element vanishes) and one
+at least 8 (a class with four hatted vector objects needs four hatted dimensions to separate its hatted structures)."""
+
 _FORMS = ("b", "e")
-_HERMITIAN = ("self", "pair", "none")
+_HERMITIAN = ("self", "pair")
+_PROJECTED_HEADS = frozenset(h.get_name() for h in (tn.gbar, tn.ghat, tn.gammabar, tn.gammahat, tn.eps))
+_FULL_HEADS = (tn.g, tn.gamma, tn.sp, tn.p)
+_NO_CLASS_LEG = ("antighost", "auxiliary")
 
 
 def _digest(definition: str) -> str:
     return hashlib.sha256(definition.encode()).hexdigest()[:12]
+
+
+def _factors(term: Expression) -> list[Expression]:
+    if term.get_type() == AtomType.Mul:
+        return list(term)
+    return [term]
+
+
+def _split_lorentz(term: Expression) -> bool:
+    """True if every Lorentz label of a product term sits in a barred or hatted object (``gbar``, ``ghat``,
+    ``gammabar``, ``gammahat``, ``eps``) and the term has no full object (``g``, ``gamma``, ``sp``, ``p``)."""
+    if any(tn.contains_head(term, h) for h in _FULL_HEADS):
+        return False
+    projected = set()
+    for factor in _factors(term):
+        base = next(iter(factor)) if factor.get_type() == AtomType.Pow else factor
+        if base.get_type() == AtomType.Fn and base.get_name() in _PROJECTED_HEADS:
+            projected.update(lab.to_canonical_string() for lab in tn.labels_in(base))
+    return all(lab.to_canonical_string() in projected for lab in tn.labels_in(term) if tn.label_space(lab) == "lorentz")
+
+
+def _form_of(definition: Expression) -> str | None:
+    """The form of a canonical density (``MODEL_REPRESENTATION`` 1.4, syntactic): ``"e"`` if every monomial
+    contains a hatted object, ``"b"`` if it is a barred representative (no monomial with a hatted object, every
+    Lorentz label in a barred object, no full object), ``None`` otherwise."""
+    terms = list(definition) if definition.get_type() == AtomType.Add else [definition]
+    hatted = [tn.is_evanescent(t) for t in terms]
+    if all(hatted):
+        return "e"
+    if not any(hatted) and all(_split_lorentz(t) for t in terms):
+        return "b"
+    return None
+
+
+_EXACT_NUMBER = re.compile(r"-?(?:\d+(?:/\d+)?)?(?:[+-]?\d*\U0001d456(?:/\d+)?)?")
+"""The canonical string of an exact (complex) rational number (``3/7``, ``-2``, ``1/3-𝑖``, ``-2𝑖/3``)."""
+
+
+def _exact(value: Expression) -> bool:
+    """True if every number in ``value`` is an exact (complex) rational: no float."""
+    stack = [value]
+    while stack:
+        e = stack.pop()
+        t = e.get_type()
+        if t == AtomType.Num:
+            text = e.to_canonical_string()
+            if not text or _EXACT_NUMBER.fullmatch(text) is None:
+                return False
+        elif t in (AtomType.Mul, AtomType.Add, AtomType.Pow, AtomType.Fn):
+            stack.extend(e)
+    return True
+
+
+def _decomposition_dimensions(dimensions: Sequence[int]) -> tuple[int, ...]:
+    dims = tuple(sorted(set(dimensions)))
+    if not dims or not all(_is_int(x) for x in dims) or dims[0] < 6 or dims[-1] < 8:
+        raise ValueError(
+            f"a decomposition is checked in dimensions >= 6, one of them >= 8 (default {DECOMPOSITION_DIMENSIONS}), "
+            f"got {tuple(dimensions)!r}"
+        )
+    return dims
 
 
 @dataclass(frozen=True)
@@ -220,12 +296,17 @@ class BasisRecord:
 
     ``name``: the stable name ``alpha`` (non-empty, no whitespace, no ``__``); ``definition``: the canonical
     Symbolica string of its density (a :class:`~hepkit_renorm.functional.LocalFunctional` over the model's fields);
-    ``ghost_number``; ``form``: ``"b"`` (barred representative of a four-dimensional element) or ``"e"`` (hatted
-    element); ``hermitian``: the hermiticity kind of its coefficient, ``"self"`` (one hermitian matrix of flavour
-    components), ``"pair"`` (the two real hermitian combinations of a class and its conjugate class) or ``"none"``
-    (an element of a complex basis); ``sterile``: the field whose leg is the sterile component, or ``None``;
-    ``flavour_legs``: the fields of the legs that carry an open flavour index, in the order of the flavour component
-    indices. :attr:`digest` (12 hexadecimal digits of the sha256 of ``definition``) is derived, never given."""
+    ``ghost_number``: the ghost number of every leg class of the definition; ``form``: ``"b"`` (barred
+    representative of a four-dimensional element: no hatted object, every Lorentz index barred) or ``"e"`` (hatted
+    element: every monomial contains a hatted object), checked against the definition on construction;
+    ``hermitian``: the hermiticity kind of the class, which fixes how the flavour components relate to those of the
+    conjugate class: ``"self"`` (one hermitian matrix of flavour components) or ``"pair"`` (the two hermitian
+    combinations of a class and its conjugate class, every component its own coefficient); whether a coefficient is
+    real or complex is not part of the record; ``sterile``: the fermion leg that is the sterile component (ghost number
+    1 only), or ``None``; ``flavour_legs``: the fields of the legs that carry an open flavour index, in the order of
+    the flavour component indices. :meth:`check_fields` checks the ghost number, the sterile leg and the flavour legs
+    against the definition's leg classes. :attr:`digest` (12 hexadecimal digits of the sha256 of ``definition``) is
+    derived, never given."""
 
     name: str
     definition: str
@@ -240,12 +321,17 @@ class BasisRecord:
             raise ValueError(f"a basis name is a non-empty string without whitespace and without '__': {self.name!r}")
         if not isinstance(self.definition, str) or not self.definition:
             raise ValueError(f"basis element {self.name!r}: the definition is a non-empty string")
-        if Expression.parse(self.definition).to_canonical_string() != self.definition:
+        parsed = Expression.parse(self.definition)
+        if parsed.to_canonical_string() != self.definition:
             raise ValueError(f"basis element {self.name!r}: the definition is not a canonical Symbolica string")
         if not _is_int(self.ghost_number):
             raise ValueError(f"basis element {self.name!r}: the ghost number is an integer, got {self.ghost_number!r}")
         if self.form not in _FORMS:
             raise ValueError(f"basis element {self.name!r}: form is one of {_FORMS}, got {self.form!r}")
+        form = _form_of(parsed)
+        if form != self.form:
+            what = "neither barred nor hatted" if form is None else f"of form {form!r}"
+            raise ValueError(f"basis element {self.name!r}: form {self.form!r}, but the definition is {what}")
         if self.hermitian not in _HERMITIAN:
             raise ValueError(f"basis element {self.name!r}: hermitian is one of {_HERMITIAN}, got {self.hermitian!r}")
         if self.sterile is not None and (not isinstance(self.sterile, str) or not self.sterile):
@@ -287,7 +373,10 @@ class BasisRecord:
         return LocalFunctional(fields, Expression.parse(self.definition), _canonical=True)
 
     def check_fields(self, fields: FieldTable) -> None:
-        """Every field the record names (sterile leg, flavour legs, fields of the definition) is in ``fields``."""
+        """The record against ``fields`` and its own definition: every field it names (sterile leg, flavour legs,
+        fields of the definition) is in ``fields``; the definition is not zero; every leg class of the definition has
+        the record's ghost number; the sterile leg is a fermion leg of every leg class, at ghost number 1 only; the
+        flavour legs are legs with a flavour index of every leg class (a sub-multiset)."""
         named = ([self.sterile] if self.sterile is not None else []) + list(self.flavour_legs)
         unknown = [x for x in named if x not in fields]
         if unknown:
@@ -296,11 +385,39 @@ class BasisRecord:
         if f.is_zero():
             raise ValueError(f"basis element {self.name!r} is zero")
         try:
-            f.leg_classes()
+            classes = f.leg_classes()
         except KeyError as exc:
             raise ValueError(
                 f"basis element {self.name!r}: its definition has a field the model does not have"
             ) from exc
+        for cls in classes:
+            ghost = sum(fields[x].ghost_number for x in cls)
+            if ghost != self.ghost_number:
+                raise ValueError(
+                    f"basis element {self.name!r}: ghost number {self.ghost_number}, but its leg class {cls} has "
+                    f"ghost number {ghost}"
+                )
+        if self.sterile is not None:
+            if self.ghost_number != 1:
+                raise ValueError(f"basis element {self.name!r}: a sterile leg exists only at ghost number 1")
+            if fields[self.sterile].kind not in ("fermion", "fermion_bar"):
+                raise ValueError(f"basis element {self.name!r}: the sterile leg {self.sterile!r} is not a fermion")
+            outside = [cls for cls in classes if self.sterile not in cls]
+            if outside:
+                raise ValueError(
+                    f"basis element {self.name!r}: the sterile leg {self.sterile!r} is not a leg of {outside[0]}"
+                )
+        unflavoured = [x for x in self.flavour_legs if not _flavoured(fields, x)]
+        if unflavoured:
+            raise ValueError(f"basis element {self.name!r}: flavour legs {unflavoured} carry no flavour index")
+        for cls in classes:
+            rest = list(cls)
+            for x in self.flavour_legs:
+                if x not in rest:
+                    raise ValueError(
+                        f"basis element {self.name!r}: the flavour legs {self.flavour_legs} are not legs of {cls}"
+                    )
+                rest.remove(x)
 
     def to_dict(self) -> dict:
         return {
@@ -322,15 +439,20 @@ class BasisRecord:
             doc["ghost_number"],
             doc["form"],
             doc["hermitian"],
-            doc.get("sterile"),
-            tuple(doc.get("flavour_legs", ())),
+            doc["sterile"],
+            tuple(doc["flavour_legs"]),
         )
-        if doc.get("digest") != record.digest:
+        if doc["digest"] != record.digest:
             raise ValueError(
-                f"basis element {record.name!r}: digest {doc.get('digest')!r} does not match its definition "
+                f"basis element {record.name!r}: digest {doc['digest']!r} does not match its definition "
                 f"({record.digest})"
             )
         return record
+
+
+def _flavoured(fields: FieldTable, name: str) -> bool:
+    slots = fields[name].slots
+    return bool(slots) and slots[-1].space.kind == "flavour"
 
 
 class _ReadOnly(Mapping):
@@ -367,6 +489,8 @@ def _coordinates(entry: str, key: LaurentKey, coords: Mapping[str, Expression]) 
             value = Expression.num(value)
         if not isinstance(value, Expression):
             raise TypeError(f"entry {entry!r}, key {key}, {name!r}: a coefficient is an Expression, got {value!r}")
+        if not _exact(value):
+            raise ValueError(f"entry {entry!r}, key {key}, {name!r}: a coefficient is exact (no float), got {value}")
         symbols = value.get_all_symbols()
         for label, symbol in _FORBIDDEN_IN_COEFFICIENT.items():
             if symbol in symbols:
@@ -402,8 +526,9 @@ class StoreEntry:
 
     ``coefficients``: ``None``, or the decomposition of every Laurent coefficient on the all-order basis
     (module docstring): ``{(r, e): {basis name: exact coefficient}}`` with exactly the keys of ``laurent``, each
-    coefficient in loop-factor units and free of ``eta``, ``epsilon`` and ``d``; zero coefficients are dropped.
-    Only entries of loop order ``>= 2`` carry one (the writer computes the order-1 coordinates itself). Checked by
+    coefficient exact (rational numbers only), in loop-factor units and free of ``eta``, ``epsilon`` and ``d``; zero
+    coefficients are dropped. Only entries of loop order ``>= 2`` carry one (the writer computes the order-1
+    coordinates itself), and only when their Laurent coefficients are free of ``d``. Checked by
     :meth:`check_decomposition`.
     """
 
@@ -460,6 +585,12 @@ class StoreEntry:
                 )
             if not all(isinstance(v, Mapping) for _, v in coeffs):
                 raise TypeError(f"entry {self.name!r}: each key of the decomposition maps basis names to coefficients")
+            with_d = [k for k, f in items if tn.d in f.expr.get_all_symbols()]
+            if with_d:
+                raise ValueError(
+                    f"entry {self.name!r}: the Laurent coefficients {with_d} contain d; a decomposition needs "
+                    "d-free coefficients (re-expand d = 4 - 2 epsilon into the keys first)"
+                )
             object.__setattr__(
                 self, "coefficients", LaurentCoefficients((k, _coordinates(self.name, k, v)) for k, v in coeffs)
             )
@@ -470,23 +601,40 @@ class StoreEntry:
             return []
         return sorted({name for coords in self.coefficients.values() for name in coords})
 
-    def check_decomposition(self, fp: Fingerprinter, basis: Mapping[str, BasisRecord]) -> None:
-        """Check ``laurent[k] == sum_alpha coefficients[k][alpha] Q_alpha`` for every key ``k``, exactly on the
-        fingerprints of ``fp`` (every leg class of the difference), with ``Q_alpha`` the elements of ``basis``
-        (normally :attr:`OrderStore.basis`). Raises :class:`DecompositionError` naming the entry and the first
-        key that differs, ``ValueError`` if the entry has no decomposition or names an element ``basis`` lacks."""
+    def check_decomposition(
+        self,
+        model: Model,
+        basis: Mapping[str, BasisRecord],
+        *,
+        dimensions: Sequence[int] = DECOMPOSITION_DIMENSIONS,
+        field: PrimeField | None = None,
+    ) -> None:
+        """Check ``laurent[k] == sum_alpha coefficients[k][alpha] Q_alpha`` for every key ``k`` with the package's
+        zero test of the difference (:func:`hepkit_renorm.fingerprint.is_zero`: on every leg class of the
+        difference, the BMHV simplifier, then exact fingerprints over the prime field in every dimension of
+        ``dimensions``, each ``>= 6`` and one ``>= 8``), with ``Q_alpha`` the elements of ``basis`` (normally
+        :attr:`OrderStore.basis`), each checked against the fields. Both sides are ``d``-free, so the identity must
+        hold in every dimension. Raises :class:`DecompositionError` naming the entry and the first key that differs,
+        ``ValueError`` if the entry has no decomposition, names an element ``basis`` lacks, lives over other fields
+        than ``model``, or the dimensions are too low."""
+        dims = _decomposition_dimensions(dimensions)
         if self.coefficients is None:
             raise ValueError(f"entry {self.name!r} has no basis decomposition")
+        if model.fields is not self.fields:
+            raise ValueError(f"entry {self.name!r} lives over another field table than the model")
         missing = [n for n in self.basis_names() if n not in basis]
         if missing:
             raise ValueError(f"entry {self.name!r}: the decomposition names elements the basis lacks: {missing}")
         fields = self.fields
+        for n in self.basis_names():
+            basis[n].check_fields(fields)
         elements = {n: basis[n].functional(fields) for n in self.basis_names()}
         for key, coords in self.coefficients.items():
             total = Density(fields)
             for name, c in coords.items():
                 total = total + elements[name].scale(c)
-            if not fp.equal(self.laurent[key], LocalFunctional.integrate(total)):
+            difference = LocalFunctional.integrate(self.laurent[key] - total)
+            if not is_zero(model, difference, field=field, dimensions=dims):
                 raise DecompositionError(
                     f"entry {self.name!r}: the Laurent coefficient {key} differs from its decomposition on the basis"
                 )
@@ -634,6 +782,7 @@ class OrderStore:
             raise ValueError(f"remainder classes of {name!r}: only a bookkeeping-B entry that is a vertex has them")
         if isinstance(classes, str):
             raise TypeError(f"remainder classes of {name!r}: a list of field multisets, got a string")
+        ghost = 1 if entry.role is Role.BREAKING else 0
         order = self.fields.order
         out = []
         for cls in classes:
@@ -642,6 +791,20 @@ class OrderStore:
             unknown = [x for x in cls if x not in self.fields]
             if unknown:
                 raise ValueError(f"remainder classes of {name!r}: unknown fields {unknown} in {tuple(cls)}")
+            if len(cls) < 2:
+                raise ValueError(f"remainder classes of {name!r}: a class has at least two legs: {tuple(cls)}")
+            excluded = [x for x in cls if self.fields[x].kind in _NO_CLASS_LEG]
+            if excluded:
+                raise ValueError(
+                    f"remainder classes of {name!r}: a class has no antighost or auxiliary leg: {excluded} in "
+                    f"{tuple(cls)}"
+                )
+            g = sum(self.fields[x].ghost_number for x in cls)
+            if g != ghost:
+                raise ValueError(
+                    f"remainder classes of {name!r}: the class {tuple(cls)} has ghost number {g}, the entry "
+                    f"({entry.role.value}) {ghost}"
+                )
             out.append(tuple(sorted(cls, key=order)))
         if len(set(out)) != len(out):
             raise ValueError(f"remainder classes of {name!r}: a class is given twice")
@@ -671,11 +834,17 @@ class OrderStore:
             )
         self._entries[entry.name] = entry
 
-    def check_decompositions(self, fp: Fingerprinter) -> None:
+    def check_decompositions(
+        self,
+        model: Model,
+        *,
+        dimensions: Sequence[int] = DECOMPOSITION_DIMENSIONS,
+        field: PrimeField | None = None,
+    ) -> None:
         """:meth:`StoreEntry.check_decomposition` on :attr:`basis` for every entry that has a decomposition."""
         for entry in self._entries.values():
             if entry.coefficients is not None:
-                entry.check_decomposition(fp, self._basis)
+                entry.check_decomposition(model, self._basis, dimensions=dimensions, field=field)
 
     def entry(self, name: str) -> StoreEntry:
         return self._entries[name]
