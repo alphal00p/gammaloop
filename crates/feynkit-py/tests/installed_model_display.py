@@ -72,6 +72,8 @@ svg = process_snapshot.to_svg()
 root = ET.fromstring(svg)
 assert root.tag == "{http://www.w3.org/2000/svg}svg"
 assert list(root.iter("{http://www.w3.org/2000/svg}path"))
+assert root.find('.//*[@class="linnet-math-label"]') is not None
+assert ".linnet-math-label{color:var(--feynkit-ink)}" in svg
 assert "prefers-color-scheme:dark" in svg
 assert "vertex_allow=[V_98]" in html.unescape(process_snapshot.to_html())
 assert ET.fromstring(process_snapshot.to_svg()).tag == root.tag

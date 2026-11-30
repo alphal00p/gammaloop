@@ -221,8 +221,12 @@ for owner in (network, diagram):
     request = view.measurement_request()
     assert request["labels"]
     snapshot = external_metrics_snapshot(view)
-    assert "<math" in snapshot.to_svg()
-    assert view.measured().to_svg() == snapshot.to_svg()
+    svg = snapshot.to_svg()
+    assert "<math" in svg
+    assert view.measured().to_svg() == svg
+    if owner is diagram:
+        assert 'class="linnet-math-label"' in svg
+        assert ".linnet-math-label{color:var(--feynkit-ink)}" in svg
 assert "typst" not in sys.modules
 "#,
             Some(&locals),
