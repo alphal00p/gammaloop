@@ -745,7 +745,8 @@ Five-loop p-integrals (vk5l WP4):
     the attempt, which is repeated per topology: wasted work, never a wrong value); `Always`: every topology the sweep
     supports (tests, comparisons), the others by the tables. A refusal of another kind, and a topology the sweep does
     not support (lines with a power shift), keep today's behaviour, including `rustred_p_uncovered = Retain`.
-  - Unit: one sweep per top presentation of a call, one right-hand side per folded channel, i.e. per spectator
+  - Unit: one sweep per top presentation of a call (in stage d), `stages::reduce`, of all contexts of the capture:
+    one package per top presentation across the contexts), one right-hand side per folded channel (and context), i.e. per spectator
     monomial and scale power (`spectator_terms` and the fold separate everything that is not rational in `d`). The
     diagnostic `VAKINT_P_FOLD=off` and `basis` do not form such channels: with a policy other than `Off` they are
     refused by name. Channel replay (`VAKINT_P_CHANNEL_REPLAY`) is not used for swept channels.

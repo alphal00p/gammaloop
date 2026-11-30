@@ -15,12 +15,12 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use rustred::algebra::{Coefficient, CoefficientContext, ExactAlgebraLimits};
-use symbolica::atom::AtomCore;
 use rustred::family::IntegralKey;
 use rustred::propagator::PresentationId;
 use rustred::propagator::error::PError;
 use rustred::propagator::library::{PReduction, PTerm, PUncoveredPolicy};
 use rustred::propagator::sweep::{PSweepOptions, PSweepRequest};
+use symbolica::atom::AtomCore;
 
 use super::p_integral::{
     Channel, ChannelReducer, Checkpoints, FoldMode, FoldedInputs, channel_inputs, native_terminal,
@@ -65,7 +65,11 @@ impl PSweepCampaign {
     /// the same demand share it).
     pub(crate) fn absorb(&mut self, other: PSweepCampaign) {
         for unit in other.units {
-            if !self.units.iter().any(|known| known.directory == unit.directory) {
+            if !self
+                .units
+                .iter()
+                .any(|known| known.directory == unit.directory)
+            {
                 self.units.push(unit);
             }
         }
@@ -185,6 +189,13 @@ impl SweepChannel {
             integrals,
             order,
         })
+    }
+
+    /// The channel as one of the context with the canonical text `context`
+    /// (right-hand sides of several contexts in one unit).
+    fn with_context(mut self, context: String) -> Self {
+        self.order.0 = context;
+        self
     }
 
     /// The number of inputs.
@@ -434,6 +445,46 @@ pub(super) fn reduce_folded_captured(
     Ok(reduced)
 }
 
+/// [`reduce_folded_captured`] for several contexts at once (stage d): one
+/// sweep, and so one package, per (loops, top presentation) ACROSS the
+/// contexts, one right-hand side per (context, channel) in the canonical order
+/// of (context, channel). `contexts` holds the canonical text of each context
+/// and its folded channels; the reductions come back per context.
+pub(super) fn reduce_contexts_captured(
+    settings: &VakintSettings,
+    reducer: &ChannelReducer,
+    contexts: Vec<(String, BTreeMap<Channel, FoldedInputs>)>,
+    epsilon_at_d: &Coefficient,
+    stats: &mut [Vec<RustRedRequestStats>],
+) -> Result<Vec<Vec<(Channel, ReducedChannel)>>, VakintError> {
+    let count = contexts.len();
+    let mut prepared: Vec<(usize, SweepChannel)> = Vec::new();
+    for (index, (context, folded)) in contexts.into_iter().enumerate() {
+        for channel in prepare(reducer, folded, epsilon_at_d)? {
+            prepared.push((index, channel.with_context(context.clone())));
+        }
+    }
+    let clock = std::time::Instant::now();
+    let references: Vec<&SweepChannel> = prepared.iter().map(|(_, channel)| channel).collect();
+    let reductions = reduce_channels(settings, reducer, &references, None)?;
+    // The seconds of the whole call, recorded with the first channel.
+    let mut seconds = clock.elapsed().as_secs_f64();
+    let mut reduced: Vec<Vec<(Channel, ReducedChannel)>> = (0..count).map(|_| Vec::new()).collect();
+    for ((index, prepared), reduction) in prepared.into_iter().zip(reductions) {
+        let Some(reduction) = reduction else {
+            continue;
+        };
+        reduced[index].push(captured(
+            reducer,
+            prepared,
+            reduction,
+            std::mem::take(&mut seconds),
+            &mut stats[index],
+        )?);
+    }
+    Ok(reduced)
+}
+
 /// The folded channels with their inputs.
 fn prepare(
     reducer: &ChannelReducer,
@@ -634,7 +685,10 @@ fn canonical_rhs(unit: &mut Unit, channels: &[&SweepChannel]) {
             .cmp(&channels[unit.channels[b]].order)
     });
     unit.channels = order.iter().map(|&index| unit.channels[index]).collect();
-    let mut sums: Vec<Option<Sum>> = std::mem::take(&mut unit.sums).into_iter().map(Some).collect();
+    let mut sums: Vec<Option<Sum>> = std::mem::take(&mut unit.sums)
+        .into_iter()
+        .map(Some)
+        .collect();
     unit.sums = order
         .iter()
         .map(|&index| sums[index].take().expect("each right-hand side once"))
@@ -776,7 +830,9 @@ fn write_package(
     // and kept as it is (an operator may have edited its spec).
     let digest = library.sweep_digest(request).map_err(native)?;
     if package_digest(directory).as_deref() == Some(digest.as_str())
-        && directory.join(rustred::propagator::sweep::SPEC_FILE).is_file()
+        && directory
+            .join(rustred::propagator::sweep::SPEC_FILE)
+            .is_file()
     {
         return Ok(rustred::propagator::sweep::PSweepPackage {
             digest,

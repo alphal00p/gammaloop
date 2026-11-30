@@ -3869,10 +3869,70 @@ pub fn reduce(
     {
         let _timing = crate::timing::reduce();
         crate::rustred_evaluation::p_relations::install(settings, handle.relations_root.as_deref());
+        // With the sweep on, the contexts go through one call: one package per
+        // top presentation across them (one right-hand side per context and
+        // channel).
+        let swept = if crate::rustred_evaluation::p_sweep::active(settings) {
+            let mut per_context = vec![Vec::new(); input.groups.len()];
+            let reduced = rr::reduce_contexts_captured(
+                vakint,
+                settings,
+                &handle,
+                input
+                    .groups
+                    .iter()
+                    .map(|(context, group)| (context.canonical(), group.folded.clone()))
+                    .collect(),
+                &mut per_context,
+            )?;
+            Some((reduced, per_context))
+        } else {
+            None
+        };
+        let mut swept = swept.map(|(reduced, per_context)| {
+            reduced
+                .into_iter()
+                .zip(per_context)
+                .map(Some)
+                .collect::<Vec<_>>()
+        });
+        if swept.is_some() {
+            let last = rr::last_stats();
+            stats.prepare_seconds += last.prepare_seconds;
+            stats.library_seconds += last.library_seconds;
+        }
         // The sweep's packages of every context, named in one outcome after
         // all contexts (one campaign round, not one per context).
         let mut campaign: Option<crate::rustred_evaluation::PSweepCampaign> = None;
         for (index, (context, group)) in input.groups.iter().enumerate() {
+            if let Some(swept) = &mut swept {
+                let (reduced, requests) = swept[index].take().expect("each context once");
+                stats.channels += group.folded.len();
+                stats.empty_channels += group.folded.len() - reduced.len();
+                for mut request in requests {
+                    request.context = index;
+                    stats.input_pairs += request.input_pairs;
+                    stats.output_terms += request.output_terms;
+                    stats.per_request.push(request);
+                }
+                for (channel, reduced) in reduced {
+                    let Channel {
+                        loops,
+                        head,
+                        scale_power,
+                        coefficient,
+                    } = channel;
+                    entries.push(ReducedEntry {
+                        context: context.clone(),
+                        loops,
+                        head,
+                        scale_power,
+                        spectator: coefficient,
+                        channel: reduced,
+                    });
+                }
+                continue;
+            }
             let mut requests = Vec::new();
             let reduced = match rr::reduce_folded_channels_captured(
                 vakint,

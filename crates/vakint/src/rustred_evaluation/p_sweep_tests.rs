@@ -202,7 +202,9 @@ fn right_hand_sides_are_in_the_canonical_order_of_their_channels() {
         let directory = tempfile::tempdir().unwrap();
         let settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
         package_sums(&campaign(
-            engine.evaluate(&settings, parse(input).as_view()).unwrap_err(),
+            engine
+                .evaluate(&settings, parse(input).as_view())
+                .unwrap_err(),
         ))
     };
     let first = package(&format!("p1canonicalaaa*{dotted}"));
@@ -211,7 +213,11 @@ fn right_hand_sides_are_in_the_canonical_order_of_their_channels() {
         format!("p1canonicalzzz*{corner} + p1canonicalaaa*{dotted}"),
         format!("p1canonicalaaa*{dotted} + p1canonicalzzz*{corner}"),
     ] {
-        assert_eq!(package(&input), [first[0].clone(), second[0].clone()], "{input}");
+        assert_eq!(
+            package(&input),
+            [first[0].clone(), second[0].clone()],
+            "{input}"
+        );
     }
 }
 
@@ -229,11 +235,15 @@ fn a_request_of_several_loop_counts_names_all_its_packages_at_once() {
     assert_eq!(last_stats().sweeps, 0);
 }
 
-/// Stage d) names the packages of all its contexts in one outcome (two
-/// closures of different power and mass are two contexts).
+/// Stage d) sweeps one package per top presentation ACROSS its contexts (two
+/// closures of different power and mass are two contexts of one bucket), one
+/// right-hand side per (context, channel); the swept reduction equals the
+/// tables' context by context.
 #[test]
-fn staged_reduction_names_the_packages_of_all_contexts_at_once() {
-    use crate::p_integral::stages::{self, LowerOptions, ReduceOptions, RemnantPolicy, StageError, StageInput};
+fn staged_reduction_sweeps_one_package_per_presentation_across_contexts() {
+    use crate::p_integral::stages::{
+        self, LowerOptions, ReduceOptions, RemnantPolicy, StageError, StageInput,
+    };
     use crate::p_integral::{DirectClosureInput, MassiveClosure};
     let engine = Vakint::new().unwrap();
     let directory = tempfile::tempdir().unwrap();
@@ -252,8 +262,11 @@ fn staged_reduction_names_the_packages_of_all_contexts_at_once() {
         power,
     };
     let inputs = vec![
-        (closure(2, "p2massa"), input("dot(k(1),p(1))^2")),
-        (closure(3, "p2massb"), input("dot(k(1),k(1))*dot(k(1),p(1))")),
+        (closure(2, "p5massa"), input("dot(k(1),p(1))^2")),
+        (
+            closure(3, "p5massb"),
+            input("dot(k(1),k(1))*dot(k(1),p(1))"),
+        ),
     ];
     let options = LowerOptions {
         remnant: RemnantPolicy::capture_only(),
@@ -262,12 +275,28 @@ fn staged_reduction_names_the_packages_of_all_contexts_at_once() {
     let (capture, lowered) =
         stages::lower(&engine, &settings, StageInput::Direct(&inputs), &options).unwrap();
     assert_eq!(lowered.contexts, 2);
-    let error = stages::reduce(&engine, &settings, &capture, &ReduceOptions::default()).unwrap_err();
+    let error =
+        stages::reduce(&engine, &settings, &capture, &ReduceOptions::default()).unwrap_err();
     let StageError::Vakint(error) = error else {
         panic!("{error}")
     };
     let outcome = campaign(error);
-    assert_eq!(outcome.units.len(), 2, "{outcome}");
+    assert_eq!(outcome.units.len(), 1, "{outcome}");
+    assert!(outcome.units[0].right_hand_sides >= 2, "{outcome}");
+    // Inline, the same values as the tables.
+    let digests = |policy| {
+        let settings = self::settings(policy, f64::INFINITY, None);
+        let (reduced, _) =
+            stages::reduce(&engine, &settings, &capture, &ReduceOptions::default()).unwrap();
+        reduced
+            .entries()
+            .iter()
+            .map(|entry| (entry.context.clone(), entry.channel.digest.clone()))
+            .collect::<Vec<_>>()
+    };
+    let swept = digests(RustRedPSweepPolicy::Always);
+    assert_eq!(last_stats().sweeps, 1);
+    assert_eq!(swept, digests(RustRedPSweepPolicy::Off));
 }
 
 /// A package is written once: a repeated call of the same demand reports it
@@ -308,11 +337,10 @@ fn a_remnant_lowered_with_the_sweep_off_is_accepted_with_the_sweep_on() {
         .check_stage(&StageHeader::of(&engine, &on).unwrap(), &on)
         .unwrap();
     let mut symbolic = on.clone();
-    symbolic.evaluation_order = EvaluationOrder(vec![EvaluationMethod::RustRed(
-        RustRedEvaluationOptions {
+    symbolic.evaluation_order =
+        EvaluationOrder(vec![EvaluationMethod::RustRed(RustRedEvaluationOptions {
             master_mode: RustRedMasterMode::Symbolic,
-        },
-    )]);
+        })]);
     assert!(
         lowered
             .check_stage(&StageHeader::of(&engine, &symbolic).unwrap(), &symbolic)
