@@ -141,6 +141,7 @@ __all__ = [
     "OperatorBasis",
     "Reducer",
     "SingularBasis",
+    "SplitCountError",
     "all_order_basis",
     "all_order_classes",
     "breaking_basis",
@@ -168,6 +169,12 @@ _WA, _WB = S("a_"), S("b_")
 
 class IncompleteBasisError(RuntimeError):
     """The candidates of a class were exhausted before the exact number of structures was reached."""
+
+
+class SplitCountError(RuntimeError):
+    """The other direction of the certification of :func:`all_order_basis` (``exhaustive=True``): a candidate
+    outside the span of the selected elements, i.e. the candidate pool has more independent structures than the
+    split count of :func:`hepkit_renorm.classes.split_structure_counts` (the counter undercounts)."""
 
 
 # ---------------------------------------------------------------------------------------------- basis objects
@@ -1208,21 +1215,40 @@ def class_token(fields: Sequence[str], sterile: Sequence[str] = ()) -> str:
     return "_".join(f + (STERILE_MARK if f in sterile else "") for f in fields)
 
 
-_DIGEST_DIMENSION, _DIGEST_SAMPLES, _DIGEST_SALT = 10, 3, 9091
+_DIGEST_DIMENSION, _DIGEST_SAMPLES, _DIGEST_SALT, _DIGEST_SEED = 10, 3, 9091, 0
+_DIGEST_PRIME_START, _DIGEST_SQUARES = 2**31 - 2**20, (-1, 2, 3, 5, 6, 7, 10)
+_DIGEST_FINGERPRINTERS: dict[int, tuple] = {}
+
+
+def _digest_fingerprinter(model: Model) -> Fingerprinter:
+    """The fingerprinter of :func:`element_digest`, with its prime, seed and dimension fixed here (not the defaults
+    of :mod:`hepkit_renorm.fingerprint`, which may change); cached per model object."""
+    import weakref
+
+    from .exact import find_prime
+
+    hit = _DIGEST_FINGERPRINTERS.get(id(model))
+    if hit is None or hit[0]() is not model:
+        field_ = PrimeField(find_prime(_DIGEST_PRIME_START, squares=_DIGEST_SQUARES))
+        hit = (weakref.ref(model), Fingerprinter(model, field_, _DIGEST_DIMENSION, seed=_DIGEST_SEED))
+        _DIGEST_FINGERPRINTERS[id(model)] = hit
+    return hit[1]
 
 
 def element_digest(model: Model, functional: LocalFunctional) -> str:
-    """12 hex digits of a content digest of a functional: the sha256 of its exact fingerprints (``D = 10``, default
-    prime and seed, three samples per class with a fixed salt) on every class it lives in (antighost classes
-    excluded). Equal functionals have equal digests whatever their printed form; the canonical density string is not
-    used because it is not canonical across a process's history (Symbolica's canonical relabelling of a symmetric
-    head such as ``delta`` depends on the symbols registered before: the same element of ``gh_G Q src_Q`` was printed
-    with the labels of a ``delta`` exchanged after other models had been built)."""
+    """12 hex digits of a content digest of a functional: the sha256 of its exact fingerprints on every class it
+    lives in (antighost classes excluded), with every parameter of the fingerprints fixed in this module (``D = 10``,
+    the first prime above ``2^31 - 2^20`` with the square roots of the default field, seed 0, three samples per class,
+    salt 9091; :func:`_digest_fingerprinter`), so that a change of the fingerprinter's defaults does not renumber the
+    stable names; a change of the sample generator itself does, and the golden manifest of the tests
+    (``tests/data/all_order_manifest_sm_one_family.json``) catches it. Equal functionals have equal digests whatever
+    their printed form; the canonical density string is not used because it is not canonical across a process's
+    history (Symbolica's canonical relabelling of a symmetric head such as ``delta`` depends on the symbols
+    registered before: the same element of ``gh_G Q src_Q`` was printed with the labels of a ``delta`` exchanged
+    after other models had been built)."""
     import hashlib
 
-    from .fingerprint import shared_fingerprinter
-
-    fp = shared_fingerprinter(model, _DIGEST_DIMENSION)
+    fp = _digest_fingerprinter(model)
     order = model.fields.order
     h = hashlib.sha256()
     for cls in sorted(external_classes(model, functional), key=lambda c: (len(c), [order(x) for x in c])):
@@ -1252,6 +1278,12 @@ def all_order_classes(model: Model, ghost_number: int) -> list[tuple[tuple[str, 
     every one-sterile variant (no sterile leg at ghost number 0, at most one at ghost number 1, ``general/m_basis.md``
     1.3 item 8). Enumerated from the multisets of external fields (not from the four-dimensional classes), in the
     order of :func:`hepkit_renorm.classes.leg_classes`, physical before sterile."""
+    return _class_list(model, ghost_number, every=False)
+
+
+def _class_list(model: Model, ghost_number: int, *, every: bool) -> list[tuple[tuple[str, ...], tuple[str, ...]]]:
+    """:func:`all_order_classes`; ``every``: also the multisets and variants with a zero split count (the classes
+    that the exhaustive check of :func:`all_order_basis` must find empty)."""
     from .classes import _multisets, external_fields
 
     bound = dimension_bound(model, ghost_number)
@@ -1259,7 +1291,7 @@ def all_order_classes(model: Model, ghost_number: int) -> list[tuple[tuple[str, 
     out = []
     for legs in _multisets(model, names, bound):
         if sum(model.fields[n].ghost_number for n in legs) == ghost_number:
-            out += [(legs, v) for v in _class_variants(model, ghost_number, legs)]
+            out += [(legs, v) for v in _class_variants(model, ghost_number, legs, every=every)]
     order = model.fields.order
     return sorted(out, key=lambda c: (len(c[0]), [order(n) for n in c[0]], len(c[1]), [order(n) for n in c[1]]))
 
@@ -1297,17 +1329,26 @@ def flavour_symmetric(model: Model, legs: Sequence[str]) -> bool:
     return flavour_admissible(flavoured, legs)
 
 
-def _class_variants(model: Model, ghost_number: int, legs: tuple[str, ...]) -> list[tuple[str, ...]]:
-    """The sterile variants (``()`` physical) of one class with a non-zero split count."""
+def _class_variants(
+    model: Model, ghost_number: int, legs: tuple[str, ...], *, every: bool = False
+) -> list[tuple[str, ...]]:
+    """The sterile variants (``()`` physical) of one class with a non-zero split count (``every``: all of them, for a
+    class whose ``U(1)`` charges add up to zero: :func:`candidates` does not impose abelian charges, the counter's
+    characters do)."""
     from math import floor
 
     from .classes import split_structure_counts
 
     if not flavour_symmetric(model, legs):
         return []
+    for name, factor in model.factors.items():
+        if factor.abelian and sum((model.fields[n].charges.get(name, Fraction(0)) for n in legs), Fraction(0)):
+            return []
     bound = dimension_bound(model, ghost_number)
     max_degree = floor(bound - sum((model.fields[n].dimension for n in legs), Fraction(0)))
     variants = [()] + (sterile_variants(model, legs) if ghost_number == 1 else [])
+    if every:
+        return variants
     return [v for v in variants if any(a or b for a, b in split_structure_counts(model, legs, max_degree, sterile=v))]
 
 
@@ -1319,14 +1360,17 @@ class AllOrderBasis:
     one-sterile classes, flavour free with open flavour indices, stable names. Completeness is certified class by
     class: per (class, sterile legs, degree, form) the number of independent elements (exact rank of fingerprints)
     equals the split count of :func:`hepkit_renorm.classes.split_structure_counts`, an independent character count of
-    the whole space; independent elements in a space of that dimension span it.
+    the whole space; independent elements in a space of that dimension span it. With ``exhaustive`` the other
+    direction is checked as well: no candidate of the (overcomplete) pool lies outside the span of the selected
+    elements, so the pool rank equals the split count (:class:`SplitCountError` otherwise).
 
     ``model``: the model asked for (any number of generations); ``free``: its one-generation form, on which the
     functionals live (:func:`flavour_free_model`); ``targets``: ``{(class, sterile, degree): (four-dimensional,
     hatted)}`` summed over a hermitian pair (keyed by its first class); ``dimensions``: the fingerprint dimensions of
     the hatted selection; ``separation``: ``{(class, sterile, degree): {D: rank}}`` of the hatted elements in each
-    fingerprint dimension of the selection and in ``D = 6`` (where a class with more than two hatted vector objects
-    is not separated)."""
+    fingerprint dimension of the selection and in ``D = 6``, recorded to show at which dimension the hatted
+    structures of a class are separated (on every one-family Standard Model class already at ``D = 6``: the rank there
+    equals the target); ``exhaustive``: whether the pool rank was checked (:func:`all_order_basis`)."""
 
     model: Model
     free: Model
@@ -1336,6 +1380,7 @@ class AllOrderBasis:
     targets: dict[tuple, tuple[int, int]]
     dimensions: tuple[int, ...]
     separation: dict[tuple, dict[int, int]] = field(default_factory=dict)
+    exhaustive: bool = False
 
     def __len__(self) -> int:
         return len(self.elements)
@@ -1399,6 +1444,7 @@ class AllOrderBasis:
             {k: v for k, v in self.targets.items() if (k[0], k[1]) in units},
             self.dimensions,
             {k: v for k, v in self.separation.items() if (k[0], k[1]) in units},
+            self.exhaustive,
         )
 
     # ------------------------------------------------------------------ flavour
@@ -1623,6 +1669,7 @@ def all_order_basis(
     classes: Iterable[Sequence[str]] | None = None,
     dimensions: Sequence[int] = ALL_ORDER_DIMENSIONS,
     field_: PrimeField | None = None,
+    exhaustive: bool = False,
 ) -> AllOrderBasis:
     """The all-order basis ``B_g`` of ghost number ``g`` (:class:`AllOrderBasis`; MODEL_REPRESENTATION 1).
 
@@ -1642,10 +1689,17 @@ def all_order_basis(
     convention is implemented. ``classes``: restrict to these classes (names and elements unchanged). Stable names
     (MODEL_REPRESENTATION 2.1): ``<class>_<form><n>`` with ``n`` the rank in (class token, form) under the order
     (degree, digest) (the digest replaces MODEL_REPRESENTATION's canonical density string, which is not canonical
-    across processes: :func:`element_digest`); a collision raises :class:`NameCollisionError`."""
+    across processes: :func:`element_digest`); a collision raises :class:`NameCollisionError`.
+
+    ``exhaustive``: certify both directions. The selection alone shows ``rank >= split count`` (it stops there);
+    with ``exhaustive`` every remaining candidate of every form, sterile variant and degree whose mass dimension is
+    allowed (:func:`hepkit_renorm.classes.allowed_dimensions`) is offered as well (duplicates up to sign skipped), on
+    the same rows, and none may raise the rank, so the pool rank equals the split count; the multisets and variants
+    whose split count is zero are checked too (their pools must have rank 0). :class:`SplitCountError` otherwise. The
+    elements and names are the same as without it."""
     from math import floor
 
-    from .classes import split_structure_counts
+    from .classes import allowed_dimensions, split_structure_counts
 
     if flavour != "open":
         raise ValueError(f"flavour convention {flavour!r}: only 'open' is implemented")
@@ -1659,7 +1713,7 @@ def all_order_basis(
     variants: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
     wanted = None if classes is None else {tuple(sorted(c, key=order)) for c in classes}
     if wanted is None:
-        for c, v in all_order_classes(free, ghost_number):
+        for c, v in _class_list(free, ghost_number, every=exhaustive):
             variants.setdefault(c, []).append(v)
     else:
         for c in sorted(
@@ -1667,7 +1721,7 @@ def all_order_basis(
         ):
             if sum(free.fields[n].ghost_number for n in c) != ghost_number:
                 raise ValueError(f"class {c} does not have ghost number {ghost_number}")
-            found = _class_variants(free, ghost_number, c)
+            found = _class_variants(free, ghost_number, c, every=exhaustive)
             if found:
                 variants[c] = found
     units: list[tuple[tuple[str, ...], ...]] = []
@@ -1685,15 +1739,18 @@ def all_order_basis(
     fps = [Fingerprinter(free, field_, D) for D in dimensions]
     fps6 = Fingerprinter(free, field_, 6)
     trivial = FlavourStructures(free)
+    allowed = allowed_dimensions(free, ghost_number) if exhaustive else frozenset()
     raw: list[AllOrderElement] = []
     targets: dict[tuple, tuple[int, int]] = {}
     separation: dict[tuple, dict[int, int]] = {}
     for unit in units:
         lead = unit[0]
-        max_degree = floor(bound - sum((free.fields[n].dimension for n in lead), Fraction(0)))
+        dim_lead = sum((free.fields[n].dimension for n in lead), Fraction(0))
+        max_degree = floor(bound - dim_lead)
         kinds = _hermiticity(free, unit, hermitian)
         flegs = _flavour_legs(model, lead)
         for degree in range(max_degree + 1):
+            check = exhaustive and dim_lead + degree in allowed
             counts = {}
             for v in variants.get(lead, [()]):
                 per = [split_structure_counts(free, c, max_degree, sterile=v)[degree] for c in unit]
@@ -1701,11 +1758,13 @@ def all_order_basis(
                 targets[(lead, v, degree)] = counts[v]
             total_e = sum(b for _, b in counts.values())
             reducer = None
-            if total_e:
+            if total_e or check:
                 reducer = Reducer(
                     [(fp, fp.samples(c, total_e + _MARGIN, salt=degree + 101)) for fp in fps for c in unit]
                 )
             for v, (n4, nh) in counts.items():
+                where = f"class {class_token(lead, v)}, degree {degree}"
+                selection = None
                 if n4:
                     selection = _Selection(free, trivial, fp4, unit, degree, hermitian, n4, {0: [Structure(())]})
                     selection.run(candidates(free, lead, degree, sterile=v))
@@ -1715,6 +1774,13 @@ def all_order_basis(
                                 "", "", e.functional, lead, unit, v, "b", degree, e.kind, kinds, flegs, e.origin
                             )
                         )
+                if check:
+                    red4 = (
+                        selection.reducers[0] if selection else Reducer([(fp4, fp4.samples(c, _MARGIN)) for c in unit])
+                    )
+                    _exhaust(
+                        free, red4, candidates(free, lead, degree, sterile=v), hermitian, where, "four-dimensional"
+                    )
                 if nh:
                     found = []
                     for mono in candidates(free, lead, degree, hats=True, hatted_fields=True, sterile=v):
@@ -1743,9 +1809,33 @@ def all_order_basis(
                         )
                         sep[fp.dimension] = linalg.rank(mat, fp.field)
                     separation[(lead, v, degree)] = sep
+                if check:
+                    hatted_pool = candidates(free, lead, degree, hats=True, hatted_fields=True, sterile=v)
+                    _exhaust(free, reducer, hatted_pool, hermitian, where, "hatted")
     return AllOrderBasis(
-        model, free, ghost_number, hermitian, _named(free, raw), targets, tuple(dimensions), separation
+        model, free, ghost_number, hermitian, _named(free, raw), targets, tuple(dimensions), separation, exhaustive
     )
+
+
+def _exhaust(model: Model, reducer: Reducer, pool: Iterable[Monomial], hermitian: bool, where: str, form: str) -> None:
+    """Offer every candidate of ``pool`` (hermitian combinations for a hermitian basis; zero functionals and
+    duplicates up to sign skipped) to ``reducer``, which holds the selected elements; raise :class:`SplitCountError`
+    if one raises its rank (the pool spans more than the split count)."""
+    seen: set[str] = set()
+    for mono in pool:
+        f = LocalFunctional.integrate(Density.from_monomials(model.fields, [mono]))
+        if f.is_zero():
+            continue
+        key = f.expr.to_canonical_string()
+        if key in seen:
+            continue
+        seen.update((key, (-f).expr.to_canonical_string()))
+        for _, g in _hermitian_pair(f) if hermitian else [("monomial", f)]:
+            if not g.is_zero() and reducer.offer(g):
+                raise SplitCountError(
+                    f"{where}, {form}: the candidate {f.expr} is outside the span of the {len(reducer.columns) - 1} "
+                    "selected structures (the split count undercounts)"
+                )
 
 
 def _named(free: Model, raw: Sequence[AllOrderElement]) -> list[AllOrderElement]:

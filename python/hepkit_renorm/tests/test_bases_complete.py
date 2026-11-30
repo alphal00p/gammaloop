@@ -7,8 +7,13 @@ every monomial (form ``e``), the one-sterile ghost-number-1 elements (``c chibar
 (class, sterile legs, degree, form) the number of independent elements (exact rank of fingerprints in ``D = 8`` and
 ``10``) equals the split count of ``classes.split_structure_counts``.
 
+With ``exhaustive=True`` the other direction is certified too: no candidate of the overcomplete pool lies outside the
+span of the selected elements (pool rank = split count), so a counter that undercounts is caught.
+
 Numbers are computed at test time (the counter, the package's own bases, ``structure_values``); the stage-A
-evanescent names are read from ``tests/data/stage_a_one_family_bases.json``.
+evanescent names are read from ``tests/data/stage_a_one_family_bases.json``, the golden stable names and digests of
+``sm_one_family`` (ghost numbers 0 and 1) from ``tests/data/all_order_manifest_sm_one_family.json`` (its
+``provenance`` key says how it was written).
 """
 
 from __future__ import annotations
@@ -28,11 +33,15 @@ from symbolica import AtomType, Expression
 
 from hepkit_renorm import LocalFunctional, builtin_model, model_from_dict
 from hepkit_renorm import tensors as tn
+from hepkit_renorm import classes as classes_module
+from hepkit_renorm import fingerprint as fingerprint_module
 from hepkit_renorm.bases import (
     STERILE_MARK,
     AllOrderBasis,
+    FlavourStructures,
     IncompleteBasisError,
     NameCollisionError,
+    SplitCountError,
     all_order_basis,
     all_order_classes,
     breaking_basis,
@@ -47,9 +56,12 @@ from hepkit_renorm.bases import (
 )
 from hepkit_renorm.brst import BRST
 from hepkit_renorm.classes import conjugate_fields, dimension_bound, leg_classes, split_structure_counts
+from hepkit_renorm.exact import second_field
 from hepkit_renorm.fingerprint import Fingerprinter
 from hepkit_renorm.flavour import FlavourAlgebra, flavour_role, structure_values
-from hepkit_renorm.functional import Density
+from hepkit_renorm.functional import Density, Monomial, Occurrence
+
+GOLDEN = DATA / "all_order_manifest_sm_one_family.json"
 
 CHIRAL_QED = """name = "chiral_qed"
 [gauge]
@@ -173,12 +185,87 @@ def test_ghost_one_basis_meets_the_split_targets_on_some_classes(sm, g1_part):
 
 @pytest.mark.slow
 def test_full_ghost_one_basis_meets_the_split_targets(sm):
-    """Gate (ii) on every one-family ghost-number-1 class and sterile variant (about two minutes)."""
-    basis = all_order_basis(sm, 1)
+    """Gate (ii) on every one-family ghost-number-1 class and sterile variant, certified in both directions
+    (``exhaustive``: the pool rank of every class, form, sterile variant and allowed degree equals the split count,
+    and the multisets with a zero count have empty pools); names, digests and the manifest hash equal the golden
+    manifest, which pins the totals (four-dimensional, hatted, one-sterile hatted)."""
+    basis = all_order_basis(sm, 1, exhaustive=True)
+    assert basis.exhaustive
     _check_targets(sm, basis)
     physical = leg_classes(sm, 1)
     assert sum(basis.four_dimensional) == sum(c.n_structures for c in physical)
     assert all(not e.four_dimensional for e in basis if e.sterile)  # the parity removes c chibar psi
+    golden = json.loads(GOLDEN.read_text())["ghost_1"]
+    assert [[e.name, e.digest] for e in basis] == golden["elements"]
+    assert basis.manifest()["hash"] == golden["hash"]
+
+
+@pytest.mark.slow
+def test_full_ghost_zero_basis_is_certified_in_both_directions(sm, g0):
+    """The pool rank of every ghost-number-0 class and degree equals the split count (``exhaustive``), and the
+    elements are those of the plain selection: the four-dimensional total is the package's own count of
+    :func:`leg_classes`, the hatted total the counter's."""
+    basis = all_order_basis(sm, 0, exhaustive=True)
+    assert basis.exhaustive
+    assert [(e.name, e.digest) for e in basis] == [(e.name, e.digest) for e in g0]
+    assert sum(basis.four_dimensional) == sum(c.n_structures for c in leg_classes(sm, 0))
+    assert sum(basis.hatted) == sum(b for _, b in basis.targets.values())
+
+
+# the units of the two-sided check in the default suite: a four-gluon and a two-gluon class, the two source
+# classes, a fermion class with both sterile variants, a hatted-only class (F1 of the report), and chiral QED
+EXHAUSTIVE_UNITS = {
+    0: [("G", "G", "G", "G"), ("G", "G"), ("gh_W", "H", "src_H"), ("gh_G", "Q", "src_Q")],
+    1: [("gh_G", "Q", "Qbar"), ("G", "gh_G", "Q", "Qbar"), ("G", "G", "W", "W", "gh_W"), ("G", "G", "gh_G")],
+}
+
+
+@pytest.mark.parametrize("ghost_number", [0, 1])
+def test_representative_units_are_certified_in_both_directions(sm, qed, ghost_number):
+    """No candidate lies outside the span of the selected elements (pool rank = split count) on representative
+    units of ``sm_one_family`` and on all of chiral QED; the elements and names do not change."""
+    units = EXHAUSTIVE_UNITS[ghost_number]
+    plain = all_order_basis(sm, ghost_number, classes=units)
+    checked = all_order_basis(sm, ghost_number, classes=units, exhaustive=True)
+    assert checked.exhaustive and not plain.exhaustive
+    assert [(e.name, e.digest) for e in checked] == [(e.name, e.digest) for e in plain]
+    if ghost_number == 1:
+        assert {e.class_token for e in checked if e.sterile} >= {"gh_G_Q~s_Qbar", "gh_G_Q_Qbar~s"}
+    all_order_basis(qed, ghost_number, exhaustive=True)
+
+
+def _undercounting(fields, change):
+    """A wrong counter: :func:`split_structure_counts` with ``change(a, b) -> (a, b)`` applied to every degree of
+    the classes ``fields``."""
+    real = classes_module.split_structure_counts
+    fields = {tuple(sorted(c)) for c in fields}
+
+    def wrong(model, legs, max_degree, **kwargs):
+        counts = real(model, legs, max_degree, **kwargs)
+        if tuple(sorted(legs)) in fields:
+            return tuple(change(a, b) for a, b in counts)
+        return counts
+
+    return wrong
+
+
+@pytest.mark.parametrize(
+    "ghost_number, cls, change, form",
+    [
+        # review probe A: one hatted structure less on a ghost-number-1 class with four legs
+        (1, ("G", "gh_G", "Q", "Qbar"), lambda a, b: (a, max(b - 1, 0)), "hatted"),
+        (0, ("G", "G"), lambda a, b: (max(a - 1, 0), b), "four-dimensional"),
+        # a class counted empty: its multiset must have an empty pool
+        (1, ("G", "G", "W", "W", "gh_W"), lambda a, b: (0, 0), "hatted"),
+    ],
+)
+def test_an_undercounting_counter_is_caught(sm, monkeypatch, ghost_number, cls, change, form):
+    """The selection alone cannot see a counter that gives too few structures (it stops at the count and meets it);
+    the exhaustive check refuses it with a named error."""
+    monkeypatch.setattr(classes_module, "split_structure_counts", _undercounting([cls], change))
+    all_order_basis(sm, ghost_number, classes=[cls])  # one direction only: passes
+    with pytest.raises(SplitCountError, match=form):
+        all_order_basis(sm, ghost_number, classes=[cls], exhaustive=True)
 
 
 @pytest.mark.parametrize("ghost_number", [0, 1])
@@ -377,6 +464,29 @@ def test_names_and_manifest_are_stable_across_processes(sm):
     assert all(len(r["digest"]) == 12 for r in manifest["elements"])
 
 
+def test_names_and_digests_equal_the_golden_manifest(sm, g0, g1_part):
+    """MODEL_REPRESENTATION 1.4 item 4 (no silent renumbering): the stable names, digests and manifest hash of
+    ``B_0`` and of the ghost-number-1 classes of ``g1_part`` equal the committed golden manifest (the whole of
+    ``B_1`` in the slow test). A change of the digest or of the fingerprints' samples fails here."""
+    golden = json.loads(GOLDEN.read_text())
+    assert golden["model"] == sm.name and golden["provenance"]
+    assert [[e.name, e.digest] for e in g0] == golden["ghost_0"]["elements"]
+    assert g0.manifest()["hash"] == golden["ghost_0"]["hash"]
+    tokens = {e.class_token for e in g1_part}
+    ref = {n: d for n, d in golden["ghost_1"]["elements"] if n.rsplit("_", 1)[0] in tokens}
+    assert {e.name: e.digest for e in g1_part} == ref
+
+
+def test_digests_do_not_depend_on_the_fingerprinter_defaults(sm, g0, monkeypatch):
+    """The digest fixes its prime, seed and dimension itself: another default prime of the fingerprinter (a fresh
+    model object, so nothing is cached) gives the same digests."""
+    monkeypatch.setattr(fingerprint_module, "default_field", second_field)
+    assert Fingerprinter(sm).field.p == second_field().p
+    fresh = builtin_model("sm_one_family")
+    for e in g0.restrict(FOUR_CLASSES):
+        assert element_digest(fresh, e.functional) == e.digest, e.name
+
+
 # ---------------------------------------------------------------------------------------------- (vi) change of basis
 def _gaussian(z: tuple[Fraction, Fraction]) -> Expression:
     re, im = z
@@ -475,6 +585,68 @@ def test_flavour_components_reproduce_the_structure_values():
         assert not parents[-1].is_zero(), e.name
     assert checked > 0
     assert basis.contains(parents)
+
+
+def _rebuild(model, basis: AllOrderBasis, element, order: int) -> LocalFunctional:
+    """``sum_ij W_ij M^{ij}`` (plus its hermitian conjugate when ``W`` is not self-conjugate) on the flavoured
+    model, from the parent ``M = basis.parent_functional(element)``: each occurrence of a flavoured leg gets its
+    flavour slot back and the word ``W`` of the element is contracted with the flavour labels (the tensor whose
+    components are :meth:`AllOrderBasis.flavour_components`)."""
+    flavour = FlavourStructures(model, order)
+    monos = []
+    for m in basis.parent_functional(element).monomials():
+        occs = tuple(
+            Occurrence(o.field, o.slots + (tn.fresh(model.fields[o.field].slots[-1].space),), o.derivatives)
+            if flavour_role(model, o.field)
+            else o
+            for o in m.occurrences
+        )
+        monos.append(flavour.attach(Monomial(m.coefficient, occs), element.flavour))
+    rebuilt = Density.from_monomials(model.fields, monos)
+    if element.flavour.conjugate() != element.flavour:
+        rebuilt = rebuilt + rebuilt.conjugate()
+    return LocalFunctional.integrate(rebuilt)
+
+
+def _check_parents(model, words, basis: AllOrderBasis, order: int) -> int:
+    """Every word element equals its rebuild from the parent and the word (exact fingerprints in ``D = 4`` on every
+    class, flavoured samples); the number of elements with a non-trivial word."""
+    fp = Fingerprinter(model, None, 4, seed=5)
+    nontrivial = 0
+    for e in words:
+        diff = LocalFunctional.integrate(e.functional - _rebuild(model, basis, e, order))
+        assert fp.vanishes(diff, samples_per_class=6, salt=3), e.name
+        nontrivial += bool(e.flavour.degree)
+    return nontrivial
+
+
+def test_word_elements_are_rebuilt_from_their_parents():
+    """Review M3: the relation that the writer uses for open-index coefficients, ``element = sum_ij W_ij M^{ij}``
+    (+ h.c. for a word that is not self-conjugate), holds exactly for every word-basis element of ``toy_flavour``
+    (words of order 2); a parent with another normalisation or the wrong terms fails. The parents' coordinates have
+    the same stable names in the basis of the flavoured model and of its one-generation form (gate (v))."""
+    toy = builtin_model("toy_flavour")
+    words = operator_basis(toy, 0, order=2)
+    basis = all_order_basis(toy, 0)
+    assert _check_parents(toy, words, basis, 2) > 0
+    single = all_order_basis(flavour_free_model(toy), 0)
+    parents = [basis.parent_functional(e) for e in words]
+    two, one = basis.coordinates(parents), single.coordinates(parents)
+    for k, e in enumerate(words):
+        named_two = {basis.names[a]: int(v) for a, v in enumerate(two[k]) if v}
+        named_one = {single.names[a]: int(v) for a, v in enumerate(one[k]) if v}
+        assert named_two == named_one and named_two, e.name
+
+
+def test_three_family_yukawa_and_source_words_are_rebuilt_from_their_parents():
+    """Review M3 on the three-family Standard Model: the word elements of a Yukawa class (``W = y_u``, not
+    self-conjugate: the hermitian conjugate part is the ``W^dagger`` half) and of a source class (``W = 1``)."""
+    three = builtin_model("sm")
+    classes = [("Q", "Ubar", "H"), ("gh_G", "Q", "src_Q")]
+    words = operator_basis(three, 0, classes=classes)
+    basis = all_order_basis(three, 0, classes=classes)
+    assert any(e.flavour.degree == 0 for e in words)
+    assert _check_parents(three, words, basis, 1) > 0
 
 
 def test_hermiticity_kinds_and_components(sm):
