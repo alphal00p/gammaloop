@@ -350,12 +350,12 @@ impl ProcessDefinition {
             initial_pdgs.insert(initial_pdgs_of_graph);
         }
 
-        let initial_pdgs = if initial_pdgs.len() == 1 {
-            initial_pdgs.into_iter().next().unwrap()
-        } else {
-            warn!("Multiple initial states found in graphs, setting initial state to empty");
-            vec![]
-        };
+        if initial_pdgs.len() > 1 {
+            return Err(eyre!(
+                "Cannot infer a process from graphs with different initial states. Supply --process-spec when importing these graphs."
+            ));
+        }
+        let initial_pdgs = initial_pdgs.into_iter().next().unwrap_or_default();
 
         let mut final_states = HashSet::default();
         match generation_type {
@@ -1287,8 +1287,15 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
-    use crate::{GammaLoopContextContainer, utils::load_generic_model};
-    use feynkit_generator::GenerationType;
+    use super::ProcessDefinition;
+    use crate::GammaLoopContextContainer;
+    use crate::graph::Graph;
+    use crate::graph::edge::PossibleParticle;
+    use crate::initialisation;
+    use crate::model::Model;
+    use crate::utils::load_generic_model;
+    use color_eyre::Result;
+    use feynkit_generator::{GenerationType, ParticleSelector};
     use symbolica::atom::{Atom, AtomCore};
 
     fn fresh_temp_dir(name: &str) -> PathBuf {
@@ -1318,6 +1325,39 @@ mod tests {
 
         assert_eq!(dirs, vec![saved_dir]);
         fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn graph_process_inference_rejects_different_initial_states() -> Result<()> {
+        initialisation::test_initialise()?;
+        let model = Model::from_json(include_str!(
+            "../../../../assets/models/json/scalars/scalars_2p_3p.json"
+        ))?;
+        let mut graphs = Graph::import_dot(
+            include_str!("../../../../tests/resources/graphs/mass_approach_scalar_self_energy.dot"),
+            &model,
+        )?;
+        let definition =
+            ProcessDefinition::from_graph_list(&graphs, GenerationType::CrossSection, &model)?;
+        assert_eq!(
+            definition.process.incoming(),
+            &[ParticleSelector::Pdg(1001)]
+        );
+
+        let graph = &mut graphs[1];
+        let (_, incoming, _) = graph
+            .iter_edges_of(&graph.initial_state_cut)
+            .next()
+            .unwrap();
+        let replacement = model.particle_id_by_pdg(1002)?;
+        assert_ne!(graph.underlying[incoming].particle(), Some(replacement));
+        graph.underlying[incoming].particle = PossibleParticle::Particle(replacement);
+        let error =
+            ProcessDefinition::from_graph_list(&graphs, GenerationType::CrossSection, &model)
+                .unwrap_err();
+        assert!(error.to_string().contains("different initial states"));
+        assert!(error.to_string().contains("--process-spec"));
+        Ok(())
     }
 
     #[test]
