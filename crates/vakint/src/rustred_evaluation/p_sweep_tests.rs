@@ -159,11 +159,21 @@ fn a_sweep_above_the_limit_without_a_directory_is_an_error() {
             &settings(RustRedPSweepPolicy::Always, 0.0, None),
             parse("topo(P3L_LA(p(1),2,1,1,1,1,1,1,1))").as_view(),
         )
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
     assert!(
-        error.contains("core-hours") && error.contains("campaign_directory"),
+        matches!(
+            &error,
+            VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepOverLimit {
+                limit_core_seconds: 0,
+                ..
+            })
+        ),
         "{error}"
+    );
+    let text = error.to_string();
+    assert!(
+        text.contains("core-hours") && text.contains("campaign_directory"),
+        "{text}"
     );
 }
 

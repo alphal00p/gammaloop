@@ -756,8 +756,9 @@ Five-loop p-integrals (vk5l WP4):
     certificate of
     every value on. Above it nothing is run: the packages are written to `campaign_directory` and the call returns
     `RustRedEvaluationError::PSweepCampaign` (`directory`, per package the digest, the number of keys and the
-    estimate). `0` always writes a package; without a directory a sweep above the limit is an error. `n_cores = 1`
-    runs on the calling thread.
+    estimate). `0` always writes a package; without a directory a sweep above the limit is the error
+    `RustRedEvaluationError::PSweepOverLimit` (the integrals, the estimate and the limit). `n_cores = 1` runs on the
+    calling thread.
   - Campaign: each package is a subdirectory `<loops>L-<family>-<first 16 digits of the digest>` with RustRed's
     `spec.json` and `demand.json` and vakint's `vakint.json` (what the demand came from; not read back). Run
     `rustred tangent-sweep --spec <package>/spec.json` (or its plan / points / finish modes as a cluster array), which

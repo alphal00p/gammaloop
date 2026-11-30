@@ -688,13 +688,11 @@ fn sweep_units(
             continue;
         }
         let Some(directory) = directory else {
-            return Err(invalid(format!(
-                "the sweep of the p-integrals {} costs an estimated {:.2} core-hours, above rustred_p_sweep's \
-                 limit of {:.2}, and there is no campaign_directory for its package",
-                super::p_integral::named_integrals(&unit.integrals),
-                estimate.core_hours,
-                sweep.cost_limit_core_hours,
-            ))
+            return Err(RustRedEvaluationError::PSweepOverLimit {
+                integrals: super::p_integral::named_integrals(&unit.integrals),
+                estimated_core_seconds: (estimate.core_hours * 3600.0).ceil() as u64,
+                limit_core_seconds: (sweep.cost_limit_core_hours * 3600.0).ceil() as u64,
+            }
             .into());
         };
         let package = write_package(reducer, unit, &request, &directory)?;
