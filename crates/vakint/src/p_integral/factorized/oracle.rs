@@ -30,6 +30,29 @@ pub fn contract_with_idenso(expression: &Atom, colour: bool) -> Result<Atom> {
 /// `simplify_view_certified` stops there too).
 pub(crate) fn contract_with_idenso_unexpanded(expression: &Atom, colour: bool) -> Result<Atom> {
     let _step = crate::timing::contract();
+    contract_with_algebra(expression, &default_algebra(colour))
+}
+
+/// The algebra of [`contract_with_idenso`]: gamma `canonical()`, epsilon on,
+/// colour off unless asked (SU(3) numbers with the cof dimension invariants).
+pub fn default_algebra(colour: bool) -> AlgebraSettings {
+    AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::canonical()),
+        epsilon: true,
+        color: colour.then(|| ColorSimplifySettings::default().with_cof_dimension_invariants()),
+        ..Default::default()
+    }
+}
+
+/// [`contract_with_idenso`] with the caller's Idenso algebra, passed through
+/// unread (e.g. another gamma scheme): cook, `infer_indexed`,
+/// `simplify_algebra(settings)`, `to_dots`, uncook, `expand`.
+pub fn contract_with_idenso_settings(expression: &Atom, settings: &AlgebraSettings) -> Result<Atom> {
+    let _step = crate::timing::contract();
+    Ok(contract_with_algebra(expression, settings)?.expand())
+}
+
+fn contract_with_algebra(expression: &Atom, settings: &AlgebraSettings) -> Result<Atom> {
     let err = |detail: String| FactorizedError::Oracle { detail };
     let cooking = CookSettings::indices()
         .with_mode(CookMode::ReversibleEncoding)
@@ -37,14 +60,8 @@ pub(crate) fn contract_with_idenso_unexpanded(expression: &Atom, colour: bool) -
     let cooked = cooking
         .try_cook(expression.as_view())
         .map_err(|e| err(format!("cooking: {e}")))?;
-    let settings = AlgebraSettings {
-        gamma: Some(GammaSimplifySettings::canonical()),
-        epsilon: true,
-        color: colour.then(|| ColorSimplifySettings::default().with_cof_dimension_invariants()),
-        ..Default::default()
-    };
     let reduced = SymbolicTensor::infer_indexed(cooked)
-        .and_then(|t| t.simplify_algebra(&settings))
+        .and_then(|t| t.simplify_algebra(settings))
         .and_then(|t| t.to_dots())
         .map_err(|e| err(format!("idenso: {e}")))?;
     Ok(cooking.uncook(reduced.expression().as_view()))
@@ -60,5 +77,20 @@ impl FactorizedNumerator {
             product *= &projector.tensor;
         }
         contract_with_idenso(&product, false)
+    }
+
+    /// [`Self::contract_naively`] with the caller's Idenso algebra (`None`:
+    /// today's, [`default_algebra`]`(false)`, by the same function).
+    pub fn contract_naively_with(&self, algebra: Option<&AlgebraSettings>) -> Result<Atom> {
+        match algebra {
+            None => self.contract_naively(),
+            Some(settings) => {
+                let mut product = self.factor_product();
+                if let Some(projector) = &self.projector {
+                    product *= &projector.tensor;
+                }
+                contract_with_idenso_settings(&product, settings)
+            }
+        }
     }
 }

@@ -1,0 +1,171 @@
+//! Taylor patterns of one numerator on the DIRECT vacuum kind: a value and an
+//! [`Expansion`] (the closure kind's record of a caller-side Taylor step,
+//! here in memory only).
+//!
+//! `expansion.numerator` (a polynomial in the scalar `tags`) replaces the
+//! product of the value's factors at `expansion.locations`; the value is
+//! `SUM_P SUM_{(b, c) in P.terms} c * N_b / PROD_e D_e^(power_e + P.raise_e)`,
+//! `N_b` the coefficient of the tag monomial `blocks[b]` in the contracted
+//! numerator. The numerator is contracted ONCE (Idenso, the options'
+//! algebra), mapped to vakint's notation once and split by tag monomial; the
+//! coefficients `c` may hold compact scalar products of the value's momenta
+//! and are mapped by the same step; all patterns go to ONE `Vakint::evaluate`.
+//! Every line of every pattern is massive with the one mass (vakint's
+//! single-scale families); the massive closure is not used here.
+
+use std::time::Instant;
+
+use symbolica::atom::{Atom, AtomCore};
+
+use super::super::{Expansion, FactorLocation, FactorizedKind, FactorizedNumerator, Result};
+use super::{
+    SpectatorPolicy, VacuumBackend, VacuumOptions, VacuumValue, distributed_lorentz_monomials,
+    error, map_to_vakint_vacuum_with, spectators, to_caller_notation, vacuum_backend,
+    vacuum_lines, vacuum_topology_numbered, validate_vacuum_with,
+};
+use crate::symbols::S;
+use crate::utils::vakint_macros::vk_symbol;
+use crate::{Vakint, VakintSettings};
+
+/// [`super::evaluate_factorized_vacuum_with`] of `value` with its Taylor
+/// patterns `expansion` (module documentation). `options.streaming` is not
+/// read (one contraction of the expansion's numerator).
+pub fn evaluate_factorized_vacuum_expanded(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    value: &FactorizedNumerator,
+    expansion: &Expansion,
+    prefactor: &Atom,
+    options: &VacuumOptions,
+) -> Result<VacuumValue> {
+    if value.kind != FactorizedKind::Direct {
+        return Err(error("an expansion on the vacuum entry needs the direct kind"));
+    }
+    if super::super::is_marked(value) {
+        super::super::check_master_modes(settings)?;
+    }
+    super::super::check_marked_entry(
+        value,
+        prefactor,
+        vk_symbol!(&settings.epsilon_symbol),
+        Some(settings.number_of_terms_in_epsilon_expansion),
+    )?;
+    super::super::check_entry_names(value, prefactor, settings)?;
+    validate_vacuum_with(value, options.spectators)?;
+    value.validate_expansion(expansion)?;
+
+    // the product with the located factors replaced by the expansion's numerator
+    let located = |location: FactorLocation| expansion.locations.contains(&location);
+    let mut network = Atom::num(1);
+    for edge in &value.edges {
+        if !located(FactorLocation::Edge(edge.id)) {
+            network *= &edge.factor;
+        }
+    }
+    for vertex in &value.vertices {
+        if !located(FactorLocation::Vertex(vertex.id)) {
+            network *= &vertex.factor;
+        }
+    }
+    for insertion in &value.insertions {
+        if !located(FactorLocation::Insertion(insertion.vertex)) {
+            network *= &insertion.coefficient;
+            network *= &insertion.factor;
+        }
+    }
+    network *= &expansion.numerator;
+    if let Some(projector) = &value.projector {
+        network *= &projector.tensor;
+    }
+    let predicted_monomials = distributed_lorentz_monomials(network.as_view());
+
+    // contract once, map once
+    let started = Instant::now();
+    let contracted = match &options.algebra {
+        None => super::super::contract_with_idenso(&network, false)?,
+        Some(algebra) => super::super::oracle::contract_with_idenso_settings(&network, algebra)?,
+    };
+    let contract_seconds = started.elapsed().as_secs_f64();
+    let mapped = map_to_vakint_vacuum_with(value, &contracted, options.spectators)?;
+
+    // split by tag monomial
+    let tags = expansion.tags.iter().map(|t| Atom::var(*t)).collect::<Vec<_>>();
+    let mut blocks = vec![Atom::Zero; expansion.blocks.len()];
+    for (monomial, coefficient) in mapped.coefficient_list::<i16>(&tags) {
+        if coefficient.is_zero() {
+            continue;
+        }
+        match expansion.blocks.iter().position(|b| *b == monomial) {
+            Some(b) => blocks[b] += coefficient,
+            None => {
+                return Err(error(format!(
+                    "expansion: the contracted numerator has the tag monomial {monomial}, which is no block"
+                )));
+            }
+        }
+    }
+
+    // every pattern on its own raised lines, all in one integrand
+    let mut integrand = Atom::Zero;
+    for (n, pattern) in expansion.patterns.iter().enumerate() {
+        let mut raised = value.clone();
+        for edge in &mut raised.edges {
+            if let Some(r) = pattern.raise.get(&edge.id) {
+                edge.power += r;
+            }
+        }
+        let lines = vacuum_lines(&raised);
+        if !matches!(vacuum_backend(&lines, value.loops())?, VacuumBackend::Family) {
+            return Err(error(format!(
+                "expansion pattern {n}: not every line massive with the one mass (the patterns of the vacuum entry use vakint's families only)"
+            )));
+        }
+        let mut numerator = Atom::Zero;
+        for (b, coefficient) in &pattern.terms {
+            let coefficient = map_to_vakint_vacuum_with(value, coefficient, options.spectators)?;
+            numerator += coefficient * &blocks[*b];
+        }
+        integrand += numerator * S.topo.call(vacuum_topology_numbered(&lines));
+    }
+    let mut shield = spectators::Shield::default();
+    let integrand = match options.spectators {
+        SpectatorPolicy::Refuse => integrand,
+        SpectatorPolicy::Opaque => shield.apply(value, &integrand),
+    };
+    let epsilon = Atom::var(vk_symbol!(&settings.epsilon_symbol));
+    let input = (prefactor * integrand)
+        .replace(Atom::var(value.dimension))
+        .with(Atom::num(4) - Atom::num(2) * epsilon);
+
+    let started = Instant::now();
+    let vakint_value = vakint
+        .evaluate(settings, input.as_view())
+        .map_err(|e| error(e.to_string()))?;
+    let evaluate_seconds = started.elapsed().as_secs_f64();
+    let vakint_value = shield.restore(&vakint_value);
+    let mut caller = to_caller_notation(value, &vakint_value);
+    if options.spectators == SpectatorPolicy::Opaque && spectators::has_open_words(&caller) {
+        let algebra = options
+            .algebra
+            .clone()
+            .unwrap_or_else(|| super::super::oracle::default_algebra(false));
+        caller = spectators::finish_open_words(
+            value,
+            &caller,
+            vk_symbol!(&settings.epsilon_symbol),
+            &algebra,
+        )?;
+    }
+    super::super::backstop::check_result(value, prefactor, settings, &caller, true)?;
+    super::super::backstop::check_result(value, prefactor, settings, &vakint_value, true)?;
+    Ok(VacuumValue {
+        value: caller,
+        vakint_value,
+        input,
+        backend: VacuumBackend::Family,
+        predicted_monomials,
+        pieces: 0,
+        contract_seconds,
+        evaluate_seconds,
+    })
+}

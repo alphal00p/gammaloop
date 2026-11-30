@@ -67,6 +67,44 @@ use crate::{Vakint, VakintExpression, VakintSettings, VakintTerm};
 /// First raw index of the open ports in vakint notation (`PORT + i`).
 pub const PORT: i64 = 9001;
 
+/// How the vacuum entry treats objects that are not Lorentz tensors in the
+/// value's dimension `D` (module [`spectators`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpectatorPolicy {
+    /// Lorentz ports in any Minkowski space only; anything else left after the
+    /// contraction is refused (the behaviour before the options).
+    #[default]
+    Refuse,
+    /// Spectators ride along (rules P1-P5 of [`spectators`]): ports of any
+    /// slot, open Dirac words with loop momenta contracted into them, colour,
+    /// objects of other Minkowski spaces (opaque through the integration).
+    Opaque,
+}
+
+/// Options of [`evaluate_factorized_vacuum_with`]. [`Default`]: the behaviour
+/// of [`evaluate_factorized_vacuum`] (value-identical, nothing new in any key).
+#[derive(Clone, Debug)]
+pub struct VacuumOptions {
+    /// Idenso's algebra for the contraction before the integration and for the
+    /// open words after it, passed through unread (e.g. another gamma scheme).
+    /// `None`: [`super::oracle::default_algebra`]`(false)`, today's.
+    pub algebra: Option<idenso::tensor::AlgebraSettings>,
+    /// [`SpectatorPolicy`]; `Refuse` by default.
+    pub spectators: SpectatorPolicy,
+    /// The contraction's streaming ([`Streaming::Auto`] by default).
+    pub streaming: Streaming,
+}
+
+impl Default for VacuumOptions {
+    fn default() -> Self {
+        Self {
+            algebra: None,
+            spectators: SpectatorPolicy::Refuse,
+            streaming: Streaming::Auto,
+        }
+    }
+}
+
 pub(super) fn error(detail: impl Into<String>) -> FactorizedError {
     FactorizedError::Evaluation {
         detail: format!("vacuum: {}", detail.into()),
@@ -192,6 +230,33 @@ fn momentum(value: &FactorizedNumerator, id: i64, index: Option<i64>) -> Option<
     Some(out)
 }
 
+/// [`momentum`] with an index ATOM on every vector (a dummy index the vector
+/// shares with a spectator, rule P2 of [`SpectatorPolicy::Opaque`]).
+fn momentum_with_index(value: &FactorizedNumerator, id: i64, index: &Atom) -> Option<Atom> {
+    let Some(edge) = value.edges.iter().find(|edge| edge.id as i64 == id) else {
+        let position = value
+            .constant_vectors()
+            .iter()
+            .position(|x| *x as i64 == id)?;
+        let n = Atom::num((value.externals() + 1 + position) as i64);
+        return Some(function!(S.p, n, index));
+    };
+    let loops = value.loops();
+    let mut out = Atom::Zero;
+    for (i, c) in edge.momentum.iter().enumerate() {
+        if *c == 0 {
+            continue;
+        }
+        let (head, n) = if i < loops {
+            (S.k, i as i64 + 1)
+        } else {
+            (S.p, (i - loops) as i64 + 1)
+        };
+        out += Atom::num(*c) * function!(head, Atom::num(n), index);
+    }
+    Some(out)
+}
+
 /// `(edge id, its mink argument)` of `Q(e, mink(D, ..))` / `Q(e, mink(D))`.
 pub(super) fn momentum_parts(view: AtomView<'_>) -> Option<(i64, AtomView<'_>)> {
     let AtomView::Fun(function) = view else {
@@ -209,6 +274,12 @@ fn is_compact(rep: AtomView<'_>) -> bool {
     matches!(rep, AtomView::Fun(f) if f.get_symbol().get_name() == names::MINK && f.get_nargs() == 1)
 }
 
+/// [`is_compact`] in the dimension `dimension` (LIMIT 4d: a scalar product in
+/// another Minkowski space is never mapped onto vakint's full `dot`).
+fn is_compact_in(rep: AtomView<'_>, dimension: symbolica::atom::Symbol) -> bool {
+    is_compact(rep) && spectators::mink_dimension(rep) == Some(Atom::var(dimension).as_view())
+}
+
 /// The checks of the vacuum mode. A MARKED value: the record-wide rules it
 /// shares with [`FactorizedNumerator::validate`] (reserved names, bounds,
 /// weights, paired legs, original cycles, atoms, fields, insertions), the
@@ -223,13 +294,19 @@ fn is_compact(rep: AtomView<'_>) -> bool {
 /// (replaced by the vacuum mode's original-cycles rule). An unmarked value:
 /// the base's rules ([`validate_vacuum_v1`]).
 pub(crate) fn validate_vacuum(value: &FactorizedNumerator) -> Result<()> {
+    validate_vacuum_with(value, SpectatorPolicy::Refuse)
+}
+
+/// [`validate_vacuum`] under `policy`: [`SpectatorPolicy::Opaque`] admits
+/// open slots of any kind (rule P1); everything else is the same.
+pub(crate) fn validate_vacuum_with(value: &FactorizedNumerator, policy: SpectatorPolicy) -> Result<()> {
     // a value with new features: its shape refusals are the caller's
     // mistakes (`Graph`, the same "vacuum: " text), not internal failures
     let refuse = |detail: &str| FactorizedError::Graph {
         detail: format!("vacuum: {detail}"),
     };
     if !value.has_new_features() {
-        return validate_vacuum_v1(value);
+        return validate_vacuum_v1(value, policy);
     }
     if value.kind != FactorizedKind::Direct {
         return Err(FactorizedError::Reserved {
@@ -303,7 +380,8 @@ pub(crate) fn validate_vacuum(value: &FactorizedNumerator) -> Result<()> {
     // Lorentz only. Bispinor ports closed by the caller's gamma projector
     // (a Dirac line closed into a trace) are fine.
     for port in &value.open_slots()? {
-        if !matches!(port.as_view(), AtomView::Fun(f) if f.get_symbol().get_name() == names::MINK && f.get_nargs() == 2)
+        if policy == SpectatorPolicy::Refuse
+            && !matches!(port.as_view(), AtomView::Fun(f) if f.get_symbol().get_name() == names::MINK && f.get_nargs() == 2)
         {
             return Err(refuse(&format!(
                 "open slot {port}: only Lorentz slots mink(D, index) stay open in the vacuum scope"
@@ -343,11 +421,23 @@ pub(crate) fn validate_vacuum(value: &FactorizedNumerator) -> Result<()> {
 /// idenso and mapped to vakint's vacuum notation (steps 1 and 2), in the
 /// value's dimension symbol; and the seconds of the contraction.
 pub fn contract_to_vakint_vacuum(value: &FactorizedNumerator) -> Result<(Atom, f64)> {
-    validate_vacuum(value)?;
+    contract_to_vakint_vacuum_with(value, &VacuumOptions::default())
+}
+
+/// [`contract_to_vakint_vacuum`] with `options` (its algebra and spectator
+/// policy; streaming is not read here).
+pub fn contract_to_vakint_vacuum_with(
+    value: &FactorizedNumerator,
+    options: &VacuumOptions,
+) -> Result<(Atom, f64)> {
+    validate_vacuum_with(value, options.spectators)?;
     let started = Instant::now();
-    let contracted = value.contract_naively()?;
+    let contracted = value.contract_naively_with(options.algebra.as_ref())?;
     let seconds = started.elapsed().as_secs_f64();
-    Ok((map_to_vakint_vacuum(value, &contracted)?, seconds))
+    Ok((
+        map_to_vakint_vacuum_with(value, &contracted, options.spectators)?,
+        seconds,
+    ))
 }
 
 /// [`contract_to_vakint_vacuum`] with the contraction STREAMED in `pieces`
@@ -358,16 +448,27 @@ pub fn contract_to_vakint_vacuum_streamed(
     value: &FactorizedNumerator,
     pieces: usize,
 ) -> Result<(Atom, f64, usize)> {
-    validate_vacuum(value)?;
+    contract_to_vakint_vacuum_streamed_with(settings, value, pieces, &VacuumOptions::default())
+}
+
+/// [`contract_to_vakint_vacuum_streamed`] with `options`.
+pub fn contract_to_vakint_vacuum_streamed_with(
+    settings: &VakintSettings,
+    value: &FactorizedNumerator,
+    pieces: usize,
+    options: &VacuumOptions,
+) -> Result<(Atom, f64, usize)> {
+    validate_vacuum_with(value, options.spectators)?;
     let started = Instant::now();
     let mut network = value.factor_product();
     if let Some(projector) = &value.projector {
         network *= &projector.tensor;
     }
-    let (contracted, contracted_pieces) = contract_streamed(settings, &network, pieces)?;
+    let (contracted, contracted_pieces) =
+        contract_streamed_with(settings, &network, pieces, options.algebra.as_ref())?;
     let seconds = started.elapsed().as_secs_f64();
     Ok((
-        map_to_vakint_vacuum(value, &contracted)?,
+        map_to_vakint_vacuum_with(value, &contracted, options.spectators)?,
         seconds,
         contracted_pieces,
     ))
@@ -376,16 +477,51 @@ pub fn contract_to_vakint_vacuum_streamed(
 /// Step 2 of the module documentation: an idenso-contracted network in vakint's
 /// vacuum notation.
 pub(super) fn map_to_vakint_vacuum(value: &FactorizedNumerator, contracted: &Atom) -> Result<Atom> {
+    map_to_vakint_vacuum_with(value, contracted, SpectatorPolicy::Refuse)
+}
+
+/// [`map_to_vakint_vacuum`] under `policy`. Under every policy a loop momentum
+/// in another Minkowski space is refused by name (LIMIT 4d); under
+/// [`SpectatorPolicy::Opaque`] loop momenta contracted into spectators become
+/// vakint vectors with their index first (rule P2).
+pub(super) fn map_to_vakint_vacuum_with(
+    value: &FactorizedNumerator,
+    contracted: &Atom,
+    policy: SpectatorPolicy,
+) -> Result<Atom> {
+    spectators::check_foreign_loop_momenta(value, contracted)?;
+    let spectated;
+    let contracted = if policy == SpectatorPolicy::Opaque {
+        let open = value.open_slots()?;
+        let explicit = spectators::explicit_words(contracted)?;
+        let unslashed = spectators::unslash_loop_momenta(value, &explicit)?;
+        spectated = spectators::map_spectator_momenta(value, &unslashed, &open)?;
+        &spectated
+    } else {
+        contracted
+    };
+    let mapped = map_to_vakint_vacuum_policy(value, contracted, policy)?;
+    if policy == SpectatorPolicy::Opaque {
+        spectators::check_hidden_loop_momenta(value, &mapped)?;
+    }
+    Ok(mapped)
+}
+
+fn map_to_vakint_vacuum_policy(
+    value: &FactorizedNumerator,
+    contracted: &Atom,
+    policy: SpectatorPolicy,
+) -> Result<Atom> {
     if !value.has_new_features() {
-        return map_to_vakint_vacuum_v1(value, contracted);
+        return map_to_vakint_vacuum_v1(value, contracted, policy);
     }
     match map_images_mode() {
-        MapImages::Former => map_new_features(value, contracted, &FormerImages { value }),
-        MapImages::Memo => map_new_features(value, contracted, &MemoImages::new(value)),
+        MapImages::Former => map_new_features_policy(value, contracted, &FormerImages { value }, policy),
+        MapImages::Memo => map_new_features_policy(value, contracted, &MemoImages::new(value), policy),
         MapImages::Compare => {
             // both computations on the same input; the FORMER result is returned
-            let former = map_new_features(value, contracted, &FormerImages { value });
-            let memo = map_new_features(value, contracted, &MemoImages::new(value));
+            let former = map_new_features_policy(value, contracted, &FormerImages { value }, policy);
+            let memo = map_new_features_policy(value, contracted, &MemoImages::new(value), policy);
             let equal = match (&former, &memo) {
                 (Ok(a), Ok(b)) => a == b,
                 (Err(a), Err(b)) => a.to_string() == b.to_string(),
@@ -512,10 +648,21 @@ impl VacuumImages for MemoImages<'_> {
 
 /// [`map_to_vakint_vacuum`] of a value with new features, its images from
 /// `images` (the one traversal both providers share).
+#[cfg(test)]
 fn map_new_features(
     value: &FactorizedNumerator,
     contracted: &Atom,
     images: &impl VacuumImages,
+) -> Result<Atom> {
+    map_new_features_policy(value, contracted, images, SpectatorPolicy::Refuse)
+}
+
+/// [`map_new_features`] under `policy` (the leftover objects it admits).
+fn map_new_features_policy(
+    value: &FactorizedNumerator,
+    contracted: &Atom,
+    images: &impl VacuumImages,
+    policy: SpectatorPolicy,
 ) -> Result<Atom> {
     // the open slots: the ports when there is no projector (raw index PORT + i
     // by position, as always), what a projector leaves open otherwise
@@ -537,8 +684,8 @@ fn map_new_features(
             let args = function.iter().collect::<Vec<_>>();
             if let (Some((a, ra)), Some((b, rb))) =
                 (momentum_parts(args[0]), momentum_parts(args[1]))
-                && is_compact(ra)
-                && is_compact(rb)
+                && is_compact_in(ra, value.dimension)
+                && is_compact_in(rb, value.dimension)
             {
                 match images.dot(a, b) {
                     Some(image) => **out = image,
@@ -573,16 +720,20 @@ fn map_new_features(
         if let AtomView::Fun(function) = part {
             let symbol = function.get_symbol();
             let name = symbol.get_name();
-            if [
-                names::MOMENTUM,
-                "spenso::dot",
-                names::MINK,
-                names::BIS,
-                names::METRIC,
-                names::GAMMA,
-            ]
-            .contains(&name)
-            {
+            let refused: &[&str] = match policy {
+                SpectatorPolicy::Refuse => &[
+                    names::MOMENTUM,
+                    "spenso::dot",
+                    names::MINK,
+                    names::BIS,
+                    names::METRIC,
+                    names::GAMMA,
+                ],
+                // spectators ride along (objects of other spaces are shielded
+                // later); a hidden loop momentum is refused after the mapping
+                SpectatorPolicy::Opaque => &[],
+            };
+            if refused.contains(&name) {
                 leftover = Some(part.to_owned());
             }
         }
@@ -710,6 +861,16 @@ pub fn contract_streamed(
     network: &Atom,
     pieces: usize,
 ) -> Result<(Atom, usize)> {
+    contract_streamed_with(settings, network, pieces, None)
+}
+
+/// [`contract_streamed`] with the caller's Idenso algebra (`None`: today's).
+pub fn contract_streamed_with(
+    settings: &VakintSettings,
+    network: &Atom,
+    pieces: usize,
+    algebra: Option<&idenso::tensor::AlgebraSettings>,
+) -> Result<(Atom, usize)> {
     let list = split_network(network, pieces.max(1));
     let count = list.len();
     let streamed = settings
@@ -722,7 +883,11 @@ pub fn contract_streamed(
                         i + 1
                     ))));
                 }
-                match super::contract_with_idenso(piece, false) {
+                let closed = match algebra {
+                    None => super::contract_with_idenso(piece, false),
+                    Some(algebra) => super::oracle::contract_with_idenso_settings(piece, algebra),
+                };
+                match closed {
                     Ok(closed) => sum += closed,
                     Err(e) => return Ok(Err(e)),
                 }
@@ -1192,6 +1357,32 @@ pub(super) fn vacuum_topology(lines: &[VacuumLine]) -> Atom {
     topology
 }
 
+/// [`vacuum_topology`] with the lines numbered `1..n` in id order (LIMIT 4a):
+/// the topology of the vacuum entry's own input. The caller's ids (after
+/// series merging, the smaller id of a chain) need not be contiguous, and
+/// vakint requires `1..n` of a topology it does not match.
+fn vacuum_topology_numbered(lines: &[VacuumLine]) -> Atom {
+    let mut topology = Atom::num(1);
+    // LIMIT 4a: vakint numbers the lines of a topology 1..n (it requires it of a
+    // topology it does not match); the lines come sorted by the caller's ids
+    for (position, line) in lines.iter().enumerate() {
+        let mut momentum = Atom::Zero;
+        for (i, c) in line.momentum.iter().enumerate() {
+            if *c != 0 {
+                momentum += Atom::num(*c) * S.k.call(i as i64 + 1);
+            }
+        }
+        topology *= S.prop.call((
+            position as i64 + 1,
+            S.edge.call((line.source as i64, line.target as i64)),
+            momentum,
+            line.mass_squared.clone(),
+            Atom::num(line.power),
+        ));
+    }
+    topology
+}
+
 /// The integrand vakint receives (module documentation): `prefactor ×
 /// scalar × topo(PROD prop(id, edge(s,t), momentum, mass², power))`, `D → 4 −
 /// 2ε`; and the contraction's seconds.
@@ -1213,6 +1404,24 @@ pub fn vakint_vacuum_input_streamed(
     prefactor: &Atom,
     streaming: Streaming,
 ) -> Result<(Atom, f64, usize)> {
+    let options = VacuumOptions {
+        streaming,
+        ..VacuumOptions::default()
+    };
+    let (input, seconds, pieces, _) = vacuum_input_with(settings, value, prefactor, &options)?;
+    Ok((input, seconds, pieces))
+}
+
+/// [`vakint_vacuum_input_streamed`] with `options` (`Auto` streaming reads as
+/// `Off` here: the caller resolves it), and the shield of rule P3 (empty under
+/// [`SpectatorPolicy::Refuse`]) that restores the objects of other Minkowski
+/// spaces after the integration.
+fn vacuum_input_with(
+    settings: &VakintSettings,
+    value: &FactorizedNumerator,
+    prefactor: &Atom,
+    options: &VacuumOptions,
+) -> Result<(Atom, f64, usize, spectators::Shield)> {
     // a marked value called here directly: the entry check too; the
     // record itself is walked by validate_vacuum
     if !matches!(value.kind, FactorizedKind::Closure(_)) {
@@ -1229,20 +1438,25 @@ pub fn vakint_vacuum_input_streamed(
         super::check_entry_names(value, prefactor, settings)?;
     }
     value.check_insertion_epsilon(vk_symbol!(&settings.epsilon_symbol).get_name())?;
-    let (scalar, seconds, pieces) = match streaming {
-        Streaming::Pieces(n) => contract_to_vakint_vacuum_streamed(settings, value, n)?,
+    let (scalar, seconds, pieces) = match options.streaming {
+        Streaming::Pieces(n) => contract_to_vakint_vacuum_streamed_with(settings, value, n, options)?,
         Streaming::Off | Streaming::Auto => {
-            let (scalar, seconds) = contract_to_vakint_vacuum(value)?;
+            let (scalar, seconds) = contract_to_vakint_vacuum_with(value, options)?;
             (scalar, seconds, 0)
         }
     };
-    let topology = vacuum_topology(&vacuum_lines(value));
+    let mut shield = spectators::Shield::default();
+    let scalar = match options.spectators {
+        SpectatorPolicy::Refuse => scalar,
+        SpectatorPolicy::Opaque => shield.apply(value, &scalar),
+    };
+    let topology = vacuum_topology_numbered(&vacuum_lines(value));
     let epsilon = Atom::var(vk_symbol!(&settings.epsilon_symbol));
     let in_epsilon = Atom::num(4) - Atom::num(2) * epsilon;
     let input = (prefactor * scalar * S.topo.call(topology))
         .replace(Atom::var(value.dimension))
         .with(in_epsilon);
-    Ok((input, seconds, pieces))
+    Ok((input, seconds, pieces, shield))
 }
 
 /// The vakint-notation value mapped back to the caller's notation: raw port
@@ -1258,18 +1472,13 @@ pub fn to_caller_notation(value: &FactorizedNumerator, vakint_value: &Atom) -> A
     // the representation `mink(D)` of the caller's scalar products: from the
     // first open Lorentz slot, else from the first Lorentz port (a projector
     // that closes every port leaves no open slot; the ports still name D)
-    let rep = open
-        .iter()
-        .chain(value.ports.iter())
-        .find_map(|port| match port.as_view() {
-            AtomView::Fun(f) if f.get_symbol().get_name() == names::MINK && f.get_nargs() == 2 => {
-                Some(function!(
-                    f.get_symbol(),
-                    f.iter().next().unwrap().to_owned()
-                ))
-            }
-            _ => None,
-        });
+    // LIMIT 4c: the representation `mink(D)` of the caller's scalar products is
+    // the value's own (formerly taken from the first Lorentz port: none without
+    // one, and another space's for a port in another space)
+    let rep = Some(function!(
+        symbolica::symbol!(names::MINK),
+        Atom::var(value.dimension)
+    ));
     // a raw index, or a representation slot `mink(D', raw index)`
     let port = |index: AtomView<'_>| {
         let raw = match index {
@@ -1291,6 +1500,14 @@ pub fn to_caller_notation(value: &FactorizedNumerator, vakint_value: &Atom) -> A
             None => constant.get(j - value.externals()).copied(),
         }
     };
+    // LIMIT 4c: vakint's index notation of an external invariant (`p(1, x)^2`,
+    // settings without dot notation) closed into the caller's scalar product
+    let paired = spectators::close_external_pairs(
+        vakint_value,
+        &|index| port(index).is_some(),
+        &|j| Some(function!(q, Atom::num(leg(j)? as i64), rep.clone()?)),
+    );
+    let vakint_value = &paired;
     let mapped = vakint_value.replace_map(|part, _, out| {
         let AtomView::Fun(function) = part else {
             return;
@@ -1498,6 +1715,23 @@ pub fn evaluate_factorized_vacuum_streamed(
     prefactor: &Atom,
     streaming: Streaming,
 ) -> Result<VacuumValue> {
+    let options = VacuumOptions {
+        streaming,
+        ..VacuumOptions::default()
+    };
+    evaluate_factorized_vacuum_with(vakint, settings, value, prefactor, &options)
+}
+
+/// [`evaluate_factorized_vacuum`] with `options` ([`VacuumOptions`]): the
+/// caller's Idenso algebra, the spectator policy and the streaming. With
+/// [`VacuumOptions::default`] it is [`evaluate_factorized_vacuum`].
+pub fn evaluate_factorized_vacuum_with(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    value: &FactorizedNumerator,
+    prefactor: &Atom,
+    options: &VacuumOptions,
+) -> Result<VacuumValue> {
     // a marked value: the separately supplied prefactor gets the checks of
     // the record's prefactor fields, the settings' epsilon the caller-symbol
     // rule (no-ops for an unmarked value: the base behaviour; the closure
@@ -1528,8 +1762,7 @@ pub fn evaluate_factorized_vacuum_streamed(
     // Lane unknown-masters: strict refusal once, on this call's summed value.
     if let Some(_boundary) = crate::public_result_boundary() {
         let inner = crate::unknown_master_coefficients_carried(settings);
-        let result =
-            evaluate_factorized_vacuum_streamed(vakint, &inner, value, prefactor, streaming)?;
+        let result = evaluate_factorized_vacuum_with(vakint, &inner, value, prefactor, options)?;
         vakint
             .refuse_unknown_master_coefficients(settings, &result.vakint_value)
             .map_err(|error| FactorizedError::Evaluation {
@@ -1552,16 +1785,28 @@ pub fn evaluate_factorized_vacuum_streamed(
             )));
         }
     }
-    let streaming = match streaming {
+    let streaming = match options.streaming {
         Streaming::Auto => match stream_pieces_for(predicted_monomials) {
             1 => Streaming::Off,
             n => Streaming::Pieces(n),
         },
         other => other,
     };
-    let (input, contract_seconds, pieces) =
-        vakint_vacuum_input_streamed(settings, value, prefactor, streaming)?;
+    let resolved = VacuumOptions {
+        streaming,
+        ..options.clone()
+    };
+    let (input, contract_seconds, pieces, shield) =
+        vacuum_input_with(settings, value, prefactor, &resolved)?;
     let backend = vacuum_backend(&vacuum_lines(value), value.loops())?;
+    if options.spectators == SpectatorPolicy::Opaque
+        && matches!(backend, VacuumBackend::Closure(_))
+        && (!shield.is_empty() || spectators::has_open_words(&input))
+    {
+        return Err(error(
+            "spectators with one massive line among massless ones (the massive closure back end): not supported",
+        ));
+    }
     let started = Instant::now();
     let vakint_value = match &backend {
         VacuumBackend::Family => vakint
@@ -1571,7 +1816,20 @@ pub fn evaluate_factorized_vacuum_streamed(
         VacuumBackend::Scaleless => Atom::Zero,
     };
     let evaluate_seconds = started.elapsed().as_secs_f64();
-    let caller = to_caller_notation(value, &vakint_value);
+    let vakint_value = shield.restore(&vakint_value);
+    let mut caller = to_caller_notation(value, &vakint_value);
+    if options.spectators == SpectatorPolicy::Opaque && spectators::has_open_words(&caller) {
+        let algebra = options
+            .algebra
+            .clone()
+            .unwrap_or_else(|| super::oracle::default_algebra(false));
+        caller = spectators::finish_open_words(
+            value,
+            &caller,
+            vk_symbol!(&settings.epsilon_symbol),
+            &algebra,
+        )?;
+    }
     // (the vacuum caller notation keeps p(j) of an external vector without a
     // leg, and its scalar products, in vakint notation: allowed here)
     super::backstop::check_result(value, prefactor, settings, &caller, true)?;
@@ -1595,7 +1853,7 @@ pub fn evaluate_factorized_vacuum_streamed(
 
 /// The base's `validate_vacuum`, verbatim (the rules of a value without new
 /// features: [`FactorizedNumerator::has_new_features`]).
-fn validate_vacuum_v1(value: &FactorizedNumerator) -> Result<()> {
+fn validate_vacuum_v1(value: &FactorizedNumerator, policy: SpectatorPolicy) -> Result<()> {
     if value.kind != FactorizedKind::Direct {
         return Err(FactorizedError::Reserved {
             feature: "the closure kind in the vacuum mode".into(),
@@ -1646,7 +1904,8 @@ fn validate_vacuum_v1(value: &FactorizedNumerator) -> Result<()> {
         ));
     }
     for port in &value.ports {
-        if !matches!(port.as_view(), AtomView::Fun(f) if f.get_symbol().get_name() == names::MINK && f.get_nargs() == 2)
+        if policy == SpectatorPolicy::Refuse
+            && !matches!(port.as_view(), AtomView::Fun(f) if f.get_symbol().get_name() == names::MINK && f.get_nargs() == 2)
         {
             return Err(error(format!(
                 "port {port}: only Lorentz ports mink(D, index) are in the vacuum scope"
@@ -1658,7 +1917,11 @@ fn validate_vacuum_v1(value: &FactorizedNumerator) -> Result<()> {
 
 /// The base's `map_to_vakint_vacuum`, verbatim (the rules of a value without new
 /// features: [`FactorizedNumerator::has_new_features`]).
-fn map_to_vakint_vacuum_v1(value: &FactorizedNumerator, contracted: &Atom) -> Result<Atom> {
+fn map_to_vakint_vacuum_v1(
+    value: &FactorizedNumerator,
+    contracted: &Atom,
+    policy: SpectatorPolicy,
+) -> Result<Atom> {
     let port_index = |slot: AtomView<'_>| {
         value
             .ports
@@ -1678,8 +1941,8 @@ fn map_to_vakint_vacuum_v1(value: &FactorizedNumerator, contracted: &Atom) -> Re
             let args = function.iter().collect::<Vec<_>>();
             if let (Some((a, ra)), Some((b, rb))) =
                 (momentum_parts(args[0]), momentum_parts(args[1]))
-                && is_compact(ra)
-                && is_compact(rb)
+                && is_compact_in(ra, value.dimension)
+                && is_compact_in(rb, value.dimension)
             {
                 match (momentum(value, a, None), momentum(value, b, None)) {
                     (Some(x), Some(y)) => **out = S.dot.call((&x, &y)),
@@ -1714,16 +1977,20 @@ fn map_to_vakint_vacuum_v1(value: &FactorizedNumerator, contracted: &Atom) -> Re
         if let AtomView::Fun(function) = part {
             let symbol = function.get_symbol();
             let name = symbol.get_name();
-            if [
-                names::MOMENTUM,
-                "spenso::dot",
-                names::MINK,
-                names::BIS,
-                names::METRIC,
-                names::GAMMA,
-            ]
-            .contains(&name)
-            {
+            let refused: &[&str] = match policy {
+                SpectatorPolicy::Refuse => &[
+                    names::MOMENTUM,
+                    "spenso::dot",
+                    names::MINK,
+                    names::BIS,
+                    names::METRIC,
+                    names::GAMMA,
+                ],
+                // spectators ride along (objects of other spaces are shielded
+                // later); a hidden loop momentum is refused after the mapping
+                SpectatorPolicy::Opaque => &[],
+            };
+            if refused.contains(&name) {
                 leftover = Some(part.to_owned());
             }
         }
@@ -1741,13 +2008,11 @@ fn map_to_vakint_vacuum_v1(value: &FactorizedNumerator, contracted: &Atom) -> Re
 /// features: [`FactorizedNumerator::has_new_features`]).
 fn to_caller_notation_v1(value: &FactorizedNumerator, vakint_value: &Atom) -> Atom {
     let q = symbolica::symbol!(names::MOMENTUM);
-    let rep = value.ports.first().and_then(|port| match port.as_view() {
-        AtomView::Fun(f) => Some(function!(
-            f.get_symbol(),
-            f.iter().next().unwrap().to_owned()
-        )),
-        _ => None,
-    });
+    // LIMIT 4c: the value's own representation (see `to_caller_notation`)
+    let rep = Some(function!(
+        symbolica::symbol!(names::MINK),
+        Atom::var(value.dimension)
+    ));
     // a raw index, or a representation slot `mink(D', raw index)`
     let port = |index: AtomView<'_>| {
         let raw = match index {
@@ -1769,7 +2034,13 @@ fn to_caller_notation_v1(value: &FactorizedNumerator, vakint_value: &Atom) -> At
             None => constant.get(j - value.externals()).copied(),
         }
     };
-    vakint_value.replace_map(|part, _, out| {
+    // LIMIT 4c: index-notation pairs (see `to_caller_notation`)
+    let paired = spectators::close_external_pairs(
+        vakint_value,
+        &|index| port(index).is_some(),
+        &|j| Some(function!(q, Atom::num(leg(j)? as i64), rep.clone()?)),
+    );
+    paired.replace_map(|part, _, out| {
         let AtomView::Fun(function) = part else {
             return;
         };
@@ -1801,8 +2072,16 @@ fn to_caller_notation_v1(value: &FactorizedNumerator, vakint_value: &Atom) -> At
     })
 }
 
+mod expanded;
+mod spectators;
+
+pub use expanded::evaluate_factorized_vacuum_expanded;
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod options_tests;
 
 /// lane-sites4's finding (INBOX 185/190): the closed form of a returned value.
 #[cfg(test)]

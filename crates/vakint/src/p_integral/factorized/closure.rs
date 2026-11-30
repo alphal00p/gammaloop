@@ -823,7 +823,7 @@ impl FactorizedNumerator {
     /// monomial of the tags; every pattern names existing blocks and raises
     /// internal lines by at least one. The atoms are checked with the
     /// record's other atoms (`record_atoms`).
-    fn validate_expansion(&self, expansion: &super::Expansion) -> Result<()> {
+    pub(super) fn validate_expansion(&self, expansion: &super::Expansion) -> Result<()> {
         use super::FactorLocation;
         if expansion.patterns.is_empty() {
             return Err(refuse("an expansion without a pattern"));

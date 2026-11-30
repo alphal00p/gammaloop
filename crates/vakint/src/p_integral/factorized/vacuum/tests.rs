@@ -140,6 +140,21 @@ fn no_form_settings() -> VakintSettings {
     }
 }
 
+/// T0: the options entry with [`VacuumOptions::default`] returns the
+/// identical atoms (value, vakint value, integrand) as the entry without options.
+fn assert_defaults_identical(
+    vakint: &Vakint,
+    settings: &VakintSettings,
+    value: &FactorizedNumerator,
+    got: &VacuumValue,
+) {
+    let with = evaluate_factorized_vacuum_with(vakint, settings, value, &Atom::num(1), &VacuumOptions::default())
+        .unwrap_or_else(|e| panic!("{}: with defaults: {e}", value.label));
+    assert_eq!(with.value, got.value, "{}: value", value.label);
+    assert_eq!(with.vakint_value, got.vakint_value, "{}: vakint value", value.label);
+    assert_eq!(with.input, got.input, "{}: integrand", value.label);
+}
+
 /// The vacuum mode equals vakint's evaluation of `hand` (vakint notation:
 /// ports as raw indices PORT + i, external vectors p(j)) times the topology.
 fn check(value: &FactorizedNumerator, hand: &str) -> VacuumValue {
@@ -147,6 +162,7 @@ fn check(value: &FactorizedNumerator, hand: &str) -> VacuumValue {
     let settings = no_form_settings();
     let got = evaluate_factorized_vacuum(&vakint, &settings, value, &Atom::num(1))
         .unwrap_or_else(|e| panic!("{}: {e}", value.label));
+    assert_defaults_identical(&vakint, &settings, value, &got);
     assert_eq!(got.backend, VacuumBackend::Family, "{}", value.label);
     let topology = got.input.as_view().to_owned();
     let mut topologies = Vec::new();
@@ -636,6 +652,7 @@ fn check_closure(value: &FactorizedNumerator, tensor: &str, hand: &str, power: i
     let settings = no_form_settings();
     let got = evaluate_factorized_vacuum(&vakint, &settings, value, &Atom::num(1))
         .unwrap_or_else(|e| panic!("{}: {e}", value.label));
+    assert_defaults_identical(&vakint, &settings, value, &got);
     assert!(
         matches!(got.backend, VacuumBackend::Closure(_)),
         "{}: {:?}",
