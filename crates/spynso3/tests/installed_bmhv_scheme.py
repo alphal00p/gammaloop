@@ -122,8 +122,10 @@ class InstalledBmhvSchemeTests(unittest.TestCase):
         # Every Dirac matrix in a BMHV word lives in 4 + dh dimensions, so
         # tr(gamma^mu gamma_mu) = 4*(4 + dh).
         word = self.word(self.d, ["mu", "mu"])
+        pending = word.simplify_algebra(**self.bmhv, max_steps_per_domain=0)
+        self.assertEqual(pending, word)
         self.assertEqual(
-            word.simplify_algebra(**self.bmhv).to_expression(),
+            pending.simplify_algebra(**self.bmhv).to_expression(),
             4 * (4 + self.dh),
         )
 

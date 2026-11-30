@@ -1713,11 +1713,11 @@ anchor = "pub struct AlgebraSettings {"
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 moved frontier
 # and domain observations into tensor work state); planner policies and scheduling are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::mul_many to Atom::product; simplification is unchanged.
-# Reviewed 2026-11-30: simplify_algebra dispatches opt-in GammaScheme::Bmhv
-# through BmhvSpaces::simplify_algebra (documented in idenso-architecture.typ)
-# and treats a complete epsilon round that rewrites no row as a no-op so
-# colour+epsilon simplification reaches a fixed point.
-digest = "189a19a836b3ebb5ac08eb8c2cb8dc918dd83c62"
+# Reviewed 2026-11-30: the shared planner schedules BMHV rewrites ahead of
+# generic Dirac reduction and counts them against the requested pass budget.
+# At the budget boundary, a no-op BMHV step can certify completion.
+# A complete epsilon round that rewrites no row preserves the planner input.
+digest = "9944789dc0174f48db0e7ce2a1ca168467750f77"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"

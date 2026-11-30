@@ -170,7 +170,10 @@ trace). A bosonic `k^2` or `g^mu_mu` outside a Dirac word stays in `d`.
 `BmhvSpaces::physical_projection` (Python: `TensorExpression.bmhv_physical_projection(d, dh)`)
 returns the four-dimensional limit of a reduced result and refuses an expression with a summed
 full or hatted index. `BmhvSpaces::embed_in_full_space` writes a loop momentum through its
-full components for a `d`-dimensional tensor reduction.
+full components for a `d`-dimensional tensor reduction. A scalar function of a momentum
+invariant keeps its argument scope: embedding `F(khat^2)` must leave the component
+contraction inside `F`. A summed product of two identical two-gamma traces has
+independent internal indices in each copy and reduces to `16 (4 + dh)`.
 
 == Shared structural contraction
 
