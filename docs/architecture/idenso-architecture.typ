@@ -540,7 +540,16 @@ Each family retains its internal kernel:
 - the shared component contractor and internal chain/dot normalization own metric
   contraction, compact scalar products, open chains and closed traces;
 - the Dirac pass collects bispinor chains and applies dimension-gated Clifford, trace,
-  projector, gamma5, and optional four-dimensional epsilon rules;
+  projector, gamma5, and optional four-dimensional epsilon rules; the opt-in BMHV scheme
+  (`GammaScheme::Bmhv(BmhvSpaces::new(d, dh)?)`, module `dirac::bmhv`) adds two hooks: in the
+  Dirac pass, chains and traces first pass through `BmhvSpaces::normalize_word`
+  (`dirac/simplify/bmhv_words.rs`) to split full gammas into barred/hatted subspaces, order
+  letters, and factorise traces, while `simplify_algebra` alternates the shared scheduler with
+  the BMHV tensor-level rules (`BmhvSpaces::simplify_algebra`: pure-full trace evaluation in
+  `4 + dh` via `split_full_word` and `full_cycles`, embedding contractions, and the barred
+  Levi-Civita tensor) until both reach a fixed point; `BmhvSpaces::physical_projection`,
+  `BmhvSpaces::declare_four_dimensional`, and `BmhvSpaces::embed_in_full_space` are separate
+  explicit operations;
 - `ColorSimplifier` collects fundamental color lines, closes traces, applies generator,
   structure-constant, Fierz, and Casimir rules, prunes antisymmetric zero terms, and iterates to a
   fixed point;
@@ -1017,6 +1026,8 @@ representation-bearing factors when completeness matters.
   state. Cross-expression hygiene remains explicit through wrapping or canonicalization.
 - Dimension-specific identities fire only when the required representation dimension can be
   established; four-dimensional gamma/epsilon rules are not generic-dimensional rules.
+- The BMHV scheme (`GammaScheme::Bmhv`) is the only place where words of different Lorentz
+  dimensions interact.
 - Fixed-point simplifiers compare whole Symbolica atoms, so canonical ordering and normalization
   are part of their termination contract.
 - A reversible cooked symbol is meaningful only with its Symbolica user data and matching tag

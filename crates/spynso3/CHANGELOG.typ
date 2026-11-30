@@ -10,10 +10,15 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 - `TensorExpression.simplify_algebra` no longer cancels a pair of gamma5 in a
   trace across gammas of symbolic Lorentz dimension by default; such a trace
   stays unevaluated unless one arc between the two gamma5 holds four-dimensional
-  gammas alone. The new keyword `gamma_scheme="anticommuting_gamma5_pairs"`
-  selects the naive anticommuting prescription for these traces;
-  `gamma_scheme="four_dimensional"` is the default. Other values raise
-  `ValueError`.
+  gammas alone. The new keyword `gamma_scheme` selects the scheme:
+  `"four_dimensional"` (default), `"anticommuting_gamma5_pairs"` (the naive
+  anticommuting prescription for traces with an even number of gamma5), or
+  `"bmhv"` (the BMHV scheme, paired with `bmhv_dimension`,
+  `bmhv_hat_dimension`, and optional `bmhv_four_dimensional`). Other values
+  raise `ValueError`.
+- `TensorExpression.bmhv_physical_projection(dimension, hat_dimension)` returns
+  the four-dimensional limit of a reduced BMHV result while preserving scalar
+  evanescent tags.
 
 - MathML output loads the full STIX Two Math font from a pinned CDN URL when
   it is not installed locally. Expressions share the font download and contain
