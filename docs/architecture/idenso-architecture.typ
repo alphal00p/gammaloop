@@ -93,6 +93,23 @@ dimension payload encodings, source filters and output tags. Notation conversion
 collecting a trace does not evaluate it. Dimension-gated gamma and epsilon identities
 continue to require the appropriate representation dimension.
 
+The BMHV scheme (`GammaScheme::Bmhv(BmhvSpaces { d, dh })`, module `dirac::bmhv`) is an
+opt-in layer with two hooks. In the Dirac pass, chains and traces first pass through
+`BmhvSpaces::normalize_word` (`dirac/simplify/bmhv_words.rs`): a word with gammas of several
+spaces (`mink(4)`, `mink(dh)`, `mink(d)`), or with gamma5 or a projector and a gamma that is
+not barred, has every full gamma split (contracted pairs into a barred and a hatted pair, never
+contracted in `d`, so the evanescent tag does not depend on how the word is written; free
+indices through the embedding tensors `spenso::PiBar` and `spenso::PiHat`), its letters ordered
+(barred, hatted, then one gamma5 or projector, with the exchange signs of the scheme), and a
+trace factorised into a barred and a hatted trace. The existing kernels then reduce the barred
+block in four dimensions and the hatted block generically in `dh`; no rule of one space crosses
+into another. In `simplify_algebra`, the shared scheduler alternates with the tensor-level rules
+of the scheme (`BmhvSpaces::simplify_algebra`: embedding contractions with gammas, vectors,
+metrics and the Levi-Civita tensor, and scalar products of vectors of different spaces) until
+both are at a fixed point. The default scheme is untouched by both hooks;
+`BmhvSpaces::physical_projection` and `BmhvSpaces::declare_four_dimensional` are separate
+explicit operations.
+
 == Schoonschip contraction and the shared planner
 
 `contract(ContractSettings)` and `simplify_algebra(AlgebraSettings)` use the same
@@ -175,6 +192,7 @@ a successful call alone is not a promise that every possible algebraic identity 
   of printed function names. Index transformations transport the interface and payload together.
 - Dummy allocation is scoped; independent expressions need explicit index hygiene.
 - Four-dimensional identities require an established four-dimensional representation.
+- The BMHV scheme is the only place where words of different Lorentz dimensions interact.
 - Planner completion is relative to the requested capabilities and output policy. Deferred
   or budget-capped work preserves the exact remaining expression.
 - Function/index user-data cooking requires the matching symbol registry. Portable cooked
