@@ -69,30 +69,64 @@ The vertices of an entry are its vertex functions (report 03b sec:dictionary): f
 with at least three legs or with a BRST source (the other two-point classes are the quadratic form, inverted into
 propagators); for every other role all classes, two-point ones included.
 
+Decomposition on the all-order basis
+------------------------------------
+The model file writes every counterterm and insertion coefficient as coordinates on one all-order operator basis
+(stable names ``<class>_<form><n>``, form ``b`` for the barred representative of a four-dimensional element, ``e``
+for a hatted element). The writer computes the coordinates of an order-1 entry itself; for an entry of loop order
+``>= 2`` the order step may record them in :attr:`StoreEntry.coefficients`::
+
+    laurent[(r, e)] == sum_alpha coefficients[(r, e)][alpha] * Q_alpha        (exact, on fingerprints)
+
+with one mapping (basis name -> exact coefficient in loop-factor units, free of ``epsilon``, ``eta`` and ``d``)
+per Laurent key of the entry. The basis elements it uses are :class:`BasisRecord` s of :attr:`OrderStore.basis`
+(name, digest, canonical definition, ghost number, form, hermiticity kind, sterile leg, flavour legs), and
+:meth:`StoreEntry.check_decomposition` checks the identity exactly on fingerprints. Order-1 entries never carry a
+decomposition, so every one-loop store is unchanged.
+
+Remainder classes
+-----------------
+A stored bookkeeping-B* remainder (``E<L>``, ``hatDelta<L>``) is a vertex on every leg class on which it was
+computed and zero on every other class, so a class that was never computed cannot be told from a zero remainder.
+:attr:`OrderStore.remainder_classes` records, per remainder entry, the leg classes that were computed (computed
+zeros included): for ``E<L>`` at least the ghost-0 classes with an order-``L`` 1PI graph, for ``hatDelta<L>`` at
+least the ghost-1 classes with an order-``L`` 1PI graph or a non-zero tree side (``b_d deltaS^(L)``, the quadratic
+pieces and ``b_d DeltaS^(L)`` in the stored window). The class-coverage check compares these lists with the sets it
+enumerates; the store only keeps them.
+
 Serialisation: :meth:`OrderStore.to_dict` stores every coefficient as the canonical Symbolica string of its
 density, under the key ``"e"`` for ``r = 0`` and ``"r,e"`` otherwise (e.g. ``"-1"``, ``"2,0"``, ``"1,-1"``);
-``"vertex"`` is written only when it is ``False`` and ``"target"`` only when it is not 1, so a one-loop store is
-written byte for byte as before. :meth:`OrderStore.from_dict` restores it exactly over the fields of the model and
-accepts only the canonical spelling of a key, so the key spelling is unique and the output canonical; explicitly
-written default values (``"target": 1``, ``"vertex": true``, ``"bookkeeping": ""``) are read and not written back.
+``"vertex"`` is written only when it is ``False``, ``"target"`` only when it is not 1, and ``"coefficients"``,
+``"basis"`` and ``"remainder_classes"`` only when present, so a one-loop store is written byte for byte as before.
+:meth:`OrderStore.from_dict` restores it exactly over the fields of the model and accepts only the canonical
+spelling of a key, so the key spelling is unique and the output canonical; explicitly written default values
+(``"target": 1``, ``"vertex": true``, ``"bookkeeping": ""``) are read and not written back.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from symbolica import Expression, S
 
+from . import tensors as tn
 from .fields import FieldTable
-from .functional import LocalFunctional
+from .functional import Density, LocalFunctional
 from .spec import Model
+
+if TYPE_CHECKING:
+    from .fingerprint import Fingerprinter
 
 __all__ = [
     "EVANESCENT_TAG",
+    "BasisRecord",
+    "DecompositionError",
     "LaurentCoefficients",
     "LaurentKey",
     "OrderStore",
@@ -139,7 +173,8 @@ def _parse_key(text: str) -> LaurentKey:
 
 
 class LaurentCoefficients(Mapping[LaurentKey, LocalFunctional]):
-    """The coefficients of an entry, keyed by :data:`LaurentKey` in ascending ``(r, e)`` order (read-only).
+    """The coefficients of an entry (or their decompositions on the basis), keyed by :data:`LaurentKey` in
+    ascending ``(r, e)`` order (read-only).
 
     Look-ups accept a plain ``e`` for ``(0, e)``; iteration yields the pairs."""
 
@@ -167,6 +202,183 @@ class LaurentCoefficients(Mapping[LaurentKey, LocalFunctional]):
         return f"LaurentCoefficients({self._data!r})"
 
 
+class DecompositionError(ValueError):
+    """A Laurent coefficient of a store entry differs from its recorded decomposition on the basis."""
+
+
+_FORMS = ("b", "e")
+_HERMITIAN = ("self", "pair", "none")
+
+
+def _digest(definition: str) -> str:
+    return hashlib.sha256(definition.encode()).hexdigest()[:12]
+
+
+@dataclass(frozen=True)
+class BasisRecord:
+    """One element ``Q_alpha`` of the all-order operator basis, as the store keeps it.
+
+    ``name``: the stable name ``alpha`` (non-empty, no whitespace, no ``__``); ``definition``: the canonical
+    Symbolica string of its density (a :class:`~hepkit_renorm.functional.LocalFunctional` over the model's fields);
+    ``ghost_number``; ``form``: ``"b"`` (barred representative of a four-dimensional element) or ``"e"`` (hatted
+    element); ``hermitian``: the hermiticity kind of its coefficient, ``"self"`` (one hermitian matrix of flavour
+    components), ``"pair"`` (the two real hermitian combinations of a class and its conjugate class) or ``"none"``
+    (an element of a complex basis); ``sterile``: the field whose leg is the sterile component, or ``None``;
+    ``flavour_legs``: the fields of the legs that carry an open flavour index, in the order of the flavour component
+    indices. :attr:`digest` (12 hexadecimal digits of the sha256 of ``definition``) is derived, never given."""
+
+    name: str
+    definition: str
+    ghost_number: int
+    form: str
+    hermitian: str
+    sterile: str | None = None
+    flavour_legs: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name or "__" in self.name or re.search(r"\s", self.name):
+            raise ValueError(f"a basis name is a non-empty string without whitespace and without '__': {self.name!r}")
+        if not isinstance(self.definition, str) or not self.definition:
+            raise ValueError(f"basis element {self.name!r}: the definition is a non-empty string")
+        if Expression.parse(self.definition).to_canonical_string() != self.definition:
+            raise ValueError(f"basis element {self.name!r}: the definition is not a canonical Symbolica string")
+        if not _is_int(self.ghost_number):
+            raise ValueError(f"basis element {self.name!r}: the ghost number is an integer, got {self.ghost_number!r}")
+        if self.form not in _FORMS:
+            raise ValueError(f"basis element {self.name!r}: form is one of {_FORMS}, got {self.form!r}")
+        if self.hermitian not in _HERMITIAN:
+            raise ValueError(f"basis element {self.name!r}: hermitian is one of {_HERMITIAN}, got {self.hermitian!r}")
+        if self.sterile is not None and (not isinstance(self.sterile, str) or not self.sterile):
+            raise ValueError(f"basis element {self.name!r}: sterile is a field name or None, got {self.sterile!r}")
+        legs = tuple(self.flavour_legs)
+        if not all(isinstance(x, str) and x for x in legs):
+            raise ValueError(f"basis element {self.name!r}: flavour legs are field names, got {self.flavour_legs!r}")
+        object.__setattr__(self, "flavour_legs", legs)
+
+    @property
+    def digest(self) -> str:
+        """12 hexadecimal digits of the sha256 of :attr:`definition`."""
+        return _digest(self.definition)
+
+    @classmethod
+    def from_functional(
+        cls,
+        name: str,
+        functional: LocalFunctional,
+        ghost_number: int,
+        form: str,
+        hermitian: str,
+        sterile: str | None = None,
+        flavour_legs: Iterable[str] = (),
+    ) -> BasisRecord:
+        """The record of ``functional`` (its canonical density string is the definition)."""
+        return cls(
+            name,
+            functional.expr.to_canonical_string(),
+            ghost_number,
+            form,
+            hermitian,
+            sterile,
+            tuple(flavour_legs),
+        )
+
+    def functional(self, fields: FieldTable) -> LocalFunctional:
+        """The element as a local functional over ``fields`` (restored exactly, as the store's coefficients)."""
+        return LocalFunctional(fields, Expression.parse(self.definition), _canonical=True)
+
+    def check_fields(self, fields: FieldTable) -> None:
+        """Every field the record names (sterile leg, flavour legs, fields of the definition) is in ``fields``."""
+        named = ([self.sterile] if self.sterile is not None else []) + list(self.flavour_legs)
+        unknown = [x for x in named if x not in fields]
+        if unknown:
+            raise ValueError(f"basis element {self.name!r} names fields the model does not have: {unknown}")
+        f = self.functional(fields)
+        if f.is_zero():
+            raise ValueError(f"basis element {self.name!r} is zero")
+        try:
+            f.leg_classes()
+        except KeyError as exc:
+            raise ValueError(
+                f"basis element {self.name!r}: its definition has a field the model does not have"
+            ) from exc
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "digest": self.digest,
+            "definition": self.definition,
+            "ghost_number": self.ghost_number,
+            "form": self.form,
+            "hermitian": self.hermitian,
+            "sterile": self.sterile,
+            "flavour_legs": list(self.flavour_legs),
+        }
+
+    @classmethod
+    def from_dict(cls, doc: Mapping) -> BasisRecord:
+        record = cls(
+            doc["name"],
+            doc["definition"],
+            doc["ghost_number"],
+            doc["form"],
+            doc["hermitian"],
+            doc.get("sterile"),
+            tuple(doc.get("flavour_legs", ())),
+        )
+        if doc.get("digest") != record.digest:
+            raise ValueError(
+                f"basis element {record.name!r}: digest {doc.get('digest')!r} does not match its definition "
+                f"({record.digest})"
+            )
+        return record
+
+
+class _ReadOnly(Mapping):
+    """A read-only view of a dict, in its order (picklable, unlike ``types.MappingProxyType``)."""
+
+    __slots__ = ("_data",)
+
+    def __init__(self, data: dict) -> None:
+        self._data = data
+
+    def __getitem__(self, key):
+        return self._data[key]
+
+    def __iter__(self) -> Iterator:
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def __repr__(self) -> str:
+        return f"{dict(self._data)!r}"
+
+
+_FORBIDDEN_IN_COEFFICIENT = {"eta": EVANESCENT_TAG, "d": tn.d}
+
+
+def _coordinates(entry: str, key: LaurentKey, coords: Mapping[str, Expression]) -> _ReadOnly:
+    """Basis name -> exact coefficient, in ascending name order, read-only, zeros dropped."""
+    items = []
+    for name, value in coords.items():
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"entry {entry!r}, key {key}: a basis name is a non-empty string, got {name!r}")
+        if _is_int(value):
+            value = Expression.num(value)
+        if not isinstance(value, Expression):
+            raise TypeError(f"entry {entry!r}, key {key}, {name!r}: a coefficient is an Expression, got {value!r}")
+        symbols = value.get_all_symbols()
+        for label, symbol in _FORBIDDEN_IN_COEFFICIENT.items():
+            if symbol in symbols:
+                raise ValueError(
+                    f"entry {entry!r}, key {key}, {name!r}: a basis coefficient is free of {label} (the powers of "
+                    f"eta and epsilon are the key, the basis elements carry no d), got {value}"
+                )
+        if value != 0:
+            items.append((name, value))
+    return _ReadOnly(dict(sorted(items, key=lambda kv: kv[0])))
+
+
 class Role(str, Enum):
     """Role of a store entry (module docstring)."""
 
@@ -187,6 +399,12 @@ class StoreEntry:
     the higher orders, ``"A"`` or ``"B"`` for one that only that bookkeeping inserts (report sec:m-beyond,
     tab:m-bookkeeping: ``b_d deltaS^(L)`` and ``b_d DeltaS^(L)`` in A, the remainders ``hatDelta^(L)``, ``E^(L)`` in
     B). ``vertex``: ``False`` for an auxiliary entry that never becomes a vertex (module docstring).
+
+    ``coefficients``: ``None``, or the decomposition of every Laurent coefficient on the all-order basis
+    (module docstring): ``{(r, e): {basis name: exact coefficient}}`` with exactly the keys of ``laurent``, each
+    coefficient in loop-factor units and free of ``eta``, ``epsilon`` and ``d``; zero coefficients are dropped.
+    Only entries of loop order ``>= 2`` carry one (the writer computes the order-1 coordinates itself). Checked by
+    :meth:`check_decomposition`.
     """
 
     name: str
@@ -196,6 +414,7 @@ class StoreEntry:
     description: str = ""
     bookkeeping: str = ""
     vertex: bool = True
+    coefficients: Mapping[LaurentKey | int, Mapping[str, Expression]] | None = None
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -224,6 +443,53 @@ class StoreEntry:
         if len(tables) != 1:
             raise ValueError("all Laurent coefficients of an entry must live over the same field table")
         object.__setattr__(self, "laurent", LaurentCoefficients(items))
+        if self.coefficients is not None:
+            if self.loop_order < 2:
+                raise ValueError(
+                    f"entry {self.name!r}: only entries of loop order >= 2 carry a basis decomposition (the writer "
+                    "computes the order-1 coordinates itself)"
+                )
+            coeffs = [(laurent_key(k), v) for k, v in self.coefficients.items()]
+            ckeys = [k for k, _ in coeffs]
+            if len(set(ckeys)) != len(ckeys):
+                raise ValueError(f"entry {self.name!r} decomposes one key twice: {ckeys}")
+            if set(ckeys) != set(keys):
+                raise ValueError(
+                    f"entry {self.name!r}: the decomposition must have exactly the Laurent keys {sorted(keys)}, got "
+                    f"{sorted(ckeys)}"
+                )
+            if not all(isinstance(v, Mapping) for _, v in coeffs):
+                raise TypeError(f"entry {self.name!r}: each key of the decomposition maps basis names to coefficients")
+            object.__setattr__(
+                self, "coefficients", LaurentCoefficients((k, _coordinates(self.name, k, v)) for k, v in coeffs)
+            )
+
+    def basis_names(self) -> list[str]:
+        """The basis names the decomposition uses (empty without one), sorted."""
+        if self.coefficients is None:
+            return []
+        return sorted({name for coords in self.coefficients.values() for name in coords})
+
+    def check_decomposition(self, fp: Fingerprinter, basis: Mapping[str, BasisRecord]) -> None:
+        """Check ``laurent[k] == sum_alpha coefficients[k][alpha] Q_alpha`` for every key ``k``, exactly on the
+        fingerprints of ``fp`` (every leg class of the difference), with ``Q_alpha`` the elements of ``basis``
+        (normally :attr:`OrderStore.basis`). Raises :class:`DecompositionError` naming the entry and the first
+        key that differs, ``ValueError`` if the entry has no decomposition or names an element ``basis`` lacks."""
+        if self.coefficients is None:
+            raise ValueError(f"entry {self.name!r} has no basis decomposition")
+        missing = [n for n in self.basis_names() if n not in basis]
+        if missing:
+            raise ValueError(f"entry {self.name!r}: the decomposition names elements the basis lacks: {missing}")
+        fields = self.fields
+        elements = {n: basis[n].functional(fields) for n in self.basis_names()}
+        for key, coords in self.coefficients.items():
+            total = Density(fields)
+            for name, c in coords.items():
+                total = total + elements[name].scale(c)
+            if not fp.equal(self.laurent[key], LocalFunctional.integrate(total)):
+                raise DecompositionError(
+                    f"entry {self.name!r}: the Laurent coefficient {key} differs from its decomposition on the basis"
+                )
 
     @property
     def fields(self) -> FieldTable:
@@ -266,6 +532,11 @@ class StoreEntry:
             out["bookkeeping"] = self.bookkeeping
         if not self.vertex:
             out["vertex"] = False
+        if self.coefficients is not None:
+            out["coefficients"] = {
+                _key_text(k): {n: c.to_canonical_string() for n, c in coords.items()}
+                for k, coords in self.coefficients.items()
+            }
         return out
 
     @classmethod
@@ -279,6 +550,11 @@ class StoreEntry:
         vertex = doc.get("vertex", True)
         if not isinstance(vertex, bool):
             raise ValueError(f"entry {doc['name']!r}: 'vertex' is a JSON boolean, got {vertex!r}")
+        coefficients = doc.get("coefficients")
+        if coefficients is not None:
+            coefficients = {
+                _parse_key(k): {n: Expression.parse(c) for n, c in coords.items()} for k, coords in coefficients.items()
+            }
         return cls(
             doc["name"],
             int(doc["loop_order"]),
@@ -287,6 +563,7 @@ class StoreEntry:
             doc.get("description", ""),
             doc.get("bookkeeping", ""),
             vertex,
+            coefficients,
         )
 
 
@@ -296,11 +573,18 @@ class OrderStore:
 
     ``target``: the target order ``T`` the entries were computed for: the depth of the bookkeeping-B* remainders
     (keys ``(n, 0)``, ``n <= T - L``) and of the auxiliary entries depends on it, so a store written for ``T`` is
-    truncated for any higher target. 1 for a one-loop run; checked on construction and again on writing."""
+    truncated for any higher target. 1 for a one-loop run; checked on construction and again on writing.
+
+    :attr:`basis`: the :class:`BasisRecord` s that the decompositions of the entries use (added with
+    :meth:`add_basis` before the entries that use them). :attr:`remainder_classes`: per bookkeeping-B* remainder
+    entry, the leg classes it was computed on, computed zeros included (module docstring; recorded with
+    :meth:`record_classes`). Both are read-only views, written only when non-empty."""
 
     fields: FieldTable
     _entries: dict[str, StoreEntry] = field(default_factory=dict)
     target: int = 1
+    _basis: dict[str, BasisRecord] = field(default_factory=dict)
+    _remainder_classes: dict[str, tuple[tuple[str, ...], ...]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self._check_target()
@@ -309,12 +593,89 @@ class OrderStore:
         if not _is_int(self.target) or self.target < 1:
             raise ValueError(f"the target order of a store is an integer >= 1, got {self.target!r}")
 
+    @property
+    def basis(self) -> Mapping[str, BasisRecord]:
+        """The basis records, by name, in the order they were added (read-only)."""
+        return _ReadOnly(self._basis)
+
+    @property
+    def remainder_classes(self) -> Mapping[str, tuple[tuple[str, ...], ...]]:
+        """Remainder entry name -> the leg classes it was computed on, canonical (read-only)."""
+        return _ReadOnly({n: self._remainder_classes[n] for n in self._entries if n in self._remainder_classes})
+
+    def add_basis(self, record: BasisRecord) -> None:
+        """Add one basis record. Adding a record equal to one already present does nothing; another record under
+        the same name (or another name for the same definition) is refused."""
+        if not isinstance(record, BasisRecord):
+            raise TypeError(f"a basis record is a BasisRecord, got {type(record).__name__}")
+        old = self._basis.get(record.name)
+        if old is not None:
+            if old != record:
+                raise ValueError(f"basis element {record.name!r} is already recorded with another content")
+            return
+        same = [r.name for r in self._basis.values() if r.definition == record.definition]
+        if same:
+            raise ValueError(f"basis element {record.name!r} has the definition of {same[0]!r}")
+        record.check_fields(self.fields)
+        self._basis[record.name] = record
+
+    def record_classes(self, name: str, classes: Iterable[Sequence[str]]) -> None:
+        """Record the leg classes on which the remainder entry ``name`` (an entry of bookkeeping B that is a
+        vertex) was computed, computed zeros included. Each class is a field multiset (any order; stored in the
+        canonical field order); the list is stored in canonical order and may not repeat a class. Recording a
+        second time replaces the list."""
+        self._remainder_classes[name] = self._classes(name, classes)
+
+    def _classes(self, name: str, classes: Iterable[Sequence[str]]) -> tuple[tuple[str, ...], ...]:
+        entry = self._entries.get(name)
+        if entry is None:
+            raise ValueError(f"remainder classes of {name!r}: no such store entry")
+        if entry.bookkeeping != "B" or not entry.vertex:
+            raise ValueError(f"remainder classes of {name!r}: only a bookkeeping-B entry that is a vertex has them")
+        if isinstance(classes, str):
+            raise TypeError(f"remainder classes of {name!r}: a list of field multisets, got a string")
+        order = self.fields.order
+        out = []
+        for cls in classes:
+            if isinstance(cls, str) or not all(isinstance(x, str) for x in cls) or not cls:
+                raise ValueError(f"remainder classes of {name!r}: a class is a non-empty list of field names: {cls!r}")
+            unknown = [x for x in cls if x not in self.fields]
+            if unknown:
+                raise ValueError(f"remainder classes of {name!r}: unknown fields {unknown} in {tuple(cls)}")
+            out.append(tuple(sorted(cls, key=order)))
+        if len(set(out)) != len(out):
+            raise ValueError(f"remainder classes of {name!r}: a class is given twice")
+        return tuple(sorted(out, key=lambda c: (len(c), [order(x) for x in c])))
+
+    def _check(self) -> None:
+        """The invariants of the store, checked again on writing."""
+        self._check_target()
+        for entry in self._entries.values():
+            missing = [n for n in entry.basis_names() if n not in self._basis]
+            if missing:
+                raise ValueError(f"entry {entry.name!r}: the decomposition names elements the basis lacks: {missing}")
+        for name, classes in self._remainder_classes.items():
+            if self._classes(name, classes) != classes:
+                raise ValueError(f"remainder classes of {name!r} are not canonical")
+
     def add(self, entry: StoreEntry) -> None:
         if entry.name in self._entries:
             raise ValueError(f"duplicate store entry {entry.name!r}")
         if entry.fields is not self.fields:
             raise ValueError(f"entry {entry.name!r} lives over another field table")
+        missing = [n for n in entry.basis_names() if n not in self._basis]
+        if missing:
+            raise ValueError(
+                f"entry {entry.name!r}: the decomposition names elements the store's basis lacks: {missing} "
+                "(add the basis records first)"
+            )
         self._entries[entry.name] = entry
+
+    def check_decompositions(self, fp: Fingerprinter) -> None:
+        """:meth:`StoreEntry.check_decomposition` on :attr:`basis` for every entry that has a decomposition."""
+        for entry in self._entries.values():
+            if entry.coefficients is not None:
+                entry.check_decomposition(fp, self._basis)
 
     def entry(self, name: str) -> StoreEntry:
         return self._entries[name]
@@ -356,18 +717,28 @@ class OrderStore:
         return out
 
     def to_dict(self) -> dict:
-        self._check_target()
-        out: dict = {"entries": [e.to_dict() for e in self._entries.values()]}
+        self._check()
+        out: dict = {}
+        if self._basis:
+            out["basis"] = [r.to_dict() for r in self._basis.values()]
+        out["entries"] = [e.to_dict() for e in self._entries.values()]
         if self.target != 1:
             out["target"] = self.target
+        classes = self.remainder_classes
+        if classes:
+            out["remainder_classes"] = {n: [list(c) for c in cs] for n, cs in classes.items()}
         return out
 
     @classmethod
     def from_dict(cls, model: Model, doc: Mapping) -> OrderStore:
         target = doc.get("target", 1)
         store = cls(model.fields, target=target)
+        for d in doc.get("basis", ()):
+            store.add_basis(BasisRecord.from_dict(d))
         for d in doc["entries"]:
             store.add(StoreEntry.from_dict(model.fields, d))
+        for name, classes in doc.get("remainder_classes", {}).items():
+            store.record_classes(name, classes)
         return store
 
     def to_json(self) -> str:
