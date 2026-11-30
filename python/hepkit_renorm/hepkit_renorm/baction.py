@@ -19,7 +19,12 @@ bases and ``b`` do not depend on ``l``):
   restricted to the monomials without ghosts and sources); the part of the kernel they do not span is reported;
 * :func:`bd_singular`: ``b_d`` on the d-dimensional singular basis (which elements are ``b_d``-closed), and
   :func:`breaking_by_factor`, :func:`coupling_direction`, :func:`ghost_direction` for the statement that ``b_d`` of
-  the coupling and ghost directions of a gauge factor is that factor's part of ``Delta_1`` (report eq:bd-Oc).
+  the coupling and ghost directions of a gauge factor is that factor's part of ``Delta_1`` (report eq:bd-Oc);
+* :func:`bd_split`: ``b_d F`` with its physical and evanescent parts, ``(P b_d F)|_(d=4) = b F`` for a barred ``F``
+  and ``Evan b_d DeltaS^(1) = -1/4 lf sum_r C_A(r) g_r^2 Delta_1^(r)`` (report eq:c-bd-DS).
+
+Field names (the ghost of a gauge factor) are read from the field table (:meth:`hepkit_renorm.brst.BRST.
+gauge_sector`), never built from a naming convention.
 
 Flavour (``generations > 1``): ``b`` maps an element ``E x W`` (flavour structure ``W``) into ``N x W`` and
 ``N x (y W)`` (the matrices are sample data of the fingerprints, :mod:`hepkit_renorm.flavour`), and preserves the
@@ -76,6 +81,7 @@ __all__ = [
     "b_closure",
     "b_table",
     "bd_singular",
+    "bd_split",
     "breaking_by_factor",
     "charge_deformation",
     "coupling_direction",
@@ -665,13 +671,30 @@ def bd_singular(
     return out
 
 
+def bd_split(brst: BRST, functional: LocalFunctional) -> tuple[LocalFunctional, LocalFunctional, LocalFunctional]:
+    """``(b_d F, P b_d F, Evan b_d F)`` of a Grassmann-even local functional ``F``, in ``d`` dimensions.
+
+    ``P`` and ``Evan`` split every Lorentz label into its barred and hatted part and keep the terms without / with a
+    hatted object (:meth:`~hepkit_renorm.functional.Density.physical`, :meth:`~hepkit_renorm.functional.Density.
+    evanescent`); the dimension ``d`` is kept, so ``P b_d F + Evan b_d F = b_d F`` exactly. For a purely barred ``F``
+    (``DeltaS^(l)``) the four-dimensional limit of the physical part is ``b F``: ``(P b_d F)|_(d=4) = b F``. The
+    evanescent part is the ``Evan b_d DeltaS^(l)`` of the remainder ``hatDelta^(l)`` (report eq:m-LP, eq:c-bd-DS)."""
+    if functional.parity():
+        raise ValueError("b_d is split on Grassmann-even functionals")
+    simp = brst.model.simplifier()
+    image = LocalFunctional.integrate(brst.b_d(functional))
+    physical = LocalFunctional.integrate(image.physical(simp))
+    evanescent = LocalFunctional.integrate(image.evanescent(simp))
+    return image, physical, evanescent
+
+
 def breaking_by_factor(brst: BRST) -> dict[str, LocalFunctional]:
     """``Delta_1 = sum_r Delta_1^(r)``: the monomials of ``Delta_1`` with a ghost of factor ``r`` (report eq:bd-Oc;
     ``Delta_1`` is linear in the ghosts)."""
     model = brst.model
     out = {}
     for factor in model.factors:
-        ghost = f"gh_{factor}"
+        ghost = brst.gauge_sector(factor).ghost
         part = [m for m in brst.breaking.monomials() if ghost in m.fields()]
         out[factor] = LocalFunctional.integrate(Density.from_monomials(model.fields, part))
     return out
@@ -686,7 +709,7 @@ def coupling_direction(brst: BRST, factor: str) -> LocalFunctional:
 def ghost_direction(brst: BRST, factor: str) -> LocalFunctional:
     """``-b_d int zeta_a omega^a`` of the factor (report ``cal(O)^(r)_c``, d-dimensional)."""
     model = brst.model
-    ghost = f"gh_{factor}"
+    ghost = brst.gauge_sector(factor).ghost
     labels = model.slot_labels(ghost)
     source = model.fields[ghost].source
     y = LocalFunctional.integrate(
