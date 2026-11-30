@@ -192,8 +192,13 @@ class Regularisation:
     bosonic: str = "d_dimensional"
 
     def __post_init__(self) -> None:
-        allowed = {"scheme": "BMHV", "sterile_partners": True, "fermion_kinetic": "d_dimensional",
-                   "gauge_vertex": "barred_physical", "bosonic": "d_dimensional"}
+        allowed = {
+            "scheme": "BMHV",
+            "sterile_partners": True,
+            "fermion_kinetic": "d_dimensional",
+            "gauge_vertex": "barred_physical",
+            "bosonic": "d_dimensional",
+        }
         for k, v in allowed.items():
             if getattr(self, k) != v:
                 raise NotImplementedError(f"regularisation option {k} = {getattr(self, k)!r} is not implemented")
@@ -288,8 +293,9 @@ class Model:
         return [n for n, fi in self.fields.items() if fi.kind in ("fermion", "fermion_bar", "scalar", "scalar_conj")]
 
     # ------------------------------------------------------------------ group theory of the content
-    def multiplet_generators(self, multiplet: str, field_: PrimeField,
-                             couplings: Mapping[str, int] | None = None) -> np.ndarray:
+    def multiplet_generators(
+        self, multiplet: str, field_: PrimeField, couplings: Mapping[str, int] | None = None
+    ) -> np.ndarray:
         """Coupling-weighted generators ``cal(T)^a`` of a multiplet on its group components (one generation),
         combined adjoint index over all factors (:func:`groups.product_generators`); ``couplings`` gives numerical
         values of the factor couplings (default 1)."""
@@ -373,7 +379,7 @@ class Model:
             if t.get_type() == AtomType.Num and t.to_canonical_string() == "0":
                 continue
             group_part, rest = Expression.num(1), Expression.num(1)
-            for fa in (list(t) if t.get_type() == AtomType.Mul else [t]):
+            for fa in list(t) if t.get_type() == AtomType.Mul else [t]:
                 if fa.get_type() == AtomType.Num or _is_group_factor(fa):
                     group_part = group_part * fa
                 else:
@@ -406,7 +412,7 @@ class Model:
                 acc = field_.zeros(t.shape)
                 for k in positions:
                     gen = rep_generators(fac, slot_info[k].rep, field_)[a]
-                    moved = np.tensordot(t, gen, axes=([k], [0]))   # index j of T appended last
+                    moved = np.tensordot(t, gen, axes=([k], [0]))  # index j of T appended last
                     acc = acc + np.moveaxis(moved, -1, k)
                 if not field_.is_zero(field_.reduce(acc)):
                     return False
@@ -453,11 +459,14 @@ class Model:
             if scalar in flavoured:
                 raise NotImplementedError(f"Yukawa {y.coupling}: a flavoured scalar needs a three-index flavour tensor")
             if ends == (True, True) and not par.flavour:
-                raise ValueError(f"Yukawa {y.coupling} between flavoured fermions needs a flavour matrix "
-                                 f"(flavour = true)")
+                raise ValueError(
+                    f"Yukawa {y.coupling} between flavoured fermions needs a flavour matrix (flavour = true)"
+                )
             if par.flavour and ends != (True, True):
-                raise NotImplementedError(f"Yukawa {y.coupling}: a flavour matrix between a flavoured and an "
-                                          f"unflavoured fermion (a flavour vector)")
+                raise NotImplementedError(
+                    f"Yukawa {y.coupling}: a flavour matrix between a flavoured and an "
+                    f"unflavoured fermion (a flavour vector)"
+                )
             if not par.flavour:
                 continue
             pair = (y.fermion_bar, y.fermion)
@@ -507,8 +516,11 @@ class Model:
             raise ValueError(f"Yukawa {y.coupling}: unknown scalar {y.scalar}")
         contractions = []
         for n, fac in self.factors.items():
-            reps = [conjugate_rep(fac, self._full_reps(fb.name)[n]), self._full_reps(sname)[n],
-                    self._full_reps(ff.name)[n]]
+            reps = [
+                conjugate_rep(fac, self._full_reps(fb.name)[n]),
+                self._full_reps(sname)[n],
+                self._full_reps(ff.name)[n],
+            ]
             if conj_scalar:
                 reps[1] = conjugate_rep(fac, reps[1])
             if fac.abelian:
@@ -527,8 +539,16 @@ class Model:
                 kind = "epsf"
             else:
                 raise ValueError(f"Yukawa {y.coupling}: ({r1}, {r2}) of {fac.group} has no invariant")
-            contractions.append((n, kind, [(k1, self._group_slot(n, (fb.name, sname, ff.name)[k1])),
-                                           (k2, self._group_slot(n, (fb.name, sname, ff.name)[k2]))]))
+            contractions.append(
+                (
+                    n,
+                    kind,
+                    [
+                        (k1, self._group_slot(n, (fb.name, sname, ff.name)[k1])),
+                        (k2, self._group_slot(n, (fb.name, sname, ff.name)[k2])),
+                    ],
+                )
+            )
         return proj, contractions
 
     def _group_slot(self, factor: str, multiplet: str) -> int:
@@ -561,36 +581,119 @@ class Model:
         for n, fac in self.factors.items():
             adj_slot = () if fac.abelian else (Slot(fac.adjoint_space(), n, "A"),)
             infos += [
-                FieldInfo(n, "gauge", False, 0, Fraction(1), (Slot(tn.LORENTZ),) + adj_slot,
-                          conjugate=n, conj_sign=1, factor=n, source=f"src_{n}"),
-                FieldInfo(f"gh_{n}", "ghost", True, 1, Fraction(1), adj_slot,
-                          conjugate=f"gh_{n}", conj_sign=1, factor=n, source=f"src_gh_{n}"),
-                FieldInfo(f"agh_{n}", "antighost", True, -1, Fraction(1), adj_slot,
-                          conjugate=f"agh_{n}", conj_sign=-1, factor=n),
-                FieldInfo(f"b_{n}", "auxiliary", False, 0, Fraction(2), adj_slot,
-                          conjugate=f"b_{n}", conj_sign=1, factor=n),
+                FieldInfo(
+                    n,
+                    "gauge",
+                    False,
+                    0,
+                    Fraction(1),
+                    (Slot(tn.LORENTZ),) + adj_slot,
+                    conjugate=n,
+                    conj_sign=1,
+                    factor=n,
+                    source=f"src_{n}",
+                ),
+                FieldInfo(
+                    f"gh_{n}",
+                    "ghost",
+                    True,
+                    1,
+                    Fraction(1),
+                    adj_slot,
+                    conjugate=f"gh_{n}",
+                    conj_sign=1,
+                    factor=n,
+                    source=f"src_gh_{n}",
+                ),
+                FieldInfo(
+                    f"agh_{n}",
+                    "antighost",
+                    True,
+                    -1,
+                    Fraction(1),
+                    adj_slot,
+                    conjugate=f"agh_{n}",
+                    conj_sign=-1,
+                    factor=n,
+                ),
+                FieldInfo(
+                    f"b_{n}", "auxiliary", False, 0, Fraction(2), adj_slot, conjugate=f"b_{n}", conj_sign=1, factor=n
+                ),
             ]
         for name, fm in self.fermions.items():
             infos += [
-                FieldInfo(name, "fermion", True, 0, 3 * half, self._matter_slots(name), self._charges(name, 1),
-                          conjugate=f"{name}bar", multiplet=name, chirality=fm.chirality, source=f"src_{name}"),
-                FieldInfo(f"{name}bar", "fermion_bar", True, 0, 3 * half, self._matter_slots(name, True),
-                          self._charges(name, -1), conjugate=name, multiplet=name, chirality=fm.chirality,
-                          source=f"src_{name}bar"),
+                FieldInfo(
+                    name,
+                    "fermion",
+                    True,
+                    0,
+                    3 * half,
+                    self._matter_slots(name),
+                    self._charges(name, 1),
+                    conjugate=f"{name}bar",
+                    multiplet=name,
+                    chirality=fm.chirality,
+                    source=f"src_{name}",
+                ),
+                FieldInfo(
+                    f"{name}bar",
+                    "fermion_bar",
+                    True,
+                    0,
+                    3 * half,
+                    self._matter_slots(name, True),
+                    self._charges(name, -1),
+                    conjugate=name,
+                    multiplet=name,
+                    chirality=fm.chirality,
+                    source=f"src_{name}bar",
+                ),
             ]
         for name, sm in self.scalars.items():
             if sm.complex:
                 infos += [
-                    FieldInfo(name, "scalar", False, 0, Fraction(1), self._matter_slots(name), self._charges(name, 1),
-                              conjugate=f"{name}dag", multiplet=name, source=f"src_{name}"),
-                    FieldInfo(f"{name}dag", "scalar_conj", False, 0, Fraction(1), self._matter_slots(name, True),
-                              self._charges(name, -1), conjugate=name, multiplet=name, source=f"src_{name}dag"),
+                    FieldInfo(
+                        name,
+                        "scalar",
+                        False,
+                        0,
+                        Fraction(1),
+                        self._matter_slots(name),
+                        self._charges(name, 1),
+                        conjugate=f"{name}dag",
+                        multiplet=name,
+                        source=f"src_{name}",
+                    ),
+                    FieldInfo(
+                        f"{name}dag",
+                        "scalar_conj",
+                        False,
+                        0,
+                        Fraction(1),
+                        self._matter_slots(name, True),
+                        self._charges(name, -1),
+                        conjugate=name,
+                        multiplet=name,
+                        source=f"src_{name}dag",
+                    ),
                 ]
             else:
                 if any(r not in ("1", "A", Fraction(0)) for r in self._full_reps(name).values()):
                     raise ValueError(f"real scalar {name} must be in a real representation")
-                infos.append(FieldInfo(name, "scalar", False, 0, Fraction(1), self._matter_slots(name), {},
-                                       conjugate=name, multiplet=name, source=f"src_{name}"))
+                infos.append(
+                    FieldInfo(
+                        name,
+                        "scalar",
+                        False,
+                        0,
+                        Fraction(1),
+                        self._matter_slots(name),
+                        {},
+                        conjugate=name,
+                        multiplet=name,
+                        source=f"src_{name}",
+                    )
+                )
         by_name = {fi.name: fi for fi in infos}
         sources = []
         for fi in infos:
@@ -599,11 +702,23 @@ class Model:
             partner = by_name[fi.conjugate]
             real = fi.conjugate == fi.name
             slots = tuple(Slot(s.space, s.factor, _conj_rep_str(self.factors, s)) for s in fi.slots)
-            sources.append(FieldInfo(
-                fi.source, "source", not fi.odd, -1 - fi.ghost_number, 3 - fi.dimension, slots,
-                {k: -v for k, v in fi.charges.items()},
-                conjugate=fi.source if real else partner.source, conj_sign=-1 if real else 1,
-                factor=fi.factor, multiplet=fi.multiplet, chirality=fi.chirality, source_of=fi.name))
+            sources.append(
+                FieldInfo(
+                    fi.source,
+                    "source",
+                    not fi.odd,
+                    -1 - fi.ghost_number,
+                    3 - fi.dimension,
+                    slots,
+                    {k: -v for k, v in fi.charges.items()},
+                    conjugate=fi.source if real else partner.source,
+                    conj_sign=-1 if real else 1,
+                    factor=fi.factor,
+                    multiplet=fi.multiplet,
+                    chirality=fi.chirality,
+                    source_of=fi.name,
+                )
+            )
         return infos + sources
 
 
@@ -631,8 +746,18 @@ def _conj_rep_str(factors: Mapping[str, GaugeFactor], s: Slot) -> str | None:
 def model_from_dict(doc: Mapping[str, Any]) -> Model:
     """Build a :class:`Model` from a parsed specification document (the TOML structure of the module
     docstring)."""
-    known = {"name", "generations", "gauge", "fermions", "scalars", "parameters", "potential", "yukawa",
-             "gauge_fixing", "regularisation"}
+    known = {
+        "name",
+        "generations",
+        "gauge",
+        "fermions",
+        "scalars",
+        "parameters",
+        "potential",
+        "yukawa",
+        "gauge_fixing",
+        "regularisation",
+    }
     unknown = set(doc) - known
     if unknown:
         raise ValueError(f"unknown specification keys: {sorted(unknown)}")
@@ -648,25 +773,44 @@ def model_from_dict(doc: Mapping[str, Any]) -> Model:
             out[k] = Fraction(str(v)) if factors[k].abelian else str(v)
         return out
 
-    fermions = {n: FermionMultiplet(n, v["chirality"], reps_of(v, {"chirality", "flavoured"}), v.get("flavoured", True))
-                for n, v in doc.get("fermions", {}).items()}
-    scalars = {n: ScalarMultiplet(n, v.get("complex", True), reps_of(v, {"complex", "flavoured"}),
-                                  v.get("flavoured", False))
-               for n, v in doc.get("scalars", {}).items()}
-    params = {n: Parameter(n, v.get("real", True), v.get("flavour", False)) for n, v in doc.get("parameters", {}).items()}
+    fermions = {
+        n: FermionMultiplet(n, v["chirality"], reps_of(v, {"chirality", "flavoured"}), v.get("flavoured", True))
+        for n, v in doc.get("fermions", {}).items()
+    }
+    scalars = {
+        n: ScalarMultiplet(n, v.get("complex", True), reps_of(v, {"complex", "flavoured"}), v.get("flavoured", False))
+        for n, v in doc.get("scalars", {}).items()
+    }
+    params = {
+        n: Parameter(n, v.get("real", True), v.get("flavour", False)) for n, v in doc.get("parameters", {}).items()
+    }
     gf = doc.get("gauge_fixing", {"kind": "linear_covariant", "xi": "xi"})
     if gf.get("kind") != "linear_covariant":
         raise NotImplementedError("only the linear covariant gauge is implemented")
     xi_raw = gf.get("xi", "xi")
     if isinstance(xi_raw, str) and not _is_number(xi_raw):
         params.setdefault(xi_raw, Parameter(xi_raw))
-    potential = tuple(PotentialTerm(t["coupling"], tuple(tuple(b) for b in t["bilinears"]),
-                                    Fraction(str(t.get("factor", 1)))) for t in doc.get("potential", []))
-    yukawas = tuple(YukawaTerm(t["coupling"], t["fermion_bar"], t["scalar"], t["fermion"]) for t in doc.get("yukawa", []))
+    potential = tuple(
+        PotentialTerm(t["coupling"], tuple(tuple(b) for b in t["bilinears"]), Fraction(str(t.get("factor", 1))))
+        for t in doc.get("potential", [])
+    )
+    yukawas = tuple(
+        YukawaTerm(t["coupling"], t["fermion_bar"], t["scalar"], t["fermion"]) for t in doc.get("yukawa", [])
+    )
     reg = Regularisation(**doc.get("regularisation", {}))
     xi = _num_expr(Fraction(str(xi_raw))) if _is_number(str(xi_raw)) else S(_PARAM_NS + str(xi_raw), is_real=True)
-    return Model(doc["name"], factors, fermions, scalars, params, potential, yukawas,
-                 GaugeFixing("linear_covariant", xi), reg, int(doc.get("generations", 1)))
+    return Model(
+        doc["name"],
+        factors,
+        fermions,
+        scalars,
+        params,
+        potential,
+        yukawas,
+        GaugeFixing("linear_covariant", xi),
+        reg,
+        int(doc.get("generations", 1)),
+    )
 
 
 def _is_number(s: str) -> bool:
