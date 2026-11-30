@@ -558,18 +558,19 @@ def test_diagram_sets_equal_hand_model(sm, written, hand, hk):
 @pytest.fixture(scope="module")
 def ct_store(sm, brst):
     """S_0, Delta_1 and two synthetic one-loop counterterm entries built from the gluon kinetic term: a singular
-    one ``(c d / eps + c' eta) K_G`` and a finite barred one ``c'' P[K_G]`` (stand-ins for deltaS^(1), DeltaS^(1))."""
+    one ``(c d / eps + c' eta) K_G`` and a finite barred one ``c'' P[K_G]`` (stand-ins for deltaS^(1), DeltaS^(1)). The
+    tag is a key of the store, ``(1, 0)`` = ``eta eps^0``, never a factor of a coefficient (the store refuses that)."""
     fields = sm.fields
     kin = gauge_kinetic(sm)
     k_g = Density.from_monomials(fields, [m for m in kin.monomials() if set(m.fields()) == {"G"}])
     gs = sm.coupling("G")
     c1 = gs**2 * Expression.num(5) / 3 / (16 * Expression.PI**2)
-    c0 = gs**2 * EVANESCENT_TAG / 7
+    c0 = gs**2 / 7
     singular = StoreEntry(
         "dS1",
         1,
         Role.CT_SINGULAR,
-        {-1: LocalFunctional.integrate(k_g.scale(c1 * tn.d)), 0: LocalFunctional.integrate(k_g.scale(c0))},
+        {-1: LocalFunctional.integrate(k_g.scale(c1 * tn.d)), (1, 0): LocalFunctional.integrate(k_g.scale(c0))},
     )
     finite = StoreEntry(
         "DS1", 1, Role.CT_FINITE, {0: LocalFunctional.integrate(k_g.physical(sm.simplifier()).scale(gs**2 / 11))}
@@ -642,10 +643,10 @@ def test_counterterm_values(sm, ct_written, ev, field):
         rec = ct_written.reverse_map.vertex(v["name"])
         target = Expression.num(0)
         legs = None
-        for k in rec.powers:
-            rule = ct_written.package_rule(v["name"], k)
+        for r, k in rec.keys or [(0, k) for k in rec.powers]:
+            rule = ct_written.package_rule(v["name"], (r, k))
             legs = rule.legs
-            target = target + (I * rule.value * EPS**k).replace(tn.d, 4 - 2 * EPS)
+            target = target + (I * rule.value * EVANESCENT_TAG**r * EPS**k).replace(tn.d, 4 - 2 * EPS)
         ours = json_rule_expression(sm, v, couplings, lorentz, UfoConverter(sm, legs, params))
         extra = [EPS.get_name(), EVANESCENT_TAG.get_name(), Expression.PI.get_name()]
         assert same_values(sm, ev, field, ours, target.expand(), legs, rec.components, extra), v["name"]

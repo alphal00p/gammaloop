@@ -17,10 +17,10 @@ with keys :data:`LaurentKey` ``(r, e)``: ``r >= 0`` and ``e`` any integer, neith
 eta-lifted remainders of bookkeeping B* carry keys ``(n, 0)`` with ``n`` up to ``T - L`` for the target order
 ``T``, and exact data may carry ``e > 0``). A plain integer key ``e`` means ``(0, e)``, everywhere: on input, in
 :meth:`StoreEntry.coefficient` and in look-ups of :attr:`StoreEntry.laurent`. Each coefficient ``C_(r, e)`` is a
-local functional over the model's fields that is free of ``epsilon`` and is meant to be free of ``eta`` (the powers
-of the tag are the key's ``r``), so that the fingerprinter, the zero tests and the matching need no value for
-``eta``: the fingerprinter has no value for :data:`EVANESCENT_TAG` and raises ``KeyError`` on a coefficient that
-contains it. (The constructor does not refuse such a coefficient yet: some writer tests still use one as a stand-in.)
+local functional over the model's fields that is free of ``epsilon`` and of ``eta`` (the powers of the tag are the
+key's ``r``), so that the fingerprinter, the zero tests and the matching need no value for ``eta``: the fingerprinter
+has no value for :data:`EVANESCENT_TAG` and raises ``KeyError`` on a coefficient that contains it, and the
+constructor refuses such a coefficient (``ValueError`` naming the entry and the key).
 A coefficient may contain the dimension symbol ``d`` (the writer re-expands ``d = 4 - 2 epsilon``). Evanescent
 structures (hatted metrics, gammas, momenta) are not a role: they are a property of the coefficients, derived where
 needed.
@@ -581,6 +581,12 @@ class StoreEntry:
         tables = {id(f.fields) for _, f in items}
         if len(tables) != 1:
             raise ValueError("all Laurent coefficients of an entry must live over the same field table")
+        tagged = [k for k, f in items if EVANESCENT_TAG in f.expr.get_all_symbols()]
+        if tagged:
+            raise ValueError(
+                f"entry {self.name!r}: the Laurent coefficients {tagged} contain the evanescent tag eta; a coefficient "
+                "is free of eta (its powers are the first component of the key (r, e))"
+            )
         object.__setattr__(self, "laurent", LaurentCoefficients(items))
         if self.coefficients is not None:
             if self.loop_order < 2:
