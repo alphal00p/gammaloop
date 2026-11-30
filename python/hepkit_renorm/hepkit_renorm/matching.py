@@ -130,9 +130,13 @@ class FunctionalData:
     computed unless ``counterterm_variation`` is given); ``breaking`` ``X`` (``X_l`` in units of
     ``(1/(16 pi^2))^l``) gives the breaking data ``V_X``."""
 
-    def __init__(self, brst: BRST, counterterm: LocalFunctional | None = None,
-                 breaking: LocalFunctional | None = None,
-                 counterterm_variation: LocalFunctional | None = None) -> None:
+    def __init__(
+        self,
+        brst: BRST,
+        counterterm: LocalFunctional | None = None,
+        breaking: LocalFunctional | None = None,
+        counterterm_variation: LocalFunctional | None = None,
+    ) -> None:
         self.brst = brst
         self.counterterm = counterterm
         self.breaking = breaking
@@ -158,8 +162,9 @@ class FunctionalData:
             raise ValueError(f"no functional for {quantity!r} on {fields}")
         return fp.functional(f, samples) * sign % fp.field.p
 
-    def parametric(self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, space: ParameterSpace,
-                   samples: Samples) -> ParametricMatrix:
+    def parametric(
+        self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, space: ParameterSpace, samples: Samples
+    ) -> ParametricMatrix:
         f, sign = self._functional(quantity, fields)
         if f is None:
             raise ValueError(f"no functional for {quantity!r} on {fields}")
@@ -200,20 +205,28 @@ class CombinedData:
     def values(self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, samples: Samples) -> np.ndarray:
         return self._pick(fields).values(quantity, fields, fp, samples)
 
-    def parametric(self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, space: ParameterSpace,
-                   samples: Samples) -> ParametricMatrix:
+    def parametric(
+        self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, space: ParameterSpace, samples: Samples
+    ) -> ParametricMatrix:
         return _data_rows(self._pick(fields), quantity, fp, space, [(tuple(fields), samples)])
 
 
-def _data_rows(data: ClassData, quantity: str, fp: Fingerprinter, space: ParameterSpace,
-               blocks: Sequence[tuple[tuple[str, ...], Samples]]) -> ParametricMatrix:
+def _data_rows(
+    data: ClassData,
+    quantity: str,
+    fp: Fingerprinter,
+    space: ParameterSpace,
+    blocks: Sequence[tuple[tuple[str, ...], Samples]],
+) -> ParametricMatrix:
     parts = []
     for cls, smp in blocks:
         if hasattr(data, "parametric"):
             parts.append(data.parametric(quantity, cls, fp, space, smp).padded(len(space)))
         elif len(space):
-            raise NotImplementedError("loop data are values at one parameter point: fix every parameter of the "
-                                      "ParameterSpace (an exact result at that point)")
+            raise NotImplementedError(
+                "loop data are values at one parameter point: fix every parameter of the "
+                "ParameterSpace (an exact result at that point)"
+            )
         else:
             parts.append(ParametricMatrix.from_values(fp.field, data.values(quantity, cls, fp, smp)))
     if not parts:
@@ -240,10 +253,19 @@ class OrderContext:
     parameters at rational values for a computation at one point (loop data).
     """
 
-    def __init__(self, model: Model, order: int = 1, *, brst: BRST | None = None,
-                 fixed: Mapping[str, Fraction | int] | None = None, Q: OperatorBasis | None = None,
-                 N: OperatorBasis | None = None, singular: SingularBasis | None = None, seed: int = 0,
-                 margin: int = 4) -> None:
+    def __init__(
+        self,
+        model: Model,
+        order: int = 1,
+        *,
+        brst: BRST | None = None,
+        fixed: Mapping[str, Fraction | int] | None = None,
+        Q: OperatorBasis | None = None,
+        N: OperatorBasis | None = None,
+        singular: SingularBasis | None = None,
+        seed: int = 0,
+        margin: int = 4,
+    ) -> None:
         if order < 1:
             raise ValueError("the order of a step is l >= 1")
         self.model = model
@@ -279,12 +301,14 @@ class OrderContext:
     def fingerprinter(self, field_: PrimeField, dimension: int, i_sign: int = 1) -> Fingerprinter:
         key = (field_.p, dimension, i_sign)
         if key not in self._fps:
-            self._fps[key] = Fingerprinter(self.model, field_, dimension, seed=self.seed, values=self.space.fixed,
-                                           i_sign=i_sign)
+            self._fps[key] = Fingerprinter(
+                self.model, field_, dimension, seed=self.seed, values=self.space.fixed, i_sign=i_sign
+            )
         return self._fps[key]
 
-    def blocks(self, fp: Fingerprinter, counts: Sequence[tuple[tuple[str, ...], int]], salt: int,
-               physical: bool = False) -> list[tuple[tuple[str, ...], Samples]]:
+    def blocks(
+        self, fp: Fingerprinter, counts: Sequence[tuple[tuple[str, ...], int]], salt: int, physical: bool = False
+    ) -> list[tuple[tuple[str, ...], Samples]]:
         out = []
         for cls, n in counts:
             smp = fp.samples(list(cls), n, salt)
@@ -299,8 +323,12 @@ class OrderContext:
     def replace_cached(self, key: tuple, value) -> None:
         self._cache[key] = value
 
-    def rows(self, fp: Fingerprinter, functionals: Sequence[LocalFunctional],
-             blocks: Sequence[tuple[tuple[str, ...], Samples]]) -> ParametricMatrix:
+    def rows(
+        self,
+        fp: Fingerprinter,
+        functionals: Sequence[LocalFunctional],
+        blocks: Sequence[tuple[tuple[str, ...], Samples]],
+    ) -> ParametricMatrix:
         return parametric_rows(fp, self.space, functionals, blocks)
 
     def classes(self, ghost_number: int) -> list[tuple[str, ...]]:
@@ -319,8 +347,10 @@ class OrderContext:
     def structure_counts(self, ghost_number: int) -> list[tuple[tuple[str, ...], int]]:
         """``(class, number of structures + margin)`` for every leg class of a ghost number: enough rows to
         represent any functional of the class exactly (:meth:`n_structures`)."""
-        return self.cached(("counts", ghost_number), lambda: [(c.fields, self.n_structures(c) + self.margin)
-                                                              for c in leg_classes(self.model, ghost_number)])
+        return self.cached(
+            ("counts", ghost_number),
+            lambda: [(c.fields, self.n_structures(c) + self.margin) for c in leg_classes(self.model, ghost_number)],
+        )
 
     @property
     def complex_parameters(self) -> bool:
@@ -328,8 +358,9 @@ class OrderContext:
         numbers (both embeddings of ``i``), and a real result is returned with real coefficients."""
         return any(not p.real for p in self.model.parameters.values())
 
-    def reconstruct(self, prepare, supports: Sequence[Sequence[tuple[int, ...]]], *, max_primes: int = 6
-                    ) -> list[Polynomial]:
+    def reconstruct(
+        self, prepare, supports: Sequence[Sequence[tuple[int, ...]]], *, max_primes: int = 6
+    ) -> list[Polynomial]:
         """:func:`~hepkit_renorm.parametric.reconstruct` with complex values for a model with complex parameters
         (:attr:`complex_parameters`), each coefficient real (a ``Fraction``) where its imaginary part vanishes."""
         if not self.complex_parameters:
@@ -341,8 +372,13 @@ class OrderContext:
         """The derived field and parameter directions of the order (:func:`field_directions`,
         :func:`parameter_directions`), built once."""
         action = self.brst.action
-        return self.cached(("directions",), lambda: field_directions(self.model, action, order=self.order)
-                           + parameter_directions(self.model, action, order=self.order))
+        return self.cached(
+            ("directions",),
+            lambda: (
+                field_directions(self.model, action, order=self.order)
+                + parameter_directions(self.model, action, order=self.order)
+            ),
+        )
 
     def support(self, element: LocalFunctional) -> list[tuple[int, ...]]:
         """The support of the coefficient of ``element`` in an order-``l`` functional (grade ``2 l``, excess 0);
@@ -353,8 +389,11 @@ class OrderContext:
         return self.space.support(2 * self.order - grade, excess)
 
 
-def _counts(elements: Sequence[BasisElement], classes: Sequence[tuple[str, ...]], margin: int,
-            ) -> list[tuple[tuple[str, ...], int]]:
+def _counts(
+    elements: Sequence[BasisElement],
+    classes: Sequence[tuple[str, ...]],
+    margin: int,
+) -> list[tuple[tuple[str, ...], int]]:
     per = {c: margin for c in classes}
     for e in elements:
         for c in e.classes:
@@ -388,8 +427,13 @@ class Direction:
             object.__setattr__(self, "constant", self.name)
 
 
-def _chiral_image(model: Model, name: str, labels: tuple[Expression, ...], factor: Expression | int = 1,
-                  slots: tuple[Expression, ...] | None = None) -> Density:
+def _chiral_image(
+    model: Model,
+    name: str,
+    labels: tuple[Expression, ...],
+    factor: Expression | int = 1,
+    slots: tuple[Expression, ...] | None = None,
+) -> Density:
     """``factor P_c Psi`` (``factor Psi Pbar_c`` for ``Psibar``) on the spinor slot, ``factor`` times the field
     otherwise; the occurrence carries ``slots`` (default ``labels``; with flavour the image has a new flavour
     label)."""
@@ -401,7 +445,7 @@ def _chiral_image(model: Model, name: str, labels: tuple[Expression, ...], facto
     k = spin[0]
     inner = tn.fresh(tn.SPINOR)
     proj = tn.PL if _spinor_chirality(model, fi) == "L" else tn.PR
-    slots = slots[:k] + (inner,) + slots[k + 1:]
+    slots = slots[:k] + (inner,) + slots[k + 1 :]
     coeff = proj(labels[k], inner) if fi.kind == "fermion" else proj(inner, labels[k])
     return Density.monomial(model.fields, coeff * factor, Occurrence(name, slots))
 
@@ -422,8 +466,9 @@ def _hermitian_combinations(structures: Sequence[Structure]) -> list[tuple[Struc
     return out
 
 
-def _matrix_factor(flavour: FlavourStructures, structure: Structure, part: int, start: Expression,
-                   end: Expression) -> Expression:
+def _matrix_factor(
+    flavour: FlavourStructures, structure: Structure, part: int, start: Expression, end: Expression
+) -> Expression:
     """The tensor ``M_{start end}`` of the hermitian matrix ``(W + W^dagger)/2`` (``part = 1``; ``W`` if
     self-conjugate) or ``i (W - W^dagger)/2`` (``part = -1``)."""
     w = flavour.expression(structure, [start], [end])
@@ -435,8 +480,15 @@ def _matrix_factor(flavour: FlavourStructures, structure: Structure, part: int, 
     return ((w + wd) * half if part == 1 else tn.I * (w - wd) * half).expand()
 
 
-def _field_image(model: Model, flavour: FlavourStructures, action: LocalFunctional, members: Sequence[str],
-                 inverse: Sequence[str], structure: Structure | None, part: int) -> LocalFunctional:
+def _field_image(
+    model: Model,
+    flavour: FlavourStructures,
+    action: LocalFunctional,
+    members: Sequence[str],
+    inverse: Sequence[str],
+    structure: Structure | None,
+    part: int,
+) -> LocalFunctional:
     """``O[M] = int (M Phi dS_0/dPhi + ...)``: every member ``Phi -> M Phi`` (``Phibar -> Phibar M`` for a leg that
     transforms like ``fbar``, :func:`~hepkit_renorm.flavour.flavour_role`), the ``inverse`` fields (sources,
     antighost, auxiliary field) ``-M``; ``structure is None``: ``M = 1`` (no flavour slot or one generation)."""
@@ -500,7 +552,7 @@ def field_directions(model: Model, action: LocalFunctional, *, order: int = 1) -
     for key, members in groups.items():
         inverse = [model.fields[n].source for n in members if model.fields[n].source is not None]
         if model.fields[members[0]].kind == "gauge":
-            inverse += partners.get(model.fields[members[0]].factor, [])   # rhotilde = rho + d omegabar scales as rho
+            inverse += partners.get(model.fields[members[0]].factor, [])  # rhotilde = rho + d omegabar scales as rho
         signed = tuple((n, 1) for n in members) + tuple((n, -1) for n in inverse)
         name = f"Z[{key}]"
         image = _field_image(model, flavour, action, members, inverse, None, 1)
@@ -558,14 +610,26 @@ def parameter_directions(model: Model, action: LocalFunctional, *, order: int = 
             for w in ws:
                 for part in (1, -1):
                     f = yukawa_direction(model, action, name, w, phase=part == -1)
-                    out.append(Direction(f"d[{name}]{{{'i ' if part == -1 else ''}{w}}}", "parameter", f, (),
-                                         f"d[{name}]", w, part))
+                    out.append(
+                        Direction(
+                            f"d[{name}]{{{'i ' if part == -1 else ''}{w}}}", "parameter", f, (), f"d[{name}]", w, part
+                        )
+                    )
         elif not par.real:
             for part in (1, -1):
                 f = yukawa_direction(model, action, name, phase=part == -1)
                 if not f.is_zero():
-                    out.append(Direction(f"d[{name}]{{{'i ' if part == -1 else ''}{name}}}", "parameter", f, (),
-                                         f"d[{name}]", None, part))
+                    out.append(
+                        Direction(
+                            f"d[{name}]{{{'i ' if part == -1 else ''}{name}}}",
+                            "parameter",
+                            f,
+                            (),
+                            f"d[{name}]",
+                            None,
+                            part,
+                        )
+                    )
     return out
 
 
@@ -621,8 +685,9 @@ def _structure_key(structure: Structure | None, fallback: str = "1") -> str:
     return fallback if structure is None or not structure.degree else str(structure)
 
 
-def constant_matrices(directions: Sequence[Direction], constants: Mapping[str, Polynomial]
-                      ) -> dict[str, dict[str, Polynomial]]:
+def constant_matrices(
+    directions: Sequence[Direction], constants: Mapping[str, Polynomial]
+) -> dict[str, dict[str, Polynomial]]:
     """:meth:`SingularResult.matrices` for given directions and their coefficients (``constants[direction.name]``:
     ``delta Z`` along ``M`` for a field direction, the real coefficient for a parameter direction)."""
     half = Fraction(1, 2)
@@ -640,13 +705,17 @@ def constant_matrices(directions: Sequence[Direction], constants: Mapping[str, P
         acc.setdefault(d.constant, {})
         poly = constants.get(d.name, {})
         w = d.structure
-        if d.kind == "parameter" and w is None and d.name != d.constant:     # complex scalar: delta y = c y
+        if d.kind == "parameter" and w is None and d.name != d.constant:  # complex scalar: delta y = c y
             fallback = d.constant[2:-1]
             add(d.constant, fallback, poly, (Fraction(1), Fraction(0)) if d.part == 1 else (Fraction(0), Fraction(1)))
         elif d.kind == "parameter" or w is None or w.conjugate() == w:
-            add(d.constant, _structure_key(w), poly, (Fraction(1), Fraction(0)) if d.part == 1 else
-                (Fraction(0), Fraction(1)))
-        else:                                   # (W + W^dag)/2 or i (W - W^dag)/2
+            add(
+                d.constant,
+                _structure_key(w),
+                poly,
+                (Fraction(1), Fraction(0)) if d.part == 1 else (Fraction(0), Fraction(1)),
+            )
+        else:  # (W + W^dag)/2 or i (W - W^dag)/2
             wd = w.conjugate()
             if d.part == 1:
                 add(d.constant, _structure_key(w), poly, (half, Fraction(0)))
@@ -681,13 +750,20 @@ def _scaled_constants(singular: SingularResult, prefix: str, factor: int) -> dic
     out = {}
     for name, per in singular.matrices().items():
         if name.startswith(prefix):
-            out[name[2:-1]] = {k: {e: ((c[0] * factor, c[1] * factor) if isinstance(c, tuple) else c * factor)
-                                   for e, c in poly.items()} for k, poly in per.items()}
+            out[name[2:-1]] = {
+                k: {
+                    e: ((c[0] * factor, c[1] * factor) if isinstance(c, tuple) else c * factor) for e, c in poly.items()
+                }
+                for k, poly in per.items()
+            }
     return out
 
 
-def _combine(ctx: OrderContext, elements: Sequence[BasisElement], coefficients: Mapping[str, Polynomial],
-             ) -> LocalFunctional:
+def _combine(
+    ctx: OrderContext,
+    elements: Sequence[BasisElement],
+    coefficients: Mapping[str, Polynomial],
+) -> LocalFunctional:
     total = Density(ctx.model.fields)
     for e in elements:
         poly = coefficients.get(e.name)
@@ -708,15 +784,16 @@ def _failing_classes(a, b, field_, layout) -> list[tuple[str, ...]]:
     bad, start = [], 0
     for cls, n in layout:
         try:
-            linalg.solve(a[start:start + n], b[start:start + n], field_)
+            linalg.solve(a[start : start + n], b[start : start + n], field_)
         except linalg.InconsistentSystemError:
             bad.append(cls)
         start += n
     return bad
 
 
-def match_singular(ctx: OrderContext, data: ClassData, *, dimensions: Sequence[int] = (6,),
-                   max_primes: int = 6) -> SingularResult:
+def match_singular(
+    ctx: OrderContext, data: ClassData, *, dimensions: Sequence[int] = (6,), max_primes: int = 6
+) -> SingularResult:
     """Match the ghost-number-0 poles onto the singular basis (module docstring)."""
     model, space = ctx.model, ctx.space
     sing = ctx.singular
@@ -754,7 +831,7 @@ def match_singular(ctx: OrderContext, data: ClassData, *, dimensions: Sequence[i
             if np.any(bq.at(point) @ cq.astype(object) % p):
                 raise MatchingError("the four-dimensional limit of the singular counterterm is not b-closed")
             qa = qm.at(point)
-            dirs = linalg.solve(qa, dm.at(point), field_)     # Q coordinates of the directions (columns)
+            dirs = linalg.solve(qa, dm.at(point), field_)  # Q coordinates of the directions (columns)
             if "closure_rank" not in info:
                 info["closure_rank"] = linalg.rank(bq.at(point), field_)
                 info["dir_rank"] = linalg.rank(dirs, field_)
@@ -763,13 +840,14 @@ def match_singular(ctx: OrderContext, data: ClassData, *, dimensions: Sequence[i
             try:
                 z = linalg.solve(dirs[:, ind], cq, field_)
             except linalg.InconsistentSystemError:
-                raise MatchingError("the four-dimensional limit is not spanned by the field and parameter "
-                                    "directions") from None
+                raise MatchingError(
+                    "the four-dimensional limit is not spanned by the field and parameter directions"
+                ) from None
             zz = np.zeros(len(directions), dtype=np.int64)
             zz[ind] = z
             for k, d in enumerate(directions):
                 if d.kind == "field":
-                    zz[k] = 2 * zz[k] % p          # delta Z = 2 x coefficient of O_Phi
+                    zz[k] = 2 * zz[k] % p  # delta Z = 2 x coefficient of O_Phi
             return np.concatenate([c, zz])
 
         return evaluate
@@ -786,8 +864,18 @@ def match_singular(ctx: OrderContext, data: ClassData, *, dimensions: Sequence[i
         if coeffs[e.name]:
             image = LocalFunctional.integrate(ctx.brst.b_d(e.functional))
             closed[e.name] = (coeffs[e.name], is_zero(model, image, dimensions=(4, 6, 8)))
-    return SingularResult(ctx, elements, coeffs, four, constants, closed, directions, int(info["closure_rank"]),
-                          sum(n for _, n in layout), unmatched)
+    return SingularResult(
+        ctx,
+        elements,
+        coeffs,
+        four,
+        constants,
+        closed,
+        directions,
+        int(info["closure_rank"]),
+        sum(n for _, n in layout),
+        unmatched,
+    )
 
 
 # ---------------------------------------------------------------------------------------------- pole identity
@@ -806,9 +894,16 @@ class PoleIdentity:
         return not self.failed
 
 
-def pole_identity(ctx: OrderContext, singular: SingularResult, data: ClassData, *, dimension: int = 6,
-                  samples: int = 2, points: int = 2, classes: Sequence[tuple[str, ...]] | None = None
-                  ) -> PoleIdentity:
+def pole_identity(
+    ctx: OrderContext,
+    singular: SingularResult,
+    data: ClassData,
+    *,
+    dimension: int = 6,
+    samples: int = 2,
+    points: int = 2,
+    classes: Sequence[tuple[str, ...]] | None = None,
+) -> PoleIdentity:
     """The pole identity of sec:m-oneloop: the ghost-number-1 poles equal ``-V_{b_d C}``."""
     field_ = default_field()
     fp = ctx.fingerprinter(field_, dimension)
@@ -822,12 +917,11 @@ def pole_identity(ctx: OrderContext, singular: SingularResult, data: ClassData, 
     failed: set[tuple[str, ...]] = set()
     p = field_.p
     for pt in pts:
-        c = np.array([evaluate_polynomial(singular.coefficients[e.name], pt, field_) for e in elements],
-                     dtype=object)
+        c = np.array([evaluate_polynomial(singular.coefficients[e.name], pt, field_) for e in elements], dtype=object)
         total = (V.at(pt).astype(object) @ c + R.at(pt)[:, 0].astype(object)) % p if elements else R.at(pt)[:, 0]
         start = 0
-        for (c_, smp) in blocks:
-            if np.any(np.asarray(total[start:start + smp.n], dtype=object) % p):
+        for c_, smp in blocks:
+            if np.any(np.asarray(total[start : start + smp.n], dtype=object) % p):
                 failed.add(c_)
             start += smp.n
     return PoleIdentity(cls, sorted(failed, key=lambda c: cls.index(c)), dimension, len(pts))
@@ -897,13 +991,17 @@ def _closure_rows(ctx: OrderContext, fp: Fingerprinter, full: bool):
     for img in images:
         for c in img.leg_classes():
             touching[c] = touching.get(c, 0) + 1
-    counts = [(c.fields, min(ctx.n_structures(c), touching[c.fields]) + ctx.margin if full else 2)
-              for c in leg_classes(ctx.model, 2) if c.fields in touching]
+    counts = [
+        (c.fields, min(ctx.n_structures(c), touching[c.fields]) + ctx.margin if full else 2)
+        for c in leg_classes(ctx.model, 2)
+        if c.fields in touching
+    ]
     return ctx.rows(fp, images, ctx.blocks(fp, counts, salt=29))
 
 
-def match_breaking(ctx: OrderContext, data: ClassData, *, cohomology: bool = False,
-                   reconstruct_coordinates: bool = False) -> BreakingResult:
+def match_breaking(
+    ctx: OrderContext, data: ClassData, *, cohomology: bool = False, reconstruct_coordinates: bool = False
+) -> BreakingResult:
     """``X_l`` in the basis ``N``, the consistency condition ``b X = 0`` and the anomaly analysis (module
     docstring) at a random analysis point over the default prime.
 
@@ -923,25 +1021,27 @@ def match_breaking(ctx: OrderContext, data: ClassData, *, cohomology: bool = Fal
     bn = _closure_rows(ctx, fp, cohomology).at(point)
     closed = not np.any(bn.astype(object) @ x.astype(object) % p)
     qimages = ctx.cached(("bQ",), lambda: [LocalFunctional.integrate(ctx.brst.b(e.functional)) for e in Q])
-    bq = linalg.solve(nm.at(point), ctx.rows(fp, qimages, blocks).at(point), field_).T    # rows: b Q_alpha
+    bq = linalg.solve(nm.at(point), ctx.rows(fp, qimages, blocks).at(point), field_).T  # rows: b Q_alpha
     rank_q = linalg.rank(bq, field_)
     eye = np.eye(len(N), dtype=np.int64)
     piv = linalg.independent_columns(np.concatenate([bq, eye]).T, field_)
     comp = [k - bq.shape[0] for k in piv if k >= bq.shape[0]]
     basis = np.concatenate([bq, eye[comp]])
     ya = linalg.solve(basis.T, x, field_)
-    a = np.asarray(ya[bq.shape[0]:], dtype=np.int64)
+    a = np.asarray(ya[bq.shape[0] :], dtype=np.int64)
     dim = None
     if cohomology:
         dim = linalg.nullspace(bn, field_).shape[0] - rank_q
     anomaly = AnomalyReport([N.elements[k].name for k in comp], a, field_, point, rank_q, dim)
     polys = None
     if reconstruct_coordinates:
+
         def prepare(f: PrimeField, i_sign: int):
             fpp = ctx.fingerprinter(f, 4, i_sign)
             bl, nmm, xrr = _breaking_rows(ctx, data, fpp)
             lay = [(c, s.n) for c, s in bl]
             return lambda pt: _solve_point(nmm.at(pt), xrr.at(pt), f, lay, "breaking")[:, 0]
+
         supports = [ctx.support(e.functional) for e in N.elements]
         res = reconstruct(prepare, supports, ctx.space, complex_values=True, seed=ctx.seed)
         polys = {e.name: res[k] for k, e in enumerate(N.elements)}
@@ -964,16 +1064,20 @@ class RemainderResult:
         return _combine(self.context, self.elements, self.coefficients)
 
 
-def evanescent_basis(ctx: OrderContext, classes: Sequence[tuple[str, ...]], dimensions: Sequence[int] = (6, 8)
-                     ) -> list[BasisElement]:
+def evanescent_basis(
+    ctx: OrderContext, classes: Sequence[tuple[str, ...]], dimensions: Sequence[int] = (6, 8)
+) -> list[BasisElement]:
     """Independent evanescent local monomials of the given classes (complete hatted basis: hatted derivatives and
     hatted field components, :func:`hepkit_renorm.bases.candidates` with ``hats`` and ``hatted_fields``), reduced
     by the exact rank of fingerprints in ``dimensions`` jointly."""
     from .bases import _Reducer, candidates
 
     model = ctx.model
-    info = {c.fields: c for g in sorted({sum(model.fields[n].ghost_number for n in cls) for cls in classes})
-            for c in leg_classes(model, g)}
+    info = {
+        c.fields: c
+        for g in sorted({sum(model.fields[n].ghost_number for n in cls) for cls in classes})
+        for c in leg_classes(model, g)
+    }
     out: list[BasisElement] = []
     for cls in classes:
         lc = info[tuple(cls)]
@@ -988,14 +1092,29 @@ def evanescent_basis(ctx: OrderContext, classes: Sequence[tuple[str, ...]], dime
         reducer = _Reducer([(fp, fp.samples(list(cls), n, salt=41)) for fp in fps])
         for degree, f in cands:
             if reducer.offer(f):
-                out.append(BasisElement(f"R{len(out) + 1}[{' '.join(cls)}]", f, tuple(cls), (tuple(cls),), degree,
-                                        "evanescent", str(f.expr)))
+                out.append(
+                    BasisElement(
+                        f"R{len(out) + 1}[{' '.join(cls)}]",
+                        f,
+                        tuple(cls),
+                        (tuple(cls),),
+                        degree,
+                        "evanescent",
+                        str(f.expr),
+                    )
+                )
     return out
 
 
-def match_remainder(ctx: OrderContext, data: ClassData, restoring_functional: LocalFunctional,
-                    classes: Sequence[tuple[str, ...]], *, dimensions: Sequence[int] = (6, 8),
-                    max_primes: int = 6) -> RemainderResult:
+def match_remainder(
+    ctx: OrderContext,
+    data: ClassData,
+    restoring_functional: LocalFunctional,
+    classes: Sequence[tuple[str, ...]],
+    *,
+    dimensions: Sequence[int] = (6, 8),
+    max_primes: int = 6,
+) -> RemainderResult:
     """The evanescent part of the ``eta/eps`` coefficients of the ghost-number-1 classes (eq:m-LP):
     ``Evan[sum N_1] = sum N_1 - V_{X_l}`` in ``D > 4`` on full spinors, with ``X_l = -b DeltaS^(l)`` from the
     restoring counterterm (``restoring_functional``, four-dimensional), matched onto :func:`evanescent_basis`. The

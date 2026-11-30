@@ -135,11 +135,13 @@ class GraphVertex:
         object.__setattr__(self, "dimension", Fraction(self.dimension))
 
     @classmethod
-    def from_rule(cls, rule: VertexRule, ends: Sequence[End], *, dimension: int | Fraction = 4, order: int = 0,
-                  origin: str = "") -> GraphVertex:
+    def from_rule(
+        cls, rule: VertexRule, ends: Sequence[End], *, dimension: int | Fraction = 4, order: int = 0, origin: str = ""
+    ) -> GraphVertex:
         """The vertex of a :class:`~hepkit_renorm.rules.VertexRule` (its legs, value and outgoing momenta)."""
-        return cls(tuple(rule.legs), rule.value, tuple(ends), frozenset(rule.outgoing), Fraction(dimension), order,
-                   origin)
+        return cls(
+            tuple(rule.legs), rule.value, tuple(ends), frozenset(rule.outgoing), Fraction(dimension), order, origin
+        )
 
     @property
     def fields(self) -> tuple[str, ...]:
@@ -157,8 +159,11 @@ class GraphPropagator:
     denominators: tuple[tuple[Expression, int], ...]
 
     @classmethod
-    def from_rule(cls, propagator: Propagator, substitutions: Mapping[Expression, Expression] | None = None,
-                  ) -> GraphPropagator:
+    def from_rule(
+        cls,
+        propagator: Propagator,
+        substitutions: Mapping[Expression, Expression] | None = None,
+    ) -> GraphPropagator:
         """Split a :class:`~hepkit_renorm.rules.Propagator` into numerator and denominators.
 
         ``substitutions`` (symbol -> value) are applied first, e.g. ``{model.gauge_fixing.xi: 1}`` for the Feynman
@@ -181,7 +186,7 @@ def split_denominators(value: Expression) -> tuple[Expression, tuple[tuple[Expre
     k = PROPAGATOR_MOMENTUM
     v = value.replace(tn.spbar(k, k), _K2 - tn.sphat(k, k)).replace(tn.sp(k, k), _K2).together()
     num, den_factors = Expression.num(1), []
-    for f in (list(v) if v.get_type() == AtomType.Mul else [v]):
+    for f in list(v) if v.get_type() == AtomType.Mul else [v]:
         if f.get_type() == AtomType.Pow:
             base, ex = list(f)
             if ex.get_type() == AtomType.Num and ex.to_canonical_string().startswith("-"):
@@ -195,7 +200,7 @@ def split_denominators(value: Expression) -> tuple[Expression, tuple[tuple[Expre
         if tn.contains_head(base, tn.sphat) or tn.contains_head(base, tn.spbar) or tn.contains_head(base, tn.p):
             raise NotImplementedError(f"denominator {base} is not a function of the full k^2")
         fac = base.factor()
-        for f in (list(fac) if fac.get_type() == AtomType.Mul else [fac]):
+        for f in list(fac) if fac.get_type() == AtomType.Mul else [fac]:
             if f.get_type() == AtomType.Pow and list(f)[1].get_type() == AtomType.Num:
                 b, ex = list(f)
                 pieces.append((b, power * int(ex.to_canonical_string())))
@@ -204,13 +209,13 @@ def split_denominators(value: Expression) -> tuple[Expression, tuple[tuple[Expre
     for base, power in pieces:
         coeffs = {str(c[0]): c[1] for c in base.expand().coefficient_list(_K2)}
         if set(coeffs) == {"1"}:
-            const = const * base ** power
+            const = const * base**power
             continue
         if set(coeffs) - {"1", str(_K2)} or str(_K2) not in coeffs:
             raise NotImplementedError(f"denominator factor {base} is not linear in k^2")
         lead = coeffs[str(_K2)]
         mass2 = (-coeffs.get("1", Expression.num(0)) / lead).expand()
-        const = const * lead ** power
+        const = const * lead**power
         dens.append((mass2, power))
     numerator = (num / const).replace(_K2, tn.sp(k, k)).expand()
     return numerator, tuple(dens)
@@ -238,8 +243,10 @@ class GraphRecord:
                     if not 0 <= end.leg < len(self.legs):
                         raise ValueError(f"external leg {end.leg} does not exist")
                     if self.legs[end.leg].field != vert.legs[j].field:
-                        raise ValueError(f"vertex {v} leg {j}: field {vert.legs[j].field} joined to external "
-                                         f"{self.legs[end.leg].field}")
+                        raise ValueError(
+                            f"vertex {v} leg {j}: field {vert.legs[j].field} joined to external "
+                            f"{self.legs[end.leg].field}"
+                        )
                 else:
                     if not 0 <= end.propagator < len(self.propagators) or end.side not in (0, 1):
                         raise ValueError(f"{end} does not exist")
@@ -248,8 +255,9 @@ class GraphRecord:
                         raise ValueError(f"vertex {v} leg {j}: field {vert.legs[j].field} joined to a {want} end")
                 seen[end] = (v, j)
         missing = [ExternalEnd(j) for j in range(len(self.legs)) if ExternalEnd(j) not in seen]
-        missing += [PropagatorEnd(e, s) for e in range(len(self.propagators)) for s in (0, 1)
-                    if PropagatorEnd(e, s) not in seen]
+        missing += [
+            PropagatorEnd(e, s) for e in range(len(self.propagators)) for s in (0, 1) if PropagatorEnd(e, s) not in seen
+        ]
         if missing:
             raise ValueError(f"unjoined ends {missing}")
         object.__setattr__(self, "_attachment", seen)
@@ -311,7 +319,9 @@ class GraphRecord:
             mom[e_up] = {n: -c / up_sign for n, c in total.items() if c}
         return tuple(dict(sorted(mom[e].items())) for e in range(len(self.propagators)))
 
-    def leg_momentum(self, vertex: int, position: int, routing: Sequence[Momentum] | None = None) -> dict[int, Fraction]:
+    def leg_momentum(
+        self, vertex: int, position: int, routing: Sequence[Momentum] | None = None
+    ) -> dict[int, Fraction]:
         """The incoming momentum of a vertex leg."""
         end = self.vertices[vertex].ends[position]
         if isinstance(end, ExternalEnd):
@@ -327,8 +337,9 @@ class GraphRecord:
         for vert in self.vertices:
             for leg, end in zip(vert.legs, vert.ends):
                 if table.odd(leg.field):
-                    seq.append(("theta", end.leg) if isinstance(end, ExternalEnd) else ("end", end.propagator,
-                                                                                         end.side))
+                    seq.append(
+                        ("theta", end.leg) if isinstance(end, ExternalEnd) else ("end", end.propagator, end.side)
+                    )
         target: list[tuple] = []
         for e, prop in enumerate(self.propagators):
             odd = [table.odd(f) for f in prop.fields]
@@ -435,21 +446,36 @@ def flavour_pieces(graph: GraphRecord, model: Model) -> list[FlavourPiece]:
         mapping = {}
         for leg, end in zip(vert.legs, vert.ends):
             if _flavoured(table, leg.field):
-                target = (graph.legs[end.leg].labels[-1] if isinstance(end, ExternalEnd)
-                          else end_label(end.propagator, end.side))
+                target = (
+                    graph.legs[end.leg].labels[-1]
+                    if isinstance(end, ExternalEnd)
+                    else end_label(end.propagator, end.side)
+                )
                 mapping[leg.labels[-1].to_canonical_string()] = target
         legs = tuple(_blind_leg(table, leg) for leg in vert.legs)
-        vertex_choices.append([(renamed(flav, mapping), GraphVertex(legs, rest, vert.ends, vert.outgoing,
-                                                                    vert.dimension, vert.order, vert.origin))
-                               for flav, rest in _flavour_terms(vert.value)])
+        vertex_choices.append(
+            [
+                (
+                    renamed(flav, mapping),
+                    GraphVertex(legs, rest, vert.ends, vert.outgoing, vert.dimension, vert.order, vert.origin),
+                )
+                for flav, rest in _flavour_terms(vert.value)
+            ]
+        )
     propagator_choices = []
     for e, prop in enumerate(graph.propagators):
-        mapping = {prop.labels[side][-1].to_canonical_string(): end_label(e, side)
-                   for side in (0, 1) if _flavoured(table, prop.fields[side])}
+        mapping = {
+            prop.labels[side][-1].to_canonical_string(): end_label(e, side)
+            for side in (0, 1)
+            if _flavoured(table, prop.fields[side])
+        }
         labels = tuple(labs[:-1] if _flavoured(table, f) else labs for f, labs in zip(prop.fields, prop.labels))
-        propagator_choices.append([(renamed(flav, mapping), GraphPropagator(prop.fields, labels, rest,
-                                                                            prop.denominators))
-                                   for flav, rest in _flavour_terms(prop.numerator)])
+        propagator_choices.append(
+            [
+                (renamed(flav, mapping), GraphPropagator(prop.fields, labels, rest, prop.denominators))
+                for flav, rest in _flavour_terms(prop.numerator)
+            ]
+        )
     roles = [flavour_role(model, leg.field) for leg in graph.legs]
     starts = [leg.labels[-1] for leg, r in zip(graph.legs, roles) if r == "start"]
     ends = [leg.labels[-1] for leg, r in zip(graph.legs, roles) if r == "end"]
@@ -461,7 +487,13 @@ def flavour_pieces(graph: GraphRecord, model: Model) -> list[FlavourPiece]:
             for flav, _ in vs + ps:
                 factor = factor * flav
             structure, loops = algebra.structure(factor, starts, ends)
-            blind = GraphRecord(blind_legs, tuple(v for _, v in vs), tuple(p for _, p in ps), graph.symmetry_factor,
-                                graph.name, graph.tags)
+            blind = GraphRecord(
+                blind_legs,
+                tuple(v for _, v in vs),
+                tuple(p for _, p in ps),
+                graph.symmetry_factor,
+                graph.name,
+                graph.tags,
+            )
             out.append(FlavourPiece(structure, loops, blind))
     return out

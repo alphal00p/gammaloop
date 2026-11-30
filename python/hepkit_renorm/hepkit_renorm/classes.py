@@ -176,7 +176,7 @@ def _su_torus(n: int) -> _Torus:
     weyl = _one(n - 1)
     for i, j in itertools.combinations(range(n), 2):
         root = [0] * n
-        root[i], root[j] = -1, 1                      # e^{-alpha}, alpha = e_i - e_j > 0
+        root[i], root[j] = -1, 1  # e^{-alpha}, alpha = e_i - e_j > 0
         weyl = _mul(weyl, {(0,) * (n - 1): 1, _su_weight(n, root): -1})
     return _Torus(n - 1, weyl)
 
@@ -211,8 +211,7 @@ _FLIP = {"L": "R", "R": "L"}
 # ---------------------------------------------------------------------------------------------- per-field data
 def brst_dimension(model: Model) -> Fraction:
     """``dim s`` from the source terms: ``4 - dim X^* - dim X``, the same for every pair (checked)."""
-    values = {4 - fi.dimension - model.fields[fi.source_of].dimension
-              for fi in model.fields.values() if fi.is_source}
+    values = {4 - fi.dimension - model.fields[fi.source_of].dimension for fi in model.fields.values() if fi.is_source}
     if len(values) != 1:
         raise ValueError(f"inconsistent dimensions of the BRST sources: dim s in {sorted(values)}")
     return Fraction(values.pop())
@@ -340,7 +339,7 @@ def _momentum_series(cycles: Sequence[tuple[Laurent, int]], max_degree: int) -> 
     """Coefficients ``t^0 .. t^max_degree`` of ``det(1 - t g | V) prod_c chi_c(g^l) / det(1 - t^l g^l | V)``."""
     series = [_one(2)] + [{} for _ in range(max_degree)]
 
-    def times(poly: Sequence[tuple[int, Laurent]]) -> None:   # multiply by sum_j t^{deg_j} c_j (truncated)
+    def times(poly: Sequence[tuple[int, Laurent]]) -> None:  # multiply by sum_j t^{deg_j} c_j (truncated)
         nonlocal series
         new = [{} for _ in range(max_degree + 1)]
         for k, s in enumerate(series):
@@ -386,8 +385,9 @@ def structure_counts(model: Model, fields: Sequence[str], max_degree: int, *, ph
                 sign *= (-1) ** sum(length - 1 for length in parts)
         rigid = 1
         for f in factors:
-            rigid *= _cycle_trace(_torus(f), [(group[(n, f.name)], length)
-                                              for n, parts in zip(names, cycle_types) for length in parts])
+            rigid *= _cycle_trace(
+                _torus(f), [(group[(n, f.name)], length) for n, parts in zip(names, cycle_types) for length in parts]
+            )
             if not rigid:
                 break
         if not rigid:
@@ -481,8 +481,14 @@ def _multisets(model: Model, names: Sequence[str], bound: Fraction) -> Iterable[
     return rec(0, Fraction(bound), ())
 
 
-def leg_classes(model: Model, ghost_number: int, *, bound: Fraction | int | None = None, physical: bool = True,
-                fields: Sequence[str] | None = None) -> list[LegClass]:
+def leg_classes(
+    model: Model,
+    ghost_number: int,
+    *,
+    bound: Fraction | int | None = None,
+    physical: bool = True,
+    fields: Sequence[str] | None = None,
+) -> list[LegClass]:
     """All leg classes of ghost number ``ghost_number`` with ``sum dim <= bound`` (default
     :func:`dimension_bound`) that admit a non-vanishing, Lorentz-invariant, rigidly invariant local monomial (with
     flavour: and a flavour structure, :func:`flavour_admissible`).
@@ -501,8 +507,9 @@ def leg_classes(model: Model, ghost_number: int, *, bound: Fraction | int | None
         counts = structure_counts(model, legs, floor(bound - dimension), physical=physical)
         if not any(counts):
             continue
-        out.append(LegClass(legs, ghost_number, dimension, bound, counts, kind_signature(model, legs),
-                            sector(model, legs)))
+        out.append(
+            LegClass(legs, ghost_number, dimension, bound, counts, kind_signature(model, legs), sector(model, legs))
+        )
     order = model.fields.order
     return sorted(out, key=lambda c: (len(c.fields), [order(n) for n in c.fields]))
 

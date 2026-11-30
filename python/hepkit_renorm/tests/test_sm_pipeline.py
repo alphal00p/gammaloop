@@ -26,8 +26,17 @@ from hepkit_renorm.store import tree_store
 
 pytestmark = pytest.mark.slow
 
-POINT = {"g_s": Fraction(2), "g": Fraction(3, 2), "gp": Fraction(1, 2), "y_u": Fraction(5, 4), "y_d": Fraction(3, 4),
-         "y_e": Fraction(2), "lambda": Fraction(3, 2), "m2": Fraction(1, 4), "xi": Fraction(1)}
+POINT = {
+    "g_s": Fraction(2),
+    "g": Fraction(3, 2),
+    "gp": Fraction(1, 2),
+    "y_u": Fraction(5, 4),
+    "y_d": Fraction(3, 4),
+    "y_e": Fraction(2),
+    "lambda": Fraction(3, 2),
+    "m2": Fraction(1, 4),
+    "xi": Fraction(1),
+}
 POLES = [("G", "G"), ("W", "W"), ("B", "B"), ("Q", "Qbar"), ("H", "Hdag")]
 GHOST = [("G", "gh_G"), ("W", "gh_W"), ("B", "gh_B"), ("gh_G", "Q", "Qbar"), ("gh_W", "L", "Lbar")]
 

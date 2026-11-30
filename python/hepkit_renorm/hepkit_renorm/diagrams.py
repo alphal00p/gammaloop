@@ -139,13 +139,24 @@ def store_families(model: Model, store: OrderStore, order: int, bookkeeping: str
             functional = entry.coefficient(k)
             g = _ghost_number(model.fields, functional)
             name = entry.name if entry.powers == (0,) else f"{entry.name}[eps^{k}]"
-            out.append(VertexFamily(name, _entry_rules(entry, functional, model), dimension_bound(model, g),
-                                    entry.loop_order, k, entry.role == Role.BREAKING))
+            out.append(
+                VertexFamily(
+                    name,
+                    _entry_rules(entry, functional, model),
+                    dimension_bound(model, g),
+                    entry.loop_order,
+                    k,
+                    entry.role == Role.BREAKING,
+                )
+            )
     return out
 
 
-def graph_propagators(model: Model, store: OrderStore, substitutions: Mapping[Expression, Expression] | None = None,
-                      ) -> dict[tuple[str, str], GraphPropagator]:
+def graph_propagators(
+    model: Model,
+    store: OrderStore,
+    substitutions: Mapping[Expression, Expression] | None = None,
+) -> dict[tuple[str, str], GraphPropagator]:
     """The propagators of the tree action of the store, split for the back-ends; ``substitutions`` default to the
     Feynman gauge ``{xi: 1}``."""
     subs = {model.gauge_fixing.xi: Expression.num(1)} if substitutions is None else substitutions
@@ -223,9 +234,18 @@ def line_fields(a: str, b: str, keys: Iterable[tuple[str, str]]) -> tuple[bool, 
 
 
 class _Search:
-    def __init__(self, table: FieldTable, legs: Sequence[str], families: Sequence[VertexFamily],
-                 propagators: Iterable[tuple[str, str]], order: int, insertions: int | None, min_loops: int,
-                 loops: int | None, one_particle_irreducible: bool) -> None:
+    def __init__(
+        self,
+        table: FieldTable,
+        legs: Sequence[str],
+        families: Sequence[VertexFamily],
+        propagators: Iterable[tuple[str, str]],
+        order: int,
+        insertions: int | None,
+        min_loops: int,
+        loops: int | None,
+        one_particle_irreducible: bool,
+    ) -> None:
         self.table = table
         self.legs = tuple(legs)
         self.families = tuple(families)
@@ -375,8 +395,9 @@ class _Search:
         if self.insertions is not None and n_ins != self.insertions:
             return
         ends = [(a[0], b[0]) for a, b in self.lines]
-        if not _connected(nv, ends) or (self.opi and not all(_connected(nv, ends[:e] + ends[e + 1:])
-                                                             for e in range(ne))):
+        if not _connected(nv, ends) or (
+            self.opi and not all(_connected(nv, ends[:e] + ends[e + 1 :]) for e in range(ne))
+        ):
             return
         lines = []
         for a, b in self.lines:
@@ -436,6 +457,7 @@ def _relabellings(labels: Sequence[tuple]) -> tuple[list[int], Iterable[dict[int
         for choice in itertools.product(*(itertools.permutations(b) for b in blocks)):
             order = [v for block in choice for v in block]
             yield {old: n for n, old in enumerate(order)}
+
     return base, gen()
 
 
@@ -452,8 +474,11 @@ def _canonical(vertices, externals, lines) -> tuple[tuple, list[int]]:
     return best, order
 
 
-def topology_key(vertices: Sequence[tuple[int, tuple[str, ...]]], externals: Sequence[Slot],
-                 lines: Sequence[tuple[Slot, Slot, tuple[str, str]]]) -> tuple:
+def topology_key(
+    vertices: Sequence[tuple[int, tuple[str, ...]]],
+    externals: Sequence[Slot],
+    lines: Sequence[tuple[Slot, Slot, tuple[str, str]]],
+) -> tuple:
     """The canonical key (module docstring) of a graph given by its vertices ``(family index, leg class)``, the
     slots of the external legs and its lines ``(X slot, Y slot, (X, Y))``; equal keys iff isomorphic graphs."""
     return _canonical(list(vertices), list(externals), list(lines))[0]
@@ -499,6 +524,7 @@ def _slot_maps(top: Topology, perm: Mapping[int, int]) -> list[dict[Slot, Slot]]
                 extend(i + 1)
                 used.discard(c)
                 del smap[(v, j)]
+
     extend(0)
     return out
 
@@ -515,16 +541,23 @@ def _odd_parity(top: Topology, table: FieldTable, smap: Mapping[Slot, Slot]) -> 
     return -1 if inv % 2 else 1
 
 
-def enumerate_graphs(model: Model, legs: Sequence[str], families: Sequence[VertexFamily],
-                     propagators: Iterable[tuple[str, str]], *, order: int = 1, insertions: int | None = 0,
-                     min_loops: int = 1, loops: int | None = None, one_particle_irreducible: bool = True,
-                     ) -> Enumeration:
+def enumerate_graphs(
+    model: Model,
+    legs: Sequence[str],
+    families: Sequence[VertexFamily],
+    propagators: Iterable[tuple[str, str]],
+    *,
+    order: int = 1,
+    insertions: int | None = 0,
+    min_loops: int = 1,
+    loops: int | None = None,
+    one_particle_irreducible: bool = True,
+) -> Enumeration:
     """All graphs of the leg class ``legs`` (module docstring), deterministic order (by canonical key);
     ``loops`` restricts the loop number to one value (e.g. the one-loop graphs with counterterm insertions at
     ``order = 2``)."""
     table = model.fields
-    search = _Search(table, legs, families, propagators, order, insertions, min_loops, loops,
-                     one_particle_irreducible)
+    search = _Search(table, legs, families, propagators, order, insertions, min_loops, loops, one_particle_irreducible)
     search.run()
     out = Enumeration(tuple(legs), tuple(families))
     for key in sorted(search.found, key=repr):
@@ -540,8 +573,13 @@ def enumerate_graphs(model: Model, legs: Sequence[str], families: Sequence[Verte
     return out
 
 
-def record(top: Topology, families: Sequence[VertexFamily], model: Model,
-           propagators: Mapping[tuple[str, str], GraphPropagator], name: str = "") -> GraphRecord:
+def record(
+    top: Topology,
+    families: Sequence[VertexFamily],
+    model: Model,
+    propagators: Mapping[tuple[str, str], GraphPropagator],
+    name: str = "",
+) -> GraphRecord:
     """The :class:`~hepkit_renorm.graphs.GraphRecord` of a topology: vertices in topology order with their rules,
     propagators in line order, the symmetry factor; the Wick sign is derived by the record."""
     ends: dict[Slot, object] = {}
@@ -555,7 +593,19 @@ def record(top: Topology, families: Sequence[VertexFamily], model: Model,
     verts = []
     for v, (fi, cls) in enumerate(top.vertices):
         fam = families[fi]
-        verts.append(GraphVertex.from_rule(fam.rules[cls], [ends[(v, j)] for j in range(len(cls))],
-                                           dimension=fam.dimension, order=fam.loop_order, origin=fam.name))
-    return GraphRecord(tuple(standard_legs(model.fields, top.legs)), tuple(verts), tuple(props),
-                       symmetry_factor=top.symmetry_factor, name=name or top.describe(families))
+        verts.append(
+            GraphVertex.from_rule(
+                fam.rules[cls],
+                [ends[(v, j)] for j in range(len(cls))],
+                dimension=fam.dimension,
+                order=fam.loop_order,
+                origin=fam.name,
+            )
+        )
+    return GraphRecord(
+        tuple(standard_legs(model.fields, top.legs)),
+        tuple(verts),
+        tuple(props),
+        symmetry_factor=top.symmetry_factor,
+        name=name or top.describe(families),
+    )

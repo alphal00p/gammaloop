@@ -129,9 +129,15 @@ def _numerator_matches(rule: Mapping, lorentz: Mapping[str, str], numerator: str
     return (Expression.parse(numerator) - expected).expand() == Expression.num(0)
 
 
-def _topology(diagram, written: WrittenModel, model: Model, fields: Sequence[str],
-              families: Sequence[VertexFamily], keys: set[tuple[str, str]], index: Mapping[int, int],
-              ) -> tuple[Topology, bool]:
+def _topology(
+    diagram,
+    written: WrittenModel,
+    model: Model,
+    fields: Sequence[str],
+    families: Sequence[VertexFamily],
+    keys: set[tuple[str, str]],
+    index: Mapping[int, int],
+) -> tuple[Topology, bool]:
     """The multiplet-level topology of a generated diagram with the generator's slot assignment (symmetry factor
     not computed), and whether the slots of every Grassmann-odd particle are determined (equal odd particles at a
     vertex: by :func:`_numerator_matches`)."""
@@ -160,14 +166,13 @@ def _topology(diagram, written: WrittenModel, model: Model, fields: Sequence[str
             assign.update(zip(slots, hs))
             if len(hs) > 1 and model.fields[rmap.particles[particle].field].odd:
                 ambiguous.append((slots, hs))
-        if ambiguous:   # equal odd particles: the slot order that reproduces the numerator (even ones: any)
+        if ambiguous:  # equal odd particles: the slot order that reproduces the numerator (even ones: any)
             found = []
             for perms in itertools.product(*(itertools.permutations(hs) for _, hs in ambiguous)):
                 trial = dict(assign)
                 for (slots, _), perm in zip(ambiguous, perms):
                     trial.update(zip(slots, perm))
-                if _numerator_matches(rules[v.interaction], lorentz, v.numerator,
-                                      {k: h.id for k, h in trial.items()}):
+                if _numerator_matches(rules[v.interaction], lorentz, v.numerator, {k: h.id for k, h in trial.items()}):
                     found.append(trial)
             if len(found) == 1:
                 assign = found[0]
@@ -187,7 +192,7 @@ def _topology(diagram, written: WrittenModel, model: Model, fields: Sequence[str
         lines.append((a, b, xy) if a_is_x else (b, a, xy))
     exts = [externals[k] for k in range(len(externals))]
     key, canonical = _canonical(vertices, exts, lines)
-    new = {old: n for n, old in enumerate(canonical)}       # vertices in the canonical order, as the enumeration
+    new = {old: n for n, old in enumerate(canonical)}  # vertices in the canonical order, as the enumeration
     verts = tuple(vertices[old] for old in canonical)
     exts = tuple((new[v], j) for v, j in exts)
     lines = tuple(sorted(((new[a[0]], a[1]), (new[b[0]], b[1]), xy) for a, b, xy in lines))
@@ -195,27 +200,47 @@ def _topology(diagram, written: WrittenModel, model: Model, fields: Sequence[str
     return Topology(tuple(fields), verts, exts, lines, key, Fraction(1), diagram.loop_count, order, power), determined
 
 
-def generation_options(written: WrittenModel, model: Model, fields: Sequence[str], *, loops: int = 1,
-                       order: int | None = None, insertions: int = 0) -> dict:
+def generation_options(
+    written: WrittenModel,
+    model: Model,
+    fields: Sequence[str],
+    *,
+    loops: int = 1,
+    order: int | None = None,
+    insertions: int = 0,
+) -> dict:
     """The HepKIT generation options of a class (module docstring): the declared semantics for a model in format
     version 2, today's workarounds for a v1 file (the filter of internal sources is added by
     :func:`generated_keys`). ``order`` (default ``loops``) is the total loop order."""
     common = {"loops": loops, "self_energy": None, "tadpoles": None, "zero_snails": None, "progress": None}
     ct = (loops if order is None else order) - loops
     if written.data.get("schema_version") == 2:
-        return {**common, "total_loop_order": loops + ct, "role_counts": {"breaking": (insertions, insertions)},
-                "lorentz_spaces": "split", "grassmann_signs": "wick"}
+        return {
+            **common,
+            "total_loop_order": loops + ct,
+            "role_counts": {"breaking": (insertions, insertions)},
+            "lorentz_spaces": "split",
+            "grassmann_signs": "wick",
+        }
     orders = written.options.orders
-    coupling_orders = {orders.breaking: insertions,
-                       orders.source: sum(1 for f in fields if model.fields[f].is_source)}
+    coupling_orders = {orders.breaking: insertions, orders.source: sum(1 for f in fields if model.fields[f].is_source)}
     if orders.loop in written.reverse_map.orders:
         coupling_orders[orders.loop] = ct
     return {**common, "coupling_orders": coupling_orders, "max_vertices": 2 * loops - 2 + len(fields) + ct}
 
 
-def generated_keys(written: WrittenModel, model: Model, fields: Sequence[str], families: Sequence[VertexFamily],
-                   propagators: Iterable[tuple[str, str]], *, loops: int = 1, order: int | None = None,
-                   insertions: int = 0, tuples: Sequence[Sequence[str]] | None = None) -> dict[tuple, list[Generated]]:
+def generated_keys(
+    written: WrittenModel,
+    model: Model,
+    fields: Sequence[str],
+    families: Sequence[VertexFamily],
+    propagators: Iterable[tuple[str, str]],
+    *,
+    loops: int = 1,
+    order: int | None = None,
+    insertions: int = 0,
+    tuples: Sequence[Sequence[str]] | None = None,
+) -> dict[tuple, list[Generated]]:
     """The canonical keys of the multiplet-level graphs generated by HepKIT for a class (module docstring), each
     with its component diagrams. ``order`` (default ``loops``) is the total order ``l``: the counterterm vertices
     carry ``l - loops`` units of the written loop order (``CT``). ``tuples`` defaults to :func:`component_tuples`."""
@@ -236,7 +261,7 @@ def generated_keys(written: WrittenModel, model: Model, fields: Sequence[str], f
     if not native and any(model.fields[f].is_source for f in fields):
         options["filter"] = no_internal_sources
     out: dict[tuple, list[Generated]] = {}
-    for particles in (tuples if tuples is not None else component_tuples(written, fields)):
+    for particles in tuples if tuples is not None else component_tuples(written, fields):
         inc, outg, index = _process(written, particles)
         opts = dict(options)
         if native:
@@ -247,9 +272,19 @@ def generated_keys(written: WrittenModel, model: Model, fields: Sequence[str], f
             gen = Generated(tuple(particles), lines, 1 / Fraction(str(d.symmetry_factor)))
             if native:
                 sign = _SIGN.search(d.overall_factor)
-                top = Topology(top.legs, top.vertices, top.externals, top.lines, top.key,
-                               Fraction(1, len(automorphisms(top))), top.loops, top.order, top.power)
-                gen = Generated(gen.particles, lines, gen.symmetry_factor,
-                                int(sign.group(1)) if sign else None, top, determined)
+                top = Topology(
+                    top.legs,
+                    top.vertices,
+                    top.externals,
+                    top.lines,
+                    top.key,
+                    Fraction(1, len(automorphisms(top))),
+                    top.loops,
+                    top.order,
+                    top.power,
+                )
+                gen = Generated(
+                    gen.particles, lines, gen.symmetry_factor, int(sign.group(1)) if sign else None, top, determined
+                )
             out.setdefault(top.key, []).append(gen)
     return out

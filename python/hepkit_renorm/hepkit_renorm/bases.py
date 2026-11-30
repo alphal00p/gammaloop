@@ -135,7 +135,7 @@ __all__ = [
 ]
 
 _MAX_GAMMAS = 4
-_MARGIN = 4          # extra samples per class beyond the number of structures
+_MARGIN = 4  # extra samples per class beyond the number of structures
 _FLAVOUR_SALT = 1000  # sample salt offset per flavour degree (degree 0: the salts without flavour)
 _PREFIX = {-1: "Y", 0: "Q", 1: "N", 2: "K"}
 _WA, _WB = S("a_"), S("b_")
@@ -227,8 +227,9 @@ class OperatorBasis:
                 out[c] = out.get(c, 0) + 1
         return out
 
-    def matrix(self, fingerprinter: Fingerprinter, functionals: Sequence[LocalFunctional] | None = None,
-               salt: int = 0) -> FingerprintMatrix:
+    def matrix(
+        self, fingerprinter: Fingerprinter, functionals: Sequence[LocalFunctional] | None = None, salt: int = 0
+    ) -> FingerprintMatrix:
         """Fingerprints of the basis (or of other ``functionals``) on the rows of :attr:`layout` (the basis's own
         matrix is computed once per fingerprinter and salt)."""
         if functionals is not None:
@@ -239,8 +240,11 @@ class OperatorBasis:
             self._matrices[key] = (fingerprinter, matrix)
         return self._matrices[key][1]
 
-    def coordinates(self, functionals: Sequence[LocalFunctional], fingerprinter: Fingerprinter | None = None,
-                    ) -> np.ndarray:
+    def coordinates(
+        self,
+        functionals: Sequence[LocalFunctional],
+        fingerprinter: Fingerprinter | None = None,
+    ) -> np.ndarray:
         """Coordinates ``c`` (shape ``(len(functionals), len(self))``, over the fingerprinter's prime field) with
         ``F_k = sum_alpha c[k, alpha] Q_alpha``, compared on every class of the basis. Classes with an antighost or
         an auxiliary field are not compared (gauge sources enter as ``rhotilde``). Raises
@@ -265,8 +269,12 @@ class OperatorBasis:
         return True
 
 
-def flavour_factorised_matrix(fp: Fingerprinter, functionals: Sequence[LocalFunctional],
-                              layout: Sequence[tuple[tuple[str, ...], int]], salt: int = 0) -> FingerprintMatrix:
+def flavour_factorised_matrix(
+    fp: Fingerprinter,
+    functionals: Sequence[LocalFunctional],
+    layout: Sequence[tuple[tuple[str, ...], int]],
+    salt: int = 0,
+) -> FingerprintMatrix:
     """``fp.matrix(functionals, layout=layout, salt=salt)``, computed with :func:`flavour_factorised_values` (equal
     rests fingerprinted once per class). Exactly equal to ``fp.matrix``; without flavour matrices it is
     ``fp.matrix``."""
@@ -281,8 +289,9 @@ def flavour_factorised_matrix(fp: Fingerprinter, functionals: Sequence[LocalFunc
     return FingerprintMatrix(fp.field, tuple((tuple(c), int(n)) for c, n in layout), values)
 
 
-def flavour_factorised_values(fp: Fingerprinter, functional: LocalFunctional, samples: Samples,
-                              cache: dict[str, np.ndarray] | None = None) -> np.ndarray:
+def flavour_factorised_values(
+    fp: Fingerprinter, functional: LocalFunctional, samples: Samples, cache: dict[str, np.ndarray] | None = None
+) -> np.ndarray:
     """``fp.functional(functional, samples)``, with flavour factored out where it is a number per sample: on a class
     without flavour legs every term is ``(product of traces) x (flavour-free rest)``
     (:func:`~hepkit_renorm.flavour.split_flavour`), its fingerprint the trace values
@@ -365,8 +374,8 @@ def _group_tensors(factor: GaugeFactor, slots: Sequence[tuple[Expression, str]])
         return [Expression.num(1)]
     fund = factor.rep_space("F")
     heads = Expression.num(1)
-    up: list[tuple[Expression, int | None]] = []      # fundamental-type index, owning generator
-    down: list[tuple[Expression, int | None]] = []    # antifundamental-type index, owning generator
+    up: list[tuple[Expression, int | None]] = []  # fundamental-type index, owning generator
+    down: list[tuple[Expression, int | None]] = []  # antifundamental-type index, owning generator
     for k, (lab, rep) in enumerate(slots):
         if rep == "A":
             i, j = tn.fresh(fund), tn.fresh(fund)
@@ -395,7 +404,7 @@ def _group_tensors(factor: GaugeFactor, slots: Sequence[tuple[Expression, str]])
                 eps = eps * tn.epsf(*[x[0] for x in blk])
             for perm in itertools.permutations(other):
                 if any(a[1] is not None and a[1] == b[1] for a, b in zip(rest, perm)):
-                    continue                                    # Tr T^a = 0
+                    continue  # Tr T^a = 0
                 deltas = Expression.num(1)
                 for a, b in zip(rest, perm):
                     deltas = deltas * tn.delta(a[0], b[0])
@@ -406,8 +415,8 @@ def _group_tensors(factor: GaugeFactor, slots: Sequence[tuple[Expression, str]])
 # ---------------------------------------------------------------------------------------------- Lorentz structures
 @dataclass(frozen=True)
 class _Line:
-    row: Expression           # spinor label of the row spinor
-    col: Expression           # spinor label of the column spinor
+    row: Expression  # spinor label of the row spinor
+    col: Expression  # spinor label of the column spinor
     row_projector: Expression  # head applied to the right of the row spinor
     col_projector: Expression  # head applied to the left of the column spinor
 
@@ -432,7 +441,7 @@ def _matchings(labels: Sequence) -> Iterator[list[tuple]]:
         return
     first, rest = labels[0], labels[1:]
     for k in range(len(rest)):
-        for tail in _matchings(rest[:k] + rest[k + 1:]):
+        for tail in _matchings(rest[:k] + rest[k + 1 :]):
             yield [(first, rest[k])] + tail
 
 
@@ -472,8 +481,11 @@ def _strings(pool: Sequence[tuple[Expression, str]], n_lines: int) -> Iterator[t
                 yield (tuple(pool[i] for i in chosen),) + tail
 
 
-def _lorentz_structures(pool: Sequence[tuple[Expression, str]], lines: Sequence[_Line], hats: bool,
-                        ) -> Iterator[Expression]:
+def _lorentz_structures(
+    pool: Sequence[tuple[Expression, str]],
+    lines: Sequence[_Line],
+    hats: bool,
+) -> Iterator[Expression]:
     """Lorentz / Dirac structures on the pool labels (module docstring)."""
     for n_internal in range(3 if len(lines) >= 2 else 1):
         internal = []
@@ -483,8 +495,12 @@ def _lorentz_structures(pool: Sequence[tuple[Expression, str]], lines: Sequence[
         ext = list(pool) + [(x, "int") for pair in internal for x in pair]
         for strings in _strings(ext, len(lines)):
             used = {x[0].to_canonical_string(): k for k, s in enumerate(strings) for x in s}
-            ok = all(x.to_canonical_string() in used and y.to_canonical_string() in used
-                     and used[x.to_canonical_string()] != used[y.to_canonical_string()] for x, y in internal)
+            ok = all(
+                x.to_canonical_string() in used
+                and y.to_canonical_string() in used
+                and used[x.to_canonical_string()] != used[y.to_canonical_string()]
+                for x, y in internal
+            )
             if not ok:
                 continue
             for dirac in _dirac_products(strings, lines, hats):
@@ -655,8 +671,9 @@ def _derivative_counts(legs: Sequence[str], degree: int, free: str) -> Iterator[
     yield from rec(0, degree)
 
 
-def candidates(model: Model, legs: Sequence[str], degree: int, *, hats: bool = False,
-               hatted_fields: bool = False) -> Iterator[Monomial]:
+def candidates(
+    model: Model, legs: Sequence[str], degree: int, *, hats: bool = False, hatted_fields: bool = False
+) -> Iterator[Monomial]:
     """Overcomplete candidate monomials of the class ``legs`` (canonical order) with ``degree`` derivatives
     (module docstring), four-dimensional unless ``hats``: then derivative pairs may be contracted by ``ghat`` and
     derivative labels may carry ``gammahat``; ``hatted_fields`` also allows ``ghat`` on field labels (complete
@@ -685,8 +702,11 @@ def candidates(model: Model, legs: Sequence[str], degree: int, *, hats: bool = F
             occs.append(Occurrence(name, tuple(slots), ders))
         if len(rows) != len(cols):
             continue
-        groups = [_group_tensors(model.factors[f], group_slots[f]) for f in model.factors
-                  if group_slots[f] or not model.factors[f].abelian]
+        groups = [
+            _group_tensors(model.factors[f], group_slots[f])
+            for f in model.factors
+            if group_slots[f] or not model.factors[f].abelian
+        ]
         if any(not g for g in groups):
             continue
         for perm in itertools.permutations(cols):
@@ -713,8 +733,9 @@ class _Reducer:
         self._caches: list[dict[str, np.ndarray]] = [{} for _ in self.blocks]
 
     def vector(self, functional: LocalFunctional) -> np.ndarray:
-        return np.concatenate([flavour_factorised_values(fp, functional, s, c)
-                               for (fp, s), c in zip(self.blocks, self._caches)])
+        return np.concatenate(
+            [flavour_factorised_values(fp, functional, s, c) for (fp, s), c in zip(self.blocks, self._caches)]
+        )
 
     def offer(self, functional: LocalFunctional) -> bool:
         v = self.vector(functional)
@@ -740,13 +761,24 @@ class _Selection:
     never needed in the tested models). Fingerprints are taken with :func:`flavour_factorised_values` (the trace
     copies of a candidate share one evaluation)."""
 
-    def __init__(self, model: Model, flavour: FlavourStructures, fp: Fingerprinter, unit: tuple[tuple[str, ...], ...],
-                 degree: int, hermitian: bool, count: int, structures: dict[int, list[Structure]]) -> None:
+    def __init__(
+        self,
+        model: Model,
+        flavour: FlavourStructures,
+        fp: Fingerprinter,
+        unit: tuple[tuple[str, ...], ...],
+        degree: int,
+        hermitian: bool,
+        count: int,
+        structures: dict[int, list[Structure]],
+    ) -> None:
         self.model, self.flavour, self.fp, self.unit, self.degree = model, flavour, fp, unit, degree
         self.hermitian, self.count, self.structures = hermitian, count, structures
         self.targets = {k: count * len(ws) for k, ws in structures.items()}
-        self.reducers = {k: _Reducer([(fp, fp.samples(c, t + _MARGIN, salt=degree + _FLAVOUR_SALT * k))
-                                      for c in unit]) for k, t in self.targets.items()}
+        self.reducers = {
+            k: _Reducer([(fp, fp.samples(c, t + _MARGIN, salt=degree + _FLAVOUR_SALT * k)) for c in unit])
+            for k, t in self.targets.items()
+        }
         self.found: dict[int, list[BasisElement]] = {k: [] for k in structures}
         self.seen: set[str] = set()
 
@@ -765,8 +797,11 @@ class _Selection:
         kept = 0
         for kind, g in _hermitian_pair(f) if self.hermitian else [("monomial", f)]:
             if not g.is_zero() and self.reducers[k].offer(g):
-                self.found[k].append(BasisElement("", g, self.unit[0], self.unit, self.degree, kind, str(f.expr),
-                                                  self.flavour.element_flavour(w)))
+                self.found[k].append(
+                    BasisElement(
+                        "", g, self.unit[0], self.unit, self.degree, kind, str(f.expr), self.flavour.element_flavour(w)
+                    )
+                )
                 kept += 1
         return kept
 
@@ -787,8 +822,11 @@ class _Selection:
             if f.is_zero() or key in seen:
                 continue
             seen.update((key, (-f).expr.to_canonical_string()))
-            n = sum(1 for _, g in (_hermitian_pair(f) if self.hermitian else [("monomial", f)])
-                    if not g.is_zero() and reducer.offer(g))
+            n = sum(
+                1
+                for _, g in (_hermitian_pair(f) if self.hermitian else [("monomial", f)])
+                if not g.is_zero() and reducer.offer(g)
+            )
             if n:
                 rests.append(mono)
                 kept += n
@@ -808,8 +846,10 @@ class _Selection:
         lead = self.unit[0]
         for k in self.structures:
             if len(self.found[k]) != self.targets[k]:
-                raise IncompleteBasisError(f"class {lead}, degree {self.degree}, flavour degree {k}: "
-                                           f"{len(self.found[k])} of {self.targets[k]} structures")
+                raise IncompleteBasisError(
+                    f"class {lead}, degree {self.degree}, flavour degree {k}: "
+                    f"{len(self.found[k])} of {self.targets[k]} structures"
+                )
 
     def elements(self) -> list[BasisElement]:
         return [e for k in self.structures for e in self.found[k]]
@@ -824,9 +864,16 @@ def _hermitian_pair(f: LocalFunctional) -> list[tuple[str, LocalFunctional]]:
     return [("hermitian+", plus), ("hermitian-", minus)]
 
 
-def operator_basis(model: Model, ghost_number: int, *, bound: Fraction | int | None = None,
-                   hermitian: bool | None = None, classes: Iterable[Sequence[str]] | None = None,
-                   fingerprinter: Fingerprinter | None = None, order: int = 1) -> OperatorBasis:
+def operator_basis(
+    model: Model,
+    ghost_number: int,
+    *,
+    bound: Fraction | int | None = None,
+    hermitian: bool | None = None,
+    classes: Iterable[Sequence[str]] | None = None,
+    fingerprinter: Fingerprinter | None = None,
+    order: int = 1,
+) -> OperatorBasis:
     """The basis of local monomials of ghost number ``ghost_number`` and dimension ``<= bound`` (default
     :func:`~hepkit_renorm.classes.dimension_bound`), four-dimensional, reduced exactly (module docstring).
 
@@ -878,10 +925,29 @@ def operator_basis(model: Model, ghost_number: int, *, bound: Fraction | int | N
     named = []
     for k, e in enumerate(elements, start=1):
         func = shift_gauge_sources(model, e.functional)
-        named.append(BasisElement(f"{prefix}{k}[{' '.join(e.leg_class)}]{_flavour_suffix(e.flavour)}", func,
-                                  e.leg_class, e.classes, e.degree, e.kind, e.origin, e.flavour))
-    return OperatorBasis(model, ghost_number, bound, hermitian, named,
-                         [all_classes[c] for u in units for c in u], tuple(layout), fp.dimension, order)
+        named.append(
+            BasisElement(
+                f"{prefix}{k}[{' '.join(e.leg_class)}]{_flavour_suffix(e.flavour)}",
+                func,
+                e.leg_class,
+                e.classes,
+                e.degree,
+                e.kind,
+                e.origin,
+                e.flavour,
+            )
+        )
+    return OperatorBasis(
+        model,
+        ghost_number,
+        bound,
+        hermitian,
+        named,
+        [all_classes[c] for u in units for c in u],
+        tuple(layout),
+        fp.dimension,
+        order,
+    )
 
 
 def counterterm_basis(model: Model, **kwargs) -> OperatorBasis:
@@ -906,8 +972,16 @@ def continuation(element: BasisElement) -> BasisElement:
         spinor = any(s.space.kind == "spinor" for o in m.occurrences for s in fields[o.field].slots)
         coeff = m.coefficient if spinor else m.coefficient.replace(tn.gbar(_WA, _WB), tn.g(_WA, _WB))
         total = total + Density.from_monomials(fields, [Monomial(coeff, m.occurrences)])
-    return BasisElement(element.name, LocalFunctional.integrate(total), element.leg_class, element.classes,
-                        element.degree, "continued", element.name, element.flavour)
+    return BasisElement(
+        element.name,
+        LocalFunctional.integrate(total),
+        element.leg_class,
+        element.classes,
+        element.degree,
+        "continued",
+        element.name,
+        element.flavour,
+    )
 
 
 @dataclass
@@ -943,8 +1017,13 @@ def kinetic_invariants(model: Model) -> list[tuple[str, LocalFunctional]]:
     return out
 
 
-def singular_basis(basis: OperatorBasis, *, hatted_fields: bool = False, dimensions: Sequence[int] = (6, 8),
-                   field_: PrimeField | None = None) -> SingularBasis:
+def singular_basis(
+    basis: OperatorBasis,
+    *,
+    hatted_fields: bool = False,
+    dimensions: Sequence[int] = (6, 8),
+    field_: PrimeField | None = None,
+) -> SingularBasis:
     """The d-dimensional singular basis built on a four-dimensional ghost-number-0 basis (module docstring).
 
     Evanescent candidates: hatted-derivative monomials of every class of ``basis`` (``hatted_fields``: also
@@ -967,7 +1046,7 @@ def singular_basis(basis: OperatorBasis, *, hatted_fields: bool = False, dimensi
                     f = LocalFunctional.integrate(Density.from_monomials(model.fields, [flavour.attach(mono, w)]))
                     if f.is_zero():
                         continue
-                    for _, g in (_hermitian_pair(f) if basis.hermitian else [("monomial", f)]):
+                    for _, g in _hermitian_pair(f) if basis.hermitian else [("monomial", f)]:
                         if not g.is_zero():
                             cands.append((cls.fields, degree, str(f.expr), g, w))
     for name, k in kinetic_invariants(model):
@@ -979,8 +1058,10 @@ def singular_basis(basis: OperatorBasis, *, hatted_fields: bool = False, dimensi
                     trace = flavour.expression(w, (), ())
                     g = diff if w.degree == 0 else LocalFunctional.integrate(diff.scale(trace))
                     cands.append((lead, -1, f"P({name}) - {name}" + (f" x {w}" if w.degree else ""), g, w))
-    classes = sorted({c for cand in cands for c in external_classes(model, cand[3])},
-                     key=lambda c: [model.fields.order(x) for x in c])
+    classes = sorted(
+        {c for cand in cands for c in external_classes(model, cand[3])},
+        key=lambda c: [model.fields.order(x) for x in c],
+    )
     per_class = {c: sum(1 for cand in cands if c in external_classes(model, cand[3])) + _MARGIN for c in classes}
     layout = tuple((c, per_class[c]) for c in classes)
     reducer = _Reducer([(fp, fp.samples(c, n, salt=7)) for fp in fps for c, n in layout])
@@ -988,6 +1069,16 @@ def singular_basis(basis: OperatorBasis, *, hatted_fields: bool = False, dimensi
     for cls, degree, origin, f, w in cands:
         if reducer.offer(f):
             st = flavour.element_flavour(w)
-            found.append(BasisElement(f"E{len(found) + 1}[{' '.join(cls)}]{_flavour_suffix(st)}", f, cls,
-                                      tuple(external_classes(model, f)), degree, "evanescent", origin, st))
+            found.append(
+                BasisElement(
+                    f"E{len(found) + 1}[{' '.join(cls)}]{_flavour_suffix(st)}",
+                    f,
+                    cls,
+                    tuple(external_classes(model, f)),
+                    degree,
+                    "evanescent",
+                    origin,
+                    st,
+                )
+            )
     return SingularBasis(conts, found, layout)
