@@ -216,8 +216,7 @@ impl<'a> MomentumEmbedding<'a> {
     fn linear_terms(&self, f: FunView<'_>) -> Result<Option<Vec<(Atom, Atom)>>, BmhvError> {
         let head = f.get_symbol();
         let project_pair = [SPENSO_TAG.dot, ETS.metric].contains(&head)
-            && f.iter()
-                .any(|arg| self.carries_selected(arg, LinearPort::Lorentz));
+            && f.iter().any(|arg| self.carries_selected(arg));
         for (position, arg) in f.iter().enumerate() {
             let Some(port) = LinearPort::at(head, position) else {
                 continue;
@@ -225,7 +224,7 @@ impl<'a> MomentumEmbedding<'a> {
             // A dot needs both complete operands in the same subspace.
             // Distribute a sum or weight in the partner even if only the
             // other operand contains a selected vector.
-            if !(self.carries_selected(arg, port) || (project_pair && self.is_carrier(arg, port))) {
+            if !(self.carries_selected(arg) || (project_pair && self.is_carrier(arg, port))) {
                 continue;
             }
             let terms = match arg {
@@ -309,23 +308,18 @@ impl<'a> MomentumEmbedding<'a> {
         }
     }
 
-    fn carries_selected(&self, node: AtomView<'_>, port: LinearPort) -> bool {
+    /// Follow actual multilinear ports in a weight as well as in its carrier.
+    /// Opaque scalar functions keep their own contraction scope.
+    fn carries_selected(&self, node: AtomView<'_>) -> bool {
         match node {
-            AtomView::Add(sum) => sum.iter().any(|term| self.carries_selected(term, port)),
-            AtomView::Mul(product) => product.iter().any(|term| self.carries_selected(term, port)),
-            AtomView::Pow(power) if matches!(port, LinearPort::Matrix) => {
-                self.carries_selected(power.get_base(), port)
-            }
-            AtomView::Fun(_) if self.selected(node) && matches!(port, LinearPort::Matrix) => true,
-            AtomView::Fun(f) => match port {
-                LinearPort::Lorentz => {
-                    self.selected(node) && self.spaces.vector_space(node).is_some()
-                }
-                LinearPort::Matrix => f.iter().enumerate().any(|(i, arg)| {
-                    LinearPort::at(f.get_symbol(), i)
-                        .is_some_and(|inner| self.carries_selected(arg, inner))
-                }),
-            },
+            AtomView::Add(sum) => sum.iter().any(|part| self.carries_selected(part)),
+            AtomView::Mul(product) => product.iter().any(|part| self.carries_selected(part)),
+            AtomView::Pow(power) => self.carries_selected(power.get_base()),
+            AtomView::Fun(_) if self.selected(node) => true,
+            AtomView::Fun(function) => function.iter().enumerate().any(|(position, argument)| {
+                LinearPort::at(function.get_symbol(), position).is_some()
+                    && self.carries_selected(argument)
+            }),
             _ => false,
         }
     }

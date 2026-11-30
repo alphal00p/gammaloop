@@ -131,6 +131,54 @@ remain symbolic; this does not claim a general higher-rank invariant reduction.
   substitutions must still be requested explicitly.
 ])
 
+=== Choosing a gamma-five prescription
+
+The default `four_dimensional` rules require evidence that a four-dimensional identity
+applies. The following prescriptions are explicit choices for dimensionally continued words.
+In Rust, select a `GammaScheme` with `GammaSimplifySettings::with_scheme`. Python accepts
+the same choice through the `gamma_scheme` argument of `simplify_algebra`.
+The examples use four-component spinors with `tr(1) = 4`; `d` is the Lorentz dimension.
+
+- `anticommuting_gamma5_pairs` permits cancellation of gamma-five pairs in even traces.
+- `ndr` treats gamma five as anticommuting with ordinary gamma matrices in the full Lorentz
+  dimension. For example, an open `gamma5 gamma(mu) gamma5` becomes `-gamma(mu)`.
+  A dimensionally ambiguous trace with one remaining gamma five stays available to its caller.
+- `larin` expresses bare pseudoscalar and axial-current insertions with epsilon tensors and
+  antisymmetrized products of four and three gammas, respectively. The symmetrized axial
+  current has its own insertion: choosing it at the vertex preserves information lost when
+  matrices from different vertices become one word. In a renormalized calculation the caller
+  must supply the finite current renormalization appropriate to the singlet or non-singlet
+  observable. #link("https://arxiv.org/abs/hep-ph/9302240")[Larin, equations 2–4.]
+- `kks` uses an anticommuting gamma five and an ordered trace functional. Supply the ordered
+  factors of the closed fermion line and the reading point before constructing a cyclic trace.
+  An already-cyclic word carries no distinguished first vertex. The caller selects admissible
+  reading points using the diagram and its divergent subgraphs and performs any required
+  average. This distinction also matters for a cyclic word containing chiral projectors:
+  their expansion can involve odd axial terms with different readings. Supply the original
+  ordered factors to evaluate such a loop. #link("https://arxiv.org/abs/hep-ph/9401354")[Kreimer, section 2 and appendix A.]
+- `bmhv` splits the Dirac algebra into physical and evanescent Lorentz subspaces, as detailed
+  below.
+
+In Idenso's epsilon normalization, the bare Larin pseudoscalar `P` contains
+`epsilon(a,b,c,e) gamma(a) gamma(b) gamma(c) gamma(e) / 24`. Contracting two
+such operators gives `tr(P P) = d (d-1) (d-2) (d-3) / 6`. The value is four
+at `d=4`; replacing the two insertions by the identity before doing the
+dimensional algebra would lose the evanescent terms. A raw `gamma(mu) gamma5`
+retains its written product; use `larin_axial_current(d)` for the
+symmetrized axial vertex. With three or more epsilons, retain
+`epsilon=False` until any required pairing between axial insertions and
+external projectors has been specified. The simplifier has no graph-level
+record of their origin.
+
+For example, let `T` be the KKS reading of
+`[gamma5, gamma(p), gamma(q), gamma(r), gamma(s)]` starting at position zero.
+Insert an adjacent contracted pair immediately after gamma five to form
+`[gamma5, gamma(a), gamma(a), gamma(p), gamma(q), gamma(r), gamma(s)]`.
+Reading this word from position zero gives `d T`. Reading it from the second
+gamma of the contracted pair (position two) gives `(8 - d) T`. Both yield
+`4 T` in four dimensions. Distinct results in symbolic dimension are the reason
+the reading point must be supplied before cyclic trace construction.
+
 === The BMHV scheme
 
 Gamma-five rules of the default scheme need gammas of dimension four; the simplifier does

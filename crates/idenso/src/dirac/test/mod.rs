@@ -1,4 +1,5 @@
 mod fixed_frame_regressions;
+mod ndr;
 
 use insta::assert_snapshot;
 use spenso::network::StructureLessDisplay;

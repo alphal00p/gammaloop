@@ -4319,6 +4319,52 @@ class TensorExpression(Expression):
         2
         """
     @staticmethod
+    def larin_axial_current(minkowski_dimension: builtins.int | Expression | str) -> TensorExpression:
+        r"""
+        Construct a bare Larin axial-current insertion.
+
+        Parameters
+        ----------
+        minkowski_dimension : int, str or Expression
+            Dimension of the Lorentz index in the continued Clifford algebra.
+
+        Returns
+        -------
+        TensorExpression
+            An axial current with spinor row, spinor column, and Lorentz axes.
+            Use ``gamma_scheme="larin"`` to reduce expressions containing the current.
+            Finite axial-current renormalization belongs to the calling calculation.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorExpression
+        >>> TensorExpression.larin_axial_current(S("D")).rank
+        3
+        """
+    @staticmethod
+    def larin_pseudoscalar(minkowski_dimension: builtins.int | Expression | str) -> TensorExpression:
+        r"""
+        Construct a bare Larin gamma-five insertion with two spinor axes.
+
+        Parameters
+        ----------
+        minkowski_dimension : int, str or Expression
+            Dimension of the gamma matrices in the epsilon contraction.
+
+        Returns
+        -------
+        TensorExpression
+            The pseudoscalar insertion, with four components per spinor axis.
+
+        Examples
+        --------
+        >>> from symbolica import S
+        >>> from symbolica.community.tensor import TensorExpression
+        >>> TensorExpression.larin_pseudoscalar(S("D")).rank
+        2
+        """
+    @staticmethod
     def projm(spinor_dimension: builtins.int | Expression | str) -> TensorExpression:
         r"""
         Construct the left-chiral Dirac projector (I - gamma^5)/2.
@@ -5069,7 +5115,7 @@ class TensorExpression(Expression):
         >>> gamma.shape[:2]
         (4, 4)
         """
-    def simplify_algebra(self, *, gamma: builtins.bool = True, color: builtins.bool = True, epsilon: builtins.bool = False, contract: typing.Literal['fully', 'minimal', 'dots', 'selected', 'none'] = "fully", representations: typing.Optional[typing.Sequence[Representation | RepresentationName]] = None, collect_coefficients: builtins.bool = True, gamma_output: typing.Optional[typing.Literal['reduced', 'chains']] = None, gamma_ordering: typing.Optional[typing.Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: typing.Optional[builtins.bool] = None, gamma0: typing.Optional[builtins.bool] = None, gamma_conjugate: typing.Optional[builtins.bool] = None, gamma_expand_three_gamma_epsilon: typing.Optional[builtins.bool] = None, gamma_scheme: typing.Optional[typing.Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv']] = None, bmhv_dimension: typing.Optional[Expression] = None, bmhv_hat_dimension: typing.Optional[Expression] = None, bmhv_four_dimensional: typing.Optional[typing.Sequence[Expression]] = None, color_evaluate_traces: typing.Optional[builtins.bool] = None, color_expand_fierz: typing.Optional[builtins.bool] = None, color_substitute_cof_dimension_invariants: typing.Optional[builtins.bool] = None, max_steps_per_domain: typing.Optional[builtins.int] = None) -> TensorExpression:
+    def simplify_algebra(self, *, gamma: builtins.bool = True, color: builtins.bool = True, epsilon: builtins.bool = False, contract: typing.Literal['fully', 'minimal', 'dots', 'selected', 'none'] = "fully", representations: typing.Optional[typing.Sequence[Representation | RepresentationName]] = None, collect_coefficients: builtins.bool = True, gamma_output: typing.Optional[typing.Literal['reduced', 'chains']] = None, gamma_ordering: typing.Optional[typing.Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: typing.Optional[builtins.bool] = None, gamma0: typing.Optional[builtins.bool] = None, gamma_conjugate: typing.Optional[builtins.bool] = None, gamma_expand_three_gamma_epsilon: typing.Optional[builtins.bool] = None, gamma_scheme: typing.Optional[typing.Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', 'kks']] = None, bmhv_dimension: typing.Optional[Expression] = None, bmhv_hat_dimension: typing.Optional[Expression] = None, bmhv_four_dimensional: typing.Optional[typing.Sequence[Expression]] = None, color_evaluate_traces: typing.Optional[builtins.bool] = None, color_expand_fierz: typing.Optional[builtins.bool] = None, color_substitute_cof_dimension_invariants: typing.Optional[builtins.bool] = None, max_steps_per_domain: typing.Optional[builtins.int] = None) -> TensorExpression:
         r"""
         Reduce enabled tensor identities and their required index contractions.
 
@@ -5150,7 +5196,7 @@ class TensorExpression(Expression):
             With reduced output, expand three compatible four-dimensional gammas
             in a gamma5/epsilon basis; defaults to False. This can introduce sums
             and epsilon tensors, but does not enable epsilon identities.
-        gamma_scheme : {"four_dimensional", "anticommuting_gamma5_pairs", "bmhv"}, optional
+        gamma_scheme : {"four_dimensional", "anticommuting_gamma5_pairs", "bmhv", "ndr", "larin", "kks"}, optional
             Dimensional scheme of gamma5 and of words mixing Lorentz dimensions;
             defaults to "four_dimensional", where gamma5 anticommutes only with
             gamma0 and gammas of dimension 4, so a trace whose two gamma5 are
@@ -5167,6 +5213,17 @@ class TensorExpression(Expression):
             matrix in a word lives in 4 + dh dimensions (free full indices are
             split through the embedding tensors spenso::PiBar and spenso::PiHat;
             pure-full traces are evaluated directly in 4 + dh dimensions).
+            "ndr" uses a fully anticommuting gamma5 in open words and permits
+            pair cancellation in closed words. Ambiguous odd axial traces remain
+            unevaluated. "larin" implements the bare epsilon prescription;
+            use larin_axial_current(d) at the axial vertex. A raw gamma(mu)*gamma5
+            or gamma(mu)*P_L retains its written order, including evanescent
+            terms that differ from the symmetrized axial vertex. Use
+            larin_pseudoscalar(d) for a pseudoscalar insertion. If three or more
+            epsilon tensors require a prescribed pairing, keep epsilon=False
+            until that pairing is specified. "kks" requires
+            the prescribed reading point for an odd axial trace in D dimensions:
+            pass the ordered matrices to kks_trace before closing the line.
             Requires gamma=True.
         bmhv_dimension, bmhv_hat_dimension : Expression, optional
             The single symbols d and dh of gamma_scheme="bmhv"; required with it
@@ -11065,6 +11122,36 @@ def formatted(expression: Expression, show_dimensions: typing.Optional[builtins.
     >>> expression = S("x") + 1
     >>> from symbolica.community.tensor import formatted
     >>> output = formatted(expression)
+    """
+
+def kks_trace(representation: Representation, *factors: TensorExpression | Expression, reading_point: builtins.int) -> TensorExpression:
+    r"""
+    Evaluate an ordered fermion loop at its prescribed KKS reading point.
+
+    Parameters
+    ----------
+    representation : Representation
+        Four-component bispinor representation of the fermion line.
+    factors : TensorExpression or Expression
+        Individual Dirac matrices in fermion-flow order. Give each Lorentz
+        axis an explicit index. The two spinor axes can be AUTO.
+    reading_point : int
+        Zero-based position of the first matrix to read, or zero for an empty
+        word. Choose an admissible point using the graph and its UV subgraphs.
+        If the prescription requires an average, combine the individual readings.
+
+    Returns
+    -------
+    TensorExpression
+        The bare KKS trace, retaining its free Lorentz axes.
+
+    Examples
+    --------
+    >>> from symbolica.community import tensor as sp
+    >>> spin = sp.Representation.bis(4)
+    >>> g5 = sp.TensorExpression.gamma5(4)
+    >>> sp.kks_trace(spin, g5, g5, reading_point=0).to_expression() == 4
+    True
     """
 
 def load_math_font() -> builtins.str:

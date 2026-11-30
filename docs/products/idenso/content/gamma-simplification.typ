@@ -29,7 +29,10 @@ arcs between them holds four-dimensional gammas alone; otherwise it stays uneval
 `with_scheme(GammaScheme::AnticommutingGamma5Pairs)`) selects the naive anticommuting
 prescription for such traces explicitly, and `gamma_scheme="bmhv"` (Rust:
 `with_scheme(GammaScheme::Bmhv(BmhvSpaces::new(d, dh)?))`) selects the
-Breitenlohner--Maison--'t Hooft--Veltman scheme.
+Breitenlohner--Maison--'t Hooft--Veltman scheme. The `ndr`, `larin`, and `kks`
+options select anticommuting dimensional words, bare epsilon-based axial insertions, and
+an algebra with an explicit reading point for odd axial loops, respectively. See “Choosing
+a gamma-five prescription” on the algebra page for the input required by each option.
 Mixed dimensions and unsupported transposed words can remain unevaluated.
 The notebook checks these boundaries as well as successful reductions.
 

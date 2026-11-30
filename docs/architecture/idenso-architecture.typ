@@ -579,12 +579,28 @@ Each family retains its internal kernel:
   Repeated representation-index payloads share one cooked symbol within an expression,
   preserving their identity across tensor ports and leaving unselected spectators alone.
 
-For a future Körner–Kreimer–Schilcher (KKS) prescription, fermion-line closure must supply
+Under NDR, the Dirac pass moves chiral factors along an open word using
+anticommutation in its Lorentz dimension. The same chiral-letter multiplication
+rules combine projectors and gamma fives. The ordinary trace path can reduce an
+even pair while retaining a dimensionally ambiguous odd axial trace.
+
+For Larin, the constructors retain the operator type and dimension in a matrix
+leaf through composition. Lowering each occurrence allocates fresh dummy
+indices. An axial current introduces three gamma matrices contracted with an
+epsilon tensor in the caller's Lorentz dimension. The pseudoscalar uses four.
+Raw gamma-five words can be lowered when their matrices determine one Lorentz
+dimension. The Dirac and epsilon rules then reduce the explicit operators.
+The algebra does not attach a perturbative finite renormalization to an operator.
+#link("https://arxiv.org/abs/hep-ph/9302240")[Larin, equations 2–9.]
+
+For the Körner–Kreimer–Schilcher (KKS) prescription, fermion-line closure must supply
 the ordered word and the prescribed reading point before calling Spenso's `shadowing::trace`.
 That constructor identifies cyclic rotations through `trace(rep, cyclic(factors...))`, so the
 result can no longer distinguish different readings of an axial loop. The reading point can
-depend on the graph's UV subdivergences. The existing `AnticommutingGamma5Pairs` option
-only extends pair cancellation and supplies no reading point.
+depend on the graph's UV subdivergences. `KksTrace::evaluate` reads one ordered
+loop. It moves gamma five to the reading point and projects its odd part onto the
+physical four-form. A caller implementing an average evaluates the same oriented
+line at each admissible point before combining the results.
 #link("https://arxiv.org/abs/hep-ph/9401354")[Kreimer, section 2 and appendix C.]
 
 Collection gives parser-lowered power arms independent internal labels in both

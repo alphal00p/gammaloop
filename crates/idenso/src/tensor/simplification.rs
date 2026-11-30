@@ -6,7 +6,7 @@ use super::inference::{FactorIndexKeys, TensorInferenceError};
 use super::planning::PlanningNetwork;
 use super::{ContractSettings, SymbolicTensor};
 use crate::color::ColorSimplifySettings;
-use crate::dirac::{BmhvSpaces, GammaSimplifySettings};
+use crate::dirac::{BmhvSpaces, GammaOutput, GammaScheme, GammaSimplifySettings};
 use crate::epsilon::{EPSILON_SYMBOL, EpsilonSimplifierPass};
 use crate::representations::Bispinor;
 use spenso::network::library::symbolic::ETS;
@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use symbolica::atom::{Atom, AtomView};
 
+mod larin_powers;
 pub(crate) mod observation;
 use observation::{DomainObservations, SettledRegions};
 
@@ -207,6 +208,7 @@ pub(crate) const COLOR: u8 = 4;
 const EPSILON: u8 = 8;
 const DOTS: u8 = 16;
 const BMHV: u8 = 32;
+const LARIN_POWER: u8 = 64;
 
 impl ReductionRequest<'_> {
     fn policy(self) -> ReductionPolicy {
@@ -284,6 +286,10 @@ impl DomainPlan {
                     .contains(&LibraryRep::from(Minkowski {})));
         self.observed.identity_candidates()
             | (u8::from(bmhv) * BMHV)
+            | (u8::from(
+                self.observed.candidates.brackets
+                    && self.observed.identity_candidates() & (GAMMA | EPSILON) != 0,
+            ) * LARIN_POWER)
             | STRUCTURE
             | if self.observed.needs_dot_normalization() {
                 DOTS
@@ -383,7 +389,12 @@ impl SymbolicTensor<PartialStructure> {
             ReductionRequest::Algebra(settings) => BmhvSpaces::of(settings),
             ReductionRequest::Contract(_) => None,
         };
-        let enabled = request.enabled() | (u8::from(bmhv.is_some()) * BMHV);
+        let larin_powers = matches!(request, ReductionRequest::Algebra(settings)
+            if settings.gamma.is_some_and(|gamma| gamma.scheme == GammaScheme::Larin
+                && gamma.output == GammaOutput::Reduced && gamma.evaluate_traces));
+        let enabled = request.enabled()
+            | (u8::from(bmhv.is_some()) * BMHV)
+            | (u8::from(larin_powers) * LARIN_POWER);
         // Identity prerequisites are independent of the additional structural
         // filter. Both requests use the same contractor with different scope.
         let prerequisite_settings = ContractSettings {
@@ -455,6 +466,16 @@ impl SymbolicTensor<PartialStructure> {
                 plan.pending &= !BMHV;
                 eligible &= !BMHV;
             }
+            if exhausted
+                && eligible & LARIN_POWER != 0
+                && eligible & !(LARIN_POWER | DOTS) == 0
+                && let ReductionRequest::Algebra(settings) = request
+                && plan.value.reduce_larin_power_scope(settings, true)?.1
+                    == ReductionStatus::Complete
+            {
+                plan.pending &= !LARIN_POWER;
+                eligible &= !LARIN_POWER;
+            }
             // Exact notation work can discharge a no-op without charging budget.
             let dot_result = if eligible == DOTS {
                 let value = plan.value.to_dots()?;
@@ -475,7 +496,7 @@ impl SymbolicTensor<PartialStructure> {
             }
             // Prefer an eligible identity before optional notation can hide it.
             // Recompute costs only when the region's observations have changed.
-            let operation = [BMHV, STRUCTURE, GAMMA, COLOR, EPSILON, DOTS]
+            let operation = [BMHV, LARIN_POWER, STRUCTURE, GAMMA, COLOR, EPSILON, DOTS]
                 .into_iter()
                 .filter(|operation| eligible & operation != 0)
                 .min_by_key(|operation| {
@@ -483,7 +504,7 @@ impl SymbolicTensor<PartialStructure> {
                     match *operation {
                         // Split full words before a generic trace or contraction
                         // can eliminate their evanescent dimension.
-                        BMHV => 0,
+                        BMHV | LARIN_POWER => 0,
                         STRUCTURE => usize::MAX - 1,
                         GAMMA => (1 + counts[8..17].iter().sum::<usize>())
                             .saturating_mul(plan.observed.identity_branch_cost(GAMMA)),
@@ -523,6 +544,8 @@ impl SymbolicTensor<PartialStructure> {
                             spaces.tensor_step(&before, settings)?,
                             ReductionStatus::Complete,
                         )
+                    } else if operation == LARIN_POWER {
+                        before.reduce_larin_power_scope(settings, false)?
                     } else if operation == DOTS {
                         (
                             dot_result.expect("dot notation follows eligible identities"),
@@ -725,8 +748,10 @@ impl SymbolicTensor<PartialStructure> {
                 // Preserve work not yet visited. A disjoint intrinsic rewrite
                 // does not unset another family's settled inputs; structural
                 // output and newly affected identities still need consideration.
-                plan.pending |=
-                    enabled & dirty.map_or(enabled, |families| BMHV | STRUCTURE | DOTS | families);
+                plan.pending |= enabled
+                    & dirty.map_or(enabled, |families| {
+                        BMHV | LARIN_POWER | STRUCTURE | DOTS | families
+                    });
                 if colour_settled {
                     plan.pending &= !COLOR;
                 }

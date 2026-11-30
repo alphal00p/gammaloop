@@ -996,10 +996,9 @@ anchor = "pub trait IndexTooling {"
 # This replaces lazy admission, without changing the adjoint's algebra.
 # Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
 # Reviewed 2026-12-04: updated canonicalization snapshots for Linnet's half-edge canonizer and documented the removal of Graphica/Symbolica canonize_tensors delegation; IndexTooling API is unchanged.
-# Reviewed 2026-11-30: register the opt-in BMHV embedding symbols spenso::PiBar
-# and spenso::PiHat at the end of initialization; IndexTooling and syntax
-# boundaries are unchanged.
-digest = "3719ccfe3f7cb14d18b11e1b2943c39ddad57f63"
+# Reviewed 2026-11-30: BMHV embedding and Larin axial-current and pseudoscalar
+# heads register after the existing Dirac symbols and use the established slots.
+digest = "6c3479b8a5bceb941cc2f81f43633228d9265658"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1173,9 +1172,9 @@ anchor = "pub trait IndexTooling {"
 # This replaces lazy admission, without changing the adjoint's algebra.
 # Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
 # Reviewed 2026-12-04: updated canonicalization snapshots for Linnet's half-edge canonizer; IndexTooling public API and ownership are unchanged.
-# Reviewed 2026-11-30: register the opt-in BMHV embedding symbols spenso::PiBar
-# and spenso::PiHat at the end of initialization; documented in idenso-architecture.typ.
-digest = "3719ccfe3f7cb14d18b11e1b2943c39ddad57f63"
+# Reviewed 2026-11-30: register the Larin matrix heads for the axial current and
+# pseudoscalar after the BMHV embedding symbols spenso::PiBar and spenso::PiHat.
+digest = "6c3479b8a5bceb941cc2f81f43633228d9265658"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"
@@ -1377,7 +1376,9 @@ anchor = "pub struct AlgebraSettings {"
 # generic Dirac reduction and counts them against the requested pass budget.
 # At the budget boundary, a no-op BMHV step can certify completion.
 # A complete epsilon round that rewrites no row preserves the planner input.
-digest = "6ab3876cc37a019e6c157060af7438c6b0998126"
+# Larin reduction of a closed, bracketed power base uses the same planner and
+# spends at most one change from a bounded outer pass.
+digest = "1f5ce38ad588ee19590aebf627187a836d827f3c"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
@@ -1397,7 +1398,9 @@ anchor = "pub(crate) struct DomainObservations {"
 # Post-stack source reconciliation. The current note describes the observed colour domains and contraction paths.
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 regional
 # interface observation tracking); observation sharing and validation boundaries are unchanged.
-digest = "4621ae1d7dc0aecdbaa3235ec6e8208451125314"
+# Reviewed 2026-11-30: observations include both Larin insertion heads among
+# the candidates for Dirac reduction.
+digest = "fa03e1adbf67394e89df9d136cfb81d9deb487a7"
 
 
 [[section.note.scope]]
@@ -1415,7 +1418,10 @@ end_anchor = "    /// Adjacent pairs remain cheapest."
 # Reviewed 2026-11-30: simplify_trace_node normalizes uniformly transposed traces
 # before both opt-in GammaScheme::Bmhv dispatch (leaving declined full-gamma words
 # opaque) and the temporal-slash check; documented in idenso-architecture.typ.
-digest = "932235288323b17416d8c650399f97af775bf9bd"
+# Larin dispatch lowers chiral insertions in the oriented word before the
+# ordinary trace kernel evaluates the resulting gamma products. KKS preserves
+# cyclic words whose nonzero odd readings need an explicit reading point.
+digest = "02437dcd8e2b00f2cfcdf1a534b7d5868436d00f"
 
 [[section.note.scope]]
 path = "crates/idenso/src/color/simplify.rs"

@@ -34,7 +34,7 @@ use symbolica::{function, initialize};
 use thiserror::Error;
 
 use crate::color::{CS, color_conj_impl};
-use crate::dirac::AGS;
+use crate::dirac::{AGS, BMHV, Larin};
 use crate::epsilon::EPSILON_SYMBOL;
 use crate::rep_symbols::RS;
 use crate::representations::{
@@ -60,8 +60,9 @@ initialize!(|| {
         let _ = CS.force_in_initializer().cas;
         let _ = ETS.force_in_initializer().delta;
         let _ = ETS.force_in_initializer().metric;
-        // Registered last: earlier registrations keep their symbol order.
-        let _ = dirac::BMHV.force_in_initializer().bar;
+        // Register opt-in scheme heads after the original algebra symbols.
+        let _ = BMHV.force_in_initializer().bar;
+        Larin::initialize();
     });
 });
 
