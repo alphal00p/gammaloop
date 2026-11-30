@@ -61,6 +61,8 @@ mod scalar;
 pub mod sink;
 #[cfg(test)]
 mod sink_tests;
+#[cfg(test)]
+mod streamed_check_tests;
 pub mod strict;
 mod taylor;
 mod taylor_record;

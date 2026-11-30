@@ -6,7 +6,10 @@
 //! them transiently holds many times its size. Every map here acts on pieces
 //! of the expression instead and recombines them into the atom the whole map
 //! returns: a normalized Symbolica sum or product is canonical, so adding or
-//! multiplying the normalized pieces gives the same atom.
+//! multiplying the normalized pieces gives the same atom. Exception: R*'s
+//! `simplify_summands` (stage `rstar_simplify`), whose whole map collects the
+//! coefficients of a shared open Dirac chain; it returns the same value in a
+//! different spelling, and its test check compares values (`VALUE_STAGES`).
 //!
 //! Each streamed map falls back to the whole map when a piece introduces a
 //! dummy index, because fresh dummies are numbered over the whole expression.
@@ -145,8 +148,31 @@ pub(crate) fn with_algebraic_check<T>(f: impl FnOnce() -> T) -> (T, CheckTally) 
     (result, tally)
 }
 
+/// Tests only: stages whose whole map is NOT additive in its spelling, so the
+/// test-build check compares values, not atoms. `rstar_simplify` (R*'s
+/// `simplify_summands`): idenso's gamma kernel collects the coefficients of a
+/// shared open Dirac chain (`AlgebraSettings::collect_coefficients`), so the
+/// whole map spells `x*chain + y*chain` as `(x+y)*chain` while the streamed
+/// sum keeps one term per summand. The invariant checked is equality of the
+/// expanded forms: the same linear combination, with the same scalar
+/// coefficients, of the same tensor monomials (tensor functions, their slots
+/// and their arguments are compared exactly; only the distribution of scalar
+/// factors over the sum is free). The other stages are multilinear maps with
+/// a canonical output and stay compared atom for atom.
+#[cfg(test)]
+const VALUE_STAGES: &[&str] = &["rstar_simplify"];
+
+/// Tests only: whether `streamed` and `whole` agree as the invariant of
+/// `stage` requires (identical atoms, or for [`VALUE_STAGES`] a zero expanded
+/// difference).
+#[cfg(test)]
+fn stage_invariant_holds(stage: &str, streamed: &Atom, whole: &Atom, identical: bool) -> bool {
+    identical || (VALUE_STAGES.contains(&stage) && (streamed - whole).expand().is_zero())
+}
+
 /// Under [`with_algebraic_check`]: tally the check and assert that the
-/// expanded difference is zero; otherwise `identical`.
+/// expanded difference is zero; otherwise the invariant of the stage
+/// ([`stage_invariant_holds`]).
 #[cfg(test)]
 fn algebraic_check(
     stage: &str,
@@ -158,7 +184,7 @@ fn algebraic_check(
     TEST_ALGEBRAIC_CHECK.with(|cell| {
         let mut tally = cell.borrow_mut();
         let Some(tally) = tally.as_mut() else {
-            return identical;
+            return stage_invariant_holds(stage, streamed, whole, identical);
         };
         let counts = tally.entry(stage.to_owned()).or_default();
         if identical {
@@ -176,7 +202,9 @@ fn algebraic_check(
 }
 
 /// Report a streamed result against the whole map. Tests fail on a difference
-/// (on an algebraic one only, under [`with_algebraic_check`]).
+/// (for `VALUE_STAGES` only on a nonzero expanded difference; on an algebraic
+/// one only, under [`with_algebraic_check`]). Outside tests
+/// (`GAMMALOOP_STREAM_CHECK_BYTES`) `equal` is atom identity for every stage.
 pub(crate) fn report_check(stage: &str, input: AtomView<'_>, streamed: &Atom, whole: &Atom) {
     let equal = streamed == whole;
     #[cfg(test)]
