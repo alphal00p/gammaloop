@@ -7,7 +7,7 @@ pub mod evaluation_comparison;
 use color_eyre::Result;
 
 use gammaloop_api::{
-    CLISettings,
+    CLISettings, LoadedState,
     commands::CommandExecution,
     commands::save::SaveState,
     session::{CliSession, CliSessionState},
@@ -21,10 +21,12 @@ use gammalooprs::{
 use std::{
     env,
     ffi::OsString,
+    fs,
     ops::{ControlFlow, Deref, DerefMut},
     path::{Path, PathBuf},
-    sync::{Once, OnceLock},
+    sync::{Arc, Once, OnceLock},
 };
+use tempfile::Builder as TempDirBuilder;
 use tracing::{debug, warn};
 
 /// Serialize tests within one harness, retaining nested locking and panic recovery.
@@ -122,6 +124,20 @@ pub struct CLIState {
     pub default_runtime_settings: gammalooprs::settings::RuntimeSettings,
     pub run_history: RunHistory,
     pub session_state: CliSessionState,
+    workspace: Option<Arc<TestWorkspaceDir>>,
+}
+
+impl From<LoadedState> for CLIState {
+    fn from(loaded: LoadedState) -> Self {
+        Self {
+            state: loaded.state,
+            cli_settings: loaded.cli_settings,
+            default_runtime_settings: loaded.default_runtime_settings,
+            run_history: loaded.run_history,
+            session_state: loaded.session_state,
+            workspace: None,
+        }
+    }
 }
 
 impl Deref for CLIState {
@@ -372,6 +388,7 @@ fn build_cli_for_run_history(
         default_runtime_settings,
         run_history,
         session_state: CliSessionState::default(),
+        workspace: None,
     })
 }
 
@@ -417,6 +434,82 @@ pub fn get_tests_workspace_path() -> PathBuf {
     } else {
         workspace_root().join(TESTS_ARTIFACTS)
     }
+}
+
+/// Owns a directory created by [`unique_test_workspace`].
+pub struct TestWorkspaceDir {
+    path: PathBuf,
+}
+
+impl TestWorkspaceDir {
+    /// Returns the directory path for state and other test outputs.
+    /// See [`unique_test_workspace`] for an example.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Opens a test session whose lifetime owns this workspace, including any
+    /// clones of the session.
+    ///
+    /// ```no_run
+    /// use gammaloop_integration_tests::unique_test_workspace;
+    ///
+    /// # fn main() -> color_eyre::Result<()> {
+    /// let cli = unique_test_workspace("example")?.into_cli(None, None)?;
+    /// assert!(cli.cli_settings.state.folder.is_dir());
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the run card fails to load or the session fails to
+    /// initialize or save.
+    pub fn into_cli(
+        self,
+        run_card_path: Option<PathBuf>,
+        log_file_name: Option<String>,
+    ) -> Result<CLIState> {
+        let mut cli = get_test_cli(run_card_path, self.path(), log_file_name, false)?;
+        cli.workspace = Some(Arc::new(self));
+        Ok(cli)
+    }
+}
+
+impl Drop for TestWorkspaceDir {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            clean_test(&self.path);
+        }
+    }
+}
+
+/// Creates an isolated directory under the test artifacts root. Dropping the
+/// directory removes its contents unless `GAMMALOOP_TESTS_NO_CLEAN_STATE` is set.
+///
+/// ```
+/// use gammaloop_integration_tests::unique_test_workspace;
+///
+/// # fn main() -> color_eyre::Result<()> {
+/// let workspace = unique_test_workspace("example")?;
+/// std::fs::write(workspace.path().join("result.txt"), "test output")?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Errors
+///
+/// Returns an error if the artifacts root or the temporary directory cannot
+/// be created.
+pub fn unique_test_workspace(prefix: &str) -> Result<TestWorkspaceDir> {
+    let base = workspace_root().join(get_tests_workspace_path());
+    fs::create_dir_all(&base)?;
+    let base = base.canonicalize()?;
+    let path = TempDirBuilder::new()
+        .prefix(&format!("{prefix}-"))
+        .tempdir_in(base)?
+        .keep();
+    Ok(TestWorkspaceDir { path })
 }
 
 pub struct EnvVarGuard {

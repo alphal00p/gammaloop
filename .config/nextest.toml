@@ -157,17 +157,42 @@ path = "junit.xml"
 # Resource reservations apply to every selected profile. Per-test overrides of
 # an inherited custom profile are not inherited by Nextest, so keep them here.
 
-# These cases pass within 240s alone but have timed out in concurrent CI runs.
-# Reserve the worker budget for their symbolic work and fixed-statistics sampling.
+# Reserve the worker for symbolic work and fixed-statistics sampling that
+# have hit the deadline in concurrent runs.
 [[profile.default.overrides]]
 filter = '''
 (package(gammalooprs) and (
     (binary(=gammalooprs) and test(=integrands::process::amplitude::sampling_tests::generated_kite_sampling_uses_physical_six_dimensional_surfaces)) or
-    (binary(=test_renormalization) and (test(=finite_part_ghost_3loop_d35) or test(=finite_part_ghost_3loop_d54)))
-)) or
-(package(gammaloop-integration-tests) and binary(=uv) and (test(=dod0_bubble_uv) or test(=dod2_bubble_uv)))
+    (binary(=test_renormalization) and (test(=finite_part_ghost_3loop_d35) or test(=finite_part_ghost_3loop_d54) or test(=finite_part_ghost_3loop_d75)))
+))
 '''
 threads-required = "num-test-threads"
+
+[[profile.default.overrides]]
+filter = "package(gammaloop-integration-tests) and binary(=uv) and test(/^(local_os_performance_nested_(explicit|orientation)_direct|paper_appendix_b1_os_child_direct_dispatch_keeps_mixed_prescriptions)$/)"
+threads-required = 8
+
+[[profile.default.overrides]]
+filter = "package(gammaloop-integration-tests) and binary(=uv) and test(/^(dod[012]_bubble_uv|epem_a_bbx_amp_uv|se1l_uv|slow::(aa_aa_gl00_uv|ad_ad_with_gluon_correction_uv|epem_ttxh_gl00_uv))$/)"
+threads-required = 8
+
+[[profile.default.overrides]]
+filter = "package(gammaloop-integration-tests) and binary(=test_runs) and test(=smoke::test_epem_dd_dt)"
+threads-required = 8
+
+[[profile.default.overrides]]
+filter = "package(gammaloop-integration-tests) and binary(=test_feyngen) and test(/^(test_generate_amplitude_1l_sm_jets|test_vacuum_amplitude_generation_full_sm_(two_loop|three_loop_filtered))$/)"
+threads-required = 8
+
+# Nextest chooses the first matching reservation, so these precede the
+# generic slow-module rule.
+[[profile.default.overrides]]
+filter = "binary(=test_runs) and test(/^scalar_3l_cross_section_inspects::slow::quartic_energy_numerators::/)"
+threads-required = 4
+
+[[profile.default.overrides]]
+filter = "binary(=test_runs) and test(/^scalar_3l_cross_section_inspects::/)"
+threads-required = 2
 
 # Integration workers and evaluator-heavy fixtures retain their existing budgets.
 
@@ -197,9 +222,8 @@ filter = "test(/(^|::)epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv
 test-group = "integration"
 threads-required = 10
 
-# Nextest isolates tests in separate processes, so the public Typst fixture
-# cache does not share its expensive render across these SVG probes. Bound
-# concurrent renderer children using the existing resource group.
+# The combined SVG probes share one compile. Bound the total number of
+# concurrent Typst renderer children across this binary.
 [[profile.default.overrides]]
 filter = "package(clinnet) and binary(=public_typst_behavior)"
 test-group = "memory-intensive"
@@ -250,22 +274,18 @@ threads-required = "num-test-threads"
 filter = "test(=uv::approx::direct_3d::kernel::on_shell_tests::disjoint_finite_prefix_is_linear_and_agrees_across_routes)"
 threads-required = "num-test-threads"
 
-# These UV fixtures share generated-state directories across test processes.
+# OS performance probes and main-only fixtures retain named diagnostic artifacts.
 
 [[profile.default.overrides]]
 filter = "package(gammaloop-integration-tests) and binary(uv) and (test(/^local_os_performance_/) or test(/^slow::local_os_/))"
 test-group = "soft-ct-serial"
 
 [[profile.default.overrides]]
-filter = "package(gammaloop-integration-tests) and binary(uv) and test(/^(dgse_local_ir_profiles_are_non_vacuous|dgse_local_ir_generation_orientation_filter_profiles_one_orientation|massless_quark_self_energy_local_ir_profile_is_non_vacuous|massless_gluon_self_energy_local_ir_profile_is_non_vacuous|local_ir_threshold_counterterms_match_across_4d_representations|soft_ct_state_survives_a_fresh_process_reload|massive_top_self_energy_local_os_dispatch_uses_projected_four_d|paper_appendix_b1_os_child_direct_dispatch_keeps_mixed_prescriptions|paper_appendix_b1_os_child_projects_with_live_parent_momentum|local_ir_disconnected_completed_components_form_nonzero_union|consecutive_soft_components_have_exact_forest_and_cli_profile|local_ir_integrated_generation_succeeds_across_local_uv_routes|genuine_vacuum_tadpole_matches_all_local_uv_routes_and_vakint_inputs|local_os_primitive_orientations_have_local_uv_controls|local_os_integrated_generation_agrees_across_three_routes|local_os_fixed_boosted_integrated_generation_agrees_across_three_routes|local_os_fixed_boosted_rotation_policy_survives_state_reload|local_os_nested_generation_agrees_across_three_routes|local_ir_and_pole_part_wood_is_rejected_by_run_generate|local_ir_child_under_positive_degree_muv_parent_is_rejected_by_run_generate)$/)"
-test-group = "soft-ct-serial"
-
-[[profile.default.overrides]]
-filter = "test(=test_generate_amplitude_1l_sm_jets) or test(=test_generate_amplitude_1l_sm_jets_with_grouping) or test(=test_dis_isr) or test(=test_vacuum_amplitude_generation_full_sm_two_loop) or test(=test_vacuum_amplitude_generation_full_sm_three_loop_raw)"
+filter = "test(=test_generate_amplitude_1l_sm_jets_with_grouping) or test(=test_dis_isr) or test(=test_vacuum_amplitude_generation_full_sm_three_loop_raw)"
 threads-required = "num-test-threads"
 
 [[profile.default.overrides]]
-filter = "test(=integrations::scalar_sunrise) or test(=integrations::scalar_mercedes) or test(=aa_aa::aa_aa_integrated_graph_histogram_bins) or test(=smoke::test_epem_dd_dt)"
+filter = "test(=integrations::scalar_sunrise) or test(=integrations::scalar_mercedes) or test(=aa_aa::aa_aa_integrated_graph_histogram_bins)"
 threads-required = "num-test-threads"
 
 [[profile.default.overrides]]
@@ -273,12 +293,7 @@ filter = "binary(=test_runs) and (\n    test(=approach::approach_amplitude_json_
 threads-required = "num-test-threads"
 
 [[profile.default.overrides]]
-filter = "test(/^gl20_multichannel_local_inspect_event_snapshot$/) or test(=scalar_3l_cross_section_inspects::scalar_3l_gl00_higher_power_cff_is_invariant_under_nonzero_sampling_scale)"
-threads-required = "num-test-threads"
-
-[[profile.default.overrides]]
-filter = "binary(=test_runs) and test(/^scalar_3l_cross_section_inspects::/)"
-test-group = "scalar-lu-serial"
+filter = "test(/^gl20_multichannel_local_inspect_event_snapshot$/)"
 threads-required = "num-test-threads"
 
 # Mandatory soft-CT acceptances share generated-state directories. The slow
@@ -286,12 +301,6 @@ threads-required = "num-test-threads"
 [[profile.default.overrides]]
 filter = "test(/^slow::(paper_figure_b1_massless_bubble_uses_a_complete_soft_wood|paper_figure_b1_double_triangle_is_a_non_vacuous_uv_fixture|local_nested_soft_fixture_generates|soft_ir_4d_representations_layouts_and_forests_match|paper_appendix_b1_ir_specialization_generates_and_profiles|gamma_star_ddbar_top_bubble_child_only_has_two_power_soft_improvement|gamma_star_ddbar_top_bubble_has_two_power_soft_improvement)$/)"
 test-group = "soft-ct-serial"
-
-# Feyngen tests use one generated-state directory; in-process locks cannot
-# protect that directory across Nextest's separate test processes.
-[[profile.default.overrides]]
-filter = "package(gammaloop-integration-tests) and binary(=test_feyngen)"
-test-group = "feyngen-serial"
 
 [profile.ci_gammaloop]
 inherits = "default"
@@ -482,5 +491,3 @@ flaky = { max-threads = 1 }
 symbolica-singleton = { max-threads = 1 }
 gammalooprs-diagnostics = { max-threads = 1 }
 soft-ct-serial = { max-threads = 1 }
-scalar-lu-serial = { max-threads = 1 }
-feyngen-serial = { max-threads = 1 }

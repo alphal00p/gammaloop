@@ -2,6 +2,7 @@ use super::utils::*;
 use super::*;
 use feynkit_graph::DOD;
 use gammaloop_api::commands::evaluate_samples::{EvaluateSamplesPrecise, evaluate_sample_precise};
+use gammaloop_integration_tests::unique_test_workspace;
 use gammalooprs::model::VertexRuleIdGammaLoopExt;
 use gammalooprs::{
     graph::Autogen,
@@ -415,12 +416,7 @@ fn setup_scalar_3l_cross_section_cli(
     } else {
         "SingleParametric"
     };
-    let mut cli = get_test_cli(
-        None,
-        get_tests_workspace_path().join(test_name),
-        Some(test_name.to_string()),
-        true,
-    )?;
+    let mut cli = unique_test_workspace(test_name)?.into_cli(None, Some(test_name.to_string()))?;
     run_commands(
         &mut cli,
         &[
@@ -917,7 +913,6 @@ fn run_scalar_3l_cross_section_case_impl(
                 ScalarUvProfileMode::PerResidueMapKey,
             )?;
         }
-        clean_test(&localized_3d.cli_settings.state.folder);
         Some(results)
     } else {
         None
@@ -1237,9 +1232,6 @@ levels = [{{ precision = "{rich_precision}", required_precision_for_re = 1e-12, 
         );
     }
 
-    clean_test(&cff_3d.cli_settings.state.folder);
-    clean_test(&cff_4d.cli_settings.state.folder);
-    clean_test(&ltd_4d.cli_settings.state.folder);
     Ok(())
 }
 
@@ -1341,7 +1333,6 @@ fn scalar_3l_gl00_higher_power_cff_is_invariant_under_nonzero_sampling_scale() -
         };
     assert!(format!("{error:#}").contains("sampling scale M"));
 
-    clean_test(&cli.cli_settings.state.folder);
     Ok(())
 }
 

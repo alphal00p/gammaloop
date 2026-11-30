@@ -304,57 +304,50 @@ fn public_kurvst_pattern_endpoints_behave() {
 
 /// The Linnest public behaviour fixture, rendered once and shared by the SVG
 /// probes below. Compiling it also runs its own Typst assertions.
-fn linnest_public_svg() -> &'static str {
-    static SVG: OnceLock<String> = OnceLock::new();
-    SVG.get_or_init(|| {
-        let fixture = (
-            "linnest-public-behavior.typ",
-            include_str!("resources/linnest-public-behavior.typ"),
-        );
-        let (base, renderer) = staged(&[
-            MAP_STYLE,
-            (
-                "curved-arrow-behavior.typ",
-                include_str!("resources/curved-arrow-behavior.typ"),
-            ),
-            (
-                "weighted-cut-behavior.typ",
-                include_str!("resources/weighted-cut-behavior.typ"),
-            ),
-            (
-                "named-map-behavior.typ",
-                include_str!("resources/named-map-behavior.typ"),
-            ),
-            (
-                "identity-target-behavior.typ",
-                include_str!("resources/identity-target-behavior.typ"),
-            ),
-            (
-                "cetz-bounds-behavior.typ",
-                include_str!("resources/cetz-bounds-behavior.typ"),
-            ),
-            (
-                "marker-geometry-behavior.typ",
-                include_str!("resources/marker-geometry-behavior.typ"),
-            ),
-            (
-                "annotation-placement-behavior.typ",
-                include_str!("resources/annotation-placement-behavior.typ"),
-            ),
-        ]);
-        render(&base, &renderer, fixture.0, fixture.1)
-    })
+fn linnest_public_svg() -> String {
+    let fixture = (
+        "linnest-public-behavior.typ",
+        include_str!("resources/linnest-public-behavior.typ"),
+    );
+    let (base, renderer) = staged(&[
+        MAP_STYLE,
+        (
+            "curved-arrow-behavior.typ",
+            include_str!("resources/curved-arrow-behavior.typ"),
+        ),
+        (
+            "weighted-cut-behavior.typ",
+            include_str!("resources/weighted-cut-behavior.typ"),
+        ),
+        (
+            "named-map-behavior.typ",
+            include_str!("resources/named-map-behavior.typ"),
+        ),
+        (
+            "identity-target-behavior.typ",
+            include_str!("resources/identity-target-behavior.typ"),
+        ),
+        (
+            "cetz-bounds-behavior.typ",
+            include_str!("resources/cetz-bounds-behavior.typ"),
+        ),
+        (
+            "marker-geometry-behavior.typ",
+            include_str!("resources/marker-geometry-behavior.typ"),
+        ),
+        (
+            "annotation-placement-behavior.typ",
+            include_str!("resources/annotation-placement-behavior.typ"),
+        ),
+    ]);
+    render(&base, &renderer, fixture.0, fixture.1)
 }
 
-#[test]
-fn public_linnest_fixture_assertions_hold() {
-    assert!(linnest_public_svg().contains("<svg"));
+fn public_linnest_fixture_assertions_hold(svg: &str) {
+    assert!(svg.contains("<svg"));
 }
 
-#[test]
-fn public_linnest_endpoint_anchor_distances_stay_local() {
-    let svg = linnest_public_svg();
-
+fn public_linnest_endpoint_anchor_distances_stay_local(svg: &str) {
     // Local endpoint distances must not leak to the other end or parallel edges.
     // Auto is 0.18 * 10 = 1.8 here; the shorter endpoint-to-edge.pos span is 5.
     for (color, source_distance, sink_distance) in [
@@ -401,10 +394,7 @@ fn public_linnest_endpoint_anchor_distances_stay_local() {
     }
 }
 
-#[test]
-fn public_linnest_arrow_shafts_and_crossing_gaps() {
-    let svg = linnest_public_svg();
-
+fn public_linnest_arrow_shafts_and_crossing_gaps(svg: &str) {
     let shaft = stroke_spans(svg, "#16a34a");
     let shaft_reference = stroke_spans(svg, "#0ea5e9");
     let arrow_head = paths_with_attr(svg, "fill", "#d119e6");
@@ -439,10 +429,7 @@ fn public_linnest_arrow_shafts_and_crossing_gaps() {
     );
 }
 
-#[test]
-fn public_linnest_labels_follow_their_carriers() {
-    let svg = linnest_public_svg();
-
+fn public_linnest_labels_follow_their_carriers(svg: &str) {
     let left_label = paths_with_attr(svg, "fill", "#ea580c");
     let right_label = paths_with_attr(svg, "fill", "#0891b2");
     assert_eq!(left_label.len(), 1);
@@ -476,10 +463,7 @@ fn public_linnest_labels_follow_their_carriers() {
     );
 }
 
-#[test]
-fn public_linnest_momentum_layers_place_shafts_and_labels() {
-    let svg = linnest_public_svg();
-
+fn public_linnest_momentum_layers_place_shafts_and_labels(svg: &str) {
     let momentum_reference = paths_with_attr(svg, "stroke", "#78716c");
     let reference_y = own_translation(momentum_reference[0].1).1;
     let reference_spans = stroke_spans(svg, "#78716c");
@@ -501,10 +485,7 @@ fn public_linnest_momentum_layers_place_shafts_and_labels() {
     }
 }
 
-#[test]
-fn public_linnest_edge_styles_skip_fallbacks() {
-    let svg = linnest_public_svg();
-
+fn public_linnest_edge_styles_skip_fallbacks(svg: &str) {
     for color in ["#f97316", "#65a30d", "#0f766e"] {
         let spans = stroke_spans(svg, color);
         assert_eq!(spans.len(), 1, "expected one visible {color} edge");
@@ -518,10 +499,7 @@ fn public_linnest_edge_styles_skip_fallbacks() {
     }
 }
 
-#[test]
-fn public_linnest_overlays_follow_the_unit() {
-    let svg = linnest_public_svg();
-
+fn public_linnest_overlays_follow_the_unit(svg: &str) {
     for (fill_color, stroke_color, edge_color, node_color, unit) in [
         ("#f472b6", "#9f1239", "#b45309", "#1e3a8a", 10.0),
         ("#22d3ee", "#6d28d9", "#92400e", "#172554", 20.0),
@@ -558,6 +536,18 @@ fn public_linnest_overlays_follow_the_unit() {
             assert_close(position.1 + 0.5 * unit, stroke_y, 1e-3);
         }
     }
+}
+
+#[test]
+fn public_linnest_svg_behavior_probes() {
+    let svg = linnest_public_svg();
+    public_linnest_fixture_assertions_hold(&svg);
+    public_linnest_endpoint_anchor_distances_stay_local(&svg);
+    public_linnest_arrow_shafts_and_crossing_gaps(&svg);
+    public_linnest_labels_follow_their_carriers(&svg);
+    public_linnest_momentum_layers_place_shafts_and_labels(&svg);
+    public_linnest_edge_styles_skip_fallbacks(&svg);
+    public_linnest_overlays_follow_the_unit(&svg);
 }
 
 #[test]

@@ -1778,7 +1778,7 @@ def browser_smoke(
                     for name, content in (
                         ("D2603", "11 g"),
                         ("D0713", "2 d, 3 g, 6 ghG"),
-                        ("D2881", "2 d, 9 g"),
+                        ("D4726", "2 d, 6 g"),  # Cheaper quark-only contraction.
                         ("D2830", "10 g"),
                         ("D0000", "3 g, 8 ghG"),
                     ):

@@ -251,14 +251,15 @@ def _():
 
 @app.cell
 def _(reduced):
-    len(reduced.expand().to_expression())
-    return
+    expanded_term_count = len(reduced.expand().to_expression())
+    expanded_term_count
+    return (expanded_term_count,)
 
 
 @app.cell(hide_code=True)
-def _(generation_result, reduced):
+def _(expanded_term_count, generation_result):
     mo.Html(
-        f'<p data-notebook-ready="05_four_loop_numerator_marimo">Generated {len(generation_result):,} graphs and reduced the selected numerator ({len(reduced.expand().to_expression())} expanded terms).</p>'
+        f'<p data-notebook-ready="05_four_loop_numerator_marimo">Generated {len(generation_result):,} graphs and reduced the selected numerator ({expanded_term_count} expanded terms).</p>'
     )
     return
 

@@ -13063,16 +13063,27 @@ mod tests {
         scope.end_anchor = Some("review-end\n".to_owned());
         scope.digest = "42446349c33c38def204961159a7530e81db9dbc".to_owned();
 
-        for outside in ["original", "unrelated edit"] {
+        let catalogs = tempfile::tempdir().unwrap();
+        for (outside, catalog_source) in [
+            (
+                "original",
+                ComponentCatalogSource::Generate(catalogs.path()),
+            ),
+            (
+                "unrelated edit",
+                ComponentCatalogSource::Reuse(catalogs.path()),
+            ),
+        ] {
             fs::write(
                 &path,
                 format!("{outside}\nreview-start\nowned declaration\nreview-end\n{outside}\n"),
             )
             .unwrap();
-            builder.check().unwrap();
+            builder.check_with_catalogs(catalog_source).unwrap();
         }
         fs::write(&path, "review-start\nchanged declaration\nreview-end\n").unwrap();
-        let error = builder.check().unwrap_err();
+        let cached = ComponentCatalogSource::Reuse(catalogs.path());
+        let error = builder.check_with_catalogs(cached).unwrap_err();
         assert!(format!("{error:#}").contains("owner review or an explicit no-impact attestation"));
         let error = builder
             .build(BuildRequest {
@@ -13090,7 +13101,7 @@ mod tests {
         assert!(format!("{error:#}").contains("owner review or an explicit no-impact attestation"));
 
         builder.watching = true;
-        builder.check().unwrap();
+        builder.check_with_catalogs(cached).unwrap();
     }
 
     #[test]

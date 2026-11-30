@@ -1,5 +1,6 @@
 use super::utils::*;
 use super::*;
+use gammaloop_integration_tests::unique_test_workspace;
 
 #[test]
 fn oak() -> Result<()> {
@@ -123,12 +124,8 @@ mod slow {
 
 #[test]
 fn test_epem_dd_dt() -> Result<()> {
-    let mut cli = get_test_cli(
-        Some("test_epem_dd_dt.toml".into()),
-        get_tests_workspace_path().join("test_epem_dd_dt"),
-        None,
-        true,
-    )?;
+    let mut cli = unique_test_workspace("test_epem_dd_dt")?
+        .into_cli(Some("test_epem_dd_dt.toml".into()), None)?;
 
     let (_, a) = Inspect {
         process: None,
@@ -154,10 +151,8 @@ fn test_epem_dd_dt() -> Result<()> {
     );
 
     let integrate_command = Integrate {
-        workspace_path: Some(
-            get_tests_workspace_path().join("test_epem_dd_dt/integration_workspace"),
-        ),
-        n_cores: Some(1),
+        workspace_path: Some(cli.cli_settings.state.folder.join("integration_workspace")),
+        n_cores: Some(8),
         restart: true,
         ..Default::default()
     };
