@@ -772,9 +772,22 @@ fn write_package(
 ) -> Result<rustred::propagator::sweep::PSweepPackage, VakintError> {
     let library = &reducer.handle.library;
     let family = family(reducer, unit);
+    let native = |error| reduction_error(error, &unit.integrals);
+    // Written once: a package of the same demand is reported from its files
+    // and kept as it is (an operator may have edited its spec).
+    let digest = library.sweep_digest(request).map_err(native)?;
+    if package_digest(directory).as_deref() == Some(digest.as_str())
+        && directory.join(rustred::propagator::sweep::SPEC_FILE).is_file()
+    {
+        return Ok(rustred::propagator::sweep::PSweepPackage {
+            digest,
+            directory: directory.to_owned(),
+            estimate: library.sweep_estimate(request).map_err(native)?,
+        });
+    }
     let package = library
         .sweep_write(request, directory, &format!("{}L {family}", unit.loops))
-        .map_err(|error| reduction_error(error, &unit.integrals))?;
+        .map_err(native)?;
     let record = serde_json::json!({
         "schema": "vakint.p-sweep-demand.v1",
         "digest": package.digest,
@@ -791,6 +804,13 @@ fn write_package(
         .and_then(|text| std::fs::write(&path, text))
         .map_err(|error| invalid(format!("{}: {error}", path.display())))?;
     Ok(package)
+}
+
+/// The digest the demand of a package directory records, if there is one.
+fn package_digest(directory: &Path) -> Option<String> {
+    let text = std::fs::read(directory.join(rustred::propagator::sweep::DEMAND_FILE)).ok()?;
+    let demand: rustred::propagator::sweep::SweepDemand = serde_json::from_slice(&text).ok()?;
+    Some(demand.digest)
 }
 
 /// Run one sweep inline.

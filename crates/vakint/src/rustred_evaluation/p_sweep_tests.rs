@@ -259,6 +259,26 @@ fn staged_reduction_names_the_packages_of_all_contexts_at_once() {
     assert_eq!(outcome.units.len(), 2, "{outcome}");
 }
 
+/// A package is written once: a repeated call of the same demand reports it
+/// from its files and keeps an operator's edit of its spec.
+#[test]
+fn a_repeated_call_keeps_an_edited_spec() {
+    let engine = Vakint::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let atom = parse("topo(P3L_LA(p(1),2,1,1,1,1,1,1,1))");
+    let settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+    let first = campaign(engine.evaluate(&settings, atom.as_view()).unwrap_err());
+    let spec = first.units[0].directory.join("spec.json");
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&spec).unwrap()).unwrap();
+    value["workers"] = serde_json::json!(7);
+    let edited = serde_json::to_vec_pretty(&value).unwrap();
+    std::fs::write(&spec, &edited).unwrap();
+    let second = campaign(engine.evaluate(&settings, atom.as_view()).unwrap_err());
+    assert_eq!(second, first);
+    assert_eq!(std::fs::read(&spec).unwrap(), edited);
+}
+
 /// The two fold modes without exact folded channels refuse the setting.
 #[test]
 fn diagnostic_fold_modes_refuse_the_sweep() {

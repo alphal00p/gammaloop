@@ -763,8 +763,13 @@ Five-loop p-integrals (vk5l WP4):
     `rustred tangent-sweep --spec <package>/spec.json` (or its plan / points / finish modes as a cluster array), which
     writes `<package>/result.json`, then repeat the evaluation with the same `campaign_directory`: vakint reads the
     results, and continues as if it had swept itself. The digest is RustRed's; a result of another demand is refused
-    (`RustRedEvaluationError::PSweep`). A call with any package still missing its result returns
-    `PSweepCampaign` again and runs nothing. `vakint.json` is information only.
+    (`RustRedEvaluationError::PSweep`). One outcome names the packages of all contexts of a staged reduction and of
+    all batches (one per loop count) of an evaluation; a batch or context that has a package sweeps nothing (the others
+    are evaluated meanwhile and their value is not returned). A call with any package still missing its result returns
+    `PSweepCampaign` again. A package is written once: a call of the same demand reports it from its files and keeps an
+    operator's edit of its `spec.json` (workers, certificate). The right-hand sides of a package are in the canonical
+    order of their channels, so its demand and digest do not depend on the process. `vakint.json` is information
+    only.
   - Measured cost (2026-11-30, a busy shared machine; none of it comes from the estimate): one sweep of a three-loop
     top (a corner, a dot or a linear numerator) 8 to 30 s on one thread; the four-loop P4L_LA4 top (with its table
     comparison) 1009 s on one thread (570 s at a lower load); a five-loop 12-line key of the T266 presentation
