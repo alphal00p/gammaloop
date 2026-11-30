@@ -5581,7 +5581,7 @@
           "type": "boolean"
         },
         "lorentz_scheme": {
-          "description": "Lorentz and Dirac scheme of the forest; see [`UvLorentzScheme`].",
+          "description": "Lorentz and Dirac scheme of the UV forest: `conventional` (default) or `bmhv`.",
           "$ref": "#/$defs/UvLorentzScheme"
         },
         "orchestrator": {
