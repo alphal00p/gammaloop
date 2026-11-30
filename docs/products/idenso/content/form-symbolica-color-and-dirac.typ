@@ -1456,6 +1456,7 @@ normalization and free/dummy-index placement above are locked by
   table.header([Rule family], [Status], [Boundary]),
   [Ordinary Clifford chains and traces], [Shipped], [Compatible dimensions; default Python path.],
   [Chisholm, gamma zero, projectors, and gamma five], [Shipped], [Explicit four-dimensional representations only.],
+  [Naive anticommuting gamma-five pairs], [Opt-in], [Rust `GammaScheme::AnticommutingGamma5Pairs`; Python `gamma_scheme="anticommuting_gamma5_pairs"`; pairs of gamma five in traces only.],
   [Charge-conjugation matrix and sandwiches], [Implemented], [ALOHA Weyl convention; explicit 4D gamma/slash guards. Full installed-host validation awaits fixture setup corrections.],
   [Three-gamma epsilon expansion], [Opt-in], [Rust `GammaSimplifySettings`; disabled by the Python default.],
   [Color traces, Casimirs, structure contractions, and fundamental Fierz], [Shipped], [Registered color representations; invariants remain symbolic by default.],

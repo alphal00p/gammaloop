@@ -239,6 +239,7 @@ when supplying a value equal to its default.
   [`gamma0`], [Default `False`: enables additional gamma-zero preparation and factoring. It is not an off switch for every supported gamma-zero identity.],
   [`gamma_conjugate`], [Default `False`: prepares explicitly conjugated Dirac matrices for reduction; does not conjugate the whole expression.],
   [`gamma_expand_three_gamma_epsilon`], [Default `False`: allows the four-dimensional three-gamma expansion in the gamma5/epsilon basis, without enabling epsilon identities.],
+  [`gamma_scheme`], [Default `"four_dimensional"`: gamma5 anticommutes only with four-dimensional gammas. `"anticommuting_gamma5_pairs"` lets gamma5 anticommute with gammas of any Lorentz dimension before a pair in a trace cancels: naive dimensional regularization for traces with an even number of gamma5.],
 )
 
 `gamma0` and `gamma_conjugate` preparation can run with chain output. Ordering and
@@ -246,7 +247,7 @@ the three-gamma epsilon expansion act on reduced output. The ordinary Clifford
 algebra and traces support a symbolic Lorentz dimension. Gamma-five, axial,
 Chisholm and three-gamma epsilon rules require their supported four-dimensional
 conventions; the operation does not invent a dimensional-regularization scheme
-for gamma-five. Spinor trace normalization belongs to the spinor representation,
+for gamma-five unless `gamma_scheme` selects one. Spinor trace normalization belongs to the spinor representation,
 independently of the Lorentz dimension. `dirac_gamma(D)` uses spinor dimension four.
 
 Trace collection and evaluation are separate requests:
