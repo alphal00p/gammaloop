@@ -2947,8 +2947,8 @@ fn channel_cost(channel: &Channel, inputs: &FoldedInputs) -> u64 {
 /// ([`super::p_concurrency`]): every channel is the sequential path's call on
 /// that channel alone, with the plan's threads, and the values are assembled
 /// in channel order, so the returned map, its value order and the
-/// statistics' counters are those of the sequential call. Not used with
-/// checkpoints or the channel replay (they stay sequential).
+/// statistics' counters ([`PReduceStats`]) are those of the sequential call.
+/// Not used with checkpoints or the channel replay (they stay sequential).
 #[allow(clippy::too_many_arguments)]
 fn reduce_folded_channels_concurrent(
     vakint: &Vakint,
@@ -3025,8 +3025,9 @@ fn reduce_folded_channels_concurrent(
 /// channels of every group reduced concurrently under `plan`. Every channel
 /// is that function's call on the channel alone, with the plan's threads; the
 /// results are assembled in group and channel order, so every group's result
-/// is the one of the sequential call on it. The first error in group and
-/// channel order is returned.
+/// is the one of the sequential call on it, except RustRed's work counters in
+/// the request statistics (the requests share the step cache in another
+/// order). The first error in group and channel order is returned.
 #[allow(clippy::type_complexity)]
 pub(crate) fn reduce_folded_groups_captured(
     vakint: &Vakint,

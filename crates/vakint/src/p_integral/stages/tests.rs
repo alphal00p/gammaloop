@@ -4533,7 +4533,9 @@ fn concurrent(settings: &VakintSettings, requests: usize) -> VakintSettings {
     }
 }
 
-/// The request statistics of a stage-d call without its clocks.
+/// The request statistics of a stage-d call without its clocks and
+/// RustRed's work counters (which depend on the order in which requests
+/// share the step cache).
 fn request_records(stats: &ReduceStats) -> Vec<String> {
     stats
         .per_request
@@ -4541,6 +4543,11 @@ fn request_records(stats: &ReduceStats) -> Vec<String> {
         .map(|request| {
             let mut request = request.clone();
             request.seconds = 0.0;
+            request.cache_hits = 0;
+            request.rule_applications = 0;
+            request.cached_integrals = 0;
+            request.cached_coefficient_terms = 0;
+            request.cached_coefficient_bytes = 0;
             format!("{request:?}")
         })
         .collect()
@@ -4548,8 +4555,8 @@ fn request_records(stats: &ReduceStats) -> Vec<String> {
 
 /// Request-level concurrency ([`crate::PRequestConcurrency`]): with four
 /// requests in flight, every lowered fixture's stage d) gives a reduced
-/// capture written byte for byte as the sequential one (the request
-/// statistics in the same order, the same counters), its stage e) the same
+/// capture written byte for byte as the sequential one (the request records
+/// in the same order, the same counters but RustRed's work counters), its stage e) the same
 /// series text, and the inline reduction of its channels the same values in
 /// the same order. Exercised only with a Symbolica license (without one the
 /// plan is sequential and the comparison is trivial).
@@ -4640,7 +4647,8 @@ fn concurrent_requests_equal_the_sequential_run() {
 /// A bucket directory job with four requests in flight (the captures also
 /// read on four threads ahead of the merge) publishes the same reduced
 /// capture and series bytes, the same merge report and request records as
-/// the sequential job.
+/// the sequential job (here no capture introduces a new symbol, so the
+/// request order is the sequential one).
 #[test]
 fn concurrent_bucket_job_publishes_the_same_bytes() {
     let base = rustred(4, LoopNormalizationFactor::MSbar);
@@ -4781,14 +4789,30 @@ fn deferred_merge_equals_the_step_by_step_merge() {
     }
     for order in [captures.clone(), captures.iter().rev().cloned().collect()] {
         let step = merge_stream_with(order.clone().into_iter().map(Ok), false).unwrap();
-        let deferred = merge_stream_with(order.into_iter().map(Ok), true).unwrap();
-        assert_eq!(written(&step.0), written(&deferred.0));
-        assert_eq!(step.0.fingerprint(), deferred.0.fingerprint());
-        assert_eq!(step.1, deferred.1);
-        assert_eq!(step.2, deferred.2);
-        assert_eq!(step.0.header.provenance, deferred.0.header.provenance);
+        for shards in [1, 2, 3, 7] {
+            let deferred = merge_stream_in(order.clone().into_iter().map(Ok), true, shards).unwrap();
+            assert_eq!(written(&step.0), written(&deferred.0), "{shards} shards");
+            assert_eq!(step.0.fingerprint(), deferred.0.fingerprint());
+            assert_eq!(step.0.groups, deferred.0.groups, "{shards} shards");
+            assert_eq!(step.0.remnant, deferred.0.remnant, "{shards} shards");
+            assert_eq!(step.0.header.provenance, deferred.0.header.provenance);
+            assert_eq!(step.1, deferred.1, "{shards} shards");
+            assert_eq!(step.2, deferred.2);
+        }
     }
     // One capture: nothing absorbed, nothing combined.
-    let single = merge_stream_with(std::iter::once(Ok(captures[1].clone())), true).unwrap();
-    assert_eq!(written(&single.0), written(&captures[1]));
+    for shards in [1, 3] {
+        let single =
+            merge_stream_in(std::iter::once(Ok(captures[1].clone())), true, shards).unwrap();
+        assert_eq!(written(&single.0), written(&captures[1]));
+    }
+    // An error in the stream is returned (here: the second capture).
+    for shards in [1, 3] {
+        let failed = merge_stream_in(
+            [Ok(captures[0].clone()), Err(StageError::Invalid("test".to_owned()))].into_iter(),
+            true,
+            shards,
+        );
+        assert!(matches!(failed, Err(StageError::Invalid(text)) if text == "test"));
+    }
 }

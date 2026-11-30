@@ -17,7 +17,10 @@
 //! returned in the fixed request order. Every request is reduced exactly as on
 //! the sequential path (RustRed's results do not depend on its thread count),
 //! and the caller assembles the results in request order, so reductions,
-//! captures, statistics counters and digests equal the sequential run's. On a
+//! captures, digests and the request records equal the sequential run's,
+//! except RustRed's per-request work counters (`rule_applications`, ...):
+//! the requests share the in-memory step cache, and which request computes a
+//! shared step first depends on the execution order (values never do). On a
 //! failure the requests after the first failed one in request order are not
 //! started, those before it all finish, and the error of the first failed
 //! request in request order is returned: the sequential run's error (requests
@@ -53,6 +56,17 @@ pub struct PRequestConcurrency {
     /// The expected peak of one request in bytes (the headroom a new request
     /// needs); `0` takes `memory_budget_bytes / max_in_flight`.
     pub request_memory_bytes: u64,
+    /// Threads reading and parsing a bucket's captures ahead of its merge
+    /// (which absorbs them in file order either way); `0` (the default)
+    /// takes `n_cores`, `1` reads them in turn on the calling thread. Parsing
+    /// on several threads registers the symbols the captures introduce in
+    /// another order than a sequential read, which orders the channels of a
+    /// context differently in memory: the requests are then sent, and listed
+    /// in the statistics, in another order within a context (as they are
+    /// after a sequential read of the files in another order), with the same
+    /// values, the same written captures and series, and the same merge
+    /// report. With `1` the order is the sequential run's.
+    pub capture_readers: usize,
 }
 
 impl Default for PRequestConcurrency {
@@ -69,6 +83,7 @@ impl PRequestConcurrency {
             threads_per_request: 0,
             memory_budget_bytes: 0,
             request_memory_bytes: 0,
+            capture_readers: 0,
         }
     }
 
@@ -87,6 +102,14 @@ impl PRequestConcurrency {
         Self {
             memory_budget_bytes: budget_bytes,
             request_memory_bytes: request_bytes,
+            ..self
+        }
+    }
+
+    /// The same with `readers` threads reading a bucket's captures.
+    pub const fn with_capture_readers(self, readers: usize) -> Self {
+        Self {
+            capture_readers: readers,
             ..self
         }
     }
@@ -168,6 +191,28 @@ fn plan_for(concurrency: PRequestConcurrency, n_cores: usize, jobs: usize) -> Op
         threads,
         memory,
     })
+}
+
+/// The threads reading a bucket's `inputs` captures ahead of its merge
+/// ([`PRequestConcurrency::capture_readers`]); at most one (reading in turn)
+/// without a concurrent plan.
+pub(crate) fn capture_readers(settings: &crate::VakintSettings, inputs: usize) -> usize {
+    if plan(settings, inputs).is_none() {
+        return 1;
+    }
+    match settings.p_request_concurrency.capture_readers {
+        0 => symbolica::license::LicenseManager::max_threads(settings.n_cores).max(1),
+        readers => readers.min(settings.n_cores.max(1)),
+    }
+    .min(inputs)
+}
+
+/// The threads merging a bucket's rows (one per group of channels) when the
+/// concurrency is on: `n_cores`, at most 16 (the largest channels hold a
+/// quarter to a third of a hard bucket's rows, which bounds the gain).
+pub(crate) fn merge_shards(settings: &crate::VakintSettings) -> usize {
+    symbolica::license::LicenseManager::max_threads(settings.n_cores)
+        .clamp(1, 16)
 }
 
 /// The settings one request of a concurrent call runs with: the plan's

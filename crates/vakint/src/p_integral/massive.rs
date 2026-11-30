@@ -500,22 +500,31 @@ pub(crate) fn absorb_folded(
     >,
 ) {
     for (channel, inputs) in from {
-        let target = into.entry(channel).or_default();
-        target.integrals.extend(inputs.integrals);
-        for (basis, values) in inputs.by_basis {
-            let bucket = target.by_basis.entry(basis).or_default();
-            for (key, value) in values {
-                match bucket.entry(key) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        if !value.is_zero() {
-                            entry.insert(value);
-                        }
+        absorb_folded_inputs(into.entry(channel).or_default(), inputs);
+    }
+}
+
+/// Add the inputs of one folded channel to `target` ([`absorb_folded`]):
+/// integrals united, values added per basis and key, a key whose sum is zero
+/// removed, a new key with a zero value not inserted.
+pub(crate) fn absorb_folded_inputs(
+    target: &mut crate::rustred_evaluation::p_integral::FoldedInputs,
+    inputs: crate::rustred_evaluation::p_integral::FoldedInputs,
+) {
+    target.integrals.extend(inputs.integrals);
+    for (basis, values) in inputs.by_basis {
+        let bucket = target.by_basis.entry(basis).or_default();
+        for (key, value) in values {
+            match bucket.entry(key) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    if !value.is_zero() {
+                        entry.insert(value);
                     }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        *entry.get_mut() += &value;
-                        if entry.get().is_zero() {
-                            entry.remove();
-                        }
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    *entry.get_mut() += &value;
+                    if entry.get().is_zero() {
+                        entry.remove();
                     }
                 }
             }

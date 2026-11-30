@@ -16,13 +16,14 @@
 //! cargo run --profile ci-optim -p vakint --example stage_bucket -- \
 //!     (--input DIR | --manifest FILE) --output DIR --bucket NAME --required-order N \
 //!     [--threads N] [--master-mode symbolic|retain] [--require-stated-inputs] \
-//!     [--requests-in-flight K [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R]]]
+//!     [--requests-in-flight K [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R]]
+//!      [--capture-readers C]]
 //! ```
 //!
 //! `--requests-in-flight K` (default 1: one request after another) runs up to
 //! `K` RustRed requests of the bucket at once, with `T` threads each (default
-//! `N / K`), and reads the captures on `N` threads ahead of the merge
-//! ([`vakint::PRequestConcurrency`]); with `--memory-budget-gib M` a request
+//! `N / K`), and reads the captures on `C` threads (default `N`) ahead of the
+//! merge ([`vakint::PRequestConcurrency`]); with `--memory-budget-gib M` a request
 //! is started only while the resident memory plus `R` GiB (default `M / K`)
 //! stays within `M` GiB. The outputs are identical for every setting.
 //!
@@ -39,7 +40,8 @@ use vakint::{
 
 const USAGE: &str = "usage: stage_bucket (--input DIR | --manifest FILE) --output DIR --bucket NAME \
                      --required-order N [--threads N] [--master-mode symbolic|retain] [--require-stated-inputs] \
-                     [--requests-in-flight K [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R]]]";
+                     [--requests-in-flight K [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R]] \
+                     [--capture-readers C]]";
 
 struct Arguments {
     /// `--input DIR` ([`stages::run_bucket_directory`]) or `--manifest FILE`
@@ -100,17 +102,17 @@ fn arguments() -> Result<Arguments, String> {
                 }
             }
             "--require-stated-inputs" => require_stated_inputs = true,
-            "--requests-in-flight" | "--threads-per-request" => {
+            "--requests-in-flight" | "--threads-per-request" | "--capture-readers" => {
                 let text = value()?;
                 let number = text
                     .parse::<usize>()
                     .ok()
                     .filter(|number| *number > 0)
                     .ok_or_else(|| format!("{flag} {text:?} is no positive integer"))?;
-                if flag == "--requests-in-flight" {
-                    concurrency.max_in_flight = number;
-                } else {
-                    concurrency.threads_per_request = number;
+                match flag.as_str() {
+                    "--requests-in-flight" => concurrency.max_in_flight = number,
+                    "--threads-per-request" => concurrency.threads_per_request = number,
+                    _ => concurrency.capture_readers = number,
                 }
             }
             "--memory-budget-gib" | "--request-memory-gib" => {

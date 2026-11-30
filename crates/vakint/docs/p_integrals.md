@@ -675,8 +675,15 @@ Evaluation (`p_integral::evaluate_ordered_batch`):
   failed one in request order are not started, the earlier ones finish, and that first error is returned, as on the
   sequential path; requests after it may have run, which leaves only cache entries behind. With checkpoints or the
   channel replay the call stays sequential. A bucket job (`stages::run_bucket_directory` / `run_bucket_manifest`)
-  then also reads and parses its captures on `n_cores` threads, at most `4 n_cores` ahead of the merge, which still
-  absorbs them one at a time in file order (the merge report is the sequential one). `VAKINT_P_REQUEST_TRACE=<file>`
+  then also reads and parses its captures on `capture_readers` threads (default `n_cores`), at most four per reader
+  ahead of the merge, which still absorbs them one at a time in file order, and combines the parts of the merge that
+  grow with every capture (remnant value, dispositions, provenance) once at the end: the merged capture and the merge
+  report are the sequential ones. Parsing on several threads registers new symbols (e.g. spectator symbols) in
+  another order than a sequential read, so the channels of a context are ordered differently in memory and their
+  requests are sent, and listed in the statistics, in another order within the context, as after a sequential read
+  of the files in another order; values, written captures and series are unaffected. `capture_readers = 1` keeps the
+  sequential order. The per-request work counters (`rule_applications`, ...) depend on which request computed a
+  shared step of the in-memory step cache first, so they change with the execution order; values never do. `VAKINT_P_REQUEST_TRACE=<file>`
   appends one JSON line per concurrent request (start, end, threads, calling-thread CPU, resident memory) and per
   merge (wall, absorb seconds): diagnostics only. `stage_bucket` exposes the setting as `--requests-in-flight K
   [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R]]`.
