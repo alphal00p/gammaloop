@@ -4,13 +4,14 @@
 Input data (:class:`ClassData`)
 -------------------------------
 The per-class results of the diagrams, in the units of :mod:`hepkit_renorm.class_results`: at order ``l`` a class
-gives ``T Gamma = (i/(16 pi^2))^l sum c[r, k] eta^r / eps^k``. Two quantities are read (one loop):
+gives ``T Gamma = (i/(16 pi^2))^l sum c[r, k] eta^r / eps^k``. A quantity is a :class:`~hepkit_renorm.laurent.Readout`
+of these sums (``quantity: str | Readout`` in :class:`ClassData`); two are read at one loop:
 
-* ``"pole"`` (:data:`POLE`): ``N0 = c[0, 1]`` on any samples (``D = 6`` with full spinors here). At ghost number 0
-  it equals ``-V_C`` with ``deltaS^(1) = kappa C``, ``kappa = 1/(16 pi^2 eps)`` (eq:m-Z1); at ghost number 1 it is
-  ``-V_{b_d C}`` (the pole identity);
-* ``"breaking"`` (:data:`BREAKING`): ``P N1 = c[1, 1]`` in ``D = 4`` on physical samples; ``X_1 = sum P N1``
-  in units of ``1/(16 pi^2)`` (eq:m-X1).
+* ``"pole"`` (:data:`POLE` = ``Readout.pole(1)``): ``N0 = c[0, 1]`` on any samples (``D = 6`` with full spinors
+  here). At ghost number 0 it equals ``-V_C`` with ``deltaS^(1) = kappa C``, ``kappa = 1/(16 pi^2 eps)``
+  (eq:m-Z1); at ghost number 1 it is ``-V_{b_d C}`` (the pole identity);
+* ``"breaking"`` (:data:`BREAKING` = ``Readout.finite()``): ``P N1 = c[1, 1]`` in ``D = 4`` on physical samples;
+  ``X_1 = sum P N1`` in units of ``1/(16 pi^2)`` (eq:m-X1).
 
 Providers: :class:`FunctionalData` (local functionals ``C`` and ``X``: golden data, or any symbolic result) and
 :class:`~hepkit_renorm.loopdata.ResolvedLoopData` (the diagram pipeline,
@@ -71,6 +72,7 @@ from .exact import PrimeField, default_field
 from .fingerprint import Fingerprinter, Samples, is_zero
 from .flavour import FIELD_RENORMALISATION, Structure, flavour_role
 from .functional import Density, Derivation, FieldImage, LocalFunctional, Occurrence
+from .laurent import BREAKING, POLE, Readout
 from .parametric import ParameterSpace, ParametricMatrix, Polynomial, evaluate_polynomial, parametric_rows, reconstruct
 from .spec import Model
 
@@ -104,9 +106,6 @@ __all__ = [
     "pole_identity",
 ]
 
-POLE = "pole"
-BREAKING = "breaking"
-
 
 class MatchingError(ValueError):
     """Loop data that do not lie in the span of the basis (classes listed in ``classes``)."""
@@ -121,8 +120,11 @@ class MatchingError(ValueError):
 class ClassData(Protocol):
     """Summed loop data of the classes (module docstring)."""
 
-    def values(self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, samples: Samples) -> np.ndarray:
-        """Values on ``samples`` at the parameter point of ``fp``."""
+    def values(
+        self, quantity: str | Readout, fields: tuple[str, ...], fp: Fingerprinter, samples: Samples
+    ) -> np.ndarray:
+        """Values of ``quantity`` (a :class:`~hepkit_renorm.laurent.Readout`, or its name ``"pole"`` /
+        ``"breaking"``, :meth:`~hepkit_renorm.laurent.Readout.of`) on ``samples`` at the parameter point of ``fp``."""
 
 
 class FunctionalData:
@@ -149,8 +151,9 @@ class FunctionalData:
             return self._variation
         return LocalFunctional.integrate(self.brst.b_d(self.counterterm))
 
-    def _functional(self, quantity: str, fields: Sequence[str]) -> tuple[LocalFunctional | None, int]:
+    def _functional(self, quantity: str | Readout, fields: Sequence[str]) -> tuple[LocalFunctional | None, int]:
         g = sum(self.brst.fields[n].ghost_number for n in fields)
+        quantity = Readout.of(quantity)
         if quantity == POLE:
             return (self.counterterm, -1) if g == 0 else (self.variation, -1)
         if quantity == BREAKING:

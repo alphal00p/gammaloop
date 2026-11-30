@@ -1,0 +1,134 @@
+"""The readouts of the order-l recipe (hepkit_renorm.laurent.Readout) and the constants a readout may contain.
+
+* Lemma 1 (report sec:m-K): for Laurent data ``F(eta, eps) = sum c[r, k] eta^r eps^-k`` the pole part of
+  ``F(eps, eps)`` at ``eps^-j`` is ``pole(j) = sum_{k - r = j} c[r, k]`` and its ``eps^0`` coefficient is
+  ``at_eta_eps(0)``; checked on 200 random exact data against sympy (the oracle substitutes ``eta = eps`` and expands).
+* The read-offs on synthetic data with two pole orders, with the negative control of a read-off that forgets the
+  ``eta^2 / eps^2`` term.
+* At one loop ``pole(1)`` and ``finite()`` are the old fixed coefficients ``c[0, 1] = N0`` and ``c[1, 1] = N1`` on every
+  graph of the selected Standard-Model classes.
+* The transcendental channel: ``logM`` is never admitted, ``zeta3`` from order 3.
+"""
+
+from __future__ import annotations
+
+import os
+import random
+from fractions import Fraction
+
+import numpy as np
+import pytest
+import sympy
+from test_class_results import SELECTION
+
+from hepkit_renorm.backend import BookkeepingError
+from hepkit_renorm.class_results import ClassComputer, physical_samples
+from hepkit_renorm.exact import default_field
+from hepkit_renorm.fingerprint import Fingerprinter
+from hepkit_renorm.laurent import BREAKING, POLE, Constants, Laurent, NonLocalReadout, Readout
+from hepkit_renorm.store import tree_store
+
+F = default_field()
+P = F.p
+
+
+def _lau(coeffs: dict[tuple[int, int], Fraction], *, exact: bool = False, trans=None) -> Laurent:
+    """One-sample Laurent data with the given rational coefficients (images in GF(p))."""
+    data = {rk: np.array([F(c)], dtype=np.int64) for rk, c in coeffs.items()}
+    tr = {t: {rk: np.array([F(c)], dtype=np.int64) for rk, c in per.items()} for t, per in (trans or {}).items()}
+    return Laurent(2, F, 1, data, tr, exact)
+
+
+def _value(readout: Readout, lau: Laurent) -> int:
+    return int(readout.value(lau)[0])
+
+
+def test_lemma1_against_sympy():
+    """200 random exact data: the poles and the eps^0 coefficient of F(eps, eps) (sympy) are the readouts."""
+    rng = random.Random(20261130)
+    eta, eps = sympy.symbols("eta eps")
+    for _ in range(200):
+        coeffs = {}
+        for _ in range(rng.randint(1, 9)):
+            rk = (rng.randint(0, 4), rng.randint(-2, 4))
+            coeffs[rk] = Fraction(rng.randint(-40, 40), rng.randint(1, 12))
+        lau = _lau(coeffs, exact=True)
+        expr = sum(sympy.Rational(c.numerator, c.denominator) * eta**r * eps ** (-k) for (r, k), c in coeffs.items())
+        diag = sympy.expand(expr.subs(eta, eps))
+        for j in range(1, 7):
+            want = diag.coeff(eps, -j)
+            assert _value(Readout.pole(j), lau) == F(Fraction(str(want))), (coeffs, j)
+            assert _value(Readout.at_eta_eps(-j), lau) == F(Fraction(str(want)))
+        for n in range(0, 5):
+            want = diag.coeff(eps, n)  # n = 0: the eps-independent part
+            assert _value(Readout.at_eta_eps(n), lau) == F(Fraction(str(want))), (coeffs, n)
+        for rk, c in coeffs.items():
+            assert _value(Readout.kf(*rk), lau) == F(c)
+
+
+def test_synthetic_readouts_and_the_negative_control():
+    c = {(0, 1): 3, (1, 2): 5, (0, 2): 7, (1, 1): 11, (2, 2): 13, (0, 0): 17, (2, 1): 19}
+    lau = _lau({rk: Fraction(v) for rk, v in c.items()}, exact=True)
+    assert _value(Readout.pole(1), lau) == F(c[0, 1] + c[1, 2])
+    assert _value(Readout.pole(2), lau) == F(c[0, 2])
+    assert _value(Readout.finite(), lau) == F(c[1, 1] + c[2, 2])
+    assert _value(Readout.at_eta_eps(0), lau) == F(c[0, 0] + c[1, 1] + c[2, 2])
+    assert _value(Readout.at_eta_eps(1), lau) == F(c[2, 1])
+    assert _value(Readout.kf(1, 2), lau) == F(c[1, 2])
+    # negative control: a finite read-off that keeps only c[1, 1] misses c[2, 2] != 0
+    assert _value(Readout.kf(1, 1), lau) != _value(Readout.finite(), lau)
+    # at_eta_eps(n >= 0) needs complete finite parts; n < 0 is a pole and does not
+    inexact = _lau({rk: Fraction(v) for rk, v in c.items()})
+    with pytest.raises(BookkeepingError):
+        Readout.at_eta_eps(0).value(inexact)
+    assert _value(Readout.at_eta_eps(-1), inexact) == _value(Readout.pole(1), inexact)
+    # the named quantities
+    assert Readout.of("pole") == POLE == Readout.pole(1) and Readout.of("breaking") == BREAKING == Readout.finite()
+    assert Readout.of(POLE) is POLE
+    with pytest.raises(ValueError):
+        Readout.of("finite")
+
+
+def test_constants_and_the_transcendental_channel():
+    assert Constants.allowed(1) == Constants.allowed(2) == frozenset()
+    assert Constants.allowed(3) == {"zeta3"} and Constants.allowed(4) == {"zeta3", "zeta4", "zeta5"}
+    with pytest.raises(NotImplementedError):
+        Constants.allowed(5)
+    logm = _lau({(1, 1): Fraction(1)}, trans={"logM": {(1, 1): Fraction(2)}})
+    with pytest.raises(NonLocalReadout, match="logM"):
+        BREAKING.apply(logm, Constants.allowed(3))
+    assert _value(POLE, logm) == 0  # the monomial sits at a key the pole does not read
+    z3 = _lau({(0, 1): Fraction(1)}, trans={"zeta3": {(0, 1): Fraction(3)}})
+    with pytest.raises(NonLocalReadout, match="zeta3"):
+        POLE.apply(z3, Constants.allowed(2))
+    out = POLE.apply(z3, Constants.allowed(3))
+    assert int(out["1"][0]) == 1 and int(out["zeta3"][0]) == 3
+    assert int(POLE.on("zeta3").value(z3, Constants.allowed(3))[0]) == 3
+    # sums keep the channel and the exactness of both terms only
+    s = z3 + logm
+    assert set(s.transcendental) == {"zeta3", "logM"} and not s.exact
+    assert (_lau({}, exact=True) + _lau({}, exact=True)).exact
+
+
+@pytest.fixture(scope="module")
+def computer(sm):
+    return ClassComputer(sm, tree_store(sm), processes=int(os.environ.get("HEPKIT_RENORM_PROCESSES", "4")))
+
+
+@pytest.mark.parametrize("fields", SELECTION, ids=[" ".join(f) for f in SELECTION])
+def test_one_loop_readouts_are_the_old_coefficients(sm, computer, fields):
+    """At l = 1 pole(1) = c[0, 1] and finite() = c[1, 1] (the former fixed read-off) on every graph, poles in D = 6
+    and the breaking in D = 4 on physical samples."""
+    for dim, physical in ((6, False), (4, True)):
+        fp = Fingerprinter(sm, dimension=dim, seed=5)
+        smp = fp.samples(list(fields), 2, 3)
+        if physical:
+            smp = physical_samples(fp, smp)
+        res = computer.compute(fields, fp, smp)
+        assert res.graphs
+        for g in res.graphs:
+            assert g.laurent.loops == 1 and all(k == 1 for _, k in g.laurent.coefficients)
+            assert np.array_equal(POLE.value(g.laurent) % P, g.laurent.coefficient(0, 1) % P)
+            assert np.array_equal(BREAKING.value(g.laurent) % P, g.laurent.coefficient(1, 1) % P)
+        assert np.array_equal(POLE.value(res.laurent) % P, res.laurent.N0 % P)
+        assert np.array_equal(BREAKING.value(res.laurent) % P, res.laurent.N1 % P)
