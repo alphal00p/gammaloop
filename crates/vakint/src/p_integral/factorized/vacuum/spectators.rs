@@ -437,17 +437,22 @@ pub(super) fn finish_open_words(
     };
     // the integration's cast back to D, inside slots only; a raw port index
     // inside a slot is the port's slot
+    let is_cast = |dim: Option<AtomView<'_>>| dim.is_some_and(|dim| (dim.to_owned() - &cast).expand().is_zero());
     let restored = caller.replace_map(|part, _, out| {
-        if let AtomView::Fun(f) = part
-            && f.get_symbol().get_name() == names::MINK
-            && f.get_nargs() == 2
-        {
+        let AtomView::Fun(f) = part else { return };
+        if f.get_symbol().get_name() != names::MINK {
+            return;
+        }
+        if f.get_nargs() == 2 {
             let inner = f.iter().nth(1).unwrap();
             if let Some(port_slot) = port(inner) {
                 **out = port_slot;
-            } else if f.iter().next().is_some_and(|dim| (dim.to_owned() - &cast).expand().is_zero()) {
+            } else if is_cast(f.iter().next()) {
                 **out = function!(mink, d.clone(), inner.to_owned());
             }
+        } else if f.get_nargs() == 1 && is_cast(f.iter().next()) {
+            // a compact representation (a slashed external vector in a word)
+            **out = function!(mink, d.clone());
         }
     });
     let failure = std::cell::Cell::new(None::<String>);

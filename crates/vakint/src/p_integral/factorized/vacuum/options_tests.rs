@@ -244,6 +244,41 @@ fn an_open_dirac_word_with_slashed_loop_momenta() {
     assert_equal("open word", &reduce(&got.value), &reduce(&reference));
 }
 
+/// Rule P5 with a slashed external momentum (a quark self-energy's word):
+/// `gamma^u k_u pslash gamma^w k_w` between open spinor ports gives
+/// `(2 - D)/D k^2 pslash`; the slash comes back in `mink(D)`.
+#[test]
+fn an_open_word_with_a_slashed_external_momentum() {
+    let (u, w) = (dummy(DIM, 1), dummy(DIM, 2));
+    let m = format!("{BIS}(4,{EDGE}(1,3))");
+    let n = format!("{BIS}(4,{EDGE}(1,4))");
+    let factor = format!(
+        "{GAMMA}({},{m},{u})*{}*{GAMMA}({m},{n},{})*{GAMMA}({n},{},{w})*{}",
+        spinor(20),
+        q(1, &u),
+        compact(30, DIM),
+        spinor(21),
+        q(1, &w)
+    );
+    let value = tadpole("open word with pslash", 3, &factor, &[spinor(20), spinor(21)]);
+    let got = evaluate(&value, &opaque()).unwrap();
+    let eps = crate::utils::vakint_macros::vk_symbol!(&settings().epsilon_symbol);
+    let mut cast_left = false;
+    got.value.as_view().visitor(&mut |part| {
+        if let AtomView::Fun(f) = part
+            && f.get_symbol().get_name() == super::super::names::MINK
+        {
+            cast_left |= part.to_owned().contains_symbol(eps);
+        }
+        !cast_left
+    });
+    assert!(!cast_left, "a representation in 4 - 2 eps is left: {}", got.value);
+    let slash = atom(&format!("{GAMMA}({},{},{})", spinor(20), spinor(21), compact(30, DIM)));
+    let reference = slash * by_vakint("(2-(4-2*ε))/(4-2*ε)*dot(k(1),k(1))", 3);
+    let reduce = |x: &Atom| super::super::contract_with_idenso(x, false).unwrap();
+    assert_equal("open word with pslash", &reduce(&got.value), &reduce(&reference));
+}
+
 /// Rule P4: colour rides along. `f(c20, x, y) f(c21, x, y) k^a k^b` with open
 /// adjoint ports: after colour algebra, `N_A delta(c20, c21)` times the value of
 /// `k^a k^b`.
@@ -349,6 +384,8 @@ fn an_expansion_equals_its_patterns() {
     let n0 = format!("{}*{}", q(1, &a), q(1, &b));
     let n1 = format!("{METRIC}({a},{b})*{}*{}", q(1, &dummy(DIM, 1)), q(1, &dummy(DIM, 1)));
     let k2 = format!("{DOT}({},{})", compact(1, DIM), compact(1, DIM));
+    // an external vector that only a coefficient carries
+    let p2 = format!("{DOT}({},{})", compact(20, DIM), compact(20, DIM));
     let value = tadpole("expansion", 1, "1", &[a.clone(), b.clone()]);
     let tags = [
         symbolica::symbol!("vacuum_options_test::tau1"),
@@ -366,7 +403,7 @@ fn an_expansion_equals_its_patterns() {
             },
             ExpansionPattern {
                 raise: BTreeMap::from([(1, 2)]),
-                terms: vec![(0, atom("muvsq^2")), (1, atom(&k2))],
+                terms: vec![(0, atom(&p2)), (1, atom(&k2))],
             },
         ],
     };
@@ -382,7 +419,7 @@ fn an_expansion_equals_its_patterns() {
         )
         .unwrap();
         let first = tadpole("pattern 0", 1, &format!("{n0}+muvsq*{n1}"), &[a.clone(), b.clone()]);
-        let second = tadpole("pattern 1", 3, &format!("muvsq^2*{n0}+{k2}*{n1}"), &[a.clone(), b.clone()]);
+        let second = tadpole("pattern 1", 3, &format!("{p2}*{n0}+{k2}*{n1}"), &[a.clone(), b.clone()]);
         let reference = evaluate(&first, &options).unwrap().value + evaluate(&second, &options).unwrap().value;
         assert_equal("expansion", &got.value, &reference);
     }

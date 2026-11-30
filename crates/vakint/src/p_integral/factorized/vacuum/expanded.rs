@@ -53,6 +53,21 @@ pub fn evaluate_factorized_vacuum_expanded(
     super::super::check_entry_names(value, prefactor, settings)?;
     validate_vacuum_with(value, options.spectators)?;
     value.validate_expansion(expansion)?;
+    // the external vectors of the expansion's numerator and coefficients are
+    // the value's too (vakint's `p(j)` are numbered from the vectors of the
+    // factors): a carrier of the value with them in its first vertex factor,
+    // for the notation steps only
+    let mut census = expansion.numerator.clone();
+    for pattern in &expansion.patterns {
+        for (_, coefficient) in &pattern.terms {
+            census += coefficient;
+        }
+    }
+    let mut carrier = value.clone();
+    if let Some(vertex) = carrier.vertices.first_mut() {
+        vertex.factor = &vertex.factor + census;
+    }
+    let value_for_notation = &carrier;
 
     // the product with the located factors replaced by the expansion's numerator
     let located = |location: FactorLocation| expansion.locations.contains(&location);
@@ -85,9 +100,9 @@ pub fn evaluate_factorized_vacuum_expanded(
         None => super::super::contract_with_idenso(&network, false)?,
         Some(algebra) => super::super::oracle::contract_with_idenso_settings(&network, algebra)?,
     };
-    let contracted = spectators::embed_loop_momenta(value, &contracted, options.algebra.as_ref())?;
+    let contracted = spectators::embed_loop_momenta(value_for_notation, &contracted, options.algebra.as_ref())?;
     let contract_seconds = started.elapsed().as_secs_f64();
-    let mapped = map_to_vakint_vacuum_with(value, &contracted, options.spectators)?;
+    let mapped = map_to_vakint_vacuum_with(value_for_notation, &contracted, options.spectators)?;
 
     // split by tag monomial
     let tags = expansion.tags.iter().map(|t| Atom::var(*t)).collect::<Vec<_>>();
@@ -123,7 +138,7 @@ pub fn evaluate_factorized_vacuum_expanded(
         }
         let mut numerator = Atom::Zero;
         for (b, coefficient) in &pattern.terms {
-            let coefficient = map_to_vakint_vacuum_with(value, coefficient, options.spectators)?;
+            let coefficient = map_to_vakint_vacuum_with(value_for_notation, coefficient, options.spectators)?;
             numerator += coefficient * &blocks[*b];
         }
         integrand += numerator * S.topo.call(vacuum_topology_numbered(&merge_equal_momenta(&lines)));
@@ -131,7 +146,7 @@ pub fn evaluate_factorized_vacuum_expanded(
     let mut shield = spectators::Shield::default();
     let integrand = match options.spectators {
         SpectatorPolicy::Refuse => integrand,
-        SpectatorPolicy::Opaque => shield.apply(value, &integrand),
+        SpectatorPolicy::Opaque => shield.apply(value_for_notation, &integrand),
     };
     let epsilon = Atom::var(vk_symbol!(&settings.epsilon_symbol));
     let input = (prefactor * integrand)
@@ -144,14 +159,14 @@ pub fn evaluate_factorized_vacuum_expanded(
         .map_err(|e| error(e.to_string()))?;
     let evaluate_seconds = started.elapsed().as_secs_f64();
     let vakint_value = shield.restore(&vakint_value);
-    let mut caller = to_caller_notation(value, &vakint_value);
+    let mut caller = to_caller_notation(value_for_notation, &vakint_value);
     if options.spectators == SpectatorPolicy::Opaque && spectators::has_open_words(&caller) {
         let algebra = options
             .algebra
             .clone()
             .unwrap_or_else(|| super::super::oracle::default_algebra(false));
         caller = spectators::finish_open_words(
-            value,
+            value_for_notation,
             &caller,
             vk_symbol!(&settings.epsilon_symbol),
             &algebra,
