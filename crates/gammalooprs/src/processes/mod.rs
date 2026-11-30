@@ -894,6 +894,9 @@ impl ProcessList {
             settings
                 .generation
                 .validate_for_process(process.definition.request.kind())?;
+            settings
+                .generation
+                .validate_for_grouping(&process.definition.grouping)?;
         }
         let mut reports = Vec::new();
         for process in self.processes.iter_mut() {
@@ -914,6 +917,14 @@ impl ProcessList {
         runtime_default: LockedRuntimeSettings,
         thread_pool: &ThreadPool,
     ) -> Result<Vec<GeneratedGraphReport>> {
+        for process in &self.processes {
+            global_settings
+                .generation
+                .validate_for_process(process.definition.request.kind())?;
+            global_settings
+                .generation
+                .validate_for_grouping(&process.definition.grouping)?;
+        }
         let mut reports = Vec::new();
         for process in &mut self.processes {
             reports.extend(process.generate_integrands(
