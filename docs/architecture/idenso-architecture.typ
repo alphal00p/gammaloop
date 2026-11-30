@@ -544,10 +544,11 @@ Each family retains its internal kernel:
   (`GammaScheme::Bmhv(BmhvSpaces::new(d, dh)?)`, module `dirac::bmhv`) adds two hooks: in the
   Dirac pass, chains and traces first pass through `BmhvSpaces::normalize_word`
   (`dirac/simplify/bmhv_words.rs`) to split full gammas into barred/hatted subspaces, order
-  letters, and factorise traces, while `simplify_algebra` alternates the shared scheduler with
-  the BMHV tensor-level rules (`BmhvSpaces::simplify_algebra`: pure-full trace evaluation in
-  `4 + dh` via `split_full_word` and `full_cycles`, embedding contractions, and the barred
-  Levi-Civita tensor) until both reach a fixed point; `BmhvSpaces::physical_projection`,
+  letters, and factorise traces. The shared planner schedules the BMHV tensor rules before
+  generic contraction can consume a full Dirac word. Each change consumes the same pass budget
+  as other reductions. The rules evaluate pure-full traces in `4 + dh` via `split_full_word`
+  and `full_cycles` when trace evaluation is enabled, contract embeddings, and project the
+  Levi-Civita tensor when epsilon identities are enabled. `BmhvSpaces::physical_projection`,
   `BmhvSpaces::declare_four_dimensional`, and `BmhvSpaces::embed_in_full_space` are separate
   explicit operations;
 - `ColorSimplifier` collects fundamental color lines, closes traces, applies generator,
@@ -556,6 +557,14 @@ Each family retains its internal kernel:
 - the epsilon kernel owns epsilon contractions and reductions;
 - `Cookable` replaces selected functions or representation-index payloads with compact symbols,
   either as readable flattened names or reversible Symbolica `UserData::Atom` encodings.
+
+For a future Körner–Kreimer–Schilcher (KKS) prescription, fermion-line closure must supply
+the ordered word and the prescribed reading point before calling Spenso's `shadowing::trace`.
+That constructor identifies cyclic rotations through `trace(rep, cyclic(factors...))`, so the
+result can no longer distinguish different readings of an axial loop. The reading point can
+depend on the graph's UV subdivergences. The existing `AnticommutingGamma5Pairs` option
+only extends pair cancellation and supplies no reading point.
+#link("https://arxiv.org/abs/hep-ph/9401354")[Kreimer, section 2 and appendix C.]
 
 Collection gives parser-lowered power arms independent internal labels in both
 monomial and factored modes before tape coalescence. Public boundary labels still

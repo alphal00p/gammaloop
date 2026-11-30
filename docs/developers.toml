@@ -1167,11 +1167,11 @@ anchor = "pub struct AlgebraSettings {"
 # instead of lazy admission, as documented in the shared algebra precondition.
 # The matching test assertion follows that owner; identity settings and scheduling
 # are unchanged.
-# Reviewed 2026-11-30: simplify_algebra dispatches opt-in GammaScheme::Bmhv
-# through BmhvSpaces::simplify_algebra (documented in idenso-architecture.typ)
-# and treats a complete epsilon round that rewrites no row as a no-op so
-# colour+epsilon simplification reaches a fixed point.
-digest = "3da51d5cb1ad9b72502ded99f35c77edc2adccd6"
+# Reviewed 2026-11-30: the shared planner schedules BMHV rewrites ahead of
+# generic Dirac reduction and counts them against the requested pass budget.
+# At the budget boundary, a no-op BMHV step can certify completion.
+# A complete epsilon round that rewrites no row preserves the planner input.
+digest = "4d890142490b9163b3f0aa4b81fbdbd9fb9a3665"
 
 [[section.note.scope]]
 path = "crates/idenso/src/tensor/simplification/observation.rs"
