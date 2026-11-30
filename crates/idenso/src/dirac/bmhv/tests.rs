@@ -8,6 +8,10 @@
 //! is the Euclidean product of the projected components. No identity of the
 //! implementation is used by the oracle.
 
+mod word_powers;
+
+mod planner;
+
 use std::collections::BTreeMap;
 
 use itertools::Itertools;
@@ -2251,3 +2255,5 @@ fn precollected_pure_full_trace_uses_four_plus_dh_in_bmhv() {
         &(Atom::num(4) * (&dh + Atom::num(4)) * &spectator),
     );
 }
+
+mod embedding_scope;
