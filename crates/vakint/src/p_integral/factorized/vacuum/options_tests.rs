@@ -387,3 +387,38 @@ fn an_expansion_equals_its_patterns() {
         assert_equal("expansion", &got.value, &reference);
     }
 }
+
+/// LIMIT 4b: a three-loop ring of two massive bubbles joined by two lines that
+/// carry the same momentum (no vertex of their own between them, so no
+/// series merging) is evaluated: the entry merges the two lines into one of
+/// power 2, which vakint identifies; the value equals vakint's value of the
+/// other merge (the other line contracted).
+#[test]
+fn a_ring_of_two_bubbles_is_identified() {
+    let mut ring = tadpole("ring", 1, "1", &[]);
+    ring.loop_edges = vec![Some(1), Some(2), Some(3)];
+    ring.edges = vec![
+        line(1, 5, 6, &[1, 0, 0], 1),
+        line(2, 4, 3, &[0, 1, 0], 1),
+        line(3, 6, 4, &[0, 0, 1], 1),
+        line(4, 3, 4, &[0, 1, -1], 1),
+        line(5, 3, 5, &[0, 0, 1], 1),
+        line(6, 5, 6, &[-1, 0, 1], 1),
+    ];
+    ring.vertices = [3, 4, 5, 6]
+        .into_iter()
+        .map(|id| FactorizedVertex {
+            id,
+            rule: "test".into(),
+            factor: Atom::num(1),
+        })
+        .collect();
+    let got = evaluate(&ring, &VacuumOptions::default()).unwrap();
+    // line 3 contracted instead of line 5: vertex 4 joins vertex 6
+    let other = atom(
+        "topo(prop(1,edge(5,6),k(1),muvsq,1)*prop(2,edge(6,3),k(2),muvsq,1)*prop(3,edge(3,6),k(2)-k(3),muvsq,1)*prop(4,edge(3,5),k(3),muvsq,2)*prop(5,edge(5,6),-k(1)+k(3),muvsq,1))",
+    );
+    let vakint = Vakint::new().unwrap();
+    let reference = vakint.evaluate(&settings(), other.as_view()).unwrap();
+    assert_equal("ring of two bubbles", &got.value, &reference);
+}

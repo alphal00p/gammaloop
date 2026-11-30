@@ -20,7 +20,7 @@ use symbolica::atom::{Atom, AtomCore};
 use super::super::{Expansion, FactorLocation, FactorizedKind, FactorizedNumerator, Result};
 use super::{
     SpectatorPolicy, VacuumBackend, VacuumOptions, VacuumValue, distributed_lorentz_monomials,
-    error, map_to_vakint_vacuum_with, spectators, to_caller_notation, vacuum_backend,
+    error, map_to_vakint_vacuum_with, merge_equal_momenta, spectators, to_caller_notation, vacuum_backend,
     vacuum_lines, vacuum_topology_numbered, validate_vacuum_with,
 };
 use crate::symbols::S;
@@ -126,7 +126,7 @@ pub fn evaluate_factorized_vacuum_expanded(
             let coefficient = map_to_vakint_vacuum_with(value, coefficient, options.spectators)?;
             numerator += coefficient * &blocks[*b];
         }
-        integrand += numerator * S.topo.call(vacuum_topology_numbered(&lines));
+        integrand += numerator * S.topo.call(vacuum_topology_numbered(&merge_equal_momenta(&lines)));
     }
     let mut shield = spectators::Shield::default();
     let integrand = match options.spectators {

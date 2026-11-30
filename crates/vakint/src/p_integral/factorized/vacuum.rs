@@ -1359,6 +1359,59 @@ pub(super) fn vacuum_topology(lines: &[VacuumLine]) -> Atom {
     topology
 }
 
+/// LIMIT 4b: two lines that carry the same momentum (up to its sign) with the
+/// same mass without meeting at a vertex of their own (the two lines that join
+/// two self-energy insertions into a ring) are one propagator to a power: one
+/// of them is contracted (its two vertices become one, momentum conservation
+/// holds at the joined vertex) and its power added to the other. The
+/// integrand is unchanged; vakint identifies the merged form (a ring of two
+/// bubbles becomes its pinched three-loop family) and neither the lines in
+/// series nor the ring as such. A contraction that would make any line a
+/// self-loop is not done. The input of the vacuum entry only (the closure
+/// path keeps [`vacuum_lines`]).
+fn merge_equal_momenta(lines: &[VacuumLine]) -> Vec<VacuumLine> {
+    let mut lines = lines.to_vec();
+    'merge: loop {
+        for i in 0..lines.len() {
+            for j in 0..lines.len() {
+                if i == j {
+                    continue;
+                }
+                let (a, b) = (&lines[i], &lines[j]);
+                let negated = b.momentum.iter().map(|c| -c).collect::<Vec<_>>();
+                if a.mass_squared != b.mass_squared
+                    || (a.momentum != b.momentum && a.momentum != negated)
+                    || a.source == a.target
+                    || b.source == b.target
+                {
+                    continue;
+                }
+                // contract b: its target becomes its source
+                let (keep, gone) = (b.source, b.target);
+                let joined = |v: usize| if v == gone { keep } else { v };
+                let self_loop = lines
+                    .iter()
+                    .enumerate()
+                    .any(|(n, l)| n != j && joined(l.source) == joined(l.target));
+                if self_loop {
+                    continue;
+                }
+                let power = b.power;
+                lines.remove(j);
+                let i = if j < i { i - 1 } else { i };
+                for line in &mut lines {
+                    line.source = joined(line.source);
+                    line.target = joined(line.target);
+                }
+                lines[i].power += power;
+                continue 'merge;
+            }
+        }
+        break;
+    }
+    lines
+}
+
 /// [`vacuum_topology`] with the lines numbered `1..n` in id order (LIMIT 4a):
 /// the topology of the vacuum entry's own input. The caller's ids (after
 /// series merging, the smaller id of a chain) need not be contiguous, and
@@ -1452,7 +1505,7 @@ fn vacuum_input_with(
         SpectatorPolicy::Refuse => scalar,
         SpectatorPolicy::Opaque => shield.apply(value, &scalar),
     };
-    let topology = vacuum_topology_numbered(&vacuum_lines(value));
+    let topology = vacuum_topology_numbered(&merge_equal_momenta(&vacuum_lines(value)));
     let epsilon = Atom::var(vk_symbol!(&settings.epsilon_symbol));
     let in_epsilon = Atom::num(4) - Atom::num(2) * epsilon;
     let input = (prefactor * scalar * S.topo.call(topology))
@@ -2087,6 +2140,7 @@ mod options_tests;
 
 #[cfg(test)]
 mod bmhv_tests;
+
 
 
 /// lane-sites4's finding (INBOX 185/190): the closed form of a returned value.
