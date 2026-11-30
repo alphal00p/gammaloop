@@ -1261,7 +1261,7 @@ fn after() { let _ = symbol!("witness::kept_b"); }
         ("rustred_evaluation/masters.rs", "vk_parse!", "&constant.symbol", 1, "data"),
         ("rustred_evaluation/masters.rs", "vk_parse!", "exact", 1, "data"),
         ("rustred_evaluation/masters.rs", "vk_parse!", "expression", 1, "data"),
-        ("rustred_evaluation/masters.rs", "vk_parse!", "formula", 1, "data"),
+        ("rustred_evaluation/masters.rs", "vk_parse!", "formula", 2, "data"),
         ("rustred_evaluation/masters.rs", "vk_parse!", "name", 1, "data"),
         ("rustred_evaluation/masters.rs", "vk_parse!", "recorded", 1, "data"),
         ("rustred_evaluation/masters.rs", "vk_parse!", "value", 1, "data"),

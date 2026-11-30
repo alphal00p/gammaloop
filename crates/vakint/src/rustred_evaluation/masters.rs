@@ -70,6 +70,57 @@ pub(crate) struct Master {
     pub(crate) data: Option<Arc<LoopData>>,
     parsed_basis: OnceLock<Option<Atom>>,
     parsed_names: OnceLock<Vec<Atom>>,
+    /// [`Master::gamma_closed_form_check`], decided once per record.
+    closed_form: OnceLock<GammaClosedForm>,
+}
+
+/// Whether the exact basis expression of a master serves as its closed form
+/// past the declared rows ([`Master::gamma_closed_form`]). Decided once per
+/// master record, so once per catalogue and master, the first time a request
+/// needs an order past the declared rows.
+#[derive(Debug)]
+pub(crate) enum GammaClosedForm {
+    /// No exact basis expression, or one that is not Gamma-only.
+    Absent,
+    /// Gamma-only, and its series reproduces all `rows` declared exact rows.
+    Consistent { rows: usize },
+    /// Gamma-only, but not confirmed by the declared rows: not used, and the
+    /// master ends at its declared rows.
+    Rejected(GammaClosedFormMismatch),
+}
+
+/// A Gamma-only exact basis expression that the declared exact rows of its
+/// master do not confirm. It is logged as a warning when it is found, once
+/// per catalogue and master.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GammaClosedFormMismatch {
+    /// The data identity of the master, its loop count, name and data version.
+    pub(crate) master: String,
+    /// The exact basis expression as the data records it.
+    pub(crate) basis: String,
+    /// One line per declared exact row that disagrees or cannot be read, or
+    /// why no row could be compared.
+    pub(crate) disagreements: Vec<String>,
+}
+
+impl std::fmt::Display for GammaClosedFormMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "RustRed master {}: its Gamma-only exact basis expression {} is not confirmed by its declared exact rows, so no order past them is derived from it and the master ends at its declared rows:\n  - {}",
+            self.master,
+            self.basis,
+            self.disagreements.join("\n  - ")
+        )
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The consistency checks of Gamma closed forms run on this thread, so
+    /// that tests can see that a catalogue pays for each master's check once.
+    pub(crate) static GAMMA_CLOSED_FORM_CHECKS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
 
 impl Master {
@@ -117,6 +168,430 @@ impl Master {
             last += 1;
         }
         last
+    }
+
+    /// The exact basis expression when it is written in Gamma functions alone:
+    /// exact numbers, the regulator `ep`, integer powers and `Gam(a,b) =
+    /// exp(b·ep·γ_E)·Γ(a+b·ep)` with integers `a` and `b` (not a pole of Γ),
+    /// such as the one-loop tadpole `-Gam(1,1)/(ep*(ep-1))` and its products.
+    /// Every Laurent coefficient of such an expression is exact: a polynomial
+    /// with rational coefficients in `π²` and odd `ζ` values, without `γ_E`.
+    /// Whether it is used for the master is [`Self::gamma_closed_form`].
+    fn gamma_only_basis(&self) -> Option<&Atom> {
+        let basis = self.basis_expression()?;
+        let gam = vk_symbol!("Gam");
+        let mut closed = true;
+        basis.visitor(&mut |part| {
+            closed &= match part {
+                AtomView::Var(variable) => variable.get_symbol() == S.form_epsilon,
+                AtomView::Fun(function) if function.get_symbol() == gam => {
+                    let arguments: Vec<_> = function.iter().map(get_integer_from_atom).collect();
+                    matches!(arguments.as_slice(), [Some(a), Some(b)] if *b != 0 || *a > 0)
+                }
+                AtomView::Fun(_) => false,
+                AtomView::Pow(power) => get_integer_from_atom(power.get_base_exp().1).is_some(),
+                AtomView::Num(number) => {
+                    !matches!(number.get_coeff_view(), CoefficientView::Float(_, _))
+                }
+                _ => true,
+            };
+            closed
+        });
+        closed.then_some(basis)
+    }
+
+    /// The closed form of the master: its [`Self::gamma_only_basis`], when
+    /// the series of that expression reproduces the declared exact rows
+    /// ([`Self::gamma_closed_form_check`]). Only then are orders past the
+    /// declared rows derived from it.
+    fn gamma_closed_form(&self) -> Option<&Atom> {
+        match self.gamma_closed_form_check() {
+            GammaClosedForm::Consistent { .. } => self.basis_expression(),
+            GammaClosedForm::Absent | GammaClosedForm::Rejected(_) => None,
+        }
+    }
+
+    /// Whether the [`Self::gamma_only_basis`] agrees with the declared rows,
+    /// checked on first use and kept on the record, so the check is paid once
+    /// per catalogue and master.
+    ///
+    /// The series of the expression must equal every declared exact row: a
+    /// row with a symbolic formula free of floating-point numbers, compared
+    /// exactly after both sides are written in the same constants. Rows that
+    /// are numerical only, or whose formula holds floating-point numbers, are
+    /// not compared, and at least one exact row is required. A row that
+    /// differs or cannot be read, no exact row, or an expression that cannot
+    /// be expanded through the last exact row rejects the closed form: the
+    /// master then ends at its declared rows (the truncation guard refuses a
+    /// deeper request), and the mismatch is logged as a warning, once.
+    pub(crate) fn gamma_closed_form_check(&self) -> &GammaClosedForm {
+        self.closed_form.get_or_init(|| {
+            let check = self.check_gamma_closed_form();
+            match &check {
+                GammaClosedForm::Absent => {}
+                GammaClosedForm::Consistent { rows } => log::debug!(
+                    "RustRed master {}: its Gamma closed form reproduces its {rows} declared exact rows",
+                    self.description()
+                ),
+                GammaClosedForm::Rejected(mismatch) => log::warn!("{mismatch}"),
+            }
+            check
+        })
+    }
+
+    /// The data identity of the master, its loop count, name and data version.
+    fn description(&self) -> String {
+        let data = self
+            .data
+            .as_ref()
+            .map(|data| format!(", data {}", data.manifest.version))
+            .unwrap_or_default();
+        match self.metadata["name"].as_str() {
+            Some(name) => format!("{} ({}-loop {name}{data})", self.identity, self.loop_count),
+            None => format!("{} ({}-loop{data})", self.identity, self.loop_count),
+        }
+    }
+
+    fn check_gamma_closed_form(&self) -> GammaClosedForm {
+        #[cfg(test)]
+        GAMMA_CLOSED_FORM_CHECKS.with(|checks| checks.set(checks.get() + 1));
+        let Some(basis) = self.gamma_only_basis() else {
+            return GammaClosedForm::Absent;
+        };
+        let mut disagreements = Vec::new();
+        let mut rows = BTreeMap::new();
+        for (&power, coefficient) in &self.coefficients {
+            let Some(formula) = &coefficient.exact else {
+                continue;
+            };
+            let row = match vk_parse!(formula) {
+                Ok(row) if MasterCatalog::finite_precision(&row).is_some() => continue,
+                Ok(row) => crate::hpl::normalize_constants(row.as_view())
+                    .map_err(|error| error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            match row {
+                Ok(row) => {
+                    rows.insert(power, row);
+                }
+                Err(error) => disagreements.push(format!(
+                    "ε^{power}: the declared exact row cannot be read: {error}"
+                )),
+            }
+        }
+        match (rows.keys().next(), rows.keys().next_back()) {
+            (Some(&first), Some(&last)) => match self.gamma_basis_orders(basis, first, last) {
+                Ok(derived) => {
+                    for (power, row) in &rows {
+                        let value = &derived[power];
+                        if !(value - row).expand().is_zero() {
+                            disagreements
+                                .push(format!("ε^{power}: declared {row}, closed form {value}"));
+                        }
+                    }
+                }
+                Err(error) => disagreements.push(format!(
+                    "the expression cannot be expanded through ε^{last}: {error}"
+                )),
+            },
+            _ if disagreements.is_empty() => {
+                disagreements.push("no declared exact row to compare it with".into());
+            }
+            _ => {}
+        }
+        if disagreements.is_empty() {
+            return GammaClosedForm::Consistent { rows: rows.len() };
+        }
+        GammaClosedForm::Rejected(GammaClosedFormMismatch {
+            master: self.description(),
+            basis: self.metadata["exact_basis_expression"]
+                .as_str()
+                .map_or_else(|| basis.to_string(), str::to_owned),
+            disagreements,
+        })
+    }
+
+    /// The Laurent coefficients `from..=through` (zeros included) derived from
+    /// the [`Self::gamma_closed_form`] of the master, or `None` without one.
+    fn gamma_closed_form_orders(
+        &self,
+        from: i64,
+        through: i64,
+    ) -> Result<Option<BTreeMap<i64, Atom>>, VakintError> {
+        let Some(basis) = self.gamma_closed_form() else {
+            return Ok(None);
+        };
+        self.gamma_basis_orders(basis, from, through).map(Some)
+    }
+
+    /// The Laurent coefficients `from..=through` (zeros included) of a
+    /// [`Self::gamma_only_basis`], whether or not the rows confirm it.
+    fn gamma_basis_orders(
+        &self,
+        basis: &Atom,
+        from: i64,
+        through: i64,
+    ) -> Result<BTreeMap<i64, Atom>, VakintError> {
+        // Every Gamma factor and inverted polynomial is expanded through
+        // `ε^depth`; the poles of the closed form lower the orders this leaves
+        // exact, so the depth grows until they reach `through`.
+        let loops = i64::try_from(self.loop_count).map_err(failure)?;
+        let mut depth = through.max(0) + loops + 2;
+        let series = loop {
+            let series = ExactLaurent::of(basis.as_view(), depth)?;
+            if series.order.is_none_or(|order| order > through) {
+                break series;
+            }
+            if depth > 1024 {
+                return Err(failure("Gamma closed form needs orders beyond ε^1024").into());
+            }
+            depth *= 2;
+        };
+        (from..=through)
+            .map(|power| {
+                let coefficient = series.coefficient(power);
+                Ok((
+                    power,
+                    crate::hpl::normalize_constants(coefficient.as_view())?,
+                ))
+            })
+            .collect()
+    }
+}
+
+/// `(-1)^k ζ(k)/k` for `k = 0..=depth` (zero below 2), the Taylor
+/// coefficients of `log(exp(γ_E z)·Γ(1+z))`, with `ζ(2n) = (-1)^(n+1) B_(2n)
+/// (2π)^(2n) / (2 (2n)!)` as the master rows write it, so that the series
+/// holds rational numbers, odd `ζ(k)` and `π` only.
+fn log_gamma_coefficients(depth: usize) -> Vec<Atom> {
+    let pi = Atom::var(Symbol::PI);
+    // Bernoulli numbers B_m = -1/(m+1) Σ_(k<m) C(m+1,k) B_k.
+    let mut bernoulli = vec![Atom::num(1)];
+    let mut factorial = Atom::num(1);
+    let mut coefficients = vec![Atom::Zero; depth.min(1) + 1];
+    for m in 1..=depth as i64 {
+        let mut binomial = Atom::num(1);
+        let mut sum = Atom::Zero;
+        for (k, value) in (0_i64..).zip(&bernoulli) {
+            sum += &binomial * value;
+            binomial = binomial * Atom::num(m + 1 - k) / Atom::num(k + 1);
+        }
+        bernoulli.push(-sum / Atom::num(m + 1));
+        factorial *= Atom::num(m);
+        let zeta = match m {
+            1 => continue,
+            m if m % 2 == 1 => -symbolica::transcendental::zeta().call(Atom::num(m)),
+            m => {
+                let sign = if m % 4 == 2 { 1 } else { -1 };
+                Atom::num(sign) * &bernoulli[m as usize] * (Atom::num(2) * &pi).pow(Atom::num(m))
+                    / (Atom::num(2) * &factorial)
+            }
+        };
+        coefficients.push((zeta / Atom::num(m)).expand());
+    }
+    coefficients
+}
+
+/// A Laurent series in `ep` with exact coefficients: `coefficients[i]`
+/// multiplies `ep^(valuation + i)`, and every order below `order` is known
+/// (`None`: an exact Laurent polynomial). The arithmetic of a
+/// [`Master::gamma_only_basis`], without a general series expansion.
+struct ExactLaurent {
+    valuation: i64,
+    coefficients: Vec<Atom>,
+    order: Option<i64>,
+}
+
+impl ExactLaurent {
+    /// Keeps the known orders and drops leading exact zeros.
+    fn new(valuation: i64, mut coefficients: Vec<Atom>, order: Option<i64>) -> Self {
+        if let Some(order) = order {
+            coefficients.truncate(usize::try_from(order - valuation).unwrap_or(0));
+        }
+        let zeros = coefficients
+            .iter()
+            .take_while(|value| value.is_zero())
+            .count();
+        coefficients.drain(..zeros);
+        let valuation = if coefficients.is_empty() {
+            order.unwrap_or(0)
+        } else {
+            valuation + zeros as i64
+        };
+        Self {
+            valuation,
+            coefficients,
+            order,
+        }
+    }
+
+    fn constant(value: Atom) -> Self {
+        Self::new(0, vec![value], None)
+    }
+
+    /// `m + b·ε`.
+    fn linear(m: i64, b: i64) -> Self {
+        Self::new(0, vec![Atom::num(m), Atom::num(b)], None)
+    }
+
+    fn end(&self) -> i64 {
+        self.valuation + self.coefficients.len() as i64
+    }
+
+    fn coefficient(&self, power: i64) -> Atom {
+        usize::try_from(power - self.valuation)
+            .ok()
+            .and_then(|index| self.coefficients.get(index))
+            .cloned()
+            .unwrap_or(Atom::Zero)
+    }
+
+    fn min_order(left: Option<i64>, right: Option<i64>) -> Option<i64> {
+        match (left, right) {
+            (Some(left), Some(right)) => Some(left.min(right)),
+            (order, None) | (None, order) => order,
+        }
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        let valuation = self.valuation.min(other.valuation);
+        let coefficients = (valuation..self.end().max(other.end()))
+            .map(|power| (self.coefficient(power) + other.coefficient(power)).expand())
+            .collect();
+        Self::new(
+            valuation,
+            coefficients,
+            Self::min_order(self.order, other.order),
+        )
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        let valuation = self.valuation + other.valuation;
+        let order = Self::min_order(
+            self.order.map(|order| order + other.valuation),
+            other.order.map(|order| order + self.valuation),
+        );
+        let mut end = self.end() + other.end() - 1;
+        if self.coefficients.is_empty() || other.coefficients.is_empty() {
+            end = valuation;
+        }
+        if let Some(order) = order {
+            end = end.min(order);
+        }
+        let coefficients = (valuation..end)
+            .map(|power| {
+                let mut sum = Atom::Zero;
+                for (index, left) in (self.valuation..).zip(&self.coefficients) {
+                    sum += left * other.coefficient(power - index);
+                }
+                sum.expand()
+            })
+            .collect();
+        Self::new(valuation, coefficients, order)
+    }
+
+    /// The inverse; an exact polynomial is inverted through `ε^depth`.
+    fn inverse(&self, depth: i64) -> Result<Self, VakintError> {
+        let leading = self
+            .coefficients
+            .first()
+            .ok_or_else(|| failure("Gamma closed form divides by a series without known terms"))?;
+        let valuation = -self.valuation;
+        let order = self
+            .order
+            .map_or(depth.max(valuation) + 1, |order| order - 2 * self.valuation);
+        let inverse_leading = (Atom::num(1) / leading).expand();
+        let mut coefficients: Vec<Atom> = Vec::new();
+        for n in 0..usize::try_from(order - valuation).unwrap_or(0) {
+            let mut sum = Atom::Zero;
+            for (k, previous) in coefficients.iter().enumerate() {
+                if let Some(value) = self.coefficients.get(n - k) {
+                    sum += value * previous;
+                }
+            }
+            coefficients.push(if n == 0 {
+                inverse_leading.clone()
+            } else {
+                (-sum * &inverse_leading).expand()
+            });
+        }
+        Ok(Self::new(valuation, coefficients, Some(order)))
+    }
+
+    fn pow(&self, exponent: i64, depth: i64) -> Result<Self, VakintError> {
+        let base = if exponent < 0 {
+            self.inverse(depth)?
+        } else {
+            Self::new(self.valuation, self.coefficients.clone(), self.order)
+        };
+        Ok((0..exponent.unsigned_abs())
+            .fold(Self::constant(Atom::num(1)), |power, _| power.mul(&base)))
+    }
+
+    /// `Gam(a,b) = R_a(z)·exp(γ_E z)Γ(1+z)` with `z = b·ε`, where
+    /// `Γ(a+z) = R_a(z)·Γ(1+z)` and `R_a` is a product of factors `(m+z)` or
+    /// their inverses, and `exp(γ_E z)Γ(1+z) = exp(Σ_(k≥2) (-1)^k ζ(k) z^k/k)`
+    /// through `ε^depth`.
+    fn gam(a: i64, b: i64, depth: i64) -> Result<Self, VakintError> {
+        let depth = depth.max(0);
+        let terms = usize::try_from(depth).map_err(failure)?;
+        let logarithm: Vec<Atom> = log_gamma_coefficients(terms)
+            .into_iter()
+            .zip(0_i64..)
+            .map(|(value, k)| (value * Atom::num(b).pow(Atom::num(k))).expand())
+            .collect();
+        // exp(Σ l_k ε^k) = Σ e_n ε^n with n·e_n = Σ_(k=1..=n) k·l_k·e_(n-k).
+        let mut exponential = vec![Atom::num(1)];
+        for n in 1..=terms {
+            let mut sum = Atom::Zero;
+            for k in 1..=n {
+                sum += Atom::num(k as i64) * &logarithm[k] * &exponential[n - k];
+            }
+            exponential.push((sum / Atom::num(n as i64)).expand());
+        }
+        let mut series = Self::new(0, exponential, Some(depth + 1));
+        for m in 1..a {
+            series = series.mul(&Self::linear(m, b));
+        }
+        for m in a..=0 {
+            series = series.mul(&Self::linear(m, b).inverse(depth)?);
+        }
+        Ok(series)
+    }
+
+    /// The series of a [`Master::gamma_only_basis`], every Gamma factor and
+    /// inverted polynomial expanded through `ε^depth`.
+    fn of(expression: AtomView, depth: i64) -> Result<Self, VakintError> {
+        let not_closed = || failure("not a Gamma closed form");
+        match expression {
+            AtomView::Num(_) => Ok(Self::constant(expression.to_owned())),
+            AtomView::Var(variable) if variable.get_symbol() == S.form_epsilon => {
+                Ok(Self::new(1, vec![Atom::num(1)], None))
+            }
+            AtomView::Add(add) => add
+                .iter()
+                .try_fold(Self::constant(Atom::Zero), |sum, term| {
+                    Ok(sum.add(&Self::of(term, depth)?))
+                }),
+            AtomView::Mul(mul) => mul
+                .iter()
+                .try_fold(Self::constant(Atom::num(1)), |product, factor| {
+                    Ok(product.mul(&Self::of(factor, depth)?))
+                }),
+            AtomView::Pow(power) => {
+                let (base, exponent) = power.get_base_exp();
+                let exponent = get_integer_from_atom(exponent).ok_or_else(not_closed)?;
+                Self::of(base, depth)?.pow(exponent, depth)
+            }
+            AtomView::Fun(function) if function.get_symbol() == vk_symbol!("Gam") => {
+                let arguments: Vec<_> = function.iter().map(get_integer_from_atom).collect();
+                let [Some(a), Some(b)] = arguments.as_slice() else {
+                    return Err(not_closed().into());
+                };
+                Self::gam(*a, *b, depth)
+            }
+            _ => Err(not_closed().into()),
+        }
     }
 }
 
@@ -861,6 +1336,7 @@ impl MasterCatalog {
                     data: Some(Arc::clone(data)),
                     parsed_basis: OnceLock::from(parsed_basis),
                     parsed_names: OnceLock::new(),
+                    closed_form: OnceLock::new(),
                 };
                 parent_graphs
                     .entry(Self::family_symbol(fingerprint))
@@ -1550,8 +2026,12 @@ impl MasterCatalog {
             // A bare master needs its highest requested coefficient directly;
             // no other term or finite coefficient can cancel this dependency.
             // General expressions retain the exact combination below.
+            // A Gamma closed form supplies every order past the rows.
             let first = master.leading_power()?;
-            if target >= first && !master.coefficients.contains_key(&target) {
+            if target >= first
+                && !master.coefficients.contains_key(&target)
+                && master.gamma_closed_form().is_none()
+            {
                 let known = master.known_through(first);
                 return Err(crate::truncation_guard::MissingMasterOrders {
                     backend: self.guard_backend(),
@@ -1617,7 +2097,20 @@ impl MasterCatalog {
             // and an explicit unknown tail ε^k·Oep(k, master) beyond them.
             // Missing data and any misplanned depth thus survive truncation
             // as `Oep` instead of becoming zero (see `truncation_guard`).
-            let through = last.min(master.known_through(first));
+            // A master with a closed form in Gamma functions is known exactly
+            // at every order: its declared rows stand, and the orders past
+            // them that the depth needs come from that closed form.
+            let known_through = master.known_through(first);
+            let derived = if last > known_through {
+                master.gamma_closed_form_orders(known_through + 1, last)?
+            } else {
+                None
+            };
+            let through = if derived.is_some() {
+                last
+            } else {
+                last.min(known_through)
+            };
             let mut expansion = crate::truncation_guard::unknown_tail(
                 epsilon,
                 through
@@ -1626,6 +2119,12 @@ impl MasterCatalog {
                 &symbol,
             );
             for power in first..=through {
+                if !master.coefficients.contains_key(&power)
+                    && let Some(value) = derived.as_ref().and_then(|orders| orders.get(&power))
+                {
+                    expansion += value * Atom::var(epsilon).pow(Atom::num(power));
+                    continue;
+                }
                 let placeholder = self.coefficient_symbol(&symbol, power);
                 if let Some(coefficient) = master.coefficients.get(&power)
                     && let Some(formula) = &coefficient.exact
@@ -2021,6 +2520,10 @@ fn alias_lacks_data(
 mod acceptance_tests;
 
 #[cfg(test)]
+#[path = "masters_gamma_tests.rs"]
+mod gamma_tests;
+
+#[cfg(test)]
 #[path = "masters_proxy_tests.rs"]
 pub(crate) mod proxy_tests;
 
@@ -2075,6 +2578,7 @@ mod tests {
                 ]),
                 parsed_basis: OnceLock::new(),
                 parsed_names: OnceLock::new(),
+                closed_form: OnceLock::new(),
             },
         );
         (catalog, symbol)
@@ -3145,6 +3649,7 @@ mod tests {
                 ]),
                 parsed_basis: OnceLock::new(),
                 parsed_names: OnceLock::new(),
+                closed_form: OnceLock::new(),
             },
         );
         catalog.load_basis_aliases(vec![
@@ -3218,6 +3723,7 @@ mod tests {
                 ]),
                 parsed_basis: OnceLock::new(),
                 parsed_names: OnceLock::new(),
+                closed_form: OnceLock::new(),
             },
         );
         catalog.load_basis_aliases(vec![
