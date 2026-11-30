@@ -113,6 +113,7 @@ __all__ = [
     "ResultCache",
     "check_local",
     "graph_digest",
+    "job_processes",
     "physical_samples",
     "request_digest",
     "samples_digest",
@@ -287,6 +288,20 @@ def check_local(name: str, lau: Laurent, request: LoopRequest) -> None:
         )
 
 
+def job_processes(backend: LoopBackend, request: LoopRequest, processes: int) -> int:
+    """The worker count for evaluating graphs under ``request``: ``processes`` for a :data:`ONE_LOOP
+    <hepkit_renorm.backend.ONE_LOOP>` request to a back-end without complete finite parts, else 1.
+
+    The forked path of :func:`~hepkit_renorm.backend.evaluate_jobs` returns the rational coefficients only, so the
+    transcendental channel and the flag ``exact`` of a graph would be lost, and with them check C1 and the
+    ``zeta3`` / ``"L"`` parts of the readouts. One-loop ultraviolet poles are rational (polynomial in masses and
+    momenta), so a one-loop pole back-end loses nothing; every other request is evaluated in this process until the
+    forked path returns the whole :class:`~hepkit_renorm.laurent.Laurent`."""
+    if request == ONE_LOOP and not backend.capabilities.exact_finite:
+        return processes
+    return 1
+
+
 def check_request(backend: LoopBackend, request: LoopRequest) -> None:
     """Refuse a request the back-end cannot serve: complete finite parts from a back-end without them
     (:class:`~hepkit_renorm.backend.BookkeepingError`)."""
@@ -423,7 +438,8 @@ class ClassComputer:
     ``order`` is the loop order ``l`` of sec:m-algorithm (families: :func:`~hepkit_renorm.diagrams.store_families`
     of the store with ``bookkeeping`` ``"A"`` or ``"B"`` and ``form`` ``"forest"`` or ``"vertex"``); ``backend`` the
     loop back-end (default: one loop); ``cache`` an optional :class:`ResultCache`; ``processes`` the number of
-    forked workers for the graph evaluation. :attr:`request` is the default request of the evaluations (module
+    forked workers for the graph evaluation (one for a request other than ``ONE_LOOP``, :func:`job_processes`).
+    :attr:`request` is the default request of the evaluations (module
     docstring).
     """
 
@@ -528,7 +544,13 @@ class ClassComputer:
             )
             for k, lau in zip(
                 todo,
-                evaluate_graphs(prepared, fp, {fields: flavour.blind}, backend=self.backend, processes=self.processes),
+                evaluate_graphs(
+                    prepared,
+                    fp,
+                    {fields: flavour.blind},
+                    backend=self.backend,
+                    processes=job_processes(self.backend, req, self.processes),
+                ),
             ):
                 values[k] = lau
                 if self.cache is not None:
