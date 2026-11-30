@@ -601,6 +601,8 @@ impl SymbolicTensor<PartialStructure> {
                                 }] += 1;
                                 calls.set(counts);
                             });
+                            // Set when an epsilon row is rewritten.
+                            let rewrote = std::cell::Cell::new(false);
                             let value = match operation {
                                 GAMMA => before.simplify_gamma_parts(settings.gamma.unwrap(), settings.collect_coefficients, plan.settled.entry(GAMMA).or_default(), settings.max_passes.map(|limit| limit.saturating_sub(plan.changes)))?,
                                 COLOR => {
@@ -615,11 +617,26 @@ impl SymbolicTensor<PartialStructure> {
                                         let expression = EpsilonSimplifierPass::step(selected.expression.as_view());
                                         let rewritten = selected.with_identity_result(expression, None)?;
                                         if rewritten == selected { return Ok(rewritten); }
+                                        rewrote.set(true);
                                         let (mut value, status, _) = rewritten.contract_domain(prerequisite_settings)?;
                                         value.proofs.frontier = status;
                                         Ok(value)
                                     }))?,
                                 _ => unreachable!("only enabled identities enter the algebra queue"),
+                            };
+                            // The monomial collection regroups the sum around its
+                            // epsilon factors. Without a rewritten row that regrouping
+                            // is the whole change, and another family can undo it
+                            // (colour distributes the collected coefficients again),
+                            // so the two would requeue each other forever. Such a
+                            // round is a no-op: keep its input.
+                            let value = if operation == EPSILON
+                                && !rewrote.get()
+                                && value.proofs.frontier == ReductionStatus::Complete
+                            {
+                                before.clone()
+                            } else {
+                                value
                             };
                             let status = value.proofs.frontier;
                             (value, status)
@@ -1295,6 +1312,56 @@ mod tests {
         // existing explicit tensor representation, preserving the exact coefficient.
         assert_eq!(result.expression.expand().undo_single_length(), expected);
     }
+
+    #[test]
+    fn colour_and_epsilon_rounds_without_identities_reach_a_fixed_point() {
+        crate::test_support::test_initialize();
+        let _ = *crate::epsilon::EPSILON_SYMBOL;
+        // No colour or epsilon identity applies to these three terms. The
+        // epsilon round still collects the sum around its epsilon factor,
+        // and the colour round distributes it again: each round changed
+        // the expression, requeued the other family and never settled.
+        let epsilon = "epsilon(test::{spenso::rank1,spenso::tensor}::q(mink(4)),mink(4,i),mink(4,j),mink(4,k))";
+        let symmetric_trace =
+            "trace(cof(3),sym(t(coad(8,a),in,out),t(coad(8,b),in,out),t(coad(8,c),in,out)))";
+        let links = "test::{spenso::tensor}::x(mink(d,a),mink(4,k))*test::{spenso::tensor}::x(mink(d,b),mink(4,j))*test::{spenso::tensor}::x(mink(d,c),mink(4,i))";
+        let source = format!(
+            "f(coad(8,a),coad(8,b),coad(8,c))*{epsilon}*{links}\
+             +2*{symmetric_trace}*g(mink(4,i),mink(4,j))*test::{{spenso::rank1,spenso::tensor}}::q(mink(4,k))*{links}\
+             +3*{symmetric_trace}*{epsilon}*{links}"
+        );
+        let input = SymbolicTensor::<PartialStructure>::infer(symbolica::parse!(
+            &source,
+            default_namespace = "spenso"
+        ))
+        .unwrap();
+        let settings = |color: Option<ColorSimplifySettings>, epsilon: bool| AlgebraSettings {
+            color,
+            epsilon,
+            // Bounds the test only; the reduction settles in a few rounds.
+            max_passes: Some(64),
+            ..Default::default()
+        };
+        let color = Some(ColorSimplifySettings::default());
+        let both = input.simplify_algebra(&settings(color, true)).unwrap();
+        assert_eq!(both.reduction_status(), ReductionStatus::Complete);
+        for sequential in [
+            input
+                .simplify_algebra(&settings(None, true))
+                .unwrap()
+                .simplify_algebra(&settings(color, false))
+                .unwrap(),
+            input
+                .simplify_algebra(&settings(color, false))
+                .unwrap()
+                .simplify_algebra(&settings(None, true))
+                .unwrap(),
+        ] {
+            assert_eq!(sequential.reduction_status(), ReductionStatus::Complete);
+            assert_eq!(both.expression, sequential.expression);
+        }
+    }
+
     #[test]
     fn massive_chiral_current_product_preserves_its_interface() {
         use spenso::structure::partial::PartialStructureExt;
