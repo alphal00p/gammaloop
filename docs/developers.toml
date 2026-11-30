@@ -1330,6 +1330,9 @@ anchor = "pub trait IndexTooling {"
 # Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
 # Reviewed 2026-12-04: updated canonicalization snapshots for Linnet's half-edge canonizer and documented the removal of Graphica/Symbolica canonize_tensors delegation; IndexTooling API is unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration: IndexTooling::spenso_print returns a String instead of an AtomPrinter; syntax, rewrites and ownership are unchanged.
+# Reviewed 2026-11-30: register the opt-in BMHV embedding symbols spenso::PiBar
+# and spenso::PiHat at the end of initialization; IndexTooling and syntax
+# boundaries are unchanged.
 digest = "35c7b152bf062d5762144a3bbfd82400df650bd2"
 
 [[section.note]]
@@ -1507,6 +1510,8 @@ anchor = "pub trait IndexTooling {"
 # Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
 # Reviewed 2026-12-04: updated canonicalization snapshots for Linnet's half-edge canonizer; IndexTooling public API and ownership are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration: IndexTooling::spenso_print returns a String instead of an AtomPrinter; syntax, rewrites and ownership are unchanged.
+# Reviewed 2026-11-30: register the opt-in BMHV embedding symbols spenso::PiBar
+# and spenso::PiHat at the end of initialization; documented in idenso-architecture.typ.
 digest = "35c7b152bf062d5762144a3bbfd82400df650bd2"
 
 [[section.note.scope]]
@@ -1708,6 +1713,10 @@ anchor = "pub struct AlgebraSettings {"
 # Reviewed 2026-12-02 (pending owner confirmation): rebased onto main (#265 moved frontier
 # and domain observations into tensor work state); planner policies and scheduling are unchanged.
 # Reviewed 2026-12-17: Symbolica 3.0.2 structured-printer migration renames Atom::mul_many to Atom::product; simplification is unchanged.
+# Reviewed 2026-11-30: simplify_algebra dispatches opt-in GammaScheme::Bmhv
+# through BmhvSpaces::simplify_algebra (documented in idenso-architecture.typ)
+# and treats a complete epsilon round that rewrites no row as a no-op so
+# colour+epsilon simplification reaches a fixed point.
 digest = "189a19a836b3ebb5ac08eb8c2cb8dc918dd83c62"
 
 [[section.note.scope]]
@@ -1743,7 +1752,10 @@ end_anchor = "    /// Adjacent pairs remain cheapest."
 # Reviewed 2026-10-17: shared named fixes preserve formal dimensions in temporal
 # sandwiches and uniformly reversed adjacent pairs; mixed-orientation guards remain.
 # Reviewed 2026-10-23: Dirac now imports the tensor-level collector; trace identities and their scoped behavior are unchanged.
-digest = "95ebfc105ffb0f9e506105642a6e1629b0e28ae8"
+# Reviewed 2026-11-30: simplify_trace_node normalizes uniformly transposed traces
+# before both opt-in GammaScheme::Bmhv dispatch (leaving declined full-gamma words
+# opaque) and the temporal-slash check; documented in idenso-architecture.typ.
+digest = "932235288323b17416d8c650399f97af775bf9bd"
 
 [[section.note.scope]]
 path = "crates/idenso/src/color/simplify.rs"
