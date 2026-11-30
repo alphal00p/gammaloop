@@ -4,6 +4,7 @@ import gc
 import inspect
 import json
 import re
+import struct
 import unittest
 import weakref
 from dataclasses import dataclass
@@ -1340,6 +1341,7 @@ class TestHedgeGraphTopology(unittest.TestCase):
                     [],
                 )
                 loop_node = lp.node("loop")
+                pointer_bits = struct.calcsize("P") * 8
                 large_cycle_space = lp.build(
                     loop_node,
                     *[
@@ -1348,14 +1350,14 @@ class TestHedgeGraphTopology(unittest.TestCase):
                             f"loop-{index}",
                             lp.sink(loop_node),
                         )
-                        for index in range(64)
+                        for index in range(pointer_bits)
                     ],
                     node_store=node_store,
                 )
                 with self.assertRaisesRegex(
-                    ValueError, "powerset at rank 64 is not representable"
+                    ValueError, f"powerset at rank {pointer_bits} is not representable"
                 ):
-                    large_cycle_space.all_cycles(max_results=2**64 - 1)
+                    large_cycle_space.all_cycles(max_results=2**pointer_bits - 1)
 
                 bond = graph.find_bond(min_size=1, max_size=1)
                 self.assertIsInstance(bond, lp.Subgraph)

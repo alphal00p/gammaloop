@@ -489,7 +489,7 @@ impl Drawing {
                 let mut pair = Ids::new();
                 for (end, neighbor) in [&r[i - 1], &r[i + 1]].into_iter().enumerate() {
                     let direction = subtract(original.at(neighbor)?, center);
-                    let length = direction[0].hypot(direction[1]);
+                    let length = coordinates::length(direction);
                     let key = format!("b:{e}:cross:{n}:{occurrence}:{end}");
                     require(!self.positions.contains(&key), "Crossing knot collision")?;
                     self.positions.insert(
@@ -577,7 +577,7 @@ impl Drawing {
                 if f.owner == *first || f.owner == *second {
                     let w = subtract(if f.owner == *first { d } else { c }, a);
                     let det = cross(u, w);
-                    let (ul, wl) = (u[0].hypot(u[1]), w[0].hypot(w[1]));
+                    let (ul, wl) = (coordinates::length(u), coordinates::length(w));
                     if det.abs() <= 1e-12 * ul * wl {
                         require(u[0] * w[0] + u[1] * w[1] < 0.0, "Auxiliary spokes overlap")?;
                         radius = min(min(radius, ul / 4.0), wl / 4.0);

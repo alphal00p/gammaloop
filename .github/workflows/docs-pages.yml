@@ -74,7 +74,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: NixOS/nix-installer-action@main
+      - uses: ./.github/actions/nix-ci-cache
+        with:
+          netrc: ${{ secrets.NIXCI_NETRC }}
 
       - uses: Mic92/hestia@v3
         with:
@@ -159,25 +161,26 @@ jobs:
             fi
           done
           git checkout --detach "refs/tags/$SNAPSHOT_TAG"
-          if grep -q '"alphal00p-docs-pages"' flake.nix; then
+          if grep -Fq '"alphal00p-docs-publication"' flake.nix; then
+            echo "runner=alphal00p-docs-publication" >> "$GITHUB_OUTPUT"
+          elif grep -Fq '"alphal00p-docs-pages"' flake.nix; then
             program=$(nix eval --impure --json .#packages.x86_64-linux.alphal00p-docs-pages \
               --apply 'package: package.meta.mainProgram or null')
-            echo "runner=$(jq '. == "alphal00p-docs-pages"' <<< "$program")" >> "$GITHUB_OUTPUT"
+            echo "runner=$(jq -r 'if . == "alphal00p-docs-pages" then . else "historical" end' <<< "$program")" >> "$GITHUB_OUTPUT"
           else
-            echo "runner=false" >> "$GITHUB_OUTPUT"
+            echo "runner=historical" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Refresh publication catalogue
         if: steps.release.outputs.channel == 'latest'
         run: |
           set -euo pipefail
-          nix develop --command \
-            python3 scripts/update-publications.py --keep-existing-on-error
+          python3 scripts/update-publications.py --keep-existing-on-error
 
       - id: docs
         name: Build the documentation sites
         env:
-          SNAPSHOT_RUNNER: ${{ steps.snapshot_source.outputs.runner }}
+          DOCS_RUNNER: ${{ steps.snapshot_source.outputs.runner || 'alphal00p-docs-publication' }}
           CHANNEL: ${{ steps.release.outputs.channel }}
           SNAPSHOT_TAG: ${{ steps.release.outputs.snapshot_tag }}
           SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE_SIGNED || 'GAMMALOOP_USER' }}
@@ -194,9 +197,7 @@ jobs:
             ALPHAL00P_DOCS_GIT_TIMESTAMP \
             ALPHAL00P_DOCS_SNAPSHOT_TAG
 
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] \
-            && [ "$CHANNEL" = snapshot ] \
-            && [ "$SNAPSHOT_RUNNER" = false ]; then
+          if [ "$DOCS_RUNNER" = historical ]; then
             # Historical tags lack the runtime launcher. Render from their
             # source as the invoking user, never through a licensed derivation.
             nix develop --command \
@@ -212,11 +213,11 @@ jobs:
                 --out-link "$RUNNER_TEMP/alphal00p-docs-runner" \
                 --print-build-logs \
                 --print-out-paths \
-                .#packages.x86_64-linux.alphal00p-docs-pages \
+                ".#packages.x86_64-linux.$DOCS_RUNNER" \
                 2> >(tee "$nix_log" >&2)
             )
             docs_path=$RUNNER_TEMP/alphal00p-docs
-            "$docs_runner/bin/alphal00p-docs-pages" "$docs_path"
+            "$docs_runner/bin/$DOCS_RUNNER" "$docs_path"
             if grep -Eq "building '.+-alphal00p-docs-cargo-[^']+\\.drv'" "$nix_log"; then
               cargo_producer=rebuilt
             elif grep -Eq "copying path '.+-alphal00p-docs-cargo-[^']+'" "$nix_log"; then
@@ -235,7 +236,8 @@ jobs:
           echo "Reusable Cargo producer: $cargo_producer; site build: ${build_seconds}s"
 
       - id: notebook_source
-        name: Select browser notebook support at the documented revision
+        name: Select browser notebook support for historical renderers
+        if: steps.snapshot_source.outputs.runner == 'historical' || steps.snapshot_source.outputs.runner == 'alphal00p-docs-pages'
         run: |
           set -euo pipefail
           if [ -f docs/products/linnet/content/playground.typ ] \

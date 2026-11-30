@@ -819,7 +819,7 @@ let
     buildPhaseCargoCommand = ''
       docs_first="$TMPDIR/alphal00p-docs-first"
       docs_snapshot="$TMPDIR/alphal00p-docs-snapshot"
-      ALPHAL00P_DOCS_CHANNEL=latest ALPHAL00P_DOCS_SNAPSHOT_TAG= \
+      GITHUB_REF_NAME=main ALPHAL00P_DOCS_CHANNEL=latest ALPHAL00P_DOCS_SNAPSHOT_TAG= \
         ${lib.getExe alphal00pDocsPages} "$docs_first"
       ${lib.getExe alphal00pDocsSnapshotFixture} "$docs_snapshot"
 
