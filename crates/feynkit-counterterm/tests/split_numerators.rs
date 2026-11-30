@@ -157,3 +157,34 @@ fn poles_carry_the_diagram_index_labels() {
     assert!(!n0.contains("cooked_"), "N0 = {n0}");
     assert!(n0.contains("::hedge(1,1)"), "N0 = {n0}");
 }
+
+/// The quark triangles with three external gluons put Levi-Civita tensors
+/// (the chiral trace) and a colour trace of three generators into one sum.
+/// Idenso's planner of the p_integral line has not terminated on such a sum
+/// with the colour and Levi-Civita identities enabled in one call; the
+/// extraction runs the Lorentz and the colour algebra one after the other.
+/// The time bound is far above the observed cost (well under a second per
+/// diagram) and only turns a hang into a failure.
+#[test]
+fn three_gluon_quark_triangles_finish() {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let model = example_model();
+        let extractor = CountertermExtractor::from_model(&model).unwrap();
+        let diagrams = one_loop(&["G"], &["G", "G"], 0);
+        let mut poles = 0;
+        for diagram in &diagrams {
+            let laurent = extractor
+                .extract(diagram, &CountertermRequest::one_loop())
+                .unwrap();
+            assert!(laurent.poles_independent_of(extractor.uv_mass().as_view()));
+            poles += usize::from(!laurent.n0().unwrap().is_zero());
+        }
+        sender.send((diagrams.len(), poles)).unwrap();
+    });
+    let (diagrams, poles) = receiver
+        .recv_timeout(std::time::Duration::from_secs(300))
+        .expect("the extraction of the three-gluon graphs did not finish within 300 s");
+    assert!(diagrams >= 2, "{diagrams} diagrams");
+    assert!(poles >= 1, "{poles} of {diagrams} diagrams have a pole");
+}
