@@ -191,9 +191,16 @@ fn parse_pow() {
 #[test]
 fn parse_ratio() {
     test_initialize();
+    // Symbolica orders the factors of a product by symbol registration, and the
+    // rendered node order follows the factors. Names used by this test alone,
+    // registered here, keep that order independent of the tests that ran before.
+    let _ = spenso::vector_symbol!(parse_ratio_p);
+    let _ = symbol!("parse_ratio_f");
     let expr = parse_lit!(
-        (P(1, spenso::mink(4, 1)) * P(2, spenso::mink(4, 1)))
-            / f(mul(P(3, spenso::mink(4, 1)) * P(4, spenso::mink(4, 1))))
+        (parse_ratio_p(1, spenso::mink(4, 1)) * parse_ratio_p(2, spenso::mink(4, 1)))
+            / parse_ratio_f(mul(
+                parse_ratio_p(3, spenso::mink(4, 1)) * parse_ratio_p(4, spenso::mink(4, 1))
+            ))
     );
     let net = expr
         .parse_to_symbolic_net::<AbstractIndex>(&ParseSettings::default())
@@ -206,9 +213,9 @@ fn parse_ratio() {
       layout = "neato";
 
       0	 [label = "∏"];
-      1	 [label = "S:(f(mul(P(3,mink(4,1))*P(4,mink(4,1)))))^(-1)"];
-      2	 [label = "T:P(2,mink(4,1))"];
-      3	 [label = "T:P(1,mink(4,1))"];
+      1	 [label = "S:(parse_ratio_f(mul(parse_ratio_p(3,mink(4,1))*parse_ratio_p(4,mink(4,1)))))^(-1)"];
+      2	 [label = "T:parse_ratio_p(2,mink(4,1))"];
+      3	 [label = "T:parse_ratio_p(1,mink(4,1))"];
       ext0	 [style=invis];
       0:0:s	-> ext0	 [id=0 color="red"];
       1:4:s	-> 0:3:s	 [id=1  color="red:blue;0.5"];

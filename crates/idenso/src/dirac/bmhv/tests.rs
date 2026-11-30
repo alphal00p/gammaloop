@@ -1336,10 +1336,10 @@ fn split_words_do_not_depend_on_their_writing() {
     let rewritten = -closed(moved) + Atom::num(2) * embedding(Hat, "a", "y") * closed(hat_term);
     assert_same(&simplify(&closed(written)), &simplify(&rewritten));
     // A full matrix written as gbar + ghat through the embeddings.
-    let whole = closed(vec![g(Full, "a"), g(Bar, "s"), g(Full, "a"), g(Bar, "s")]);
-    let parts = closed(vec![g(Full, "a"), g(Bar, "s"), g(Bar, "x"), g(Bar, "s")])
+    let whole = closed(vec![g(Full, "a"), g(Bar, "z"), g(Full, "a"), g(Bar, "z")]);
+    let parts = closed(vec![g(Full, "a"), g(Bar, "z"), g(Bar, "x"), g(Bar, "z")])
         * embedding(Bar, "a", "x")
-        + closed(vec![g(Full, "a"), g(Bar, "s"), g(Hat, "y"), g(Bar, "s")])
+        + closed(vec![g(Full, "a"), g(Bar, "z"), g(Hat, "y"), g(Bar, "z")])
             * embedding(Hat, "a", "y");
     assert_same(&simplify(&whole), &simplify(&parts));
     // A hatted slash written as full minus barred, as split vertex rules do.
@@ -1359,7 +1359,7 @@ fn split_words_do_not_depend_on_their_writing() {
     let with = |chiral: Option<Atom>| {
         let mut word = vec![g(Full, "a")];
         word.extend(chiral);
-        word.extend([g(Bar, "s"), g(Full, "a"), q(Hat), q(Hat)]);
+        word.extend([g(Bar, "z"), g(Full, "a"), q(Hat), q(Hat)]);
         closed(word)
     };
     let expanded = (with(None) + with(Some(gamma5!()))) / Atom::num(2);
