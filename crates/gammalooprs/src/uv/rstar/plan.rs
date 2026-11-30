@@ -1499,6 +1499,9 @@ impl RStarPlan {
         marked_edge: Option<EdgeIndex>,
         settings: &UVgenerationSettings,
     ) -> Result<Self> {
+        if !settings.lorentz_scheme.is_conventional() {
+            return Err(crate::uv::lorentz::LorentzError::RstarNeedsConventional.into());
+        }
         ensure!(
             marked_edge.is_none_or(|marked| graph
                 .iter_edges_of(&support)

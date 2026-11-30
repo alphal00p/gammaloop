@@ -725,6 +725,10 @@ impl CountertermCache {
         vakint: &Vakint,
         settings: &UVgenerationSettings,
     ) -> Result<Atom> {
+        // Every entry slot is identified with `d` (`counterterm_identity`).
+        if !settings.lorentz_scheme.is_conventional() {
+            return Err(crate::uv::lorentz::LorentzError::CacheNeedsConventional.into());
+        }
         // GAMMALOOP_MASSIVE_ROUTES=p-only: every massive R request (family
         // graph with a reference mass, decorated quotient, prewarm) passes here.
         crate::uv::rstar::MassiveRoutes::from_environment().catch_all(

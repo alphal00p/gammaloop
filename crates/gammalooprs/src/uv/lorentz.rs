@@ -1,0 +1,416 @@
+//! Lorentz and Dirac scheme of the UV forest.
+//!
+//! The kernel sites of the local and the integrated counterterm (`grow` and
+//! `t` of the local Taylor step, `Integrated::run`) ask a [`LorentzCtx`],
+//! built from [`UVgenerationSettings::lorentz_scheme`], how Lorentz
+//! dimensions, the Dirac algebra and the scalar dimension are handled. Its
+//! `Conventional` arms are the expressions the forest has always used (one
+//! `d`-dimensional Lorentz space, Idenso's default gamma algebra). The power
+//! counting (`compute_dod`), the counterterm identity (the key of the
+//! counterterm cache and of R\*'s Δ store) and R\* itself still map every
+//! Lorentz slot to `d` themselves; the cache and R\* refuse a non-conventional
+//! scheme. A further scheme is one variant of [`UvLorentzScheme`] plus its
+//! arms in this module.
+//!
+//! [`UvLorentzScheme::Bmhv`] (Breitenlohner-Maison-'t Hooft-Veltman, with the
+//! evanescent tag) exists in the settings and their schemas; its kernel is not
+//! implemented yet, so every entry point refuses it with
+//! [`LorentzError::NotImplemented`] or a more specific refusal.
+
+use std::collections::BTreeSet;
+
+use bincode_trait_derive::{Decode, Encode};
+use idenso::{
+    dirac::GammaSimplifySettings,
+    tensor::{AlgebraContraction, AlgebraSettings},
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use symbolica::{
+    atom::{Atom, AtomCore, Symbol},
+    domains::atom::AtomField,
+    poly::series::Series,
+};
+
+use crate::{
+    model::Model,
+    numerator::symbolica_ext::NumeratorAtomExt,
+    utils::GS,
+    uv::{
+        UVOrchestrator, UVgenerationSettings,
+        approx::integrated::{Integrated, series_guarded},
+    },
+};
+
+/// Lorentz and Dirac scheme of the UV forest. `Conventional` is the behaviour
+/// of every release so far and the default; it is omitted when settings are
+/// serialised, so the serialisation (and every cache key built from it) of
+/// existing settings is unchanged.
+///
+/// ```
+/// use gammalooprs::uv::{UVgenerationSettings, lorentz::UvLorentzScheme};
+///
+/// let settings = UVgenerationSettings::default();
+/// assert_eq!(settings.lorentz_scheme, UvLorentzScheme::Conventional {});
+/// assert!(!serde_json::to_string(&settings).unwrap().contains("lorentz_scheme"));
+///
+/// let bmhv: UvLorentzScheme = serde_json::from_str(r#"{"scheme": "bmhv"}"#).unwrap();
+/// assert!(matches!(bmhv, UvLorentzScheme::Bmhv(_)));
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Encode, Decode, JsonSchema)]
+#[cfg_attr(feature = "python_api", pyo3::pyclass(from_py_object))]
+#[serde(tag = "scheme", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(
+    description = "Lorentz and Dirac scheme of the UV forest: `conventional` (default) or `bmhv`.",
+    transform = describe_scheme_tag
+)]
+pub enum UvLorentzScheme {
+    /// One `d`-dimensional Lorentz space; gamma5 is not given a scheme.
+    // An empty struct variant, not a unit variant: pyo3 does not support unit
+    // variants in an enum with a data-carrying variant.
+    Conventional {},
+    /// BMHV: four-dimensional (barred), `d - 4`-dimensional (hatted) and full
+    /// `d`-dimensional slots kept apart, evanescent tag on hatted traces.
+    Bmhv(BmhvSchemeSettings),
+}
+
+/// Schemars synthesizes the `scheme` tag property of each variant without a
+/// description; the settings reference requires one on every setting.
+fn describe_scheme_tag(schema: &mut schemars::Schema) {
+    let Some(variants) = schema
+        .get_mut("oneOf")
+        .and_then(|value| value.as_array_mut())
+    else {
+        return;
+    };
+    for variant in variants {
+        if let Some(tag) = variant
+            .pointer_mut("/properties/scheme")
+            .and_then(|value| value.as_object_mut())
+        {
+            tag.insert(
+                "description".into(),
+                "Selects the Lorentz scheme: `conventional` (default) or `bmhv`.".into(),
+            );
+        }
+    }
+}
+
+impl Default for UvLorentzScheme {
+    fn default() -> Self {
+        Self::Conventional {}
+    }
+}
+
+impl UvLorentzScheme {
+    /// Whether this is the default, conventional scheme.
+    ///
+    /// ```
+    /// use gammalooprs::uv::lorentz::{BmhvSchemeSettings, UvLorentzScheme};
+    ///
+    /// assert!(UvLorentzScheme::Conventional {}.is_conventional());
+    /// assert!(!UvLorentzScheme::Bmhv(BmhvSchemeSettings::default()).is_conventional());
+    /// ```
+    pub fn is_conventional(&self) -> bool {
+        matches!(self, Self::Conventional {})
+    }
+
+    /// The scheme's name as written in the settings (`scheme` key).
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Self::Conventional {} => "conventional",
+            Self::Bmhv(_) => "bmhv",
+        }
+    }
+}
+
+/// Settings of the BMHV scheme.
+///
+/// ```
+/// use gammalooprs::uv::lorentz::BmhvSchemeSettings;
+///
+/// let settings = BmhvSchemeSettings::default();
+/// assert_eq!(settings.max_split_gammas, 12);
+/// assert!(settings.symbols.is_none());
+/// assert!(settings.insertion_roles.contains("breaking"));
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Encode, Decode, JsonSchema)]
+#[cfg_attr(
+    feature = "python_api",
+    pyo3::pyclass(from_py_object, get_all, set_all)
+)]
+#[serde(default, deny_unknown_fields)]
+#[schemars(description = "Settings of the BMHV scheme.")]
+pub struct BmhvSchemeSettings {
+    /// Refuse a term that splits more full-dimensional gamma matrices than this.
+    pub max_split_gammas: usize,
+    /// Explicit symbol names; `None`: the symbols of the model's `regularization` block.
+    pub symbols: Option<BmhvSymbols>,
+    /// Vertex roles (serde names of the model's vertex roles) of insertion vertices, which carry ghost number one.
+    pub insertion_roles: BTreeSet<String>,
+}
+
+impl Default for BmhvSchemeSettings {
+    fn default() -> Self {
+        Self {
+            max_split_gammas: 12,
+            symbols: None,
+            insertion_roles: BTreeSet::from(["breaking".to_string()]),
+        }
+    }
+}
+
+/// Symbol names of the BMHV scheme, for graphs whose model has no
+/// `regularization` block.
+///
+/// ```
+/// use gammalooprs::uv::lorentz::BmhvSymbols;
+///
+/// let symbols: BmhvSymbols = serde_json::from_str(
+///     r#"{"epsilon": "eps", "dimension": "d", "hat_dimension": "dh", "evanescent_tag": "eta"}"#,
+/// )
+/// .unwrap();
+/// assert_eq!(symbols.hat_dimension, "dh");
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Encode, Decode, JsonSchema)]
+#[cfg_attr(
+    feature = "python_api",
+    pyo3::pyclass(from_py_object, get_all, set_all)
+)]
+#[serde(deny_unknown_fields)]
+#[schemars(
+    description = "Symbol names of the BMHV scheme, for graphs whose model has no `regularization` block."
+)]
+pub struct BmhvSymbols {
+    /// The dimensional regulator, `d = 4 - 2 epsilon`.
+    pub epsilon: String,
+    /// The full Lorentz dimension `d`.
+    pub dimension: String,
+    /// The hatted dimension `d - 4`.
+    pub hat_dimension: String,
+    /// The evanescent tag `eta` of closed hatted cycles.
+    pub evanescent_tag: String,
+}
+
+/// A refusal of the Lorentz-scheme layer, named so that callers and tests can
+/// tell the reasons apart (downcast an `eyre::Report` to this type).
+///
+/// ```
+/// use gammalooprs::uv::lorentz::LorentzError;
+///
+/// let error = LorentzError::UnsupportedOrchestrator("compare".into());
+/// assert!(error.to_string().contains("compare"));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LorentzError {
+    /// The scheme's kernel is not implemented yet.
+    #[error("the {0} Lorentz scheme of the UV forest is not implemented yet")]
+    NotImplemented(&'static str),
+    /// An orchestrator or an entry point that the scheme does not support.
+    #[error(
+        "the UV forest under a non-conventional Lorentz scheme supports only the hedge-poset renormalization part; refused: {0}"
+    )]
+    UnsupportedOrchestrator(String),
+    /// R\* works in one Lorentz space only.
+    #[error("R* supports only the conventional Lorentz scheme of the UV forest")]
+    RstarNeedsConventional,
+    /// The counterterm cache identifies every Lorentz slot with `d`.
+    #[error("the UV counterterm cache supports only the conventional Lorentz scheme")]
+    CacheNeedsConventional,
+}
+
+/// The resolved scheme of one forest computation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LorentzKind {
+    Conventional,
+}
+
+/// The Lorentz scheme resolved for one kernel call site (from the settings
+/// and the model). Every kernel site of the forest asks it instead of
+/// hard-coding the conventional choice.
+#[derive(Debug, Clone)]
+pub(crate) struct LorentzCtx {
+    kind: LorentzKind,
+}
+
+/// The idenso algebra of the local Taylor step (contraction to dot products,
+/// gamma-matrix and Levi-Civita simplification), conventional scheme.
+pub(crate) fn conventional_local_algebra() -> AlgebraSettings {
+    AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default()),
+        epsilon: true,
+        contract: AlgebraContraction::Dots,
+        ..Default::default()
+    }
+}
+
+/// The idenso algebra before and after the vacuum integration, conventional
+/// scheme.
+pub(crate) fn conventional_integration_algebra() -> AlgebraSettings {
+    AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::canonical()),
+        epsilon: true,
+        ..Default::default()
+    }
+}
+
+impl LorentzCtx {
+    /// Resolve the scheme of `settings`; refuses a scheme whose kernel is not
+    /// implemented.
+    pub(crate) fn new(
+        settings: &UVgenerationSettings,
+        _model: &Model,
+    ) -> Result<Self, LorentzError> {
+        match &settings.lorentz_scheme {
+            UvLorentzScheme::Conventional {} => Ok(Self {
+                kind: LorentzKind::Conventional,
+            }),
+            scheme @ UvLorentzScheme::Bmhv(_) => Err(LorentzError::NotImplemented(scheme.name())),
+        }
+    }
+
+    /// The node numerator with its Lorentz slots mapped to the forest's
+    /// dimensions. Conventional: every `mink(*, i)` becomes `mink(d, i)`.
+    pub(crate) fn numerator_dimensions(&self, numerator: Atom) -> Atom {
+        match self.kind {
+            LorentzKind::Conventional => numerator.map_mink_dim(GS.dim),
+        }
+    }
+
+    /// The algebra of the local Taylor step.
+    pub(crate) fn local_algebra(&self) -> AlgebraSettings {
+        match self.kind {
+            LorentzKind::Conventional => conventional_local_algebra(),
+        }
+    }
+
+    /// The algebra applied to the local counterterm before the vacuum
+    /// integration.
+    pub(crate) fn pre_integration_algebra(&self) -> AlgebraSettings {
+        match self.kind {
+            LorentzKind::Conventional => conventional_integration_algebra(),
+        }
+    }
+
+    /// A numerator of a vacuum term before Vakint's topology
+    /// canonicalization. Conventional: unchanged.
+    pub(crate) fn before_canonicalize(&self, numerator: Atom) -> eyre::Result<Atom> {
+        match self.kind {
+            LorentzKind::Conventional => Ok(numerator),
+        }
+    }
+
+    /// The integrated value after Vakint and the restoration of GammaLoop's
+    /// symbols. Conventional: the Clifford and metric reduction of
+    /// [`Integrated::reduce_integrated_numerator_with`]; a scalar `d` left after it
+    /// is a bug of the reduction (panic).
+    pub(crate) fn after_integration(&self, integrated: Atom) -> eyre::Result<Atom> {
+        match self.kind {
+            LorentzKind::Conventional => {
+                let res = Integrated::reduce_integrated_numerator_with(
+                    &integrated,
+                    &self.pre_integration_algebra(),
+                )?;
+                if res
+                    .replace(GS.dim)
+                    .max_level(0)
+                    .match_iter()
+                    .next()
+                    .is_some()
+                {
+                    panic!(
+                        "The t_arg should not contain dim after expansion, found {}",
+                        res
+                    );
+                }
+                Ok(res)
+            }
+        }
+    }
+
+    /// The scalar dimension symbols that must be gone before any expansion
+    /// in `epsilon` (the truncation guard). Conventional: `[d]`.
+    pub(crate) fn scalar_dimensions(&self) -> Vec<Symbol> {
+        match self.kind {
+            LorentzKind::Conventional => vec![GS.dim],
+        }
+    }
+
+    /// The Laurent series in `epsilon` of an integrated value to `depth`,
+    /// behind the truncation guard over [`Self::scalar_dimensions`]: a scalar
+    /// `d` is rewritten as `4 - 2 epsilon` first, and any scalar dimension
+    /// symbol left after that is refused (`DimensionAtTruncation`).
+    pub(crate) fn epsilon_series(
+        &self,
+        integrated: &Atom,
+        depth: usize,
+    ) -> eyre::Result<Series<AtomField>> {
+        series_guarded(integrated, depth, &self.scalar_dimensions())
+    }
+}
+
+/// An entry point of the forest at which a Lorentz scheme is admitted
+/// ([`UvLorentzScheme::admit`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ForestEntry {
+    /// `UVOrchestrator::renormalization_part` (the four-dimensional
+    /// renormalization part: `renormalize`, amplitude generation,
+    /// `AmplitudeGraph::renormalization_part`).
+    RenormalizationPart,
+    /// `UVOrchestrator::parametric_integrands` (three-dimensional final
+    /// integrands).
+    ParametricIntegrands,
+    /// The UV forest export of `save` (`ProcessIntegrand::export_uv_forest_graph`).
+    Export,
+}
+
+impl ForestEntry {
+    fn name(self) -> &'static str {
+        match self {
+            Self::RenormalizationPart => "renormalization_part",
+            Self::ParametricIntegrands => "parametric_integrands",
+            Self::Export => "export",
+        }
+    }
+}
+
+impl UvLorentzScheme {
+    /// The admission of this scheme at an entry point of the forest. The
+    /// conventional scheme is admitted at once, before the model is looked
+    /// at. A non-conventional scheme is admitted only at the hedge-poset
+    /// renormalization part, and only once its kernel exists
+    /// ([`LorentzCtx::new`]).
+    pub(crate) fn admit(
+        &self,
+        entry: ForestEntry,
+        orchestrator: UVOrchestrator,
+        settings: &UVgenerationSettings,
+        model: &Model,
+    ) -> Result<(), LorentzError> {
+        if self.is_conventional() {
+            return Ok(());
+        }
+        match entry {
+            ForestEntry::RenormalizationPart => {}
+            ForestEntry::ParametricIntegrands => {
+                return Err(LorentzError::UnsupportedOrchestrator(format!(
+                    "{} (three-dimensional final integrands)",
+                    entry.name()
+                )));
+            }
+            ForestEntry::Export => {
+                return Err(LorentzError::UnsupportedOrchestrator(format!(
+                    "{} of the UV forest",
+                    entry.name()
+                )));
+            }
+        }
+        if orchestrator != UVOrchestrator::HedgePoset {
+            return Err(LorentzError::UnsupportedOrchestrator(format!(
+                "{} with orchestrator {orchestrator}",
+                entry.name()
+            )));
+        }
+        LorentzCtx::new(settings, model).map(|_| ())
+    }
+}

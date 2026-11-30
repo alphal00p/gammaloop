@@ -12,6 +12,7 @@ use crate::utils::{
         show_defaults_helper,
     },
 };
+use crate::uv::lorentz::UvLorentzScheme;
 use bincode_trait_derive::{Decode, Encode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -597,7 +598,8 @@ impl Display for FinalIntegrandDimension {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
+// `Debug` is written by hand below: its text is a cache key.
+#[derive(Clone, Serialize, Deserialize, Encode, Decode, PartialEq, JsonSchema)]
 #[cfg_attr(
     feature = "python_api",
     pyo3::pyclass(from_py_object, get_all, set_all)
@@ -634,6 +636,61 @@ pub struct UVgenerationSettings {
     /// Vakint backend configuration for integrated ultraviolet counterterms.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub vakint: VakintSettings,
+    /// Lorentz and Dirac scheme of the UV forest: `conventional` (default) or `bmhv`.
+    #[serde(skip_serializing_if = "IsDefault::is_default")]
+    pub lorentz_scheme: UvLorentzScheme,
+}
+
+/// The derived text of the fields, with `lorentz_scheme` omitted at its
+/// default. The `Debug` text of the settings is a cache key
+/// (`PropagatorInsertionEvaluator` keys its bare and renormalised insertion
+/// values on it, and the context of the Δ store with them), so a field added
+/// with its default value must leave the text unchanged; a non-default scheme
+/// is named.
+///
+/// ```
+/// use gammalooprs::uv::{BmhvSchemeSettings, UVgenerationSettings, UvLorentzScheme};
+///
+/// let settings = UVgenerationSettings::default();
+/// assert!(!format!("{settings:?}").contains("lorentz_scheme"));
+/// let bmhv = UVgenerationSettings {
+///     lorentz_scheme: UvLorentzScheme::Bmhv(BmhvSchemeSettings::default()),
+///     ..Default::default()
+/// };
+/// assert!(format!("{bmhv:?}").contains("lorentz_scheme: Bmhv("));
+/// ```
+impl std::fmt::Debug for UVgenerationSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            softct,
+            generate_integrated,
+            subtract_uv,
+            final_integrand,
+            add_marker,
+            keep_marker,
+            inner_products,
+            orchestrator,
+            renormalization_prescription,
+            vakint,
+            lorentz_scheme,
+        } = self;
+        let mut debug = f.debug_struct("UVgenerationSettings");
+        debug
+            .field("softct", softct)
+            .field("generate_integrated", generate_integrated)
+            .field("subtract_uv", subtract_uv)
+            .field("final_integrand", final_integrand)
+            .field("add_marker", add_marker)
+            .field("keep_marker", keep_marker)
+            .field("inner_products", inner_products)
+            .field("orchestrator", orchestrator)
+            .field("renormalization_prescription", renormalization_prescription)
+            .field("vakint", vakint);
+        if !lorentz_scheme.is_conventional() {
+            debug.field("lorentz_scheme", lorentz_scheme);
+        }
+        debug.finish()
+    }
 }
 
 impl Default for UVgenerationSettings {
@@ -649,6 +706,7 @@ impl Default for UVgenerationSettings {
             keep_marker: true,
             renormalization_prescription: RenormalizationPrescriptionSettings::default(),
             vakint: VakintSettings::default(),
+            lorentz_scheme: UvLorentzScheme::default(),
         }
     }
 }
