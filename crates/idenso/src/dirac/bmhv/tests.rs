@@ -1,0 +1,1399 @@
+//! Tests of the BMHV scheme against an independent oracle: the Euclidean
+//! Clifford algebra in `D = 6, 8, 10` dimensions with `gamma5 = e0 e1 e2 e3`.
+//! Axes `0..4` are barred and anticommute with `gamma5`, axes `4..D` are hatted
+//! and commute with it, so the oracle is exact BMHV with `dh = D - 4`. The
+//! trace is `4` times the scalar part (`tr 1 = 4`), Idenso's Levi-Civita
+//! tensor evaluates to the determinant of the barred components (its
+//! normalisation `tr(gamma5 a b c e) = 4 epsilon(a, b, c, e)`), and every metric
+//! is the Euclidean product of the projected components. No identity of the
+//! implementation is used by the oracle.
+
+use std::collections::BTreeMap;
+
+use itertools::Itertools;
+use spenso::{
+    chain,
+    network::{library::symbolic::ETS, tags::SPENSO_TAG},
+    structure::representation::{Minkowski, RepName},
+    trace,
+};
+use symbolica::{
+    atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol},
+    symbol,
+};
+
+use super::*;
+use crate::{
+    bis,
+    dirac::{GammaScheme, GammaSimplifySettings},
+    epsilon::EPSILON_SYMBOL,
+    gamma, gamma5,
+    representations::Bispinor,
+    tensor::{AlgebraSettings, SymbolicTensor},
+    test_support::test_initialize,
+};
+
+use LorentzSpace::{Bar, Full, Hat};
+
+fn spaces() -> BmhvSpaces {
+    BmhvSpaces::new(symbol!("bmhv_test::d"), symbol!("bmhv_test::dh")).unwrap()
+}
+
+fn bmhv_settings() -> AlgebraSettings {
+    AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(spaces()))),
+        epsilon: true,
+        ..Default::default()
+    }
+}
+
+fn default_settings() -> AlgebraSettings {
+    AlgebraSettings {
+        gamma: Some(GammaSimplifySettings::default()),
+        epsilon: true,
+        ..Default::default()
+    }
+}
+
+fn simplify_with(expression: &Atom, settings: &AlgebraSettings) -> Atom {
+    SymbolicTensor::infer(expression.clone())
+        .unwrap()
+        .simplify_algebra(settings)
+        .unwrap()
+        .into_expression()
+}
+
+fn simplify(expression: &Atom) -> Atom {
+    simplify_with(expression, &bmhv_settings())
+}
+
+fn index(name: &str) -> Atom {
+    Atom::var(symbol!(&format!("bmhv_test::{name}")))
+}
+
+fn slot(space: LorentzSpace, name: &str) -> Atom {
+    spaces().slot(space, index(name))
+}
+
+fn vector_symbol(name: &str) -> Symbol {
+    SPENSO_TAG.rank_one_tensor_symbol(&format!("bmhv_test::{name}"))
+}
+
+fn vector(name: &str, space: LorentzSpace) -> Atom {
+    FunctionBuilder::new(vector_symbol(name))
+        .add_arg(LibraryRep::from(Minkowski {}).to_symbolic([spaces().dimension(space)]))
+        .finish()
+}
+
+fn projector(plus: bool) -> Atom {
+    FunctionBuilder::new(if plus { AGS.projp } else { AGS.projm })
+        .add_arg(Atom::var(SPENSO_TAG.chain_in))
+        .add_arg(Atom::var(SPENSO_TAG.chain_out))
+        .finish()
+}
+
+fn open(factors: Vec<Atom>) -> Atom {
+    chain!(bis!(4, symbol!("bmhv_test::i")), bis!(4, symbol!("bmhv_test::j")); factors)
+}
+
+fn closed(factors: Vec<Atom>) -> Atom {
+    trace!(bis!(4); factors)
+}
+
+fn metric(space: LorentzSpace, left: &str, right: &str) -> Atom {
+    ETS.metric_literal(slot(space, left), slot(space, right))
+}
+
+fn embedding(space: LorentzSpace, full: &str, sub: &str) -> Atom {
+    BmhvSpaces::embedding(space, slot(Full, full), slot(space, sub))
+}
+
+/// Canonical dummy labels, for comparisons with generated dummies.
+fn canonical(expression: &Atom) -> Atom {
+    SymbolicTensor::infer(expression.expand())
+        .unwrap()
+        .canonize()
+        .unwrap()
+        .into_expression()
+}
+
+/// Exact equality after expansion, with a readable failure.
+#[track_caller]
+fn assert_same(actual: &Atom, expected: &Atom) {
+    assert_eq!(
+        (actual - expected).expand(),
+        Atom::Zero,
+        "\nactual:   {actual}\nexpected: {expected}"
+    );
+}
+
+// ------------------------------------------------------------------ oracle
+
+/// An element of the Euclidean Clifford algebra with integer coefficients,
+/// keyed by basis blade.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Multivector(BTreeMap<u32, i64>);
+
+impl Multivector {
+    fn one() -> Self {
+        Self(BTreeMap::from([(0, 1)]))
+    }
+
+    /// `self * v` for the vector with components `v`.
+    fn times_vector(&self, components: &[i64]) -> Self {
+        let mut next = BTreeMap::new();
+        for (&mask, &coefficient) in &self.0 {
+            for (axis, &component) in components.iter().enumerate() {
+                if component == 0 {
+                    continue;
+                }
+                let sign = if (mask >> (axis + 1)).count_ones() % 2 == 0 {
+                    1
+                } else {
+                    -1
+                };
+                *next.entry(mask ^ (1 << axis)).or_insert(0) += sign * coefficient * component;
+            }
+        }
+        next.retain(|_, coefficient| *coefficient != 0);
+        Self(next)
+    }
+
+    fn times_gamma5(&self, dimension: usize) -> Self {
+        (0..4).fold(self.clone(), |product, axis| {
+            product.times_vector(&unit(dimension, axis))
+        })
+    }
+
+    fn add(&self, other: &Self, factor: i64) -> Self {
+        let mut sum = self.0.clone();
+        for (&mask, &coefficient) in &other.0 {
+            *sum.entry(mask).or_insert(0) += factor * coefficient;
+        }
+        sum.retain(|_, coefficient| *coefficient != 0);
+        Self(sum)
+    }
+
+    fn trace(&self) -> i64 {
+        4 * self.0.get(&0).copied().unwrap_or(0)
+    }
+}
+
+fn unit(dimension: usize, axis: usize) -> Vec<i64> {
+    (0..dimension).map(|i| i64::from(i == axis)).collect()
+}
+
+fn axes(space: LorentzSpace, dimension: usize) -> std::ops::Range<usize> {
+    match space {
+        Bar => 0..4,
+        Hat => 4..dimension,
+        Full => 0..dimension,
+    }
+}
+
+fn project(components: &[i64], space: LorentzSpace) -> Vec<i64> {
+    let range = axes(space, components.len());
+    components
+        .iter()
+        .enumerate()
+        .map(|(axis, &component)| if range.contains(&axis) { component } else { 0 })
+        .collect()
+}
+
+fn determinant(rows: [[i64; 4]; 4]) -> i64 {
+    (0..4)
+        .permutations(4)
+        .map(|p| {
+            let inversions = (0..4)
+                .map(|i| (i + 1..4).filter(|&j| p[i] > p[j]).count())
+                .sum::<usize>();
+            let sign = if inversions % 2 == 0 { 1 } else { -1 };
+            sign * (0..4).map(|i| rows[i][p[i]]).product::<i64>()
+        })
+        .sum()
+}
+
+/// One matrix of a test word.
+#[derive(Debug, Clone, Copy)]
+enum Spec {
+    /// The slash of vector `p{n}` in a space.
+    Slash(LorentzSpace, usize),
+    /// A gamma matrix with the summed index `a{n}` in a space (it occurs twice).
+    Summed(LorentzSpace, usize),
+    /// A full index `m{n}` shared with another word.
+    Shared(usize),
+    Gamma5,
+    Projector(bool),
+}
+
+impl Spec {
+    fn same_label(&self, other: &Spec) -> bool {
+        match (self, other) {
+            (Spec::Summed(a, n), Spec::Summed(b, m)) => a == b && n == m,
+            (Spec::Shared(n), Spec::Shared(m)) => n == m,
+            _ => false,
+        }
+    }
+}
+
+/// Integer kinematics of the oracle: the components of `p0, p1, ...`.
+struct Kinematics {
+    dimension: usize,
+    vectors: Vec<Vec<i64>>,
+}
+
+impl Kinematics {
+    fn new(dimension: usize, count: usize, seed: &mut u64) -> Self {
+        let vectors = (0..count)
+            .map(|_| (0..dimension).map(|_| next(seed, 5) as i64 - 2).collect())
+            .collect();
+        Self { dimension, vectors }
+    }
+
+    fn atom(spec: Spec) -> Atom {
+        match spec {
+            Spec::Slash(space, n) => gamma!(vector(&format!("p{n}"), space)),
+            Spec::Summed(space, n) => gamma!(slot(space, &format!("a{n}"))),
+            Spec::Shared(n) => gamma!(slot(Full, &format!("m{n}"))),
+            Spec::Gamma5 => gamma5!(),
+            Spec::Projector(plus) => projector(plus),
+        }
+    }
+
+    /// The labels of the summed and shared indices of `words`, with their axes.
+    fn labels(&self, words: &[Vec<Spec>]) -> Vec<(Spec, std::ops::Range<usize>)> {
+        let mut labels: Vec<(Spec, std::ops::Range<usize>)> = Vec::new();
+        for spec in words.iter().flatten() {
+            let range = match spec {
+                Spec::Summed(space, _) => axes(*space, self.dimension),
+                Spec::Shared(_) => 0..self.dimension,
+                _ => continue,
+            };
+            if !labels.iter().any(|(label, _)| label.same_label(spec)) {
+                labels.push((*spec, range));
+            }
+        }
+        labels
+    }
+
+    /// Every assignment of axes to the labels.
+    fn assignments(labels: &[(Spec, std::ops::Range<usize>)]) -> Vec<Vec<usize>> {
+        labels.iter().fold(vec![Vec::new()], |partial, (_, range)| {
+            partial
+                .into_iter()
+                .flat_map(|prefix| {
+                    range.clone().map(move |axis| {
+                        let mut next = prefix.clone();
+                        next.push(axis);
+                        next
+                    })
+                })
+                .collect()
+        })
+    }
+
+    /// The matrix of one word at one assignment, times `2^projectors`.
+    fn word_value(
+        &self,
+        word: &[Spec],
+        labels: &[(Spec, std::ops::Range<usize>)],
+        assignment: &[usize],
+    ) -> Multivector {
+        word.iter()
+            .fold(Multivector::one(), |product, spec| match spec {
+                Spec::Slash(space, n) => product.times_vector(&project(&self.vectors[*n], *space)),
+                Spec::Summed(..) | Spec::Shared(_) => {
+                    let at = labels
+                        .iter()
+                        .position(|(label, _)| label.same_label(spec))
+                        .unwrap();
+                    product.times_vector(&unit(self.dimension, assignment[at]))
+                }
+                Spec::Gamma5 => product.times_gamma5(self.dimension),
+                Spec::Projector(plus) => {
+                    let five = product.times_gamma5(self.dimension);
+                    product.add(&five, if *plus { 1 } else { -1 })
+                }
+            })
+    }
+
+    /// The oracle open chain, summed over its indices, times `2^projectors`.
+    fn oracle_chain(&self, word: &[Spec]) -> Multivector {
+        let labels = self.labels(&[word.to_vec()]);
+        Self::assignments(&labels)
+            .iter()
+            .fold(Multivector::default(), |sum, assignment| {
+                sum.add(&self.word_value(word, &labels, assignment), 1)
+            })
+    }
+
+    /// `sum over indices of prod_w tr(word_w)`, times `2^projectors`.
+    fn oracle_trace_product(&self, words: &[Vec<Spec>]) -> i64 {
+        let labels = self.labels(words);
+        Self::assignments(&labels)
+            .iter()
+            .map(|assignment| {
+                words
+                    .iter()
+                    .map(|word| self.word_value(word, &labels, assignment).trace())
+                    .product::<i64>()
+            })
+            .sum()
+    }
+
+    /// The value of a simplified scalar: metrics and Levi-Civita tensors of
+    /// compact vectors, `d` and `dh`.
+    fn scalar(&self, expression: AtomView<'_>) -> Atom {
+        let spaces = spaces();
+        let d = self.dimension as i64;
+        let components = |vector: AtomView<'_>| -> Vec<i64> {
+            let AtomView::Fun(function) = vector else {
+                panic!("not a vector: {vector}");
+            };
+            let symbol = function.get_symbol();
+            let n: usize = symbol
+                .get_stripped_name()
+                .strip_prefix('p')
+                .unwrap()
+                .parse()
+                .unwrap();
+            let space = spaces
+                .vector_space(vector)
+                .unwrap_or_else(|| panic!("not a compact vector: {vector}"));
+            project(&self.vectors[n], space)
+        };
+        let value = expression.replace_map(|node, _, out| match node {
+            AtomView::Var(variable) if variable.get_symbol() == spaces.full() => {
+                **out = Atom::num(d);
+            }
+            AtomView::Var(variable) if variable.get_symbol() == spaces.hat() => {
+                **out = Atom::num(d - 4);
+            }
+            AtomView::Fun(function)
+                if function.get_symbol() == ETS.metric
+                    || function.get_symbol() == SPENSO_TAG.dot =>
+            {
+                let mut arguments = function.iter();
+                let (left, right) = (arguments.next().unwrap(), arguments.next().unwrap());
+                let (left, right) = (components(left), components(right));
+                **out = Atom::num(left.iter().zip(&right).map(|(a, b)| a * b).sum::<i64>());
+            }
+            AtomView::Fun(function) if function.get_symbol() == *EPSILON_SYMBOL => {
+                let rows: Vec<Vec<i64>> = function.iter().map(components).collect();
+                **out = Atom::num(determinant(std::array::from_fn(|i| {
+                    std::array::from_fn(|j| rows[i][j])
+                })));
+            }
+            _ => {}
+        });
+        let value = value.expand();
+        assert!(
+            matches!(value.as_view(), AtomView::Num(_)),
+            "not a number after evaluation: {value}\nfrom {expression}"
+        );
+        value
+    }
+
+    /// The value of a simplified open chain: `sum c_k chain_k` as a multivector
+    /// with symbolic (rational) coefficients per blade.
+    fn chain_value(&self, expression: &Atom) -> BTreeMap<u32, Atom> {
+        let expanded = expression.expand();
+        let terms: Vec<AtomView<'_>> = match expanded.as_view() {
+            AtomView::Add(sum) => sum.iter().collect(),
+            view => vec![view],
+        };
+        let mut value = BTreeMap::<u32, Atom>::new();
+        if expanded.is_zero() {
+            return value;
+        }
+        for term in terms {
+            let factors: Vec<AtomView<'_>> = match term {
+                AtomView::Mul(product) => product.iter().collect(),
+                view => vec![view],
+            };
+            let mut scalar = Atom::one();
+            let mut matrix = None;
+            for factor in factors {
+                match factor {
+                    // The identity of spinor space: an empty chain.
+                    AtomView::Fun(function)
+                        if function.get_symbol() == ETS.metric
+                            && function.iter().all(|argument| {
+                                matches!(argument, AtomView::Fun(rep)
+                                    if rep.get_symbol() == LibraryRep::from(Bispinor {}).symbol())
+                            }) =>
+                    {
+                        assert!(matrix.is_none(), "two chains in one term: {term}");
+                        matrix = Some(Multivector::one());
+                    }
+                    AtomView::Fun(function) if function.get_symbol() == SPENSO_TAG.chain => {
+                        assert!(matrix.is_none(), "two chains in one term: {term}");
+                        let (value, projectors) = self.chain_matrix(function.as_view());
+                        scalar /= Atom::num(1i64 << projectors);
+                        matrix = Some(value);
+                    }
+                    _ => scalar *= self.scalar(factor),
+                }
+            }
+            let matrix = matrix.unwrap_or_else(|| panic!("no chain in term {term}"));
+            for (mask, coefficient) in matrix.0 {
+                let entry = value.entry(mask).or_default();
+                *entry = (&*entry + &scalar * Atom::num(coefficient)).expand();
+            }
+        }
+        value.retain(|_, coefficient| !coefficient.is_zero());
+        value
+    }
+
+    /// The matrix of a simplified chain, times `2^projectors`, and that power.
+    fn chain_matrix(&self, chain: AtomView<'_>) -> (Multivector, u32) {
+        let AtomView::Fun(function) = chain else {
+            unreachable!()
+        };
+        let spaces = spaces();
+        let mut product = Multivector::one();
+        let mut projectors = 0;
+        for factor in function.iter().skip(2) {
+            let AtomView::Fun(matrix) = factor else {
+                panic!("unexpected chain factor {factor}");
+            };
+            product = if matrix.get_symbol() == AGS.gamma {
+                let argument = matrix.iter().nth(2).unwrap();
+                let space = spaces.vector_space(argument).unwrap_or_else(|| {
+                    panic!("open chain keeps an explicit index: {chain}");
+                });
+                let AtomView::Fun(vector) = argument else {
+                    unreachable!()
+                };
+                let symbol = vector.get_symbol();
+                let n: usize = symbol
+                    .get_stripped_name()
+                    .strip_prefix('p')
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                product.times_vector(&project(&self.vectors[n], space))
+            } else if matrix.get_symbol() == AGS.gamma5 {
+                product.times_gamma5(self.dimension)
+            } else if matrix.get_symbol() == AGS.projp || matrix.get_symbol() == AGS.projm {
+                projectors += 1;
+                let five = product.times_gamma5(self.dimension);
+                let sign = if matrix.get_symbol() == AGS.projp {
+                    1
+                } else {
+                    -1
+                };
+                product.add(&five, sign)
+            } else {
+                panic!("unexpected chain factor {factor}");
+            };
+        }
+        (product, projectors)
+    }
+}
+
+fn next(seed: &mut u64, modulus: u64) -> u64 {
+    *seed = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    (*seed >> 33) % modulus
+}
+
+/// A random word of `length` matrices with up to two summed pairs, the given
+/// number of gamma5 and projectors.
+fn random_word(
+    seed: &mut u64,
+    length: usize,
+    gamma5s: usize,
+    projectors: usize,
+    first_label: usize,
+) -> Vec<Spec> {
+    let spaces = [Bar, Hat, Full];
+    let mut word: Vec<Spec> = Vec::new();
+    let mut pairs = first_label;
+    while word.len() < length {
+        if pairs < first_label + 2 && word.len() + 2 <= length && next(seed, 4) == 0 {
+            let space = spaces[next(seed, 3) as usize];
+            word.push(Spec::Summed(space, pairs));
+            word.push(Spec::Summed(space, pairs));
+            pairs += 1;
+        } else {
+            word.push(Spec::Slash(
+                spaces[next(seed, 3) as usize],
+                next(seed, 4) as usize,
+            ));
+        }
+    }
+    // Shuffle the gammas, then insert the chiral letters.
+    for i in (1..word.len()).rev() {
+        let j = next(seed, i as u64 + 1) as usize;
+        word.swap(i, j);
+    }
+    for _ in 0..gamma5s {
+        let at = next(seed, word.len() as u64 + 1) as usize;
+        word.insert(at, Spec::Gamma5);
+    }
+    for _ in 0..projectors {
+        let at = next(seed, word.len() as u64 + 1) as usize;
+        word.insert(at, Spec::Projector(next(seed, 2) == 0));
+    }
+    word
+}
+
+fn projector_count(words: &[Vec<Spec>]) -> u32 {
+    words
+        .iter()
+        .flatten()
+        .filter(|spec| matches!(spec, Spec::Projector(_)))
+        .count() as u32
+}
+
+fn assert_trace_matches(kinematics: &Kinematics, words: &[Vec<Spec>]) {
+    let expression = words
+        .iter()
+        .map(|word| closed(word.iter().map(|spec| Kinematics::atom(*spec)).collect()))
+        .fold(Atom::one(), |product, trace| product * trace);
+    let result = simplify(&expression);
+    let mut remaining = false;
+    result.visitor(&mut |node| {
+        remaining |= matches!(node, AtomView::Fun(f)
+            if f.get_symbol() == SPENSO_TAG.trace || f.get_symbol() == BMHV.bar || f.get_symbol() == BMHV.hat);
+        !remaining
+    });
+    assert!(
+        !remaining,
+        "unevaluated structure in {result}\nfrom {expression}"
+    );
+    let actual = kinematics.scalar(result.as_view());
+    let expected = Atom::num(kinematics.oracle_trace_product(words))
+        / Atom::num(1i64 << projector_count(words));
+    assert_same(&actual, &expected);
+    // Idempotence: the canonical form is a fixed point.
+    assert_eq!(simplify(&result), result, "not idempotent: {expression}");
+}
+
+fn assert_chain_matches(kinematics: &Kinematics, word: &[Spec]) {
+    let expression = open(word.iter().map(|spec| Kinematics::atom(*spec)).collect());
+    let result = simplify(&expression);
+    let actual = kinematics.chain_value(&result);
+    let expected = kinematics.oracle_chain(word);
+    let scale = Atom::num(1i64 << projector_count(&[word.to_vec()]));
+    let expected: BTreeMap<u32, Atom> = expected
+        .0
+        .into_iter()
+        .map(|(mask, coefficient)| (mask, (Atom::num(coefficient) / &scale).expand()))
+        .collect();
+    assert_eq!(actual, expected, "\nword {word:?}\nresult {result}");
+    assert_eq!(simplify(&result), result, "not idempotent: {expression}");
+}
+
+#[test]
+fn random_traces_match_the_clifford_oracle() {
+    test_initialize();
+    let mut seed = 0x5eed_0001;
+    for dimension in [6, 8, 10] {
+        let kinematics = Kinematics::new(dimension, 4, &mut seed);
+        for (gamma5s, projectors) in [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (0, 2)] {
+            for length in [2, 4, 4, 5, 6, 6, 8] {
+                let word = random_word(&mut seed, length, gamma5s, projectors, 0);
+                assert_trace_matches(&kinematics, &[word]);
+            }
+        }
+    }
+}
+
+#[test]
+fn random_open_chains_match_the_clifford_oracle() {
+    test_initialize();
+    let mut seed = 0x5eed_0002;
+    for dimension in [6, 8, 10] {
+        let kinematics = Kinematics::new(dimension, 4, &mut seed);
+        for (gamma5s, projectors) in [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (0, 2)] {
+            for length in [1, 3, 4, 4, 5, 6] {
+                let word = random_word(&mut seed, length, gamma5s, projectors, 0);
+                assert_chain_matches(&kinematics, &word);
+            }
+        }
+    }
+}
+
+#[test]
+fn free_full_indices_through_embeddings_match_the_clifford_oracle() {
+    test_initialize();
+    let mut seed = 0x5eed_0003;
+    for dimension in [6, 8] {
+        let kinematics = Kinematics::new(dimension, 4, &mut seed);
+        for (gamma5s, projectors) in [(1, 0), (0, 1), (2, 0), (1, 1)] {
+            let mut first = random_word(&mut seed, 3, gamma5s, projectors, 0);
+            first.insert(
+                next(&mut seed, first.len() as u64 + 1) as usize,
+                Spec::Shared(0),
+            );
+            let mut second = random_word(&mut seed, 3, 0, 0, 2);
+            second.insert(
+                next(&mut seed, second.len() as u64 + 1) as usize,
+                Spec::Shared(0),
+            );
+            assert_trace_matches(&kinematics, &[first, second]);
+        }
+    }
+}
+
+// --------------------------------------------------- identities of the scheme
+
+fn identity_matrix() -> Atom {
+    ETS.metric_literal(
+        bis!(4, symbol!("bmhv_test::i")),
+        bis!(4, symbol!("bmhv_test::j")),
+    )
+}
+
+fn full_vector_component(name: &str, index_name: &str) -> Atom {
+    FunctionBuilder::new(vector_symbol(name))
+        .add_arg(slot(Full, index_name))
+        .finish()
+}
+
+#[test]
+fn metric_identities_through_embeddings() {
+    test_initialize();
+    // gbar gbar = gbar, ghat ghat = ghat, gbar ghat = 0.
+    assert_same(
+        &simplify(&(embedding(Bar, "a", "x") * embedding(Bar, "a", "y"))),
+        &metric(Bar, "x", "y"),
+    );
+    assert_same(
+        &simplify(&(embedding(Hat, "a", "x") * embedding(Hat, "a", "y"))),
+        &metric(Hat, "x", "y"),
+    );
+    assert_same(
+        &simplify(&(embedding(Bar, "a", "x") * embedding(Hat, "a", "y"))),
+        &Atom::Zero,
+    );
+    // Traces 4, dh, d; the closed hatted trace is the evanescent tag dh.
+    assert_same(&simplify(&metric(Bar, "a", "a")), &Atom::num(4));
+    assert_same(
+        &simplify(&metric(Hat, "a", "a")),
+        &Atom::var(spaces().hat()),
+    );
+    assert_same(
+        &simplify(&metric(Full, "a", "a")),
+        &Atom::var(spaces().full()),
+    );
+    // k^2 = kbar^2 + khat^2 with g = PiBar PiBar + PiHat PiHat.
+    let split_metric = embedding(Bar, "a", "x") * embedding(Bar, "b", "x")
+        + embedding(Hat, "a", "y") * embedding(Hat, "b", "y");
+    let k = |name| full_vector_component("k", name);
+    assert_same(
+        &simplify(&(k("a") * split_metric * k("b"))),
+        &(ETS.metric_literal(vector("k", Bar), vector("k", Bar))
+            + ETS.metric_literal(vector("k", Hat), vector("k", Hat))),
+    );
+    // A full metric absorbs an embedding: g^{a b} PiBar(b, x) = PiBar(a, x).
+    assert_same(
+        &simplify(&(metric(Full, "a", "b") * embedding(Bar, "b", "x") * k("a"))),
+        &vector("k", Bar)
+            .replace(
+                LibraryRep::from(Minkowski {})
+                    .to_symbolic([Atom::num(4)])
+                    .to_pattern(),
+            )
+            .with(slot(Bar, "x").to_pattern()),
+    );
+}
+
+#[test]
+fn clifford_and_gamma5_identities() {
+    test_initialize();
+    let q = |space| gamma!(vector("q", space));
+    let g = |space, name| gamma!(slot(space, name));
+    // {gbar, ghat} = 0.
+    assert_same(
+        &simplify(
+            &(open(vec![g(Bar, "mu"), g(Hat, "nu")]) + open(vec![g(Hat, "nu"), g(Bar, "mu")])),
+        ),
+        &Atom::Zero,
+    );
+    // gamma5^2 = 1.
+    assert_same(
+        &simplify(&open(vec![gamma5!(), gamma5!()])),
+        &identity_matrix(),
+    );
+    // {gbar, gamma5} = 0, [ghat, gamma5] = 0, {gamma, gamma5} = 2 ghat gamma5.
+    assert_same(
+        &simplify(&(open(vec![q(Bar), gamma5!()]) + open(vec![gamma5!(), q(Bar)]))),
+        &Atom::Zero,
+    );
+    assert_same(
+        &simplify(&(open(vec![q(Hat), gamma5!()]) - open(vec![gamma5!(), q(Hat)]))),
+        &Atom::Zero,
+    );
+    assert_same(
+        &simplify(&(open(vec![q(Full), gamma5!()]) + open(vec![gamma5!(), q(Full)]))),
+        &(Atom::num(2) * open(vec![q(Hat), gamma5!()])),
+    );
+    // The same with a free full index, through the embedding tensors.
+    let free =
+        simplify(&(open(vec![g(Full, "mu"), gamma5!()]) + open(vec![gamma5!(), g(Full, "mu")])));
+    let contracted = simplify(&(free * full_vector_component("q", "mu")));
+    assert_same(&contracted, &(Atom::num(2) * open(vec![q(Hat), gamma5!()])));
+}
+
+#[test]
+fn projector_identities() {
+    test_initialize();
+    let q = |space| gamma!(vector("q", space));
+    let (right, left) = (projector(true), projector(false));
+    // P^2 = P, PL PR = 0.
+    assert_same(
+        &simplify(&open(vec![left.clone(), left.clone()])),
+        &open(vec![left.clone()]),
+    );
+    assert_same(
+        &simplify(&open(vec![left.clone(), right.clone()])),
+        &Atom::Zero,
+    );
+    // gbar PL = PR gbar, ghat PL = PL ghat.
+    assert_same(
+        &simplify(&(open(vec![q(Bar), left.clone()]) - open(vec![right.clone(), q(Bar)]))),
+        &Atom::Zero,
+    );
+    assert_same(
+        &simplify(&(open(vec![q(Hat), left.clone()]) - open(vec![left.clone(), q(Hat)]))),
+        &Atom::Zero,
+    );
+    // PR gamma PL = gbar PL, PL gamma PL = ghat PL and L <-> R.
+    for (outer, inner) in [(right.clone(), left.clone()), (left.clone(), right.clone())] {
+        assert_same(
+            &simplify(&open(vec![outer.clone(), q(Full), inner.clone()])),
+            &open(vec![q(Bar), inner.clone()]),
+        );
+        assert_same(
+            &simplify(&open(vec![inner.clone(), q(Full), inner.clone()])),
+            &open(vec![q(Hat), inner.clone()]),
+        );
+    }
+}
+
+#[test]
+fn contraction_identities_and_the_order_of_operations() {
+    test_initialize();
+    let (d, dh) = (Atom::var(spaces().full()), Atom::var(spaces().hat()));
+    let g = |space, name| gamma!(slot(space, name));
+    // gamma^a gamma_a.
+    for (space, value) in [(Full, d.clone()), (Bar, Atom::num(4)), (Hat, dh.clone())] {
+        assert_same(
+            &simplify(&open(vec![g(space, "a"), g(space, "a")])),
+            &(value * identity_matrix()),
+        );
+    }
+    // gamma^a gamma^b gamma_a, every combination of spaces.
+    let cases = [
+        (Full, Full, -(&d - Atom::num(2))),
+        (Bar, Bar, Atom::num(-2)),
+        (Bar, Hat, Atom::num(-4)),
+        (Hat, Bar, -dh.clone()),
+        (Hat, Hat, -(&dh - Atom::num(2))),
+        // A full pair in a word that needs the scheme is split (g = gbar +
+        // ghat): gbar^a gbar^nu gbar_a + ghat^a gbar^nu ghat_a, never d.
+        (Full, Bar, -(&dh + Atom::num(2))),
+        (Full, Hat, -(&dh + Atom::num(2))),
+    ];
+    for (outer, inner, value) in cases {
+        assert_same(
+            &simplify(&open(vec![g(outer, "a"), g(inner, "nu"), g(outer, "a")])),
+            &(value * open(vec![g(inner, "nu")])),
+        );
+    }
+    // A full pair across gamma5 is split (step 2): (-4 + dh) gamma5.
+    assert_same(
+        &simplify(&open(vec![g(Full, "a"), gamma5!(), g(Full, "a")])),
+        &((&dh - Atom::num(4)) * open(vec![gamma5!()])),
+    );
+    // In a trace as well, whichever arc is chiral-free: (dh - 4) tr(gamma5 X).
+    let q = |space| gamma!(vector("q", space));
+    let traced = simplify(&closed(vec![
+        g(Full, "a"),
+        gamma5!(),
+        g(Full, "a"),
+        q(Bar),
+        q(Bar),
+    ]));
+    let reference = simplify(&closed(vec![gamma5!(), q(Bar), q(Bar)]));
+    assert_same(&traced, &((&dh - Atom::num(4)) * reference));
+}
+
+#[test]
+fn traces_with_gamma5_and_factorisation() {
+    test_initialize();
+    let g = |space, name| gamma!(slot(space, name));
+    let names = ["mu", "nu", "rho", "sigma"];
+    // In Idenso's normalisation: tr(g g g g gamma5) = 4 epsilon (bar).
+    let epsilon = FunctionBuilder::new(*EPSILON_SYMBOL)
+        .add_args(names.map(|name| slot(Bar, name)))
+        .finish();
+    let mut word: Vec<_> = names.iter().map(|name| g(Bar, name)).collect();
+    word.push(gamma5!());
+    assert_same(&simplify(&closed(word)), &(Atom::num(4) * epsilon.clone()));
+    // With full slashes only the barred parts contribute.
+    let mut word: Vec<_> = (0..4)
+        .map(|n| gamma!(vector(&format!("p{n}"), Full)))
+        .collect();
+    word.push(gamma5!());
+    let expected = Atom::num(4)
+        * FunctionBuilder::new(*EPSILON_SYMBOL)
+            .add_args(
+                (0..4)
+                    .map(|n| vector(&format!("p{n}"), Bar))
+                    .collect::<Vec<_>>(),
+            )
+            .finish();
+    assert_same(&simplify(&closed(word)), &expected);
+    // Odd traces vanish; tr(gamma5) = tr(g g gamma5) = 0.
+    assert_same(
+        &simplify(&closed(vec![g(Bar, "mu"), g(Hat, "nu"), g(Full, "rho")])),
+        &Atom::Zero,
+    );
+    assert_same(
+        &simplify(&closed(vec![g(Hat, "mu"), g(Hat, "nu"), gamma5!()])),
+        &Atom::Zero,
+    );
+    // tr(B H) = tr(B) tr(H) / 4.
+    assert_same(
+        &simplify(&closed(vec![
+            g(Bar, "mu"),
+            g(Hat, "rho"),
+            g(Bar, "nu"),
+            g(Hat, "sigma"),
+        ])),
+        &(Atom::num(-4) * metric(Bar, "mu", "nu") * metric(Hat, "rho", "sigma")),
+    );
+}
+
+#[test]
+fn two_gamma5_traces_use_the_bmhv_exchange_signs() {
+    test_initialize();
+    let g = |space, name| gamma!(slot(space, name));
+    // tr(gamma5 ghat gamma5 ghat) = +4 ghat (the default scheme gives -4).
+    assert_same(
+        &simplify(&closed(vec![
+            gamma5!(),
+            g(Hat, "mu"),
+            gamma5!(),
+            g(Hat, "nu"),
+        ])),
+        &(Atom::num(4) * metric(Hat, "mu", "nu")),
+    );
+    // tr(gamma5 g^mu gamma5 g^nu) = 4 (-gbar + ghat), here in embedding form.
+    let full = simplify(&closed(vec![
+        gamma5!(),
+        g(Full, "mu"),
+        gamma5!(),
+        g(Full, "nu"),
+    ]));
+    let contracted =
+        simplify(&(full * full_vector_component("p", "mu") * full_vector_component("q", "nu")));
+    assert_same(
+        &contracted,
+        &(Atom::num(-4) * ETS.metric_literal(vector("p", Bar), vector("q", Bar))
+            + Atom::num(4) * ETS.metric_literal(vector("p", Hat), vector("q", Hat))),
+    );
+}
+
+#[test]
+fn levi_civita_lives_on_the_barred_subspace() {
+    test_initialize();
+    let names = ["a", "b", "c", "e"];
+    let epsilon = |space| {
+        FunctionBuilder::new(*EPSILON_SYMBOL)
+            .add_args(names.map(|name| slot(space, name)))
+            .finish()
+    };
+    // In Idenso units: epsilon epsilon = +det gbar; 24 when closed.
+    // With full slots the default scheme gives d(d-1)(d-2)(d-3).
+    assert_same(&simplify(&(epsilon(Full) * epsilon(Full))), &Atom::num(24));
+    assert_same(&simplify(&(epsilon(Bar) * epsilon(Bar))), &Atom::num(24));
+    // A hatted index cannot reach it (Idenso admits no mixed ports): a hatted
+    // embedding or a hatted vector annihilates it.
+    assert_same(
+        &simplify(&(epsilon(Full) * embedding(Hat, "a", "x") * embedding(Hat, "b", "y"))),
+        &Atom::Zero,
+    );
+    let with_vectors = |space| {
+        FunctionBuilder::new(*EPSILON_SYMBOL)
+            .add_args(["p", "q", "r", "s"].map(|name| vector(name, space)))
+            .finish()
+    };
+    assert_same(&simplify(&with_vectors(Hat)), &Atom::Zero);
+    assert_same(&simplify(&with_vectors(Full)), &with_vectors(Bar));
+    // A full slot contracted with a gamma matrix makes it barred.
+    let contracted = simplify(
+        &(epsilon(Full)
+            * open(vec![gamma!(slot(Full, "a"))])
+            * full_vector_component("p", "b")
+            * full_vector_component("q", "c")
+            * full_vector_component("r", "e")),
+    );
+    let bar_component = |name: &str, index_name: &str| {
+        FunctionBuilder::new(vector_symbol(name))
+            .add_arg(slot(Bar, index_name))
+            .finish()
+    };
+    let expected = epsilon(Bar)
+        * open(vec![gamma!(slot(Bar, "a"))])
+        * bar_component("p", "b")
+        * bar_component("q", "c")
+        * bar_component("r", "e");
+    assert_same(
+        &canonical(
+            &spaces()
+                .physical_projection(&SymbolicTensor::infer(contracted).unwrap())
+                .unwrap()
+                .into_expression(),
+        ),
+        &canonical(&simplify(&expected)),
+    );
+}
+
+#[test]
+fn physical_projection_keeps_four_dimensional_structures_and_the_tag() {
+    test_initialize();
+    let spaces = spaces();
+    let project = |expression: Atom| {
+        spaces
+            .physical_projection(&SymbolicTensor::infer(expression).unwrap())
+            .map(|tensor| tensor.into_expression())
+    };
+    let dh = Atom::var(spaces.hat());
+    // P g = gbar, P ghat = 0, the scalar dh survives.
+    assert_same(
+        &project(metric(Full, "mu", "nu")).unwrap(),
+        &metric(Bar, "mu", "nu"),
+    );
+    assert_same(&project(metric(Hat, "mu", "nu")).unwrap(), &Atom::Zero);
+    assert_same(
+        &project(&dh * metric(Full, "mu", "nu")).unwrap(),
+        &(&dh * metric(Bar, "mu", "nu")),
+    );
+    // A free full index through PiBar becomes barred, PiHat vanishes.
+    let g = |space, name| gamma!(slot(space, name));
+    let split = simplify(&open(vec![g(Full, "mu"), gamma5!()]));
+    assert_same(
+        &project(split).unwrap(),
+        &open(vec![g(Bar, "mu"), gamma5!()]),
+    );
+    // Hatted external momenta vanish, barred ones stay.
+    let q = |space| gamma!(vector("q", space));
+    assert_same(&project(open(vec![q(Full), q(Hat)])).unwrap(), &Atom::Zero);
+    assert_same(
+        &project(open(vec![q(Full), q(Bar)])).unwrap(),
+        &open(vec![q(Bar), q(Bar)]),
+    );
+    // An unevaluated hatted or full contraction is refused.
+    for space in [Hat, Full] {
+        let error = project(open(vec![g(space, "a"), g(space, "a")])).unwrap_err();
+        assert!(matches!(error, BmhvError::OpenDummy(_)), "{error}");
+    }
+    // A barred contraction commutes with the projection.
+    assert_same(
+        &project(open(vec![g(Bar, "a"), g(Bar, "a")])).unwrap(),
+        &open(vec![g(Bar, "a"), g(Bar, "a")]),
+    );
+}
+
+#[test]
+fn four_dimensional_vectors_have_no_hatted_part() {
+    test_initialize();
+    let spaces = spaces();
+    let p = vector_symbol("p");
+    let declare = |expression: Atom| {
+        let declared = spaces
+            .declare_four_dimensional(&SymbolicTensor::infer(expression).unwrap(), [p])
+            .unwrap();
+        declared
+            .simplify_algebra(&bmhv_settings())
+            .unwrap()
+            .into_expression()
+    };
+    // The slash of a declared vector is barred, with or without gamma5.
+    assert_same(
+        &declare(open(vec![gamma!(vector("p", Full)), gamma5!()])),
+        &open(vec![gamma!(vector("p", Bar)), gamma5!()]),
+    );
+    // p.q = pbar.qbar, phat = 0.
+    let dot = ETS.metric_literal(vector("p", Full), vector("q", Full));
+    assert_same(
+        &declare(dot),
+        &ETS.metric_literal(vector("p", Bar), vector("q", Bar)),
+    );
+    assert_same(
+        &declare(ETS.metric_literal(vector("p", Hat), vector("q", Hat))),
+        &Atom::Zero,
+    );
+    // A full component contracted into a word: gamma^mu p_mu gamma5 = pbar-slash gamma5.
+    assert_same(
+        &declare(
+            open(vec![gamma!(slot(Full, "mu")), gamma5!()]) * full_vector_component("p", "mu"),
+        ),
+        &open(vec![gamma!(vector("p", Bar)), gamma5!()]),
+    );
+}
+
+#[test]
+fn default_scheme_is_unchanged_on_mixed_words() {
+    test_initialize();
+    // The default scheme keeps mixed words inert, as documented.
+    let g = |space, name| gamma!(slot(space, name));
+    let word = closed(vec![g(Bar, "mu"), g(Hat, "nu")]);
+    assert_eq!(simplify_with(&word, &default_settings()), word);
+}
+
+#[test]
+fn embeddings_meet_their_partners_across_sums() {
+    test_initialize();
+    let g = |space, name| gamma!(slot(space, name));
+    let q = |space| gamma!(vector("q", space));
+    // A free full index of a split word meets a pure full word in another
+    // factor; minimal contraction keeps sums factored, so the embeddings must
+    // reach their partner themselves.
+    let input = simplify(&open(vec![g(Full, "mu"), gamma5!()]))
+        * closed(vec![g(Full, "mu"), q(Full), g(Full, "nu"), q(Full)]);
+    let minimal = AlgebraSettings {
+        contract: crate::tensor::AlgebraContraction::Minimal,
+        ..bmhv_settings()
+    };
+    let result = simplify_with(&input, &minimal);
+    let mut embedded = false;
+    result.visitor(&mut |node| {
+        embedded |= BmhvSpaces::new(spaces().full(), spaces().hat())
+            .unwrap()
+            .embedding_parts(node)
+            .is_some_and(|(_, full, _)| full != slot(Full, "nu").as_view());
+        true
+    });
+    assert!(!embedded, "an embedding missed its partner: {result}");
+    let full = simplify_with(&input, &bmhv_settings());
+    assert_same(&canonical(&result.expand()), &canonical(&full.expand()));
+}
+
+#[test]
+fn projection_reads_a_barred_vector_with_a_full_index_as_its_component() {
+    test_initialize();
+    let pibar = BmhvSpaces::embedding(Bar, slot(Full, "mu"), vector("p", Bar));
+    let projected = spaces()
+        .physical_projection(&SymbolicTensor::infer(pibar).unwrap())
+        .unwrap()
+        .into_expression();
+    let component = FunctionBuilder::new(vector_symbol("p"))
+        .add_arg(slot(Bar, "mu"))
+        .finish();
+    assert_same(&projected, &component);
+}
+
+#[test]
+fn reduced_tensor_integrals_project_through_the_embeddings() {
+    test_initialize();
+    let dh = Atom::var(spaces().hat());
+    // What TensorReducer(d) returns for kbar/khat components written through the
+    // embeddings (with the full metric), projected by the scheme
+    // into the split form: khat khat -> ghat, khat^2 -> dh, kbar khat -> 0.
+    assert_same(
+        &simplify(&(metric(Full, "a", "b") * embedding(Hat, "a", "y") * embedding(Hat, "b", "y"))),
+        &dh,
+    );
+    assert_same(
+        &simplify(&(metric(Full, "a", "b") * embedding(Bar, "a", "x") * embedding(Bar, "b", "x"))),
+        &Atom::num(4),
+    );
+    assert_same(
+        &simplify(&(metric(Full, "a", "b") * embedding(Bar, "a", "x") * embedding(Hat, "b", "y"))),
+        &Atom::Zero,
+    );
+    // Rank four: one pairing survives each projection pattern.
+    let rank_four = (metric(Full, "a", "b") * metric(Full, "c", "e")
+        + metric(Full, "a", "c") * metric(Full, "b", "e")
+        + metric(Full, "a", "e") * metric(Full, "b", "c"))
+        * embedding(Bar, "a", "x")
+        * embedding(Bar, "b", "z")
+        * embedding(Hat, "c", "y")
+        * embedding(Hat, "e", "w");
+    assert_same(
+        &simplify(&rank_four),
+        &(metric(Bar, "x", "z") * metric(Hat, "y", "w")),
+    );
+}
+
+#[test]
+fn embedding_in_the_full_space_is_undone_by_the_scheme() {
+    test_initialize();
+    let k = vector_symbol("k");
+    let full_k = vector("k", Full);
+    let kbar = vector("k", Bar);
+    let khat = vector("k", Hat);
+    let p = vector("p", Bar);
+    let component = |space, name: &str| FunctionBuilder::new(k).add_arg(slot(space, name)).finish();
+    let cases = [
+        // a barred slash in a chiral chain and a hatted scalar product
+        open(vec![
+            gamma!(kbar.clone()),
+            projector(false),
+            gamma!(p.clone()),
+        ]) * ETS.metric_literal(&khat, &khat),
+        // free barred and hatted components, a barred embedding argument
+        component(Bar, "x") * component(Hat, "y") * metric(Bar, "x", "z") * metric(Hat, "y", "w"),
+        BmhvSpaces::embedding(Bar, slot(Full, "mu"), kbar.clone()) * ETS.metric_literal(&kbar, &p),
+        // the Levi-Civita tensor with a barred loop momentum
+        FunctionBuilder::new(*EPSILON_SYMBOL)
+            .add_arg(slot(Bar, "a"))
+            .add_arg(slot(Bar, "b"))
+            .add_arg(kbar.clone())
+            .add_arg(p.clone())
+            .finish()
+            * component(Bar, "a"),
+        // a full slash in a word of one space, and a repeated hatted factor
+        open(vec![gamma!(full_k.clone()), gamma!(slot(Full, "nu"))])
+            * ETS.metric_literal(&khat, p_hat()).pow(Atom::num(2)),
+    ];
+    for case in cases {
+        let tensor = SymbolicTensor::infer(case.clone()).unwrap();
+        let embedded = spaces()
+            .embed_in_full_space(&tensor, [full_k.clone()])
+            .unwrap();
+        // Only full components and full scalar products of k remain.
+        let mut subspace = false;
+        embedded.expression().visitor(&mut |node| {
+            if let AtomView::Fun(function) = node
+                && function.get_symbol() == k
+            {
+                let last = function.iter().last().unwrap();
+                subspace |= !matches!(spaces().slot_parts(last), Some((Some(Full), _)))
+                    && spaces().vector_space(node) != Some(Full);
+                return false;
+            }
+            true
+        });
+        assert!(!subspace, "{}", embedded.expression());
+        assert_same(
+            &canonical(&simplify(embedded.expression())),
+            &canonical(&simplify(&case)),
+        );
+    }
+}
+
+fn p_hat() -> Atom {
+    vector("p", Hat)
+}
+
+#[test]
+fn worked_cases_in_idenso_units() {
+    test_initialize();
+    let dh = Atom::var(spaces().hat());
+    let g = |space, name| gamma!(slot(space, name));
+    // Idenso units: Idenso's epsilon is -i times the textbook one.
+    // ghat^mu gbar^nu ghat_mu = -dh gbar^nu.
+    assert_same(
+        &simplify(&open(vec![g(Hat, "mu"), g(Bar, "nu"), g(Hat, "mu")])),
+        &(-&dh * open(vec![g(Bar, "nu")])),
+    );
+    // tr(g^a gb^mu gb^nu gb^rho gb^sigma g_a gamma5) = -4 i (d - 8) eps(mu,nu,rho,sigma)
+    // (textbook epsilon) when the full pair is contracted in d along its
+    // chiral-free interior; the scheme splits it (4 (dh - 4) eps in Idenso
+    // units): the same value at d = 4 + dh, the tag of the split algebra.
+    let names = ["mu", "nu", "rho", "sigma"];
+    let mut word = vec![g(Full, "a")];
+    word.extend(names.iter().map(|name| g(Bar, name)));
+    word.extend([g(Full, "a"), gamma5!()]);
+    let epsilon = FunctionBuilder::new(*EPSILON_SYMBOL)
+        .add_args(names.map(|name| slot(Bar, name)))
+        .finish();
+    assert_same(
+        &simplify(&closed(word)),
+        &(Atom::num(4) * (&dh - Atom::num(4)) * epsilon),
+    );
+    // gamma^a gamma5 gamma_a = (dh - 4) gamma5.
+    assert_same(
+        &simplify(&open(vec![g(Full, "a"), gamma5!(), g(Full, "a")])),
+        &((&dh - Atom::num(4)) * open(vec![gamma5!()])),
+    );
+    // PR kslash PL = kbar-slash PL.
+    let k = |space| gamma!(vector("k", space));
+    assert_same(
+        &simplify(&open(vec![projector(true), k(Full), projector(false)])),
+        &open(vec![k(Bar), projector(false)]),
+    );
+}
+
+#[test]
+fn projectors_on_every_arc_split_a_full_pair() {
+    test_initialize();
+    let dh = Atom::var(spaces().hat());
+    let g = |space, name| gamma!(slot(space, name));
+    let (right, left) = (projector(true), projector(false));
+    // A projector is a chiral letter (it is not expanded into (1 - gamma5)/2):
+    // gamma^a PL gamma_a = gbar^a PL gbar_a + ghat^a PL ghat_a = 4 PR + dh PL.
+    assert_same(
+        &simplify(&open(vec![g(Full, "a"), left.clone(), g(Full, "a")])),
+        &(Atom::num(4) * open(vec![right.clone()]) + &dh * open(vec![left.clone()])),
+    );
+    // Between opposite projectors the hatted part vanishes exactly, so the
+    // reduced Yukawa loop tr(PR g^a PL g_a) and its barred form agree, untagged.
+    let yukawa = |space| {
+        closed(vec![
+            right.clone(),
+            g(space, "a"),
+            left.clone(),
+            g(space, "a"),
+        ])
+    };
+    assert_same(&simplify(&yukawa(Full)), &Atom::num(8));
+    assert_same(&simplify(&yukawa(Bar)), &Atom::num(8));
+    // The same for the reduced chiral vacuum polarisation, gbar^m PL g^a gbar_m PL g_a.
+    let loop_word = |space| {
+        closed(vec![
+            g(Bar, "m"),
+            left.clone(),
+            g(space, "a"),
+            g(Bar, "m"),
+            left.clone(),
+            g(space, "a"),
+        ])
+    };
+    assert_same(&simplify(&loop_word(Full)), &simplify(&loop_word(Bar)));
+}
+
+#[test]
+fn split_words_do_not_depend_on_their_writing() {
+    test_initialize();
+    let dh = Atom::var(spaces().hat());
+    let g = |space, name| gamma!(slot(space, name));
+    let q = |space| gamma!(vector("q", space));
+    // gamma5 gbar^n gamma5 = -gbar^n inside a full pair: split either way.
+    assert_same(
+        &simplify(&open(vec![
+            g(Full, "a"),
+            gamma5!(),
+            g(Bar, "n"),
+            gamma5!(),
+            g(Full, "a"),
+        ])),
+        &((&dh + Atom::num(2)) * open(vec![g(Bar, "n")])),
+    );
+    // gamma5 moved past a full matrix,
+    // gamma5 gamma^a = -gamma^a gamma5 + 2 gammahat^a gamma5 (as embeddings).
+    let tail = || vec![q(Bar), g(Full, "a"), q(Hat), q(Full)];
+    let mut written = vec![gamma5!(), g(Full, "a")];
+    written.extend(tail());
+    let mut moved = vec![g(Full, "a"), gamma5!()];
+    moved.extend(tail());
+    let mut hat_term = vec![g(Hat, "y"), gamma5!()];
+    hat_term.extend(tail());
+    let rewritten = -closed(moved) + Atom::num(2) * embedding(Hat, "a", "y") * closed(hat_term);
+    assert_same(&simplify(&closed(written)), &simplify(&rewritten));
+    // A full matrix written as gbar + ghat through the embeddings.
+    let whole = closed(vec![g(Full, "a"), g(Bar, "s"), g(Full, "a"), g(Bar, "s")]);
+    let parts = closed(vec![g(Full, "a"), g(Bar, "s"), g(Bar, "x"), g(Bar, "s")])
+        * embedding(Bar, "a", "x")
+        + closed(vec![g(Full, "a"), g(Bar, "s"), g(Hat, "y"), g(Bar, "s")])
+            * embedding(Hat, "a", "y");
+    assert_same(&simplify(&whole), &simplify(&parts));
+    // A hatted slash written as full minus barred, as split vertex rules do.
+    let delta = |middle: Atom| {
+        closed(vec![
+            g(Bar, "m"),
+            projector(false),
+            q(Full),
+            middle,
+            projector(true),
+            q(Full),
+        ])
+    };
+    let difference = delta(q(Full)) - delta(q(Bar));
+    assert_same(&simplify(&delta(q(Hat))), &simplify(&difference));
+    // A projector written as (1 + gamma5)/2.
+    let with = |chiral: Option<Atom>| {
+        let mut word = vec![g(Full, "a")];
+        word.extend(chiral);
+        word.extend([g(Bar, "s"), g(Full, "a"), q(Hat), q(Hat)]);
+        closed(word)
+    };
+    let expanded = (with(None) + with(Some(gamma5!()))) / Atom::num(2);
+    assert_same(
+        &simplify(&with(Some(projector(true)))),
+        &simplify(&expanded),
+    );
+}
+
+/// A random trace with one or two full pairs, slashes of every space and the
+/// given chiral letters.
+fn random_full_pair_word(seed: &mut u64, gammas: usize, chiral: &[Spec]) -> Vec<Spec> {
+    let spaces = [Bar, Hat, Full];
+    let mut word = vec![Spec::Summed(Full, 0), Spec::Summed(Full, 0)];
+    if next(seed, 2) == 0 {
+        let space = spaces[next(seed, 3) as usize];
+        word.extend([Spec::Summed(space, 1), Spec::Summed(space, 1)]);
+    }
+    while word.len() < gammas {
+        word.push(Spec::Slash(
+            spaces[next(seed, 3) as usize],
+            next(seed, 3) as usize,
+        ));
+    }
+    for i in (1..word.len()).rev() {
+        let j = next(seed, i as u64 + 1) as usize;
+        word.swap(i, j);
+    }
+    for spec in chiral {
+        let at = next(seed, word.len() as u64 + 1) as usize;
+        word.insert(at, *spec);
+    }
+    word
+}
+
+/// The tag is a property of the integrand, not of its writing: every rotation
+/// of a trace and every renaming of its summed indices gives the same
+/// polynomial in `d` and `dh` (not only the same value at `dh = d - 4`), and the
+/// value agrees with the Clifford oracle.
+#[test]
+fn full_pair_results_do_not_depend_on_rotation_or_dummy_names() {
+    test_initialize();
+    let mut seed = 0x7a6_0001;
+    let kinematics = Kinematics::new(6, 3, &mut seed);
+    let patterns: [&[Spec]; 6] = [
+        &[],
+        &[Spec::Gamma5],
+        &[Spec::Projector(false)],
+        &[Spec::Projector(true), Spec::Projector(false)],
+        &[Spec::Gamma5, Spec::Gamma5],
+        &[Spec::Gamma5, Spec::Projector(true)],
+    ];
+    let rename = |spec: &Spec| match spec {
+        Spec::Summed(space, n) => Spec::Summed(*space, 1 - n),
+        other => *other,
+    };
+    for chiral in patterns {
+        for gammas in [4, 5, 6] {
+            let word = random_full_pair_word(&mut seed, gammas, chiral);
+            assert_trace_matches(&kinematics, std::slice::from_ref(&word));
+            let reference = canonical(&simplify(&closed(
+                word.iter().map(|spec| Kinematics::atom(*spec)).collect(),
+            )));
+            for rotation in 0..word.len() {
+                for renamed in [false, true] {
+                    let mut form = word.clone();
+                    form.rotate_left(rotation);
+                    if renamed {
+                        form = form.iter().map(rename).collect();
+                    }
+                    let result = canonical(&simplify(&closed(
+                        form.iter().map(|spec| Kinematics::atom(*spec)).collect(),
+                    )));
+                    assert_eq!(
+                        (&result - &reference).expand(),
+                        Atom::Zero,
+                        "\nword {word:?}\nform {form:?}\nresult    {result}\nreference {reference}"
+                    );
+                }
+            }
+        }
+    }
+}

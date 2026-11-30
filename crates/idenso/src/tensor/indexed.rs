@@ -41,7 +41,7 @@ use super::{
     inference::{BorrowedTensorParts, TensorInferenceError},
     simplification::{ReductionRequest, ReductionStatus},
 };
-use crate::{AdjointError, CanonicalizationError};
+use crate::{AdjointError, CanonicalizationError, dirac::BmhvSpaces};
 
 type IndexedTensor = SymbolicTensor<IndexedStructure>;
 type PartialTensor = SymbolicTensor<PartialStructure>;
@@ -311,9 +311,12 @@ impl IndexedTensor {
 
     pub fn simplify_algebra(&self, settings: &AlgebraSettings) -> Result<Self> {
         let _gl_contract = crate::strict::contraction_entry();
-        self.partial_engine()
-            .into_plan_reduction(ReductionRequest::Algebra(settings))?
-            .try_into_indexed()
+        let partial = self.partial_engine();
+        match BmhvSpaces::of(settings) {
+            Some(spaces) => spaces.simplify_algebra(&partial, settings)?,
+            None => partial.into_plan_reduction(ReductionRequest::Algebra(settings))?,
+        }
+        .try_into_indexed()
     }
 
     pub fn contract(&self, settings: ContractSettings<'_>) -> Result<Self> {
