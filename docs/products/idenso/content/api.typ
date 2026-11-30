@@ -239,7 +239,9 @@ when supplying a value equal to its default.
   [`gamma0`], [Default `False`: enables additional gamma-zero preparation and factoring. It is not an off switch for every supported gamma-zero identity.],
   [`gamma_conjugate`], [Default `False`: prepares explicitly conjugated Dirac matrices for reduction; does not conjugate the whole expression.],
   [`gamma_expand_three_gamma_epsilon`], [Default `False`: allows the four-dimensional three-gamma expansion in the gamma5/epsilon basis, without enabling epsilon identities.],
-  [`gamma_scheme`], [Default `"four_dimensional"`: gamma5 anticommutes only with four-dimensional gammas. `"anticommuting_gamma5_pairs"` lets gamma5 anticommute with gammas of any Lorentz dimension before a pair in a trace cancels: naive dimensional regularization for traces with an even number of gamma5.],
+  [`gamma_scheme`], [Default `"four_dimensional"`: gamma5 anticommutes only with four-dimensional gammas. `"anticommuting_gamma5_pairs"` lets gamma5 anticommute with gammas of any Lorentz dimension before a pair in a trace cancels (naive dimensional regularization for traces with an even number of gamma5). `"bmhv"` selects the Breitenlohner--Maison--'t Hooft--Veltman scheme, paired with `bmhv_dimension`, `bmhv_hat_dimension`, and optional `bmhv_four_dimensional`.],
+  [`bmhv_dimension`, `bmhv_hat_dimension`], [Single symbols `d` and `dh` required with `gamma_scheme="bmhv"` and rejected otherwise.],
+  [`bmhv_four_dimensional`], [Optional sequence of rank-one vector symbols whose hatted components vanish under `gamma_scheme="bmhv"`.],
 )
 
 `gamma0` and `gamma_conjugate` preparation can run with chain output. Ordering and
