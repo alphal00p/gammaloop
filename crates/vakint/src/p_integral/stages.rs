@@ -1156,6 +1156,13 @@ impl StageHeader {
         &self.remnant_mode
     }
 
+    /// The header with the remnant mode `mode` (tests).
+    #[cfg(test)]
+    pub(crate) fn with_remnant_mode(mut self, mode: String) -> Self {
+        self.remnant_mode = mode;
+        self
+    }
+
     /// The RustRed p library identity (`PLibrary::identity`).
     pub fn library(&self) -> &str {
         &self.library
@@ -3117,6 +3124,15 @@ pub struct ReducedCapture {
 /// Retain` with the Retain master mode, as the p requests choose it) and
 /// `onto_masters=true`.
 fn reduction_line(settings: &VakintSettings) -> String {
+    format!(
+        "{}{}",
+        coverage_line(settings),
+        crate::rustred_evaluation::p_sweep::route_line(settings),
+    )
+}
+
+/// The coverage policy part of [`reduction_line`], without the sweep's route.
+fn coverage_line(settings: &VakintSettings) -> String {
     let retain = settings.rustred_p_uncovered == crate::RustRedPUncoveredPolicy::Retain
         && master_mode(settings) == RustRedMasterMode::Retain
         && settings
@@ -3125,9 +3141,8 @@ fn reduction_line(settings: &VakintSettings) -> String {
             .iter()
             .any(|method| matches!(method, EvaluationMethod::RustRed(_)));
     format!(
-        "uncovered={} onto_masters=true{}",
+        "uncovered={} onto_masters=true",
         if retain { "Retain" } else { "Reject" },
-        crate::rustred_evaluation::p_sweep::route_line(settings),
     )
 }
 
@@ -3812,12 +3827,14 @@ pub(crate) const NO_REMNANT_MODE: &str = "none";
 /// the coverage policy (`master=<Symbolic|Retain> uncovered=<Reject|Retain>
 /// onto_masters=true`). Under `Retain` a remnant is kept unexpanded, under
 /// `Symbolic` it is Laurent-expanded: a remnant finalised (added to rows) in
-/// another mode would equal neither control.
+/// another mode would equal neither control. The sweep is not part of it: the
+/// remnant is evaluated at lowering, where the sweep never runs, and the sweep
+/// changes no value (the reduction line records it).
 pub(crate) fn remnant_mode_line(settings: &VakintSettings) -> String {
     format!(
         "master={:?} {}",
         master_mode(settings),
-        reduction_line(settings)
+        coverage_line(settings)
     )
 }
 

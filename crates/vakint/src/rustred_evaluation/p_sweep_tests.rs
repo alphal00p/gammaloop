@@ -279,6 +279,36 @@ fn a_repeated_call_keeps_an_edited_spec() {
     assert_eq!(std::fs::read(&spec).unwrap(), edited);
 }
 
+/// A member with a remnant leaf lowered with the sweep off is accepted by a
+/// reduction with the sweep on: the remnant mode does not record the sweep
+/// (the remnant is evaluated at lowering, where the sweep never runs); the
+/// reduction line does. A remnant of another master mode is still refused.
+#[test]
+fn a_remnant_lowered_with_the_sweep_off_is_accepted_with_the_sweep_on() {
+    use crate::p_integral::stages::{StageHeader, remnant_mode_line};
+    let engine = Vakint::new().unwrap();
+    let off = settings(RustRedPSweepPolicy::Off, 1.0, None);
+    let on = settings(RustRedPSweepPolicy::WhenRefused, 1.0, None);
+    assert_eq!(remnant_mode_line(&off), remnant_mode_line(&on));
+    let lowered = StageHeader::of(&engine, &off)
+        .unwrap()
+        .with_remnant_mode(remnant_mode_line(&off));
+    lowered
+        .check_stage(&StageHeader::of(&engine, &on).unwrap(), &on)
+        .unwrap();
+    let mut symbolic = on.clone();
+    symbolic.evaluation_order = EvaluationOrder(vec![EvaluationMethod::RustRed(
+        RustRedEvaluationOptions {
+            master_mode: RustRedMasterMode::Symbolic,
+        },
+    )]);
+    assert!(
+        lowered
+            .check_stage(&StageHeader::of(&engine, &symbolic).unwrap(), &symbolic)
+            .is_err()
+    );
+}
+
 /// The two fold modes without exact folded channels refuse the setting.
 #[test]
 fn diagnostic_fold_modes_refuse_the_sweep() {
