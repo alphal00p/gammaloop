@@ -701,6 +701,9 @@ impl Generate {
                             spec.process_definition.folder_name
                         ));
                     }
+                    global_settings
+                        .generation
+                        .validate_for_grouping(&ep.definition.grouping)?;
                 } else {
                     info!(
                         "Identical process definition, with name '{}', already exists. Gammaloop will recycle it.",
@@ -1272,9 +1275,12 @@ pub(crate) fn parse_process_spec_string(
     parse_spec_with_model(&SpecArgs::from_process_spec_string(spec), kind, model)
 }
 
-/// A medium weights each line by its statistics and chemical potential, which its propagator
-/// denominator does not record, so the graphs of a non-vacuum generation keep lines of
-/// different species in separate grouping classes.
+/// A medium weights each line by its statistics, chemical potential, and
+/// orientation, which its propagator denominator does not record. Disabling
+/// `identify_equal_denominators` switches FeynKit grouping to key internal
+/// lines by propagator class, spin, and canonical expanded chemical potential
+/// (and to preserve orientation on directed lines with non-zero chemical
+/// potential).
 fn separate_species_in_medium(grouping: &mut Grouping, medium: MediumMode) {
     if medium == MediumMode::Vacuum {
         return;
@@ -2677,5 +2683,349 @@ enable_thresholds = false
             vec![std::collections::BTreeSet::<ParticleSelector>::new()]
         );
         assert_eq!(r.topology().self_energies, Veto::massive());
+    }
+
+    #[test]
+    fn finite_density_two_species_grouping_matches_ungrouped_numerically() -> Result<()> {
+        use gammalooprs::integrands::process::MomentumSpaceEvaluationInput;
+        use gammalooprs::model::ModelGammaLoopExt;
+        use gammalooprs::momentum::ThreeMomentum;
+        use gammalooprs::utils::F;
+        use spenso::algebra::complex::Complex;
+
+        test_initialise()?;
+
+        let run_and_eval = |mut model: gammalooprs::model::Model,
+                            mode: MediumMode,
+                            process_spec: &str,
+                            extra_args: &str,
+                            mu_q: Option<f64>|
+         -> Result<(usize, Complex<F<f64>>)> {
+            let mut card = model.default_param_card();
+            card.insert("muB".into(), Complex::new_re(F(3.0)));
+            if let Some(mu_q) = mu_q {
+                card.insert("muQ".into(), Complex::new_re(F(mu_q)));
+            }
+            model.apply_param_card(&card)?;
+
+            let mut state = State::new_test();
+            state.model = model;
+            let mut settings = GlobalSettings::default();
+            settings.generation.medium.mode = mode;
+            settings.generation.threshold_subtraction.enable_thresholds = false;
+            settings.generation.uv.subtract_uv = false;
+            settings
+                .generation
+                .tropical_subgraph_table
+                .disable_tropical_generation = true;
+            settings.generation.evaluator.compile = false;
+
+            let mut runtime = RuntimeSettings::default();
+            runtime.general.inverse_temperature = 2.0;
+
+            let temp = tempfile::tempdir()?;
+            let command = format!("generate amp {process_spec} {extra_args}");
+            let repl = Repl::try_parse_from(
+                std::iter::once("gammaloop").chain(command.split_whitespace()),
+            )?;
+            let Commands::Generate(generate) = repl.command else {
+                unreachable!();
+            };
+            generate.run(&mut state, temp.path(), false, &settings, &runtime)?;
+
+            let process = &mut state.process_list.processes[0];
+            let ProcessCollection::Amplitudes(amplitudes) = &mut process.collection else {
+                unreachable!();
+            };
+            let amplitude = amplitudes.get_mut("default").unwrap();
+            let master_count = amplitude.graph_group_structure.len();
+            let integrand = amplitude.integrand.as_mut().unwrap();
+            integrand.warm_up(&state.model)?;
+            let loop_momenta = vec![
+                ThreeMomentum {
+                    px: F(0.31),
+                    py: F(-0.47),
+                    pz: F(0.29),
+                },
+                ThreeMomentum {
+                    px: F(-0.19),
+                    py: F(0.53),
+                    pz: F(-0.41),
+                },
+            ];
+            let total = integrand
+                .evaluate_momentum_configuration(
+                    &state.model,
+                    &MomentumSpaceEvaluationInput {
+                        loop_momenta,
+                        integrator_weight: F(1.0),
+                        graph_id: None,
+                        group_id: None,
+                        orientation: None,
+                        channel_id: None,
+                    },
+                    false,
+                )?
+                .integrand_result;
+            Ok((master_count, total))
+        };
+
+        // Simplify `MU = 0, MD = 0` to `ZERO` while keeping `muB = 3.0, muQ = 1.5`
+        // live, so `u` and `d` share identical mass (`ZERO`), spin (`2`), and QCD
+        // couplings, while carrying distinct chemical potentials (`muu != mud`).
+        let mut sm = load_generic_model("sm");
+        let mut card = sm.default_param_card();
+        card.insert("MU".into(), Complex::new_re(F(0.0)));
+        card.insert("MD".into(), Complex::new_re(F(0.0)));
+        card.insert("muB".into(), Complex::new_re(F(3.0)));
+        card.insert("muQ".into(), Complex::new_re(F(1.5)));
+        sm.apply_param_card(&card)?;
+        sm.simplify(&mut card)?;
+        let two_quark_spec = "{} > {} | g u u~ d d~ [{2}]";
+
+        // In vacuum, massless `u` and `d` have equal mass, equal spin, and identical
+        // QCD numerators, so default grouping collapses them into a single quark sunset
+        // master (3 total masters: gluon figure-8, gluon sunset, grouped u+d sunset).
+        let (vacuum_masters, _) = run_and_eval(
+            sm.clone(),
+            MediumMode::Vacuum,
+            two_quark_spec,
+            "",
+            Some(1.5),
+        )?;
+        assert_eq!(vacuum_masters, 3);
+
+        // At finite density with live `muQ != 0` (`muu = 2.0`, `mud = 0.5`), default
+        // medium grouping must keep `u` and `d` separate (4 masters) and match the
+        // ungrouped evaluation numerically.
+        let (grouped_masters, grouped_total) = run_and_eval(
+            sm.clone(),
+            MediumMode::ThermodynamicEquilibrium,
+            two_quark_spec,
+            "",
+            Some(1.5),
+        )?;
+        let (ungrouped_masters, ungrouped_total) = run_and_eval(
+            sm.clone(),
+            MediumMode::ThermodynamicEquilibrium,
+            two_quark_spec,
+            "--numerator-grouping no_grouping",
+            Some(1.5),
+        )?;
+        assert_eq!(grouped_masters, 4);
+        assert_eq!(ungrouped_masters, 4);
+        let diff = grouped_total - ungrouped_total;
+        let scale = ungrouped_total.re.0.abs() + ungrouped_total.im.0.abs();
+        assert!(scale > 1.0e-12 && scale.is_finite(), "scale={scale}");
+        assert!(
+            (diff.re.0.abs() + diff.im.0.abs()) / scale < 1.0e-12,
+            "grouped={grouped_total:?}, ungrouped={ungrouped_total:?}"
+        );
+
+        // Non-vacuousness: the `u` and `d` sunset graphs genuinely differ at `muQ = 1.5`.
+        let (_, u_only_total) = run_and_eval(
+            sm.clone(),
+            MediumMode::ThermodynamicEquilibrium,
+            "{} > {} | g u u~ [{2}]",
+            "",
+            Some(1.5),
+        )?;
+        let (_, d_only_total) = run_and_eval(
+            sm.clone(),
+            MediumMode::ThermodynamicEquilibrium,
+            "{} > {} | g d d~ [{2}]",
+            "",
+            Some(1.5),
+        )?;
+        let u_vs_d = u_only_total - d_only_total;
+        assert!(
+            u_vs_d.re.0.abs() + u_vs_d.im.0.abs() > 1.0e-6 * scale,
+            "u and d contributions must differ at muQ=1.5: u={u_only_total:?}, d={d_only_total:?}"
+        );
+
+        // When `muQ = 0` is simplified away in the model (as in `cool_qm_eos_NLO`),
+        // `muu` and `mud` both expand to `1/3*UFO::muB`, so medium grouping still
+        // collapses `u` and `d` into 3 masters and matches the ungrouped total.
+        let mut simplified_sm = sm;
+        let mut zero_muq = simplified_sm.default_param_card();
+        zero_muq.insert("muB".into(), Complex::new_re(F(3.0)));
+        zero_muq.insert("muQ".into(), Complex::new_re(F(0.0)));
+        simplified_sm.apply_param_card(&zero_muq)?;
+        simplified_sm.simplify(&mut zero_muq)?;
+        let (simplified_grouped_masters, simplified_grouped_total) = run_and_eval(
+            simplified_sm.clone(),
+            MediumMode::ThermodynamicEquilibrium,
+            two_quark_spec,
+            "",
+            None,
+        )?;
+        let (simplified_ungrouped_masters, simplified_ungrouped_total) = run_and_eval(
+            simplified_sm,
+            MediumMode::ThermodynamicEquilibrium,
+            two_quark_spec,
+            "--numerator-grouping no_grouping",
+            None,
+        )?;
+        assert_eq!(simplified_grouped_masters, 3);
+        assert_eq!(simplified_ungrouped_masters, 4);
+        let simplified_diff = simplified_grouped_total - simplified_ungrouped_total;
+        let simplified_scale =
+            simplified_ungrouped_total.re.0.abs() + simplified_ungrouped_total.im.0.abs();
+        assert!(
+            (simplified_diff.re.0.abs() + simplified_diff.im.0.abs()) / simplified_scale < 1.0e-12,
+            "simplified grouped={simplified_grouped_total:?}, ungrouped={simplified_ungrouped_total:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn generate_existing_rejects_vacuum_grouped_process_in_medium_without_mutation() -> Result<()> {
+        test_initialise()?;
+        let temp = tempfile::tempdir()?;
+        let mut state = State::new_test();
+        let mut model = load_generic_model("sm");
+        {
+            use gammalooprs::model::ModelGammaLoopExt;
+            use gammalooprs::utils::F;
+            use spenso::algebra::complex::Complex;
+            let mut card = model.default_param_card();
+            card.insert("MU".into(), Complex::new_re(F(0.0)));
+            card.insert("MD".into(), Complex::new_re(F(0.0)));
+            card.insert("muB".into(), Complex::new_re(F(3.0)));
+            card.insert("muQ".into(), Complex::new_re(F(1.5)));
+            model.apply_param_card(&card)?;
+            model.simplify(&mut card)?;
+        }
+        state.model = model.clone();
+
+        // Generate diagrams in vacuum with default grouping (`identify_equal_denominators = true`).
+        let mut vacuum_settings = GlobalSettings::default();
+        vacuum_settings
+            .generation
+            .threshold_subtraction
+            .enable_thresholds = false;
+        vacuum_settings.generation.uv.subtract_uv = false;
+        vacuum_settings
+            .generation
+            .tropical_subgraph_table
+            .disable_tropical_generation = true;
+        vacuum_settings.generation.evaluator.compile = false;
+        let runtime = RuntimeSettings::default();
+        let repl = Repl::try_parse_from([
+            "gammaloop",
+            "generate",
+            "amp",
+            "{}",
+            ">",
+            "{}",
+            "|",
+            "g",
+            "u",
+            "u~",
+            "d",
+            "d~",
+            "[{2}]",
+            "--only-diagrams",
+        ])?;
+        let Commands::Generate(generate) = repl.command else {
+            unreachable!();
+        };
+        generate.run(&mut state, temp.path(), false, &vacuum_settings, &runtime)?;
+        assert_eq!(state.process_list.processes.len(), 1);
+        assert!(state.process_list.processes[0].settings_history.is_none());
+
+        // Switching to a non-vacuum medium must refuse to reuse the vacuum-grouped
+        // diagrams across `generate existing`, named `generate existing`, bare
+        // `generate`, and `--append` without mutating process state.
+        let mut medium_settings = vacuum_settings.clone();
+        for mode in [
+            MediumMode::ThermodynamicEquilibrium,
+            MediumMode::ZeroTemperatureEquilibrium,
+        ] {
+            medium_settings.generation.medium.mode = mode;
+            for command in [
+                "generate existing -p 0",
+                "generate existing -p 0 --integrand-name default",
+                "generate",
+                "generate amp {} > {} | g u u~ d d~ [{2}] -a --only-diagrams",
+            ] {
+                let repl = Repl::try_parse_from(
+                    std::iter::once("gammaloop").chain(command.split_whitespace()),
+                )?;
+                let Commands::Generate(generate) = repl.command else {
+                    unreachable!();
+                };
+                let error = generate
+                    .run(&mut state, temp.path(), false, &medium_settings, &runtime)
+                    .unwrap_err();
+                assert!(
+                    error
+                        .to_string()
+                        .contains("identify_equal_denominators = true"),
+                    "{mode:?} / {command}: {error}"
+                );
+                assert_eq!(state.process_list.processes.len(), 1);
+                assert!(state.process_list.processes[0].settings_history.is_none());
+                let ProcessCollection::Amplitudes(amplitudes) =
+                    &state.process_list.processes[0].collection
+                else {
+                    unreachable!();
+                };
+                assert_eq!(amplitudes.len(), 1);
+                assert!(amplitudes["default"].integrand.is_none());
+            }
+        }
+
+        // An ungrouped (`Grouping::None`) vacuum diagram set has not merged species,
+        // so `generate existing` in a medium accepts it cleanly.
+        let mut ungrouped_state = State::new_test();
+        ungrouped_state.model = model;
+        let repl = Repl::try_parse_from([
+            "gammaloop",
+            "generate",
+            "amp",
+            "{}",
+            ">",
+            "{}",
+            "|",
+            "g",
+            "u",
+            "u~",
+            "d",
+            "d~",
+            "[{2}]",
+            "--only-diagrams",
+            "--numerator-grouping",
+            "no_grouping",
+        ])?;
+        let Commands::Generate(generate) = repl.command else {
+            unreachable!();
+        };
+        generate.run(
+            &mut ungrouped_state,
+            temp.path(),
+            false,
+            &vacuum_settings,
+            &runtime,
+        )?;
+        medium_settings.generation.medium.mode = MediumMode::ThermodynamicEquilibrium;
+        let repl = Repl::try_parse_from(["gammaloop", "generate", "existing", "-p", "0"])?;
+        let Commands::Generate(generate) = repl.command else {
+            unreachable!();
+        };
+        generate.run(
+            &mut ungrouped_state,
+            temp.path(),
+            false,
+            &medium_settings,
+            &runtime,
+        )?;
+        let ProcessCollection::Amplitudes(amplitudes) =
+            &ungrouped_state.process_list.processes[0].collection
+        else {
+            unreachable!();
+        };
+        assert!(amplitudes["default"].integrand.is_some());
+        Ok(())
     }
 }

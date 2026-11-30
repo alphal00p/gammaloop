@@ -14,10 +14,10 @@ use std::sync::{LazyLock, Mutex};
 use feynkit_graph::expressions::evaluate_overall_factor;
 use feynkit_graph::symbols;
 use feynkit_graph::{
-    DiagramEndpoint, DiagramHalfEdge, DiagramSpectatorCut, EdgeEndpoints, EdgeId, ExternalLeg,
-    ExternalState, FeynmanDiagram, VertexId,
+    DiagramEdge, DiagramEndpoint, DiagramHalfEdge, DiagramSpectatorCut, EdgeEndpoints, EdgeId,
+    ExternalLeg, ExternalState, FeynmanDiagram, VertexId,
 };
-use feynkit_model::{Model, ModelError, ParameterId, ParticleId};
+use feynkit_model::{Model, ModelError, ParameterId, ParameterNature, Particle, ParticleId};
 use idenso::color::{CS, ColorSimplifySettings};
 use idenso::dirac::{AGS, spinor_matrix_structure};
 use idenso::rep_symbols::RS;
@@ -305,10 +305,62 @@ enum InternalParticleColor {
         mass: ParameterId,
         spin: i64,
     },
+    /// Propagator class, spin (statistics), and canonical expanded chemical
+    /// potential, used when `identify_equal_denominators` is disabled while
+    /// `differentiate_particle_masses_only` remains enabled (e.g. non-vacuum
+    /// media).
+    MediumLine {
+        propagator: PropagatorClass,
+        spin: i64,
+        chemical_potential: Option<String>,
+    },
     Exact(ParticleId),
     /// The denominator class alone, for diagrams without cut partitions (see
     /// [`topology_key_variant`]).
     Denominator(PropagatorClass),
+}
+
+/// Canonical expanded chemical potential of `data`, or `None` when absent or
+/// identically zero after expanding internal parameters and substituting `ZERO`.
+fn canonical_chemical_potential(
+    model: &Model,
+    data: &Particle,
+) -> Result<Option<String>, ModelError> {
+    let Some(mu) = data.chemical_potential else {
+        return Ok(None);
+    };
+    let parameter = model.parameter_by_id(mu)?;
+    if parameter.name == "ZERO"
+        || (parameter.nature == ParameterNature::Internal
+            && parameter.expression.as_ref().is_some_and(Atom::is_zero))
+    {
+        return Ok(None);
+    }
+    let atom = Atom::var(symbol!(&format!("UFO::{}", parameter.name)));
+    let expanded = model
+        .expand_parameters(&atom)?
+        .replace(Atom::var(symbol!("UFO::ZERO")))
+        .with(Atom::Zero)
+        .expand();
+    Ok((!expanded.is_zero()).then(|| expanded.to_canonical_string()))
+}
+
+/// Whether `edge` must preserve its physical direction in topology canonicalization
+/// and loop-momentum relabelling.
+///
+/// When `identify_equal_denominators` is disabled (as in non-vacuum media), a
+/// directed line carrying a non-zero chemical potential has shifted on-shell energy
+/// `E - sigma * mu`, so reversing the line changes `mu` to `-mu`.
+fn preserves_line_orientation(
+    model: &Model,
+    edge: &DiagramEdge,
+    options: &GraphGroupingOptions,
+) -> Result<bool, ModelError> {
+    if options.identify_equal_denominators || !edge.directed {
+        return Ok(false);
+    }
+    let data = model.particle_by_id(edge.particle)?;
+    Ok(canonical_chemical_potential(model, data)?.is_some())
 }
 
 impl InternalParticleColor {
@@ -343,9 +395,17 @@ impl InternalParticleColor {
         // fermions and vectors cannot be interchanged by canonicalization.
         Ok(if options.differentiate_particle_masses_only {
             let data = model.particle_by_id(particle)?;
-            Self::MassAndSpin {
-                mass: data.mass,
-                spin: data.spin,
+            if options.identify_equal_denominators {
+                Self::MassAndSpin {
+                    mass: data.mass,
+                    spin: data.spin,
+                }
+            } else {
+                Self::MediumLine {
+                    propagator: PropagatorClass::of(model, particle)?,
+                    spin: data.spin,
+                    chemical_potential: canonical_chemical_potential(model, data)?,
+                }
             }
         } else {
             Self::Exact(particle)
@@ -406,20 +466,53 @@ impl PropagatorClass {
         )
     }
 
-    /// The coefficients by which a propagator of this class is matched: up to their overall
-    /// sign when the denominator is even in its momentum, as they are otherwise.
+    /// Whether a denominator of this class is invariant under reversing its momentum.
+    fn is_even(&self) -> bool {
+        !matches!(self, Self::Denominator(_, false))
+    }
+}
+
+/// The matching key of one routed internal propagator: its grouping line colour,
+/// propagator denominator class, and whether reversing its momentum leaves the
+/// line weight unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct PropagatorKey {
+    color: InternalParticleColor,
+    propagator: PropagatorClass,
+    even: bool,
+}
+
+impl PropagatorKey {
+    fn of_edge(
+        model: &Model,
+        edge: &DiagramEdge,
+        options: &GraphGroupingOptions,
+        diagram: &FeynmanDiagram,
+    ) -> Result<Self, ModelError> {
+        let propagator = PropagatorClass::of(model, edge.particle)?;
+        let color = InternalParticleColor::of_line(model, edge.particle, options, diagram)?;
+        let even = propagator.is_even() && !preserves_line_orientation(model, edge, options)?;
+        Ok(Self {
+            color,
+            propagator,
+            even,
+        })
+    }
+
+    /// The coefficients by which a propagator of this key is matched: up to their overall
+    /// sign when the line weight is even in its momentum, as they are otherwise.
     fn matched(&self, loops: Vec<isize>, external: Vec<isize>) -> (Vec<isize>, Vec<isize>) {
-        if matches!(self, Self::Denominator(_, false)) {
-            (loops, external)
-        } else {
+        if self.even {
             sign_fixed(loops, external)
+        } else {
+            (loops, external)
         }
     }
 }
 
-/// One propagator of a comparison diagram: its denominator class with the loop and external
+/// One propagator of a comparison diagram: its matching key with the loop and external
 /// coefficients of its momentum, external momenta in connection order.
-type RoutedPropagator = (PropagatorClass, Vec<isize>, Vec<isize>);
+type RoutedPropagator = (PropagatorKey, Vec<isize>, Vec<isize>);
 
 /// The propagators of a comparison diagram with the overall sign of each momentum
 /// fixed, sorted.
@@ -766,10 +859,13 @@ pub(crate) fn group_diagrams_with_beam_images(
         crate::Stage::GroupingPreparation
     };
     generation_options.report_progress(preparation_stage, 0usize, Some(total));
-    let compares_numerators = matches!(
-        grouping,
-        Grouping::Identical(_) | Grouping::UpToSign(_) | Grouping::UpToScalar(_)
-    );
+    let grouping_options = match grouping {
+        Grouping::Identical(options)
+        | Grouping::UpToSign(options)
+        | Grouping::UpToScalar(options) => Some(options),
+        Grouping::None => None,
+    };
+    let compares_numerators = grouping_options.is_some();
     let (compares_canonical_numerators, concrete_canonical_color) = match grouping {
         Grouping::Identical(options)
         | Grouping::UpToSign(options)
@@ -886,11 +982,11 @@ pub(crate) fn group_diagrams_with_beam_images(
         if is_zero {
             return Ok(None);
         }
-        let sample_source = if compares_numerators {
+        let sample_source = if let Some(options) = grouping_options {
             let routed = normalize_momentum_routing(diagram, &simplified).map_err(&color_error)?;
             // A sewn diagram keyed by its loop inversion is compared at -k, in the frame of
             // that key; exact and sampled comparisons both start from here.
-            if routed_denominator_frame(diagram, model, symmetrize_left_right)?.1 {
+            if routed_denominator_frame(diagram, model, options, symmetrize_left_right)?.1 {
                 LoopRelabelling::inversion(diagram.loop_momentum_basis().loop_edges.len())
                     .apply(&routed, &[])
                     .map_err(&color_error)?
@@ -1214,7 +1310,7 @@ pub(crate) fn group_diagrams_with_beam_images(
             (options.number_of_numerical_samples > 0
                 && diagram.cuts().is_empty()
                 && !is_sewn(diagram))
-            .then(|| RoutedPropagators::of(diagram, model))
+            .then(|| RoutedPropagators::of(diagram, model, options))
             .transpose()
         })
         .collect::<Result<Vec<_>, GroupingError>>()?;
@@ -1702,7 +1798,7 @@ fn comparison_frame(
             break;
         }
     }
-    let denominators = routed_denominators(diagram, model, symmetrize_left_right)?;
+    let denominators = routed_denominators(diagram, model, options, symmetrize_left_right)?;
     Ok((canonical, denominators, zero_samples))
 }
 
@@ -1815,8 +1911,15 @@ impl CanonicalFrame {
                 return Ok(None);
             };
             let color = InternalParticleColor::of_line(model, edge.particle, options, diagram)?;
+            let reversed_directed =
+                preserves_line_orientation(model, edge, options)? && source > target;
             lines.push((
-                (source.min(target), source.max(target), color),
+                (
+                    source.min(target),
+                    source.max(target),
+                    reversed_directed,
+                    color,
+                ),
                 id,
                 source,
                 target,
@@ -1845,7 +1948,7 @@ impl CanonicalFrame {
             .clone()
             .with_loop_momentum_edges(&loop_lines)
             .map_err(|error| GroupingError::TopologyConstruction(error.to_string()))?;
-        let routed = RoutedPropagators::of(&framed, model)?;
+        let routed = RoutedPropagators::of(&framed, model, options)?;
         // Each canonical momentum flows along its line, from the lower canonical label.
         let signs = routed
             .loop_edges
@@ -2038,9 +2141,10 @@ fn normalize_momentum_routing(
 fn routed_denominators(
     diagram: &FeynmanDiagram,
     model: &Model,
+    options: &GraphGroupingOptions,
     symmetrize_left_right: bool,
 ) -> Result<RoutedDenominators, GroupingError> {
-    Ok(routed_denominator_frame(diagram, model, symmetrize_left_right)?.0)
+    Ok(routed_denominator_frame(diagram, model, options, symmetrize_left_right)?.0)
 }
 
 /// The [`routed_denominators`] key of a diagram, and whether it is the loop inversion of the
@@ -2057,9 +2161,10 @@ fn routed_denominators(
 fn routed_denominator_frame(
     diagram: &FeynmanDiagram,
     model: &Model,
+    options: &GraphGroupingOptions,
     symmetrize_left_right: bool,
 ) -> Result<(RoutedDenominators, bool), GroupingError> {
-    let propagators = RoutedPropagators::of(diagram, model)?;
+    let propagators = RoutedPropagators::of(diagram, model, options)?;
     // Each momentum under the sign rule of its propagator class.
     let keyed = |edges: Vec<RoutedPropagator>| {
         let mut keyed = edges
@@ -2110,7 +2215,11 @@ fn sign_fixed(loops: Vec<isize>, external: Vec<isize>) -> (Vec<isize>, Vec<isize
 }
 
 impl RoutedPropagators {
-    fn of(diagram: &FeynmanDiagram, model: &Model) -> Result<Self, GroupingError> {
+    fn of(
+        diagram: &FeynmanDiagram,
+        model: &Model,
+        options: &GraphGroupingOptions,
+    ) -> Result<Self, GroupingError> {
         let basis = diagram.loop_momentum_basis();
         let external_connections = diagram
             .edges()
@@ -2149,7 +2258,11 @@ impl RoutedPropagators {
                 .map(|&slot| slots.get(slot).copied().unwrap_or(0))
                 .collect();
             positions.insert(id, edges.len());
-            edges.push((PropagatorClass::of(model, edge.particle)?, loops, external));
+            edges.push((
+                PropagatorKey::of_edge(model, edge, options, diagram)?,
+                loops,
+                external,
+            ));
         }
         let loop_edges = basis
             .loop_edges
@@ -4574,7 +4687,12 @@ fn topology_key_variant(
             )
         } else {
             let color = InternalParticleColor::of_line(model, edge.particle, options, diagram)?;
-            (Orientation::Undirected, TopologyEdge::Internal(color))
+            let orientation = if preserves_line_orientation(model, edge, options)? {
+                Orientation::Default
+            } else {
+                Orientation::Undirected
+            };
+            (orientation, TopologyEdge::Internal(color))
         };
         let (mut source, mut target) = (endpoints.source, endpoints.target);
         if left_right_swapped && edge.external.is_some() {
@@ -5434,7 +5552,7 @@ mod tests {
         // oriented propagator is not its own reversal, so the group is kept.
         for (model, kept) in [(even, 0), (oriented, 1)] {
             let bubble = reversed_vacuum_bubble(&model, "g0");
-            let own = RoutedPropagators::of(&bubble, &model).unwrap();
+            let own = RoutedPropagators::of(&bubble, &model, &options).unwrap();
             assert_eq!(own.relabellings_onto(&own).len(), 2 - kept);
             let grouped = group_diagrams(
                 vec![DiagramPair::Shared(bubble)],
@@ -7415,8 +7533,8 @@ mod tests {
                 .key
         );
         assert_ne!(
-            routed_denominators(&through_m, &model, false).unwrap(),
-            routed_denominators(&through_n, &model, false).unwrap()
+            routed_denominators(&through_m, &model, &options, false).unwrap(),
+            routed_denominators(&through_n, &model, &options, false).unwrap()
         );
         let grouped = group_diagrams(
             vec![through_m, through_n]
@@ -7543,9 +7661,9 @@ mod tests {
         };
         let through_m = shifted_bubble(&model, "g0", true);
         let through_n = shifted_bubble(&model, "g1", false);
-        let candidate = RoutedPropagators::of(&through_n, &model).unwrap();
+        let candidate = RoutedPropagators::of(&through_n, &model, &options).unwrap();
         let relabelling = candidate
-            .relabellings_onto(&RoutedPropagators::of(&through_m, &model).unwrap())
+            .relabellings_onto(&RoutedPropagators::of(&through_m, &model, &options).unwrap())
             .remove(0);
         // An affine map: the loop momentum is shifted by the external one.
         assert!(relabelling.shifts.iter().flatten().any(|&c| c != 0));
@@ -7643,12 +7761,12 @@ mod tests {
             ..GraphGroupingOptions::default()
         };
         assert_ne!(
-            routed_denominators(&through_m, &model, false).unwrap(),
-            routed_denominators(&through_n, &model, false).unwrap()
+            routed_denominators(&through_m, &model, &options, false).unwrap(),
+            routed_denominators(&through_n, &model, &options, false).unwrap()
         );
-        let relabellings = RoutedPropagators::of(&through_n, &model)
+        let relabellings = RoutedPropagators::of(&through_n, &model, &options)
             .unwrap()
-            .relabellings_onto(&RoutedPropagators::of(&through_m, &model).unwrap());
+            .relabellings_onto(&RoutedPropagators::of(&through_m, &model, &options).unwrap());
         assert_eq!(relabellings.len(), 1);
         assert!(relabellings[0].is_unimodular());
         assert!(relabellings[0].shifts.iter().flatten().any(|&c| c != 0));
@@ -7699,8 +7817,8 @@ mod tests {
                 .key
         );
         assert_eq!(
-            routed_denominators(&through_vector, &model, false).unwrap(),
-            routed_denominators(&through_scalar, &model, false).unwrap()
+            routed_denominators(&through_vector, &model, &options, false).unwrap(),
+            routed_denominators(&through_scalar, &model, &options, false).unwrap()
         );
         for grouping in [
             Grouping::Identical(options.clone()),
@@ -7782,7 +7900,7 @@ mod tests {
         options: &GraphGroupingOptions,
         diagram: &FeynmanDiagram,
     ) -> (RoutedPropagators, CanonicalFrame, Vec<LoopRelabelling>) {
-        let own = RoutedPropagators::of(diagram, model).unwrap();
+        let own = RoutedPropagators::of(diagram, model, options).unwrap();
         let topology = canonical_topology(diagram, model, options, false).unwrap();
         let frame = CanonicalFrame::of(diagram, model, options, &topology, &own)
             .unwrap()
@@ -8000,8 +8118,8 @@ mod tests {
         let diagram = amplitude_bubble(&model, "g0", [25, 45], 0, true, |[m, _], index| {
             edge_momentum(m, index)
         });
-        let own = RoutedPropagators::of(&diagram, &model).unwrap();
-        let mut other = RoutedPropagators::of(&diagram, &model).unwrap();
+        let own = RoutedPropagators::of(&diagram, &model, &options).unwrap();
+        let mut other = RoutedPropagators::of(&diagram, &model, &options).unwrap();
         for (_, _, external) in &mut other.edges {
             external.reverse();
         }
@@ -8182,9 +8300,9 @@ mod tests {
             })
         };
         let (through_m, through_n) = (bubble("g0", 0), bubble("g1", 1));
-        let candidate = RoutedPropagators::of(&through_n, &model).unwrap();
+        let candidate = RoutedPropagators::of(&through_n, &model, &options).unwrap();
         let relabelling = candidate
-            .relabellings_onto(&RoutedPropagators::of(&through_m, &model).unwrap())
+            .relabellings_onto(&RoutedPropagators::of(&through_m, &model, &options).unwrap())
             .remove(0);
         for diagram in [&through_n, &shifted_bubble(&model, "g2", false)] {
             let numerator = diagram
@@ -8877,8 +8995,8 @@ mod tests {
         });
         // The master orders first, so the candidate is compared at the master's points.
         assert!(
-            routed_denominators(&master, &model, false).unwrap()
-                < routed_denominators(&candidate, &model, false).unwrap()
+            routed_denominators(&master, &model, &sampled, false).unwrap()
+                < routed_denominators(&candidate, &model, &sampled, false).unwrap()
         );
         let exact = GraphGroupingOptions {
             number_of_numerical_samples: 3,
@@ -8927,12 +9045,12 @@ mod tests {
             ..GraphGroupingOptions::default()
         };
         assert_ne!(
-            routed_denominators(&through_m, &model, false).unwrap(),
-            routed_denominators(&through_n, &model, false).unwrap()
+            routed_denominators(&through_m, &model, &options, false).unwrap(),
+            routed_denominators(&through_n, &model, &options, false).unwrap()
         );
-        let relabellings = RoutedPropagators::of(&through_n, &model)
+        let relabellings = RoutedPropagators::of(&through_n, &model, &options)
             .unwrap()
-            .relabellings_onto(&RoutedPropagators::of(&through_m, &model).unwrap());
+            .relabellings_onto(&RoutedPropagators::of(&through_m, &model, &options).unwrap());
         // The two N lines can be exchanged and the loop momenta inverted.
         assert_eq!(relabellings.len(), 4);
         assert!(relabellings.iter().all(LoopRelabelling::is_unimodular));
@@ -9035,12 +9153,12 @@ mod tests {
                 let a = sewn_parity_bubble(&model, "a", false, 1);
                 let b = sewn_parity_bubble(&model, "b", true, reversed_sign);
                 assert_ne!(
-                    routed_denominators(&a, &model, false).unwrap(),
-                    routed_denominators(&b, &model, false).unwrap()
+                    routed_denominators(&a, &model, &options, false).unwrap(),
+                    routed_denominators(&b, &model, &options, false).unwrap()
                 );
                 assert_eq!(
-                    routed_denominators(&a, &model, true).unwrap(),
-                    routed_denominators(&b, &model, true).unwrap()
+                    routed_denominators(&a, &model, &options, true).unwrap(),
+                    routed_denominators(&b, &model, &options, true).unwrap()
                 );
                 group_diagrams(
                     vec![DiagramPair::Shared(a), DiagramPair::Shared(b)],
@@ -9090,7 +9208,7 @@ mod tests {
                     DiagramPair::Shared(b.clone()),
                 ],
                 &oriented,
-                &Grouping::UpToScalar(options),
+                &Grouping::UpToScalar(options.clone()),
                 true,
                 &Run::default(),
                 false,
@@ -9099,8 +9217,8 @@ mod tests {
             .unwrap();
             assert_eq!(grouped.groups.len(), 2);
             assert_ne!(
-                routed_denominators(&a, &oriented, true).unwrap(),
-                routed_denominators(&b, &oriented, true).unwrap()
+                routed_denominators(&a, &oriented, &options, true).unwrap(),
+                routed_denominators(&b, &oriented, &options, true).unwrap()
             );
         }
     }
@@ -9130,8 +9248,8 @@ mod tests {
                 let b = sewn_parity_bubble(&oriented, "b", reverse, sign);
                 let case = format!("{propagators}, reversed: {reverse}, sign: {sign}");
                 assert_eq!(
-                    routed_denominators(&a, &oriented, true).unwrap()
-                        == routed_denominators(&b, &oriented, true).unwrap(),
+                    routed_denominators(&a, &oriented, &sampled, true).unwrap()
+                        == routed_denominators(&b, &oriented, &sampled, true).unwrap(),
                     !reverse,
                     "{case}"
                 );
@@ -12318,5 +12436,298 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Build a copy of `GROUPING_MODEL` with two directed equal-mass, equal-spin
+    /// complex scalars (`hp`/`hm` PDG ±37 and `lp`/`lm` PDG ±39, both mass `M`,
+    /// spin 1) carrying the given chemical potential parameter definitions.
+    fn model_with_two_chemical_potentials(
+        extra_parameters: serde_json::Value,
+        hp_mu: Option<&str>,
+        hm_mu: Option<&str>,
+        lp_mu: Option<&str>,
+        lm_mu: Option<&str>,
+    ) -> Model {
+        let mut definition: serde_json::Value = serde_json::from_str(GROUPING_MODEL).unwrap();
+        let parameters = definition["parameters"].as_array_mut().unwrap();
+        for parameter in extra_parameters.as_array().unwrap() {
+            parameters.push(parameter.clone());
+        }
+        let particles = definition["particles"].as_array_mut().unwrap();
+        for particle in particles.iter_mut() {
+            match particle["pdg_code"].as_i64().unwrap() {
+                37 => {
+                    if let Some(mu) = hp_mu {
+                        particle["chemical_potential"] = json!(mu);
+                    }
+                }
+                -37 => {
+                    if let Some(mu) = hm_mu {
+                        particle["chemical_potential"] = json!(mu);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut lp = json!({
+            "pdg_code": 39, "name": "lp", "antiname": "lm", "spin": 1, "color": 1,
+            "mass": "M", "width": "ZERO", "texname": "lp", "antitexname": "lm",
+            "charge": 1.0, "ghost_number": 0, "lepton_number": 0, "y_charge": 0
+        });
+        let mut lm = json!({
+            "pdg_code": -39, "name": "lm", "antiname": "lp", "spin": 1, "color": 1,
+            "mass": "M", "width": "ZERO", "texname": "lm", "antitexname": "lp",
+            "charge": -1.0, "ghost_number": 0, "lepton_number": 0, "y_charge": 0
+        });
+        if let Some(mu) = lp_mu {
+            lp["chemical_potential"] = json!(mu);
+        }
+        if let Some(mu) = lm_mu {
+            lm["chemical_potential"] = json!(mu);
+        }
+        particles.push(lp);
+        particles.push(lm);
+        Model::from_json(&definition.to_string()).unwrap()
+    }
+
+    #[test]
+    fn medium_grouping_separates_equal_mass_equal_spin_species_with_distinct_chemical_potentials() {
+        let model = Arc::new(model_with_two_chemical_potentials(
+            json!([
+                {"name":"mu1","lhablock":null,"lhacode":null,"nature":"external","parameter_type":"real","value":[1.0,0.0],"expression":null},
+                {"name":"mu1bar","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[-1.0,0.0],"expression":"-1*UFO::mu1"},
+                {"name":"mu2","lhablock":null,"lhacode":null,"nature":"external","parameter_type":"real","value":[2.0,0.0],"expression":null},
+                {"name":"mu2bar","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[-2.0,0.0],"expression":"-1*UFO::mu2"}
+            ]),
+            Some("mu1"),
+            Some("mu1bar"),
+            Some("mu2"),
+            Some("mu2bar"),
+        ));
+        let hp = diagram(&model, "hp_bubble", "1", 37, 25);
+        let lp = diagram(&model, "lp_bubble", "1", 39, 25);
+
+        // Vacuum default identifies equal denominators and merges the two species.
+        let vacuum = GraphGroupingOptions::default();
+        let grouped_vacuum = group_diagrams(
+            vec![
+                DiagramPair::Shared(hp.clone()),
+                DiagramPair::Shared(lp.clone()),
+            ],
+            &model,
+            &Grouping::UpToScalar(vacuum),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped_vacuum.groups.len(), 1);
+
+        // Disabling `identify_equal_denominators` (medium mode) separates equal-mass,
+        // equal-spin species whenever their canonical chemical potentials differ, even
+        // while `differentiate_particle_masses_only` remains true.
+        let medium = GraphGroupingOptions {
+            identify_equal_denominators: false,
+            differentiate_particle_masses_only: true,
+            ..GraphGroupingOptions::default()
+        };
+        assert_ne!(
+            canonical_topology(&hp, &model, &medium, false).unwrap().key,
+            canonical_topology(&lp, &model, &medium, false).unwrap().key,
+        );
+        assert_ne!(
+            routed_denominators(&hp, &model, &medium, false).unwrap(),
+            routed_denominators(&lp, &model, &medium, false).unwrap(),
+        );
+        let grouped_medium = group_diagrams(
+            vec![DiagramPair::Shared(hp), DiagramPair::Shared(lp)],
+            &model,
+            &Grouping::UpToScalar(medium),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped_medium.groups.len(), 2);
+    }
+
+    #[test]
+    fn medium_grouping_merges_equal_mass_equal_spin_species_with_equivalent_chemical_potentials() {
+        let mut model = model_with_two_chemical_potentials(
+            json!([
+                {"name":"muB","lhablock":null,"lhacode":null,"nature":"external","parameter_type":"real","value":[3.0,0.0],"expression":null},
+                {"name":"muQ","lhablock":null,"lhacode":null,"nature":"external","parameter_type":"real","value":[0.0,0.0],"expression":null},
+                {"name":"muu","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[1.0,0.0],"expression":"1/3*UFO::muB + 2/3*UFO::muQ"},
+                {"name":"muubar","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[-1.0,0.0],"expression":"-1*UFO::muu"},
+                {"name":"mud","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[1.0,0.0],"expression":"1/3*UFO::muB - 1/3*UFO::muQ"},
+                {"name":"mudbar","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[-1.0,0.0],"expression":"-1*UFO::mud"}
+            ]),
+            Some("muu"),
+            Some("muubar"),
+            Some("mud"),
+            Some("mudbar"),
+        );
+        let medium = GraphGroupingOptions {
+            identify_equal_denominators: false,
+            differentiate_particle_masses_only: true,
+            ..GraphGroupingOptions::default()
+        };
+
+        // Before simplifying `muQ = 0`, `muQ` is still an adjustable live parameter,
+        // so `muu` and `mud` expand to distinct expressions and stay separate.
+        let unsimplified = Arc::new(model.clone());
+        let grouped_live = group_diagrams(
+            vec![
+                DiagramPair::Shared(diagram(&unsimplified, "u", "1", 37, 25)),
+                DiagramPair::Shared(diagram(&unsimplified, "d", "1", 39, 25)),
+            ],
+            &unsimplified,
+            &Grouping::UpToScalar(medium.clone()),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped_live.groups.len(), 2);
+
+        // After exact zero simplification (`muQ -> ZERO`), both expand to `1/3*UFO::muB`
+        // and group cleanly even in medium mode.
+        model.simplify_zero_values().unwrap();
+        let simplified = Arc::new(model);
+        let grouped_simplified = group_diagrams(
+            vec![
+                DiagramPair::Shared(diagram(&simplified, "u", "1", 37, 25)),
+                DiagramPair::Shared(diagram(&simplified, "d", "1", 39, 25)),
+            ],
+            &simplified,
+            &Grouping::UpToScalar(medium),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped_simplified.groups.len(), 1);
+    }
+
+    #[test]
+    fn medium_grouping_preserves_directed_chemical_potential_orientation() {
+        let model = Arc::new(model_with_two_chemical_potentials(
+            json!([
+                {"name":"mu1","lhablock":null,"lhacode":null,"nature":"external","parameter_type":"real","value":[1.0,0.0],"expression":null},
+                {"name":"mu1bar","lhablock":null,"lhacode":null,"nature":"internal","parameter_type":"real","value":[-1.0,0.0],"expression":"-1*UFO::mu1"}
+            ]),
+            Some("mu1"),
+            Some("mu1bar"),
+            None,
+            None,
+        ));
+        let build_directed_loop = |name: &str, reversed: bool| {
+            let mut builder =
+                FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(&model), name));
+            let interaction = model.vertex_rule_id("V").unwrap();
+            let a = builder.add_vertex(DiagramVertex::interaction("a", interaction));
+            let b = builder.add_vertex(DiagramVertex::interaction("b", interaction));
+            let c = builder.add_vertex(DiagramVertex::interaction("c", interaction));
+            let ext = || DiagramEdge::new(particle(&model, 25), false);
+            builder.add_leg(
+                a,
+                Flow::Sink,
+                ext(),
+                leg("in0", 0, ExternalState::Incoming, 0),
+            );
+            builder.add_leg(
+                b,
+                Flow::Source,
+                ext(),
+                leg("out1", 1, ExternalState::Outgoing, 1),
+            );
+            builder.add_leg(
+                c,
+                Flow::Source,
+                ext(),
+                leg("out2", 2, ExternalState::Outgoing, 2),
+            );
+            let directed = || DiagramEdge::new(particle(&model, 37), true);
+            let e0 = if reversed {
+                let e = builder.add_edge(b, a, directed());
+                builder.add_edge(a, c, directed());
+                builder.add_edge(c, b, directed());
+                e
+            } else {
+                let e = builder.add_edge(a, b, directed());
+                builder.add_edge(b, c, directed());
+                builder.add_edge(c, a, directed());
+                e
+            };
+            let component = FunctionBuilder::new(kinematics_symbols::momentum())
+                .add_arg(e0.0 as i64)
+                .add_arg(AIND_SYMBOLS.cind.call_args([0_i64]))
+                .finish();
+            let built = builder
+                .builder
+                .numerator(NumeratorInterface::admit(component, None).unwrap())
+                .build()
+                .unwrap();
+            let loop_edge = built
+                .edges()
+                .find(|(_, _, edge)| edge.external.is_none())
+                .unwrap()
+                .0;
+            built.with_loop_momentum_edges(&[loop_edge]).unwrap()
+        };
+
+        let clockwise = build_directed_loop("cw", false);
+        let counter = build_directed_loop("ccw", true);
+        let medium = GraphGroupingOptions {
+            identify_equal_denominators: false,
+            check_canonical_numerator: false,
+            number_of_numerical_samples: 2,
+            ..GraphGroupingOptions::default()
+        };
+        assert_ne!(
+            canonical_topology(&clockwise, &model, &medium, false)
+                .unwrap()
+                .key,
+            canonical_topology(&counter, &model, &medium, false)
+                .unwrap()
+                .key,
+        );
+        // The odd vacuum-bubble self-relabelling `k -> -k` must NOT drop a directed
+        // `mu != 0` loop whose reversed momentum flips `mu -> -mu`.
+        let mut builder =
+            FixtureBuilder::new(FeynmanDiagram::builder(Arc::clone(&model), "odd_mu"));
+        let interaction = model.vertex_rule_id("V").unwrap();
+        let a = builder.add_vertex(DiagramVertex::interaction("a", interaction));
+        let b = builder.add_vertex(DiagramVertex::interaction("b", interaction));
+        let e0 = builder.add_edge(a, b, DiagramEdge::new(particle(&model, 37), true));
+        builder.add_edge(b, a, DiagramEdge::new(particle(&model, 37), true));
+        let k0 = FunctionBuilder::new(kinematics_symbols::momentum())
+            .add_arg(e0.0 as i64)
+            .add_arg(AIND_SYMBOLS.cind.call_args([0_i64]))
+            .finish();
+        let odd_mu = builder
+            .builder
+            .numerator(NumeratorInterface::admit(k0, None).unwrap())
+            .build()
+            .unwrap();
+        let loop_edge = odd_mu.edges().next().unwrap().0;
+        let odd_mu = odd_mu.with_loop_momentum_edges(&[loop_edge]).unwrap();
+        let own = RoutedPropagators::of(&odd_mu, &model, &medium).unwrap();
+        assert_eq!(own.relabellings_onto(&own).len(), 1);
+        let grouped = group_diagrams(
+            vec![DiagramPair::Shared(odd_mu)],
+            &model,
+            &Grouping::UpToSign(medium),
+            false,
+            &Run::default(),
+            false,
+            DiagramLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(grouped.groups.len(), 1);
     }
 }

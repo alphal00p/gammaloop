@@ -44,7 +44,10 @@ pub struct GraphGroupingOptions {
     /// denominators agree, whatever their species: a W and its Goldstone boson, or massless
     /// gluons, ghosts and quarks. Numerators are still compared. Turn it off when line weights
     /// depend on more than the denominator, as the statistics and chemical potentials of a
-    /// medium do; lines are then classed by [`Self::differentiate_particle_masses_only`] alone.
+    /// medium do; internal lines are then classed by propagator class, spin, and canonical
+    /// expanded chemical potential (or exact particle identity when
+    /// [`Self::differentiate_particle_masses_only`] is false), and directed lines carrying a
+    /// non-zero chemical potential keep their orientation.
     #[serde(default = "identify_equal_denominators_by_default")]
     pub identify_equal_denominators: bool,
 }
