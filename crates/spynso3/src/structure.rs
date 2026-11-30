@@ -551,7 +551,9 @@ impl SpensoName {
     /// Returns
     /// -------
     /// TensorName
-    ///     A callable name for constructing symbolic tensors.
+    ///     A callable name for constructing symbolic tensors. Call it with typed slots to
+    ///     build a TensorExpression. Calling to_expression() on the name gives a raw
+    ///     Symbolica expression.
     ///
     /// Examples
     /// --------
@@ -560,6 +562,9 @@ impl SpensoName {
     /// >>> vector = J(Representation.euc(3))
     /// >>> vector.rank
     /// 1
+    /// >>> i = Representation.euc(3)("i")
+    /// >>> (J(i) * J(i)).contract().to_dots().rank
+    /// 0
     #[staticmethod]
     #[pyo3(signature = (name, *, is_symmetric=None, is_antisymmetric=None, is_cyclesymmetric=None, is_linear=None, is_flat=None, is_scalar=None, is_real=None, is_integer=None, is_positive=None, tags=None, aliases=None, normalization=None, print=None, derivative=None, series=None, eval=None, data=None))]
     #[allow(clippy::too_many_arguments)]
