@@ -61,6 +61,16 @@ pub struct PSweepCampaign {
 }
 
 impl PSweepCampaign {
+    /// Add the packages of `other` (one package once: contexts or batches with
+    /// the same demand share it).
+    pub(crate) fn absorb(&mut self, other: PSweepCampaign) {
+        for unit in other.units {
+            if !self.units.iter().any(|known| known.directory == unit.directory) {
+                self.units.push(unit);
+            }
+        }
+    }
+
     /// The sum of the estimates, in core-hours.
     pub fn estimated_core_hours(&self) -> f64 {
         self.units

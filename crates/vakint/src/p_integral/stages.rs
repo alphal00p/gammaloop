@@ -47,8 +47,8 @@ use crate::rustred_evaluation::p_integral::{self as rr, Channel, FoldMode, Folde
 use crate::symbols::S;
 use crate::utils::vakint_macros::vk_symbol;
 use crate::{
-    EvaluationMethod, LoopNormalizationFactor, RustRedMasterMode, Vakint, VakintError,
-    VakintSettings,
+    EvaluationMethod, LoopNormalizationFactor, RustRedEvaluationError, RustRedMasterMode, Vakint,
+    VakintError, VakintSettings,
 };
 
 /// The meaning of rows, channels, bases and contexts of the captures. Bump on
@@ -3852,15 +3852,30 @@ pub fn reduce(
     {
         let _timing = crate::timing::reduce();
         crate::rustred_evaluation::p_relations::install(settings, handle.relations_root.as_deref());
+        // The sweep's packages of every context, named in one outcome after
+        // all contexts (one campaign round, not one per context).
+        let mut campaign: Option<crate::rustred_evaluation::PSweepCampaign> = None;
         for (index, (context, group)) in input.groups.iter().enumerate() {
             let mut requests = Vec::new();
-            let reduced = rr::reduce_folded_channels_captured(
+            let reduced = match rr::reduce_folded_channels_captured(
                 vakint,
                 settings,
                 &handle,
                 group.folded.clone(),
                 &mut requests,
-            )?;
+            ) {
+                Ok(reduced) => reduced,
+                Err(VakintError::RustRedEvaluation(RustRedEvaluationError::PSweepCampaign(
+                    more,
+                ))) => {
+                    match &mut campaign {
+                        Some(all) => all.absorb(*more),
+                        None => campaign = Some(*more),
+                    }
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
             let last = rr::last_stats();
             stats.prepare_seconds += last.prepare_seconds;
             stats.library_seconds += last.library_seconds;
@@ -3888,6 +3903,12 @@ pub fn reduce(
                     channel: reduced,
                 });
             }
+        }
+        if let Some(campaign) = campaign {
+            return Err(
+                VakintError::from(RustRedEvaluationError::PSweepCampaign(Box::new(campaign)))
+                    .into(),
+            );
         }
     }
     stats.requests = stats.per_request.len();

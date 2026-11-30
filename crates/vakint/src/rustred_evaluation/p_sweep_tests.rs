@@ -204,6 +204,61 @@ fn right_hand_sides_are_in_the_canonical_order_of_their_channels() {
     }
 }
 
+/// The packages of all loop counts of one request are named in one outcome.
+#[test]
+fn a_request_of_several_loop_counts_names_all_its_packages_at_once() {
+    let engine = Vakint::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let atom = parse("ca*topo(P2L(p(1),1,1,2,1,1)) + cf*topo(P3L_LA(p(1),1,1,1,2,1,1,1,1))");
+    let settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+    let outcome = campaign(engine.evaluate(&settings, atom.as_view()).unwrap_err());
+    let mut loops: Vec<usize> = outcome.units.iter().map(|unit| unit.loops).collect();
+    loops.sort();
+    assert_eq!(loops, [2, 3], "{outcome}");
+    assert_eq!(last_stats().sweeps, 0);
+}
+
+/// Stage d) names the packages of all its contexts in one outcome (two
+/// closures of different power and mass are two contexts).
+#[test]
+fn staged_reduction_names_the_packages_of_all_contexts_at_once() {
+    use crate::p_integral::stages::{self, LowerOptions, ReduceOptions, RemnantPolicy, StageError, StageInput};
+    use crate::p_integral::{DirectClosureInput, MassiveClosure};
+    let engine = Vakint::new().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+    let input = |numerator: &str| DirectClosureInput {
+        topology: parse("topo(prop(1,edge(1,2),k(1),0,1)*prop(2,edge(2,1),k(1)-p(1),0,1))"),
+        routing: vec![
+            (parse("k(1)"), parse("k(1)")),
+            (parse("p(1)"), parse("p(1)")),
+        ],
+        numerator: parse(numerator),
+    };
+    let closure = |power: i64, mass: &str| MassiveClosure {
+        momentum: parse("p(1)"),
+        mass_squared: parse(mass),
+        power,
+    };
+    let inputs = vec![
+        (closure(2, "p2massa"), input("dot(k(1),p(1))^2")),
+        (closure(3, "p2massb"), input("dot(k(1),k(1))*dot(k(1),p(1))")),
+    ];
+    let options = LowerOptions {
+        remnant: RemnantPolicy::capture_only(),
+        ..LowerOptions::default()
+    };
+    let (capture, lowered) =
+        stages::lower(&engine, &settings, StageInput::Direct(&inputs), &options).unwrap();
+    assert_eq!(lowered.contexts, 2);
+    let error = stages::reduce(&engine, &settings, &capture, &ReduceOptions::default()).unwrap_err();
+    let StageError::Vakint(error) = error else {
+        panic!("{error}")
+    };
+    let outcome = campaign(error);
+    assert_eq!(outcome.units.len(), 2, "{outcome}");
+}
+
 /// The two fold modes without exact folded channels refuse the setting.
 #[test]
 fn diagnostic_fold_modes_refuse_the_sweep() {
