@@ -93,9 +93,15 @@ test-ci *args:
     just _test-ci "$@"
 
 # The SymJIT backend mismatch is platform-specific; Linux runs this comparison.
+macos_ci_filter := "not test(=aa_aa::important::aa_aa_local_inspect_backend_consistency)"
+
 [positional-arguments]
 test-ci-mac *args:
-    just _test-ci -E 'not test(/^aa_aa::important::aa_aa_local_inspect_backend_consistency$/)' "$@"
+    just _test-ci -E {{ quote(macos_ci_filter) }} "$@"
+
+# The external NixCI core check runs the large-memory group.
+test-ci-hosted:
+    just _test-ci -E {{ quote("not group(=large-memory-worker)" + if os() == "macos" { " and " + macos_ci_filter } else { "" }) }}
 
 [positional-arguments]
 _test-ci *args:

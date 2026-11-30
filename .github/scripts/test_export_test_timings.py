@@ -155,10 +155,15 @@ class NixWorkflowTests(unittest.TestCase):
         )
 
     def runner(self, name):
+        expected_args = (
+            ["-E", "not group(=large-memory-worker)"]
+            if name == "gammaloop-nextest-core"
+            else []
+        )
         self.stub(
             self.prepared / "bin" / f"nix-ci-check-{name}",
             "assert os.environ['SYMBOLICA_LICENSE'] == 'runtime-sentinel'\n"
-            "assert len(sys.argv) == 2\n"
+            f"assert sys.argv[2:] == {expected_args!r}\n"
             "reports = Path(sys.argv[1])\n"
             "assert reports == root / 'target/ci-results/reports'\n"
             "with (root / 'runs.jsonl').open('a') as log:\n"
