@@ -4064,7 +4064,7 @@
       });
     };
 in {
-  inherit (documentation) docsSvgAssets docsTypst docsFontPath linnetPython alphal00pDocsCargoArtifacts
+  inherit (documentation) docsSvgAssets docsTypstExamples docsTypst docsFontPath linnetPython alphal00pDocsCargoArtifacts
     alphal00pDocsPages alphal00pDocsSnapshotFixture alphal00pDocsNotebooks alphal00pDocsCells alphal00pDocsCellsTest alphal00pDocsNotebookProfile alphal00pDocsPublication notebookUfoWheel alphal00pDocsNativeNotebooks notebookPerformancePython;
   inherit
     ciCargoProfile

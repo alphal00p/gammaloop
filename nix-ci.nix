@@ -41,6 +41,9 @@
     "packages.x86_64-linux.alphal00p-docs-snapshot-fixture" = [
       "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
+    "packages.x86_64-linux.alphal00p-docs-typst-examples" = [
+      "packages.x86_64-linux.linnest-wasm"
+    ];
     "packages.x86_64-linux.dyndrv-ci-shared-units" = [
       "packages.x86_64-linux.linnest-wasm"
     ];
@@ -58,6 +61,7 @@
     "packages.x86_64-linux.nix-ci-check-alphal00p-docs" = [
       "packages.x86_64-linux.alphal00p-docs-pages"
       "packages.x86_64-linux.alphal00p-docs-snapshot-fixture"
+      "packages.x86_64-linux.alphal00p-docs-typst-examples"
       "packages.x86_64-linux.gammaloop-render-data"
       "packages.x86_64-linux.notebook-host-wheel"
     ];
@@ -145,6 +149,7 @@
     "checks.x86_64-linux.gammaloop-nextest-binaries-vakint"
     "packages.x86_64-linux.alphal00p-docs-pages"
     "packages.x86_64-linux.alphal00p-docs-snapshot-fixture"
+    "packages.x86_64-linux.alphal00p-docs-typst-examples"
     "packages.x86_64-linux.dyndrv-ci-shared-units"
     "packages.x86_64-linux.gammaloop"
     "packages.x86_64-linux.gammaloop-python-module"

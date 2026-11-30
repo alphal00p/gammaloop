@@ -2346,7 +2346,8 @@ end_anchor = "\nin\n{\n  inherit"
 # that GitHub Actions exports on main. It exercises channel selection at runtime.
 # The reusable producer stages generated WASM. The check installs the prebuilt host wheel.
 # Static documentation launchers reject references to the Cargo vendor tree.
-digest = "2d6c3f5aca45af95f42c2f718dde1772e67188ab"
+# Reviewed 2026-12-07: the publication check also requires the packaged Typst manuals and examples to compile.
+digest = "8a5d5fc9524fa9a27176ae19629d48654301270b"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"
