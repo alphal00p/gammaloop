@@ -151,11 +151,13 @@ The graphs are evaluated by the loop back-end that `--loop-backend` (`RunOptions
 | name | back-end | state |
 |---|---|---|
 | `python` (default) | `loops.OneLoopBackend`, the package's own one-loop back-end | registered |
-| `gammaloop` | GammaLoop's UV forest through the command-line binary given by `--gammaloop BINARY` (`RunOptions.gammaloop`) | not yet registered: a run that names it is refused by that name (exit status 2) |
+| `gammaloop` | GammaLoop's UV forest through the command-line binary given by `--gammaloop BINARY` (`RunOptions.gammaloop`) | module `hepkit_renorm.gammaloop_backend` not written yet: a run that names it is refused by that name (exit status 2) |
 
 A name works once a factory is registered under it (`driver.LOOP_BACKENDS`, `driver.register_loop_backend(name,
 factory)`, `factory(model, store, order, options) -> LoopBackend`, called once per order with the store of the lower
-orders). `--gammaloop` with a back-end other than `gammaloop` is refused as well. `--loop-backend python` writes the
+orders). The driver registers `python` itself; the module of another name (`driver.LOOP_BACKEND_MODULES`) calls
+`register_loop_backend` at import time, and the driver imports it the first time the name is asked for, when the
+module exists, so neither the command line nor the caller imports it. `--gammaloop` with a back-end other than `gammaloop` is refused as well. `--loop-backend python` writes the
 same files as no option; the step `graphs` of `run_report.json` names the back-end and its `cache_id` (the identity
 in the per-graph cache keys, so values of two back-ends never mix). Gate commands (stage E, from the package
 directory):
@@ -742,7 +744,7 @@ Import paths are `hepkit_renorm.<module>`; the names re-exported by `hepkit_reno
   loop_data)`; `RunOptions(output, order=1, cache=None, processes, normalisation="full", fermion_kinetic=False,
   fallback=True, pole_identity=True, cohomology=False, schema="v1", seed=0, name=None, mass_basis=False,
   reference=None, loop_backend="python", gammaloop=None, log=None)`; loop back-ends: `LOOP_BACKEND_NAMES`,
-  `LOOP_BACKENDS`, `register_loop_backend(name, factory)`, `loop_backend_factory(options)`, `LoopBackendFactory`
+  `LOOP_BACKENDS`, `LOOP_BACKEND_MODULES`, `register_loop_backend(name, factory)`, `loop_backend_factory(options)`, `LoopBackendFactory`
   (section "Loop back-ends"); `RunReport` (`steps`, `checks`, `results`, `outputs`, `status`, `passed`, `to_dict()`,
   `text()`, `summary()`); `Check`, `Step`; `missing_for_order(l)`, `OrderNotSupported`; `RunOptionsError` (options
   that cannot apply to the model, raised before any computation); `ReferenceRun.load(directory, model)` (a finished

@@ -70,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
         choices=LOOP_BACKEND_NAMES,
         default="python",
         help="loop back-end of the graph evaluation (default: python, the package's one-loop back-end; "
-        "gammaloop: GammaLoop's UV forest, refused until a back-end is registered under that name)",
+        "gammaloop: GammaLoop's UV forest, refused while no module registers a back-end under that name)",
     )
     ap.add_argument(
         "--gammaloop",

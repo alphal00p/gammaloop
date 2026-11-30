@@ -77,9 +77,12 @@ The graphs of every order are evaluated by the loop back-end named by ``RunOptio
 * ``"gammaloop"``: GammaLoop's UV forest through its command-line binary ``RunOptions.gammaloop`` (``--gammaloop``).
 
 A name is usable only once a factory is registered under it (:data:`LOOP_BACKENDS`,
-:func:`register_loop_backend`); today only ``"python"`` is, and a run that names another back-end is refused by
-that name (:class:`RunOptionsError`) before any computation, as is ``RunOptions.gammaloop`` with a back-end other
-than ``"gammaloop"``. The factory builds the back-end of each order ``l`` from the model, the order store (entries of
+:func:`register_loop_backend`). Only ``"python"`` is registered by the driver itself; the module of another name
+(:data:`LOOP_BACKEND_MODULES`; ``"gammaloop"``: ``hepkit_renorm.gammaloop_backend``) registers its back-end when it
+is imported, and :func:`loop_backend_factory` imports it on first use when it exists, so the command line needs no
+import of its own. A run that names a back-end with neither a registration nor a module is refused by that name
+(:class:`RunOptionsError`) before any computation, as is ``RunOptions.gammaloop`` with a back-end other than
+``"gammaloop"``. The factory builds the back-end of each order ``l`` from the model, the order store (entries of
 order ``< l``), ``l`` and the options; the step ``graphs`` of the run report names the back-end and its
 :attr:`~hepkit_renorm.backend.LoopBackend.cache_id` (the identity in the cache keys). Choosing ``"python"``
 explicitly gives the same outputs as the default.
@@ -94,6 +97,8 @@ units of ``(1/(16 pi^2))^l``); ``X_l`` and ``r_alpha`` in units of ``(1/(16 pi^2
 from __future__ import annotations
 
 import functools
+import importlib
+import importlib.util
 import json
 import os
 import platform
@@ -138,6 +143,7 @@ from .store import LaurentKey, OrderStore, Role, StoreEntry, tree_store
 
 __all__ = [
     "LOOP_BACKENDS",
+    "LOOP_BACKEND_MODULES",
     "LOOP_BACKEND_NAMES",
     "ORDER_DATA",
     "Check",
@@ -254,7 +260,19 @@ def _python_backend(model: Model, store: OrderStore, order: int, options: RunOpt
 
 LOOP_BACKENDS: dict[str, LoopBackendFactory] = {"python": _python_backend}
 """The registered back-ends by name (:func:`register_loop_backend`); a name of :data:`LOOP_BACKEND_NAMES` without an
-entry here is refused."""
+entry here is refused unless its module (:data:`LOOP_BACKEND_MODULES`) registers one when imported."""
+
+LOOP_BACKEND_MODULES: dict[str, str | None] = {"python": None, "gammaloop": "hepkit_renorm.gammaloop_backend"}
+"""The module of each name that registers its back-end on import (:func:`register_loop_backend` at module level);
+:func:`loop_backend_factory` imports it when the name is not registered yet and the module exists (``None``: the
+driver registers the back-end itself)."""
+
+
+def _module_exists(module: str) -> bool:
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:  # a parent package is missing
+        return False
 
 
 def register_loop_backend(name: str, factory: LoopBackendFactory) -> None:
@@ -268,15 +286,25 @@ def register_loop_backend(name: str, factory: LoopBackendFactory) -> None:
 
 
 def loop_backend_factory(options: RunOptions) -> LoopBackendFactory:
-    """The factory of ``options.loop_backend``; :class:`RunOptionsError` for an unknown name, a name without a
-    registered back-end, or ``options.gammaloop`` with a back-end other than ``"gammaloop"``."""
+    """The factory of ``options.loop_backend``, importing the name's module (:data:`LOOP_BACKEND_MODULES`) first when
+    the name is not registered and the module exists; :class:`RunOptionsError` for an unknown name, a name without a
+    registered back-end after that, or ``options.gammaloop`` with a back-end other than ``"gammaloop"``."""
     name = options.loop_backend
     if name not in LOOP_BACKEND_NAMES:
         raise RunOptionsError(f"unknown loop back-end {name!r}; the names are {list(LOOP_BACKEND_NAMES)}")
+    module = LOOP_BACKEND_MODULES.get(name)
+    if name not in LOOP_BACKENDS and module is not None and _module_exists(module):
+        importlib.import_module(module)  # registers the back-end; an error inside the module is not masked
+        if name not in LOOP_BACKENDS:
+            raise RunOptionsError(
+                f"the loop back-end {name!r} is not available: its module {module} registered no back-end "
+                f"under that name (registered: {sorted(LOOP_BACKENDS)})"
+            )
     if name not in LOOP_BACKENDS:
+        found = f"; module {module} not found" if module is not None else ""
         raise RunOptionsError(
             f"the loop back-end {name!r} is not available: no back-end is registered under that "
-            f"name (registered: {sorted(LOOP_BACKENDS)})"
+            f"name (registered: {sorted(LOOP_BACKENDS)}{found})"
         )
     if options.gammaloop is not None and name != "gammaloop":
         raise RunOptionsError(
