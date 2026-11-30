@@ -455,7 +455,6 @@ in {
     sourceRevisionDependent = ["packages.${system}.nix-ci-check-alphal00p-docs"];
     producers = builtins.filter (job: !(builtins.elem job primaryChecks)) onlyBuild;
     github = [
-      "packages.${system}.alphal00p-docs-cargo-artifacts"
       "packages.${system}.crane-ci-prebuild"
       "packages.${system}.gammaloop"
       "packages.${system}.gammaloop-python-module"

@@ -114,6 +114,24 @@ fn native_spqr_reproduces_reference_seeds() {
     check_seed_fixtures(&NativeSpqr::load());
 }
 
+#[test]
+fn seed_lengths_preserve_extreme_scales() {
+    for scale in [2.0_f64.powi(-1022), 1.0, 2.0_f64.powi(1020)] {
+        assert_eq!(
+            coordinates::length([4.0 * scale, -3.0 * scale]),
+            5.0 * scale
+        );
+    }
+    let unit = f64::from_bits(1);
+    assert_eq!(coordinates::length([3.0 * unit, 4.0 * unit]), 5.0 * unit);
+    assert_eq!(coordinates::length([0.0, -0.0]).to_bits(), 0);
+    assert_eq!(
+        coordinates::length([f64::NAN, f64::INFINITY]),
+        f64::INFINITY
+    );
+    assert!(coordinates::length([1.0, f64::NAN]).is_nan());
+}
+
 #[derive(Deserialize)]
 struct ConstraintFixture {
     request: ConstraintRequest,

@@ -7,7 +7,34 @@ pub(crate) type Point = [f64; 2];
 pub(crate) type Positions = OrderedMap<Point>;
 
 pub(crate) fn distance(a: Point, b: Point) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
+    length(subtract(a, b))
+}
+
+/// Use the same binary64 rounding for seed lengths on native and Wasm targets.
+pub(crate) fn length([x, y]: Point) -> f64 {
+    if !x.is_finite() || !y.is_finite() {
+        return x.hypot(y);
+    }
+    let (x, y) = (x.abs().max(y.abs()), x.abs().min(y.abs()));
+    if y <= x * f64::EPSILON {
+        return x;
+    }
+    // Keep the dominant square normal and their sum finite, even for subnormal inputs.
+    let scale = if x > 2.0_f64.powi(500) {
+        2.0_f64.powi(-600)
+    } else if x < 2.0_f64.powi(-500) {
+        2.0_f64.powi(600)
+    } else {
+        1.0
+    };
+    let (x, y) = (x * scale, y * scale);
+    let yy = y * y;
+    let h = (x * x + yy).sqrt();
+    // h - x is exact. Recover the residual h² - x² - y² as
+    // 2x(h - x) - y² + (h - x)², including the rounding error in yy.
+    let d = h - x;
+    let residual = (2.0 * x).mul_add(d, -yy) + ((-y).mul_add(y, yy) + d * d);
+    (h - residual / (2.0 * h)) / scale
 }
 
 pub(crate) fn cross(a: Point, b: Point) -> f64 {

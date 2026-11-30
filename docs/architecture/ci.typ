@@ -183,10 +183,10 @@ actual output references, including runtime closures and barriers;
 licensed test results remain local execution output. Request-specific native
 development builds and Python wheels are not default upload roots.
 
-GitHub's shared producer job publishes a compact five-root closure:
-`alphal00p-docs-cargo-artifacts`, `crane-ci-prebuild`, `gammaloop`,
-`gammaloop-python-module` and the `gammaloop-nextest-binaries` check. Its 8 GiB
-raw NAR limit is intentional. Self-contained full merged archives drop input
+GitHub's shared producer job publishes `crane-ci-prebuild`, `gammaloop`,
+`gammaloop-python-module` and the `gammaloop-nextest-binaries` check under
+an 8 GiB raw NAR limit. Documentation jobs obtain their Cargo artifacts
+through the authenticated NixCI cache. Self-contained full merged archives drop input
 references, so this closure omits many intermediate archives selected by the
 local upload command. A successful GitHub producer publication does not imply
 that every local CI producer is available from the cache. Closure size and

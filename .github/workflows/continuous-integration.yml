@@ -160,15 +160,19 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.rust == 'true' && (github.event_name != 'workflow_dispatch' || inputs.run_native_tests)
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
+    # A cold macOS build alone can take two hours before Nextest starts.
+    timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     env:
       SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE_SIGNED }}
-      # Hosted runners have fewer CPUs than the local CI profile's 16-test cap.
-      NEXTEST_TEST_THREADS: num-cpus
+      # Concurrent symbolic tests also start their own Rayon workers.
+      NEXTEST_TEST_THREADS: 2
+      RAYON_NUM_THREADS: 2
+      NEXTEST_STATUS_LEVEL: slow
+      TYPST_PACKAGE_PATH: ${{ github.workspace }}/vendor/typst-packages
     steps:
       - uses: actions/checkout@v4
         with:
@@ -240,6 +244,14 @@ jobs:
           form
           command -v python3
           python3 --version
+
+      - name: Prepare native rendering assets
+        run: |
+          mkdir -p "$RUNNER_TEMP/symbolica-data/render"
+          ln -s "$GITHUB_WORKSPACE/crates/linnet-render-py/fonts" "$RUNNER_TEMP/symbolica-data/render/fonts"
+          bash scripts/render-docs-svg-assets.sh "$RUNNER_TEMP/docs-svg-assets"
+          echo "SYMBOLICA_DATA_DIRECTORY=$RUNNER_TEMP/symbolica-data" >> "$GITHUB_ENV"
+          echo "ALPHAL00P_DOCS_SVG_ROOT=$RUNNER_TEMP/docs-svg-assets" >> "$GITHUB_ENV"
 
       - name: Run fast tests
         if: ${{ !startsWith(matrix.os, 'macos-') }}

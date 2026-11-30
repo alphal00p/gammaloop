@@ -2201,7 +2201,9 @@ end_anchor = "\nin\n{\n  inherit"
 # matching supported publication.
 # This supplies the shared editor/timing configuration; all readiness, timing,
 # scientific assertions, producer ownership and publication policy stay intact.
-digest = "87d0787140eefb4edda5e7f517a794556bd3515d"
+# Reviewed 2026-11-30. The latest publication check supplies the branch name
+# that GitHub Actions exports on main. It exercises channel selection at runtime.
+digest = "a37ceff36c6b5d05ffebbdb47013ea013efc8216"
 
 [[section.note.scope]]
 path = "nix/rust-workspace.nix"

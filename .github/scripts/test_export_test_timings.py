@@ -93,7 +93,7 @@ class NixWorkflowTests(unittest.TestCase):
         scripts.mkdir(parents=True)
         for name in ("run-nix-ci-check.sh", "export-test-timings.py"):
             shutil.copyfile(ROOT / ".github/scripts" / name, scripts / name)
-        for name in ("env", "mkdir", "rm", "tee", "find", "jq"):
+        for name in ("env", "mkdir", "rm", "tee", "find", "grep", "jq"):
             (self.bin / name).symlink_to(shutil.which(name))
         (self.bin / "python3").symlink_to(sys.executable)
         self.env = {
@@ -358,14 +358,13 @@ class NixWorkflowTests(unittest.TestCase):
                     Path(self.env["GITHUB_OUTPUT"]).read_text().splitlines(),
                 )
 
-    def prepare_docs(self):
-        (self.bin / "grep").symlink_to(shutil.which("grep"))
+    def prepare_docs(self, runner):
         self.stub(
             self.bin / "git",
             "print('test-commit' if 'rev-parse' in sys.argv else '1')\n",
         )
         self.stub(
-            self.prepared / "bin/alphal00p-docs-pages",
+            self.prepared / "bin" / runner,
             "assert os.environ['SYMBOLICA_LICENSE'] == 'runtime-sentinel'\n"
             "assert len(sys.argv) == 2\n"
             "destination = Path(sys.argv[1])\n"
@@ -376,20 +375,26 @@ class NixWorkflowTests(unittest.TestCase):
         )
 
     def test_docs_pages_executes_prepared_latest_and_snapshot_renderers(self):
-        self.prepare_docs()
-        for channel, tag in (("latest", ""), ("snapshot", "v0.3.4")):
-            with self.subTest(channel=channel):
-                temporary = self.root / channel
+        for channel, tag, runner in (
+            ("latest", "", "alphal00p-docs-publication"),
+            ("snapshot", "v0.3.4", "alphal00p-docs-publication"),
+            ("snapshot", "v0.3.4", "alphal00p-docs-pages"),
+        ):
+            with self.subTest(channel=channel, runner=runner):
+                self.prepare_docs(runner)
+                temporary = self.root / f"{channel}-{runner}"
                 temporary.mkdir()
                 result = self.invoke(
                     self.script("docs", "docs-pages.yml"),
                     CHANNEL=channel,
                     SNAPSHOT_TAG=tag,
                     GITHUB_EVENT_NAME="workflow_dispatch",
-                    SNAPSHOT_RUNNER="true",
+                    DOCS_RUNNER=runner,
                     RUNNER_TEMP=str(temporary),
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
+                call = json.loads((self.root / "nix-call.json").read_text())
+                self.assertEqual(call[-1], f".#packages.x86_64-linux.{runner}")
                 self.assertEqual(
                     (temporary / "alphal00p-docs/index.html").read_text(),
                     "rendered fixture",
@@ -400,9 +405,10 @@ class NixWorkflowTests(unittest.TestCase):
                 )
 
     def test_docs_pages_preserves_renderer_failure(self):
-        self.prepare_docs()
+        self.prepare_docs("alphal00p-docs-publication")
         result = self.invoke(
             self.script("docs", "docs-pages.yml"),
+            DOCS_RUNNER="alphal00p-docs-publication",
             CHANNEL="latest",
             SNAPSHOT_TAG="",
             GITHUB_EVENT_NAME="push",

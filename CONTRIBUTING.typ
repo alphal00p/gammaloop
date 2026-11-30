@@ -1071,7 +1071,7 @@ local store queries. It never builds or downloads selected artifact outputs,
 uploads, or executes tests. The existing `develop.sh` launcher may bootstrap
 pinned shell and Python inspection tools before inspection.
 
-GitHub Actions uses a separate compact five-root producer publication with an
+GitHub Actions uses a separate compact four-root producer publication with an
 8 GiB raw NAR closure limit. It intentionally omits many intermediate archives:
 self-contained merged archives do not retain references to all their inputs.
 Publishing that closure therefore does not publish every producer selected by

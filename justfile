@@ -222,7 +222,6 @@ docs-site PRODUCT="all" CHANNEL="latest" SNAPSHOT_TAG="" OUTPUT="target/alphal00
             ;;
     esac
 
-    unset GITHUB_REF_NAME
     just docs-check
     cargo run --locked -p alphal00p-docs-builder -- "${args[@]}"
 
