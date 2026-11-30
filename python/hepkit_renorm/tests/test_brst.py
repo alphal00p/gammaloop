@@ -120,8 +120,9 @@ def test_brst_transformations_of_the_fields(sm, brst, simp):
     # gauge field and ghost of SU(2)
     mu, a = tn.fresh(tn.LORENTZ), tn.fresh(sm.factors["W"].adjoint_space())
     b, c = tn.fresh(sm.factors["W"].adjoint_space()), tn.fresh(sm.factors["W"].adjoint_space())
-    ref = mono(1, Occurrence("gh_W", (a,), (mu,))) + mono(g * tn.f(a, b, c), Occurrence("W", (mu, b)),
-                                                          Occurrence("gh_W", (c,)))
+    ref = mono(1, Occurrence("gh_W", (a,), (mu,))) + mono(
+        g * tn.f(a, b, c), Occurrence("W", (mu, b)), Occurrence("gh_W", (c,))
+    )
     assert brst.variation("W", (mu, a)).simplify(simp) == ref.simplify(simp)
     ref = mono(-g * tn.f(a, b, c) / 2, Occurrence("gh_W", (b,)), Occurrence("gh_W", (c,)))
     assert brst.variation("gh_W", (a,)) == ref
@@ -134,22 +135,27 @@ def test_brst_transformations_of_the_fields(sm, brst, simp):
     s1, c1, w1 = sm.slot_labels("Q")
     u, c2, w2 = tn.fresh(tn.SPINOR), tn.fresh(F["Q"].slots[1].space), tn.fresh(F["Q"].slots[2].space)
     aG, aW = tn.fresh(sm.factors["G"].adjoint_space()), tn.fresh(sm.factors["W"].adjoint_space())
-    ref = (mono(I * gs * tn.T(aG, c1, c2) * tn.PL(s1, u), Occurrence("gh_G", (aG,)), Occurrence("Q", (u, c2, w1)))
-           + mono(I * g * tn.T(aW, w1, w2) * tn.PL(s1, u), Occurrence("gh_W", (aW,)), Occurrence("Q", (u, c1, w2)))
-           + mono(I * gp / 6 * tn.PL(s1, u), Occurrence("gh_B", ()), Occurrence("Q", (u, c1, w1))))
+    ref = (
+        mono(I * gs * tn.T(aG, c1, c2) * tn.PL(s1, u), Occurrence("gh_G", (aG,)), Occurrence("Q", (u, c2, w1)))
+        + mono(I * g * tn.T(aW, w1, w2) * tn.PL(s1, u), Occurrence("gh_W", (aW,)), Occurrence("Q", (u, c1, w2)))
+        + mono(I * gp / 6 * tn.PL(s1, u), Occurrence("gh_B", ()), Occurrence("Q", (u, c1, w1)))
+    )
     assert brst.variation("Q", (s1, c1, w1)).simplify(simp) == ref.simplify(simp)
     # right-handed up quark, conjugate: s Ubar = i Ubar PL cal(T) omega (ghost written to the right)
     s1, c1 = sm.slot_labels("Ubar")
-    ref = (mono(I * gs * tn.PL(u, s1) * tn.T(aG, c2, c1), Occurrence("Ubar", (u, c2)), Occurrence("gh_G", (aG,)))
-           + mono(I * gp * 2 / 3 * tn.PL(u, s1), Occurrence("Ubar", (u, c1)), Occurrence("gh_B", ())))
+    ref = mono(I * gs * tn.PL(u, s1) * tn.T(aG, c2, c1), Occurrence("Ubar", (u, c2)), Occurrence("gh_G", (aG,))) + mono(
+        I * gp * 2 / 3 * tn.PL(u, s1), Occurrence("Ubar", (u, c1)), Occurrence("gh_B", ())
+    )
     assert brst.variation("Ubar", (s1, c1)).simplify(simp) == ref.simplify(simp)
     # Higgs doublet and its conjugate
     (i1,), j = sm.slot_labels("H"), tn.fresh(F["H"].slots[0].space)
-    ref = (mono(I * g * tn.T(aW, i1, j), Occurrence("gh_W", (aW,)), Occurrence("H", (j,)))
-           + mono(I * gp / 2, Occurrence("gh_B", ()), Occurrence("H", (i1,))))
+    ref = mono(I * g * tn.T(aW, i1, j), Occurrence("gh_W", (aW,)), Occurrence("H", (j,))) + mono(
+        I * gp / 2, Occurrence("gh_B", ()), Occurrence("H", (i1,))
+    )
     assert brst.variation("H", (i1,)).simplify(simp) == ref.simplify(simp)
-    ref = (mono(-I * g * tn.T(aW, j, i1), Occurrence("Hdag", (j,)), Occurrence("gh_W", (aW,)))
-           + mono(-I * gp / 2, Occurrence("Hdag", (i1,)), Occurrence("gh_B", ())))
+    ref = mono(-I * g * tn.T(aW, j, i1), Occurrence("Hdag", (j,)), Occurrence("gh_W", (aW,))) + mono(
+        -I * gp / 2, Occurrence("Hdag", (i1,)), Occurrence("gh_B", ())
+    )
     assert brst.variation("Hdag", (i1,)).simplify(simp) == ref.simplify(simp)
 
 
@@ -163,8 +169,15 @@ def test_only_the_physical_chirality_transforms(sm, brst, simp):
             head = projector(sm, f, physical)
             proj = head(labels[0], u) if name == f else head(u, labels[0])
             assert image.scale(proj).simplify(simp).is_zero(), name
-            assert not image.scale(projector(sm, f, not physical)(labels[0], u) if name == f else
-                                   projector(sm, f, not physical)(u, labels[0])).simplify(simp).is_zero()
+            assert (
+                not image.scale(
+                    projector(sm, f, not physical)(labels[0], u)
+                    if name == f
+                    else projector(sm, f, not physical)(u, labels[0])
+                )
+                .simplify(simp)
+                .is_zero()
+            )
 
 
 def test_s_is_nilpotent_on_every_field(sm, brst):
@@ -205,8 +218,16 @@ def test_gauge_fermion_reproduces_eq_gf_exact(sm, brst, simp):
     + H^dag sigma (report eq:gf-exact); it is anti-hermitian, and L_ext, L_gf and S_0 are hermitian."""
     F = sm.fields
     ref = Density(F)
-    for name, sign in [("G", -1), ("W", -1), ("B", -1), ("gh_G", 1), ("gh_W", 1), ("gh_B", 1), ("H", -1),
-                       *[(f, 1) for f in FERMIONS]]:
+    for name, sign in [
+        ("G", -1),
+        ("W", -1),
+        ("B", -1),
+        ("gh_G", 1),
+        ("gh_W", 1),
+        ("gh_B", 1),
+        ("H", -1),
+        *[(f, 1) for f in FERMIONS],
+    ]:
         labels = sm.slot_labels(name)
         ref = ref + Density.monomial(F, sign, Occurrence(F[name].source, labels), Occurrence(name, labels))
     for name, sign in [("Hdag", 1), *[(f + "bar", -1) for f in FERMIONS]]:
@@ -295,8 +316,9 @@ def test_st_of_s0_is_s_s0_and_the_draft_operator_fails(sm, brst):
     st = brst.slavnov_taylor(brst.action)
     assert zero(sm, st - brst.breaking)
     assert zero4(sm, st) and not zero(sm, st)  # ST(S_0) = 0 in four dimensions only
-    draft_fermion = [SourcePair(p.field, p.source, -p.sign, p.side, -p.left_sign) if p.field == "Q" else p
-                     for p in brst.pairs]
+    draft_fermion = [
+        SourcePair(p.field, p.source, -p.sign, p.side, -p.left_sign) if p.field == "Q" else p for p in brst.pairs
+    ]
     draft_higgs = [SourcePair(p.field, p.source, 1, "left", 1) if p.field == "Hdag" else p for p in brst.pairs]
     for pairs, legs in ((draft_fermion, ("Q", "Qbar")), (draft_higgs, ("Hdag",))):
         bad = LocalFunctional.integrate(brst.slavnov_taylor(brst.action, pairs) - brst.breaking)
@@ -329,13 +351,24 @@ def test_st_of_s0_plus_a_non_invariant_source_free_term(sm, brst):
     s1, c1, w1 = sm.slot_labels("Q")
     t, mu, nu = tn.fresh(tn.SPINOR), tn.fresh(tn.LORENTZ), tn.fresh(tn.LORENTZ)
     u = tn.fresh(tn.SPINOR)
-    T = Density.monomial(F, num("3/10") * tn.gamma(mu, s1, u) * sm.coupling("B") / 6 * tn.PL(u, t),
-                         Occurrence("Qbar", (s1, c1, w1)), Occurrence("Q", (t, c1, w1)), Occurrence("B", (mu,)))
+    T = Density.monomial(
+        F,
+        num("3/10") * tn.gamma(mu, s1, u) * sm.coupling("B") / 6 * tn.PL(u, t),
+        Occurrence("Qbar", (s1, c1, w1)),
+        Occurrence("Q", (t, c1, w1)),
+        Occurrence("B", (mu,)),
+    )
     (i,) = sm.slot_labels("H")
     a = tn.fresh(sm.factors["W"].adjoint_space())
     for r, adj in (("W", (a,)), ("B", ())):
-        T = T + Density.monomial(F, num("7/10") * tn.g(mu, nu), Occurrence("Hdag", (i,)), Occurrence("H", (i,)),
-                                 Occurrence(r, (mu,) + adj), Occurrence(r, (nu,) + adj))
+        T = T + Density.monomial(
+            F,
+            num("7/10") * tn.g(mu, nu),
+            Occurrence("Hdag", (i,)),
+            Occurrence("H", (i,)),
+            Occurrence(r, (mu,) + adj),
+            Occurrence(r, (nu,) + adj),
+        )
     T = LocalFunctional.integrate(T)
     assert sm.rigid_defects(T, _field()) == [] and not zero(sm, brst.s(T))  # rigid, but not BRST invariant
     st = brst.slavnov_taylor(LocalFunctional.integrate(brst.action + T))
@@ -353,24 +386,43 @@ def _source_test_functional(sm) -> LocalFunctional:
     F = sm.fields
     aG = [tn.fresh(sm.factors["G"].adjoint_space()) for _ in range(3)]
     mu, nu = tn.fresh(tn.LORENTZ), tn.fresh(tn.LORENTZ)
-    G = Density.monomial(F, num("2/5") * tn.f(*aG), Occurrence("src_gh_G", (aG[0],)), Occurrence("gh_G", (aG[1],)),
-                         Occurrence("gh_G", (aG[2],)))
+    G = Density.monomial(
+        F,
+        num("2/5") * tn.f(*aG),
+        Occurrence("src_gh_G", (aG[0],)),
+        Occurrence("gh_G", (aG[1],)),
+        Occurrence("gh_G", (aG[2],)),
+    )
     G = G + Density.monomial(F, num("9/10"), Occurrence("src_G", (mu, aG[0])), Occurrence("gh_G", (aG[0],), (mu,)))
     s, c, w = sm.slot_labels("Q")
     t, j = tn.fresh(tn.SPINOR), tn.fresh(F["Q"].slots[1].space)
-    G = G + Density.monomial(F, num("3/5") * I * tn.T(aG[0], c, j) * tn.PL(s, t), Occurrence("src_Q", (s, c, w)),
-                             Occurrence("gh_G", (aG[0],)), Occurrence("Q", (t, j, w)))
+    G = G + Density.monomial(
+        F,
+        num("3/5") * I * tn.T(aG[0], c, j) * tn.PL(s, t),
+        Occurrence("src_Q", (s, c, w)),
+        Occurrence("gh_G", (aG[0],)),
+        Occurrence("Q", (t, j, w)),
+    )
     s, c = sm.slot_labels("U")
-    G = G + Density.monomial(F, I / 2 * tn.PL(s, t), Occurrence("gh_B", ()), Occurrence("Ubar", (s, c)),
-                             Occurrence("src_Ubar", (t, c)))
+    G = G + Density.monomial(
+        F, I / 2 * tn.PL(s, t), Occurrence("gh_B", ()), Occurrence("Ubar", (s, c)), Occurrence("src_Ubar", (t, c))
+    )
     (i,), k = sm.slot_labels("H"), tn.fresh(F["H"].slots[0].space)
     aW = tn.fresh(sm.factors["W"].adjoint_space())
-    G = G + Density.monomial(F, num("4/5") * I * tn.T(aW, i, k), Occurrence("src_H", (i,)),
-                             Occurrence("gh_W", (aW,)), Occurrence("H", (k,)))
-    G = G + Density.monomial(F, num("3/10") * I, Occurrence("gh_B", ()), Occurrence("Hdag", (i,)),
-                             Occurrence("src_Hdag", (i,)))
-    G = G + Density.monomial(F, num("7/10") * tn.g(mu, nu), Occurrence("Hdag", (i,)), Occurrence("H", (i,)),
-                             Occurrence("B", (mu,)), Occurrence("B", (nu,)))
+    G = G + Density.monomial(
+        F, num("4/5") * I * tn.T(aW, i, k), Occurrence("src_H", (i,)), Occurrence("gh_W", (aW,)), Occurrence("H", (k,))
+    )
+    G = G + Density.monomial(
+        F, num("3/10") * I, Occurrence("gh_B", ()), Occurrence("Hdag", (i,)), Occurrence("src_Hdag", (i,))
+    )
+    G = G + Density.monomial(
+        F,
+        num("7/10") * tn.g(mu, nu),
+        Occurrence("Hdag", (i,)),
+        Occurrence("H", (i,)),
+        Occurrence("B", (mu,)),
+        Occurrence("B", (nu,)),
+    )
     return LocalFunctional.integrate(G)
 
 
@@ -386,6 +438,33 @@ def test_linearised_operator(sm, brst):
     assert nonzero(sm, brst.quadratic_part(G))
 
 
+def test_quadratic_bilinear_is_the_cross_term_of_the_linearisation(sm, brst):
+    """``b_d G = S_q(S_0, G) + S_q(G, S_0) + [ST(G) - S_q(G, G)]`` (the cross terms of ``ST(S_0 + G)``, report
+    eq:b-sources): the bilinear in both orders against the linearised operator, whose images carry the left signs
+    ``s_Phi``, for the ``G`` with every kind of source; the two orders differ; ``S_q(G) = S_q(G, G)``."""
+    G = _source_test_functional(sm)
+    S0 = brst.action
+    first, second = brst.quadratic_bilinear(S0, G), brst.quadratic_bilinear(G, S0)
+    linear = brst.slavnov_taylor(G) - brst.quadratic_bilinear(G, G)
+    assert brst.quadratic_part(G) == brst.quadratic_bilinear(G, G)
+    assert zero(sm, brst.b_d(G) - first - second - linear)
+    assert nonzero(sm, first - second)
+    with pytest.raises(ValueError):
+        brst.quadratic_bilinear(LocalFunctional.integrate(Density.monomial(sm.fields, 1, Occurrence("gh_B", ()))), G)
+
+
+def test_gauge_sector_names_come_from_the_field_table(sm, brst):
+    """``gauge_sector`` reads the gauge field, ghost, antighost and auxiliary field of a factor from the field kinds
+    (open issue 7 of stage A); an unknown factor is refused."""
+    for factor in sm.factors:
+        sector = brst.gauge_sector(factor)
+        kinds = {sm.fields[n].kind: n for n in (sector.gauge, sector.ghost, sector.antighost, sector.auxiliary)}
+        assert set(kinds) == {"gauge", "ghost", "antighost", "auxiliary"}
+        assert all(sm.fields[n].factor == factor for n in kinds.values())
+    with pytest.raises(KeyError):
+        brst.gauge_sector("nonexistent")
+
+
 def test_b_d_acts_as_s_on_fields_and_as_the_equations_of_motion_on_sources(sm, brst, simp):
     """report eq:b-sources: b_d Phi = s Phi (derived, not assumed) and b_d Phi^* = s_Phi dL S_0/dPhi."""
     for name, img in brst.s.images.items():
@@ -396,7 +475,13 @@ def test_b_d_acts_as_s_on_fields_and_as_the_equations_of_motion_on_sources(sm, b
         eom = brst.action.functional_derivative(p.field, img.labels).scale(p.left_sign)
         assert img.density == eom, p.source
     assert {p.source: p.left_sign for p in brst.pairs if p.left_sign < 0} == {
-        "src_Qbar": -1, "src_Ubar": -1, "src_Dbar": -1, "src_Lbar": -1, "src_Ebar": -1, "src_Hdag": -1}
+        "src_Qbar": -1,
+        "src_Ubar": -1,
+        "src_Dbar": -1,
+        "src_Lbar": -1,
+        "src_Ebar": -1,
+        "src_Hdag": -1,
+    }
 
 
 def test_b_squared(sm, brst):
@@ -459,10 +544,20 @@ def test_breaking_is_the_evanescent_fermion_kinetic_variation(sm, brst):
                 bar_labels[k] = j
                 gen = gen * tn.T(a[0], j, labels[k])
             Pc, Pcb = projector(sm, f), projector(sm, f, physical=False)
-            ref = ref + Density.monomial(F, gen * tn.gammahat(mu, s, u) * Pcb(u, labels[0]), Occurrence(f"gh_{r}", a),
-                                         Occurrence(f + "bar", tuple(bar_labels)), Occurrence(f, labels, (mu,)))
-            ref = ref + Density.monomial(F, tn.gammahat(mu, s, u) * Pc(u, labels[0]) * gen, Occurrence(f"gh_{r}", a),
-                                         Occurrence(f + "bar", tuple(bar_labels), (mu,)), Occurrence(f, labels))
+            ref = ref + Density.monomial(
+                F,
+                gen * tn.gammahat(mu, s, u) * Pcb(u, labels[0]),
+                Occurrence(f"gh_{r}", a),
+                Occurrence(f + "bar", tuple(bar_labels)),
+                Occurrence(f, labels, (mu,)),
+            )
+            ref = ref + Density.monomial(
+                F,
+                tn.gammahat(mu, s, u) * Pc(u, labels[0]) * gen,
+                Occurrence(f"gh_{r}", a),
+                Occurrence(f + "bar", tuple(bar_labels), (mu,)),
+                Occurrence(f, labels),
+            )
     delta1 = brst.breaking
     assert zero(sm, delta1 - ref)
     assert nonzero(sm, delta1 + ref)
@@ -482,8 +577,12 @@ def test_breaking_vertex(sm, brst, f, r):
     value = brst.breaking.vertex_function(legs, sm.simplifier())
     u, nu = tn.fresh(tn.SPINOR), tn.fresh(tn.LORENTZ)
     T = generator(sm, f, r, a1[0] if a1 else None, g2, g3)
-    ref = -I * T * tn.gammahat(nu, s2, u) * (tn.p(3, nu) * projector(sm, f, False)(u, s3)
-                                             + tn.p(2, nu) * projector(sm, f)(u, s3))
+    ref = (
+        -I
+        * T
+        * tn.gammahat(nu, s2, u)
+        * (tn.p(3, nu) * projector(sm, f, False)(u, s3) + tn.p(2, nu) * projector(sm, f)(u, s3))
+    )
     assert same_expr(sm, value, ref, last_momentum=3)
 
 
@@ -531,13 +630,15 @@ def test_dictionary_examples(sm, brst):
     # 1. Y = -1/2 int (d.A)^2: (i) V(gh(q), A(-q)) = i q^2 q^nu (q^2 four-dimensional, as b is);
     #    (ii) V(gh^c, A^b, A^e) = fg^{bec}[p2 p2 - p1 p1]
     mu, nu = tn.fresh(tn.LORENTZ), tn.fresh(tn.LORENTZ)
-    Y = LocalFunctional.integrate(Density.monomial(F, Expression.num(-1) / 2, Occurrence("B", (mu,), (mu,)),
-                                                   Occurrence("B", (nu,), (nu,))))
+    Y = LocalFunctional.integrate(
+        Density.monomial(F, Expression.num(-1) / 2, Occurrence("B", (mu,), (mu,)), Occurrence("B", (nu,), (nu,)))
+    )
     legs = standard_legs(F, ["gh_B", "B"])
     assert same_expr(sm, b(Y).vertex_function(legs, simp), I * tn.spbar(1, 1) * tn.p(1, legs[1].labels[0]))
     a = tn.fresh(sm.factors["G"].adjoint_space())
-    Y = LocalFunctional.integrate(Density.monomial(F, Expression.num(-1) / 2, Occurrence("G", (mu, a), (mu,)),
-                                                   Occurrence("G", (nu, a), (nu,))))
+    Y = LocalFunctional.integrate(
+        Density.monomial(F, Expression.num(-1) / 2, Occurrence("G", (mu, a), (mu,)), Occurrence("G", (nu, a), (nu,)))
+    )
     legs = standard_legs(F, ["gh_G", "G", "G"])
     (c1,), (m2, a2), (m3, a3) = (leg.labels for leg in legs)
     ref = gs * tn.f(a2, a3, c1) * (tn.p(3, m2) * tn.p(3, m3) - tn.p(2, m2) * tn.p(2, m3))
@@ -545,9 +646,15 @@ def test_dictionary_examples(sm, brst):
     # 2. Y = int psibar gamma^mu Am_mu psi (Q, gluons): V(gh^a(q), Qbar, Q) = -i qslash cal(T)^a P_c
     s, c, w = sm.slot_labels("Q")
     t, u, j = tn.fresh(tn.SPINOR), tn.fresh(tn.SPINOR), tn.fresh(F["Q"].slots[1].space)
-    vertex = LocalFunctional.integrate(Density.monomial(
-        F, gs * tn.T(a, c, j) * tn.gammabar(mu, s, u) * tn.PL(u, t), Occurrence("Qbar", (s, c, w)),
-        Occurrence("Q", (t, j, w)), Occurrence("G", (mu, a))))
+    vertex = LocalFunctional.integrate(
+        Density.monomial(
+            F,
+            gs * tn.T(a, c, j) * tn.gammabar(mu, s, u) * tn.PL(u, t),
+            Occurrence("Qbar", (s, c, w)),
+            Occurrence("Q", (t, j, w)),
+            Occurrence("G", (mu, a)),
+        )
+    )
     legs = standard_legs(F, ["gh_G", "Qbar", "Q"])
     (a1,), (s2, c2, w2), (s3, c3, w3) = (leg.labels for leg in legs)
     ref = -I * gs * tn.T(a1, c2, c3) * tn.delta(w2, w3) * tn.gammabar(nu, s2, u) * tn.p(1, nu) * tn.PL(u, s3)
@@ -555,9 +662,15 @@ def test_dictionary_examples(sm, brst):
     assert same_expr(sm, b(vertex).vertex_function(legs, simp), ref)
     # 3. Y = int i Rbar wm psi: V(gh^a, Qbar(p'), Q) = i slb(p') cal(T)^a P_c (p' = -p_2 outgoing),
     #    and with a gluon leg i gamma^mu cal(T)^e cal(T)^a P_c
-    Y = LocalFunctional.integrate(Density.monomial(
-        F, I * gs * tn.T(a, c, j) * tn.PL(s, t), Occurrence("src_Q", (s, c, w)), Occurrence("gh_G", (a,)),
-        Occurrence("Q", (t, j, w))))
+    Y = LocalFunctional.integrate(
+        Density.monomial(
+            F,
+            I * gs * tn.T(a, c, j) * tn.PL(s, t),
+            Occurrence("src_Q", (s, c, w)),
+            Occurrence("gh_G", (a,)),
+            Occurrence("Q", (t, j, w)),
+        )
+    )
     ref = I * gs * tn.T(a1, c2, c3) * tn.delta(w2, w3) * tn.gammabar(nu, s2, u) * (-tn.p(2, nu)) * tn.PL(u, s3)
     assert same_expr(sm, b(Y).vertex_function(legs, simp), ref)
     ref = I * gs * tn.T(a1, c2, c3) * tn.delta(w2, w3) * tn.gamma(nu, s2, u) * (-tn.p(2, nu)) * tn.PL(u, s3)
@@ -582,8 +695,11 @@ def test_b_table_entries(sm, brst):
         assert zero4(sm, b(LocalFunctional.integrate(QM)) + N1), r
     s, c, w = sm.slot_labels("Q")
     t, u, mu = tn.fresh(tn.SPINOR), tn.fresh(tn.SPINOR), tn.fresh(tn.LORENTZ)
-    QK = LocalFunctional.integrate(Density.monomial(F, I * tn.gammabar(mu, s, u) * tn.PL(u, t),
-                                                    Occurrence("Qbar", (s, c, w)), Occurrence("Q", (t, c, w), (mu,))))
+    QK = LocalFunctional.integrate(
+        Density.monomial(
+            F, I * tn.gammabar(mu, s, u) * tn.PL(u, t), Occurrence("Qbar", (s, c, w)), Occurrence("Q", (t, c, w), (mu,))
+        )
+    )
     NF_sum = Density(F)
     for r in ("G", "W", "B"):
         fac = sm.factors[r]
@@ -598,10 +714,16 @@ def test_b_table_entries(sm, brst):
             labels[k] = j
             gen = gen * tn.T(a[0], labels_bar[k], j)
         struct = gen * tn.gammabar(mu, s, u) * tn.PL(u, t)
-        QV = Density.monomial(F, struct, Occurrence("Qbar", tuple(labels_bar)), Occurrence("Q", tuple(labels)),
-                              Occurrence(r, (mu,) + a))
-        NF = Density.monomial(F, struct, Occurrence("Qbar", tuple(labels_bar)), Occurrence(f"gh_{r}", a, (mu,)),
-                              Occurrence("Q", tuple(labels)))
+        QV = Density.monomial(
+            F, struct, Occurrence("Qbar", tuple(labels_bar)), Occurrence("Q", tuple(labels)), Occurrence(r, (mu,) + a)
+        )
+        NF = Density.monomial(
+            F,
+            struct,
+            Occurrence("Qbar", tuple(labels_bar)),
+            Occurrence(f"gh_{r}", a, (mu,)),
+            Occurrence("Q", tuple(labels)),
+        )
         assert zero4(sm, b(LocalFunctional.integrate(QV)) + NF), r
         NF_sum = NF_sum + NF
     assert zero4(sm, b(QK) - NF_sum)
@@ -609,12 +731,15 @@ def test_b_table_entries(sm, brst):
 
 
 # ---------------------------------------------------------------------------------------------- another model
-TOY = {"name": "toy", "gauge": {"X": {"group": "SU(2)", "coupling": "gx"}, "Y": {"group": "U(1)", "coupling": "gy"}},
-       "fermions": {"P": {"chirality": "L", "X": "F", "Y": "1/3"}, "N": {"chirality": "R", "Y": "1/3"}},
-       "scalars": {"phi": {"complex": False, "X": "A"}},
-       "parameters": {"mphi": {}},
-       "potential": [{"coupling": "mphi", "bilinears": [["phi", "phi"]]}],
-       "gauge_fixing": {"kind": "linear_covariant", "xi": "1"}}
+TOY = {
+    "name": "toy",
+    "gauge": {"X": {"group": "SU(2)", "coupling": "gx"}, "Y": {"group": "U(1)", "coupling": "gy"}},
+    "fermions": {"P": {"chirality": "L", "X": "F", "Y": "1/3"}, "N": {"chirality": "R", "Y": "1/3"}},
+    "scalars": {"phi": {"complex": False, "X": "A"}},
+    "parameters": {"mphi": {}},
+    "potential": [{"coupling": "mphi", "bilinears": [["phi", "phi"]]}],
+    "gauge_fixing": {"kind": "linear_covariant", "xi": "1"},
+}
 
 
 def test_a_model_with_a_real_adjoint_scalar():
@@ -626,7 +751,10 @@ def test_a_model_with_a_real_adjoint_scalar():
     m = model_from_dict(TOY)
     toy, simp = BRST(m), m.simplifier()
     assert {p.field: (p.sign, p.side) for p in toy.pairs if p.field in ("phi", "P", "Pbar")} == {
-        "phi": (1, "left"), "P": (1, "left"), "Pbar": (-1, "left")}
+        "phi": (1, "left"),
+        "P": (1, "left"),
+        "Pbar": (-1, "left"),
+    }
     S0 = toy.action
     assert zero(m, toy.slavnov_taylor(S0) - toy.breaking)
     assert zero(m, S0 - S0.conjugate())
