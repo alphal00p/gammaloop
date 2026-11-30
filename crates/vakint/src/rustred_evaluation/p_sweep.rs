@@ -1,0 +1,846 @@
+//! The tangent-field sweep of the p requests
+//! ([`crate::RustRedPSweepSettings`]; `docs/p_integrals.md`, "The sweep").
+//!
+//! [`reduce_channels`] takes the folded channels of a batch with their exact
+//! inputs. A channel holds one spectator monomial, so its inputs are one
+//! weighted sum with coefficients in `Q(d)`; they are grouped by top
+//! presentation. One sweep serves all channels that have keys of one
+//! presentation, a right-hand side per channel. The result is a `PReduction`
+//! on the masters, as the tables return it, so the rendering and everything
+//! after it are shared. A sweep above the cost limit is written as a campaign
+//! package; a result found in the campaign directory is used instead of a run.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use rustred::algebra::{Coefficient, CoefficientContext, ExactAlgebraLimits};
+use rustred::family::IntegralKey;
+use rustred::propagator::PresentationId;
+use rustred::propagator::error::PError;
+use rustred::propagator::library::{PReduction, PTerm, PUncoveredPolicy};
+use rustred::propagator::sweep::{PSweepOptions, PSweepRequest};
+
+use super::p_integral::{
+    Channel, ChannelReducer, Checkpoints, FoldMode, FoldedInputs, channel_inputs, native_terminal,
+    reduce_inputs, reduction_error, render, request_options, with_stats,
+};
+use super::{MathSpan, RustRedEvaluationError};
+use crate::p_integral::ReducedPropagatorValue;
+use crate::p_integral::stages::{ReducedChannel, ReducedTerm, RustRedRequestStats};
+use crate::{RustRedPSweepPolicy, VakintError, VakintSettings};
+
+/// The estimate of a sweep that stays a package, as the caller sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PSweepCampaignUnit {
+    /// The package directory (`spec.json`, `demand.json`; the result goes to
+    /// `result.json`).
+    pub directory: PathBuf,
+    /// RustRed's digest of the demand.
+    pub digest: String,
+    pub loops: usize,
+    /// The family of the top presentation.
+    pub family: String,
+    pub right_hand_sides: usize,
+    pub keys: usize,
+    /// RustRed's estimate of the whole exact result. It is only a guide: it was
+    /// found 8 to 16 times too high at three loops and 3 to 4 times too low at
+    /// five (`docs/p_integrals.md`, "Measured cost").
+    pub estimated_core_seconds: u64,
+}
+
+/// The typed outcome of a p evaluation whose sweeps cost more than the limit
+/// ([`RustRedEvaluationError::PSweepCampaign`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PSweepCampaign {
+    /// [`crate::RustRedPSweepSettings::campaign_directory`].
+    pub directory: PathBuf,
+    /// The packages without a result.
+    pub units: Vec<PSweepCampaignUnit>,
+}
+
+impl PSweepCampaign {
+    /// The sum of the estimates, in core-hours.
+    pub fn estimated_core_hours(&self) -> f64 {
+        self.units
+            .iter()
+            .map(|unit| unit.estimated_core_seconds as f64 / 3600.0)
+            .sum()
+    }
+}
+
+impl fmt::Display for PSweepCampaign {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "the sweep of {} p-integral topologies was not run: {} package(s) without a result in {} \
+             (estimated {:.2} core-hours; run `rustred tangent-sweep --spec <package>/spec.json` on each, then \
+             repeat the evaluation)",
+            self.units.len(),
+            self.units.len(),
+            self.directory.display(),
+            self.estimated_core_hours(),
+        )?;
+        for unit in &self.units {
+            write!(
+                formatter,
+                "\n  {}: {}L {}, {} right-hand side(s), {} keys, {:.2} core-hours",
+                unit.directory.display(),
+                unit.loops,
+                unit.family,
+                unit.right_hand_sides,
+                unit.keys,
+                unit.estimated_core_seconds as f64 / 3600.0,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn invalid(detail: impl Into<String>) -> RustRedEvaluationError {
+    RustRedEvaluationError::InvalidMatchedFamily {
+        detail: format!("p-integral sweep: {}", detail.into()),
+    }
+}
+
+/// Whether the sweep is part of the route of these settings.
+pub(crate) fn active(settings: &VakintSettings) -> bool {
+    settings.rustred_p_sweep.policy != RustRedPSweepPolicy::Off
+}
+
+/// What the route identity of a capture records of the sweep: nothing when it
+/// is off (the keys stay as they were), its policy when it is on. The cost
+/// limit and the campaign directory change no value.
+pub(crate) fn route_line(settings: &VakintSettings) -> String {
+    if active(settings) {
+        format!(" sweep={:?}", settings.rustred_p_sweep.policy)
+    } else {
+        String::new()
+    }
+}
+
+/// The sweep needs the folded channels with their inputs exact in `d`: a
+/// diagnostic fold mode must not silently ignore the setting.
+pub(super) fn refuse_without_folding(
+    settings: &VakintSettings,
+    mode: &str,
+) -> Result<(), RustRedEvaluationError> {
+    if !active(settings) {
+        return Ok(());
+    }
+    Err(invalid(format!(
+        "{mode} keeps no folded channels with exact coefficients; rustred_p_sweep = {:?} needs the default fold",
+        settings.rustred_p_sweep.policy
+    )))
+}
+
+/// Integrals of one presentation with their coefficients.
+type Sum = Vec<(IntegralKey, Coefficient)>;
+
+/// A folded channel with its inputs, by top presentation.
+pub(super) struct SweepChannel {
+    pub(super) channel: Channel,
+    parts: BTreeMap<PresentationId, Sum>,
+    integrals: BTreeSet<String>,
+}
+
+impl SweepChannel {
+    pub(super) fn new(
+        channel: Channel,
+        inputs: Vec<(PresentationId, IntegralKey, Coefficient)>,
+        integrals: BTreeSet<String>,
+    ) -> Result<Self, RustRedEvaluationError> {
+        let mut parts = BTreeMap::<PresentationId, Sum>::new();
+        for (presentation, key, value) in inputs {
+            parts.entry(presentation).or_default().push((key, value));
+        }
+        Ok(Self {
+            channel,
+            parts,
+            integrals,
+        })
+    }
+
+    /// The number of inputs.
+    fn key_count(&self) -> usize {
+        self.parts.values().map(Vec::len).sum()
+    }
+
+    /// The inputs as text, for a checkpoint key.
+    pub(super) fn key_parts(&self) -> impl Iterator<Item = String> + '_ {
+        self.parts.iter().flat_map(|(presentation, sum)| {
+            sum.iter()
+                .map(move |(key, value)| format!("{} {:?} {}", presentation.0, key.powers(), value))
+        })
+    }
+
+    fn inputs(
+        &self,
+        presentations: &[PresentationId],
+    ) -> Vec<(PresentationId, IntegralKey, Coefficient)> {
+        presentations
+            .iter()
+            .flat_map(|presentation| {
+                self.parts[presentation]
+                    .iter()
+                    .map(|(key, value)| (*presentation, key.clone(), value.clone()))
+            })
+            .collect()
+    }
+}
+
+/// Whether the tables refuse a key that the sweep takes over.
+fn is_refusal(error: &VakintError) -> bool {
+    matches!(error, VakintError::RustRedEvaluation(error) if error.p_refusal().is_some())
+}
+
+/// The parts of a channel that the tables reduced and those they refused.
+struct Tables {
+    reductions: Vec<PReduction>,
+    refused: Vec<PresentationId>,
+}
+
+/// [`RustRedPSweepPolicy::WhenRefused`] for one channel: the tables reduce the
+/// channel; when they refuse, each presentation apart (the reduction is
+/// linear).
+fn try_tables(
+    strict: &ChannelReducer,
+    lenient: &ChannelReducer,
+    prepared: &SweepChannel,
+) -> Result<Tables, VakintError> {
+    let library = &strict.handle.library;
+    let mut tables = Tables {
+        reductions: Vec::new(),
+        refused: Vec::new(),
+    };
+    let supported = |presentation| library.sweep_supports(presentation).is_ok();
+    let mut covered = Vec::new();
+    for (&presentation, sum) in &prepared.parts {
+        let keys: Vec<IntegralKey> = sum.iter().map(|(key, _)| key.clone()).collect();
+        let certain = library
+            .sweep_refusal(presentation, &keys)
+            .map_err(|error| reduction_error(error, &prepared.integrals))?;
+        if certain.is_some() && supported(presentation) {
+            tables.refused.push(presentation);
+        } else {
+            covered.push(presentation);
+        }
+    }
+    if covered.is_empty() {
+        return Ok(tables);
+    }
+    let reduce = |reducer: &ChannelReducer, presentations: &[PresentationId]| {
+        reduce_inputs(
+            reducer,
+            &prepared.channel,
+            prepared.inputs(presentations),
+            &prepared.integrals,
+        )
+    };
+    match reduce(strict, &covered) {
+        Ok(reduction) => {
+            tables.reductions.push(reduction);
+            return Ok(tables);
+        }
+        // Not for the sweep: the coverage policy of the settings decides.
+        Err(error) if !is_refusal(&error) => {
+            if lenient.options.uncovered == PUncoveredPolicy::Reject {
+                return Err(error);
+            }
+        }
+        Err(_) => {}
+    }
+    for presentation in covered {
+        match reduce(strict, &[presentation]) {
+            Ok(reduction) => tables.reductions.push(reduction),
+            Err(error) if is_refusal(&error) && supported(presentation) => {
+                tables.refused.push(presentation);
+            }
+            Err(error) => {
+                if lenient.options.uncovered == PUncoveredPolicy::Reject {
+                    return Err(error);
+                }
+                tables.reductions.push(reduce(lenient, &[presentation])?);
+            }
+        }
+    }
+    Ok(tables)
+}
+
+/// One sweep: the sums of all channels with keys of one presentation.
+struct Unit {
+    loops: usize,
+    presentation: PresentationId,
+    /// The channel of each right-hand side.
+    channels: Vec<usize>,
+    sums: Vec<Sum>,
+    integrals: BTreeSet<String>,
+}
+
+impl Unit {
+    fn keys(&self) -> usize {
+        self.sums.iter().map(Vec::len).sum()
+    }
+}
+
+/// The reductions of folded channels with the sweep ([`reduce_channels`]):
+/// the route of `reduce_folded_channels` when it is [`active`]. The fold must
+/// be the coefficient fold; `epsilon_at_d` is `ε` at `d`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reduce_folded(
+    settings: &VakintSettings,
+    reducer: &ChannelReducer,
+    folded: BTreeMap<Channel, FoldedInputs>,
+    progress: Option<&super::monitor::CallerProgress>,
+    mode: FoldMode,
+    factored: bool,
+    checkpoints: Option<&Checkpoints>,
+    epsilon_at_d: &Coefficient,
+) -> Result<BTreeMap<(usize, symbolica::atom::Atom), Vec<ReducedPropagatorValue>>, VakintError> {
+    if mode != FoldMode::Coefficient {
+        refuse_without_folding(settings, "VAKINT_P_FOLD=basis")?;
+    }
+    let prepared = prepare(reducer, folded, epsilon_at_d)?;
+    // Level-1 checkpoints: a channel whose reduced value is stored is neither
+    // reduced nor part of a sweep. The policy is part of the key.
+    let keys: Vec<Option<String>> = prepared
+        .iter()
+        .map(|prepared| {
+            checkpoints.map(|c| {
+                c.key(
+                    "sweep-channel",
+                    &mut std::iter::once(format!(
+                        "{:?} {:?}",
+                        settings.rustred_p_sweep.policy, prepared.channel
+                    ))
+                    .chain(prepared.key_parts()),
+                )
+            })
+        })
+        .collect();
+    let resumed: Vec<_> = keys
+        .iter()
+        .map(|key| key.as_ref().and_then(|key| checkpoints?.load(key)))
+        .collect();
+    let pending: Vec<&SweepChannel> = prepared
+        .iter()
+        .zip(&resumed)
+        .filter_map(|(prepared, value)| value.is_none().then_some(prepared))
+        .collect();
+    let mut reductions = reduce_channels(settings, reducer, &pending, progress)?.into_iter();
+    let mut values = BTreeMap::<_, Vec<ReducedPropagatorValue>>::new();
+    for ((prepared, key), resumed) in prepared.into_iter().zip(keys).zip(resumed) {
+        let reduced = match resumed {
+            Some(value) => value,
+            None => {
+                let Some(reduction) = reductions.next().flatten() else {
+                    continue;
+                };
+                let rendering = std::time::Instant::now();
+                let reduced = render(reducer.handle, &reduction, reducer.epsilon)?;
+                with_stats(|stats| stats.render_seconds += rendering.elapsed().as_secs_f64());
+                if let (Some(c), Some(key)) = (checkpoints, &key) {
+                    c.store(key, &reduced);
+                }
+                reduced
+            }
+        };
+        if reduced.is_zero() {
+            continue;
+        }
+        let Channel {
+            loops,
+            head,
+            scale_power,
+            coefficient,
+        } = prepared.channel;
+        let value = if factored {
+            ReducedPropagatorValue {
+                scale_power,
+                reduced,
+                spectator: Some(coefficient),
+            }
+        } else {
+            ReducedPropagatorValue {
+                scale_power,
+                reduced: reduced * &coefficient,
+                spectator: None,
+            }
+        };
+        values.entry((loops, head)).or_default().push(value);
+    }
+    if let Some(progress) = progress {
+        progress.cohorts(1, 1);
+    }
+    Ok(values)
+}
+
+/// [`reduce_folded`] for the captured route (stage d): the reductions as
+/// RustRed returns them, with the request record of every channel that has
+/// inputs (`reduce_folded_channels_captured`).
+pub(super) fn reduce_folded_captured(
+    settings: &VakintSettings,
+    reducer: &ChannelReducer,
+    folded: BTreeMap<Channel, FoldedInputs>,
+    epsilon_at_d: &Coefficient,
+    stats: &mut Vec<RustRedRequestStats>,
+) -> Result<Vec<(Channel, ReducedChannel)>, VakintError> {
+    let prepared = prepare(reducer, folded, epsilon_at_d)?;
+    let clock = std::time::Instant::now();
+    let references: Vec<&SweepChannel> = prepared.iter().collect();
+    let reductions = reduce_channels(settings, reducer, &references, None)?;
+    // One sweep serves several channels: the seconds are those of the whole
+    // call, recorded with the first channel.
+    let mut seconds = clock.elapsed().as_secs_f64();
+    let mut reduced = Vec::with_capacity(prepared.len());
+    for (prepared, reduction) in prepared.into_iter().zip(reductions) {
+        let Some(reduction) = reduction else {
+            continue;
+        };
+        reduced.push(captured(
+            reducer,
+            prepared,
+            reduction,
+            std::mem::take(&mut seconds),
+            stats,
+        )?);
+    }
+    Ok(reduced)
+}
+
+/// The folded channels with their inputs.
+fn prepare(
+    reducer: &ChannelReducer,
+    folded: BTreeMap<Channel, FoldedInputs>,
+    epsilon_at_d: &Coefficient,
+) -> Result<Vec<SweepChannel>, VakintError> {
+    let context = reducer.handle.library.coefficient_context();
+    folded
+        .into_iter()
+        .map(
+            |(
+                channel,
+                FoldedInputs {
+                    by_basis,
+                    integrals,
+                },
+            )| {
+                let inputs = channel_inputs(
+                    context,
+                    by_basis,
+                    channel.loops,
+                    reducer.epsilon,
+                    epsilon_at_d,
+                    reducer.options.limits.exact_algebra,
+                )?;
+                Ok(SweepChannel::new(channel, inputs, integrals)?)
+            },
+        )
+        .collect()
+}
+
+/// The captured record of a swept (or table) reduction of one channel: the
+/// same fields and digest as a request of `reduce_folded_channels_captured`.
+fn captured(
+    reducer: &ChannelReducer,
+    prepared: SweepChannel,
+    reduction: PReduction,
+    seconds: f64,
+    stats: &mut Vec<RustRedRequestStats>,
+) -> Result<(Channel, ReducedChannel), VakintError> {
+    let handle = reducer.handle;
+    let digest = super::request_dump::p_output_digest(&handle.library, &reduction)["terms_blake3"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let input_pairs = prepared.key_count();
+    let SweepChannel {
+        channel, integrals, ..
+    } = prepared;
+    let PReduction {
+        terms,
+        nonzero_conditions,
+        statistics,
+        outside_certified,
+        relation_cache,
+        ..
+    } = reduction;
+    let terms = terms
+        .into_iter()
+        .map(|term| {
+            Ok(ReducedTerm {
+                terminal: native_terminal(handle, &term.basis)?,
+                tag: term.tag.exponents().to_vec(),
+                coefficient: term.coefficient,
+            })
+        })
+        .collect::<Result<Vec<_>, RustRedEvaluationError>>()?;
+    let work = statistics.work;
+    let progress = &statistics.progress;
+    stats.push(RustRedRequestStats {
+        context: 0,
+        loops: channel.loops,
+        scale_power: channel.scale_power,
+        input_pairs,
+        output_terms: terms.len(),
+        nonzero_conditions: nonzero_conditions.len(),
+        seconds,
+        digest: digest.clone(),
+        cache_hits: work.cache_hits(),
+        rule_applications: work.rule_applications(),
+        coalescing_additions: work.coalescing_additions(),
+        cached_integrals: work.cached_integrals(),
+        cached_coefficient_terms: work.cached_coefficient_terms(),
+        cached_coefficient_bytes: work.cached_coefficient_bytes(),
+        completed_phases: progress.completed_phases,
+        total_phases: progress.total_phases,
+        input_keys: progress.input_keys,
+        peak_frontier_keys: progress.peak_frontier_keys,
+        terminal_keys: progress.terminal_keys,
+        outside_certified: outside_certified.len(),
+        relation_shipped_hits: relation_cache.shipped_hits,
+        relation_cache_hits: relation_cache.cache_hits,
+        relation_misses: relation_cache.misses,
+        relation_inserts: relation_cache.inserts,
+    });
+    Ok((
+        channel,
+        ReducedChannel {
+            terms,
+            nonzero_conditions,
+            integrals,
+            digest,
+        },
+    ))
+}
+
+/// The reductions of `channels`, in their order; `None` for a channel without
+/// inputs.
+pub(super) fn reduce_channels(
+    settings: &VakintSettings,
+    reducer: &ChannelReducer,
+    channels: &[&SweepChannel],
+    progress: Option<&super::monitor::CallerProgress>,
+) -> Result<Vec<Option<PReduction>>, VakintError> {
+    let library = &reducer.handle.library;
+    let policy = settings.rustred_p_sweep.policy;
+    let mut options = request_options(settings);
+    options.uncovered = PUncoveredPolicy::Reject;
+    let strict = ChannelReducer {
+        handle: reducer.handle,
+        options,
+        step_cache: reducer.step_cache.clone(),
+        epsilon: reducer.epsilon,
+    };
+    let mut parts: Vec<Vec<PReduction>> = Vec::with_capacity(channels.len());
+    let mut units = BTreeMap::<(usize, PresentationId), Unit>::new();
+    for (index, prepared) in channels.iter().enumerate() {
+        if let Some(progress) = progress {
+            progress.cohorts(index, channels.len());
+        }
+        let Tables {
+            reductions,
+            refused,
+        } = match policy {
+            RustRedPSweepPolicy::Always => {
+                let (swept, covered): (Vec<_>, Vec<_>) = prepared
+                    .parts
+                    .keys()
+                    .copied()
+                    .partition(|&presentation| library.sweep_supports(presentation).is_ok());
+                Tables {
+                    reductions: if covered.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![reduce_inputs(
+                            reducer,
+                            &prepared.channel,
+                            prepared.inputs(&covered),
+                            &prepared.integrals,
+                        )?]
+                    },
+                    refused: swept,
+                }
+            }
+            _ => try_tables(&strict, reducer, prepared)?,
+        };
+        parts.push(reductions);
+        let loops = prepared.channel.loops;
+        for presentation in refused {
+            let unit = units.entry((loops, presentation)).or_insert_with(|| Unit {
+                loops,
+                presentation,
+                channels: Vec::new(),
+                sums: Vec::new(),
+                integrals: BTreeSet::new(),
+            });
+            unit.channels.push(index);
+            unit.sums.push(prepared.parts[&presentation].clone());
+            unit.integrals.extend(prepared.integrals.iter().cloned());
+        }
+    }
+    let units: Vec<Unit> = units.into_values().collect();
+    for (unit, reductions) in units.iter().zip(sweep_units(settings, reducer, &units)?) {
+        for (&channel, reduction) in unit.channels.iter().zip(reductions) {
+            parts[channel].push(reduction);
+        }
+    }
+    let context = library.coefficient_context();
+    let limits = reducer.options.limits.exact_algebra;
+    parts
+        .into_iter()
+        .map(|reductions| Ok(merge(context, reductions, limits)?))
+        .collect()
+}
+
+/// A sweep whose terminals need an arity that this build's RustRed does not
+/// compile runs for hours and then fails (a five-loop family has 20 slots, the
+/// default build stops at 16): refused by name, before anything runs.
+fn refuse_missing_arities(
+    loops: impl Iterator<Item = usize>,
+) -> Result<(), RustRedEvaluationError> {
+    let Some(loops) = loops.max() else {
+        return Ok(());
+    };
+    crate::p_integral::ensure_p_family_arities(loops)
+        .map_err(|message| invalid(format!("the sweep of {loops}-loop p-integrals: {message}")))
+}
+
+/// The sweeps of `units`: results of campaigns are read, the others run when
+/// they cost at most the limit. Nothing runs when a package has to be written.
+fn sweep_units(
+    settings: &VakintSettings,
+    reducer: &ChannelReducer,
+    units: &[Unit],
+) -> Result<Vec<Vec<PReduction>>, VakintError> {
+    let library = &reducer.handle.library;
+    let sweep = &settings.rustred_p_sweep;
+    refuse_missing_arities(units.iter().map(|unit| unit.loops))?;
+    let mut results: Vec<Option<Vec<PReduction>>> = Vec::with_capacity(units.len());
+    let mut campaign = Vec::new();
+    for unit in units {
+        let request = sweep_request(settings, unit);
+        let native = |error: PError| reduction_error(error, &unit.integrals);
+        let digest = library.sweep_digest(&request).map_err(native)?;
+        let directory = sweep
+            .campaign_directory
+            .as_deref()
+            .map(|root| root.join(package_name(library, unit, &digest)));
+        if let Some(directory) = directory.as_deref().filter(|path| path.is_dir())
+            && let Some(reductions) = library.sweep_read(&request, directory).map_err(native)?
+        {
+            with_stats(|stats| stats.sweep_results_read += 1);
+            results.push(Some(check(unit, reductions)?));
+            continue;
+        }
+        results.push(None);
+        let estimate = library.sweep_estimate(&request).map_err(native)?;
+        if estimate.core_hours <= sweep.cost_limit_core_hours && sweep.cost_limit_core_hours > 0.0 {
+            continue;
+        }
+        let Some(directory) = directory else {
+            return Err(invalid(format!(
+                "the sweep of the p-integrals {} costs an estimated {:.2} core-hours, above rustred_p_sweep's \
+                 limit of {:.2}, and there is no campaign_directory for its package",
+                super::p_integral::named_integrals(&unit.integrals),
+                estimate.core_hours,
+                sweep.cost_limit_core_hours,
+            ))
+            .into());
+        };
+        let package = write_package(reducer, unit, &request, &directory)?;
+        campaign.push(PSweepCampaignUnit {
+            directory: package.directory,
+            digest: package.digest,
+            loops: unit.loops,
+            family: family(reducer, unit),
+            right_hand_sides: unit.sums.len(),
+            keys: unit.keys(),
+            estimated_core_seconds: (package.estimate.core_hours * 3600.0).ceil() as u64,
+        });
+    }
+    if !campaign.is_empty() {
+        return Err(
+            RustRedEvaluationError::PSweepCampaign(Box::new(PSweepCampaign {
+                directory: sweep.campaign_directory.clone().unwrap_or_default(),
+                units: campaign,
+            }))
+            .into(),
+        );
+    }
+    units
+        .iter()
+        .zip(results)
+        .map(|(unit, result)| match result {
+            Some(result) => Ok(result),
+            None => run(settings, reducer, unit),
+        })
+        .collect()
+}
+
+fn family(reducer: &ChannelReducer, unit: &Unit) -> String {
+    reducer
+        .handle
+        .library
+        .presentation(unit.presentation)
+        .family
+        .name()
+        .to_owned()
+}
+
+fn sweep_request<'a>(settings: &VakintSettings, unit: &'a Unit) -> PSweepRequest<'a> {
+    PSweepRequest {
+        presentation: unit.presentation,
+        rhs: &unit.sums,
+        options: PSweepOptions {
+            workers: settings.n_cores,
+            certificate: true,
+            ..PSweepOptions::default()
+        },
+    }
+}
+
+/// `5L-<family>-<first 16 digits of the demand's digest>`.
+fn package_name(
+    library: &rustred::propagator::library::PLibrary,
+    unit: &Unit,
+    digest: &str,
+) -> String {
+    format!(
+        "{}L-{}-{}",
+        unit.loops,
+        library.presentation(unit.presentation).family.name(),
+        digest.get(..16).unwrap_or(digest)
+    )
+}
+
+/// Write RustRed's package and, beside it, what vakint knows of the demand
+/// (`vakint.json`: information only, nothing reads it back).
+fn write_package(
+    reducer: &ChannelReducer,
+    unit: &Unit,
+    request: &PSweepRequest<'_>,
+    directory: &Path,
+) -> Result<rustred::propagator::sweep::PSweepPackage, VakintError> {
+    let library = &reducer.handle.library;
+    let family = family(reducer, unit);
+    let package = library
+        .sweep_write(request, directory, &format!("{}L {family}", unit.loops))
+        .map_err(|error| reduction_error(error, &unit.integrals))?;
+    let record = serde_json::json!({
+        "schema": "vakint.p-sweep-demand.v1",
+        "digest": package.digest,
+        "library": library.identity(),
+        "loops": unit.loops,
+        "family": family,
+        "right_hand_sides": unit.sums.iter().map(Vec::len).collect::<Vec<_>>(),
+        "integrals": unit.integrals,
+        "estimated_core_hours": package.estimate.core_hours,
+    });
+    let path = directory.join("vakint.json");
+    serde_json::to_string_pretty(&record)
+        .map_err(std::io::Error::other)
+        .and_then(|text| std::fs::write(&path, text))
+        .map_err(|error| invalid(format!("{}: {error}", path.display())))?;
+    Ok(package)
+}
+
+/// Run one sweep inline.
+fn run(
+    settings: &VakintSettings,
+    reducer: &ChannelReducer,
+    unit: &Unit,
+) -> Result<Vec<PReduction>, VakintError> {
+    let started = std::time::Instant::now();
+    let reductions = {
+        let _math = MathSpan::new();
+        reducer
+            .handle
+            .library
+            .sweep_reduce(&sweep_request(settings, unit))
+            .map_err(|error| reduction_error(error, &unit.integrals))?
+    };
+    with_stats(|stats| {
+        stats.sweeps += 1;
+        stats.sweep_seconds += started.elapsed().as_secs_f64();
+    });
+    check(unit, reductions)
+}
+
+/// One reduction of the unit's loop count per right-hand side.
+fn check(unit: &Unit, reductions: Vec<PReduction>) -> Result<Vec<PReduction>, VakintError> {
+    if reductions.len() != unit.sums.len()
+        || reductions
+            .iter()
+            .any(|reduction| reduction.dimension != unit.loops as i64)
+    {
+        return Err(invalid(format!(
+            "{} reductions (dimensions {:?}) for {} right-hand sides of {} loops",
+            reductions.len(),
+            reductions
+                .iter()
+                .map(|reduction| reduction.dimension)
+                .collect::<Vec<_>>(),
+            unit.sums.len(),
+            unit.loops
+        ))
+        .into());
+    }
+    with_stats(|stats| {
+        stats.sweep_sums += unit.sums.len();
+        stats.sweep_keys += unit.keys();
+    });
+    Ok(reductions)
+}
+
+/// The sum of the parts of one channel, as one reduction: exact sums per
+/// basis element and tag, zeros dropped; the first part's statistics.
+fn merge(
+    context: &CoefficientContext,
+    reductions: Vec<PReduction>,
+    limits: ExactAlgebraLimits,
+) -> Result<Option<PReduction>, RustRedEvaluationError> {
+    let mut reductions = reductions.into_iter();
+    let Some(mut total) = reductions.next() else {
+        return Ok(None);
+    };
+    for reduction in reductions {
+        for PTerm {
+            basis,
+            tag,
+            coefficient,
+        } in reduction.terms
+        {
+            match total
+                .terms
+                .iter_mut()
+                .find(|term| term.basis == basis && term.tag == tag)
+            {
+                Some(term) => {
+                    term.coefficient = context
+                        .try_add(&term.coefficient, &coefficient, limits)
+                        .map_err(RustRedEvaluationError::from_native)?;
+                }
+                None => total.terms.push(PTerm {
+                    basis,
+                    tag,
+                    coefficient,
+                }),
+            }
+        }
+        for condition in reduction.nonzero_conditions {
+            if !total.nonzero_conditions.contains(&condition) {
+                total.nonzero_conditions.push(condition);
+            }
+        }
+        total.outside_certified.extend(reduction.outside_certified);
+    }
+    total.terms.retain(|term| !term.coefficient.is_zero());
+    total.outside_certified.sort();
+    total.outside_certified.dedup();
+    Ok(Some(total))
+}
+
+#[cfg(test)]
+#[path = "p_sweep_tests.rs"]
+mod tests;

@@ -65,6 +65,8 @@ mod p_reciprocal_tests;
 pub(crate) mod p_relations;
 pub mod p_route;
 pub(crate) mod p_shipped_cache;
+pub(crate) mod p_sweep;
+pub use p_sweep::{PSweepCampaign, PSweepCampaignUnit};
 #[cfg(test)]
 mod p_shipped_cache_tests;
 pub(crate) mod p_zero;
@@ -169,6 +171,19 @@ pub enum RustRedEvaluationError {
         error: Box<rustred::propagator::error::PError>,
         integrals: String,
         build: String,
+    },
+    /// The sweep of a p request ([`crate::RustRedPSweepSettings`]) costs more
+    /// than the limit: its packages are written and nothing was swept. The
+    /// call that finds their results in the same directory continues.
+    #[error("{0}")]
+    PSweepCampaign(Box<PSweepCampaign>),
+    /// The sweep of a p request failed: RustRed's error
+    /// ([`PError::Sweep`](rustred::propagator::error::PError::Sweep)), e.g. a
+    /// campaign result of another demand.
+    #[error("{error}, sweeping the p-integrals {integrals}")]
+    PSweep {
+        error: Box<rustred::propagator::error::PError>,
+        integrals: String,
     },
     #[error("RustRed application lock is poisoned")]
     CacheLockPoisoned,

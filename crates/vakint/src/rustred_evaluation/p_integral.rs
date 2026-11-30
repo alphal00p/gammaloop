@@ -324,7 +324,7 @@ struct ChannelInputs {
 const NAMED_INTEGRALS: usize = 8;
 
 /// The vakint integrals of a request, at most [`NAMED_INTEGRALS`], then a count.
-fn named_integrals(integrals: &BTreeSet<String>) -> String {
+pub(super) fn named_integrals(integrals: &BTreeSet<String>) -> String {
     let mut named = integrals
         .iter()
         .take(NAMED_INTEGRALS)
@@ -363,7 +363,10 @@ fn reproduction_build(arity: usize) -> String {
 /// as [`RustRedEvaluationError::PRefusal`] with the vakint integrals and the
 /// build the reproduction needs. Any other error maps as for the vacuum
 /// programs.
-fn reduction_error(error: PError, integrals: &BTreeSet<String>) -> RustRedEvaluationError {
+pub(super) fn reduction_error(
+    error: PError,
+    integrals: &BTreeSet<String>,
+) -> RustRedEvaluationError {
     match &error {
         PError::OutsideBox { key, .. }
         | PError::OutsideCertifiedSet { key, .. }
@@ -376,6 +379,10 @@ fn reduction_error(error: PError, integrals: &BTreeSet<String>) -> RustRedEvalua
                 build,
             }
         }
+        PError::Sweep(_) => RustRedEvaluationError::PSweep {
+            error: Box::new(error),
+            integrals: named_integrals(integrals),
+        },
         PError::Uncovered { .. } | PError::MissingOwner { .. } => {
             RustRedEvaluationError::Reduction {
                 detail: format!(
@@ -742,7 +749,7 @@ fn coefficient(
 /// of `ε` (`together`). An unknown master fails closed,
 /// and so does a nonzero condition that vanishes identically at
 /// `d = 4 - 2ε`.
-fn render(
+pub(super) fn render(
     handle: &PLibraryHandle,
     reduction: &PReduction,
     epsilon: Symbol,
@@ -1632,11 +1639,11 @@ fn lower_channel(
 }
 
 /// What [`reduce_channel`] needs of the batch.
-struct ChannelReducer<'h> {
-    handle: &'h PLibraryHandle,
-    options: PRequestOptions,
-    step_cache: Option<Arc<OrderedStepCache>>,
-    epsilon: Symbol,
+pub(super) struct ChannelReducer<'h> {
+    pub(super) handle: &'h PLibraryHandle,
+    pub(super) options: PRequestOptions,
+    pub(super) step_cache: Option<Arc<OrderedStepCache>>,
+    pub(super) epsilon: Symbol,
 }
 
 /// Reduce the lowered `inputs` of one channel onto the masters, without the
@@ -1752,6 +1759,16 @@ fn reduce_requests_with(
             stats.memo_hits,
             fold_mode()
         );
+        if stats.sweeps + stats.sweep_results_read > 0 {
+            eprintln!(
+                "vakint-p-sweep sweeps={} results_read={} sums={} keys={} seconds={:.6}",
+                stats.sweeps,
+                stats.sweep_results_read,
+                stats.sweep_sums,
+                stats.sweep_keys,
+                stats.sweep_seconds
+            );
+        }
     }
     Ok(values)
 }
@@ -1820,6 +1837,13 @@ pub(crate) struct PReduceStats {
     pub lowered: usize,
     pub folded: usize,
     pub keys: usize,
+    /// Sweeps run inline, read from campaign results, their right-hand sides,
+    /// their keys and their wall seconds ([`super::p_sweep`]).
+    pub sweeps: usize,
+    pub sweep_results_read: usize,
+    pub sweep_sums: usize,
+    pub sweep_keys: usize,
+    pub sweep_seconds: f64,
     /// How the keys were served, by kind (vk5l WP4, three kinds).
     pub dispatch: super::p_relations::PDispatchCounters,
 }
@@ -1856,7 +1880,7 @@ pub(crate) fn last_stats() -> PReduceStats {
     STATS.with(|stats| stats.borrow().clone())
 }
 
-fn with_stats(update: impl FnOnce(&mut PReduceStats)) {
+pub(super) fn with_stats(update: impl FnOnce(&mut PReduceStats)) {
     STATS.with(|stats| update(&mut stats.borrow_mut()));
 }
 
@@ -1868,6 +1892,7 @@ pub(crate) fn reduce_requests_unfolded(
     progress: Option<&super::monitor::CallerProgress>,
     factored: bool,
 ) -> Result<BTreeMap<(usize, Atom), Vec<ReducedPropagatorValue>>, VakintError> {
+    super::p_sweep::refuse_without_folding(settings, "VAKINT_P_FOLD=off")?;
     with_stats(|stats| *stats = PReduceStats::default());
     let started = std::time::Instant::now();
     let handle = vakint.p_library()?;
@@ -2204,7 +2229,7 @@ pub(crate) fn rustred_channel_inputs(
 /// sends them: [`coefficient_inputs`] (timed into the statistics, with the
 /// pair count and the key dump), then the zero values dropped and every key
 /// built ([`key_inputs`]).
-fn channel_inputs(
+pub(super) fn channel_inputs(
     context: &CoefficientContext,
     by_basis: BTreeMap<Atom, BTreeMap<(PresentationId, Vec<i64>), Rational>>,
     loops: usize,
@@ -2488,6 +2513,18 @@ pub(crate) fn reduce_folded_channels(
             settings.epsilon_symbol
         ),
     );
+    if super::p_sweep::active(settings) {
+        return super::p_sweep::reduce_folded(
+            settings,
+            &reducer,
+            folded,
+            progress,
+            mode,
+            factored,
+            checkpoints.as_ref(),
+            &epsilon_at_d,
+        );
+    }
     if mode == FoldMode::Coefficient && (FoldMode::channel_replay() || checkpoints.is_some()) {
         let mut prepared = Vec::new();
         for (
@@ -2853,7 +2890,7 @@ pub(crate) fn reduce_folded_channels(
 
 /// One library reduction of `inputs` for `channel` (the checks of
 /// [`reduce_channel`]), timed into the statistics.
-fn reduce_inputs(
+pub(super) fn reduce_inputs(
     reducer: &ChannelReducer,
     channel: &Channel,
     inputs: Vec<(PresentationId, IntegralKey, Coefficient)>,
@@ -3043,6 +3080,15 @@ pub(crate) fn reduce_folded_channels_captured(
     let context = handle.library.coefficient_context();
     let exact = reducer.options.limits.exact_algebra;
     let epsilon_at_d = epsilon_at_d(context, handle, exact)?;
+    if super::p_sweep::active(settings) {
+        return super::p_sweep::reduce_folded_captured(
+            settings,
+            &reducer,
+            folded,
+            &epsilon_at_d,
+            stats,
+        );
+    }
     let mut reduced = Vec::with_capacity(folded.len());
     for (
         channel,
