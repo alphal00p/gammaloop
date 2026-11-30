@@ -21,13 +21,20 @@ use idenso::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use symbolica::atom::{Atom, AtomCore, Symbol};
+use symbolica::{
+    atom::{Atom, AtomCore, Symbol},
+    domains::atom::AtomField,
+    poly::series::Series,
+};
 
 use crate::{
     model::Model,
     numerator::symbolica_ext::NumeratorAtomExt,
     utils::GS,
-    uv::{UVOrchestrator, UVgenerationSettings, approx::integrated::Integrated},
+    uv::{
+        UVOrchestrator, UVgenerationSettings,
+        approx::integrated::{Integrated, series_guarded},
+    },
 };
 
 /// Lorentz and Dirac scheme of the UV forest. `Conventional` is the behaviour
@@ -329,29 +336,73 @@ impl LorentzCtx {
             LorentzKind::Conventional => vec![GS.dim],
         }
     }
+
+    /// The Laurent series in `epsilon` of an integrated value to `depth`,
+    /// behind the truncation guard over [`Self::scalar_dimensions`]: a scalar
+    /// `d` is rewritten as `4 - 2 epsilon` first, and any scalar dimension
+    /// symbol left after that is refused (`DimensionAtTruncation`).
+    pub(crate) fn epsilon_series(
+        &self,
+        integrated: &Atom,
+        depth: usize,
+    ) -> eyre::Result<Series<AtomField>> {
+        series_guarded(integrated, depth, &self.scalar_dimensions())
+    }
 }
 
-/// The admission of a non-conventional scheme at an entry point of the forest
-/// (`UVOrchestrator::renormalization_part` and `parametric_integrands`). The
-/// conventional scheme is admitted unchanged.
-pub(crate) fn admit_entry(
-    settings: &UVgenerationSettings,
-    model: &Model,
-    orchestrator: UVOrchestrator,
-    entry: &'static str,
-) -> Result<(), LorentzError> {
-    if settings.lorentz_scheme.is_conventional() {
-        return Ok(());
+/// An entry point of the forest at which a Lorentz scheme is admitted
+/// ([`UvLorentzScheme::admit`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ForestEntry {
+    /// `UVOrchestrator::renormalization_part` (the four-dimensional
+    /// renormalization part: `renormalize`, amplitude generation,
+    /// `AmplitudeGraph::renormalization_part`).
+    RenormalizationPart,
+    /// `UVOrchestrator::parametric_integrands` (three-dimensional final
+    /// integrands).
+    ParametricIntegrands,
+}
+
+impl ForestEntry {
+    fn name(self) -> &'static str {
+        match self {
+            Self::RenormalizationPart => "renormalization_part",
+            Self::ParametricIntegrands => "parametric_integrands",
+        }
     }
-    if entry != "renormalization_part" {
-        return Err(LorentzError::UnsupportedOrchestrator(format!(
-            "{entry} (three-dimensional final integrands)"
-        )));
+}
+
+impl UvLorentzScheme {
+    /// The admission of this scheme at an entry point of the forest. The
+    /// conventional scheme is admitted at once, before the model is looked
+    /// at. A non-conventional scheme is admitted only at the hedge-poset
+    /// renormalization part, and only once its kernel exists
+    /// ([`LorentzCtx::new`]).
+    pub(crate) fn admit(
+        &self,
+        entry: ForestEntry,
+        orchestrator: UVOrchestrator,
+        settings: &UVgenerationSettings,
+        model: &Model,
+    ) -> Result<(), LorentzError> {
+        if self.is_conventional() {
+            return Ok(());
+        }
+        match entry {
+            ForestEntry::RenormalizationPart => {}
+            ForestEntry::ParametricIntegrands => {
+                return Err(LorentzError::UnsupportedOrchestrator(format!(
+                    "{} (three-dimensional final integrands)",
+                    entry.name()
+                )));
+            }
+        }
+        if orchestrator != UVOrchestrator::HedgePoset {
+            return Err(LorentzError::UnsupportedOrchestrator(format!(
+                "{} with orchestrator {orchestrator}",
+                entry.name()
+            )));
+        }
+        LorentzCtx::new(settings, model).map(|_| ())
     }
-    if orchestrator != UVOrchestrator::HedgePoset {
-        return Err(LorentzError::UnsupportedOrchestrator(format!(
-            "orchestrator {orchestrator}"
-        )));
-    }
-    LorentzCtx::new(settings, model).map(|_| ())
 }

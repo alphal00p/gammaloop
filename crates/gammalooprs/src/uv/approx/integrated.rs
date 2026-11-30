@@ -119,8 +119,13 @@ fn series(expr: &Atom, depth: usize) -> Result<Series<AtomField>> {
 }
 
 /// [`series`] whose truncation guard refuses every scalar symbol of
-/// `dimensions` (the Lorentz scheme's [`LorentzCtx::scalar_dimensions`]).
-fn series_guarded(expr: &Atom, depth: usize, dimensions: &[Symbol]) -> Result<Series<AtomField>> {
+/// `dimensions` (the Lorentz scheme's [`LorentzCtx::scalar_dimensions`];
+/// the forest reaches it through [`LorentzCtx::epsilon_series`]).
+pub(crate) fn series_guarded(
+    expr: &Atom,
+    depth: usize,
+    dimensions: &[Symbol],
+) -> Result<Series<AtomField>> {
     let expr = Integrated::regulated_for_expansion_guarded(
         expr,
         GS.dim_epsilon,
@@ -220,7 +225,7 @@ impl Rooted for IntegratedCts {
 
 /// The tensor and Dirac algebra of the Lorentz scheme
 /// ([`LorentzCtx::pre_integration_algebra`]), then dot products.
-fn simplify(integrand: &Atom, algebra: &AlgebraSettings) -> Result<Atom> {
+pub(crate) fn simplify(integrand: &Atom, algebra: &AlgebraSettings) -> Result<Atom> {
     let cooking = CookSettings::indices()
         .with_mode(CookMode::ReversibleEncoding)
         .with_representation_payloads(true, true);
@@ -289,19 +294,16 @@ impl Integrated<'_> {
                 let expansion_depth =
                     usize::try_from(self.vakint_settings.number_of_terms_in_epsilon_expansion)
                         .wrap_err("Vakint epsilon expansion depth must be nonnegative")?;
-                let expanded = series_guarded(
-                    &integrated,
-                    expansion_depth.max(n_loops + 1),
-                    &lorentz.scalar_dimensions(),
-                )?
-                .map_coeff(|coefficient| {
-                    marker.apply(
-                        UvOperation::Series,
-                        marker_current.subgraph(),
-                        marker_given.subgraph(),
-                        coefficient,
-                    )
-                });
+                let expanded = lorentz
+                    .epsilon_series(&integrated, expansion_depth.max(n_loops + 1))?
+                    .map_coeff(|coefficient| {
+                        marker.apply(
+                            UvOperation::Series,
+                            marker_current.subgraph(),
+                            marker_given.subgraph(),
+                            coefficient,
+                        )
+                    });
                 let expansion = expanded.map_coeff(|coefficient| {
                     marker.apply(
                         UvOperation::Truncate,

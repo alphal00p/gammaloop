@@ -256,7 +256,7 @@ fn local_cooking() -> CookSettings {
 /// factorization, with the local algebra of the Lorentz scheme
 /// ([`LorentzCtx::local_algebra`]: gamma-matrix and epsilon-tensor
 /// simplification in the conventional scheme).
-fn contract_to_dots(expression: &Atom, algebra: &AlgebraSettings) -> Result<Atom> {
+pub(crate) fn contract_to_dots(expression: &Atom, algebra: &AlgebraSettings) -> Result<Atom> {
     let cooking = local_cooking();
     let contracted = SymbolicTensor::infer_indexed(cooking.try_cook(expression.as_view())?)?
         .simplify_algebra(algebra)?;

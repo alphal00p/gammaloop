@@ -633,7 +633,7 @@ pub struct UVgenerationSettings {
     /// Vakint backend configuration for integrated ultraviolet counterterms.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub vakint: VakintSettings,
-    /// Lorentz and Dirac scheme of the forest; see [`UvLorentzScheme`].
+    /// Lorentz and Dirac scheme of the UV forest: `conventional` (default) or `bmhv`.
     #[serde(skip_serializing_if = "IsDefault::is_default")]
     pub lorentz_scheme: UvLorentzScheme,
 }

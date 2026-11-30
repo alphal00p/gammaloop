@@ -27,6 +27,8 @@ use feynkit_generator::{
 use idenso::{
     CookMode, CookSettings,
     color::ColorSimplifySettings,
+    dirac::GammaSimplifySettings,
+    representations::Bispinor,
     tensor::{AlgebraSettings, SymbolicTensor},
 };
 use linnet::half_edge::subgraph::{SuBitGraph, SubSetOps};
@@ -47,6 +49,7 @@ use crate::{
     graph::{Graph, feynman_graph::FeynmanGraph, parse::IntoFinalizedRuntimeGraph},
     initialisation::test_initialise,
     model::Model,
+    numerator::aind::Aind,
     processes::AmplitudeGraph,
     settings::global::OrientationPattern,
     utils::{GS, load_generic_model},
@@ -55,7 +58,10 @@ use crate::{
         UVOrchestrator, UVgenerationSettings, UvLorentzScheme,
         approx::{
             CutStructure, OrientationProjection,
-            integrated::{scalar_dimension, scalar_dimension_in},
+            integrated::{
+                Integrated, scalar_dimension, scalar_dimension_in, simplify as integrated_simplify,
+            },
+            local_4d::contract_to_dots,
         },
         lorentz::LorentzCtx,
         rstar::{CountertermCache, RStarPlan},
@@ -703,6 +709,270 @@ fn lorentz_scheme_serialisation() -> Result<()> {
     assert_ne!(
         serde_json::to_string(&bmhv_settings())?,
         serde_json::to_string(&pole_part_rustred())?
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// BEGIN ALGEBRA SITES (the base form of this section emits its fixture)
+//
+// The algebra of the three kernel sites on inputs that tell the settings
+// apart: a repeated gamma pair and a closed trace (gamma algebra on or off),
+// two orders of an open Dirac word (canonical against repeated-pair chain
+// ordering) and contracted Levi-Civita pairs (epsilon contraction on or off).
+// The graph pins above do not see these settings (no graph in them separates
+// them after the integration). The expected values are the outputs of the base
+// commit's own site functions (`contract_to_dots`, `simplify` and
+// `reduce_integrated_numerator` of `e6c0a7a86`, made `pub(crate)` for the
+// emission only) on the same inputs; `algebra_site_inputs_separate_the_settings`
+// shows that each input set is sensitive to the setting it is there for.
+// ---------------------------------------------------------------------------
+
+fn algebra_site_inputs() -> Vec<(&'static str, Atom)> {
+    let mink_d = Minkowski {}.new_rep(GS.dim);
+    let mink_4 = Minkowski {}.new_rep(4);
+    let spin = Bispinor {}.new_rep(4);
+    let index = |n: u16| Atom::from(Aind::Hedge(n, 1));
+    let port = |n: u16| spin.to_symbolic([index(n)]);
+    let gamma = |left: u16, right: u16, slot: &Atom| {
+        function!(idenso::dirac::AGS.gamma, port(left), port(right), slot)
+    };
+    let momentum = |edge: usize, slot: &Atom| function!(GS.emr_mom, edge, slot);
+    let epsilon = |slots: [&Atom; 4]| idenso::epsilon::epsilon(slots);
+    let d = |n: u16| mink_d.to_symbolic([index(n)]);
+    let four = |n: u16| mink_4.to_symbolic([index(n)]);
+
+    // gamma^mu Q7-slash gamma_mu between open ports 1 and 2.
+    let sandwich =
+        gamma(1, 11, &d(20)) * gamma(11, 12, &d(21)) * gamma(12, 2, &d(20)) * momentum(7, &d(21));
+    // Tr(Q1-slash Q2-slash Q3-slash Q4-slash).
+    let trace = gamma(13, 14, &d(22))
+        * gamma(14, 15, &d(23))
+        * gamma(15, 16, &d(24))
+        * gamma(16, 13, &d(25))
+        * momentum(1, &d(22))
+        * momentum(2, &d(23))
+        * momentum(3, &d(24))
+        * momentum(4, &d(25));
+    // Open words Q1-slash Q2-slash and Q2-slash Q1-slash, and a word of three.
+    let word_12 =
+        gamma(1, 17, &d(26)) * gamma(17, 2, &d(27)) * momentum(1, &d(26)) * momentum(2, &d(27));
+    let word_21 =
+        gamma(1, 18, &d(28)) * gamma(18, 2, &d(29)) * momentum(2, &d(28)) * momentum(1, &d(29));
+    let word_312 = gamma(1, 19, &d(30))
+        * gamma(19, 31, &d(32))
+        * gamma(31, 2, &d(33))
+        * momentum(3, &d(30))
+        * momentum(1, &d(32))
+        * momentum(2, &d(33));
+    // eps(mu, nu, rho, sigma) eps(mu, nu, rho, tau) Q1^sigma Q2^tau, four-dimensional slots.
+    let epsilon_pair = epsilon([&four(40), &four(41), &four(42), &four(43)])
+        * epsilon([&four(40), &four(41), &four(42), &four(44)])
+        * momentum(1, &four(43))
+        * momentum(2, &four(44));
+    // eps(Q1, Q2, Q3, mu) eps(Q1, Q2, Q4, mu), four-dimensional slots.
+    let epsilon_vectors = epsilon([&four(45), &four(46), &four(47), &four(48)])
+        * epsilon([&four(49), &four(50), &four(51), &four(48)])
+        * momentum(1, &four(45))
+        * momentum(2, &four(46))
+        * momentum(3, &four(47))
+        * momentum(1, &four(49))
+        * momentum(2, &four(50))
+        * momentum(4, &four(51));
+    vec![
+        ("dirac_sandwich", sandwich),
+        ("dirac_trace", trace),
+        ("dirac_word_12", word_12),
+        ("dirac_word_21", word_21),
+        ("dirac_word_312", word_312),
+        ("epsilon_pair", epsilon_pair),
+        ("epsilon_vectors", epsilon_vectors),
+    ]
+}
+
+fn conventional_ctx() -> Result<LorentzCtx> {
+    let model = load_generic_model("scalars");
+    Ok(LorentzCtx::new(&UVgenerationSettings::default(), &model)?)
+}
+
+/// The local Taylor step's contraction (`contract_to_dots`, also the algebra of `t`).
+fn local_site(expression: &Atom) -> Result<Atom> {
+    contract_to_dots(expression, &conventional_ctx()?.local_algebra())
+}
+
+/// The algebra before the vacuum integration (`simplify` in `Integrated::run`).
+fn pre_integration_site(expression: &Atom) -> Result<Atom> {
+    integrated_simplify(expression, &conventional_ctx()?.pre_integration_algebra())
+}
+
+/// The algebra after the vacuum integration.
+fn after_integration_site(expression: &Atom) -> Result<Atom> {
+    conventional_ctx()?.after_integration(expression.clone())
+}
+
+fn algebra_site_outputs() -> Result<Vec<(String, Atom)>> {
+    let mut outputs = Vec::new();
+    for (name, input) in algebra_site_inputs() {
+        outputs.push((format!("local/{name}"), local_site(&input)?));
+        outputs.push((
+            format!("pre_integration/{name}"),
+            pre_integration_site(&input)?,
+        ));
+        outputs.push((
+            format!("after_integration/{name}"),
+            after_integration_site(&input)?,
+        ));
+    }
+    Ok(outputs)
+}
+
+#[test]
+fn pinned_algebra_sites() -> Result<()> {
+    test_initialise()?;
+    let outputs = algebra_site_outputs()?;
+    check_or_emit(
+        "algebra_sites",
+        outputs
+            .iter()
+            .map(|(name, atom)| (name.as_str(), Pinned::Atom(atom.clone())))
+            .collect(),
+    )
+}
+
+// END ALGEBRA SITES
+
+/// Each setting the conventional arms fix is visible on the inputs of
+/// `pinned_algebra_sites`: replacing it by its alternative changes at least
+/// one canonical output of the site it belongs to, so a change of the
+/// conventional local or integration algebra cannot pass that pin.
+#[test]
+fn algebra_site_inputs_separate_the_settings() -> Result<()> {
+    test_initialise()?;
+    let ctx = conventional_ctx()?;
+    let inputs = algebra_site_inputs();
+    let local = ctx.local_algebra();
+    let integration = ctx.pre_integration_algebra();
+    type Site = fn(&Atom, &AlgebraSettings) -> Result<Atom>;
+    let local_site: Site = |x, algebra| contract_to_dots(x, algebra);
+    let pre_site: Site = |x, algebra| integrated_simplify(x, algebra);
+    let after_site: Site = |x, algebra| Integrated::reduce_integrated_numerator_with(x, algebra);
+    let alternatives: Vec<(&str, Site, &AlgebraSettings, AlgebraSettings)> = vec![
+        (
+            "local, gamma: None",
+            local_site,
+            &local,
+            AlgebraSettings {
+                gamma: None,
+                ..local.clone()
+            },
+        ),
+        (
+            "local, epsilon: false",
+            local_site,
+            &local,
+            AlgebraSettings {
+                epsilon: false,
+                ..local.clone()
+            },
+        ),
+        (
+            "local, gamma: canonical",
+            local_site,
+            &local,
+            AlgebraSettings {
+                gamma: Some(GammaSimplifySettings::canonical()),
+                ..local.clone()
+            },
+        ),
+    ];
+    let mut alternatives = alternatives;
+    for (site_name, site) in [
+        ("pre-integration", pre_site),
+        ("after-integration", after_site),
+    ] {
+        for (what, alternative) in [
+            (
+                "gamma: default",
+                AlgebraSettings {
+                    gamma: Some(GammaSimplifySettings::default()),
+                    ..integration.clone()
+                },
+            ),
+            (
+                "gamma: None",
+                AlgebraSettings {
+                    gamma: None,
+                    ..integration.clone()
+                },
+            ),
+            (
+                "epsilon: false",
+                AlgebraSettings {
+                    epsilon: false,
+                    ..integration.clone()
+                },
+            ),
+        ] {
+            let label: &'static str = Box::leak(format!("{site_name}, {what}").into_boxed_str());
+            alternatives.push((label, site, &integration, alternative));
+        }
+    }
+    let mut blind = Vec::new();
+    for (label, site, conventional, alternative) in &alternatives {
+        let mut separating = Vec::new();
+        for (name, input) in &inputs {
+            let expected = canonical_string(&site(input, conventional)?)?;
+            // An output the canonical form cannot read (for instance an
+            // uncontracted Levi-Civita pair) differs too.
+            let changed = match site(input, alternative).and_then(|value| canonical_string(&value))
+            {
+                Ok(text) => text,
+                Err(error) => format!("error: {error}"),
+            };
+            if expected != changed {
+                separating.push(*name);
+            }
+        }
+        println!("{label}: separated by {separating:?}");
+        if separating.is_empty() {
+            blind.push(*label);
+        }
+    }
+    assert!(
+        blind.is_empty(),
+        "no input separates these alternatives from the conventional algebra: {blind:?}"
+    );
+    Ok(())
+}
+
+/// The truncation guard of the forest's final epsilon series takes the
+/// scheme's dimension symbols: under the conventional scheme a scalar `d` is
+/// rewritten as `4 - 2 epsilon` before the expansion, so no `d` is left in
+/// any coefficient.
+#[test]
+fn epsilon_series_guards_the_scheme_dimensions() -> Result<()> {
+    test_initialise()?;
+    let ctx = conventional_ctx()?;
+    let epsilon = Atom::var(GS.dim_epsilon);
+    let value = Atom::var(GS.dim) / &epsilon + Atom::var(GS.dim).pow(2);
+    let laurent = |value: &Atom| -> Result<Atom> {
+        let mut sum = Atom::Zero;
+        for (power, coefficient) in ctx.epsilon_series(value, 2)?.terms() {
+            sum += coefficient * Atom::var(GS.dim_epsilon).pow(power);
+        }
+        Ok(sum.expand())
+    };
+    let expanded = laurent(&value)?;
+    assert!(
+        !expanded.contains_symbol(GS.dim),
+        "a scalar d reached the coefficients: {expanded}"
+    );
+    let expected = (Atom::num(4) - Atom::num(2) * &epsilon) / &epsilon
+        + (Atom::num(4) - Atom::num(2) * &epsilon).pow(2);
+    let expected = laurent(&expected)?;
+    assert!(
+        (&expanded - &expected).expand().is_zero(),
+        "{expanded} != {expected}"
     );
     Ok(())
 }
