@@ -1,6 +1,19 @@
-use std::{env, fs, process::Command};
+use std::env;
+use std::fs;
+#[cfg(unix)]
+use std::iter;
+#[cfg(unix)]
+use std::os::unix::fs::{self as unix_fs, PermissionsExt};
+#[cfg(unix)]
+use std::path::PathBuf;
+use std::process::Command;
+
+#[cfg(unix)]
+use serde_json::{self, Value};
 
 use super::SiteBuilder;
+#[cfg(unix)]
+use super::{BuildChannel, BuildRequest, RustdocCacheMode};
 
 #[test]
 fn provenance_uses_the_documented_checkout_and_explicit_overrides() {
@@ -200,20 +213,20 @@ fn provenance_uses_the_documented_checkout_and_explicit_overrides() {
 #[test]
 #[cfg(unix)]
 fn each_build_captures_one_revision_before_rendering() {
-    use std::os::unix::{fs::PermissionsExt, fs::symlink};
-
-    use super::{BuildChannel, BuildRequest, RustdocCacheMode};
-
     const CASE: &str = "ALPHAL00P_DOCS_BUILD_PROVENANCE_TEST_ROOT";
+    const EXPORTER: &str = "ALPHAL00P_DOCS_BUILD_PROVENANCE_TEST_EXPORTER";
     let Ok(root) = env::var(CASE) else {
         let temporary = tempfile::tempdir().unwrap();
         let checkout = SiteBuilder::discover().unwrap();
+        // Keep the private executable alive for both builds. The exporter reads
+        // the fixture checkout at runtime, so catalog validation still runs there.
+        let exporter = checkout.catalog_exporter().unwrap();
         let root = temporary.path().join("checkout");
         fs::create_dir(&root).unwrap();
-        for entry in fs::read_dir(checkout.root).unwrap() {
+        for entry in fs::read_dir(&checkout.root).unwrap() {
             let entry = entry.unwrap();
             if !matches!(entry.file_name().to_str(), Some(".git" | ".jj" | "target")) {
-                symlink(entry.path(), root.join(entry.file_name())).unwrap();
+                unix_fs::symlink(entry.path(), root.join(entry.file_name())).unwrap();
             }
         }
         fs::create_dir(root.join(".jj")).unwrap();
@@ -253,7 +266,7 @@ esac
         fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
         let inherited_path = env::var_os("PATH").unwrap();
         let path =
-            env::join_paths(std::iter::once(bin).chain(env::split_paths(&inherited_path))).unwrap();
+            env::join_paths(iter::once(bin).chain(env::split_paths(&inherited_path))).unwrap();
         let mut command = Command::new(env::current_exe().unwrap());
         command
             .args([
@@ -262,6 +275,7 @@ esac
                 "--nocapture",
             ])
             .env(CASE, &root)
+            .env(EXPORTER, &exporter)
             .env("PATH", path);
         for variable in [
             "ALPHAL00P_DOCS_GIT_COMMIT",
@@ -277,6 +291,7 @@ esac
 
     let mut builder = SiteBuilder::discover().unwrap();
     builder.root = root.into();
+    builder.prebuilt_catalog_exporter = Some(PathBuf::from(env::var_os(EXPORTER).unwrap()));
     for (commit, timestamp) in [
         ("1111111111111111111111111111111111111111", 123),
         ("2222222222222222222222222222222222222222", 456),
@@ -295,7 +310,7 @@ esac
                 dependency_output: None,
             })
             .unwrap();
-        let metadata: serde_json::Value = serde_json::from_slice(
+        let metadata: Value = serde_json::from_slice(
             &fs::read(output.join("products/linnet/latest/snapshot.json")).unwrap(),
         )
         .unwrap();

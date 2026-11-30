@@ -302,45 +302,148 @@ fn public_kurvst_pattern_endpoints_behave() {
         .unwrap();
 }
 
-/// The Linnest public behaviour fixture, rendered once and shared by the SVG
-/// probes below. Compiling it also runs its own Typst assertions.
-fn linnest_public_svg() -> String {
+/// Import or include each behavior module as it was used in the combined
+/// fixture. Contextual assertions run when Typst lays out the resulting content.
+fn compile_linnest_behavior(name: &str, driver: &str, modules: &[(&str, &str)]) {
+    let (base, renderer) = staged(modules);
+    let source = format!("#set page(width: auto, height: auto, margin: 0pt)\n{driver}");
+    let svg = render(&base, &renderer, name, &source);
+    public_linnest_fixture_assertions_hold(&svg);
+}
+
+const ANNOTATION_PLACEMENT: (&str, &str) = (
+    "annotation-placement-behavior.typ",
+    include_str!("resources/annotation-placement-behavior.typ"),
+);
+
+fn check_curved_arrows(probe: &str) {
     let fixture = (
-        "linnest-public-behavior.typ",
-        include_str!("resources/linnest-public-behavior.typ"),
+        "curved-arrow-behavior.typ",
+        include_str!("resources/curved-arrow-behavior.typ"),
     );
-    let (base, renderer) = staged(&[
-        MAP_STYLE,
-        (
-            "curved-arrow-behavior.typ",
-            include_str!("resources/curved-arrow-behavior.typ"),
-        ),
-        (
+    let (base, renderer) = staged(&[MAP_STYLE, ANNOTATION_PLACEMENT]);
+    let svg = render_mode(&base, &renderer, fixture, "all", probe);
+    public_linnest_fixture_assertions_hold(&svg);
+}
+
+#[test]
+fn public_linnest_curved_arrow_paths() {
+    check_curved_arrows("paths");
+}
+
+#[test]
+fn public_linnest_curved_arrow_native_geometry() {
+    check_curved_arrows("native-geometry");
+}
+
+#[test]
+fn public_linnest_curved_arrow_shaft_contacts() {
+    check_curved_arrows("shaft-contacts");
+}
+
+#[test]
+fn public_linnest_curved_arrow_shaft_rendering() {
+    check_curved_arrows("shaft-rendering");
+}
+
+#[test]
+fn public_linnest_curved_arrow_labels() {
+    check_curved_arrows("labels");
+}
+
+#[test]
+fn public_linnest_curved_arrow_drawings() {
+    check_curved_arrows("drawings");
+}
+
+#[test]
+fn public_linnest_curved_arrow_painted_footprints() {
+    check_curved_arrows("painted-footprints");
+}
+
+macro_rules! label_placement_probe {
+    ($test:ident, $index:literal) => {
+        #[test]
+        fn $test() {
+            check_curved_arrows(concat!("label-placement-", $index));
+        }
+    };
+}
+
+label_placement_probe!(public_linnest_labels_identity, 0);
+label_placement_probe!(public_linnest_labels_rotated_translated, 1);
+label_placement_probe!(public_linnest_labels_reflected_scaled, 2);
+label_placement_probe!(public_linnest_labels_sheared, 3);
+label_placement_probe!(public_linnest_labels_rotated_out_of_plane, 4);
+
+#[test]
+fn public_linnest_weighted_cut_behavior() {
+    compile_linnest_behavior(
+        "weighted-cut-probe.typ",
+        r#"#import "weighted-cut-behavior.typ": weighted-cut-behavior
+#weighted-cut-behavior"#,
+        &[(
             "weighted-cut-behavior.typ",
             include_str!("resources/weighted-cut-behavior.typ"),
-        ),
-        (
+        )],
+    );
+}
+
+#[test]
+fn public_linnest_named_map_behavior() {
+    compile_linnest_behavior(
+        "named-map-probe.typ",
+        r#"#import "named-map-behavior.typ""#,
+        &[(
             "named-map-behavior.typ",
             include_str!("resources/named-map-behavior.typ"),
-        ),
-        (
+        )],
+    );
+}
+
+#[test]
+fn public_linnest_identity_target_behavior() {
+    compile_linnest_behavior(
+        "identity-target-probe.typ",
+        r#"#include "identity-target-behavior.typ""#,
+        &[(
             "identity-target-behavior.typ",
             include_str!("resources/identity-target-behavior.typ"),
-        ),
-        (
+        )],
+    );
+}
+
+#[test]
+fn public_linnest_cetz_bounds_behavior() {
+    compile_linnest_behavior(
+        "cetz-bounds-probe.typ",
+        r#"#include "cetz-bounds-behavior.typ""#,
+        &[(
             "cetz-bounds-behavior.typ",
             include_str!("resources/cetz-bounds-behavior.typ"),
-        ),
-        (
+        )],
+    );
+}
+
+#[test]
+fn public_linnest_marker_geometry_behavior() {
+    compile_linnest_behavior(
+        "marker-geometry-probe.typ",
+        r#"#include "marker-geometry-behavior.typ""#,
+        &[(
             "marker-geometry-behavior.typ",
             include_str!("resources/marker-geometry-behavior.typ"),
-        ),
-        (
-            "annotation-placement-behavior.typ",
-            include_str!("resources/annotation-placement-behavior.typ"),
-        ),
-    ]);
-    render(&base, &renderer, fixture.0, fixture.1)
+        )],
+    );
+}
+
+#[test]
+fn public_linnest_annotation_placement_behavior() {
+    compile_linnest_behavior(
+        "annotation-placement-probe.typ",
+        r#"#import "annotation-placement-behavior.typ""#,
+        &[ANNOTATION_PLACEMENT],
+    );
 }
 
 fn public_linnest_fixture_assertions_hold(svg: &str) {
@@ -540,7 +643,14 @@ fn public_linnest_overlays_follow_the_unit(svg: &str) {
 
 #[test]
 fn public_linnest_svg_behavior_probes() {
-    let svg = linnest_public_svg();
+    // The shared SVG also runs the fixture's inline Typst assertions.
+    let (base, renderer) = staged(&[MAP_STYLE]);
+    let svg = render(
+        &base,
+        &renderer,
+        "linnest-public-behavior.typ",
+        include_str!("resources/linnest-public-behavior.typ"),
+    );
     public_linnest_fixture_assertions_hold(&svg);
     public_linnest_endpoint_anchor_distances_stay_local(&svg);
     public_linnest_arrow_shafts_and_crossing_gaps(&svg);

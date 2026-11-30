@@ -184,22 +184,27 @@ threads-required = 8
 filter = "package(gammaloop-integration-tests) and binary(=test_feyngen) and test(/^(test_generate_amplitude_1l_sm_jets|test_vacuum_amplitude_generation_full_sm_(two_loop|three_loop_filtered))$/)"
 threads-required = 8
 
-# Nextest chooses the first matching reservation, so these precede the
-# generic slow-module rule.
+# Keep the existing reservation for the quartic outside the fast lane.
 [[profile.default.overrides]]
-filter = "binary(=test_runs) and test(/^scalar_3l_cross_section_inspects::slow::quartic_energy_numerators::/)"
+filter = "binary(=test_runs) and test(=scalar_3l_cross_section_inspects::slow::quartic_energy_numerators::scalar_3l_cross_section_gl16_quartic_energy_inspects_match::q7_quartic)"
 threads-required = 4
 
+# Fast-lane scalar inspections, including quartics, fit in two slots.
+# This reservation precedes the generic slow-module rule.
 [[profile.default.overrides]]
 filter = "binary(=test_runs) and test(/^scalar_3l_cross_section_inspects::/)"
 threads-required = 2
 
 # Integration workers and evaluator-heavy fixtures retain their existing budgets.
 
-# Full-site documentation tests pass within the existing deadline alone, but
-# concurrent catalog generation and rendering can exhaust that deadline.
+# The provenance builds share a catalog executable and each renders a product.
 [[profile.default.overrides]]
-filter = "package(alphal00p-docs-builder) and (test(=provenance_tests::each_build_captures_one_revision_before_rendering) or test(=tests::every_product_orients_rust_to_native_rustdoc_and_keeps_legacy_redirects))"
+filter = "package(alphal00p-docs-builder) and test(=provenance_tests::each_build_captures_one_revision_before_rendering)"
+threads-required = 4
+
+# Concurrent catalog generation and Rustdoc builds can exhaust the deadline.
+[[profile.default.overrides]]
+filter = "package(alphal00p-docs-builder) and test(=tests::every_product_orients_rust_to_native_rustdoc_and_keeps_legacy_redirects)"
 threads-required = "num-test-threads"
 
 # Slow symbolic workloads may allocate large evaluators or use the worker's
@@ -224,11 +229,11 @@ test-group = "integration"
 filter = "test(/(^|::)epem_a_ddx_nlo_is_alpha_s_over_pi_times_lo_in_all_local_uv_routes$/) or test(/(^|::)epem_a_ttx_msbar_nlo_matches_the_published_inclusive_ratio_in_all_local_uv_routes$/) or test(/(^|::)gamma_star_ddx_msbar_nlo_matches_the_published_graph_cross_sections$/) or test(/(^|::)gamma_star_ttx_msbar_nlo_matches_the_published_absolute_cross_sections$/) or test(=test_integrated_uv_cts::scalar_bubble_integrated) or test(=sunrise_scalar_1_uv) or test(=dotted_sunrise_uv) or test(=thermal_sunrise_uv)"
 threads-required = 10
 
-# The combined SVG probes share one compile. Bound the total number of
-# concurrent Typst renderer children across this binary.
+# Run independent public behavior fixtures concurrently while bounding the
+# number of Typst renderer children across the binary.
 [[profile.default.overrides]]
 filter = "package(clinnet) and binary(=public_typst_behavior)"
-test-group = "memory-intensive"
+test-group = "public-typst"
 
 # Inclusive OS scale scans are a full-main workload; reserve a worker.
 [[profile.default.overrides]]
@@ -488,6 +493,7 @@ store-success-output = true
 large-memory-worker = { max-threads = 1 }
 integration = { max-threads = 2 }
 memory-intensive = { max-threads = 2 }
+public-typst = { max-threads = 12 }
 flaky = { max-threads = 1 }
 symbolica-singleton = { max-threads = 1 }
 gammalooprs-diagnostics = { max-threads = 1 }

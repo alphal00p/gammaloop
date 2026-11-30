@@ -673,6 +673,8 @@ struct LeadingDeveloperTitle {
 pub struct SiteBuilder {
     root: PathBuf,
     rendered_svgs: OnceLock<Arc<TempDir>>,
+    #[cfg(test)]
+    prebuilt_catalog_exporter: Option<PathBuf>,
     documented_commit: Option<String>,
     documented_timestamp: Option<u64>,
     watching: bool,
@@ -764,6 +766,8 @@ impl SiteBuilder {
         Ok(Self {
             root,
             rendered_svgs: OnceLock::new(),
+            #[cfg(test)]
+            prebuilt_catalog_exporter: None,
             documented_commit: None,
             documented_timestamp: None,
             watching: false,
@@ -2803,8 +2807,18 @@ impl SiteBuilder {
             }
         };
         // Execute a private copy: another Cargo may replace the shared binary meanwhile.
-        let exporter = self.catalog_exporter()?;
-        let mut command = Command::new(&exporter);
+        #[cfg(test)]
+        let prebuilt = self.prebuilt_catalog_exporter.as_deref();
+        #[cfg(not(test))]
+        let prebuilt: Option<&Path> = None;
+        let private_exporter;
+        let exporter = if let Some(prebuilt) = prebuilt {
+            prebuilt
+        } else {
+            private_exporter = self.catalog_exporter()?;
+            private_exporter.as_ref()
+        };
+        let mut command = Command::new(exporter);
         command.current_dir(&self.root).args([
             "--product",
             &product.id,
