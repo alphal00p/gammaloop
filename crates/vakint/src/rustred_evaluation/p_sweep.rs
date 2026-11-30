@@ -15,6 +15,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use rustred::algebra::{Coefficient, CoefficientContext, ExactAlgebraLimits};
+use symbolica::atom::AtomCore;
 use rustred::family::IntegralKey;
 use rustred::propagator::PresentationId;
 use rustred::propagator::error::PError;
@@ -137,11 +138,18 @@ pub(super) fn refuse_without_folding(
 /// Integrals of one presentation with their coefficients.
 type Sum = Vec<(IntegralKey, Coefficient)>;
 
+/// The canonical order of right-hand sides: the context's canonical text
+/// (empty within one context), then the channel's loops, head, scale power and
+/// spectator by canonical text, the same in every process whatever the order
+/// in which symbols were registered.
+pub(super) type RhsOrder = (String, usize, String, i64, String);
+
 /// A folded channel with its inputs, by top presentation.
 pub(super) struct SweepChannel {
     pub(super) channel: Channel,
     parts: BTreeMap<PresentationId, Sum>,
     integrals: BTreeSet<String>,
+    order: RhsOrder,
 }
 
 impl SweepChannel {
@@ -154,10 +162,18 @@ impl SweepChannel {
         for (presentation, key, value) in inputs {
             parts.entry(presentation).or_default().push((key, value));
         }
+        let order = (
+            String::new(),
+            channel.loops,
+            channel.head.to_canonical_string(),
+            channel.scale_power,
+            channel.coefficient.to_canonical_string(),
+        );
         Ok(Self {
             channel,
             parts,
             integrals,
+            order,
         })
     }
 
@@ -579,7 +595,10 @@ pub(super) fn reduce_channels(
             unit.integrals.extend(prepared.integrals.iter().cloned());
         }
     }
-    let units: Vec<Unit> = units.into_values().collect();
+    let mut units: Vec<Unit> = units.into_values().collect();
+    for unit in &mut units {
+        canonical_rhs(unit, channels);
+    }
     for (unit, reductions) in units.iter().zip(sweep_units(settings, reducer, &units)?) {
         for (&channel, reduction) in unit.channels.iter().zip(reductions) {
             parts[channel].push(reduction);
@@ -591,6 +610,25 @@ pub(super) fn reduce_channels(
         .into_iter()
         .map(|reductions| Ok(merge(context, reductions, limits)?))
         .collect()
+}
+
+/// The right-hand sides of a unit in the canonical order of their channels
+/// ([`RhsOrder`]): the demand, and so its digest, do not depend on the order of
+/// the channel map (symbol registration order). The results follow
+/// `unit.channels`, so they go back to their channels.
+fn canonical_rhs(unit: &mut Unit, channels: &[&SweepChannel]) {
+    let mut order: Vec<usize> = (0..unit.channels.len()).collect();
+    order.sort_by(|&a, &b| {
+        channels[unit.channels[a]]
+            .order
+            .cmp(&channels[unit.channels[b]].order)
+    });
+    unit.channels = order.iter().map(|&index| unit.channels[index]).collect();
+    let mut sums: Vec<Option<Sum>> = std::mem::take(&mut unit.sums).into_iter().map(Some).collect();
+    unit.sums = order
+        .iter()
+        .map(|&index| sums[index].take().expect("each right-hand side once"))
+        .collect();
 }
 
 /// A sweep whose terminals need an arity that this build's RustRed does not

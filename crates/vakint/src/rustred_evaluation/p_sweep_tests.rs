@@ -166,6 +166,44 @@ fn a_sweep_above_the_limit_without_a_directory_is_an_error() {
     );
 }
 
+/// The demand of one channel's package, as its sums of (powers, coefficient).
+fn package_sums(outcome: &PSweepCampaign) -> Vec<Vec<(Vec<i64>, String)>> {
+    assert_eq!(outcome.units.len(), 1, "{outcome}");
+    let demand: rustred::propagator::sweep::SweepDemand = serde_json::from_slice(
+        &std::fs::read(outcome.units[0].directory.join("demand.json")).unwrap(),
+    )
+    .unwrap();
+    demand.sums.into_iter().map(|sum| sum.terms).collect()
+}
+
+/// The right-hand sides of a unit are in the canonical order of their
+/// channels, whatever the order of the channel map (it follows the order in
+/// which symbols were registered): a demand, and so its digest and its
+/// package, are the same in every process.
+#[test]
+fn right_hand_sides_are_in_the_canonical_order_of_their_channels() {
+    // Registered in the reverse order of their names.
+    let _ = parse("p1canonicalzzz + p1canonicalaaa");
+    let engine = Vakint::new().unwrap();
+    let corner = "topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))";
+    let dotted = "topo(P3L_LA(p(1),2,1,1,1,1,1,1,1))";
+    let package = |input: &str| {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = settings(RustRedPSweepPolicy::Always, 0.0, Some(directory.path()));
+        package_sums(&campaign(
+            engine.evaluate(&settings, parse(input).as_view()).unwrap_err(),
+        ))
+    };
+    let first = package(&format!("p1canonicalaaa*{dotted}"));
+    let second = package(&format!("p1canonicalzzz*{corner}"));
+    for input in [
+        format!("p1canonicalzzz*{corner} + p1canonicalaaa*{dotted}"),
+        format!("p1canonicalaaa*{dotted} + p1canonicalzzz*{corner}"),
+    ] {
+        assert_eq!(package(&input), [first[0].clone(), second[0].clone()], "{input}");
+    }
+}
+
 /// The two fold modes without exact folded channels refuse the setting.
 #[test]
 fn diagnostic_fold_modes_refuse_the_sweep() {
