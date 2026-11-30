@@ -690,8 +690,9 @@ def test_v2_text_does_not_depend_on_the_process_history():
     env = dict(os.environ, PYTHONPATH=str(package))
     store = str(DATA / "sm_one_family_store.json.gz")
     runs = [
-        subprocess.Popen([sys.executable, "-c", _HISTORY, store, history], cwd=package, env=env, text=True,
-                         stdout=subprocess.PIPE)
+        subprocess.Popen(
+            [sys.executable, "-c", _HISTORY, store, history], cwd=package, env=env, text=True, stdout=subprocess.PIPE
+        )
         for history in ("fresh", "tree first")
     ]
     digests = [run.communicate()[0].strip().splitlines()[-1] for run in runs]

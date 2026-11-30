@@ -39,8 +39,15 @@ from hepkit_renorm.store import EVANESCENT_TAG, OrderStore, Role, StoreEntry, tr
 
 I = tn.I
 EPS = S("test_output::eps")
-HAND_PARAMS = {"gs": ("coupling", "G"), "gw": ("coupling", "W"), "gp": ("coupling", "B"), "yu": ("param", "y_u"),
-               "yd": ("param", "y_d"), "ye": ("param", "y_e"), "lam": ("param", "lambda")}
+HAND_PARAMS = {
+    "gs": ("coupling", "G"),
+    "gw": ("coupling", "W"),
+    "gp": ("coupling", "B"),
+    "yu": ("param", "y_u"),
+    "yd": ("param", "y_d"),
+    "ye": ("param", "y_e"),
+    "lam": ("param", "lambda"),
+}
 
 
 # ---------------------------------------------------------------------------------------------- fixtures
@@ -95,8 +102,12 @@ class UfoConverter:
         self.sm, self.legs, self.params = sm, legs, params
         self.f_exchanged = f_exchanged
         fac = sm.factors[colour_factor]
-        self.spaces = {"lorentz": tn.LORENTZ, "spinor": tn.SPINOR, "adj": fac.adjoint_space(),
-                       "fund": fac.rep_space("F")}
+        self.spaces = {
+            "lorentz": tn.LORENTZ,
+            "spinor": tn.SPINOR,
+            "adj": fac.adjoint_space(),
+            "fund": fac.rep_space("F"),
+        }
         self.colour_factor = colour_factor
 
     def leg_label(self, k: int, space: str) -> Expression:
@@ -113,10 +124,10 @@ class UfoConverter:
         """The package expression of a UFO string (markers apply to the product term they stand in)."""
         e = ufo_expression(text).expand()
         out = Expression.num(0)
-        for term in (list(e) if e.get_type() == AtomType.Add else [e]):
+        for term in list(e) if e.get_type() == AtomType.Add else [e]:
             bar, hat = set(), set()
             kept = Expression.num(1)
-            for fa in (list(term) if term.get_type() == AtomType.Mul else [term]):
+            for fa in list(term) if term.get_type() == AtomType.Mul else [term]:
                 if fa.get_type() == AtomType.Fn and fa.get_name().startswith("bmhv::"):
                     (bar if _short(fa) == "bar" else hat).add(next(iter(fa)).to_canonical_string())
                 else:
@@ -219,8 +230,11 @@ def json_rule_expression(sm, rule: dict, couplings: dict, lorentz: dict, conv: U
 
 
 def ufo_params(sm, rmap: ReverseMap) -> dict[str, Expression]:
-    out = {name: rmap.symbol(sm, name) for name, (kind, _) in rmap.parameters.items()
-           if kind in ("coupling", "parameter", "gauge_parameter")}
+    out = {
+        name: rmap.symbol(sm, name)
+        for name, (kind, _) in rmap.parameters.items()
+        if kind in ("coupling", "parameter", "gauge_parameter")
+    }
     out.update({"eps": EPS, "eta": EVANESCENT_TAG, "pi": Expression.PI, _short(Expression.PI): Expression.PI})
     return out
 
@@ -250,15 +264,21 @@ def fraction_value(ev, expr: Expression, pol, kin) -> int:
     """Value of a rational function of momenta (numerator / denominator evaluated separately)."""
     e = expr.together()
     num, den = Expression.num(1), Expression.num(1)
-    for fa in (list(e) if e.get_type() == AtomType.Mul else [e]):
-        if fa.get_type() == AtomType.Pow and list(fa)[1].get_type() == AtomType.Num and \
-                int(list(fa)[1].to_canonical_string()) < 0:
+    for fa in list(e) if e.get_type() == AtomType.Mul else [e]:
+        if (
+            fa.get_type() == AtomType.Pow
+            and list(fa)[1].get_type() == AtomType.Num
+            and int(list(fa)[1].to_canonical_string()) < 0
+        ):
             den = den * next(iter(fa)) ** (-int(list(fa)[1].to_canonical_string()))
         else:
             num = num * fa
     F = ev.F
-    return ev.value(num.expand(), pol, kin.momenta, kin.params) * F.inv(
-        ev.value(den.expand(), pol, kin.momenta, kin.params)) % F.p
+    return (
+        ev.value(num.expand(), pol, kin.momenta, kin.params)
+        * F.inv(ev.value(den.expand(), pol, kin.momenta, kin.params))
+        % F.p
+    )
 
 
 def by_name(items):
@@ -353,13 +373,15 @@ def test_tree_rules_equal_package_rules(sm, written, ev, field):
 
 def test_tree_rules_negative_control(sm, written, ev, field):
     """The comparison sees a sign error in one rule and a transposed colour generator."""
-    flipped = _compare_with_package(sm, written, ev, field,
-                                    mutate=lambda v, e: -e if v["name"] == "S0_G_Q1_Q1bar" else e)
+    flipped = _compare_with_package(
+        sm, written, ev, field, mutate=lambda v, e: -e if v["name"] == "S0_G_Q1_Q1bar" else e
+    )
     assert flipped == ["S0_G_Q1_Q1bar"]
     a, b, c = S("ca_", "cb_", "cc_")
 
     def transpose(v, e):
         return e.replace(tn.T(a, b, c), tn.T(a, c, b))
+
     wrong = _compare_with_package(sm, written, ev, field, mutate=transpose)
     assert "S0_G_Q1_Q1bar" in wrong and all("Q" in n or "U" in n or "D" in n for n in wrong)
 
@@ -421,10 +443,12 @@ def test_propagators(sm, written, hand, brst, ev, field):
         prop = package[(x, y)]
         lx, ly = prop.labels
         ends = {1: ly, 2: lx} if not rec.reversed else {1: lx, 2: ly}
-        legs = [type("L", (), {"field": y if not rec.reversed else x, "labels": ends[1]})(),
-                type("L", (), {"field": x if not rec.reversed else y, "labels": ends[2]})()]
+        legs = [
+            type("L", (), {"field": y if not rec.reversed else x, "labels": ends[1]})(),
+            type("L", (), {"field": x if not rec.reversed else y, "labels": ends[2]})(),
+        ]
         conv = UfoConverter(sm, legs, params)
-        mine = (conv.convert(p["numerator"]) / conv.convert(p["denominator"]))
+        mine = conv.convert(p["numerator"]) / conv.convert(p["denominator"])
         deltas = Expression.num(1)
         for la, lb, sl in zip(lx, ly, sm.fields[x].slots):
             if sl.space.kind not in ("lorentz", "spinor"):
@@ -453,26 +477,46 @@ def test_propagators(sm, written, hand, brst, ev, field):
 # (hand incoming, hand outgoing, number of one-loop 1PI diagrams) for component tuples of SCRATCHPAD/model/parts
 # (ENUMERATION.md: g0_VV, g0_VVV, g0_FF, g0_FFS, g0_ghost_sources, g1_cFF, g1_cFFV, g1_cSS_cSSV, g1_ccRF).
 ENUMERATED = [
-    (["G", "G"], [], 7), (["W1", "W1"], [], 13), (["W1", "W2"], [], 6), (["B", "B"], [], 11),
-    (["W1", "W2", "W3"], [], 18), (["W1", "W1", "W2"], [], 0),
-    (["Q1"], ["Q1"], 7), (["Q2"], ["Q1"], 0), (["U"], ["Q1", "H2"], 8), (["U"], ["Q1", "H1"], 0),
-    (["rhoG", "ghG"], [], 1), (["ghG", "Q1"], ["RQ1"], 1), (["ghG", "Q2"], ["RQ1"], 0),
-    (["ghG", "Q1"], ["Q1"], 9), (["ghG", "Q1", "G"], ["Q1"], 21),
-    (["ghW1", "H2"], ["H1"], 3), (["ghW1", "H1"], ["H1"], 0),
+    (["G", "G"], [], 7),
+    (["W1", "W1"], [], 13),
+    (["W1", "W2"], [], 6),
+    (["B", "B"], [], 11),
+    (["W1", "W2", "W3"], [], 18),
+    (["W1", "W1", "W2"], [], 0),
+    (["Q1"], ["Q1"], 7),
+    (["Q2"], ["Q1"], 0),
+    (["U"], ["Q1", "H2"], 8),
+    (["U"], ["Q1", "H1"], 0),
+    (["rhoG", "ghG"], [], 1),
+    (["ghG", "Q1"], ["RQ1"], 1),
+    (["ghG", "Q2"], ["RQ1"], 0),
+    (["ghG", "Q1"], ["Q1"], 9),
+    (["ghG", "Q1", "G"], ["Q1"], 21),
+    (["ghW1", "H2"], ["H1"], 3),
+    (["ghW1", "H1"], ["H1"], 0),
     (["ghG", "ghG", "Q1"], ["RQ1"], 4),
 ]
 
 
 def generate(model, inc, out, n_breaking, n_sources, source_pdgs):
     """One-loop 1PI diagrams with the options of SCRATCHPAD/model/enumerate_diagrams.py."""
+
     def no_internal_sources(graph, _n):
         nodes = graph.nodes()
         for u, v, _d, pdg in graph.edges():
             if abs(int(str(pdg))) in source_pdgs and int(str(nodes[u][1])) == 0 and int(str(nodes[v][1])) == 0:
                 return False
         return True
-    kw = {"loops": 1, "coupling_orders": {"DELTA": n_breaking, "SRC": n_sources}, "max_vertices": len(inc) + len(out),
-              "self_energy": None, "tadpoles": None, "zero_snails": None, "progress": None}
+
+    kw = {
+        "loops": 1,
+        "coupling_orders": {"DELTA": n_breaking, "SRC": n_sources},
+        "max_vertices": len(inc) + len(out),
+        "self_energy": None,
+        "tadpoles": None,
+        "zero_snails": None,
+        "progress": None,
+    }
     if n_sources:
         kw["filter"] = no_internal_sources
     return model.process(inc, out).generate_diagrams(**kw)
@@ -483,8 +527,7 @@ def test_diagram_sets_equal_hand_model(sm, written, hand, hk):
     the enumeration of the report."""
     ours_model, hand_model = written.load(), hk.Model.from_json(json.dumps(hand))
     rmap = written.reverse_map
-    by_package = {(r.field, r.components[0][1] if r.components else None): name
-                  for name, r in rmap.particles.items()}
+    by_package = {(r.field, r.components[0][1] if r.components else None): name for name, r in rmap.particles.items()}
     hand_rules = {r["name"]: r["particles"] for r in hand["vertex_rules"]}
     hand_src = {abs(p["pdg_code"]) for p in hand["particles"] if hand_particle(p["name"])[0].startswith("src_")}
     our_src = {abs(r.pdg_code) for r in rmap.particles.values() if sm.fields[r.field].is_source}
@@ -506,8 +549,9 @@ def test_diagram_sets_equal_hand_model(sm, written, hand, hk):
         theirs = generate(hand_model, inc, out, n_breaking, n_sources, hand_src)
         ours = generate(ours_model, *mine, n_breaking, n_sources, our_src)
         assert len(theirs) == len(ours) == count, (inc, out)
-        assert Counter(key(dg, lambda n: hand_rules[n], hand_particle) for dg in theirs) == \
-            Counter(key(dg, lambda n: rmap.vertex(n).particles, ours_of) for dg in ours), (inc, out)
+        assert Counter(key(dg, lambda n: hand_rules[n], hand_particle) for dg in theirs) == Counter(
+            key(dg, lambda n: rmap.vertex(n).particles, ours_of) for dg in ours
+        ), (inc, out)
 
 
 # ---------------------------------------------------------------------------------------------- counterterms
@@ -521,10 +565,15 @@ def ct_store(sm, brst):
     gs = sm.coupling("G")
     c1 = gs**2 * Expression.num(5) / 3 / (16 * Expression.PI**2)
     c0 = gs**2 * EVANESCENT_TAG / 7
-    singular = StoreEntry("dS1", 1, Role.CT_SINGULAR, {
-        -1: LocalFunctional.integrate(k_g.scale(c1 * tn.d)), 0: LocalFunctional.integrate(k_g.scale(c0))})
-    finite = StoreEntry("DS1", 1, Role.CT_FINITE, {
-        0: LocalFunctional.integrate(k_g.physical(sm.simplifier()).scale(gs**2 / 11))})
+    singular = StoreEntry(
+        "dS1",
+        1,
+        Role.CT_SINGULAR,
+        {-1: LocalFunctional.integrate(k_g.scale(c1 * tn.d)), 0: LocalFunctional.integrate(k_g.scale(c0))},
+    )
+    finite = StoreEntry(
+        "DS1", 1, Role.CT_FINITE, {0: LocalFunctional.integrate(k_g.physical(sm.simplifier()).scale(gs**2 / 11))}
+    )
     # vanishes at d = 6 only: the zero test must not drop it (it fingerprints in D = 4, 6 and 8)
     at_six = StoreEntry("dS1d", 1, Role.CT_SINGULAR, {0: LocalFunctional.integrate(k_g.scale(gs**2 * (tn.d - 6) / 13))})
     store = tree_store(sm, brst)
@@ -546,7 +595,8 @@ def test_counterterm_encoding(sm, ct_written, ct_store):
     assert sorted(int(k) for k in lau) == [0, 1]  # (d - 6) = -2 - 2 eps
     rules = [v for v in d["vertex_rules"] if v["operator"] in ("dS1", "DS1")]
     assert {(v["operator"], tuple(v["particles"])) for v in rules} == {
-        (op, ("G",) * n) for op in ("dS1", "DS1") for n in (2, 3, 4)}
+        (op, ("G",) * n) for op in ("dS1", "DS1") for n in (2, 3, 4)
+    }
     couplings = by_name(d["couplings"])
     for v in rules:
         rec = ct_written.reverse_map.vertex(v["name"])
@@ -607,11 +657,14 @@ def test_counterterm_model_loads_and_generates(ct_written, hk):
     bound 1: unbounded two-point chains crash the generator, scout bug B9); the one-loop gluon self-energy without
     counterterm insertions is unchanged."""
     m = hk.Model.from_json(ct_written.json_string())
-    tree = m.process(["G"], ["G"]).generate_diagrams(loops=0, coupling_orders={"CT": 1, "DELTA": 0, "SRC": 0},
-                                                       max_vertices=1, maximum_bridges=None, progress=None)
+    tree = m.process(["G"], ["G"]).generate_diagrams(
+        loops=0, coupling_orders={"CT": 1, "DELTA": 0, "SRC": 0}, max_vertices=1, maximum_bridges=None, progress=None
+    )
     assert sorted(dg.vertices[0].interaction for dg in tree) == ["DS1_G_G", "dS1_G_G", "dS1d_G_G"]
     loop = generate(m, ["G", "G"], [], 0, 0, set())
-    assert len([dg for dg in loop if not any(v.interaction.startswith(("dS1", "DS1", "dS1d")) for v in dg.vertices)]) == 7
+    assert (
+        len([dg for dg in loop if not any(v.interaction.startswith(("dS1", "DS1", "dS1d")) for v in dg.vertices)]) == 7
+    )
 
 
 # ---------------------------------------------------------------------------------------------- v2 option
@@ -639,7 +692,9 @@ def test_v2_schema_option(sm, brst, written, hk):
     assert len(model.vertex_rules) == 174
     if getattr(model, "schema_version", 1) == 2:  # a FeynKit reader of format version 2 validates the declarations
         assert model.particle("src_gh_G").field_kind == "brst_source"
-        assert model.particle("src_gh_G").statistics == "bosonic" and model.particle("src_gh_G").source_of.name == "gh_G"
+        assert (
+            model.particle("src_gh_G").statistics == "bosonic" and model.particle("src_gh_G").source_of.name == "gh_G"
+        )
         assert model.particle("gh_G").is_ghost and model.particle("gh_G").ghost_number == 1
         assert model.regularization["scheme"] == "BMHV"
         assert any(v.role == "breaking" and v.is_evanescent for v in model.vertex_rules)
@@ -716,14 +771,23 @@ def test_written_colour_obeys_the_reader_algebra(field, swap_f):
     I = field.i
     names = {a: "1", b: "2", i: "5", j: "6"}
     identities = {
-        "commutator": [(1, tn.T(a, i, k) * tn.T(b, k, j)), (-1, tn.T(b, i, k) * tn.T(a, k, j)),
-                       (-I, tn.f(a, b, c) * tn.T(c, i, j))],
-        "anticommutator": [(1, tn.T(a, i, k) * tn.T(b, k, j)), (1, tn.T(b, i, k) * tn.T(a, k, j)),
-                           (-field(Fraction(1, 3)), tn.delta(a, b) * tn.delta(i, j)),
-                           (-1, tn.dsym(a, b, c) * tn.T(c, i, j))],
+        "commutator": [
+            (1, tn.T(a, i, k) * tn.T(b, k, j)),
+            (-1, tn.T(b, i, k) * tn.T(a, k, j)),
+            (-I, tn.f(a, b, c) * tn.T(c, i, j)),
+        ],
+        "anticommutator": [
+            (1, tn.T(a, i, k) * tn.T(b, k, j)),
+            (1, tn.T(b, i, k) * tn.T(a, k, j)),
+            (-field(Fraction(1, 3)), tn.delta(a, b) * tn.delta(i, j)),
+            (-1, tn.dsym(a, b, c) * tn.T(c, i, j)),
+        ],
         "f T T": [(1, tn.f(a, c, e) * tn.T(c, i, k) * tn.T(e, k, j)), (-field(Fraction(3, 2)) * I, tn.T(a, i, j))],
-        "trace": [(1, tn.T(a, i, k) * tn.T(b, k, m) * tn.T(c, m, i)), (-field(Fraction(1, 4)), tn.dsym(a, b, c)),
-                  (-field(Fraction(1, 4)) * I, tn.f(a, b, c))],
+        "trace": [
+            (1, tn.T(a, i, k) * tn.T(b, k, m) * tn.T(c, m, i)),
+            (-field(Fraction(1, 4)), tn.dsym(a, b, c)),
+            (-field(Fraction(1, 4)) * I, tn.f(a, b, c)),
+        ],
         "casimir": [(1, tn.f(a, c, e) * tn.f(b, c, e)), (-3, tn.delta(a, b))],
     }
     opens = {"commutator": "1256", "anticommutator": "1256", "f T T": "156", "trace": "123", "casimir": "12"}

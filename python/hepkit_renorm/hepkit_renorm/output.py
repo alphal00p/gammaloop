@@ -198,15 +198,41 @@ __all__ = [
 
 _I = "1\U0001d456"
 _CONJ = "symbolica::conj"
-_E = S("hepkit_renorm_output::eps")          # the regulator while couplings are assembled
+_E = S("hepkit_renorm_output::eps")  # the regulator while couplings are assembled
 _PSLASH = S("hepkit_renorm_output::PSlash")
 _w = {n: S(n + "_") for n in ("a", "s", "t")}
-_RESERVED = {"P", "PSlash", "Metric", "Gamma", "Gamma5", "ProjM", "ProjP", "Identity", "Epsilon", "T", "f", "d",
-             "idx", "dummy", "pi", "ZERO", "Bar", "Hat"}
+_RESERVED = {
+    "P",
+    "PSlash",
+    "Metric",
+    "Gamma",
+    "Gamma5",
+    "ProjM",
+    "ProjP",
+    "Identity",
+    "Epsilon",
+    "T",
+    "f",
+    "d",
+    "idx",
+    "dummy",
+    "pi",
+    "ZERO",
+    "Bar",
+    "Hat",
+}
 _COLOUR_CODE = {"F": 3, "Fbar": -3, "A": 8}
-_FIELD_KIND = {"gauge": "field", "fermion": "field", "fermion_bar": "field", "scalar": "field",
-               "scalar_conj": "field", "ghost": "ghost", "antighost": "antighost", "auxiliary": "auxiliary",
-               "source": "brst_source"}
+_FIELD_KIND = {
+    "gauge": "field",
+    "fermion": "field",
+    "fermion_bar": "field",
+    "scalar": "field",
+    "scalar_conj": "field",
+    "ghost": "ghost",
+    "antighost": "antighost",
+    "auxiliary": "auxiliary",
+    "source": "brst_source",
+}
 _PARTICLE_KINDS = ("gauge", "fermion", "ghost", "scalar")
 _CONJUGATE_KINDS = (("fermion", "fermion_bar"), ("ghost", "antighost"), ("scalar", "scalar_conj"))
 
@@ -281,8 +307,12 @@ class ParticleRecord:
     pdg_code: int
 
     def to_dict(self) -> dict:
-        return {"field": self.field, "components": [list(c) for c in self.components], "antiname": self.antiname,
-                "pdg_code": self.pdg_code}
+        return {
+            "field": self.field,
+            "components": [list(c) for c in self.components],
+            "antiname": self.antiname,
+            "pdg_code": self.pdg_code,
+        }
 
 
 @dataclass(frozen=True)
@@ -302,10 +332,17 @@ class VertexRecord:
     evanescent: bool
 
     def to_dict(self) -> dict:
-        return {"entry": self.entry, "loop_order": self.loop_order, "role": self.role, "fields": list(self.fields),
-                "components": [[list(c) for c in leg] for leg in self.components],
-                "particles": list(self.particles), "orders": [list(o) for o in self.orders],
-                "powers": list(self.powers), "evanescent": self.evanescent}
+        return {
+            "entry": self.entry,
+            "loop_order": self.loop_order,
+            "role": self.role,
+            "fields": list(self.fields),
+            "components": [[list(c) for c in leg] for leg in self.components],
+            "particles": list(self.particles),
+            "orders": [list(o) for o in self.orders],
+            "powers": list(self.powers),
+            "evanescent": self.evanescent,
+        }
 
 
 @dataclass(frozen=True)
@@ -350,8 +387,13 @@ class ReverseMap:
         """``(matrix, i, j)`` (0-based) of a written matrix entry or of one of its parts (``y_u_1_2``,
         ``Re_y_u_1_2``, a mass-basis eigenvalue ``y_u_1``, a mixing-matrix entry ``CKM_1_2``)."""
         kind, ref = self.parameters[ufo_name]
-        if kind not in ("matrix_entry", "matrix_entry_real", "matrix_entry_imaginary", "mass_basis_eigenvalue",
-                        "mixing_matrix_entry"):
+        if kind not in (
+            "matrix_entry",
+            "matrix_entry_real",
+            "matrix_entry_imaginary",
+            "mass_basis_eigenvalue",
+            "mixing_matrix_entry",
+        ):
             raise KeyError(f"{ufo_name} ({kind}) is not a matrix entry")
         name, index = ref[:-1].split("(")
         i, j = (int(x) - 1 for x in index.split(","))
@@ -371,24 +413,35 @@ class ReverseMap:
         raise KeyError(f"{ufo_name} ({kind}) has no package symbol")
 
     def to_dict(self) -> dict:
-        return {"particles": {k: v.to_dict() for k, v in self.particles.items()},
-                "vertices": {k: v.to_dict() for k, v in self.vertices.items()},
-                "propagators": {k: v.to_dict() for k, v in self.propagators.items()},
-                "parameters": {k: list(v) for k, v in self.parameters.items()},
-                "orders": dict(self.orders)}
+        return {
+            "particles": {k: v.to_dict() for k, v in self.particles.items()},
+            "vertices": {k: v.to_dict() for k, v in self.vertices.items()},
+            "propagators": {k: v.to_dict() for k, v in self.propagators.items()},
+            "parameters": {k: list(v) for k, v in self.parameters.items()},
+            "orders": dict(self.orders),
+        }
 
     @classmethod
     def from_dict(cls, doc: Mapping) -> ReverseMap:
         def comps(c):
             return tuple(tuple(int(x) for x in pair) for pair in c)
+
         out = cls()
         for k, v in doc["particles"].items():
             out.particles[k] = ParticleRecord(k, v["field"], comps(v["components"]), v["antiname"], v["pdg_code"])
         for k, v in doc["vertices"].items():
-            out.vertices[k] = VertexRecord(k, v["entry"], v["loop_order"], v["role"], tuple(v["fields"]),
-                                           tuple(comps(c) for c in v["components"]), tuple(v["particles"]),
-                                           tuple((o, int(n)) for o, n in v["orders"]), tuple(v["powers"]),
-                                           v["evanescent"])
+            out.vertices[k] = VertexRecord(
+                k,
+                v["entry"],
+                v["loop_order"],
+                v["role"],
+                tuple(v["fields"]),
+                tuple(comps(c) for c in v["components"]),
+                tuple(v["particles"]),
+                tuple((o, int(n)) for o, n in v["orders"]),
+                tuple(v["powers"]),
+                v["evanescent"],
+            )
         for k, v in doc["propagators"].items():
             out.propagators[k] = PropagatorRecord(k, v["particle"], tuple(v["fields"]), v["reversed"])
         out.parameters = {k: tuple(v) for k, v in doc["parameters"].items()}
@@ -446,15 +499,21 @@ class WrittenModel:
         :attr:`VertexRecord.components` (evaluate with :func:`component_samples`)."""
         rec = self.reverse_map.vertices[vertex]
         entry = self.store.entry(rec.entry)
-        rule = vertex_rule(entry.coefficient(power), rec.fields, self.model.simplifier(expand_projectors=False),
-                           eliminate=None)
+        rule = vertex_rule(
+            entry.coefficient(power), rec.fields, self.model.simplifier(expand_projectors=False), eliminate=None
+        )
         subs = _substitution_rules(self.model, self.options)
         return replace(rule, value=_substitute(rule.value, subs))
 
 
 # ---------------------------------------------------------------------------------------------- samples
-def component_samples(fingerprinter: Fingerprinter, fields: Sequence[str],
-                      components: Sequence[Iterable[tuple[int, int]]], n: int, salt: int = 0) -> Samples:
+def component_samples(
+    fingerprinter: Fingerprinter,
+    fields: Sequence[str],
+    components: Sequence[Iterable[tuple[int, int]]],
+    n: int,
+    salt: int = 0,
+) -> Samples:
     """Fingerprint samples of a leg class with the component slots fixed: leg ``j`` has its polarisation
     restricted to the component ``c`` on every slot ``s`` of ``components[j]`` (pairs ``(s, c)``); evaluating a
     vertex function on them evaluates its component ``c`` (times the random polarisation entry). The per-sample
@@ -504,8 +563,7 @@ def _symbol_table(model: Model, options: WriterOptions) -> dict[str, _Symbol]:
             continue  # written by its entries (_FlavourParameters)
         table[model.param(name).get_name()] = _Symbol(name, "parameter", name, order)
         if not model.parameters[name].real:
-            table[_conjugate_symbol(name).get_name()] = _Symbol(f"complexconjugate({name})", "conjugate", name,
-                                                                       order)
+            table[_conjugate_symbol(name).get_name()] = _Symbol(f"complexconjugate({name})", "conjugate", name, order)
     table.update(_FlavourParameters(model, options).symbols)
     xi = model.gauge_fixing.xi
     if xi.get_type() == AtomType.Var:
@@ -535,8 +593,13 @@ def _substitution_rules(model: Model, options: WriterOptions) -> list[tuple[Expr
     for sym in _symbol_table(model, options).values():
         if sym.ufo in options.substitutions and sym.kind in ("coupling", "parameter", "gauge_parameter"):
             q = Fraction(options.substitutions[sym.ufo])
-            target = (model.gauge_fixing.xi if sym.kind == "gauge_parameter" else
-                      model.coupling(sym.ref) if sym.kind == "coupling" else model.param(sym.ref))
+            target = (
+                model.gauge_fixing.xi
+                if sym.kind == "gauge_parameter"
+                else model.coupling(sym.ref)
+                if sym.kind == "coupling"
+                else model.param(sym.ref)
+            )
             out.append((target, Expression.num(q.numerator) / q.denominator))
     return out
 
@@ -547,10 +610,25 @@ def _entry(name: str, *index: int) -> str:
     return name + "".join(f"_{i + 1}" for i in index)
 
 
-def _record(name: str, nature: str, ptype: str, value: tuple[float, float], *, block: str | None = None,
-            code: Sequence[int] | None = None, expression: str | None = None) -> dict:
-    return {"name": name, "lhablock": block, "lhacode": None if code is None else list(code), "nature": nature,
-            "parameter_type": ptype, "value": list(value), "expression": expression}
+def _record(
+    name: str,
+    nature: str,
+    ptype: str,
+    value: tuple[float, float],
+    *,
+    block: str | None = None,
+    code: Sequence[int] | None = None,
+    expression: str | None = None,
+) -> dict:
+    return {
+        "name": name,
+        "lhablock": block,
+        "lhacode": None if code is None else list(code),
+        "nature": nature,
+        "parameter_type": ptype,
+        "value": list(value),
+        "expression": expression,
+    }
 
 
 @dataclass(frozen=True)
@@ -566,8 +644,10 @@ class MassBasis:
     mixed: Mapping[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
-        return {"diagonal": list(self.diagonal), "mixed": {y: {"unitary": v, "side": "row"} for y, v in
-                                                           self.mixed.items()}}
+        return {
+            "diagonal": list(self.diagonal),
+            "mixed": {y: {"unitary": v, "side": "row"} for y, v in self.mixed.items()},
+        }
 
 
 def mass_basis(model: Model, unitary: str = "CKM") -> MassBasis:
@@ -599,8 +679,9 @@ def mass_basis(model: Model, unitary: str = "CKM") -> MassBasis:
     return MassBasis(diagonal, mixed)
 
 
-def _unitary(name: str, n: int) -> tuple[list[dict], list[dict], dict[tuple[int, int], tuple[Expression, Expression]],
-                                           dict[str, _Symbol]]:
+def _unitary(
+    name: str, n: int
+) -> tuple[list[dict], list[dict], dict[tuple[int, int], tuple[Expression, Expression]], dict[str, _Symbol]]:
     """The standard parametrisation of an ``n x n`` mixing matrix: (external records, internal records, entries
     ``{(i, j): (V_ij, conj(V_ij))}`` as writer symbols, the symbol table of the entries and their conjugates)."""
     ns = "hepkit_renorm_output::"
@@ -609,30 +690,52 @@ def _unitary(name: str, n: int) -> tuple[list[dict], list[dict], dict[tuple[int,
     angles = ("s12",) if n == 2 else ("s12", "s23", "s13")
     if n not in (2, 3):
         raise NotImplementedError(f"the standard parametrisation of a {n} x {n} mixing matrix")
-    ext = [_record(f"{name}_{a}", "external", "real", (0.0, 0.0), block=name.upper(), code=[k + 1])
-           for k, a in enumerate(angles)]
-    internal = [_record(f"{name}_c{a[1:]}", "internal", "real", (1.0, 0.0), expression=f"(1-{name}_{a}^2)^(1/2)")
-                for a in angles]
-    table = {sym[k].get_name(): _Symbol(f"{name}_{k}", "mixing_parameter", f"{name}:{k}", None)
-             for k in angles + tuple("c" + a[1:] for a in angles)}
+    ext = [
+        _record(f"{name}_{a}", "external", "real", (0.0, 0.0), block=name.upper(), code=[k + 1])
+        for k, a in enumerate(angles)
+    ]
+    internal = [
+        _record(f"{name}_c{a[1:]}", "internal", "real", (1.0, 0.0), expression=f"(1-{name}_{a}^2)^(1/2)")
+        for a in angles
+    ]
+    table = {
+        sym[k].get_name(): _Symbol(f"{name}_{k}", "mixing_parameter", f"{name}:{k}", None)
+        for k in angles + tuple("c" + a[1:] for a in angles)
+    }
     s12, s23, s13, c12, c23, c13, e = (sym[k] for k in ("s12", "s23", "s13", "c12", "c23", "c13", "phase"))
     if n == 2:
         v = {(0, 0): c12, (0, 1): s12, (1, 0): -s12, (1, 1): c12}
     else:
         ext.append(_record(f"{name}_delta", "external", "real", (0.0, 0.0), block=name.upper(), code=[4]))
-        internal.append(_record(f"{name}_phase", "internal", "complex", (1.0, 0.0),
-                                expression=f"exp({_I}*{name}_delta)"))
+        internal.append(
+            _record(f"{name}_phase", "internal", "complex", (1.0, 0.0), expression=f"exp({_I}*{name}_delta)")
+        )
         table[e.get_name()] = _Symbol(f"{name}_phase", "mixing_parameter", f"{name}:phase", None)
         table[phase_bar.get_name()] = _Symbol(f"complexconjugate({name}_phase)", "conjugate", f"{name}:phase", None)
-        v = {(0, 0): c12 * c13, (0, 1): s12 * c13, (0, 2): s13 * phase_bar,
-             (1, 0): -s12 * c23 - c12 * s23 * s13 * e, (1, 1): c12 * c23 - s12 * s23 * s13 * e, (1, 2): s23 * c13,
-             (2, 0): s12 * s23 - c12 * c23 * s13 * e, (2, 1): -c12 * s23 - s12 * c23 * s13 * e, (2, 2): c23 * c13}
+        v = {
+            (0, 0): c12 * c13,
+            (0, 1): s12 * c13,
+            (0, 2): s13 * phase_bar,
+            (1, 0): -s12 * c23 - c12 * s23 * s13 * e,
+            (1, 1): c12 * c23 - s12 * s23 * s13 * e,
+            (1, 2): s23 * c13,
+            (2, 0): s12 * s23 - c12 * c23 * s13 * e,
+            (2, 1): -c12 * s23 - s12 * c23 * s13 * e,
+            (2, 2): c23 * c13,
+        }
     entries = {}
     ptype = "real" if n == 2 else "complex"
     for (i, j), expr in v.items():
         ufo = _entry(name, i, j)
-        internal.append(_record(ufo, "internal", ptype, (1.0 if i == j else 0.0, 0.0),
-                                expression=_scalar_string(expr.expand(), table, canonical=True)))
+        internal.append(
+            _record(
+                ufo,
+                "internal",
+                ptype,
+                (1.0 if i == j else 0.0, 0.0),
+                expression=_scalar_string(expr.expand(), table, canonical=True),
+            )
+        )
         s, sb = S(ns + ufo), S(ns + "conj__" + ufo)
         entries[(i, j)] = (s, s if n == 2 else sb)
         table[s.get_name()] = _Symbol(ufo, "mixing_matrix_entry", f"{name}({i + 1},{j + 1})", None)
@@ -661,7 +764,9 @@ class _FlavourParameters:
         if basis is not None:
             covered = set(basis.diagonal) | set(basis.mixed)
             if covered != set(model.flavour_matrices) or len(covered) != len(basis.diagonal) + len(basis.mixed):
-                raise ValueError(f"the mass basis must list every flavour matrix once: {sorted(model.flavour_matrices)}")
+                raise ValueError(
+                    f"the mass basis must list every flavour matrix once: {sorted(model.flavour_matrices)}"
+                )
         mixing: dict[str, dict[tuple[int, int], tuple[Expression, Expression]]] = {}
         for v in sorted(set(basis.mixed.values()) if basis is not None else ()):
             ext, internal, entries, table = _unitary(v, model.generations)
@@ -671,8 +776,9 @@ class _FlavourParameters:
             mixing[v] = entries
             for rec in ext + internal:
                 sym = table.get(S(self._NS + rec["name"]).get_name())
-                self.reverse[rec["name"]] = ((sym.kind, sym.ref) if sym is not None else
-                                             ("mixing_parameter", f"{v}:{rec['name'][len(v) + 1:]}"))
+                self.reverse[rec["name"]] = (
+                    (sym.kind, sym.ref) if sym is not None else ("mixing_parameter", f"{v}:{rec['name'][len(v) + 1 :]}")
+                )
         for name in model.flavour_matrices:
             if basis is None:
                 self._general(name)
@@ -697,11 +803,18 @@ class _FlavourParameters:
                 continue
             self._letters[(name, True, i, j)] = self._symbol(ufo, "conjugate", ref, order, conjugate=True)
             for part, blk in (("Re", block), ("Im", "IM" + block)):
-                self.externals.append(_record(f"{part}_{ufo}", "external", "real", (1.0 if part == "Re" else 0.0, 0.0),
-                                              block=blk, code=(i + 1, j + 1)))
+                self.externals.append(
+                    _record(
+                        f"{part}_{ufo}",
+                        "external",
+                        "real",
+                        (1.0 if part == "Re" else 0.0, 0.0),
+                        block=blk,
+                        code=(i + 1, j + 1),
+                    )
+                )
                 self.reverse[f"{part}_{ufo}"] = (f"matrix_entry_{'real' if part == 'Re' else 'imaginary'}", ref)
-            self.internals.append(_record(ufo, "internal", "complex", (1.0, 0.0),
-                                          expression=f"Re_{ufo}+{_I}*Im_{ufo}"))
+            self.internals.append(_record(ufo, "internal", "complex", (1.0, 0.0), expression=f"Re_{ufo}+{_I}*Im_{ufo}"))
 
     def _restricted(self, name: str, unitary: dict[tuple[int, int], tuple[Expression, Expression]] | None) -> None:
         n = self.model.generations
@@ -731,12 +844,20 @@ class _FlavourParameters:
         return {
             "generations": model.generations,
             "multiplets": model.flavoured_multiplets(),
-            "matrices": [{"name": n, "row": m.row, "column": m.column, "real": model.parameters[n].real,
-                          "components": f"{n}_<row>_<column>", "conjugate": f"complexconjugate({n}_<row>_<column>)"}
-                         for n, m in model.flavour_matrices.items()],
+            "matrices": [
+                {
+                    "name": n,
+                    "row": m.row,
+                    "column": m.column,
+                    "real": model.parameters[n].real,
+                    "components": f"{n}_<row>_<column>",
+                    "conjugate": f"complexconjugate({n}_<row>_<column>)",
+                }
+                for n, m in model.flavour_matrices.items()
+            ],
             "index_convention": "L contains -y(i,j) fbar_i phi P f_j + h.c.: the first index belongs to the row "
-                                "multiplet (fermion_bar), the second to the column multiplet (fermion); components "
-                                "are 1-based",
+            "multiplet (fermion_bar), the second to the column multiplet (fermion); components "
+            "are 1-based",
             "field_renormalisation": FIELD_RENORMALISATION,
             "mass_basis": None if self.options.mass_basis is None else self.options.mass_basis.to_dict(),
         }
@@ -787,7 +908,7 @@ def _scalar_string(expr: Expression, table: Mapping[str, _Symbol], canonical: bo
 
 def _orders_of(scalar: Expression, table: Mapping[str, _Symbol]) -> dict[str, int]:
     out: dict[str, int] = {}
-    for fa in (list(scalar) if scalar.get_type() == AtomType.Mul else [scalar]):
+    for fa in list(scalar) if scalar.get_type() == AtomType.Mul else [scalar]:
         base, n = fa, 1
         if fa.get_type() == AtomType.Pow:
             base, ex = list(fa)
@@ -803,9 +924,9 @@ def _laurent(expr: Expression) -> dict[int, Expression]:
     """``{k: c_k}`` of a Laurent polynomial ``sum_k c_k eps^k`` in the assembly regulator."""
     out: dict[int, Expression] = {}
     expr = expr.expand()
-    for term in (list(expr) if expr.get_type() == AtomType.Add else [] if expr == Expression.num(0) else [expr]):
+    for term in list(expr) if expr.get_type() == AtomType.Add else [] if expr == Expression.num(0) else [expr]:
         k = 0
-        for fa in (list(term) if term.get_type() == AtomType.Mul else [term]):
+        for fa in list(term) if term.get_type() == AtomType.Mul else [term]:
             if fa == _E:
                 k = 1
             elif fa.get_type() == AtomType.Pow and next(iter(fa)) == _E:
@@ -918,6 +1039,7 @@ class _Printer:
             if x in self.hat:
                 return f"Hat({x})"
             return x
+
         out = [f"{h}({','.join([arg(x) for x in ix] + extra)})" for h, ix, extra in pieces]
         if not v2:
             out += [f"bmhv::bar({x})" for x in self.bar] + [f"bmhv::hat({x})" for x in self.hat]
@@ -926,7 +1048,7 @@ class _Printer:
 
 def _factor_list(term: Expression) -> list[Expression]:
     out = []
-    for fa in (list(term) if term.get_type() == AtomType.Mul else [term]):
+    for fa in list(term) if term.get_type() == AtomType.Mul else [term]:
         if fa.get_type() == AtomType.Pow and next(iter(fa)).get_type() == AtomType.Fn:
             base, ex = list(fa)
             n = int(ex.to_canonical_string())
@@ -942,11 +1064,14 @@ def _strip_deltas(expr: Expression, internal: set[str]) -> Expression:
     """``expr = R * prod(delta)`` with the Kronecker deltas of the ``internal`` labels common to all terms; returns
     ``R`` (component and colour deltas of a propagator are implicit in HepKIT)."""
     out, common = Expression.num(0), None
-    for term in (list(expr) if expr.get_type() == AtomType.Add else [expr]):
+    for term in list(expr) if expr.get_type() == AtomType.Add else [expr]:
         keep, deltas = Expression.num(1), []
-        for fa in (list(term) if term.get_type() == AtomType.Mul else [term]):
-            if fa.get_type() == AtomType.Fn and fa.get_name() == tn.delta.get_name() and \
-                    all(x.to_canonical_string() in internal for x in fa):
+        for fa in list(term) if term.get_type() == AtomType.Mul else [term]:
+            if (
+                fa.get_type() == AtomType.Fn
+                and fa.get_name() == tn.delta.get_name()
+                and all(x.to_canonical_string() in internal for x in fa)
+            ):
                 deltas.append(fa.to_canonical_string())
             else:
                 keep = keep * fa
@@ -1029,8 +1154,9 @@ def _flavour_factors(model: Model, flavour: Expression) -> list[tuple[str | None
     return out
 
 
-def _flavour_value(factors, open_keys: Sequence[str], components: Sequence[int], generations: int,
-                   letter) -> Expression:
+def _flavour_value(
+    factors, open_keys: Sequence[str], components: Sequence[int], generations: int, letter
+) -> Expression:
     """The component of a flavour factor (:func:`_flavour_factors`) at the open labels ``open_keys`` =
     ``components``: the sum over the internal labels of the product of ``letter(matrix, conjugated, i, j)`` and of
     the deltas (chains, traces and identity loops alike)."""
@@ -1051,8 +1177,11 @@ def _flavour_value(factors, open_keys: Sequence[str], components: Sequence[int],
     return total.expand()
 
 
-def _exact_group_values(model: Model, groups: Sequence[Expression], open_labels: Sequence[Expression],
-                        ) -> tuple[np.ndarray, np.ndarray]:
+def _exact_group_values(
+    model: Model,
+    groups: Sequence[Expression],
+    open_labels: Sequence[Expression],
+) -> tuple[np.ndarray, np.ndarray]:
     """Exact real and imaginary parts ``(n_terms, *component dims)`` of products of non-native group heads and
     numbers at explicit components: values in ``GF(p)`` from the group evaluator in both embeddings of ``i``
     (the Galois conjugate is :func:`tensors.conjugate`), split and rationally reconstructed over several primes."""
@@ -1143,8 +1272,9 @@ def _layout(model: Model, written: set[str], props, native: str | None) -> _Layo
     all_fields = set(written) | set(partner.values())
     for name in all_fields:
         slots = table[name].slots
-        pos = tuple(k for k, s in enumerate(slots)
-                    if s.space.kind == "flavour" or (s.factor is not None and s.factor != native))
+        pos = tuple(
+            k for k, s in enumerate(slots) if s.space.kind == "flavour" or (s.factor is not None and s.factor != native)
+        )
         flavoured[name] = bool(pos) and slots[pos[-1]].space.kind == "flavour"
         natives = [k for k, s in enumerate(slots) if s.factor is not None and s.factor == native]
         if len(natives) > 1:
@@ -1188,8 +1318,11 @@ class _Writer:
         self.v2 = options.schema == "v2"
         self.flavour = _FlavourParameters(model, options)
         self.flavoured = bool(model.flavour_matrices)
-        self.conjugates = [(model.param(n).conj(), _conjugate_symbol(n)) for n, p in model.parameters.items()
-                           if not p.real and not model.is_matrix(n)]
+        self.conjugates = [
+            (model.param(n).conj(), _conjugate_symbol(n))
+            for n, p in model.parameters.items()
+            if not p.real and not model.is_matrix(n)
+        ]
         self.lorentz: dict[tuple[str, tuple[int, ...]], dict] = {}
         self.couplings: dict[tuple[str, tuple], dict] = {}
         self.vertices: list[dict] = []
@@ -1234,8 +1367,10 @@ class _Writer:
         for name, sym in self.table.items():
             if sym.kind == "parameter" and not model.parameters[sym.ref].real:
                 for part in ("Re", "Im"):
-                    self.reverse.parameters[f"{part}_{sym.ufo}"] = (f"parameter_{'real' if part == 'Re' else 'imaginary'}",
-                                                                    sym.ref)
+                    self.reverse.parameters[f"{part}_{sym.ufo}"] = (
+                        f"parameter_{'real' if part == 'Re' else 'imaginary'}",
+                        sym.ref,
+                    )
         self.reverse.parameters.update(self.flavour.reverse)
         data = self.document(particles, prop_json)
         return WrittenModel(data, self.reverse, model, self.store, self.options)
@@ -1270,12 +1405,25 @@ class _Writer:
         ghost = info.ghost_number
         components = {str(table[name].slots[s].factor or "flavour"): c + 1 for s, c in slotc}
         # The FeynKit model format version 2 names a multiplet by its field; version 1 keeps the annotation.
-        multiplet = ({"name": name, "components": components} if self.v2 else
-                     {"field": name, "multiplet": info.multiplet or info.factor or name, "components": components})
+        multiplet = (
+            {"name": name, "components": components}
+            if self.v2
+            else {"field": name, "multiplet": info.multiplet or info.factor or name, "components": components}
+        )
         rec = {
-            "pdg_code": code, "name": pname, "antiname": anti, "spin": _spin(info), "color": _colour(info, lay.native),
-            "mass": "ZERO", "width": "ZERO", "texname": pname, "antitexname": anti, "charge": 0.0,
-            "ghost_number": ghost if self.v2 else 0, "lepton_number": 0, "y_charge": 0,
+            "pdg_code": code,
+            "name": pname,
+            "antiname": anti,
+            "spin": _spin(info),
+            "color": _colour(info, lay.native),
+            "mass": "ZERO",
+            "width": "ZERO",
+            "texname": pname,
+            "antitexname": anti,
+            "charge": 0.0,
+            "ghost_number": ghost if self.v2 else 0,
+            "lepton_number": 0,
+            "y_charge": 0,
             "propagating": not info.is_source,
             "statistics": "fermionic" if info.odd else "bosonic",
             "field_kind": _FIELD_KIND[info.kind],
@@ -1298,8 +1446,11 @@ class _Writer:
             return {}
         y = str(2 * Fraction(info.charges.get(u1[0], 0)))
         if info.chirality in ("L", "R") and any(s.space.kind == "spinor" for s in info.slots):
-            return {"y_charge": y, "y_charge_right": "0"} if info.chirality == "L" else \
-                {"y_charge": "0", "y_charge_right": y}
+            return (
+                {"y_charge": y, "y_charge_right": "0"}
+                if info.chirality == "L"
+                else {"y_charge": "0", "y_charge_right": y}
+            )
         return {"y_charge": y}
 
     # ------------------------------------------------------------------ propagators
@@ -1376,17 +1527,24 @@ class _Writer:
         value = value.replace(tn.ghat(s_, t_), tn.g(s_, t_) - tn.gbar(s_, t_))
         if reverse:
             value = value.replace(tn.p(0, a), -tn.p(0, a))
-        internal = {lab.to_canonical_string() for labels, f in ((lx, x), (ly, y))
-                    for lab, sl in zip(labels, table[f].slots) if sl.space.kind not in ("lorentz", "spinor")}
+        internal = {
+            lab.to_canonical_string()
+            for labels, f in ((lx, x), (ly, y))
+            for lab, sl in zip(labels, table[f].slots)
+            if sl.space.kind not in ("lorentz", "spinor")
+        }
         value = _strip_deltas(value.expand(), internal).together()
         value = value.replace(tn.p(0, a) * tn.gamma(a, s_, t_), _PSLASH(s_, t_))
         x_end, y_end = ("idx(1,1)", "idx(1,2)") if reverse else ("idx(1,2)", "idx(1,1)")
         index = {lab.to_canonical_string(): x_end for lab in lx}
         index.update({lab.to_canonical_string(): y_end for lab in ly})
         num, den = Expression.num(1), []
-        for fa in (list(value) if value.get_type() == AtomType.Mul else [value]):
-            if fa.get_type() == AtomType.Pow and list(fa)[1].get_type() == AtomType.Num and \
-                    Fraction(list(fa)[1].to_canonical_string()) < 0:
+        for fa in list(value) if value.get_type() == AtomType.Mul else [value]:
+            if (
+                fa.get_type() == AtomType.Pow
+                and list(fa)[1].get_type() == AtomType.Num
+                and Fraction(list(fa)[1].to_canonical_string()) < 0
+            ):
                 den.append((next(iter(fa)), -Fraction(list(fa)[1].to_canonical_string())))
             else:
                 num = num * fa
@@ -1401,7 +1559,7 @@ class _Writer:
         if expr == Expression.num(0):
             raise ArithmeticError("vanishing propagator")
         parts = []
-        for term in (list(expr) if expr.get_type() == AtomType.Add else [expr]):
+        for term in list(expr) if expr.get_type() == AtomType.Add else [expr]:
             scal, heads = Expression.num(1), []
             for fa in _factor_list(term):
                 if fa.get_type() == AtomType.Fn:
@@ -1425,8 +1583,11 @@ class _Writer:
         out = []
         for base, n in factors:
             base = base.replace(tn.sp(0, 0), k2).expand()
-            if any(fa.get_type() == AtomType.Fn for t in (list(base) if base.get_type() == AtomType.Add else [base])
-                   for fa in _factor_list(t)):
+            if any(
+                fa.get_type() == AtomType.Fn
+                for t in (list(base) if base.get_type() == AtomType.Add else [base])
+                for fa in _factor_list(t)
+            ):
                 raise NotImplementedError(f"propagator denominator {base}")
             text = self.scalar_string(base, {**self.table, k2.get_name(): _Symbol("(P(idx(1,1)))^2", "", "", None)})
             out.append(f"({text})" + ("" if n == 1 else f"^({n})"))
@@ -1461,16 +1622,20 @@ class _Writer:
         for k in entry.powers:
             rule = vertex_rule(entry.coefficient(k), cls, self.readable, eliminate=None)
             value = _substitute(rule.value, self.subs)
-            group_labels = [lab for leg in rule.legs for lab, sl in zip(leg.labels, table[leg.field].slots)
-                            if sl.factor is not None]
+            group_labels = [
+                lab for leg in rule.legs for lab, sl in zip(leg.labels, table[leg.field].slots) if sl.factor is not None
+            ]
             # classes that vanish by the Lie algebra (e.g. four-point classes of s S_0) are dropped exactly
             if value != Expression.num(0) and not model.vanishes_modulo_group(value, group_labels, default_field()):
                 rules[k] = replace(rule, value=value)
         if not rules:
             return
         legs = next(iter(rules.values())).legs
-        open_slots = [(leg.labels[s], table[leg.field].slots[s].space.kind == "flavour")
-                      for leg in legs for s in lay.expanded[leg.field]]
+        open_slots = [
+            (leg.labels[s], table[leg.field].slots[s].space.kind == "flavour")
+            for leg in legs
+            for s in lay.expanded[leg.field]
+        ]
         group_pos = [n for n, (_, fl) in enumerate(open_slots) if not fl]
         flavour_pos = [n for n, (_, fl) in enumerate(open_slots) if fl]
         flavour_keys = [open_slots[n][0].to_canonical_string() for n in flavour_pos]
@@ -1481,8 +1646,9 @@ class _Writer:
             if self.canonical:  # the order of the terms numbers the Lorentz structures and orders a rule's lists
                 raw.sort(key=Expression.to_canonical_string)
             terms = [_split_term(t, lay.native, self.flavoured, self.canonical) for t in raw]
-            re, im = _exact_group_values(model, [t.number * t.group for t in terms],
-                                         [open_slots[n][0] for n in group_pos])
+            re, im = _exact_group_values(
+                model, [t.number * t.group for t in terms], [open_slots[n][0] for n in group_pos]
+            )
             factors = [_flavour_factors(model, t.flavour) for t in terms]
             decomposed[k] = (terms, re, im, factors)
         flavour_values: dict[tuple[int, int, tuple[int, ...]], Expression] = {}
@@ -1490,9 +1656,11 @@ class _Writer:
         def flavour_value(k: int, n: int, comps: tuple[int, ...]) -> Expression:
             key = (k, n, comps)
             if key not in flavour_values:
-                flavour_values[key] = _flavour_value(decomposed[k][3][n], flavour_keys, comps, model.generations,
-                                                     self.flavour.letter)
+                flavour_values[key] = _flavour_value(
+                    decomposed[k][3][n], flavour_keys, comps, model.generations, self.flavour.letter
+                )
             return flavour_values[key]
+
         leg_index = {}
         colour_index = {}
         for j, leg in enumerate(legs, start=1):
@@ -1514,10 +1682,16 @@ class _Writer:
             fflat = tuple(flat[n] for n in flavour_pos)
             comps = tuple(tuple(zip(lay.expanded[f], c)) for f, c in zip(cls, choice))
             # a component whose exact group and flavour factors all vanish is zero; the others are fingerprinted
-            alive = [k for k, rule in rules.items()
-                     if any((decomposed[k][1][(n,) + gflat] or decomposed[k][2][(n,) + gflat])
-                            and (not self.flavoured or flavour_value(k, n, fflat) != Expression.num(0))
-                            for n in range(len(decomposed[k][0]))) and self.nonzero(rule, comps)]
+            alive = [
+                k
+                for k, rule in rules.items()
+                if any(
+                    (decomposed[k][1][(n,) + gflat] or decomposed[k][2][(n,) + gflat])
+                    and (not self.flavoured or flavour_value(k, n, fflat) != Expression.num(0))
+                    for n in range(len(decomposed[k][0]))
+                )
+                and self.nonzero(rule, comps)
+            ]
             if not alive:
                 continue
             acc: dict[tuple, dict] = {}
@@ -1528,8 +1702,10 @@ class _Writer:
                     c, ci = Fraction(re[(n,) + gflat]), Fraction(im[(n,) + gflat])
                     if c == 0 and ci == 0:
                         continue
-                    number = Expression.num(c.numerator) / c.denominator + \
-                        tn.I * Expression.num(ci.numerator) / ci.denominator
+                    number = (
+                        Expression.num(c.numerator) / c.denominator
+                        + tn.I * Expression.num(ci.numerator) / ci.denominator
+                    )
                     orders = dict(base_orders)
                     for o, m in _orders_of(term.scalar, self.table).items():
                         orders[o] = orders.get(o, 0) + m
@@ -1565,8 +1741,9 @@ class _Writer:
                 return True
         return False
 
-    def lorentz_structure(self, factors: Sequence[Expression], leg_index: Mapping[str, str],
-                          spins: tuple[int, ...]) -> tuple[str, bool, int]:
+    def lorentz_structure(
+        self, factors: Sequence[Expression], leg_index: Mapping[str, str], spins: tuple[int, ...]
+    ) -> tuple[str, bool, int]:
         pr = _Printer(leg_index)
         pieces = [pc for fa in factors for pc in pr.pieces(fa)]
         v1, v2 = pr.render(pieces, False), pr.render(pieces, True)
@@ -1589,12 +1766,17 @@ class _Writer:
         # format version 2: every coupling with the regulator has its Laurent block
         laurent = laurent or (self.v2 and expr.contains(_E))
         if key not in self.couplings:
-            rec = {"name": f"GC_{len(self.couplings) + 1}", "expression": text,
-                   "orders": [list(o) for o in orders], "value": None}
+            rec = {
+                "name": f"GC_{len(self.couplings) + 1}",
+                "expression": text,
+                "orders": [list(o) for o in orders],
+                "value": None,
+            }
             if laurent:
-                rec["laurent"] = {"variable": self.options.regulator,
-                                  "terms": {str(k): self.scalar_string(c)
-                                            for k, c in sorted(_laurent(expr).items())}}
+                rec["laurent"] = {
+                    "variable": self.options.regulator,
+                    "terms": {str(k): self.scalar_string(c) for k, c in sorted(_laurent(expr).items())},
+                }
             self.couplings[key] = rec
             for o, _ in orders:
                 self.used_orders.setdefault(o, {})
@@ -1618,20 +1800,42 @@ class _Writer:
         for n, (orders, entries) in enumerate(sorted(by_orders.items())):
             colours = list(dict.fromkeys(c for c, _ in entries))
             lorentz = list(dict.fromkeys(lz for _, lz in entries))
-            matrix = [[self.coupling(entries[(c, lz)], orders, laurent) if (c, lz) in entries else None
-                       for lz in lorentz] for c in colours]
+            matrix = [
+                [self.coupling(entries[(c, lz)], orders, laurent) if (c, lz) in entries else None for lz in lorentz]
+                for c in colours
+            ]
             name = base if len(by_orders) == 1 else f"{base}_{n + 1}"
             if name in self.reverse.vertices:
                 raise ValueError(f"the vertex name {name} is not unique")
             odd = [k for k, f in enumerate(cls) if self.model.fields[f].odd]
-            self.vertices.append({
-                "name": name, "particles": particles, "color_structures": colours, "lorentz_structures": lorentz,
-                "couplings": matrix, "loop_order": entry.loop_order, "role": role, "operator": entry.name,
-                "grassmann_order": odd, "evanescent": evanescent})
+            self.vertices.append(
+                {
+                    "name": name,
+                    "particles": particles,
+                    "color_structures": colours,
+                    "lorentz_structures": lorentz,
+                    "couplings": matrix,
+                    "loop_order": entry.loop_order,
+                    "role": role,
+                    "operator": entry.name,
+                    "grassmann_order": odd,
+                    "evanescent": evanescent,
+                }
+            )
             if self.v2:  # derived from the Hat wrappers in format version 2; kept in the reverse map
                 del self.vertices[-1]["evanescent"]
-            self.reverse.vertices[name] = VertexRecord(name, entry.name, entry.loop_order, role, tuple(cls), comps,
-                                                       tuple(particles), orders, entry.powers, evanescent)
+            self.reverse.vertices[name] = VertexRecord(
+                name,
+                entry.name,
+                entry.loop_order,
+                role,
+                tuple(cls),
+                comps,
+                tuple(particles),
+                orders,
+                entry.powers,
+                evanescent,
+            )
 
     # ------------------------------------------------------------------ document
     def regularization(self) -> dict:
@@ -1642,8 +1846,13 @@ class _Writer:
         block = {"scheme": self.model.regularisation.scheme, "epsilon": opt.regulator}
         if not self.v2:
             block["dimension"] = f"4-2*{opt.regulator}"
-            block.update({"evanescent_tag": opt.tag, "renormalization_scheme": "MSbar",
-                          "sterile_partners": self.model.regularisation.sterile_partners})
+            block.update(
+                {
+                    "evanescent_tag": opt.tag,
+                    "renormalization_scheme": "MSbar",
+                    "sterile_partners": self.model.regularisation.sterile_partners,
+                }
+            )
             return block
         symbols = {"evanescent_tag": opt.tag, "dimension": opt.dimension, "hat_dimension": opt.hat_dimension}
         if opt.scale is not None:
@@ -1660,8 +1869,13 @@ class _Writer:
     def document(self, particles: list[dict], props: list[dict]) -> dict:
         model, opt = self.model, self.options
         on = opt.orders
-        kinds = {on.breaking: "insertion", on.source: "source", on.loop: "loop_counterterm",
-                 on.singular: "role", on.finite: "role"}
+        kinds = {
+            on.breaking: "insertion",
+            on.source: "source",
+            on.loop: "loop_counterterm",
+            on.singular: "role",
+            on.finite: "role",
+        }
         orders = []
         for k, name in enumerate(sorted(self.used_orders)):
             kind = kinds.get(name, "coupling")
@@ -1671,22 +1885,46 @@ class _Writer:
             orders.append(order)
             self.reverse.orders[name] = {"kind": kind}
         params = self.parameter_records()
-        operators = [{"name": e.name, "loop_order": e.loop_order, "role": e.role.value, "description": e.description,
-                      "laurent_powers": list(e.powers),
-                      "vertex_rules": [v["name"] for v in self.vertices if v["operator"] == e.name]}
-                     for e in self.entries]
+        operators = [
+            {
+                "name": e.name,
+                "loop_order": e.loop_order,
+                "role": e.role.value,
+                "description": e.description,
+                "laurent_powers": list(e.powers),
+                "vertex_rules": [v["name"] for v in self.vertices if v["operator"] == e.name],
+            }
+            for e in self.entries
+        ]
         data = {
-            "name": opt.name or f"{model.name}_bmhv", "restriction": None, "orders": orders, "parameters": params,
-            "particles": particles, "propagators": props, "lorentz_structures": list(self.lorentz.values()),
-            "couplings": list(self.couplings.values()), "vertex_rules": self.vertices,
+            "name": opt.name or f"{model.name}_bmhv",
+            "restriction": None,
+            "orders": orders,
+            "parameters": params,
+            "particles": particles,
+            "propagators": props,
+            "lorentz_structures": list(self.lorentz.values()),
+            "couplings": list(self.couplings.values()),
+            "vertex_rules": self.vertices,
             "regularization": self.regularization(),
-            "gauge_groups": [{"name": n_, "kind": "U1" if fa.abelian else "SU", "n": fa.n, "coupling": fa.coupling,
-                              "native": "color" if n_ == self.native else None} for n_, fa in model.factors.items()],
+            "gauge_groups": [
+                {
+                    "name": n_,
+                    "kind": "U1" if fa.abelian else "SU",
+                    "n": fa.n,
+                    "coupling": fa.coupling,
+                    "native": "color" if n_ == self.native else None,
+                }
+                for n_, fa in model.factors.items()
+            ],
             "operators": operators,
-            "hepkit_renorm": {"writer": "hepkit_renorm.output", "schema": opt.schema,
-                              "conventions": "vertex = i V (package leg order); signs from the package, not from "
-                                             "the generator; P(mu,k) incoming momentum of leg k",
-                              "reverse_map": self.reverse.to_dict()},
+            "hepkit_renorm": {
+                "writer": "hepkit_renorm.output",
+                "schema": opt.schema,
+                "conventions": "vertex = i V (package leg order); signs from the package, not from "
+                "the generator; P(mu,k) incoming momentum of leg k",
+                "reverse_map": self.reverse.to_dict(),
+            },
         }
         flavour = self.flavour.metadata()
         if flavour is not None:
@@ -1708,8 +1946,10 @@ class _Writer:
             data["flavour"], internals = self.flavour_block()
             data["parameters"] = data["parameters"] + internals
             ext["flavour"] = metadata
-        ext["conventions"] = ("vertex = i V (package leg order); grassmann_order = the odd legs in that order; "
-                              "P(mu,k) incoming momentum of leg k")
+        ext["conventions"] = (
+            "vertex = i V (package leg order); grassmann_order = the odd legs in that order; "
+            "P(mu,k) incoming momentum of leg k"
+        )
         ext["regularization"] = {"sterile_partners": self.model.regularisation.sterile_partners}
         operators, annotations = [], {}
         for op, entry in zip(data["operators"], self.entries):
@@ -1720,8 +1960,11 @@ class _Writer:
                 record["definition"] = str(definition)
             record["vertex_rules"] = op["vertex_rules"]
             operators.append(record)
-            annotations[entry.name] = {"laurent_powers": op["laurent_powers"],
-                                       **({"bookkeeping": entry.bookkeeping} if entry.bookkeeping else {}), **meta}
+            annotations[entry.name] = {
+                "laurent_powers": op["laurent_powers"],
+                **({"bookkeeping": entry.bookkeeping} if entry.bookkeeping else {}),
+                **meta,
+            }
         data["operators"] = operators
         ext["operators"] = annotations
         data["extensions"] = {"hepkit_renorm": ext}
@@ -1746,8 +1989,15 @@ class _Writer:
                 entries = [[_entry(name, i, j) for j in range(n)] for i in range(n)]
                 for i, j in itertools.product(range(n), repeat=2):
                     value = self.flavour.letter(name, False, i, j).expand()
-                    internals.append(_record(_entry(name, i, j), "internal", "complex", (1.0 if i == j else 0.0, 0.0),
-                                             expression=self.scalar_string(value)))
+                    internals.append(
+                        _record(
+                            _entry(name, i, j),
+                            "internal",
+                            "complex",
+                            (1.0 if i == j else 0.0, 0.0),
+                            expression=self.scalar_string(value),
+                        )
+                    )
             matrices.append({"name": name, "rows": n, "cols": n, "entries": entries})
         return {"families": n, "matrices": matrices}, internals
 
@@ -1765,11 +2015,20 @@ class _Writer:
                 continue
             n += 1
             if sym.kind == "parameter" and not self.model.parameters[sym.ref].real:
-                params += [_record(f"{part}_{sym.ufo}", "external", "real", (1.0 if part == "Re" else 0.0, 0.0),
-                                   block=blk, code=[n])
-                           for part, blk in (("Re", "HEPKITRENORM"), ("Im", "IMHEPKITRENORM"))]
-                internals.append(_record(sym.ufo, "internal", "complex", (1.0, 0.0),
-                                         expression=f"Re_{sym.ufo}+{_I}*Im_{sym.ufo}"))
+                params += [
+                    _record(
+                        f"{part}_{sym.ufo}",
+                        "external",
+                        "real",
+                        (1.0 if part == "Re" else 0.0, 0.0),
+                        block=blk,
+                        code=[n],
+                    )
+                    for part, blk in (("Re", "HEPKITRENORM"), ("Im", "IMHEPKITRENORM"))
+                ]
+                internals.append(
+                    _record(sym.ufo, "internal", "complex", (1.0, 0.0), expression=f"Re_{sym.ufo}+{_I}*Im_{sym.ufo}")
+                )
                 continue
             params.append(_record(sym.ufo, "external", "real", (1.0, 0.0), block="HEPKITRENORM", code=[n]))
         return params + self.flavour.externals + internals + self.flavour.internals
@@ -1789,4 +2048,3 @@ def tree_model(model: Model, options: WriterOptions | None = None, brst=None) ->
         subs = {xi.get_name().split("::")[-1]: 1} if xi.get_type() == AtomType.Var else {}
         options = WriterOptions(substitutions=subs)
     return write_model(model, tree_store(model, brst), options)
-
