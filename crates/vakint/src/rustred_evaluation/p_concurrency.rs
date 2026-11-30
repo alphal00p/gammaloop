@@ -211,14 +211,16 @@ pub(crate) fn capture_readers(settings: &crate::VakintSettings, inputs: usize) -
 /// concurrency is on: `n_cores`, at most 16 (the largest channels hold a
 /// quarter to a third of a hard bucket's rows, which bounds the gain).
 pub(crate) fn merge_shards(settings: &crate::VakintSettings) -> usize {
-    symbolica::license::LicenseManager::max_threads(settings.n_cores)
-        .clamp(1, 16)
+    symbolica::license::LicenseManager::max_threads(settings.n_cores).clamp(1, 16)
 }
 
 /// The settings one request of a concurrent call runs with: the plan's
 /// threads as `n_cores` and the requests inside it sequential. Nothing else
 /// changes; no key, digest or record reads either field.
-pub(crate) fn request_settings(settings: &crate::VakintSettings, plan: &Plan) -> crate::VakintSettings {
+pub(crate) fn request_settings(
+    settings: &crate::VakintSettings,
+    plan: &Plan,
+) -> crate::VakintSettings {
     crate::VakintSettings {
         n_cores: plan.threads,
         p_request_concurrency: PRequestConcurrency::sequential(),
@@ -366,19 +368,20 @@ pub(crate) fn run<T: Send>(
                         let started = clock.elapsed().as_secs_f64();
                         let resident_start = if tracing() { resident_bytes() } else { 0 };
                         let cpu_start = thread_cpu_seconds();
-                        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            census.run(|| {
-                                budget.run_captured(|| {
-                                    let _keys = super::p_integral::key_dump_context_set(
-                                        key_context.clone(),
-                                    );
-                                    match request {
-                                        Some(request) => request.run(|| task(index, threads)),
-                                        None => task(index, threads),
-                                    }
+                        let outcome =
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                census.run(|| {
+                                    budget.run_captured(|| {
+                                        let _keys = super::p_integral::key_dump_context_set(
+                                            key_context.clone(),
+                                        );
+                                        match request {
+                                            Some(request) => request.run(|| task(index, threads)),
+                                            None => task(index, threads),
+                                        }
+                                    })
                                 })
-                            })
-                        }));
+                            }));
                         let cpu = thread_cpu_seconds() - cpu_start;
                         let _ = sender.send(Finished {
                             index,
@@ -538,15 +541,17 @@ impl<R: Send> OrderedReader<R> {
                                 while index >= *taken + window
                                     && !state.stop.load(Ordering::Relaxed)
                                 {
-                                    taken = state.room.wait(taken).unwrap_or_else(|p| p.into_inner());
+                                    taken =
+                                        state.room.wait(taken).unwrap_or_else(|p| p.into_inner());
                                 }
                             }
                             if state.stop.load(Ordering::Relaxed) {
                                 break;
                             }
-                            let item = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                                || read(index),
-                            ));
+                            let item =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    read(index)
+                                }));
                             state
                                 .ready
                                 .lock()
@@ -619,7 +624,10 @@ mod tests {
             n_cores: 8,
             ..Default::default()
         };
-        assert_eq!(settings.p_request_concurrency, PRequestConcurrency::sequential());
+        assert_eq!(
+            settings.p_request_concurrency,
+            PRequestConcurrency::sequential()
+        );
         assert!(plan(&settings, 100).is_none());
     }
 
