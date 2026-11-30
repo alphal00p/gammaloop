@@ -350,6 +350,13 @@ vertex group of the renormalised file equals `i V` of the order store, every spl
 on explicit components, the generator's signs and symmetry factors equal the package's on all 253 classes of ghost
 number 0 and 1, and the loop poles plus the counterterm vertices of the written file cancel at ghost number 0.
 
+Index labels of generated numerators (HepKIT of the `p_integral` line): the generator stores numerators with
+Idenso's reversibly encoded index labels. The string `vertex.numerator` (and `edge.numerator`) is decoded and reads
+`gammalooprs::hedge(..)` / `gammalooprs::vertex(..)`; the tensor `vertex.numerator_expression()` keeps the encoded
+labels (`idenso::cooked_<hash>`) and has no Python decoder. Code that reads index labels uses the string
+(`Expression.parse(vertex.numerator)`, as `tests/written_model_support.py` does); the tensor is fine where only the
+algebra matters. The Rust counterterm extraction decodes the labels itself.
+
 ### Generated models
 
 `models/generated/` (next to the package, not installed with it) holds the renormalised models in format version 2,
