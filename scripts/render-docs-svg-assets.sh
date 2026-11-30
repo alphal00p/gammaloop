@@ -27,6 +27,7 @@ render() {
         --format svg \
         --creation-timestamp 0 \
         --input "theme=$theme" \
+        --input linnest-identity-targets=true \
         "$repo_root/$source" \
         "$destination"
     grep -Fq '<svg' "$destination"

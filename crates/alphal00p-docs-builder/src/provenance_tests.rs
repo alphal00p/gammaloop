@@ -275,7 +275,7 @@ esac
                 "--nocapture",
             ])
             .env(CASE, &root)
-            .env(EXPORTER, &exporter)
+            .env(EXPORTER, exporter.as_ref())
             .env("PATH", path);
         for variable in [
             "ALPHAL00P_DOCS_GIT_COMMIT",

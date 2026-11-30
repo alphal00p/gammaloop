@@ -298,6 +298,12 @@
   /// Each selection must have topology compatible with the graph.
   /// -> none | dictionary | array
   subgraph: none,
+  /// Emit inspection links for graph nodes, edges and half-edges. With `auto`,
+  /// HTML and SVG bundle documents with an explicit format enable links.
+  /// Standalone SVG shares Typst's paged target with PDF and PNG. Pass
+  /// `--input linnest-identity-targets=true` for interactive standalone SVG.
+  /// -> auto | bool
+  identity-targets: auto,
   /// Debug level. `1` enables CeTZ canvas debug; `2` also marks edge positions.
   /// -> bool | int
   debug: false,
@@ -554,6 +560,7 @@
       unit: unit,
       title: title,
       subgraph: subgraph,
+      identity-targets: identity-targets,
       debug: debug,
       debug-label-collisions: debug-label-collisions,
       label-collision-padding: label-collision-padding,
