@@ -197,4 +197,6 @@ pub mod profile;
 pub use profile::{UVProfile, UVProfileAnalysis, UVProfilePassFail};
 
 #[cfg(test)]
+mod lorentz_default_tests;
+#[cfg(test)]
 mod tests;
