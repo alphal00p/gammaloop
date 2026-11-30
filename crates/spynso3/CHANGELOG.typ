@@ -42,6 +42,13 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
 - Plain text, LaTeX and Typst output never contains terminal color codes. Neither
   do `str()` and `repr()` of representations, slots and tensor names, nor the
   descriptions of open axes in MathML.
+- `TensorExpression.simplify_algebra` no longer cancels a pair of gamma5 in a
+  trace across gammas of symbolic Lorentz dimension by default; such a trace
+  stays unevaluated unless one arc between the two gamma5 holds four-dimensional
+  gammas alone. The new keyword `gamma_scheme="anticommuting_gamma5_pairs"`
+  selects the naive anticommuting prescription for these traces;
+  `gamma_scheme="four_dimensional"` is the default. Other values raise
+  `ValueError`.
 - MathML output loads the full STIX Two Math font from a pinned CDN URL when
   it is not installed locally. Expressions share the font download and contain
   no embedded font bytes.
