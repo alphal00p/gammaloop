@@ -374,8 +374,8 @@ def test_singular_counterterm_rules_negative_control(run, golden, sm):
                 and e.name.endswith("[G G]") and "P(" in e.origin)
     coeffs = dict(sing.coefficients)
     coeffs[name] = {k: 2 * c for k, c in coeffs[name].items()}
-    from hepkit_renorm.matching import combine as _combine
-    C2 = _combine(sing.context, sing.elements, coeffs)
+    from hepkit_renorm.matching import combine
+    C2 = combine(sing.context, sing.elements, coeffs)
     pt = Point(sm, 6, 13)
     expect, legs, moms, pols = _expected_singular(pt, sm, result.brst.action, ("G", "G"), golden, {})
     assert pt.value(C2, legs, moms, pols) != expect

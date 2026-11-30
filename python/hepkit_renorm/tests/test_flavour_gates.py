@@ -149,8 +149,8 @@ def test_v1_flavour_components_on_explicit_matrices(sm3, sm1, brst3, brst1, cls)
         values = {n: np.zeros((3, 3), dtype=np.int64) for n in sm3.flavour_matrices}
         values |= {f"conj:{n}": np.zeros((3, 3), dtype=np.int64) for n in sm3.flavour_matrices}
         values |= {name: matrix, f"conj:{name}": mbar}
-        scalars = {n: fp1._values[sm1.param(n).get_name()] for n in sm1.parameters if not sm1.parameters[n].flavour}
-        scalars |= {f.coupling: fp1._values[sm1.param(f.coupling).get_name()] for f in sm1.factors.values()}
+        scalars = {n: fp1.values[sm1.param(n).get_name()] for n in sm1.parameters if not sm1.parameters[n].flavour}
+        scalars |= {f.coupling: fp1.values[sm1.param(f.coupling).get_name()] for f in sm1.factors.values()}
         fp3 = Fingerprinter(sm3, values=values | scalars)
         smp1 = fp1.samples(cls, 3)
         ref = fp1.functional(brst1.action, smp1)

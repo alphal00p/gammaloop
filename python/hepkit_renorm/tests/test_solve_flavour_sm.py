@@ -45,7 +45,7 @@ from hepkit_renorm.matching import (
     match_breaking,
     match_singular,
 )
-from hepkit_renorm.parametric import monomial_exponents as _monomial_exponents
+from hepkit_renorm.parametric import monomial_exponents
 from hepkit_renorm.st_solve import solve_restoring
 from hepkit_renorm.store import OrderStore
 
@@ -87,7 +87,7 @@ def _polynomials(per):
     out = {}
     for key, text in per.items():
         out[key] = {
-            _monomial_exponents(mono, syms): Fraction(coeff.to_canonical_string())
+            monomial_exponents(mono, syms): Fraction(coeff.to_canonical_string())
             for mono, coeff in Expression.parse(text).expand().coefficient_list(*syms)
         }
     return out
