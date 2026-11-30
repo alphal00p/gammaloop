@@ -16,7 +16,9 @@ and every graph passes check C1 (:func:`~hepkit_renorm.class_results.check_local
 Parameter resolution (:class:`ResolvedLoopData`)
 ------------------------------------------------
 A graph's value is a polynomial in the free parameters. Its support is derived from the graph, never guessed: the
-products of the parameter monomials of its vertex functions (exactly, by expansion), times the monomials of the
+products of the parameter monomials of its vertex functions (exactly, by expansion; for a vertex with a Laurent
+coupling the union over all its keys ``(r, e)``, since the back-end applies the whole coupling and ``value`` is only
+its ``(0, 0)`` part; a superset of the support of each key only adds coefficients that resolve to zero), times the monomials of the
 parameters in its propagators (masses) whose mass dimension does not exceed the superficial degree ``omega`` (the
 back-end keeps the terms of total small degree ``omega``, in which a propagator parameter counts by its dimension).
 The graph is evaluated at ``|support|`` points of ``GF(p)^n`` (deterministic, shared by all graphs) and the
@@ -73,7 +75,14 @@ from symbolica import Expression
 from . import linalg
 from .backend import LoopRequest, PreparedGraph, evaluate_jobs
 from .bases import BasisElement
-from .class_results import ClassComputer, FlavourContraction, ResultCache, check_local, samples_digest
+from .class_results import (
+    ClassComputer,
+    FlavourContraction,
+    ResultCache,
+    check_local,
+    job_processes,
+    samples_digest,
+)
 from .exact import PrimeField
 from .fingerprint import Fingerprinter, Samples
 from .flavour import Structure
@@ -131,7 +140,9 @@ def graph_support(graph: GraphRecord, space: ParameterSpace, omega: Fraction) ->
     total: set[Exponent] = {(0,) * k}
     for v in graph.vertices:
         ev = _exponents(v.value, space)
-        if not ev:
+        for coupling in (v.laurent or {}).values():  # every key of a Laurent coupling, not only (0, 0)
+            ev |= _exponents(coupling, space)
+        if not ev:  # the vertex vanishes at every key
             return []
         total = {tuple(a + b for a, b in zip(x, y)) for x in total for y in ev}
     massive: set[int] = set()
@@ -182,7 +193,8 @@ class ResolvedLoopData:
     ``N1``, ``P N1`` on physical samples), at the point of a fingerprinter (``values``) or as polynomials in the free
     parameters of ``space`` (``parametric``), see the module docstring.
 
-    ``processes``: forked workers of a batch; ``cache``: optional per-graph cache; ``seed``: of the resolution
+    ``processes``: forked workers of a batch (one for a request other than ``ONE_LOOP``,
+    :func:`~hepkit_renorm.class_results.job_processes`); ``cache``: optional per-graph cache; ``seed``: of the resolution
     points; ``request``: the request of every graph (default the computer's,
     :meth:`~hepkit_renorm.class_results.ClassComputer.resolve`).
     """
@@ -282,7 +294,7 @@ class ResolvedLoopData:
             flavours.append(flavour)
             per_graph = []
             for (_, pc), pg, sup in zip(pieces, prepared, supports):
-                if not sup:  # a vertex vanishes at the fixed parameters
+                if not sup:  # a vertex vanishes at every key at the fixed parameters
                     per_graph.append([])
                     continue
                 npts = len(sup) if req.resolved else 1
@@ -307,7 +319,11 @@ class ResolvedLoopData:
                 per_graph.append(idx)
             plan.append(per_graph)
         if jobs:
-            results = evaluate_jobs([j for _, j, _ in jobs], backend=comp.backend, processes=self.processes)
+            results = evaluate_jobs(
+                [j for _, j, _ in jobs],
+                backend=comp.backend,
+                processes=job_processes(comp.backend, self.request, self.processes),
+            )
             for (slot, _, name), lau in zip(jobs, results):
                 values[slot] = lau
                 if self.cache is not None:

@@ -15,7 +15,14 @@ l and the classes of the forest elements (hepkit_renorm.laurent, .diagrams, .gra
   here); entries with a transcendental channel, ``k <= 0`` keys and the exact flag round-trip, an order-1 entry keeps
   its former fields.
 * :func:`subgraph_classes`: the toy two-loop graph of sec:m-beyond has one divergent element, of ghost number 1 and
-  degree 2; on the order-2 graphs of chiral QED the classes equal those of an independent brute force.
+  degree 2; on the order-2 graphs of chiral QED the classes equal those of an independent brute force; in SU(2)
+  Yang-Mills an antighost leg is reported as the source of the gauge field (no stored class has an antighost leg).
+* :class:`~hepkit_renorm.loopdata.ResolvedLoopData` at order 2 (after review): with Laurent-coupled vertices (no
+  ``(0, 0)`` key, or keys with another parameter dependence) ``values`` and ``parametric`` equal the class sums of
+  :class:`ClassComputer` and the stub's known polynomial, in the units of the order; check C1 is raised through
+  ``values``; with ``processes > 1`` the transcendental channel and C1 survive (the forked path is not used for a
+  request other than ``ONE_LOOP``).
+* :func:`~hepkit_renorm.diagrams.store_families` never makes a family of an entry with ``vertex=False``, in both forms.
 """
 
 from __future__ import annotations
@@ -35,8 +42,15 @@ from hepkit_renorm import tensors as tn
 from hepkit_renorm.action import gauge_kinetic
 from hepkit_renorm.backend import ONE_LOOP, BookkeepingError, Capabilities, LoopBackend, LoopRequest, PreparedGraph
 from hepkit_renorm.brst import BRST
-from hepkit_renorm.class_results import CACHE_VERSION, ClassComputer, ResultCache, graph_digest, samples_digest
-from hepkit_renorm.classes import leg_classes
+from hepkit_renorm.class_results import (
+    CACHE_VERSION,
+    ClassComputer,
+    ResultCache,
+    graph_digest,
+    job_processes,
+    samples_digest,
+)
+from hepkit_renorm.classes import dimension_bound, leg_classes
 from hepkit_renorm.diagrams import (
     VertexFamily,
     enumerate_graphs,
@@ -49,8 +63,10 @@ from hepkit_renorm.driver import RunOptions, renormalise
 from hepkit_renorm.fingerprint import Fingerprinter
 from hepkit_renorm.functional import Density, LocalFunctional, Occurrence
 from hepkit_renorm.graphs import ExternalEnd, PropagatorEnd, subgraph_classes
-from hepkit_renorm.laurent import Laurent, NonLocalReadout
+from hepkit_renorm.laurent import POLE, Laurent, NonLocalReadout, Readout
+from hepkit_renorm.loopdata import ResolvedLoopData
 from hepkit_renorm.loops import OneLoopBackend
+from hepkit_renorm.matching import OrderContext
 from hepkit_renorm.orders import loop_factor
 from hepkit_renorm.store import OrderStore, Role, StoreEntry, tree_store
 
@@ -456,3 +472,201 @@ def test_subgraph_classes_against_a_brute_force(qed1):
     # ghost-0 and ghost-1 elements occur, all of order 1 (one-loop subgraphs of the two-loop graphs)
     assert {gn for gn, _, _ in seen} == {0, 1} and {o for _, _, o in seen} == {1}
     assert all(c in {lc.fields for g in (0, 1) for lc in leg_classes(model, g)} for _, c, _ in seen)
+
+
+def _oracle_mapped(graph, model):
+    """:func:`_oracle` with every antighost leg replaced by the source of the gauge field of its factor, the mapping
+    looked up here from the field table (GENERAL_BOOKKEEPING 2.2: ``src_A~ = src_A + d agh``)."""
+    tab = model.fields
+    gauge = {info.factor: info.source for _, info in tab.items() if info.kind == "gauge"}
+    out = set()
+    for gn, cls, order in _oracle(graph, model):
+        legs = [gauge[tab[f].factor] if tab[f].kind == "antighost" else f for f in cls]
+        out.add((gn, tuple(sorted(legs, key=tab.order)), order))
+    return frozenset(out)
+
+
+YM = {
+    "name": "su2_yang_mills",
+    "gauge": {"X": {"group": "SU(2)", "coupling": "g"}},
+    "gauge_fixing": {"kind": "linear_covariant", "xi": "xi"},
+}
+"""Pure SU(2) Yang-Mills: ghost-gauge vertices with an antighost leg."""
+
+
+def test_subgraph_classes_map_the_antighost_to_the_gauge_source():
+    """Two-loop graphs of SU(2) Yang-Mills (tree store): ghost self-energy and ghost-gauge elements occur; their
+    antighost leg is reported as ``src_X``. A reported class lies in ``leg_classes`` or beyond the dimension bound
+    (an element whose weighted degree counts the derivative on its own antighost leg: its ``K_f`` vanishes)."""
+    model = model_from_dict(YM)
+    tab = model.fields
+    comp = ClassComputer(model, tree_store(model, BRST(model)), 2)
+    stored = {lc.fields for g in (0, 1) for lc in leg_classes(model, g, physical=False)}
+    seen = set()
+    for fields in (("X", "X"), ("gh_X", "src_X")):
+        recs = comp.records(fields)[1]
+        assert recs and {g.loops for g in recs} == {2}
+        for g in recs:
+            got = subgraph_classes(g, model)
+            assert got == _oracle_mapped(g, model), g.name
+            seen |= got
+    assert all(tab[f].kind != "antighost" for _, c, _ in seen for f in c)
+    assert (0, ("gh_X", "src_X"), 1) in seen  # the ghost self-energy, legs (gh_X, agh_X)
+    for gn, c, _ in seen:
+        assert c in stored or sum(tab[f].dimension for f in c) > dimension_bound(model, gn), c
+    assert any(c not in stored for _, c, _ in seen)  # (X, X, gh_X, src_X): weighted degree 0, K_f zero
+
+
+# ---------------------------------------------------------------------------------------------- vertex=False entries
+def test_store_families_skip_entries_without_a_vertex(qed1):
+    """Auxiliary entries (``vertex=False``: ``Lambda<L>``, ``deltaS<L>_eta``) are never families, in either form;
+    the same entries with ``vertex=True`` are (the control)."""
+    model, store = qed1
+    kin = gauge_kinetic(model)
+    k_x = LocalFunctional.integrate(Density.from_monomials(model.fields, list(kin.monomials())))
+    lf = loop_factor(1)
+    for flag in (False, True):
+        probe = OrderStore(model.fields)
+        for e in store:
+            probe.add(e)
+        probe.add(StoreEntry("Lambda1", 1, Role.BREAKING, {(1, -1): k_x.scale(lf)}, "aux", "B", vertex=flag))
+        probe.add(StoreEntry("deltaS1_eta", 1, Role.CT_SINGULAR, {(1, -1): k_x.scale(lf)}, "aux", "", vertex=flag))
+        forest = [f.name for f in store_families(model, probe, 2, "B", form="forest")]
+        vertex = [f.name for f in store_families(model, probe, 2, "B", form="vertex")]
+        assert ("Lambda1" in forest) is flag and ("Lambda1" in vertex) is flag
+        assert "deltaS1_eta" not in forest  # the forest form drops ct_singular entries of both bookkeepings anyway
+        assert ("deltaS1_eta" in vertex) is flag
+
+
+# ---------------------------------------------------------------------------------------------- ResolvedLoopData at order 2
+class PolyStub(Stub):
+    """A stub whose values are the polynomials a back-end would return on chiral QED at order 2 for the class
+    ``(P, Pbar)``: every tree vertex carries one power of ``e``; a vertex of the entry ``E1`` with the coupling
+    ``{(r, 0): factor e^power}`` gives ``c[r, 1] = factor e^(n + power)`` (``n`` tree vertices), a graph without it
+    ``c[0, 1] = e^n``. ``extra`` as for :class:`Stub` (added on top)."""
+
+    def __init__(self, e1: dict, e_name: str, extra=None) -> None:
+        super().__init__(extra)
+        self.e1, self.e_name = e1, e_name
+
+    def evaluate(self, prepared, fingerprinter, samples) -> Laurent:
+        f, n = fingerprinter.field, samples.n
+        e = int(fingerprinter.values[self.e_name]) % f.p
+        verts = prepared.graph.vertices
+        tree = sum(1 for v in verts if v.origin != "E1")
+        if any(v.origin == "E1" for v in verts):
+            coeffs = {(r, 1): f(c) * pow(e, tree + k, f.p) % f.p for (r, _), (c, k) in self.e1.items()}
+        else:
+            coeffs = {(0, 1): pow(e, tree, f.p)}
+        trans = {}
+        if self.extra is not None:
+            more, tr = self.extra(prepared.graph.name)
+            coeffs.update(more)
+            trans = {t: {rk: np.full(n, f(v), dtype=np.int64) for rk, v in per.items()} for t, per in tr.items()}
+        data = {rk: np.full(n, int(v) % f.p, dtype=np.int64) for rk, v in coeffs.items()}
+        return Laurent(prepared.loops, f, n, data, trans)
+
+
+def _e1_store(model, keys):
+    """The tree store of chiral QED plus ``E1`` (order 1, bookkeeping B) with the photon kinetic operator at the keys
+    ``{(r, 0): factor * e^power}`` (in units: the loop factor is applied here and stripped by the families)."""
+    brst = BRST(model)
+    kin = gauge_kinetic(model)
+    k_x = LocalFunctional.integrate(Density.from_monomials(model.fields, list(kin.monomials())))
+    e = model.param("e")
+    store = tree_store(model, brst)
+    laurent = {rk: k_x.scale(loop_factor(1) * c * e**k) for rk, (c, k) in keys.items()}
+    store.add(StoreEntry("E1", 1, Role.CT_FINITE, laurent, "", "B"))
+    return store, OrderContext(model, brst=brst).space
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [{(1, 0): (2, 0), (2, 0): (5, 0)}, {(0, 0): (1, 0), (1, 0): (3, 2)}],
+    ids=["no (0,0) key", "(1,0) with e^2"],
+)
+def test_resolved_loop_data_at_order_2_with_laurent_vertices(keys):
+    """values and parametric of ResolvedLoopData equal ClassComputer.laurent and the stub's polynomial
+    ``sum_G (-i)^(2 - L_G) c_G e^(n_G + power)``, graphs with L = 1 (one E1 vertex) and L = 2 (tree vertices only)."""
+    model = model_from_dict(QED)
+    store, space = _e1_store(model, keys)
+    e_name = model.param("e").get_name()
+    j = list(space.names).index("e")
+    comp = ClassComputer(model, store, 2, backend=PolyStub(keys, e_name))
+    fields = ("P", "Pbar")
+    fp = Fingerprinter(model, dimension=6, seed=3)
+    smp = fp.samples(list(fields), 2)
+    p = fp.field.p
+    minus_i = (-fp.rep.i) % p
+    recs = comp.records(fields)[1]
+    assert {g.loops for g in recs} == {1, 2} and any(v.origin == "E1" for g in recs for v in g.vertices)
+    want: dict[tuple[int, int], dict[int, int]] = {}  # (r, k) -> {power of e: coefficient}
+    for g in recs:
+        tree = sum(1 for v in g.vertices if v.origin != "E1")
+        phase = pow(minus_i, 2 - g.loops, p)
+        terms = (
+            [((r, 1), c, tree + k) for (r, _), (c, k) in keys.items()]
+            if any(v.origin == "E1" for v in g.vertices)
+            else [((0, 1), 1, tree)]
+        )
+        for rk, c, k in terms:
+            per = want.setdefault(rk, {})
+            per[k] = (per.get(k, 0) + phase * c) % p
+    direct = comp.laurent(fields, fp, smp)
+    data = ResolvedLoopData(comp, space)
+    for readout in (POLE, Readout.finite(), Readout.kf(1, 1), Readout.kf(2, 1)):
+        ref = readout.value(direct) % p
+        assert np.array_equal(data.values(readout, fields, fp, smp) % p, ref), readout
+        pm = data.parametric(readout, fields, fp, space, smp)
+        poly: dict[int, int] = {}
+        for rk in readout.keys(want):
+            for k, c in want[rk].items():
+                poly[k] = (poly.get(k, 0) + c) % p
+        expected = {tuple(k if i == j else 0 for i in range(len(space))): c for k, c in poly.items() if c}
+        assert {e: int(m[0, 0]) for e, m in pm.terms.items()} == expected, readout
+        assert all(np.all(m[:, 0] == m[0, 0]) for m in pm.terms.values())
+        point = [int(fp.values[model.param(name).get_name()]) % p for name in space.names]
+        assert np.array_equal(pm.at(point)[:, 0] % p, ref), readout
+    assert np.any(Readout.kf(1, 1).value(direct) % p)
+
+
+@pytest.mark.parametrize("processes", [1, 2])
+def test_resolved_loop_data_check_c1_and_the_channel(processes):
+    """A ``logM`` pole on one graph: NonLocalReadout naming it through ResolvedLoopData.values and through
+    ClassComputer.laurent, also with forked workers asked for; under bookkeeping A the channel is kept and summed."""
+    model = model_from_dict(QED)
+    keys = {(0, 0): (1, 0)}
+    store, space = _e1_store(model, keys)
+    e_name = model.param("e").get_name()
+    fields = ("P", "Pbar")
+    fp = Fingerprinter(model, dimension=6, seed=3)
+    smp = fp.samples(list(fields), 2)
+    recs = ClassComputer(model, store, 2, backend=PolyStub(keys, e_name)).records(fields)[1]
+    target = next(g for g in recs if g.loops == 2)  # a graph of both bookkeepings (no E1 vertex)
+
+    def logm(name):
+        return {}, ({"logM": {(1, 1): 7}} if name == target.name else {})
+
+    comp = ClassComputer(model, store, 2, backend=PolyStub(keys, e_name, logm), processes=processes)
+    with pytest.raises(NonLocalReadout) as info:
+        ResolvedLoopData(comp, space, processes=processes).values(POLE, fields, fp, smp)
+    assert target.name in str(info.value)
+    with pytest.raises(NonLocalReadout) as info:
+        comp.laurent(fields, fp, smp)
+    assert target.name in str(info.value)
+    a = ClassComputer(model, store, 2, backend=PolyStub(keys, e_name, logm), processes=processes, bookkeeping="A")
+    p = fp.field.p
+    want = 7 * pow((-fp.rep.i) % p, 2 - target.loops, p) % p
+    lau = a.laurent(fields, fp, smp)
+    assert np.array_equal(lau.transcendental["logM"][(1, 1)] % p, np.full(2, want))
+    data = ResolvedLoopData(a, space, processes=processes)
+    resolved = data.laurent(fields, fp, smp)
+    assert set().union(*(lau.nonzero_monomials() for lau in resolved.values())) == {"logM"}
+
+
+def test_job_processes():
+    """Forked workers only for ONE_LOOP from a back-end without complete finite parts."""
+    assert job_processes(Stub(), ONE_LOOP, 8) == 8
+    assert job_processes(Stub(exact=True), ONE_LOOP, 8) == 1
+    for req in (LoopRequest(2, "B"), LoopRequest(2, "A"), LoopRequest(1, "A"), LoopRequest(3, "B", exact=True)):
+        assert job_processes(Stub(), req, 8) == 1
