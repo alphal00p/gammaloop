@@ -53,20 +53,8 @@ fn gamma_scheme_settings(
         }
         Ok(())
     };
-    match gamma_scheme {
-        None => {
-            reject_bmhv_keywords()?;
-            Ok(None)
-        }
-        Some("four_dimensional") => {
-            reject_bmhv_keywords()?;
-            Ok(Some(GammaScheme::FourDimensional))
-        }
-        Some("anticommuting_gamma5_pairs") => {
-            reject_bmhv_keywords()?;
-            Ok(Some(GammaScheme::AnticommutingGamma5Pairs))
-        }
-        Some("bmhv") => match (bmhv_dimension, bmhv_hat_dimension) {
+    if gamma_scheme == Some("bmhv") {
+        return match (bmhv_dimension, bmhv_hat_dimension) {
             (Some(full), Some(hat)) => {
                 bmhv_spaces_from_args(full, hat, "bmhv_dimension", "bmhv_hat_dimension")
                     .map(|spaces| Some(GammaScheme::Bmhv(spaces)))
@@ -74,9 +62,18 @@ fn gamma_scheme_settings(
             _ => Err(PyValueError::new_err(
                 "gamma_scheme='bmhv' requires bmhv_dimension and bmhv_hat_dimension",
             )),
-        },
+        };
+    }
+    reject_bmhv_keywords()?;
+    match gamma_scheme {
+        None => Ok(None),
+        Some("four_dimensional") => Ok(Some(GammaScheme::FourDimensional)),
+        Some("anticommuting_gamma5_pairs") => Ok(Some(GammaScheme::AnticommutingGamma5Pairs)),
+        Some("ndr") => Ok(Some(GammaScheme::Ndr)),
+        Some("larin") => Ok(Some(GammaScheme::Larin)),
+        Some("kks") => Ok(Some(GammaScheme::Kks)),
         Some(_) => Err(PyValueError::new_err(
-            "gamma_scheme must be 'four_dimensional', 'anticommuting_gamma5_pairs', or 'bmhv'",
+            "gamma_scheme must be 'four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', or 'kks'",
         )),
     }
 }
