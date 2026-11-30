@@ -117,7 +117,7 @@ def _matrix_counts(coefficient: Expression, heads: Sequence[str]) -> tuple[int, 
     """Number of factors ``y(..)`` or ``conj(y(..))`` per flavour matrix (symbol names ``heads``) in a product term."""
     out = [0] * len(heads)
     index = {h: k for k, h in enumerate(heads)}
-    for fa in (list(coefficient) if coefficient.get_type() == AtomType.Mul else [coefficient]):
+    for fa in list(coefficient) if coefficient.get_type() == AtomType.Mul else [coefficient]:
         n = 1
         if fa.get_type() == AtomType.Pow:
             fa, ex = list(fa)
@@ -139,8 +139,9 @@ class ParameterSpace:
     matrices, with ``matrix_weights`` and ``matrix_dimensions``.
     """
 
-    def __init__(self, model: Model, action: LocalFunctional, fixed: Mapping[str, Fraction | int] | None = None
-                 ) -> None:
+    def __init__(
+        self, model: Model, action: LocalFunctional, fixed: Mapping[str, Fraction | int] | None = None
+    ) -> None:
         self.model = model
         self.fixed = {k: Fraction(v) for k, v in (fixed or {}).items()}
         every = [f.coupling for f in model.factors.values()] + list(model.parameters)
@@ -296,8 +297,13 @@ class ParameterSpace:
         """Fingerprinter values (``Fingerprinter(values=...)``) for a point of the free parameters (field
         elements) together with the fixed values (a fixed complex parameter also fixes its conjugate)."""
         out: dict[str, object] = dict(self.fixed)
-        out.update({f"conj:{n}": v for n, v in self.fixed.items()
-                    if n in self.model.parameters and not self.model.parameters[n].real})
+        out.update(
+            {
+                f"conj:{n}": v
+                for n, v in self.fixed.items()
+                if n in self.model.parameters and not self.model.parameters[n].real
+            }
+        )
         out.update({n: int(x) for n, x in zip(self.names, point)})
         return out
 
@@ -329,7 +335,7 @@ class ParameterSpace:
         for e, c in poly.items():
             term = Expression.num(1)
             for sym, k in zip(self.symbols, e):
-                term = term * sym ** k
+                term = term * sym**k
             if isinstance(c, tuple):
                 coeff = _num(c[0]) + I * _num(c[1])
             else:
@@ -411,8 +417,12 @@ class ParametricMatrix:
         return ParametricMatrix(self.field, self.shape, terms)
 
 
-def parametric_rows(fp: Fingerprinter, space: ParameterSpace, functionals: Sequence[LocalFunctional],
-                    blocks: Sequence[tuple[tuple[str, ...], Samples]]) -> ParametricMatrix:
+def parametric_rows(
+    fp: Fingerprinter,
+    space: ParameterSpace,
+    functionals: Sequence[LocalFunctional],
+    blocks: Sequence[tuple[tuple[str, ...], Samples]],
+) -> ParametricMatrix:
     """The fingerprints of ``functionals`` (columns) on the sample blocks (rows, in order) as a polynomial in the
     free parameters of ``space``. With flavour matrices the trace factors of classes without flavour legs are
     evaluated per sample (:func:`hepkit_renorm.bases.flavour_factorised_values`, exactly ``fp.functional``), and a
@@ -427,10 +437,16 @@ def parametric_rows(fp: Fingerprinter, space: ParameterSpace, functionals: Seque
     for j, f in enumerate(functionals):
         for e, part in space.expand(f).items():
             present = {tuple(sorted(c)) for c in part.leg_classes()}
-            col = (np.concatenate([flavour_factorised_values(fp, part, s, c) if key in present
-                                   else np.zeros(s.n, dtype=np.int64)
-                                   for (_, s), c, key in zip(blocks, caches, keys)])
-                   if blocks else np.zeros(0, np.int64))
+            col = (
+                np.concatenate(
+                    [
+                        flavour_factorised_values(fp, part, s, c) if key in present else np.zeros(s.n, dtype=np.int64)
+                        for (_, s), c, key in zip(blocks, caches, keys)
+                    ]
+                )
+                if blocks
+                else np.zeros(0, np.int64)
+            )
             if not np.any(col):
                 continue
             key = tuple(e) + (0,) * (k - len(e))
@@ -441,9 +457,16 @@ def parametric_rows(fp: Fingerprinter, space: ParameterSpace, functionals: Seque
 
 
 # ---------------------------------------------------------------------------------------------- reconstruction
-def reconstruct(make_evaluator: Callable[[PrimeField, int], Callable[[np.ndarray], np.ndarray]],
-                supports: Sequence[Sequence[Exponent]], space: ParameterSpace, *, complex_values: bool = False,
-                max_primes: int = 6, seed: int = 0, extra_points: int = 3) -> list[Polynomial]:
+def reconstruct(
+    make_evaluator: Callable[[PrimeField, int], Callable[[np.ndarray], np.ndarray]],
+    supports: Sequence[Sequence[Exponent]],
+    space: ParameterSpace,
+    *,
+    complex_values: bool = False,
+    max_primes: int = 6,
+    seed: int = 0,
+    extra_points: int = 3,
+) -> list[Polynomial]:
     """Polynomials with rational (or complex rational) coefficients from exact evaluations.
 
     ``make_evaluator(field, i_sign)`` prepares the computation over a prime (and an embedding of ``i``) and returns
@@ -457,8 +480,9 @@ def reconstruct(make_evaluator: Callable[[PrimeField, int], Callable[[np.ndarray
     offsets = np.cumsum([0] + [len(s) for s in supports])
 
     def coefficients(field: PrimeField, i_sign: int) -> np.ndarray:
-        return interpolate_outputs(make_evaluator(field, i_sign), supports, space, field, seed=seed,
-                                   extra_points=extra_points)
+        return interpolate_outputs(
+            make_evaluator(field, i_sign), supports, space, field, seed=seed, extra_points=extra_points
+        )
 
     def compute(field: PrimeField) -> np.ndarray:
         if not complex_values:
@@ -484,9 +508,15 @@ def reconstruct(make_evaluator: Callable[[PrimeField, int], Callable[[np.ndarray
     return out
 
 
-def interpolate_outputs(evaluate: Callable[[np.ndarray], np.ndarray], supports: Sequence[Sequence[Exponent]],
-                        space: ParameterSpace, field: PrimeField, *, seed: int = 0, extra_points: int = 3
-                        ) -> np.ndarray:
+def interpolate_outputs(
+    evaluate: Callable[[np.ndarray], np.ndarray],
+    supports: Sequence[Sequence[Exponent]],
+    space: ParameterSpace,
+    field: PrimeField,
+    *,
+    seed: int = 0,
+    extra_points: int = 3,
+) -> np.ndarray:
     """The images over ``field`` of the coefficients of outputs that are polynomials on ``supports``: ``evaluate``
     at ``max(len(support)) + extra_points`` deterministic random points and solve the interpolation systems
     exactly (one prime of :func:`reconstruct`; the flat result lists the coefficients of output ``j`` on
@@ -510,7 +540,7 @@ def interpolate_outputs(evaluate: Callable[[np.ndarray], np.ndarray], supports: 
         a = np.array([[_power(pt, e, p) for e in sup] for pt in points], dtype=np.int64)
         sol = linalg.solve(a, values[:, idx], field, require_unique=True)
         for col, j in enumerate(idx):
-            out[offsets[j]:offsets[j + 1]] = sol[:, col]
+            out[offsets[j] : offsets[j + 1]] = sol[:, col]
     return out
 
 
@@ -532,4 +562,3 @@ def evaluate_polynomial(poly: Mapping[Exponent, Fraction], point: Sequence[int],
 def iter_exponents(polys: Iterable[Mapping[Exponent, object]]) -> list[Exponent]:
     """The union of the supports of several polynomials (sorted)."""
     return sorted({e for p in polys for e in p}, key=lambda e: (sum(e), [-x for x in e]))
-

@@ -81,8 +81,16 @@ from .parametric import (
     interpolate_outputs,
 )
 
-__all__ = ["LocalForm", "LoopStatistics", "Request", "RequestRecorder", "ResolvedLoopData", "graph_support",
-           "localise", "recorded"]
+__all__ = [
+    "LocalForm",
+    "LoopStatistics",
+    "Request",
+    "RequestRecorder",
+    "ResolvedLoopData",
+    "graph_support",
+    "localise",
+    "recorded",
+]
 
 _READOUT = {POLE: (0, 1), BREAKING: (1, 1)}
 """One loop: the Laurent coefficient ``c[r, k]`` behind each quantity (``N0``, ``N1``)."""
@@ -129,10 +137,16 @@ def graph_support(graph: GraphRecord, space: ParameterSpace, omega: Fraction) ->
     for j in sorted(massive):
         dim = space.dimensions[j]
         if dim <= 0:
-            raise ValueError(f"propagator parameter {space.names[j]!r} without positive mass dimension: the "
-                             "support of the graph is not bounded")
-        shifts = [s[:j] + (s[j] + n,) + s[j + 1:] for s in shifts for n in range(int(omega / dim) + 1)
-                  if sum(Fraction(s[i]) * space.dimensions[i] for i in range(k)) + n * dim <= omega]
+            raise ValueError(
+                f"propagator parameter {space.names[j]!r} without positive mass dimension: the "
+                "support of the graph is not bounded"
+            )
+        shifts = [
+            s[:j] + (s[j] + n,) + s[j + 1 :]
+            for s in shifts
+            for n in range(int(omega / dim) + 1)
+            if sum(Fraction(s[i]) * space.dimensions[i] for i in range(k)) + n * dim <= omega
+        ]
     out = {tuple(a + b for a, b in zip(x, s)) for x in total for s in shifts}
     return sorted(out, key=lambda e: (sum(e), [-x for x in e]))
 
@@ -165,20 +179,31 @@ class ResolvedLoopData:
     points.
     """
 
-    def __init__(self, computer: ClassComputer, space: ParameterSpace, *, processes: int = 1,
-                 cache: ResultCache | None = None, seed: int = 0) -> None:
+    def __init__(
+        self,
+        computer: ClassComputer,
+        space: ParameterSpace,
+        *,
+        processes: int = 1,
+        cache: ResultCache | None = None,
+        seed: int = 0,
+    ) -> None:
         if computer.order != 1:
-            raise NotImplementedError("the loop readout is implemented at one loop (N0, N1); at order l > 1 the "
-                                      "graphs of loop number L < l need their units (i/(16 pi^2))^(l-L) and the "
-                                      "forest subtraction")
+            raise NotImplementedError(
+                "the loop readout is implemented at one loop (N0, N1); at order l > 1 the "
+                "graphs of loop number L < l need their units (i/(16 pi^2))^(l-L) and the "
+                "forest subtraction"
+            )
         self.computer = computer
         self.space = space
         self.processes = processes
         self.cache = cache
         self.seed = seed
         self.stats = LoopStatistics()
-        self._records: dict[tuple[str, ...], tuple[object, list[GraphRecord], list[tuple[int, FlavourPiece]],
-                                                   list[PreparedGraph], list[list[Exponent]]]] = {}
+        self._records: dict[
+            tuple[str, ...],
+            tuple[object, list[GraphRecord], list[tuple[int, FlavourPiece]], list[PreparedGraph], list[list[Exponent]]],
+        ] = {}
         self._memo: dict[tuple, tuple[dict[Exponent, Laurent], dict[Structure, dict[Exponent, Laurent]]]] = {}
         self._points: dict[int, np.ndarray] = {}
         self._fps: dict[tuple, tuple[Fingerprinter, Fingerprinter]] = {}
@@ -210,15 +235,21 @@ class ResolvedLoopData:
         return self._points[field_.p][j]
 
     def _at_point(self, fp: Fingerprinter, j: int) -> Fingerprinter:
-        key = (id(fp), j)              # the entry keeps fp alive, so its id is not reused
+        key = (id(fp), j)  # the entry keeps fp alive, so its id is not reused
         if key not in self._fps:
             self._fps[key] = (fp, fp.replace(values=self.space.values(self._point(fp.field, j))))
         return self._fps[key][1]
 
     @staticmethod
     def _key(req: Request) -> tuple:
-        return (req.fields, req.fp.field.p, req.fp.dimension, req.fp.rep.i_sign, req.resolved,
-                _samples_digest(req.fp, req.samples))
+        return (
+            req.fields,
+            req.fp.field.p,
+            req.fp.dimension,
+            req.fp.rep.i_sign,
+            req.resolved,
+            _samples_digest(req.fp, req.samples),
+        )
 
     # ------------------------------------------------------------------ evaluation
     def prefetch(self, requests: Sequence[Request]) -> None:
@@ -235,7 +266,7 @@ class ResolvedLoopData:
             return
         t0 = time.time()
         comp = self.computer
-        plan = []                        # per request: per graph: list of job slots (one per point)
+        plan = []  # per request: per graph: list of job slots (one per point)
         jobs, slots, keys = [], [], []
         values: dict[int, Laurent] = {}
         flavours = []
@@ -245,7 +276,7 @@ class ResolvedLoopData:
             flavours.append(flavour)
             per_graph = []
             for (_, pc), pg, sup in zip(pieces, prepared, supports):
-                if not sup:                      # a vertex vanishes at the fixed parameters
+                if not sup:  # a vertex vanishes at the fixed parameters
                     per_graph.append([])
                     continue
                 npts = len(sup) if req.resolved else 1
@@ -255,8 +286,9 @@ class ResolvedLoopData:
                     slot = len(slots)
                     slots.append(None)
                     idx.append(slot)
-                    key = ResultCache.key(pc.graph, comp.backend, fpj, flavour.blind) if self.cache is not None \
-                        else None
+                    key = (
+                        ResultCache.key(pc.graph, comp.backend, fpj, flavour.blind) if self.cache is not None else None
+                    )
                     keys.append(key)
                     hit = self.cache.get(key, fpj, req.samples.n) if self.cache is not None else None
                     if hit is not None:
@@ -291,9 +323,15 @@ class ResolvedLoopData:
                     for rk in rks:
                         rhs = np.stack([v.coefficient(*rk) for v in vals])
                         coeffs[rk] = linalg.solve(vander, rhs, req.fp.field, require_unique=True)
-                    parts = {e: Laurent(vals[0].loops, req.fp.field, req.samples.n,
-                                        {rk: np.asarray(c[i], dtype=np.int64) % p for rk, c in coeffs.items()})
-                             for i, e in enumerate(sup)}
+                    parts = {
+                        e: Laurent(
+                            vals[0].loops,
+                            req.fp.field,
+                            req.samples.n,
+                            {rk: np.asarray(c[i], dtype=np.int64) % p for rk, c in coeffs.items()},
+                        )
+                        for i, e in enumerate(sup)
+                    }
                 else:
                     parts = {(): vals[0]}
                 scale = pow(self.computer.model.generations, pc.identity_loops, p)
@@ -318,8 +356,13 @@ class ResolvedLoopData:
         """The summed Laurent data of a class on the samples as ``{exponents: data}`` in the free parameters."""
         return self._data(Request(tuple(fields), fp, samples, True))[0]
 
-    def structures(self, fields: Sequence[str], fp: Fingerprinter, samples: Samples, resolved: bool = True,
-                   ) -> dict[Structure, dict[Exponent, Laurent]]:
+    def structures(
+        self,
+        fields: Sequence[str],
+        fp: Fingerprinter,
+        samples: Samples,
+        resolved: bool = True,
+    ) -> dict[Structure, dict[Exponent, Laurent]]:
         """The data of a class organised by flavour structure: ``{W: {exponents: L_W}}`` with ``L_W`` the
         flavour-blind sum of the pieces of structure ``W`` (``N_f^loops`` included) on the flavour-blind samples;
         ``sum_W structure_values(W) x L_W`` is :meth:`laurent`. ``resolved=False``: at the point of ``fp`` (the
@@ -333,8 +376,9 @@ class ResolvedLoopData:
         lau = data.get(())
         return lau.coefficient(*_READOUT[quantity]) % fp.field.p if lau is not None else np.zeros(samples.n, np.int64)
 
-    def parametric(self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, space: ParameterSpace,
-                   samples: Samples) -> ParametricMatrix:
+    def parametric(
+        self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, space: ParameterSpace, samples: Samples
+    ) -> ParametricMatrix:
         """``quantity`` as a polynomial in the free parameters (a one-column :class:`ParametricMatrix`)."""
         if tuple(space.names) != tuple(self.space.names):
             raise ValueError("the parameter space differs from the one of the loop data")
@@ -359,8 +403,9 @@ class RequestRecorder:
         self.requests.append(Request(tuple(fields), fp, samples, False))
         return np.zeros(samples.n, dtype=np.int64)
 
-    def parametric(self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, space: ParameterSpace,
-                   samples: Samples) -> ParametricMatrix:
+    def parametric(
+        self, quantity: str, fields: tuple[str, ...], fp: Fingerprinter, space: ParameterSpace, samples: Samples
+    ) -> ParametricMatrix:
         self.requests.append(Request(tuple(fields), fp, samples, True))
         return ParametricMatrix(fp.field, (samples.n, 1), {})
 
@@ -428,9 +473,20 @@ def _components(elements: Sequence[BasisElement], classes: Sequence[tuple[str, .
     return list(blocks.values())
 
 
-def localise(ctx: OrderContext, data: ResolvedLoopData, quantity: str, elements: Sequence[BasisElement],
-             classes: Sequence[tuple[str, ...]], *, dimension: int, physical: bool = False,
-             complex_values: bool = False, salt: int = 51, check_samples: int = 2, max_primes: int = 4) -> LocalForm:
+def localise(
+    ctx: OrderContext,
+    data: ResolvedLoopData,
+    quantity: str,
+    elements: Sequence[BasisElement],
+    classes: Sequence[tuple[str, ...]],
+    *,
+    dimension: int,
+    physical: bool = False,
+    complex_values: bool = False,
+    salt: int = 51,
+    check_samples: int = 2,
+    max_primes: int = 4,
+) -> LocalForm:
     """Match the class data onto ``elements`` (module docstring): ``F`` with ``V_F = data``. Raises
     :class:`~hepkit_renorm.matching.MatchingError` (with the failing classes) if the data of a class are not in the
     span of the elements, :class:`~hepkit_renorm.linalg.InconsistentSystemError` if a coefficient is not a
@@ -483,8 +539,11 @@ def localise(ctx: OrderContext, data: ResolvedLoopData, quantity: str, elements:
                             raise linalg.InconsistentSystemError("no elements")
                     except linalg.InconsistentSystemError:
                         layout = [(c, len(where[c])) for c in cls]
-                        bad = _failing_classes(sub, rhs[:, None], field_, layout) if cols else \
-                            [c for c in cls if np.any(r[where[c]] % field_.p)]
+                        bad = (
+                            _failing_classes(sub, rhs[:, None], field_, layout)
+                            if cols
+                            else [c for c in cls if np.any(r[where[c]] % field_.p)]
+                        )
                         raise MatchingError(f"{quantity} data are not in the span of the basis", bad) from None
                 return x
 
@@ -513,8 +572,10 @@ def localise(ctx: OrderContext, data: ResolvedLoopData, quantity: str, elements:
         fp = ctx.fingerprinter(field_, dimension, 1)
         bl = ctx.blocks(fp, [(c, check_samples) for c in classes], salt=salt + 1, physical=physical)
         data.prefetch([Request(c, fp, smp, False) for c, smp in bl])
-        return all(np.array_equal(np.asarray(fp.functional(F, smp)) % field_.p,
-                                  data.values(quantity, c, fp, smp) % field_.p) for c, smp in bl)
+        return all(
+            np.array_equal(np.asarray(fp.functional(F, smp)) % field_.p, data.values(quantity, c, fp, smp) % field_.p)
+            for c, smp in bl
+        )
 
     values, moduli = [], []
     rows = 0

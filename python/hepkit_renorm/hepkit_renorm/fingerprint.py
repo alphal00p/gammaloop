@@ -81,11 +81,18 @@ from .functional import Density, Leg, LocalFunctional, Monomial, standard_legs
 from .groups import complex_rational, su_d_tensor, su_generators, su_structure_constants
 from .spec import Model
 
-__all__ = ["DEFAULT_DIMENSIONS", "FingerprintMatrix", "Fingerprinter", "Representation", "Samples", "is_zero",
-           "shared_fingerprinter"]
+__all__ = [
+    "DEFAULT_DIMENSIONS",
+    "FingerprintMatrix",
+    "Fingerprinter",
+    "Representation",
+    "Samples",
+    "is_zero",
+    "shared_fingerprinter",
+]
 
 _BATCH = "z"
-_LETTERS = list("abcdefghijklmnopqrstuvwxyABCDEFGHIJKLMNOPQRSTUVWXYZ")   # "z" is the sample axis
+_LETTERS = list("abcdefghijklmnopqrstuvwxyABCDEFGHIJKLMNOPQRSTUVWXYZ")  # "z" is the sample axis
 _LIMB = 1 << 16
 _CONJ = "symbolica::conj"
 
@@ -117,7 +124,7 @@ def _contract(ops: list[np.ndarray], subs: list[str], out: str, p: int) -> np.nd
             a, sa = sel[0]
             for k in range(1, len(sel)):
                 b, sb = sel[k]
-                keep = set("".join(subs)) | set(out) | set("".join(s for _, s in sel[k + 1:]))
+                keep = set("".join(subs)) | set(out) | set("".join(s for _, s in sel[k + 1 :]))
                 a, sa = _pair(a, sa, b, sb, keep, p)
             ops.append(a)
             subs.append(sa)
@@ -292,7 +299,7 @@ class Samples:
         if phi is None:
             raise ValueError(f"the polarisation of leg {j} is not a flavour product")
         pol = np.asarray(self.polarisations[j], dtype=object)
-        idx = np.argmax(np.asarray(phi) != 0, axis=1)                         # a non-zero component per sample
+        idx = np.argmax(np.asarray(phi) != 0, axis=1)  # a non-zero component per sample
         rows = np.arange(pol.shape[0])
         pivot = np.asarray(phi, dtype=object)[rows, idx]
         inv = np.array([pow(int(x), p - 2, p) for x in pivot], dtype=object)
@@ -317,7 +324,7 @@ class FingerprintMatrix:
         start = 0
         for cls, n in self.layout:
             if cls == tuple(leg_class):
-                return self.values[start:start + n]
+                return self.values[start : start + n]
             start += n
         raise KeyError(leg_class)
 
@@ -325,9 +332,9 @@ class FingerprintMatrix:
 # ---------------------------------------------------------------------------------------------- compiled terms
 @dataclass(frozen=True)
 class _Operand:
-    kind: str                     # const | pol | mom | sp | par
+    kind: str  # const | pol | mom | sp | par
     letters: str
-    data: object = None           # array (const), leg index (pol), momentum number (mom), (kind, k, l) (sp),
+    data: object = None  # array (const), leg index (pol), momentum number (mom), (kind, k, l) (sp),
     #                               value key of a per-sample flavour matrix (par)
 
 
@@ -359,8 +366,16 @@ class Fingerprinter:
         embedding of ``i`` (``+1`` or ``-1``).
     """
 
-    def __init__(self, model: Model, field: PrimeField | None = None, dimension: int = 4, *, seed: int = 0,
-                 values: Mapping[str, object] | None = None, i_sign: int = 1) -> None:
+    def __init__(
+        self,
+        model: Model,
+        field: PrimeField | None = None,
+        dimension: int = 4,
+        *,
+        seed: int = 0,
+        values: Mapping[str, object] | None = None,
+        i_sign: int = 1,
+    ) -> None:
         self.model = model
         self.rep = Representation(field or default_field(), dimension, i_sign)
         self.seed = seed
@@ -378,14 +393,26 @@ class Fingerprinter:
     def dimension(self) -> int:
         return self.rep.dimension
 
-    def replace(self, *, field: PrimeField | None = None, dimension: int | None = None, seed: int | None = None,
-                values: Mapping[str, object] | None = None, i_sign: int | None = None) -> Fingerprinter:
+    def replace(
+        self,
+        *,
+        field: PrimeField | None = None,
+        dimension: int | None = None,
+        seed: int | None = None,
+        values: Mapping[str, object] | None = None,
+        i_sign: int | None = None,
+    ) -> Fingerprinter:
         """A copy with some settings changed (``values`` are merged into the current overrides)."""
         merged = dict(self._overrides)
         merged.update(values or {})
-        return Fingerprinter(self.model, field or self.field, dimension or self.dimension,
-                             seed=self.seed if seed is None else seed, values=merged,
-                             i_sign=self.rep.i_sign if i_sign is None else i_sign)
+        return Fingerprinter(
+            self.model,
+            field or self.field,
+            dimension or self.dimension,
+            seed=self.seed if seed is None else seed,
+            values=merged,
+            i_sign=self.rep.i_sign if i_sign is None else i_sign,
+        )
 
     # ------------------------------------------------------------------ parameters
     def _matrix_keys(self) -> dict[str, str]:
@@ -416,7 +443,9 @@ class Fingerprinter:
         data, or the matrix fixed by ``values`` repeated."""
         key = self.matrix_key(name, conjugate)
         if key in self._values:
-            return np.broadcast_to(np.asarray(self._values[key], dtype=np.int64), (samples.n,) + self._values[key].shape)
+            return np.broadcast_to(
+                np.asarray(self._values[key], dtype=np.int64), (samples.n,) + self._values[key].shape
+            )
         if key not in samples.parameters:
             raise KeyError(f"the samples carry no values of the flavour matrix {key}")
         return np.asarray(samples.parameters[key], dtype=np.int64)
@@ -427,8 +456,9 @@ class Fingerprinter:
         for key in self.per_sample_matrices:
             vals = np.zeros((n, nf, nf), dtype=np.int64)
             for j in range(n):
-                vals[j] = _rng("matrix", self.seed, leg_class, salt, j, p, key).integers(0, p, size=(nf, nf),
-                                                                                         dtype=np.int64)
+                vals[j] = _rng("matrix", self.seed, leg_class, salt, j, p, key).integers(
+                    0, p, size=(nf, nf), dtype=np.int64
+                )
             out[key] = vals
         return out
 
@@ -448,10 +478,13 @@ class Fingerprinter:
                 vkey = sym if key == name else f"{_CONJ}:{sym}"
                 if key in overrides:
                     v = overrides[key]
-                    val = (np.vectorize(lambda x: F(x), otypes=[object])(np.asarray(v, dtype=object)).astype(np.int64)
-                           if matrix else F(v))
+                    val = (
+                        np.vectorize(lambda x: F(x), otypes=[object])(np.asarray(v, dtype=object)).astype(np.int64)
+                        if matrix
+                        else F(v)
+                    )
                 elif matrix:
-                    continue                                    # per-sample data (Samples.parameters)
+                    continue  # per-sample data (Samples.parameters)
                 else:
                     val = int(_rng("parameter", self.seed, key, F.p).integers(1, F.p, size=(), dtype=np.int64))
                 out[vkey] = val
@@ -488,8 +521,10 @@ class Fingerprinter:
         cls = tuple(leg_class)
         moms = np.zeros((n, len(legs), D), dtype=np.int64)
         pols = [np.zeros((n,) + self.slot_dims(leg.field), dtype=np.int64) for leg in legs]
-        flav = [np.zeros((n, self.model.generations), dtype=np.int64) if self._flavour_slot(leg.field) else None
-                for leg in legs]
+        flav = [
+            np.zeros((n, self.model.generations), dtype=np.int64) if self._flavour_slot(leg.field) else None
+            for leg in legs
+        ]
         for j in range(n):
             rng = _rng("sample", self.seed, cls, salt, j, p, D)
             moms[j, :-1] = rng.integers(0, p, size=(len(legs) - 1, D), dtype=np.int64)
@@ -502,12 +537,22 @@ class Fingerprinter:
                 flav[k][j] = rng.integers(1, p, size=pol.shape[-1], dtype=np.int64)
                 pol[j] = np.multiply.outer(rest.astype(object), flav[k][j].astype(object)) % p
         has_flavour = any(f is not None for f in flav)
-        return Samples(tuple(legs), {leg.momentum: moms[:, k] for k, leg in enumerate(legs)}, tuple(pols),
-                       self._sample_matrices(cls, salt, n), tuple(flav) if has_flavour else ())
+        return Samples(
+            tuple(legs),
+            {leg.momentum: moms[:, k] for k, leg in enumerate(legs)},
+            tuple(pols),
+            self._sample_matrices(cls, salt, n),
+            tuple(flav) if has_flavour else (),
+        )
 
-    def explicit_samples(self, leg_class: Sequence[str], momenta: np.ndarray,
-                         polarisations: Sequence[np.ndarray], parameters: Mapping[str, np.ndarray] | None = None,
-                         flavours: Sequence[np.ndarray | None] = ()) -> Samples:
+    def explicit_samples(
+        self,
+        leg_class: Sequence[str],
+        momenta: np.ndarray,
+        polarisations: Sequence[np.ndarray],
+        parameters: Mapping[str, np.ndarray] | None = None,
+        flavours: Sequence[np.ndarray | None] = (),
+    ) -> Samples:
         """Samples from given field elements: ``momenta`` of shape ``(n, legs, D)`` (contravariant, conserved),
         ``polarisations[j]`` of shape ``(n, *slot_dims(leg j))`` (use :meth:`Representation.complex` for the images
         of complex rationals). ``parameters``: per-sample flavour matrices (default: those of
@@ -524,17 +569,23 @@ class Fingerprinter:
             if e.shape[1:] != self.slot_dims(leg.field):
                 raise ValueError(f"polarisation of {leg.field} must have shape (n, {self.slot_dims(leg.field)})")
         n = moms.shape[0]
-        mats = (self._sample_matrices(tuple(leg_class), 0, n) if parameters is None
-                else {k: np.asarray(v, dtype=np.int64) % p for k, v in parameters.items()})
-        return Samples(tuple(legs), {leg.momentum: moms[:, k] for k, leg in enumerate(legs)}, pols, mats,
-                       tuple(flavours))
+        mats = (
+            self._sample_matrices(tuple(leg_class), 0, n)
+            if parameters is None
+            else {k: np.asarray(v, dtype=np.int64) % p for k, v in parameters.items()}
+        )
+        return Samples(
+            tuple(legs), {leg.momentum: moms[:, k] for k, leg in enumerate(legs)}, pols, mats, tuple(flavours)
+        )
 
     # ------------------------------------------------------------------ evaluation
     def evaluate(self, expr: Expression, samples: Samples) -> np.ndarray:
         """Values ``(n,)`` of an expression whose free labels are the labels of ``samples.legs``, contracted with the
         polarisations (a vertex function, momenta ``p(k, mu)`` with the legs' momentum numbers)."""
-        key = (expr.to_canonical_string(), tuple((l.field, tuple(x.to_canonical_string() for x in l.labels),
-                                                   l.momentum) for l in samples.legs))
+        key = (
+            expr.to_canonical_string(),
+            tuple((l.field, tuple(x.to_canonical_string() for x in l.labels), l.momentum) for l in samples.legs),
+        )
         terms = self._cache.get(key)
         if terms is None:
             terms = [self._compile(t, samples.legs) for t in _terms(expr.expand())]
@@ -551,9 +602,15 @@ class Fingerprinter:
         piece = self._split(functional).get(tuple(sorted(leg.field for leg in samples.legs)))
         return np.zeros(samples.n, dtype=np.int64) if piece is None else self._evaluate_piece(piece, samples)
 
-    def matrix(self, functionals: Sequence[LocalFunctional], classes: Iterable[Sequence[str]] | None = None,
-               samples_per_class: int | Mapping[tuple[str, ...], int] | None = None, *,
-               layout: Sequence[tuple[Sequence[str], int]] | None = None, salt: int = 0) -> FingerprintMatrix:
+    def matrix(
+        self,
+        functionals: Sequence[LocalFunctional],
+        classes: Iterable[Sequence[str]] | None = None,
+        samples_per_class: int | Mapping[tuple[str, ...], int] | None = None,
+        *,
+        layout: Sequence[tuple[Sequence[str], int]] | None = None,
+        salt: int = 0,
+    ) -> FingerprintMatrix:
         """Fingerprint matrix of ``functionals`` (columns) on the samples of the given classes (rows).
 
         Default classes: the union of the leg classes of the functionals. Default number of samples per class: the
@@ -579,8 +636,7 @@ class Fingerprinter:
         for cls, n in layout:
             smp = self.samples(cls, n, salt)
             key = tuple(sorted(cls))
-            cols = [self._evaluate_piece(pc[key], smp) if key in pc else np.zeros(n, dtype=np.int64)
-                    for pc in pieces]
+            cols = [self._evaluate_piece(pc[key], smp) if key in pc else np.zeros(n, dtype=np.int64) for pc in pieces]
             blocks.append(np.stack(cols, axis=1) if cols else np.zeros((n, 0), dtype=np.int64))
         values = np.concatenate(blocks, axis=0) if blocks else np.zeros((0, len(functionals)), dtype=np.int64)
         return FingerprintMatrix(self.field, layout, values)
@@ -626,7 +682,7 @@ class Fingerprinter:
                 out.append(k)
             return out
 
-        for fa in (list(term) if term.get_type() == AtomType.Mul else [term]):
+        for fa in list(term) if term.get_type() == AtomType.Mul else [term]:
             reps = 1
             base = fa
             if fa.get_type() == AtomType.Pow:
@@ -637,8 +693,9 @@ class Fingerprinter:
             t = base.get_type()
             if t == AtomType.Num:
                 coeff = coeff * pow(self.rep.number(base), reps, p) % p
-            elif t == AtomType.Var or (t == AtomType.Fn and base.get_name() == _CONJ
-                                       and next(iter(base)).get_type() == AtomType.Var):
+            elif t == AtomType.Var or (
+                t == AtomType.Fn and base.get_name() == _CONJ and next(iter(base)).get_type() == AtomType.Var
+            ):
                 coeff = coeff * pow(self._scalar(base), reps, p) % p
             elif t == AtomType.Fn:
                 if reps < 1:
@@ -765,8 +822,10 @@ class Fingerprinter:
                 ops.append(samples.momenta[op.data])
             elif op.kind == "par":
                 if op.data not in samples.parameters:
-                    raise KeyError(f"the samples carry no values of the flavour matrix {op.data} (derived samples "
-                                   f"must keep Samples.parameters: dataclasses.replace)")
+                    raise KeyError(
+                        f"the samples carry no values of the flavour matrix {op.data} (derived samples "
+                        f"must keep Samples.parameters: dataclasses.replace)"
+                    )
                 ops.append(samples.parameters[op.data])
             else:
                 kind, k, l = op.data
@@ -799,9 +858,15 @@ def shared_fingerprinter(model: Model, dimension: int = 4, field: PrimeField | N
     return hit[1][key]
 
 
-def is_zero(model: Model, functional: LocalFunctional, *, simplifier: tn.Simplifier | None = None,
-            field: PrimeField | None = None, dimensions: Sequence[int] = DEFAULT_DIMENSIONS,
-            samples_per_class: int = 2) -> bool:
+def is_zero(
+    model: Model,
+    functional: LocalFunctional,
+    *,
+    simplifier: tn.Simplifier | None = None,
+    field: PrimeField | None = None,
+    dimensions: Sequence[int] = DEFAULT_DIMENSIONS,
+    samples_per_class: int = 2,
+) -> bool:
     """The package's zero test of a local functional (zero up to integration by parts), class by class.
 
     1. If the vertex function of a class vanishes after the BMHV simplifier (default ``model.simplifier()``), or
@@ -822,8 +887,9 @@ def is_zero(model: Model, functional: LocalFunctional, *, simplifier: tn.Simplif
         value = functional.vertex_function(legs, simp)
         if value.expand() == Expression.num(0):
             continue
-        open_labels = [lab for leg in legs for lab, sl in zip(leg.labels, model.fields[leg.field].slots)
-                       if sl.factor is not None]
+        open_labels = [
+            lab for leg in legs for lab, sl in zip(leg.labels, model.fields[leg.field].slots) if sl.factor is not None
+        ]
         if not model.vanishes_modulo_group(value, open_labels, field):
             pending.append(cls)
     if not pending:
@@ -853,8 +919,9 @@ def _by_class(functional: LocalFunctional) -> dict[tuple[str, ...], LocalFunctio
     return {k: LocalFunctional.integrate(Density.from_monomials(functional.fields, ms)) for k, ms in groups.items()}
 
 
-def _closed_spinor_cycles(raw: Sequence[tuple[str, list[str], object]], label_space: Mapping[str, str],
-                          leg_labels: set[str]) -> int:
+def _closed_spinor_cycles(
+    raw: Sequence[tuple[str, list[str], object]], label_space: Mapping[str, str], leg_labels: set[str]
+) -> int:
     """Number of connected components of spinor labels that touch no leg (closed traces)."""
     parent: dict[str, str] = {}
 

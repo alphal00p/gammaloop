@@ -192,8 +192,9 @@ class Laurent:
             raise ValueError("incompatible Laurent data")
         keys = set(self.coefficients) | set(other.coefficients)
         p = self.field.p
-        return Laurent(self.loops, self.field, self.n,
-                       {k: (self.coefficient(*k) + other.coefficient(*k)) % p for k in keys})
+        return Laurent(
+            self.loops, self.field, self.n, {k: (self.coefficient(*k) + other.coefficient(*k)) % p for k in keys}
+        )
 
     def scale(self, factor: int | Fraction) -> Laurent:
         """The data times a rational number."""
@@ -229,8 +230,9 @@ class LoopBackend(Protocol):
         """The local ultraviolet data on the samples (in ``fingerprinter.dimension`` dimensions)."""
 
 
-def local_uv(graph: GraphRecord, model: Model, fingerprinter: Fingerprinter, samples: Samples,
-             backend: LoopBackend | None = None) -> Laurent:
+def local_uv(
+    graph: GraphRecord, model: Model, fingerprinter: Fingerprinter, samples: Samples, backend: LoopBackend | None = None
+) -> Laurent:
     """``backend.evaluate(backend.prepare(graph, model), fingerprinter, samples)`` (default: one loop)."""
     be = backend or OneLoopBackend()
     if not be.supports(graph):
@@ -243,8 +245,7 @@ def divergent_subgraphs(graph: GraphRecord, table: FieldTable) -> list[frozenset
     propagator indices; each subgraph is the set of propagators together with the vertices they touch."""
     nprop = len(graph.propagators)
     out = []
-    ends = [(graph.attachment(PropagatorEnd(e, 0))[0], graph.attachment(PropagatorEnd(e, 1))[0])
-            for e in range(nprop)]
+    ends = [(graph.attachment(PropagatorEnd(e, 0))[0], graph.attachment(PropagatorEnd(e, 1))[0]) for e in range(nprop)]
     for size in range(1, nprop):
         for sub in itertools.combinations(range(nprop), size):
             verts = sorted({v for e in sub for v in ends[e]})
@@ -301,7 +302,7 @@ def embed_samples(samples: Samples, source: Fingerprinter, target: Fingerprinter
                 out = np.pad(out, width)
             elif slot.space.kind == "spinor":
                 shape = list(out.shape)
-                new = np.zeros(shape[:axis] + [shape[axis] * ratio] + shape[axis + 1:], dtype=np.int64)
+                new = np.zeros(shape[:axis] + [shape[axis] * ratio] + shape[axis + 1 :], dtype=np.int64)
                 index = [slice(None)] * out.ndim
                 index[axis] = slice(0, shape[axis] * ratio, ratio)
                 new[tuple(index)] = out
@@ -318,7 +319,7 @@ def _key(label: Expression) -> str:
 def _factors(term: Expression) -> list[Expression]:
     """The factors of a product term, powers of functions repeated."""
     out = []
-    for fa in (list(term) if term.get_type() == AtomType.Mul else [term]):
+    for fa in list(term) if term.get_type() == AtomType.Mul else [term]:
         if fa.get_type() == AtomType.Pow:
             base, ex = list(fa)
             if ex.get_type() == AtomType.Num and base.get_type() == AtomType.Fn:
@@ -337,8 +338,9 @@ def _terms(expr: Expression) -> list[Expression]:
     return [e]
 
 
-def _contract(operands: Sequence[tuple[np.ndarray, Sequence[str]]], output: Sequence[str], p: int,
-              paths: dict | None = None) -> np.ndarray:
+def _contract(
+    operands: Sequence[tuple[np.ndarray, Sequence[str]]], output: Sequence[str], p: int, paths: dict | None = None
+) -> np.ndarray:
     """Exact contraction of a labelled network over ``GF(p)`` (greedy pairwise order, cached per structure in
     ``paths``; every pairwise step is the limb-split product of :mod:`hepkit_renorm.fingerprint`)."""
     ops = [(a, list(labs)) for a, labs in operands]
@@ -358,8 +360,11 @@ def _contract(operands: Sequence[tuple[np.ndarray, Sequence[str]]], output: Sequ
                     keep = [lab for lab in union if lab in rest]
                     size = math.prod(sizes[lab] for lab in keep)
                     cost = math.prod(sizes[lab] for lab in union)
-                    score = (not (set(cur[i]) & set(cur[j])), cost - math.prod(sizes[lab] for lab in cur[i])
-                             - math.prod(sizes[lab] for lab in cur[j]) + size, size)
+                    score = (
+                        not (set(cur[i]) & set(cur[j])),
+                        cost - math.prod(sizes[lab] for lab in cur[i]) - math.prod(sizes[lab] for lab in cur[j]) + size,
+                        size,
+                    )
                     if best is None or score < best[0]:
                         best = (score, i, j, keep)
             _, i, j, keep = best
@@ -375,8 +380,9 @@ def _contract(operands: Sequence[tuple[np.ndarray, Sequence[str]]], output: Sequ
     return np.einsum("".join(letters[x] for x in labs) + "->" + "".join(letters[x] for x in out), a) % p
 
 
-def _pairwise(a: np.ndarray, la_: Sequence[str], b: np.ndarray, lb: Sequence[str], keep: Sequence[str], p: int
-              ) -> np.ndarray:
+def _pairwise(
+    a: np.ndarray, la_: Sequence[str], b: np.ndarray, lb: Sequence[str], keep: Sequence[str], p: int
+) -> np.ndarray:
     """One exact pairwise contraction; summations longer than the int64 bound of :mod:`fingerprint` are split into
     slices of a summed label."""
     summed = [lab for lab in dict.fromkeys(list(la_) + list(lb)) if lab not in keep]
@@ -393,8 +399,7 @@ def _pairwise(a: np.ndarray, la_: Sequence[str], b: np.ndarray, lb: Sequence[str
             total = part if total is None else (total + part) % p
         return total
     letters = {lab: _LETTERS[n] for n, lab in enumerate(dict.fromkeys(list(la_) + list(lb)))}
-    c, _ = _pair(a, "".join(letters[x] for x in la_), b, "".join(letters[x] for x in lb),
-                 {letters[x] for x in keep}, p)
+    c, _ = _pair(a, "".join(letters[x] for x in la_), b, "".join(letters[x] for x in lb), {letters[x] for x in keep}, p)
     return c
 
 
@@ -447,7 +452,7 @@ class _Dense:
                 out.append(k)
             return out
 
-        for fa in (list(term) if term.get_type() == AtomType.Mul else [term]):
+        for fa in list(term) if term.get_type() == AtomType.Mul else [term]:
             reps, base = 1, fa
             if fa.get_type() == AtomType.Pow:
                 base, ex = list(fa)
@@ -455,8 +460,11 @@ class _Dense:
             t = base.get_type()
             if t == AtomType.Num:
                 coeff = coeff * pow(fp.rep.number(base), reps, p) % p
-            elif t == AtomType.Var or (t == AtomType.Fn and base.get_name() == "symbolica::conj"
-                                       and next(iter(base)).get_type() == AtomType.Var):
+            elif t == AtomType.Var or (
+                t == AtomType.Fn
+                and base.get_name() == "symbolica::conj"
+                and next(iter(base)).get_type() == AtomType.Var
+            ):
                 coeff = coeff * pow(fp._scalar(base), reps, p) % p
             elif t == AtomType.Fn:
                 for _ in range(reps):
@@ -483,15 +491,28 @@ class _Dense:
                 ops.append((self.samples.momenta[data], [_BATCH] + keys))
                 batched = True
             elif kind == "par":
-                raise ValueError(f"the flavour matrix {data} is per-sample data: evaluate the flavour-blind pieces "
-                                 "of the graph (graphs.flavour_pieces) or fix the matrix in the fingerprinter's values")
+                raise ValueError(
+                    f"the flavour matrix {data} is per-sample data: evaluate the flavour-blind pieces "
+                    "of the graph (graphs.flavour_pieces) or fix the matrix in the fingerprinter's values"
+                )
             else:
                 name, k, l_ = data
                 mask = {"sp": 1, "spbar": fp.rep.bar, "sphat": fp.rep.hat}[name]
                 w = fp.rep.metric * mask % p
-                ops.append((_contract([(self.samples.momenta[k], [_BATCH, "m"]), (self.samples.momenta[l_],
-                                                                                   [_BATCH, "m"]), (w, ["m"])],
-                                      [_BATCH], p), [_BATCH]))
+                ops.append(
+                    (
+                        _contract(
+                            [
+                                (self.samples.momenta[k], [_BATCH, "m"]),
+                                (self.samples.momenta[l_], [_BATCH, "m"]),
+                                (w, ["m"]),
+                            ],
+                            [_BATCH],
+                            p,
+                        ),
+                        [_BATCH],
+                    )
+                )
                 batched = True
         for k, sp in label_space.items():
             if sp == "lorentz" and k not in opened:
@@ -605,12 +626,12 @@ class _Piece:
 
 @dataclass
 class _Part:
-    small: int                 # degree in the small quantities
+    small: int  # degree in the small quantities
     slots: tuple[Expression, ...]
-    kpow: int                  # power of 1/k^2 contributed (denominator parts)
+    kpow: int  # power of 1/k^2 contributed (denominator parts)
     pieces: list[_Piece]
-    live: int = 0              # slots that can lie on an index line over the hatted directions
-    inner: int = 0             # closed index lines inside one term (over the pieces)
+    live: int = 0  # slots that can lie on an index line over the hatted directions
+    inner: int = 0  # closed index lines inside one term (over the pieces)
 
     def __post_init__(self) -> None:
         keys = {_key(s) for s in self.slots}
@@ -626,17 +647,17 @@ class _Part:
 @dataclass
 class _Factor:
     name: str
-    labels: tuple[Expression, ...]      # open labels except loop-momentum slots
-    lowered: frozenset[str]             # Lorentz labels whose metric this factor carries
+    labels: tuple[Expression, ...]  # open labels except loop-momentum slots
+    lowered: frozenset[str]  # Lorentz labels whose metric this factor carries
     parts: list[_Part]
 
 
 @dataclass
 class _OneLoopData:
     factors: list[_Factor]
-    combinations: list[tuple[tuple[int, ...], int, int]]   # (part index per factor, reduction denominator, degree)
+    combinations: list[tuple[tuple[int, ...], int, int]]  # (part index per factor, reduction denominator, degree)
     prefactor: Fraction
-    spinor_groups: list[list[str]]                   # spinor labels joined inside each factor
+    spinor_groups: list[list[str]]  # spinor labels joined inside each factor
     leg_labels: tuple[tuple[Expression, ...], ...]
 
 
@@ -685,8 +706,11 @@ class OneLoopBackend:
             momenta: dict[int, dict[int, Fraction]] = {}
             labels: list[Expression] = []
             for j, (leg, end) in enumerate(zip(vert.legs, vert.ends)):
-                target = graph.legs[end.leg].labels if isinstance(end, ExternalEnd) else end_labels[
-                    (end.propagator, end.side)]
+                target = (
+                    graph.legs[end.leg].labels
+                    if isinstance(end, ExternalEnd)
+                    else end_labels[(end.propagator, end.side)]
+                )
                 for a, b in zip(leg.labels, target):
                     mapping[_key(a)] = b
                 labels.extend(target)
@@ -697,8 +721,11 @@ class OneLoopBackend:
             value = _rename_all(tn.I * vert.value, mapping, fresh_like)
             value = _substitute_momenta(value.replace(tn.d, 4), momenta)
             weight = vert.dimension - sum(dim[f] for f in vert.fields)
-            factors.append(self._numerator_factor(f"vertex {v}", value, tuple(labels), frozenset(), weight,
-                                                  slot_counter, fresh_like))
+            factors.append(
+                self._numerator_factor(
+                    f"vertex {v}", value, tuple(labels), frozenset(), weight, slot_counter, fresh_like
+                )
+            )
         # propagators: numerators and denominators
         for e, prop in enumerate(graph.propagators):
             mapping = {}
@@ -713,14 +740,23 @@ class OneLoopBackend:
             power = sum(n for _, n in prop.denominators)
             weight = dim[prop.fields[0]] + dim[prop.fields[1]] - 4 + 2 * power
             lowered = frozenset(_key(lab) for lab in labels if tn.label_space(lab) == "lorentz")
-            factors.append(self._numerator_factor(f"propagator {e}", value, tuple(labels), lowered, weight,
-                                                  slot_counter, fresh_like))
+            factors.append(
+                self._numerator_factor(
+                    f"propagator {e}", value, tuple(labels), lowered, weight, slot_counter, fresh_like
+                )
+            )
             shift = {n: sigma[e] * c for n, c in k_e.items() if n != loop}
             for mass2, n in prop.denominators:
-                factors.append(self._denominator_factor(f"denominator {e}", shift, mass2.replace(tn.d, 4), n,
-                                                        int(omega), slot_counter))
-        n_vector = sum(1 for prop in graph.propagators
-                       if all(any(s.space.kind == "lorentz" for s in table[f].slots) for f in prop.fields))
+                factors.append(
+                    self._denominator_factor(
+                        f"denominator {e}", shift, mass2.replace(tn.d, 4), n, int(omega), slot_counter
+                    )
+                )
+        n_vector = sum(
+            1
+            for prop in graph.propagators
+            if all(any(s.space.kind == "lorentz" for s in table[f].slots) for f in prop.fields)
+        )
         combos = self._combinations(factors, int(omega), n_vector)
         sign = graph.grassmann_sign(table)
         prefactor = Fraction(sign) * graph.symmetry_factor
@@ -734,8 +770,16 @@ class OneLoopBackend:
         data = _OneLoopData(factors, combos, prefactor, groups, tuple(leg.labels for leg in graph.legs))
         return PreparedGraph(graph, 1, omega, degree, data)
 
-    def _numerator_factor(self, name: str, value: Expression, labels: tuple[Expression, ...],
-                          lowered: frozenset[str], weight: Fraction, slot_counter, fresh_like) -> _Factor:
+    def _numerator_factor(
+        self,
+        name: str,
+        value: Expression,
+        labels: tuple[Expression, ...],
+        lowered: frozenset[str],
+        weight: Fraction,
+        slot_counter,
+        fresh_like,
+    ) -> _Factor:
         loop = LOOP_MOMENTUM
         by_r: dict[int, list[Expression]] = {}
         slot_names: dict[int, tuple[Expression, ...]] = {}
@@ -760,8 +804,9 @@ class OneLoopBackend:
                 parts.append(_Part(int(small), slot_names[r], 0, pieces))
         return _Factor(name, labels, lowered, parts)
 
-    def _denominator_factor(self, name: str, shift: Mapping[int, Fraction], mass2: Expression, power: int,
-                            omega: int, slot_counter) -> _Factor:
+    def _denominator_factor(
+        self, name: str, shift: Mapping[int, Fraction], mass2: Expression, power: int, omega: int, slot_counter
+    ) -> _Factor:
         parts = []
         q_zero = not shift
         m_zero = mass2.expand() == Expression.num(0)
@@ -776,14 +821,20 @@ class OneLoopBackend:
                     small = a + 2 * b + 2 * c
                     if small > omega or (q_zero and (a or b)) or (m_zero and c):
                         continue
-                    coeff = Fraction(math.comb(power + j - 1, j) * (-1) ** j * math.factorial(j),
-                                     math.factorial(a) * math.factorial(b) * math.factorial(c)) * 2 ** a * (-1) ** c
+                    coeff = (
+                        Fraction(
+                            math.comb(power + j - 1, j) * (-1) ** j * math.factorial(j),
+                            math.factorial(a) * math.factorial(b) * math.factorial(c),
+                        )
+                        * 2**a
+                        * (-1) ** c
+                    )
                     slots = tuple(tn.lor(next(slot_counter)) for _ in range(a))
                     expr = _num(coeff)
                     if b:
-                        expr = expr * q2 ** b
+                        expr = expr * q2**b
                     if c:
-                        expr = expr * mass2 ** c
+                        expr = expr * mass2**c
                     for s in slots:
                         expr = expr * _combination(shift, tn.p, s)
                     pieces = _split_pieces(expr.expand(), slots)
@@ -820,8 +871,9 @@ class OneLoopBackend:
     # ------------------------------------------------------------------ evaluation
     def evaluate(self, prepared: PreparedGraph, fingerprinter: Fingerprinter, samples: Samples) -> Laurent:
         data: _OneLoopData = prepared.data
-        if [tuple(_key(x) for x in leg.labels) for leg in samples.legs] != [tuple(_key(x) for x in labs)
-                                                                         for labs in data.leg_labels]:
+        if [tuple(_key(x) for x in leg.labels) for leg in samples.legs] != [
+            tuple(_key(x) for x in labs) for labs in data.leg_labels
+        ]:
             raise ValueError("the samples are not taken on the legs of the graph")
         fp = fingerprinter
         F = fp.field
@@ -850,8 +902,9 @@ class OneLoopBackend:
                 out[(r, 1)] = c
         return Laurent(1, F, samples.n, out)
 
-    def _value(self, data: _OneLoopData, fp: Fingerprinter, samples: Samples, degrees: Sequence[int]
-               ) -> dict[int, np.ndarray]:
+    def _value(
+        self, data: _OneLoopData, fp: Fingerprinter, samples: Samples, degrees: Sequence[int]
+    ) -> dict[int, np.ndarray]:
         """The pole coefficient (before the prefactor) in the dimension of ``fp``, summed per degree group."""
         p = fp.field.p
         dense = _Dense(fp, samples)
@@ -899,8 +952,12 @@ class OneLoopBackend:
             for a, b in itertools.pairwise(spin):
                 parent[find(a)] = find(b)
         roots = {find(k) for spin in data.spinor_groups for k in spin}
-        open_roots = {find(_key(lab)) for labs in data.leg_labels for lab in labs
-                      if tn.label_space(lab) == "spinor" and _key(lab) in parent}
+        open_roots = {
+            find(_key(lab))
+            for labs in data.leg_labels
+            for lab in labs
+            if tn.label_space(lab) == "spinor" and _key(lab) in parent
+        }
         norm = pow(fp.rep.trace_norm, len(roots - open_roots), p)
         totals = {b: np.zeros(samples.n, dtype=np.int64) for b in degrees}
         for chosen, denom, degree in data.combinations:
@@ -934,7 +991,7 @@ def _pairings(slots: Sequence[str]) -> Iterable[list[tuple[str, str]]]:
         return
     a, rest = slots[0], slots[1:]
     for i in range(len(rest)):
-        for tail in _pairings(rest[:i] + rest[i + 1:]):
+        for tail in _pairings(rest[:i] + rest[i + 1 :]):
             yield [(a, rest[i])] + tail
 
 
@@ -957,7 +1014,7 @@ def _extract_slots(term: Expression, loop: int, fresh_like) -> tuple[Expression,
     slots: list[Expression] = []
 
     def slot() -> Expression:
-        s = tn.lor(10 ** 9 + len(slots))
+        s = tn.lor(10**9 + len(slots))
         slots.append(s)
         return s
 
@@ -1079,8 +1136,12 @@ def _pool_task(index: int) -> tuple[int, dict[tuple[int, int], np.ndarray]]:
     return index, dict(backend.evaluate(pg, fp, smp).coefficients)
 
 
-def evaluate_jobs(jobs: Sequence[tuple[PreparedGraph, Fingerprinter, Samples]], *,
-                  backend: LoopBackend | None = None, processes: int = 1) -> list[Laurent]:
+def evaluate_jobs(
+    jobs: Sequence[tuple[PreparedGraph, Fingerprinter, Samples]],
+    *,
+    backend: LoopBackend | None = None,
+    processes: int = 1,
+) -> list[Laurent]:
     """:meth:`LoopBackend.evaluate` for many ``(prepared graph, fingerprinter, samples)`` jobs (any mix of classes,
     primes, dimensions and parameter points). With ``processes > 1`` the jobs are distributed over forked worker
     processes, the most expensive first (estimated by the number of part combinations and the degree in the hatted
@@ -1106,10 +1167,18 @@ def evaluate_jobs(jobs: Sequence[tuple[PreparedGraph, Fingerprinter, Samples]], 
     return [Laurent(pg.loops, fp.field, smp.n, results[k]) for k, (pg, fp, smp) in enumerate(jobs)]
 
 
-def evaluate_graphs(prepared: Sequence[PreparedGraph], fingerprinter: Fingerprinter,
-                    samples: Mapping[tuple[str, ...], Samples], *, backend: LoopBackend | None = None,
-                    processes: int = 1) -> list[Laurent]:
+def evaluate_graphs(
+    prepared: Sequence[PreparedGraph],
+    fingerprinter: Fingerprinter,
+    samples: Mapping[tuple[str, ...], Samples],
+    *,
+    backend: LoopBackend | None = None,
+    processes: int = 1,
+) -> list[Laurent]:
     """:meth:`LoopBackend.evaluate` for many prepared graphs with one fingerprinter; ``samples`` maps the leg class
     (field names in leg order) to its samples (:func:`evaluate_jobs`)."""
-    return evaluate_jobs([(pg, fingerprinter, samples[tuple(leg.field for leg in pg.graph.legs)]) for pg in prepared],
-                         backend=backend, processes=processes)
+    return evaluate_jobs(
+        [(pg, fingerprinter, samples[tuple(leg.field for leg in pg.graph.legs)]) for pg in prepared],
+        backend=backend,
+        processes=processes,
+    )

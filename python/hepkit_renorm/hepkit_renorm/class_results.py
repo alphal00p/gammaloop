@@ -152,9 +152,12 @@ class FlavourContraction:
         if val is None:
             return laurent
         p = self.fp.field.p
-        return Laurent(laurent.loops, laurent.field, laurent.n,
-                       {rk: (np.asarray(c, dtype=object) * val % p).astype(np.int64)
-                        for rk, c in laurent.coefficients.items()})
+        return Laurent(
+            laurent.loops,
+            laurent.field,
+            laurent.n,
+            {rk: (np.asarray(c, dtype=object) * val % p).astype(np.int64) for rk, c in laurent.coefficients.items()},
+        )
 
 
 # ---------------------------------------------------------------------------------------------- results
@@ -216,8 +219,9 @@ class ClassResult:
         parts = self.by_loops()
         if len(parts) > 1:
             raise ValueError(f"graphs with {sorted(parts)} loops: use by_loops()")
-        return next(iter(parts.values())) if parts else Laurent(self.order, self.fingerprinter.field,
-                                                                self.samples.n, {})
+        return (
+            next(iter(parts.values())) if parts else Laurent(self.order, self.fingerprinter.field, self.samples.n, {})
+        )
 
     @property
     def N0(self) -> np.ndarray:
@@ -231,8 +235,12 @@ class ClassResult:
 
     def compare(self, values: np.ndarray, r: int = 0, k: int = 1) -> bool:
         """True if ``c[r, k]`` equals ``values`` on every sample (e.g. ``fingerprinter.functional(F, samples)``)."""
-        return bool(np.array_equal(self.laurent.coefficient(r, k) % self.fingerprinter.field.p,
-                                   np.asarray(values, dtype=np.int64) % self.fingerprinter.field.p))
+        return bool(
+            np.array_equal(
+                self.laurent.coefficient(r, k) % self.fingerprinter.field.p,
+                np.asarray(values, dtype=np.int64) % self.fingerprinter.field.p,
+            )
+        )
 
 
 def _shift(lau: Laurent, power: int) -> Laurent:
@@ -248,8 +256,9 @@ def _canonical(e) -> str:
 
 def graph_digest(graph: GraphRecord) -> str:
     """A stable description of a graph record (everything its value depends on)."""
-    parts = ["legs:" + ";".join(f"{leg.field}|{','.join(map(_canonical, leg.labels))}|{leg.momentum}"
-                                for leg in graph.legs)]
+    parts = [
+        "legs:" + ";".join(f"{leg.field}|{','.join(map(_canonical, leg.labels))}|{leg.momentum}" for leg in graph.legs)
+    ]
     for v in graph.vertices:
         ends = ",".join(f"e{x.leg}" if isinstance(x, ExternalEnd) else f"p{x.propagator}.{x.side}" for x in v.ends)
         legs = ";".join(f"{leg.field}|{','.join(map(_canonical, leg.labels))}|{leg.momentum}" for leg in v.legs)
@@ -264,16 +273,26 @@ def graph_digest(graph: GraphRecord) -> str:
 
 def _samples_digest(fp: Fingerprinter, samples: Samples) -> str:
     h = hashlib.sha256()
-    h.update(repr((fp.model.name, fp.field.p, fp.dimension, fp.rep.i_sign,
-                   sorted((k, np.asarray(v).tolist() if isinstance(v, np.ndarray) else int(v))
-                          for k, v in fp._values.items()))).encode())
+    h.update(
+        repr(
+            (
+                fp.model.name,
+                fp.field.p,
+                fp.dimension,
+                fp.rep.i_sign,
+                sorted(
+                    (k, np.asarray(v).tolist() if isinstance(v, np.ndarray) else int(v)) for k, v in fp._values.items()
+                ),
+            )
+        ).encode()
+    )
     for leg in samples.legs:
         h.update(f"{leg.field}|{leg.momentum}".encode())
         h.update(np.ascontiguousarray(samples.momenta[leg.momentum], dtype=np.int64).tobytes())
     for pol in samples.polarisations:
         h.update(repr(pol.shape).encode())
         h.update(np.ascontiguousarray(pol, dtype=np.int64).tobytes())
-    for key in sorted(samples.parameters):              # per-sample flavour matrices (none without flavour)
+    for key in sorted(samples.parameters):  # per-sample flavour matrices (none without flavour)
         h.update(key.encode())
         h.update(np.ascontiguousarray(samples.parameters[key], dtype=np.int64).tobytes())
     return h.hexdigest()
@@ -304,16 +323,23 @@ class ResultCache:
         doc = json.loads(path.read_text())
         if doc.get("key") != key:
             return None
-        coeffs = {tuple(int(x) for x in rk.split(",")): np.array(v, dtype=np.int64)
-                  for rk, v in doc["coefficients"].items()}
+        coeffs = {
+            tuple(int(x) for x in rk.split(",")): np.array(v, dtype=np.int64) for rk, v in doc["coefficients"].items()
+        }
         return Laurent(int(doc["loops"]), fp.field, n, coeffs)
 
     def put(self, key: str, lau: Laurent, name: str = "") -> None:
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        doc = {"key": key, "name": name, "loops": lau.loops, "prime": lau.field.p,
-               "coefficients": {f"{r},{k}": np.asarray(c, dtype=np.int64).tolist()
-                                for (r, k), c in sorted(lau.coefficients.items())}}
+        doc = {
+            "key": key,
+            "name": name,
+            "loops": lau.loops,
+            "prime": lau.field.p,
+            "coefficients": {
+                f"{r},{k}": np.asarray(c, dtype=np.int64).tolist() for (r, k), c in sorted(lau.coefficients.items())
+            },
+        }
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(doc))
         tmp.replace(path)
@@ -329,16 +355,25 @@ class ClassComputer:
     the graph evaluation.
     """
 
-    def __init__(self, model: Model, store: OrderStore, order: int = 1, *, backend: LoopBackend | None = None,
-                 cache: ResultCache | None = None, processes: int = 1,
-                 families: Sequence[VertexFamily] | None = None,
-                 propagators: Mapping[tuple[str, str], GraphPropagator] | None = None,
-                 bookkeeping: str = "A") -> None:
+    def __init__(
+        self,
+        model: Model,
+        store: OrderStore,
+        order: int = 1,
+        *,
+        backend: LoopBackend | None = None,
+        cache: ResultCache | None = None,
+        processes: int = 1,
+        families: Sequence[VertexFamily] | None = None,
+        propagators: Mapping[tuple[str, str], GraphPropagator] | None = None,
+        bookkeeping: str = "A",
+    ) -> None:
         self.model, self.store, self.order = model, store, order
         self.backend = backend or OneLoopBackend()
         self.cache, self.processes = cache, processes
-        self.families = tuple(families) if families is not None else \
-            tuple(store_families(model, store, order, bookkeeping))
+        self.families = (
+            tuple(families) if families is not None else tuple(store_families(model, store, order, bookkeeping))
+        )
         self.propagators = dict(propagators) if propagators is not None else graph_propagators(model, store)
 
     def ghost_number(self, fields: Sequence[str]) -> int:
@@ -353,16 +388,18 @@ class ClassComputer:
 
     def enumerate(self, fields: Sequence[str]) -> Enumeration:
         """The graphs of a class (:func:`~hepkit_renorm.diagrams.enumerate_graphs`)."""
-        return enumerate_graphs(self.model, fields, self.families, self.propagators, order=self.order,
-                                insertions=self.insertions(fields))
+        return enumerate_graphs(
+            self.model, fields, self.families, self.propagators, order=self.order, insertions=self.insertions(fields)
+        )
 
     def records(self, fields: Sequence[str]) -> tuple[Enumeration, list[GraphRecord]]:
         """The enumeration of a class and the graph records of its topologies (same order)."""
         enum = self.enumerate(fields)
         return enum, enum.records(self.model, self.propagators)
 
-    def samples(self, fp: Fingerprinter, fields: Sequence[str], n: int, *, salt: int = 0,
-                physical: bool = False) -> Samples:
+    def samples(
+        self, fp: Fingerprinter, fields: Sequence[str], n: int, *, salt: int = 0, physical: bool = False
+    ) -> Samples:
         """``n`` samples of the class; ``physical=True`` projects the external spinors (module docstring)."""
         smp = fp.samples(list(fields), n, salt)
         return physical_samples(fp, smp) if physical else smp
@@ -390,20 +427,37 @@ class ClassComputer:
             todo.append(k)
         if todo:
             prepared = [self.backend.prepare(pieces[k][1].graph, self.model) for k in todo]
-            for k, lau in zip(todo, evaluate_graphs(prepared, fp, {fields: flavour.blind}, backend=self.backend,
-                                                    processes=self.processes)):
+            for k, lau in zip(
+                todo,
+                evaluate_graphs(prepared, fp, {fields: flavour.blind}, backend=self.backend, processes=self.processes),
+            ):
                 values[k] = lau
                 if self.cache is not None:
                     self.cache.put(keys[k], lau, pieces[k][1].graph.name)
-        out = ClassResult(fields, self.ghost_number(fields), self.order, samples, fp,
-                          vanishing=[t.describe(enum.families) for t in enum.vanishing],
-                          cached=len(pieces) - len(todo))
+        out = ClassResult(
+            fields,
+            self.ghost_number(fields),
+            self.order,
+            samples,
+            fp,
+            vanishing=[t.describe(enum.families) for t in enum.vanishing],
+            cached=len(pieces) - len(todo),
+        )
         for k, (i, pc) in enumerate(pieces):
             top, g = enum.topologies[i], recs[i]
             blind = _shift(values[k], top.power)
-            out.graphs.append(GraphResult(g.name, g.symmetry_factor, g.grassmann_sign(table), top.power,
-                                          flavour.apply(pc.structure, pc.identity_loops, blind), pc.structure,
-                                          pc.identity_loops, blind))
+            out.graphs.append(
+                GraphResult(
+                    g.name,
+                    g.symmetry_factor,
+                    g.grassmann_sign(table),
+                    top.power,
+                    flavour.apply(pc.structure, pc.identity_loops, blind),
+                    pc.structure,
+                    pc.identity_loops,
+                    blind,
+                )
+            )
         out.seconds = time.time() - t0
         return out
 

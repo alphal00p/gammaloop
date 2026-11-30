@@ -148,8 +148,9 @@ class BTable:
         def compute(field: PrimeField) -> np.ndarray:
             parts = []
             for sign in (1, -1):
-                fp = Fingerprinter(model, field, self.fingerprinter.dimension, seed=self.fingerprinter.seed,
-                                   values=values, i_sign=sign)
+                fp = Fingerprinter(
+                    model, field, self.fingerprinter.dimension, seed=self.fingerprinter.seed, values=values, i_sign=sign
+                )
                 parts.append(_solve_table(self.target, self.images, fp)[0])
             return np.stack(linalg.split_gaussian(parts[0], parts[1], field))
 
@@ -157,23 +158,32 @@ class BTable:
         return both[0], both[1]
 
 
-def _solve_table(target: OperatorBasis, images: Sequence[LocalFunctional], fp: Fingerprinter,
-                 ) -> tuple[np.ndarray, np.ndarray]:
+def _solve_table(
+    target: OperatorBasis,
+    images: Sequence[LocalFunctional],
+    fp: Fingerprinter,
+) -> tuple[np.ndarray, np.ndarray]:
     base = target.matrix(fp).values
     rhs = target.matrix(fp, images).values
     known = {c for c, _ in target.layout}
     for k, f in enumerate(images):
         for cls in external_classes(target.model, f):
             if cls not in known:
-                piece = LocalFunctional.integrate(Density.from_monomials(
-                    f.fields, [m for m in f.monomials() if sorted(m.fields()) == sorted(cls)]))
+                piece = LocalFunctional.integrate(
+                    Density.from_monomials(f.fields, [m for m in f.monomials() if sorted(m.fields()) == sorted(cls)])
+                )
                 if not fp.vanishes(piece):
                     raise linalg.InconsistentSystemError([k])
     return linalg.solve(base, rhs, fp.field).T, rhs
 
 
-def b_table(source: OperatorBasis, target: OperatorBasis, *, brst: BRST | None = None,
-            fingerprinter: Fingerprinter | None = None) -> BTable:
+def b_table(
+    source: OperatorBasis,
+    target: OperatorBasis,
+    *,
+    brst: BRST | None = None,
+    fingerprinter: Fingerprinter | None = None,
+) -> BTable:
     """``B`` with ``b Q_alpha = sum_beta B[alpha, beta] N_beta`` (report sec:btable) at the fingerprinter's parameter
     values (default: random, generic). Raises :class:`~hepkit_renorm.linalg.InconsistentSystemError` if some
     ``b Q_alpha`` is not in the span of ``target`` (impossible for a complete ``target``)."""
@@ -186,8 +196,13 @@ def b_table(source: OperatorBasis, target: OperatorBasis, *, brst: BRST | None =
     return BTable(source, target, images, fp, matrix, values)
 
 
-def b_closure(basis: OperatorBasis, *, brst: BRST | None = None, fingerprinter: Fingerprinter | None = None,
-              samples_per_class: int | None = None) -> tuple[list[LocalFunctional], FingerprintMatrix]:
+def b_closure(
+    basis: OperatorBasis,
+    *,
+    brst: BRST | None = None,
+    fingerprinter: Fingerprinter | None = None,
+    samples_per_class: int | None = None,
+) -> tuple[list[LocalFunctional], FingerprintMatrix]:
     """``b`` of every element of a basis of ghost number ``g`` and the fingerprints of the images on every leg
     class of ghost number ``g + 1`` (rows). ``x`` satisfies ``b (sum_beta x_beta N_beta) = 0`` iff the matrix
     annihilates ``x``: the consistency condition ``b X_l = 0`` (report sec:Nbasis) stated without a basis of
@@ -200,8 +215,9 @@ def b_closure(basis: OperatorBasis, *, brst: BRST | None = None, fingerprinter: 
     images = [LocalFunctional.integrate(brst.b(e.functional)) for e in basis.elements]
     rows = leg_classes(model, basis.ghost_number + 1)
     flavour = FlavourStructures(model, basis.order, fp)
-    layout = [(c.fields, samples_per_class or c.n_structures * flavour.count(c.fields, 2 - len(c.fields)) + 4)
-              for c in rows]
+    layout = [
+        (c.fields, samples_per_class or c.n_structures * flavour.count(c.fields, 2 - len(c.fields)) + 4) for c in rows
+    ]
     return images, flavour_factorised_matrix(fp, images, layout)
 
 
@@ -278,8 +294,10 @@ def spurion_charges(model: Model, *, order: int = 1) -> list[dict[str, dict[Stru
     names = _charged_multiplets(model)
     plain = [n for n in names if not flavour.active or flavour_role(model, _multiplet_class(model, n)[0]) is None]
     traces = [w for ws in flavour.by_degree((), 0).values() for w in ws]
-    per_name = {n: traces if n in plain else [w for ws in flavour.by_degree(_multiplet_class(model, n), 0).values()
-                                              for w in ws] for n in names}
+    per_name = {
+        n: traces if n in plain else [w for ws in flavour.by_degree(_multiplet_class(model, n), 0).values() for w in ws]
+        for n in names
+    }
     unknowns = [(n, w) for n in names for w in per_name[n]]
     index = {u: k for k, u in enumerate(unknowns)}
     n_samples = 1 if not flavour.active else len(unknowns) + 2
@@ -363,8 +381,9 @@ def charge_deformation(model: Model, factor: str, charges: Charges, brst: BRST |
     return _charge_deformation(model, factor, charges, brst, {})
 
 
-def _charge_deformation(model: Model, factor: str, charges: Charges, brst: BRST | None,
-                        units: dict[str, LocalFunctional]) -> LocalFunctional:
+def _charge_deformation(
+    model: Model, factor: str, charges: Charges, brst: BRST | None, units: dict[str, LocalFunctional]
+) -> LocalFunctional:
     """:func:`charge_deformation` with a cache ``units`` of the unit-charge deformations of the factor."""
     if not model.factors[factor].abelian:
         raise ValueError(f"{factor} is not abelian")
@@ -394,8 +413,9 @@ def _gauge_part(model: Model) -> Model:
     return dataclasses.replace(model, yukawas=(), potential=(), parameters=params)
 
 
-def _insert_structure(model: Model, algebra: FlavourAlgebra, functional: LocalFunctional, multiplet: str,
-                      structure: Structure) -> LocalFunctional:
+def _insert_structure(
+    model: Model, algebra: FlavourAlgebra, functional: LocalFunctional, multiplet: str, structure: Structure
+) -> LocalFunctional:
     """The monomials of ``functional`` with ``structure`` inserted between the start and the end flavour label of
     the occurrences of ``multiplet`` (module docstring of :func:`charge_deformation`)."""
     if not structure.chains:
@@ -418,19 +438,26 @@ def _insert_structure(model: Model, algebra: FlavourAlgebra, functional: LocalFu
     return LocalFunctional.integrate(Density.from_monomials(model.fields, out))
 
 
-def _phase_deformation(model: Model, factor: str, charges: Mapping[str, Fraction], brst: BRST | None,
-                       target: Model | None = None) -> LocalFunctional:
+def _phase_deformation(
+    model: Model, factor: str, charges: Mapping[str, Fraction], brst: BRST | None, target: Model | None = None
+) -> LocalFunctional:
     """:func:`charge_deformation` for phases of whole multiplets (the deformation of the model's U(1) charges), as a
     functional of the fields of ``target`` (default ``model``)."""
     target = target or model
     actions = []
     for eps in (0, 1, 2):
-        fermions = {n: dataclasses.replace(f, reps={**f.reps, factor: Fraction(f.reps.get(factor, 0))
-                                                   + eps * Fraction(charges.get(n, 0))})
-                    for n, f in model.fermions.items()}
-        scalars = {n: dataclasses.replace(s, reps={**s.reps, factor: Fraction(s.reps.get(factor, 0))
-                                                  + eps * Fraction(charges.get(n, 0))})
-                   for n, s in model.scalars.items()}
+        fermions = {
+            n: dataclasses.replace(
+                f, reps={**f.reps, factor: Fraction(f.reps.get(factor, 0)) + eps * Fraction(charges.get(n, 0))}
+            )
+            for n, f in model.fermions.items()
+        }
+        scalars = {
+            n: dataclasses.replace(
+                s, reps={**s.reps, factor: Fraction(s.reps.get(factor, 0)) + eps * Fraction(charges.get(n, 0))}
+            )
+            for n, s in model.scalars.items()
+        }
         deformed = model if eps == 0 else dataclasses.replace(model, fermions=fermions, scalars=scalars)
         action = (brst if eps == 0 and brst is not None else BRST(deformed)).action
         actions.append(LocalFunctional(target.fields, action.expr))
@@ -443,8 +470,9 @@ def _parameter_derivative(action: LocalFunctional, symbol: Expression) -> LocalF
     return LocalFunctional.integrate(action.map_coefficients(lambda c: (c.derivative(symbol) * symbol).expand()))
 
 
-def yukawa_direction(model: Model, action: LocalFunctional, name: str, structure: Structure | None = None, *,
-                     phase: bool = False) -> LocalFunctional:
+def yukawa_direction(
+    model: Model, action: LocalFunctional, name: str, structure: Structure | None = None, *, phase: bool = False
+) -> LocalFunctional:
     """The parameter direction of a complex parameter: ``d/d eps`` of ``action`` at ``eps = 0`` under ``y -> y + eps
     T``, ``conj(y) -> conj(y) + conj(eps) conj(T)``, along ``eps`` real (``phase=False``: ``T . dS/dy + h.c.``) or
     imaginary (``phase=True``: ``i T . dS/dy + h.c.``); both are hermitian for a hermitian ``action``. For a flavour
@@ -484,8 +512,9 @@ def _phase_part(model: Model, functional: LocalFunctional) -> LocalFunctional:
         if cbar == cls:
             continue
         sign = 1 if [order(n) for n in cls] < [order(n) for n in cbar] else -1
-        part = Density.from_monomials(model.fields, [m for m in functional.monomials()
-                                                     if sorted(m.fields()) == sorted(cls)])
+        part = Density.from_monomials(
+            model.fields, [m for m in functional.monomials() if sorted(m.fields()) == sorted(cls)]
+        )
         total = total + part.scale(tn.I * sign)
     return LocalFunctional.integrate(total)
 
@@ -493,10 +522,14 @@ def _phase_part(model: Model, functional: LocalFunctional) -> LocalFunctional:
 def _yukawa_class(model: Model, name: str) -> tuple[str, ...]:
     """The legs ``(fbar_row, f_column, phi)`` of a Yukawa term of the matrix ``name``, in canonical order."""
     y = next(t for t in model.yukawas if t.coupling == name)
-    bar = next(n for n, fi in model.fields.items()
-               if fi.multiplet == y.fermion_bar and fi.kind == "fermion_bar" and not fi.is_source)
-    plain = next(n for n, fi in model.fields.items()
-                 if fi.multiplet == y.fermion and fi.kind == "fermion" and not fi.is_source)
+    bar = next(
+        n
+        for n, fi in model.fields.items()
+        if fi.multiplet == y.fermion_bar and fi.kind == "fermion_bar" and not fi.is_source
+    )
+    plain = next(
+        n for n, fi in model.fields.items() if fi.multiplet == y.fermion and fi.kind == "fermion" and not fi.is_source
+    )
     return tuple(sorted((bar, plain, y.scalar), key=model.fields.order))
 
 
@@ -510,8 +543,9 @@ def _charge_label(charges: Charges) -> str:
     return ", ".join(parts)
 
 
-def _coordinates_in(basis: OperatorBasis, functionals: Sequence[LocalFunctional], fp: Fingerprinter
-                    ) -> list[np.ndarray | None]:
+def _coordinates_in(
+    basis: OperatorBasis, functionals: Sequence[LocalFunctional], fp: Fingerprinter
+) -> list[np.ndarray | None]:
     """The basis coordinates of every functional, ``None`` for those outside the span (one solve per round: the
     failing right-hand sides are removed until the rest is consistent)."""
     out: list[np.ndarray | None] = [None] * len(functionals)
@@ -548,8 +582,9 @@ def invariant_directions(table: BTable, brst: BRST | None = None) -> KernelAnaly
         dirs.append(Direction(name, kind, functional, coords, table.is_closed(coords)))
 
     flavour = FlavourStructures(model, Q.order)
-    exact = operator_basis(model, Q.ghost_number - 1, hermitian=False, fingerprinter=Fingerprinter(model),
-                           order=Q.order)
+    exact = operator_basis(
+        model, Q.ghost_number - 1, hermitian=False, fingerprinter=Fingerprinter(model), order=Q.order
+    )
     for y in exact.elements:
         image = LocalFunctional.integrate(brst.b(y.functional))
         add(f"b {y.name}", "exact", image)
@@ -591,8 +626,11 @@ def invariant_directions(table: BTable, brst: BRST | None = None) -> KernelAnaly
             add(f"charge {factor} [{_charge_label(q)}]", "charge", deform)
     for (name, kind, functional), coords in zip(pending, _coordinates_in(Q, [f for _, _, f in pending], fp)):
         keep(name, kind, functional, coords)
-    plain = [k for k, e in enumerate(Q.elements)
-             if all(model.fields[n].ghost_number == 0 and not model.fields[n].is_source for c in e.classes for n in c)]
+    plain = [
+        k
+        for k, e in enumerate(Q.elements)
+        if all(model.fields[n].ghost_number == 0 and not model.fields[n].is_source for c in e.classes for n in c)
+    ]
     for k, vec in enumerate(table.restricted(plain)):
         keep(f"invariant {k + 1}", "invariant", None, vec)
     kern = table.kernel
@@ -610,8 +648,12 @@ def invariant_directions(table: BTable, brst: BRST | None = None) -> KernelAnaly
 
 
 # ---------------------------------------------------------------------------------------------- b_d, d dimensions
-def bd_singular(singular: SingularBasis, brst: BRST, *, dimensions: Sequence[int] = (4, 6, 8),
-                ) -> list[tuple[BasisElement, LocalFunctional, bool]]:
+def bd_singular(
+    singular: SingularBasis,
+    brst: BRST,
+    *,
+    dimensions: Sequence[int] = (4, 6, 8),
+) -> list[tuple[BasisElement, LocalFunctional, bool]]:
     """``(element, b_d element, closed)`` for every element of the singular basis; ``closed`` is the certified zero
     test :func:`hepkit_renorm.fingerprint.is_zero` in ``dimensions``."""
     model = brst.model
@@ -646,6 +688,7 @@ def ghost_direction(brst: BRST, factor: str) -> LocalFunctional:
     ghost = f"gh_{factor}"
     labels = model.slot_labels(ghost)
     source = model.fields[ghost].source
-    y = LocalFunctional.integrate(Density.monomial(model.fields, -1, Occurrence(source, labels),
-                                                   Occurrence(ghost, labels)))
+    y = LocalFunctional.integrate(
+        Density.monomial(model.fields, -1, Occurrence(source, labels), Occurrence(ghost, labels))
+    )
     return LocalFunctional.integrate(brst.b_d(y))

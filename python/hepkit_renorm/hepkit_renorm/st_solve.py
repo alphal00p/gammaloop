@@ -78,8 +78,10 @@ class AnomalyError(ValueError):
 
     def __init__(self, report: AnomalyReport) -> None:
         comps = report.components()
-        super().__init__(f"the breaking is not b-exact (gauge anomaly): non-zero components along {sorted(comps)}, "
-                         f"N monomials outside b(span Q) (rank {report.image_rank})")
+        super().__init__(
+            f"the breaking is not b-exact (gauge anomaly): non-zero components along {sorted(comps)}, "
+            f"N monomials outside b(span Q) (rank {report.image_rank})"
+        )
         self.report = report
 
 
@@ -145,8 +147,11 @@ class ProjectedCondition(Condition):
 
     def rows(self, ctx: OrderContext, basis: OperatorBasis, fp: Fingerprinter) -> ParametricMatrix:
         cls = self.leg_class
-        sel = [k for k, e in enumerate(basis.elements) if cls in e.classes and (e.degree < 0 or e.degree >=
-                                                                                  self.min_degree)]
+        sel = [
+            k
+            for k, e in enumerate(basis.elements)
+            if cls in e.classes and (e.degree < 0 or e.degree >= self.min_degree)
+        ]
         n = len(sel) + ctx.margin
         base = fp.samples(list(cls), n, salt=37)
         total = None
@@ -154,7 +159,7 @@ class ProjectedCondition(Condition):
             part = ctx.rows(fp, [basis.elements[k].functional for k in sel], [(cls, smp)]).scale(sign)
             total = part if total is None else _add(total, part)
         out = ParametricMatrix(fp.field, (n, len(basis)), {})
-        for e, m in (total.terms.items() if total is not None else []):
+        for e, m in total.terms.items() if total is not None else []:
             full = np.zeros((n, len(basis)), dtype=np.int64)
             full[:, sel] = m
             out.terms[e] = full
@@ -183,11 +188,11 @@ def transverse_two_point(model: Model, factor: str) -> ProjectedCondition:
     def transform(fp: Fingerprinter, smp: Samples) -> list[tuple[int, Samples]]:
         p = fp.field.p
         leg = smp.legs[0]
-        k = np.asarray(smp.momenta[leg.momentum], dtype=object)            # (n, D)
-        e = np.asarray(smp.polarisations[0], dtype=object)                  # (n, D, ...)
+        k = np.asarray(smp.momenta[leg.momentum], dtype=object)  # (n, D)
+        e = np.asarray(smp.polarisations[0], dtype=object)  # (n, D, ...)
         k2 = _dot(fp, k, k)
         inv = np.array([pow(int(x), -1, p) for x in k2], dtype=object)
-        ek = np.moveaxis(e, 1, -1)                                          # (n, ..., D)
+        ek = np.moveaxis(e, 1, -1)  # (n, ..., D)
         kk = k.reshape((k.shape[0],) + (1,) * (ek.ndim - 2) + (k.shape[1],))
         proj = (_dot(fp, ek, kk)[..., None] * kk * inv.reshape((-1,) + (1,) * (ek.ndim - 1))) % p
         et = np.moveaxis((ek - proj) % p, -1, 1).astype(np.int64)
@@ -195,8 +200,13 @@ def transverse_two_point(model: Model, factor: str) -> ProjectedCondition:
         new = fp.explicit_samples(list(cls), moms, [et] + list(smp.polarisations[1:]), smp.parameters)
         return [(1, new)]
 
-    return ProjectedCondition("N2", f"two-point {factor} part of DeltaS longitudinal (no transverse kinetic term)",
-                              cls, transform, min_degree=1)
+    return ProjectedCondition(
+        "N2",
+        f"two-point {factor} part of DeltaS longitudinal (no transverse kinetic term)",
+        cls,
+        transform,
+        min_degree=1,
+    )
 
 
 def antisymmetric_vertex(model: Model, factor: str) -> ProjectedCondition:
@@ -208,7 +218,7 @@ def antisymmetric_vertex(model: Model, factor: str) -> ProjectedCondition:
 
     def transform(fp: Fingerprinter, smp: Samples) -> list[tuple[int, Samples]]:
         p = fp.field.p
-        e = np.asarray(smp.polarisations[ia], dtype=np.int64)                # (n, D, adj)
+        e = np.asarray(smp.polarisations[ia], dtype=np.int64)  # (n, D, adj)
         lor = e[:, :, 0]
         c_a = e[:, 0, :]
         c_g = np.asarray(smp.polarisations[ig], dtype=np.int64)
@@ -222,8 +232,9 @@ def antisymmetric_vertex(model: Model, factor: str) -> ProjectedCondition:
 
         return [(1, build(c_a, c_g)), (-1, build(c_g, c_a))]
 
-    return ProjectedCondition("N3", f"no ({src}, {factor}, {ghost}) term antisymmetric in the adjoint indices",
-                              cls, transform)
+    return ProjectedCondition(
+        "N3", f"no ({src}, {factor}, {ghost}) term antisymmetric in the adjoint indices", cls, transform
+    )
 
 
 def _pure_matter(model: Model, cls: tuple[str, ...]) -> bool:
@@ -263,33 +274,47 @@ class _Group(Condition):
         return ParametricMatrix.vstack(mats)
 
 
-def standard_normalisation(model: Model, *, mode: str = "full", fallback: bool = True,
-                           fermion_kinetic: bool = False) -> Normalisation:
+def standard_normalisation(
+    model: Model, *, mode: str = "full", fallback: bool = True, fermion_kinetic: bool = False
+) -> Normalisation:
     """The report's (N1)-(N4), stated for any model (module docstring)."""
     if fermion_kinetic:
-        n1: Condition = ClassCondition("N1", "no pure-matter monomial except the fermion kinetic terms",
-                                       lambda m, c: _pure_matter(m, c) and not _fermion_two_point(m, c))
+        n1: Condition = ClassCondition(
+            "N1",
+            "no pure-matter monomial except the fermion kinetic terms",
+            lambda m, c: _pure_matter(m, c) and not _fermion_two_point(m, c),
+        )
         firsts = {}
         for name, fm in model.fermions.items():
             acting = [f for f in model.factors if fm.reps.get(f) not in (None, "1") and fm.reps.get(f) != 0]
             if acting:
                 firsts[name] = acting[0]
         vertex = {tuple(sorted((name, name + "bar", r), key=model.fields.order)) for name, r in firsts.items()}
-        n1k = ClassCondition("N1k", "no fermion gauge vertex of the first gauge factor of each multiplet",
-                             lambda m, c: tuple(c) in vertex)
+        n1k = ClassCondition(
+            "N1k",
+            "no fermion gauge vertex of the first gauge factor of each multiplet",
+            lambda m, c: tuple(c) in vertex,
+        )
         first = [n1, n1k]
     else:
         first = [ClassCondition("N1", "no pure-matter monomial (fields, sources and ghosts vanish)", _pure_matter)]
     two = [transverse_two_point(model, f) for f in model.factors]
-    pairs = {tuple(sorted((model.fields[f].source, f"gh_{f}"), key=model.fields.order)) for f in model.factors
-             if model.fields[f].source is not None and f"gh_{f}" in model.fields}
-    three: list[Condition] = [ClassCondition("N3", "no gauge-source ghost two-point term rhotilde.d omega",
-                                             lambda m, c: tuple(c) in pairs)]
+    pairs = {
+        tuple(sorted((model.fields[f].source, f"gh_{f}"), key=model.fields.order))
+        for f in model.factors
+        if model.fields[f].source is not None and f"gh_{f}" in model.fields
+    }
+    three: list[Condition] = [
+        ClassCondition("N3", "no gauge-source ghost two-point term rhotilde.d omega", lambda m, c: tuple(c) in pairs)
+    ]
     three += [antisymmetric_vertex(model, f) for f, fac in model.factors.items() if not fac.abelian]
     abelian = {f"gh_{f}" for f, fac in model.factors.items() if fac.abelian}
     four = ClassCondition("N4", "no abelian ghost", lambda m, c: bool(abelian & set(c)))
-    conds = first + [_Group("N2", "transverse two-point gauge terms removed", two),
-                     _Group("N3", "ghost-sector source terms removed", three), four]
+    conds = first + [
+        _Group("N2", "transverse two-point gauge terms removed", two),
+        _Group("N3", "ghost-sector source terms removed", three),
+        four,
+    ]
     return Normalisation(conds, mode, fallback)
 
 
@@ -375,16 +400,23 @@ def _b_images(ctx: OrderContext, basis: OperatorBasis) -> list[LocalFunctional]:
     if basis is ctx._Q:
         return ctx.cached(("bQ",), lambda: [LocalFunctional.integrate(ctx.brst.b(e.functional)) for e in basis])
     key = ("b", id(basis))
-    hit = ctx.cached(key, lambda: (basis, [LocalFunctional.integrate(ctx.brst.b(e.functional))
-                                           for e in basis.elements]))
+    hit = ctx.cached(
+        key, lambda: (basis, [LocalFunctional.integrate(ctx.brst.b(e.functional)) for e in basis.elements])
+    )
     if hit[0] is not basis:
         hit = (basis, [LocalFunctional.integrate(ctx.brst.b(e.functional)) for e in basis.elements])
         ctx.replace_cached(key, hit)
     return hit[1]
 
 
-def solve_restoring(ctx: OrderContext, data: ClassData, normalisation: Normalisation | None = None, *,
-                    basis: OperatorBasis | None = None, max_primes: int = 6) -> RestoringResult:
+def solve_restoring(
+    ctx: OrderContext,
+    data: ClassData,
+    normalisation: Normalisation | None = None,
+    *,
+    basis: OperatorBasis | None = None,
+    max_primes: int = 6,
+) -> RestoringResult:
     """Solve ``b DeltaS^(l) = -X_l`` (module docstring)."""
     basis = basis or ctx.Q
     norm = normalisation or standard_normalisation(ctx.model)
@@ -416,16 +448,36 @@ def solve_restoring(ctx: OrderContext, data: ClassData, normalisation: Normalisa
     supports = [ctx.support(e.functional) for e in basis.elements]
     polys = ctx.reconstruct(prepare, supports, max_primes=max_primes)
     reports = []
-    for cond, idx, total, dropped, fixed in zip(norm.conditions, plan["selection"], plan["sizes"], plan["dropped"],
-                                                plan["fixed"]):
+    for cond, idx, total, dropped, fixed in zip(
+        norm.conditions, plan["selection"], plan["sizes"], plan["dropped"], plan["fixed"]
+    ):
         reports.append(ConditionReport(cond.name, cond.description, total, list(idx), bool(dropped), dropped, fixed))
-    return RestoringResult(ctx, basis, {e.name: polys[k] for k, e in enumerate(basis.elements)}, reports, n,
-                           plan["allowed"], plan["rank_allowed"], plan["rank_all"], plan["existence"],
-                           plan["existence_total"], plan["rows"])
+    return RestoringResult(
+        ctx,
+        basis,
+        {e.name: polys[k] for k, e in enumerate(basis.elements)},
+        reports,
+        n,
+        plan["allowed"],
+        plan["rank_allowed"],
+        plan["rank_all"],
+        plan["existence"],
+        plan["existence_total"],
+        plan["rows"],
+    )
 
 
-def _analyse(ctx: OrderContext, data: ClassData, norm: Normalisation, A: ParametricMatrix, X: ParametricMatrix,
-             crows: Sequence[ParametricMatrix], blocks, field_: PrimeField, plan: dict) -> None:
+def _analyse(
+    ctx: OrderContext,
+    data: ClassData,
+    norm: Normalisation,
+    A: ParametricMatrix,
+    X: ParametricMatrix,
+    crows: Sequence[ParametricMatrix],
+    blocks,
+    field_: PrimeField,
+    plan: dict,
+) -> None:
     """Choose the imposed equations at a generic point (deterministic) and the rank statements."""
     p = field_.p
     space = ctx.space
@@ -469,14 +521,24 @@ def _analyse(ctx: OrderContext, data: ClassData, norm: Normalisation, A: Paramet
     rank_all = linalg.rank(a, field_)
     rank_allowed = linalg.rank(av, field_) if av.size else 0
     existence = _existence_conditions(a, av, current, blocks, plan["names"], field_)
-    plan.update(selection=selection, dropped=dropped_all, fixed=fixed, sizes=[m.shape[0] for m in crows],
-                allowed=allowed_basis.shape[0], rank_allowed=rank_allowed, rank_all=rank_all,
-                existence=existence, existence_total=rank_all - rank_allowed,
-                unique=rank_allowed == allowed_basis.shape[0], rows=a.shape[0])
+    plan.update(
+        selection=selection,
+        dropped=dropped_all,
+        fixed=fixed,
+        sizes=[m.shape[0] for m in crows],
+        allowed=allowed_basis.shape[0],
+        rank_allowed=rank_allowed,
+        rank_all=rank_all,
+        existence=existence,
+        existence_total=rank_all - rank_allowed,
+        unique=rank_allowed == allowed_basis.shape[0],
+        rows=a.shape[0],
+    )
 
 
-def _existence_conditions(a: np.ndarray, av: np.ndarray, constraints: np.ndarray, blocks, names: Sequence[str],
-                          field_: PrimeField) -> list[tuple[str, tuple[tuple[str, ...], ...]]]:
+def _existence_conditions(
+    a: np.ndarray, av: np.ndarray, constraints: np.ndarray, blocks, names: Sequence[str], field_: PrimeField
+) -> list[tuple[str, tuple[tuple[str, ...], ...]]]:
     """The existence conditions: a complement of ``b(allowed)`` in ``b(span Q)`` spanned by the images of
     removed directions (constraint rows, in order; a unit row is named by its basis element), each with the classes
     in which its image leaves the span of ``b(allowed)``."""
@@ -492,7 +554,7 @@ def _existence_conditions(a: np.ndarray, av: np.ndarray, constraints: np.ndarray
         name = names[nz[0]] if len(nz) == 1 else "+".join(names[k] for k in nz[:3]) + ("..." if len(nz) > 3 else "")
         where, start = [], 0
         for cls, smp in blocks:
-            blv, bi = av[start:start + smp.n], img[start:start + smp.n]
+            blv, bi = av[start : start + smp.n], img[start : start + smp.n]
             if np.any(bi) and not linalg.column_space_contains(blv, bi, field_):
                 where.append(cls)
             start += smp.n
