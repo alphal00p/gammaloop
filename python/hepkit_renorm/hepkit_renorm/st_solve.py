@@ -15,11 +15,18 @@ content. :func:`standard_normalisation` gives the report's (N1)-(N4) in this for
 * (N1) ``DeltaS`` has no part that survives when all gauge fields, ghosts and sources vanish (no pure-matter
   classes: kinetic, mass, potential and Yukawa monomials);
 * (N2) for each gauge factor, the derivative part of the two-point function of ``DeltaS`` is longitudinal
-  (``V^{mu nu}(p) e_mu = 0`` for ``e.p = 0``): no transverse kinetic term ``-1/4 (dA - dA)^2``;
+  (``V^{mu nu}(p) e_mu = 0`` for ``e.p = 0``): no transverse kinetic term ``-1/4 (dA - dA)^2``; and for each pair
+  of abelian factors, no transverse kinetic mixing ``-1/2 (dA - dA)(dA' - dA')`` (the mixed two-point class: an
+  invariant, closed direction that no field or parameter of the model renormalises; empty without a second abelian
+  factor, so the Standard Model is unchanged);
 * (N3) for each gauge factor, no ghost-source two-point term ``rhotilde.d omega`` (class ``(src, gh)``) and, for a
   non-abelian factor, no part of the ``(rhotilde, A, omega)`` vertex that is antisymmetric in the adjoint indices
   of ``A`` and ``omega`` (the structure-constant term ``rhotilde fg A omega``);
 * (N4) no monomial with the ghost of an abelian factor (the abelian ghost equation).
+
+Field names are looked up from the field table (:meth:`hepkit_renorm.brst.BRST.gauge_sector` for the gauge field,
+ghost and gauge source of a factor, :attr:`~hepkit_renorm.fields.FieldInfo.conjugate` for ``Psibar``), never built
+from a naming convention (stage-A review open issue 7).
 
 The conditions are applied in this priority order. In the default mode (``"full"``) every equation of a condition
 is imposed when the restoring condition can still be solved; otherwise (with ``fallback``) the condition is relaxed
@@ -29,7 +36,9 @@ For (N4) this is the generalisation of the report's (N4'). Mode ``"minimal"`` im
 (the minimal removed set of the driver design). ``fermion_kinetic=True`` keeps the fermion kinetic terms (the
 representative with fermion kinetic counterterms, for comparison with the literature): the fermion two-point
 classes are exempt from (N1), and the fermion field directions are fixed instead by removing the gauge vertex of
-the first gauge factor that acts on each multiplet (N1k).
+one gauge factor that acts on each multiplet (N1k): the first in the order of :func:`factor_priority` (non-abelian
+before abelian, larger ``N`` first, then the factor's name), which does not depend on the order in which the model
+declares its factors.
 
 Reported (:class:`RestoringResult`): the coefficients (exact polynomials in the free parameters), uniqueness as
 a rank statement (rank of ``b`` on the allowed space against its dimension), the existence conditions (``rank b
@@ -47,6 +56,7 @@ import numpy as np
 
 from . import linalg
 from .bases import OperatorBasis
+from .brst import BRST
 from .exact import PrimeField
 from .fingerprint import Fingerprinter, Samples
 from .functional import LocalFunctional
@@ -65,6 +75,7 @@ __all__ = [
     "ProjectedCondition",
     "RestoringResult",
     "antisymmetric_vertex",
+    "factor_priority",
     "solve_restoring",
     "standard_normalisation",
     "transverse_two_point",
@@ -180,10 +191,14 @@ def _dot(fp: Fingerprinter, a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return (np.asarray(a, dtype=object) * g * np.asarray(b, dtype=object)).sum(axis=-1) % p
 
 
-def transverse_two_point(model: Model, factor: str) -> ProjectedCondition:
+def transverse_two_point(model: Model, factor: str, other: str | None = None) -> ProjectedCondition:
     """(N2) for one gauge factor: the derivative part of the ``(A, A)`` vertex of ``DeltaS`` vanishes when the
-    first leg is polarised transversely to its momentum (``V^{mu nu} propto p^mu p^nu``)."""
-    cls = (factor, factor)
+    first leg is polarised transversely to its momentum (``V^{mu nu} propto p^mu p^nu``). With ``other`` (a second
+    abelian factor): the same for the mixed class ``(A, A')`` (no transverse kinetic mixing). The gauge fields are
+    looked up from the field table (:meth:`~hepkit_renorm.brst.BRST.gauge_sector`)."""
+    brst = BRST(model)
+    names = {brst.gauge_sector(factor).gauge, brst.gauge_sector(other if other is not None else factor).gauge}
+    cls = tuple(sorted(names, key=model.fields.order)) if len(names) == 2 else (names.pop(),) * 2
 
     def transform(fp: Fingerprinter, smp: Samples) -> list[tuple[int, Samples]]:
         p = fp.field.p
@@ -196,13 +211,17 @@ def transverse_two_point(model: Model, factor: str) -> ProjectedCondition:
         kk = k.reshape((k.shape[0],) + (1,) * (ek.ndim - 2) + (k.shape[1],))
         proj = (_dot(fp, ek, kk)[..., None] * kk * inv.reshape((-1,) + (1,) * (ek.ndim - 1))) % p
         et = np.moveaxis((ek - proj) % p, -1, 1).astype(np.int64)
-        moms = np.stack([smp.momenta[l.momentum] for l in smp.legs], axis=1)
+        moms = np.stack([smp.momenta[leg.momentum] for leg in smp.legs], axis=1)
         new = fp.explicit_samples(list(cls), moms, [et] + list(smp.polarisations[1:]), smp.parameters)
         return [(1, new)]
 
+    if cls[0] == cls[1]:
+        description = f"two-point {cls[0]} part of DeltaS longitudinal (no transverse kinetic term)"
+    else:
+        description = f"two-point {cls[0]} {cls[1]} part of DeltaS longitudinal (no transverse kinetic mixing)"
     return ProjectedCondition(
         "N2",
-        f"two-point {factor} part of DeltaS longitudinal (no transverse kinetic term)",
+        description,
         cls,
         transform,
         min_degree=1,
@@ -211,10 +230,12 @@ def transverse_two_point(model: Model, factor: str) -> ProjectedCondition:
 
 def antisymmetric_vertex(model: Model, factor: str) -> ProjectedCondition:
     """(N3, non-abelian factor): no part of the ``(rhotilde, A, omega)`` vertex antisymmetric in the adjoint indices
-    of ``A`` and ``omega`` (the structure-constant term of ``rhotilde.D omega``)."""
-    src, ghost = model.fields[factor].source, f"gh_{factor}"
-    cls = tuple(sorted((src, factor, ghost), key=model.fields.order))
-    ia, ig = cls.index(factor), cls.index(ghost)
+    of ``A`` and ``omega`` (the structure-constant term of ``rhotilde.D omega``); field names from the field table."""
+    sector = BRST(model).gauge_sector(factor)
+    gauge, ghost = sector.gauge, sector.ghost
+    src = model.fields[gauge].source
+    cls = tuple(sorted((src, gauge, ghost), key=model.fields.order))
+    ia, ig = cls.index(gauge), cls.index(ghost)
 
     def transform(fp: Fingerprinter, smp: Samples) -> list[tuple[int, Samples]]:
         p = fp.field.p
@@ -222,7 +243,7 @@ def antisymmetric_vertex(model: Model, factor: str) -> ProjectedCondition:
         lor = e[:, :, 0]
         c_a = e[:, 0, :]
         c_g = np.asarray(smp.polarisations[ig], dtype=np.int64)
-        moms = np.stack([smp.momenta[l.momentum] for l in smp.legs], axis=1)
+        moms = np.stack([smp.momenta[leg.momentum] for leg in smp.legs], axis=1)
 
         def build(ca, cg):
             pols = list(smp.polarisations)
@@ -235,6 +256,14 @@ def antisymmetric_vertex(model: Model, factor: str) -> ProjectedCondition:
     return ProjectedCondition(
         "N3", f"no ({src}, {factor}, {ghost}) term antisymmetric in the adjoint indices", cls, transform
     )
+
+
+def factor_priority(model: Model, factor: str) -> tuple[bool, int, str]:
+    """The sort key of a gauge factor for (N1k): non-abelian before abelian, larger ``N`` first, then the name; it
+    depends on the factor only, not on the order in which the model declares its factors (stage-A review open issue
+    7). For the Standard Model (``G``, ``W``, ``B``) it gives the declaration order."""
+    fac = model.factors[factor]
+    return (fac.abelian, -fac.n, factor)
 
 
 def _pure_matter(model: Model, cls: tuple[str, ...]) -> bool:
@@ -278,6 +307,8 @@ def standard_normalisation(
     model: Model, *, mode: str = "full", fallback: bool = True, fermion_kinetic: bool = False
 ) -> Normalisation:
     """The report's (N1)-(N4), stated for any model (module docstring)."""
+    brst = BRST(model)
+    sectors = {f: brst.gauge_sector(f) for f in model.factors}
     if fermion_kinetic:
         n1: Condition = ClassCondition(
             "N1",
@@ -288,27 +319,32 @@ def standard_normalisation(
         for name, fm in model.fermions.items():
             acting = [f for f in model.factors if fm.reps.get(f) not in (None, "1") and fm.reps.get(f) != 0]
             if acting:
-                firsts[name] = acting[0]
-        vertex = {tuple(sorted((name, name + "bar", r), key=model.fields.order)) for name, r in firsts.items()}
+                firsts[name] = min(acting, key=lambda f: factor_priority(model, f))
+        vertex = {
+            tuple(sorted((name, model.fields[name].conjugate, sectors[r].gauge), key=model.fields.order))
+            for name, r in firsts.items()
+        }
         n1k = ClassCondition(
             "N1k",
-            "no fermion gauge vertex of the first gauge factor of each multiplet",
+            "no fermion gauge vertex of the first gauge factor (factor_priority) acting on each multiplet",
             lambda m, c: tuple(c) in vertex,
         )
         first = [n1, n1k]
     else:
         first = [ClassCondition("N1", "no pure-matter monomial (fields, sources and ghosts vanish)", _pure_matter)]
+    abelian_factors = [f for f, fac in model.factors.items() if fac.abelian]
     two = [transverse_two_point(model, f) for f in model.factors]
+    two += [transverse_two_point(model, a, b) for k, a in enumerate(abelian_factors) for b in abelian_factors[k + 1 :]]
     pairs = {
-        tuple(sorted((model.fields[f].source, f"gh_{f}"), key=model.fields.order))
-        for f in model.factors
-        if model.fields[f].source is not None and f"gh_{f}" in model.fields
+        tuple(sorted((model.fields[sec.gauge].source, sec.ghost), key=model.fields.order))
+        for sec in sectors.values()
+        if model.fields[sec.gauge].source is not None
     }
     three: list[Condition] = [
         ClassCondition("N3", "no gauge-source ghost two-point term rhotilde.d omega", lambda m, c: tuple(c) in pairs)
     ]
     three += [antisymmetric_vertex(model, f) for f, fac in model.factors.items() if not fac.abelian]
-    abelian = {f"gh_{f}" for f, fac in model.factors.items() if fac.abelian}
+    abelian = {sectors[f].ghost for f in abelian_factors}
     four = ClassCondition("N4", "no abelian ghost", lambda m, c: bool(abelian & set(c)))
     conds = first + [
         _Group("N2", "transverse two-point gauge terms removed", two),
