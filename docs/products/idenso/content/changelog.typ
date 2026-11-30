@@ -25,6 +25,10 @@ gammas of symbolic or unknown Lorentz dimension to cancel a pair in a trace; cal
 the naive anticommuting pair behaviour can opt in with `GammaScheme::AnticommutingGamma5Pairs`
 (Python: `gamma_scheme="anticommuting_gamma5_pairs"`).
 
+Rust and Python also expose NDR, Larin and KKS. NDR extends anticommutation to open
+lines. Larin supplies bare epsilon-based insertions, and KKS accepts a reading point
+on an ordered loop. See “Choosing a gamma-five prescription” on the algebra page.
+
 The opt-in BMHV scheme of the gamma algebra (`GammaScheme::Bmhv`; Python:
 `gamma_scheme="bmhv"`) splits Lorentz slots into barred (`mink(4)`), hatted (`mink(dh)`) and
 full (`mink(d)`) ones and puts every gamma matrix in the space of dimension `4 + dh`, also in

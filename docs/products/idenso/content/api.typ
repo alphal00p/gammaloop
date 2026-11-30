@@ -239,7 +239,7 @@ when supplying a value equal to its default.
   [`gamma0`], [Default `False`: enables additional gamma-zero preparation and factoring. It is not an off switch for every supported gamma-zero identity.],
   [`gamma_conjugate`], [Default `False`: prepares explicitly conjugated Dirac matrices for reduction; does not conjugate the whole expression.],
   [`gamma_expand_three_gamma_epsilon`], [Default `False`: allows the four-dimensional three-gamma expansion in the gamma5/epsilon basis, without enabling epsilon identities.],
-  [`gamma_scheme`], [Default `"four_dimensional"`: gamma5 anticommutes only with four-dimensional gammas. `"anticommuting_gamma5_pairs"` lets gamma5 anticommute with gammas of any Lorentz dimension before a pair in a trace cancels (naive dimensional regularization for traces with an even number of gamma5). `"bmhv"` selects the Breitenlohner--Maison--'t Hooft--Veltman scheme, paired with `bmhv_dimension`, `bmhv_hat_dimension`, and optional `bmhv_four_dimensional`.],
+  [`gamma_scheme`], [`"four_dimensional"` is the default. `"anticommuting_gamma5_pairs"` extends even trace-pair cancellation. `"ndr"` also anticommutes gamma five on open dimensional words. `"larin"` uses bare epsilon-based insertions. `"kks"` uses an explicit reading point for a dimensionally ambiguous axial loop. `"bmhv"` selects the Breitenlohner--Maison--'t Hooft--Veltman scheme with `bmhv_dimension`, `bmhv_hat_dimension`, and optional `bmhv_four_dimensional`.],
   [`bmhv_dimension`, `bmhv_hat_dimension`], [Single symbols `d` and `dh` required with `gamma_scheme="bmhv"` and rejected otherwise.],
   [`bmhv_four_dimensional`], [Optional sequence of rank-one vector symbols whose hatted components vanish under `gamma_scheme="bmhv"`.],
 )
@@ -251,6 +251,21 @@ Chisholm and three-gamma epsilon rules require their supported four-dimensional
 conventions; the operation does not invent a dimensional-regularization scheme
 for gamma-five unless `gamma_scheme` selects one. Spinor trace normalization belongs to the spinor representation,
 independently of the Lorentz dimension. `dirac_gamma(D)` uses spinor dimension four.
+
+`TensorExpression.larin_axial_current(D)` returns a tensor with two spinor axes and
+one Lorentz axis. `TensorExpression.larin_pseudoscalar(D)` has two spinor axes.
+For KKS, use `sp.kks_trace(spin, *factors, reading_point=i)` on the ordered matrices.
+Index zero selects the first factor supplied, index one the second, and so on.
+Choose the reading point while the fermion line still has an orientation and a
+known vertex order. Calling `sp.trace` first identifies cyclic rotations.
+If a diagram calls for an average of two admissible readings, evaluate the
+two positions on the same oriented input:
+
+```python
+first = sp.kks_trace(spin, *factors, reading_point=incoming_position)
+second = sp.kks_trace(spin, *factors, reading_point=outgoing_position)
+average = (first + second) / 2
+```
 
 Trace collection and evaluation are separate requests:
 

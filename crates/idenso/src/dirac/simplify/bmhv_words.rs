@@ -15,50 +15,12 @@ use spenso::{
 };
 use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder};
 
+use super::chirality::Chirality;
 use super::{
     DiracFactor, DiracWord, endpoint_factor, gamma_factor, has_four_dimensional_spin_endpoints,
     has_four_dimensional_trace_rep, is_minkowski_slot,
 };
 use crate::dirac::{AGS, BmhvSpaces, LorentzSpace};
-
-/// `gamma5` and the chiral projectors, the letters moved to the right end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Chirality {
-    Gamma5,
-    Plus,
-    Minus,
-}
-
-impl Chirality {
-    /// The letter after moving it to the right of a barred matrix.
-    fn past_barred(self) -> (i64, Self) {
-        match self {
-            Self::Gamma5 => (-1, Self::Gamma5),
-            Self::Plus => (1, Self::Minus),
-            Self::Minus => (1, Self::Plus),
-        }
-    }
-
-    /// `self * other`, or `None` for `P± P∓ = 0`.
-    fn times(self, other: Self) -> Option<(i64, Option<Self>)> {
-        Some(match (self, other) {
-            (Self::Gamma5, Self::Gamma5) => (1, None),
-            (Self::Gamma5, Self::Plus) | (Self::Plus, Self::Gamma5) => (1, Some(Self::Plus)),
-            (Self::Gamma5, Self::Minus) | (Self::Minus, Self::Gamma5) => (-1, Some(Self::Minus)),
-            (Self::Plus, Self::Plus) => (1, Some(Self::Plus)),
-            (Self::Minus, Self::Minus) => (1, Some(Self::Minus)),
-            (Self::Plus, Self::Minus) | (Self::Minus, Self::Plus) => return None,
-        })
-    }
-
-    fn atom(self) -> Atom {
-        endpoint_factor(match self {
-            Self::Gamma5 => AGS.gamma5,
-            Self::Plus => AGS.projp,
-            Self::Minus => AGS.projm,
-        })
-    }
-}
 
 /// One matrix of a word.
 #[derive(Debug, Clone, PartialEq)]
@@ -644,7 +606,7 @@ impl BmhvSpaces {
                 Letter::Chiral(chirality) => {
                     let mut moved = *chirality;
                     for _ in 0..barred_after {
-                        let (factor, next) = moved.past_barred();
+                        let (factor, next) = moved.past_anticommuting_gamma();
                         sign *= factor;
                         moved = next;
                     }

@@ -52,7 +52,14 @@ use super::id_atom;
 use super::{AGS, BmhvSpaces};
 
 mod bmhv_words;
+mod kks;
+pub use kks::{KksTrace, KksTraceError};
+mod larin;
+pub use larin::Larin;
+mod chirality;
 mod trace_kernel;
+
+use chirality::Chirality;
 
 // gamma(a) gamma(b) gamma(c): the metric part of the 4D decomposition.
 // The remaining term is -epsilon(a,b,c,d) gamma(d) gamma5.
@@ -96,7 +103,8 @@ impl DiracWord<'_> {
             for part in product {
                 if DiracSimplifier::exact_scalar_expression(part) {
                     scalar *= part;
-                } else if !matches!(DiracFactor::parse(part), DiracFactor::Other(_))
+                } else if (!matches!(DiracFactor::parse(part), DiracFactor::Other(_))
+                    || Larin::is_forward_marker(part))
                     && matrix.is_none()
                 {
                     matrix = Some(part);
@@ -154,9 +162,9 @@ pub enum GammaOutput {
 ///
 /// The scheme decides which gammas `gamma5` may cross. Moving `gamma5` through
 /// a gamma of symbolic or unknown dimension chooses a dimensional-regularization
-/// prescription, so the default scheme never does it.
-/// The implemented schemes use cyclic traces. A prescription that needs a
-/// reading point must receive the ordered fermion line before trace construction.
+/// prescription, so the default scheme never does it. Under KKS an odd axial
+/// trace in dimensional regularization needs the ordered line and a reading
+/// point before cyclic trace construction.
 ///
 /// # Examples
 ///
@@ -221,10 +229,27 @@ pub enum GammaScheme {
     /// `gamma5` anticommutes with gammas of any Lorentz dimension when a pair
     /// of `gamma5` in a trace is brought together and cancelled.
     AnticommutingGamma5Pairs,
+    /// Anticommute `gamma5` on open fermion lines and cancel pairs in traces.
+    /// Dimensionally ambiguous odd axial traces remain unevaluated.
+    Ndr,
+    /// Lower a bare `gamma5` to the Larin four-form when the word supplies
+    /// one Lorentz dimension. Use [`Larin::axial_current`] for the
+    /// symmetrized axial-current vertex and [`Larin::pseudoscalar`] to
+    /// specify the dimension of an isolated pseudoscalar.
+    Larin,
+    /// Use anticommuting `gamma5` with an explicit reading point for a
+    /// dimensionally continued odd axial loop.
+    Kks,
     /// The Breitenlohner-Maison-'t Hooft-Veltman (BMHV) scheme with full
     /// dimension `d` and hatted dimension `dh`; see [`BmhvSpaces`] for the
     /// subspace splitting, exchange signs, and canonical form.
     Bmhv(BmhvSpaces),
+}
+
+impl GammaScheme {
+    fn uses_anticommuting_gamma5(self) -> bool {
+        matches!(self, Self::Ndr | Self::Kks)
+    }
 }
 
 /// Settings for the chain-based Dirac simplifier.
@@ -303,12 +328,12 @@ impl GammaSimplifySettings {
             settings: self,
             output,
         }
-        .rewrite_expression(expr, &dummies)
+        .rewrite_expression(expr.as_view(), &dummies)
     }
 }
 
 impl DiracSimplifier<'_> {
-    fn rewrite_expression(self, expr: Atom, dummies: &ParseState<AbstractIndex>) -> Atom {
+    fn rewrite_expression(self, expr: AtomView<'_>, dummies: &ParseState<AbstractIndex>) -> Atom {
         // The shared scheduler or the full raw pass already observed an
         // eligible domain. Do not repeat its head scan on the unchanged input.
         let mut slots = SlotMatcher::default();
@@ -320,6 +345,27 @@ impl DiracSimplifier<'_> {
             opaque_level = None;
             if !matches!(slots.classify(node), SlotMatch::Other) {
                 opaque_level = Some(context.function_level);
+                return;
+            }
+            if self.settings.scheme == GammaScheme::Larin
+                && let AtomView::Pow(power) = node
+            {
+                // The epsilon and its gamma word share fresh indices. They
+                // remain bound within each copy when the source word is raised.
+                let (base, exponent) = power.get_base_exp();
+                let rewritten = self.rewrite_expression(base, dummies);
+                let exponent = self.rewrite_expression(exponent, dummies);
+                **out = if rewritten.as_view() == base {
+                    rewritten.pow(exponent)
+                } else {
+                    ExplicitIndexOccurrences::rewritten_power(
+                        base,
+                        rewritten,
+                        exponent.as_view(),
+                        &mut || dummies.fresh_index(),
+                    )
+                    .unwrap_or_else(|_| node.to_owned())
+                };
                 return;
             }
             self.rewrite_node(node, context, out, dummies);
@@ -344,6 +390,10 @@ impl DiracSimplifier<'_> {
         } else if self.settings.evaluate_traces
             && f.get_symbol() == T.trace
             && let Some(rewritten) = self.simplify_trace_node(f, dummies)
+        {
+            **out = rewritten;
+        } else if self.settings.scheme == GammaScheme::Larin
+            && let Some(rewritten) = Larin::lower_leaf(f, dummies)
         {
             **out = rewritten;
         }
@@ -717,7 +767,7 @@ impl SymbolicTensor<PartialStructure> {
                             settings: &settings,
                             output,
                         }
-                        .rewrite_expression(current.clone(), &dummies);
+                        .rewrite_expression(current.as_view(), &dummies);
                         if next == current {
                             break current;
                         }
@@ -782,7 +832,7 @@ impl SymbolicTensor<PartialStructure> {
                             }
                             expression
                         }
-                        None => simplifier.rewrite_expression(expression, &dummies),
+                        None => simplifier.rewrite_expression(expression.as_view(), &dummies),
                     }
                 };
                 let rewritten = selected.with_identity_result(expression, observations)?;
@@ -1017,6 +1067,9 @@ impl<'settings> DiracSimplifier<'settings> {
             .map(DiracFactor::parse)
             .collect::<Vec<_>>();
         let gamma5_position = factors.iter().position(|factor| factor.is_gamma5());
+        if self.settings.scheme == GammaScheme::Larin && gamma5_position.is_some() {
+            return None;
+        }
         // Trace cyclicity moves one gamma5 to the front without a sign. Any
         // further gamma5 or non-gamma factor is rejected by the sequence parser.
         if let Some(position) = gamma5_position {
@@ -1600,6 +1653,10 @@ impl<'settings> DiracSimplifier<'settings> {
             return Some(normalized);
         }
 
+        if self.settings.scheme == GammaScheme::Larin && Larin::chiral_word(factors) {
+            return Larin::lower_word(DiracWord::Chain(*start, *end), factors, dummies);
+        }
+
         if let GammaScheme::Bmhv(spaces) = self.settings.scheme {
             if let Some(normalized) =
                 spaces.normalize_word(DiracWord::Chain(*start, *end), factors, dummies)
@@ -1634,6 +1691,14 @@ impl<'settings> DiracSimplifier<'settings> {
             return Some(ETS.metric_literal(*start, *end));
         }
 
+        if self.settings.scheme.uses_anticommuting_gamma5()
+            && (factor_kinds.has_gamma5 || factor_kinds.has_projector)
+            && let Some(rewritten) =
+                Chirality::normalize_word(DiracWord::Chain(*start, *end), &factors)
+        {
+            return Some(rewritten);
+        }
+
         self.contract_gamma_pair(DiracWord::Chain(*start, *end), &factors)
             .or_else(|| {
                 factor_kinds
@@ -1652,8 +1717,8 @@ impl<'settings> DiracSimplifier<'settings> {
                 Self::four_dim_chisholm_contraction(DiracWord::Chain(*start, *end), &factors)
             })
             .or_else(|| {
-                self.settings
-                    .expand_three_gamma_epsilon
+                (self.settings.expand_three_gamma_epsilon
+                    && self.settings.scheme != GammaScheme::Larin)
                     .then(|| {
                         Self::four_dim_three_gamma_epsilon_expansion(
                             DiracWord::Chain(*start, *end),
@@ -2513,6 +2578,10 @@ impl DiracSimplifier<'_> {
             .map(|word| word.iter().map(Atom::as_view).collect())
             .unwrap_or(factors);
 
+        if self.settings.scheme == GammaScheme::Larin && Larin::chiral_word(&factors) {
+            return Larin::lower_word(DiracWord::Trace(rep), &factors, dummies);
+        }
+
         if let GammaScheme::Bmhv(spaces) = self.settings.scheme {
             if let Some(normalized) =
                 spaces.normalize_word(DiracWord::Trace(rep), &factors, dummies)
@@ -2580,14 +2649,47 @@ impl DiracSimplifier<'_> {
             })
             .collect::<Vec<_>>();
 
+        if self.settings.scheme == GammaScheme::Kks
+            && (factor_kinds.has_gamma5 || factor_kinds.has_projector)
+            && factors.iter().any(|factor| {
+                factor.chirality().is_none()
+                    && !factor.anticommutes_with_gamma5(DiracRuleDimension::FourDimensional)
+            })
+        {
+            let chiral_count = factors
+                .iter()
+                .filter(|factor| factor.chirality().is_some())
+                .count();
+            // A cyclic trace has erased the reading point. Expanding several
+            // chiral insertions involving a projector can identify inequivalent
+            // odd readings by rotation and silently cancel them.
+            if (factor_kinds.has_projector && chiral_count > 1)
+                || (!factor_kinds.has_projector && chiral_count % 2 == 1)
+            {
+                return Chirality::zero_from_axial_parity(&factors);
+            }
+        }
+
         if factor_kinds.has_projector
             && has_four_dimensional_trace_rep(rep)
             && factors.iter().all(|factor| match factor {
-                DiracFactor::Gamma { dimension, .. } => dimension.is_some_and(is_four_dimension),
-                DiracFactor::ChargeConjugation(_) | DiracFactor::Other(_) => false,
+                DiracFactor::Gamma { dimension, .. } => {
+                    self.settings.scheme.uses_anticommuting_gamma5()
+                        || dimension.is_some_and(is_four_dimension)
+                }
+                DiracFactor::Other(_) => {
+                    self.settings.scheme.uses_anticommuting_gamma5()
+                        && factor.is_anticommuting_vector()
+                }
+                DiracFactor::ChargeConjugation(_) => false,
                 _ => true,
             })
         {
+            if self.settings.scheme.uses_anticommuting_gamma5()
+                && let Some(reduced) = Chirality::normalize_word(DiracWord::Trace(rep), &factors)
+            {
+                return Some(reduced);
+            }
             for (position, factor) in factors.iter().enumerate() {
                 let sign = match factor {
                     DiracFactor::ProjectorPlus(_) => 1,
@@ -2619,10 +2721,11 @@ impl DiracSimplifier<'_> {
             return Some(Atom::num(sign) * Self::trace_or_terminal(rep, factors));
         }
 
-        if factor_kinds.has_gamma5
-            && let Some(rewritten) = self.simplify_gamma5_trace_node(rep, &factors, dummies)
-        {
-            return Some(rewritten);
+        if factor_kinds.has_gamma5 {
+            let reduced = self.simplify_gamma5_trace_node(rep, &factors, dummies);
+            if reduced.is_some() || self.settings.scheme.uses_anticommuting_gamma5() {
+                return reduced;
+            }
         }
 
         if factor_kinds.has_gamma0
@@ -2833,11 +2936,30 @@ impl DiracSimplifier<'_> {
             .filter_map(|(i, factor)| factor.is_gamma5().then_some(i))
             .collect::<Vec<_>>();
 
+        // A cyclic trace with one unpaired gamma5 has no unambiguous
+        // continuation to d dimensions. Vector-word parity still proves a
+        // zero for an odd number of ordinary gammas. Leave the other words
+        // in place unless every vector is visibly four-dimensional.
+        if self.settings.scheme.uses_anticommuting_gamma5()
+            && gamma5_positions.len() == 1
+            && let Some(vanishing) = Chirality::zero_from_axial_parity(factors)
+        {
+            return Some(vanishing);
+        }
+        if self.settings.scheme.uses_anticommuting_gamma5()
+            && gamma5_positions.len() > 1
+            && let Some(pair) = Chirality::normalize_word(DiracWord::Trace(rep), factors)
+        {
+            return Some(pair);
+        }
+
         match gamma5_positions.len() {
             0 => None,
             1 => self.simplify_single_gamma5_trace(rep, factors, gamma5_positions[0], dummies),
             _ => {
                 let crossing = match self.settings.scheme {
+                    GammaScheme::Ndr | GammaScheme::Kks => DiracRuleDimension::AnyDimension,
+                    GammaScheme::Larin => return None,
                     GammaScheme::AnticommutingGamma5Pairs if gamma5_positions.len() % 2 == 0 => {
                         DiracRuleDimension::AnyDimension
                     }

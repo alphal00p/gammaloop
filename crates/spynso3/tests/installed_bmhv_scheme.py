@@ -55,7 +55,7 @@ class InstalledBmhvSchemeTests(unittest.TestCase):
                 bmhv_four_dimensional=[],
             )
         with self.assertRaisesRegex(ValueError, "gamma_scheme"):
-            word.simplify_algebra(color=False, gamma_scheme="larin")
+            word.simplify_algebra(color=False, gamma_scheme="unknown")
         for option, value in (
             ("gamma_scheme", "bmhv"),
             ("bmhv_dimension", self.d),

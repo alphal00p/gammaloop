@@ -348,3 +348,25 @@ fn embedding_a_dot_distributes_the_other_vector_operand() {
         }
     }
 }
+
+#[test]
+fn a_loop_scalar_weight_leaves_the_lorentz_port_of_a_slash() {
+    test_initialize();
+    let k = vector("k", Hat);
+    let norm = ETS.metric_literal(&k, &k);
+    let p = vector("p", Bar);
+    let q = vector("q", Bar);
+    let embed = |expression| {
+        let source = SymbolicTensor::infer(expression).unwrap();
+        spaces()
+            .embed_in_full_space(&source, [vector("k", Full)])
+            .unwrap()
+            .into_expression()
+    };
+    let plain = closed(vec![gamma!(&p), gamma!(&q)]);
+    let weighted = closed(vec![gamma!(&norm * &p), gamma!(&q)]);
+    assert_eq!(
+        canonical(&embed(weighted)),
+        canonical(&(embed(norm) * plain)),
+    );
+}

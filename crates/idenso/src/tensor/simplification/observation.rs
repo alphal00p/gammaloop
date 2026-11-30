@@ -2,8 +2,8 @@
 //! inventory and regional observations come from the same syntactic traversal.
 
 use super::super::SymbolicTensor;
+use crate::dirac::{AGS, Larin};
 use crate::{
-    dirac::AGS,
     representations::{Bispinor, ColorAdjoint, ColorFundamental, ColorSextet},
     shorthands::schoonschip::SimplificationCandidates,
 };
@@ -25,8 +25,9 @@ use std::{
 };
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 
-pub(crate) const HEAD_COUNT: usize = 24;
+pub(crate) const HEAD_COUNT: usize = 26;
 pub(crate) static DOMAIN_HEADS: LazyLock<[Symbol; HEAD_COUNT]> = LazyLock::new(|| {
+    let [axial_current, pseudoscalar] = Larin::matrix_heads();
     [
         LibraryRep::from(Bispinor {}).symbol(),
         LibraryRep::from(ColorFundamental {}).symbol(),
@@ -52,6 +53,8 @@ pub(crate) static DOMAIN_HEADS: LazyLock<[Symbol; HEAD_COUNT]> = LazyLock::new(|
         crate::color::CS.gram,
         crate::color::CS.cas,
         crate::color::CS.idx,
+        axial_current,
+        pseudoscalar,
     ]
 });
 
@@ -302,9 +305,12 @@ impl RegionObservation {
     }
 
     fn identity_heads(counts: &[usize; HEAD_COUNT]) -> u8 {
-        let gamma =
-            counts[8..17].iter().any(|&count| count > 0) || (counts[0] > 0 && counts[6] > 0);
-        let color = counts[18..].iter().any(|&count| count > 0)
+        let gamma = counts[8..17]
+            .iter()
+            .chain(&counts[24..])
+            .any(|&count| count > 0)
+            || (counts[0] > 0 && counts[6] > 0);
+        let color = counts[18..24].iter().any(|&count| count > 0)
             || (counts[1..4].iter().any(|&count| count > 0) && counts[6] > 0);
         (u8::from(gamma) * super::GAMMA)
             | (u8::from(color) * super::COLOR)

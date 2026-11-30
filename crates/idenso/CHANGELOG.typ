@@ -24,6 +24,9 @@ and this project adheres to #link("https://semver.org/spec/v2.0.0.html")[Semanti
   words through `GammaSimplifySettings::scheme` or `with_scheme`. The default is
   `GammaScheme::FourDimensional`; `GammaScheme::AnticommutingGamma5Pairs` restores
   the naive anticommuting result for traces with an even number of `gamma5`.
+- `GammaScheme::Ndr` applies anticommutation on open words and retains ambiguous odd
+  axial traces. `Larin` provides bare axial-current and pseudoscalar insertions.
+  `Kks` evaluates ordered axial traces at a caller-specified reading point.
 - The BMHV scheme of the gamma algebra, `GammaScheme::Bmhv(BmhvSpaces)`: barred
   (`mink(4)`), hatted (`mink(dh)`) and full (`mink(d)`) Minkowski slots, canonical
   BMHV words, trace factorisation, the embedding tensors `spenso::PiBar` /

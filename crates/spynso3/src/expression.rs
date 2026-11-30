@@ -6,7 +6,7 @@ use std::sync::Arc;
 use idenso::IndexTooling;
 use idenso::color::CS;
 use idenso::dirac;
-use idenso::dirac::{AGS, BmhvError, GammaScheme};
+use idenso::dirac::{AGS, BmhvError, GammaScheme, KksTrace, Larin};
 use idenso::epsilon::EPSILON_SYMBOL;
 use idenso::tensor::composition::MatrixChannel;
 use idenso::tensor::inference::{InterfaceInference, TensorInferenceError};
@@ -1123,6 +1123,62 @@ impl TensorExpression {
         spinor_dimension: ConvertibleToDimension,
     ) -> PyResult<Py<TensorExpression>> {
         Self::from_structure(py, &AGS.gamma5_strct::<AbstractIndex>(spinor_dimension.0))
+    }
+
+    /// Construct a bare Larin axial-current insertion.
+    ///
+    /// Parameters
+    /// ----------
+    /// minkowski_dimension : int, str or Expression
+    ///     Dimension of the Lorentz index in the continued Clifford algebra.
+    ///
+    /// Returns
+    /// -------
+    /// TensorExpression
+    ///     An axial current with spinor row, spinor column, and Lorentz axes.
+    ///     Use ``gamma_scheme="larin"`` to reduce expressions containing the current.
+    ///     Finite axial-current renormalization belongs to the calling calculation.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorExpression
+    /// >>> TensorExpression.larin_axial_current(S("D")).rank
+    /// 3
+    #[staticmethod]
+    fn larin_axial_current(
+        py: Python<'_>,
+        minkowski_dimension: ConvertibleToDimension,
+    ) -> PyResult<Py<Self>> {
+        let current = Larin::axial_current(minkowski_dimension.0).map_err(Self::inference_error)?;
+        Self::from_structured(py, current)
+    }
+
+    /// Construct a bare Larin gamma-five insertion with two spinor axes.
+    ///
+    /// Parameters
+    /// ----------
+    /// minkowski_dimension : int, str or Expression
+    ///     Dimension of the gamma matrices in the epsilon contraction.
+    ///
+    /// Returns
+    /// -------
+    /// TensorExpression
+    ///     The pseudoscalar insertion, with four components per spinor axis.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from symbolica import S
+    /// >>> from symbolica.community.tensor import TensorExpression
+    /// >>> TensorExpression.larin_pseudoscalar(S("D")).rank
+    /// 2
+    #[staticmethod]
+    fn larin_pseudoscalar(
+        py: Python<'_>,
+        minkowski_dimension: ConvertibleToDimension,
+    ) -> PyResult<Py<Self>> {
+        let matrix = Larin::pseudoscalar(minkowski_dimension.0).map_err(Self::inference_error)?;
+        Self::from_structured(py, matrix)
     }
 
     /// Construct the left-chiral Dirac projector (I - gamma^5)/2.
@@ -2391,7 +2447,7 @@ impl TensorExpression {
     ///     With reduced output, expand three compatible four-dimensional gammas
     ///     in a gamma5/epsilon basis; defaults to False. This can introduce sums
     ///     and epsilon tensors, but does not enable epsilon identities.
-    /// gamma_scheme : {"four_dimensional", "anticommuting_gamma5_pairs", "bmhv"}, optional
+    /// gamma_scheme : {"four_dimensional", "anticommuting_gamma5_pairs", "bmhv", "ndr", "larin", "kks"}, optional
     ///     Dimensional scheme of gamma5 and of words mixing Lorentz dimensions;
     ///     defaults to "four_dimensional", where gamma5 anticommutes only with
     ///     gamma0 and gammas of dimension 4, so a trace whose two gamma5 are
@@ -2408,6 +2464,17 @@ impl TensorExpression {
     ///     matrix in a word lives in 4 + dh dimensions (free full indices are
     ///     split through the embedding tensors spenso::PiBar and spenso::PiHat;
     ///     pure-full traces are evaluated directly in 4 + dh dimensions).
+    ///     "ndr" uses a fully anticommuting gamma5 in open words and permits
+    ///     pair cancellation in closed words. Ambiguous odd axial traces remain
+    ///     unevaluated. "larin" implements the bare epsilon prescription;
+    ///     use larin_axial_current(d) at the axial vertex. A raw gamma(mu)*gamma5
+    ///     or gamma(mu)*P_L retains its written order, including evanescent
+    ///     terms that differ from the symmetrized axial vertex. Use
+    ///     larin_pseudoscalar(d) for a pseudoscalar insertion. If three or more
+    ///     epsilon tensors require a prescribed pairing, keep epsilon=False
+    ///     until that pairing is specified. "kks" requires
+    ///     the prescribed reading point for an odd axial trace in D dimensions:
+    ///     pass the ordered matrices to kks_trace before closing the line.
     ///     Requires gamma=True.
     /// bmhv_dimension, bmhv_hat_dimension : Expression, optional
     ///     The single symbols d and dh of gamma_scheme="bmhv"; required with it
@@ -2604,7 +2671,7 @@ impl TensorExpression {
         gamma0: Option<bool>,
         gamma_conjugate: Option<bool>,
         gamma_expand_three_gamma_epsilon: Option<bool>,
-        #[gen_stub(override_type(type_repr="typing.Optional[typing.Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv']]", imports=("typing")))]
+        #[gen_stub(override_type(type_repr="typing.Optional[typing.Literal['four_dimensional', 'anticommuting_gamma5_pairs', 'bmhv', 'ndr', 'larin', 'kks']]", imports=("typing")))]
         gamma_scheme: Option<&str>,
         bmhv_dimension: Option<PythonExpression>,
         bmhv_hat_dimension: Option<PythonExpression>,
@@ -5049,6 +5116,139 @@ fn trace(
         .map(TensorDispatch::Expression)
 }
 
+/// Evaluate an ordered fermion loop at its prescribed KKS reading point.
+///
+/// Parameters
+/// ----------
+/// representation : Representation
+///     Four-component bispinor representation of the fermion line.
+/// factors : TensorExpression or Expression
+///     Individual Dirac matrices in fermion-flow order. Give each Lorentz
+///     axis an explicit index. The two spinor axes can be AUTO.
+/// reading_point : int
+///     Zero-based position of the first matrix to read, or zero for an empty
+///     word. Choose an admissible point using the graph and its UV subgraphs.
+///     If the prescription requires an average, combine the individual readings.
+///
+/// Returns
+/// -------
+/// TensorExpression
+///     The bare KKS trace, retaining its free Lorentz axes.
+///
+/// Examples
+/// --------
+/// >>> from symbolica.community import tensor as sp
+/// >>> spin = sp.Representation.bis(4)
+/// >>> g5 = sp.TensorExpression.gamma5(4)
+/// >>> sp.kks_trace(spin, g5, g5, reading_point=0).to_expression() == 4
+/// True
+#[cfg_attr(
+    feature = "python-stubs",
+    pyo3_stub_gen::derive::gen_stub_pyfunction(module = "symbolica.community.tensor")
+)]
+#[cfg_attr(not(feature = "python-stubs"), pyo3_stub_gen_derive::remove_gen_stub)]
+#[track_usage(crate::record_usage, on_success)]
+#[pyfunction]
+#[pyo3(signature = (representation, *factors, reading_point))]
+fn kks_trace(
+    py: Python<'_>,
+    representation: SpensoRepresentation,
+    #[gen_stub(override_type(type_repr = "TensorExpression | Expression"))] factors: &Bound<
+        '_,
+        PyTuple,
+    >,
+    reading_point: usize,
+) -> PyResult<Py<TensorExpression>> {
+    let factors = factors
+        .iter()
+        .map(|factor| structured_operand(&factor, "kks_trace()"))
+        .collect::<PyResult<Vec<_>>>()?;
+    let mut word = Vec::with_capacity(factors.len());
+    let mut endpoints = Vec::with_capacity(factors.len());
+    for factor in &factors {
+        let mut channel = factor.matrix_channel().ok_or_else(|| {
+            PyValueError::new_err("kks_trace() requires an individual matrix at each position")
+        })?;
+        let slots = factor.structure().logical_slots();
+        if slots[channel.input].rep() != representation.representation
+            || slots[channel.output].rep() != representation.representation
+        {
+            return Err(PyValueError::new_err(
+                "kks_trace() representation does not match the spinor axes",
+            ));
+        }
+        // Fully labeled self-dual axes sort by index, while a Dirac leaf's
+        // row and column still follow the order of its first two arguments.
+        if let (PartialIndex::Explicit(_), PartialIndex::Explicit(_)) =
+            (slots[channel.input].aind, slots[channel.output].aind)
+            && let AtomView::Fun(leaf) = factor.expression().as_view()
+            && leaf.get_symbol() != SPENSO_TAG.chain
+            && leaf.get_nargs() >= 2
+            && leaf.get(0) == composition::port_atom(slots[channel.output]).as_view()
+            && leaf.get(1) == composition::port_atom(slots[channel.input]).as_view()
+        {
+            channel = MatrixChannel {
+                input: channel.output,
+                output: channel.input,
+            };
+        }
+        endpoints.push((slots[channel.input].aind, slots[channel.output].aind));
+        if slots.iter().enumerate().any(|(position, slot)| {
+            position != channel.input
+                && position != channel.output
+                && matches!(slot.aind, PartialIndex::Open(_))
+        }) {
+            return Err(PyValueError::new_err(
+                "kks_trace() requires explicit Lorentz indices",
+            ));
+        }
+        let mut letters = factor
+            .chain_factors(channel)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        if letters.len() != 1 {
+            return Err(PyValueError::new_err(
+                "pass the matrices of a chain separately to kks_trace()",
+            ));
+        }
+        word.append(&mut letters);
+    }
+    let mut all_named = !endpoints.is_empty();
+    for ((_, output), (input, _)) in endpoints.iter().zip(endpoints.iter().cycle().skip(1)) {
+        match (output, input) {
+            (PartialIndex::Explicit(a), PartialIndex::Explicit(b)) if a != b => {
+                return Err(PyValueError::new_err(
+                    "explicit spinor labels must connect adjacent kks_trace() factors in the supplied order",
+                ));
+            }
+            (PartialIndex::Explicit(_), PartialIndex::Explicit(_)) => {}
+            _ => all_named = false,
+        }
+    }
+    let value = KksTrace::evaluate(
+        representation.representation.to_symbolic([]).as_view(),
+        &word,
+        reading_point,
+    )
+    .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    // Ordinary closure establishes the checked tensor interface, including
+    // the free axes of a zero result, after KKS has read the ordered word.
+    let interface = if let Some((first, rest)) = factors.split_first()
+        && all_named
+    {
+        // Multiplication already contracts the last explicitly named spinor
+        // pair. A second trace here could consume a free Lorentz channel.
+        rest.iter()
+            .try_fold(first.clone(), |product, factor| product.multiply(factor))
+    } else {
+        SymbolicTensor::trace(representation.representation, &factors)
+    }
+    .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let value = interface
+        .with_checked_expression(value)
+        .map_err(TensorExpression::inference_error)?;
+    TensorExpression::from_structured(py, value)
+}
+
 /// Return the canonical real color-count symbol, whose default numerical value is 3.
 ///
 /// Construct it on demand so importing Symbolica leaves time to set a license key.
@@ -5078,6 +5278,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(dot, m)?)?;
     m.add_function(wrap_pyfunction!(chain, m)?)?;
     m.add_function(wrap_pyfunction!(trace, m)?)?;
+    m.add_function(wrap_pyfunction!(kks_trace, m)?)?;
     let auto = Py::new(m.py(), AutoIndex)?;
     m.add("AUTO", auto.clone_ref(m.py()))?;
     m.add("_", auto)?;
