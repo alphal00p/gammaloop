@@ -4,7 +4,7 @@
 use super::super::SymbolicTensor;
 use super::super::regions::RegionKey;
 use crate::color::simplify;
-use crate::dirac::AGS;
+use crate::dirac::{AGS, Larin};
 use crate::representations::{Bispinor, COLOR_REPRESENTATIONS};
 #[cfg(debug_assertions)]
 use crate::shorthands::schoonschip::DotNormalizer;
@@ -68,8 +68,9 @@ impl Drop for DebugObservation {
     }
 }
 
-pub(crate) const HEAD_COUNT: usize = 24;
+pub(crate) const HEAD_COUNT: usize = 26;
 pub(crate) static DOMAIN_HEADS: LazyLock<[Symbol; HEAD_COUNT]> = LazyLock::new(|| {
+    let [axial_current, pseudoscalar] = Larin::matrix_heads();
     [
         LibraryRep::from(Bispinor {}).symbol(),
         COLOR_REPRESENTATIONS[0].symbol(),
@@ -95,6 +96,8 @@ pub(crate) static DOMAIN_HEADS: LazyLock<[Symbol; HEAD_COUNT]> = LazyLock::new(|
         crate::color::CS.gram,
         crate::color::CS.cas,
         crate::color::CS.idx,
+        axial_current,
+        pseudoscalar,
     ]
 });
 
@@ -406,9 +409,12 @@ impl RegionObservation {
     }
 
     fn identity_heads(counts: &[usize; HEAD_COUNT]) -> u8 {
-        let gamma =
-            counts[8..17].iter().any(|&count| count > 0) || (counts[0] > 0 && counts[6] > 0);
-        let color = counts[18..].iter().any(|&count| count > 0)
+        let gamma = counts[8..17]
+            .iter()
+            .chain(&counts[24..])
+            .any(|&count| count > 0)
+            || (counts[0] > 0 && counts[6] > 0);
+        let color = counts[18..24].iter().any(|&count| count > 0)
             || (counts[1..4].iter().any(|&count| count > 0) && counts[6] > 0);
         (u8::from(gamma) * super::GAMMA)
             | (u8::from(color) * super::COLOR)

@@ -1,4 +1,5 @@
 mod fixed_frame_regressions;
+mod ndr;
 mod printing;
 
 use insta::assert_snapshot;
