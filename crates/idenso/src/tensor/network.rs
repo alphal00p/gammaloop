@@ -122,6 +122,39 @@ impl TensorProofs {
         Ok(())
     }
 
+    /// Publish the written ports of every direct constructor with one of
+    /// `heads` that a producer emitted into `expression`. A later rewrite that
+    /// replaces one of these ports, such as a contraction absorbing a compact
+    /// vector, then transports the fact instead of losing the leaf's boundary.
+    pub(crate) fn retain_constructed_leaf_ports(
+        &self,
+        expression: AtomView<'_>,
+        heads: &[Symbol],
+    ) -> Result<(), TensorInferenceError> {
+        let mut slots = SlotMatcher::default();
+        let mut result = Ok(());
+        expression.visitor(&mut |node| {
+            if result.is_err() {
+                return false;
+            }
+            let AtomView::Fun(function) = node else {
+                return true;
+            };
+            if !heads.contains(&function.get_symbol()) {
+                return true;
+            }
+            // A retained fact keeps its declared order for a surviving leaf.
+            if self.leaf_interfaces.fact(node).is_none()
+                && let Some(ports) = slots.direct_constructor_ports::<AbstractIndex>(function)
+            {
+                result =
+                    self.retain_leaf_ports(node, ports.iter().map(AtomView::to_owned).collect());
+            }
+            false
+        });
+        result
+    }
+
     pub(super) fn boundary_from_leaf_ports<'a>(
         ports: impl IntoIterator<Item = AtomView<'a>>,
     ) -> Result<PartialStructure, TensorInferenceError> {

@@ -860,6 +860,18 @@ short_trace_dispatch!(2, 4, 6, 8, 10, 12, 14);
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::{
+        dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings, LorentzSpace},
+        epsilon::EPSILON_SYMBOL,
+        gamma, gamma5,
+        tensor::{AlgebraSettings, SymbolicTensor},
+    };
+    use spenso::{
+        network::tags::SPENSO_TAG,
+        structure::representation::{LibraryRep, Minkowski, RepName},
+        trace,
+    };
+    use symbolica::{atom::FunctionBuilder, symbol};
 
     #[test]
     fn supplied_pairings_reuse_the_recurrence_and_match_clifford_components() {
@@ -969,11 +981,14 @@ pub(super) mod tests {
     // Independent Clifford-algebra oracle in a Euclidean orthonormal basis.
     // Store all basis blades and multiply by each vector, without trace
     // recurrences or epsilon contraction identities from the implementation.
+    // The axial trace inserts gamma5 = e0 e1 e2 e3 at the end of the word. For
+    // D > 4 this is the BMHV gamma5: it anticommutes with the barred axes 0..4
+    // and commutes with the hatted axes 4..D.
     pub(in crate::dirac::simplify) fn clifford_trace<const D: usize>(
         vectors: &[[i64; D]],
         axial: bool,
     ) -> i64 {
-        assert!(!axial || D == 4);
+        assert!(D >= 4, "the axial blade needs the four barred axes");
         let mut blades = vec![0; 1 << D];
         blades[0] = 1;
         for vector in vectors {
@@ -1333,6 +1348,121 @@ pub(super) mod tests {
     fn summed_trace_words_match_independent_clifford_products() {
         check_summed_word::<4>();
         check_summed_word::<6>();
+    }
+
+    /// Axial traces of barred, hatted and full slashes in `D = 6, 8, 10`
+    /// through the BMHV scheme against the extended Clifford oracle.
+    fn check_bmhv_axial<const D: usize>() {
+        let reps = crate::test_support::test_initialize();
+        let spaces =
+            BmhvSpaces::new(symbol!("bmhv_kernel::d"), symbol!("bmhv_kernel::dh")).unwrap();
+        let settings = AlgebraSettings {
+            gamma: Some(GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(spaces))),
+            epsilon: true,
+            ..Default::default()
+        };
+        let space_of = |code: u64| match code {
+            0 => LorentzSpace::Bar,
+            1 => LorentzSpace::Hat,
+            _ => LorentzSpace::Full,
+        };
+        let dimension = |space| match space {
+            LorentzSpace::Bar => Atom::num(4),
+            LorentzSpace::Hat => Atom::var(spaces.hat()),
+            LorentzSpace::Full => Atom::var(spaces.full()),
+        };
+        let project = |vector: &[i64; D], space| -> [i64; D] {
+            std::array::from_fn(|axis| {
+                let kept = match space {
+                    LorentzSpace::Bar => axis < 4,
+                    LorentzSpace::Hat => axis >= 4,
+                    LorentzSpace::Full => true,
+                };
+                if kept { vector[axis] } else { 0 }
+            })
+        };
+        let mut seed = 59u64;
+        let mut draw = |modulus: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 33) % modulus
+        };
+        for sample in 0..6 {
+            let length = 4 + 2 * (sample % 3);
+            let vectors: Vec<[i64; D]> = (0..length)
+                .map(|_| std::array::from_fn(|_| draw(5) as i64 - 2))
+                .collect();
+            let word: Vec<_> = (0..length).map(|_| space_of(draw(3))).collect();
+            let factors: Vec<Atom> = word
+                .iter()
+                .enumerate()
+                .map(|(position, space)| {
+                    gamma!(
+                        FunctionBuilder::new(
+                            SPENSO_TAG.rank_one_tensor_symbol(&format!("bmhv_kernel::v{position}"))
+                        )
+                        .add_arg(LibraryRep::from(Minkowski {}).to_symbolic([dimension(*space)]))
+                        .finish()
+                    )
+                })
+                .chain(std::iter::once(gamma5!()))
+                .collect();
+            let input = trace!(reps.bis4.to_symbolic([]); factors);
+            let reduced = SymbolicTensor::infer(input.clone())
+                .unwrap()
+                .simplify_algebra(&settings)
+                .unwrap()
+                .into_expression();
+            let component = |vector: AtomView<'_>| -> [i64; D] {
+                let AtomView::Fun(function) = vector else {
+                    panic!("not a vector: {vector}");
+                };
+                let symbol = function.get_symbol();
+                let position: usize = symbol
+                    .get_stripped_name()
+                    .strip_prefix('v')
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                let space = spaces.vector_space(vector).unwrap();
+                project(&vectors[position], space)
+            };
+            let value = reduced
+                .replace_map(|node, _, out| match node {
+                    AtomView::Fun(function) if function.get_symbol() == ETS.metric => {
+                        let mut arguments = function.iter();
+                        let (left, right) = (
+                            component(arguments.next().unwrap()),
+                            component(arguments.next().unwrap()),
+                        );
+                        **out = Atom::num(left.iter().zip(right).map(|(a, b)| a * b).sum::<i64>());
+                    }
+                    AtomView::Fun(function) if function.get_symbol() == *EPSILON_SYMBOL => {
+                        let rows: Vec<_> = function.iter().map(component).collect();
+                        **out = Atom::num(determinant(std::array::from_fn(|i| {
+                            std::array::from_fn(|j| rows[i][j])
+                        })));
+                    }
+                    _ => {}
+                })
+                .expand();
+            let projected: Vec<[i64; D]> = vectors
+                .iter()
+                .zip(&word)
+                .map(|(vector, space)| project(vector, *space))
+                .collect();
+            assert_eq!(
+                value,
+                Atom::num(clifford_trace(&projected, true)),
+                "D={D}, sample {sample}, input {input}, reduced {reduced}"
+            );
+        }
+    }
+
+    #[test]
+    fn bmhv_axial_traces_match_independent_clifford_products_in_more_dimensions() {
+        check_bmhv_axial::<6>();
+        check_bmhv_axial::<8>();
+        check_bmhv_axial::<10>();
     }
 
     #[test]
