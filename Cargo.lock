@@ -2081,6 +2081,7 @@ dependencies = [
  "ndarray",
  "nu-ansi-term",
  "numpy",
+ "pep440_rs",
  "pyo3",
  "pyo3-build-config",
  "pyo3-stub-gen",
@@ -4271,6 +4272,18 @@ dependencies = [
  "kurbo",
  "linebender_resource_handle",
  "smallvec",
+]
+
+[[package]]
+name = "pep440_rs"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31095ca1f396e3de32745f42b20deef7bc09077f918b085307e8eab6ddd8fb9c"
+dependencies = [
+ "once_cell",
+ "serde",
+ "unicode-width 0.2.2",
+ "unscanny",
 ]
 
 [[package]]

@@ -51,6 +51,7 @@ json5 = { workspace = true }
 ndarray = { workspace = true }
 nu-ansi-term = { workspace = true }
 numpy = { workspace = true, optional = true }
+pep440_rs = { version = "0.7.3", optional = true }
 ratatui = { workspace = true }
 rayon = { workspace = true }
 reedline = { version = "0.44", optional = true }
@@ -155,4 +156,4 @@ python-stubs = [
   "gammalooprs/python-stubs",
   "python",
 ]
-ufo-import = ["dep:feynkit-ufo", "dep:pyo3", "pyo3/auto-initialize"]
+ufo-import = ["dep:feynkit-ufo", "dep:pep440_rs", "dep:pyo3", "pyo3/auto-initialize"]
