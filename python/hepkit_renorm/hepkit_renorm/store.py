@@ -19,7 +19,8 @@ eta-lifted remainders of bookkeeping B* carry keys ``(n, 0)`` with ``n`` up to `
 :meth:`StoreEntry.coefficient` and in look-ups of :attr:`StoreEntry.laurent`. Each coefficient ``C_(r, e)`` is a
 local functional over the model's fields that is free of ``epsilon`` and is meant to be free of ``eta`` (the powers
 of the tag are the key's ``r``), so that the fingerprinter, the zero tests and the matching need no value for
-``eta``: a coefficient that contains :data:`EVANESCENT_TAG` cannot be fingerprinted (``KeyError``; scout_delta F4).
+``eta``: the fingerprinter has no value for :data:`EVANESCENT_TAG` and raises ``KeyError`` on a coefficient that
+contains it. (The constructor does not refuse such a coefficient yet: some writer tests still use one as a stand-in.)
 A coefficient may contain the dimension symbol ``d`` (the writer re-expands ``d = 4 - 2 epsilon``). Evanescent
 structures (hatted metrics, gammas, momenta) are not a role: they are a property of the coefficients, derived where
 needed.
@@ -38,8 +39,9 @@ Roles:
 ``ct_finite``      ``DeltaS^(L)``: the finite Slavnov-Taylor-restoring counterterms (and ``E^(L)``); ``L >= 1``
 =================  ====================================================================================
 
-Entries per order ``L >= 1`` (stage E design, section 7; bookkeeping B* of GENERAL_BOOKKEEPING 2.7; ``T`` is the
-target order of the run, :attr:`OrderStore.target`; units ``(1/(16 pi^2))^L`` inside the coefficients):
+Entries per order ``L >= 1`` (bookkeeping A: report tab:m-bookkeeping; bookkeeping B* (``bk`` B): the remainders are
+stored as exact eta-lifts to the depth the target needs; ``T`` is the target order of the run,
+:attr:`OrderStore.target`; units ``(1/(16 pi^2))^L`` inside the coefficients):
 
 =========================  ============  ====  ========  ==========================  ===============================
 entry                      role          bk    vertex    keys ``(r, e)``             written
@@ -51,13 +53,16 @@ entry                      role          bk    vertex    keys ``(r, e)``        
 ``bd_DeltaS<L>``                                         ``(0, 0)``
 ``Sq<L>``                  breaking      A     yes       ``(0, -L..0)``              ``L >= 2``
 ``hatDelta<L>``            breaking      B     yes       ``(n, 0)``,                 ``T > L`` (insertion model);
-                                                         ``0 <= n <= T - L``         at ``L = 1``, ``[0]`` = eq:m-LP
+                                                         ``0 <= n <= T - L``;        at ``L = 1``, ``[0]`` = eq:m-LP
+                                                         ``(0, 0)`` hatted only
 ``E<L>``                   ct_finite     B     yes       ``(n, 0)``,                 ``T > L`` (insertion model)
                                                          ``0 <= n <= T - L``
-``deltaS<L>_eta``          ct_singular   B     **no**    ``(r, -k)``, exactly        ``T > L`` (``-kf(r, k)`` of the
-                                                         ``r - k <= T - L``          ghost-0 class sums)
-``Lambda<L>``              breaking      B     **no**    ``(r, -k)``, exactly        ``T > L`` (``kf(r, k)`` of the
-                                                         ``r - k <= T - L``          ghost-1 class sums)
+``deltaS<L>_eta``          ct_singular   B     **no**    ``(r, -k)``,                ``T > L`` (``-kf(r, k)`` of the
+                                                         ``1 <= k <= L``, exactly    ghost-0 class sums)
+                                                         ``r - k <= T - L``
+``Lambda<L>``              breaking      B     **no**    ``(r, -k)``,                ``T > L`` (``kf(r, k)`` of the
+                                                         ``1 <= k <= L``, exactly    ghost-1 class sums)
+                                                         ``r - k <= T - L``
 =========================  ============  ====  ========  ==========================  ===============================
 
 The vertices of an entry are its vertex functions (report 03b sec:dictionary): for a ``tree`` entry the classes
@@ -68,7 +73,8 @@ Serialisation: :meth:`OrderStore.to_dict` stores every coefficient as the canoni
 density, under the key ``"e"`` for ``r = 0`` and ``"r,e"`` otherwise (e.g. ``"-1"``, ``"2,0"``, ``"1,-1"``);
 ``"vertex"`` is written only when it is ``False`` and ``"target"`` only when it is not 1, so a one-loop store is
 written byte for byte as before. :meth:`OrderStore.from_dict` restores it exactly over the fields of the model and
-accepts only the canonical spelling of a key.
+accepts only the canonical spelling of a key, so the key spelling is unique and the output canonical; explicitly
+written default values (``"target": 1``, ``"vertex": true``, ``"bookkeeping": ""``) are read and not written back.
 """
 
 from __future__ import annotations
@@ -236,8 +242,9 @@ class StoreEntry:
             raise ValueError(f"entry {self.name!r} has keys with a power of eta {self.keys}: use keys, not powers")
         return tuple(e for _, e in self.laurent)
 
-    def coefficient(self, r: int | LaurentKey, e: int | None = None) -> LocalFunctional:
-        """``C_(r, e)`` (zero if absent); ``coefficient(e)`` and ``coefficient((r, e))`` are accepted too."""
+    def coefficient(self, r: int | LaurentKey, e: int | None = None, /) -> LocalFunctional:
+        """``C_(r, e)`` (zero if absent); ``coefficient(e)`` and ``coefficient((r, e))`` are accepted too. The
+        arguments are positional only (a lone keyword ``r`` would be read as the power of ``epsilon``)."""
         key = laurent_key(r) if e is None else laurent_key((r, e))
         return self.laurent.get(key, LocalFunctional(self.fields))
 
@@ -287,15 +294,18 @@ class StoreEntry:
 class OrderStore:
     """The entries of all orders computed so far, in insertion order (names are unique).
 
-    ``target``: the target order ``T`` the entries were computed for (GENERAL_BOOKKEEPING 2.7): the depth of the
-    bookkeeping-B* remainders (keys ``(n, 0)``, ``n <= T - L``) and of the auxiliary entries depends on it, so a
-    store written for ``T`` is truncated for any higher target. 1 for a one-loop run."""
+    ``target``: the target order ``T`` the entries were computed for: the depth of the bookkeeping-B* remainders
+    (keys ``(n, 0)``, ``n <= T - L``) and of the auxiliary entries depends on it, so a store written for ``T`` is
+    truncated for any higher target. 1 for a one-loop run; checked on construction and again on writing."""
 
     fields: FieldTable
     _entries: dict[str, StoreEntry] = field(default_factory=dict)
     target: int = 1
 
     def __post_init__(self) -> None:
+        self._check_target()
+
+    def _check_target(self) -> None:
         if not _is_int(self.target) or self.target < 1:
             raise ValueError(f"the target order of a store is an integer >= 1, got {self.target!r}")
 
@@ -346,6 +356,7 @@ class OrderStore:
         return out
 
     def to_dict(self) -> dict:
+        self._check_target()
         out: dict = {"entries": [e.to_dict() for e in self._entries.values()]}
         if self.target != 1:
             out["target"] = self.target

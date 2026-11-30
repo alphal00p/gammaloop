@@ -98,6 +98,10 @@ def test_plain_key_is_r_zero(one_family, pieces):
     assert plain.laurent[-1] is a and plain.laurent[(0, 0)] is b and -1 in plain.laurent and (0, -1) in plain.laurent
     assert plain.coefficient(-1) is a and plain.coefficient(0, -1) is a and plain.coefficient((0, -1)) is a
     assert plain.coefficient(1, -1).is_zero() and plain.coefficient(5).is_zero()
+    with pytest.raises(TypeError):
+        plain.coefficient(r=-1)  # positional only: a lone keyword r would be read as the power of epsilon
+    with pytest.raises(TypeError):
+        plain.coefficient(0, e=-1)
     assert plain.to_dict()["laurent"].keys() == {"-1", "0"}
     with pytest.raises(ValueError, match="twice"):
         StoreEntry("x1", 1, Role.CT_SINGULAR, {-1: a, (0, -1): b})
@@ -161,7 +165,7 @@ def test_eta_lift_keys_and_positive_powers(sm, one_family, pieces, fp6):
 
 
 def test_eta_inside_a_coefficient_does_not_fingerprint(pieces, fp6):
-    """scout_delta F4: the fingerprinter has no value for the tag; this is why its powers are keys."""
+    """The fingerprinter has no value for the tag; this is why its powers are keys."""
     tagged = LocalFunctional.integrate(pieces[1].scale(EVANESCENT_TAG))
     cls = tagged.leg_classes()[0]
     with pytest.raises(KeyError, match="eta"):
@@ -209,3 +213,21 @@ def test_target(sm, one_family):
     for bad in (0, -1, True, 1.5):
         with pytest.raises(ValueError):
             OrderStore(sm.fields, target=bad)
+        store = _store_with(sm, one_family, target=2)
+        store.target = bad  # a later assignment is checked when the store is written
+        with pytest.raises(ValueError):
+            store.to_dict()
+
+
+def test_explicit_defaults_are_read_and_written_canonically(sm, one_family):
+    """The key spelling is unique and the output canonical: explicitly written default values are accepted on
+    reading and dropped on writing."""
+    text = one_family.to_json()
+    doc = json.loads(text)
+    doc["target"] = 1
+    for d in doc["entries"]:
+        d["vertex"] = True
+        d.setdefault("bookkeeping", "")
+    back = OrderStore.from_dict(sm, doc)
+    assert back.target == 1 and all(e.vertex for e in back)
+    assert back.to_json() == text
