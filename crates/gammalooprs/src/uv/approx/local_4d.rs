@@ -10,7 +10,7 @@ use idenso::{
 };
 
 use linnet::half_edge::subgraph::{Inclusion, SuBitGraph, SubSetLike};
-use spenso::structure::partial::PartialStructureExt;
+use spenso::{shadowing::FactorProjector, structure::partial::PartialStructureExt};
 use symbolica::{atom::AtomCore, domains::rational::Rational, poly::series::SeriesDepth, prelude::*};
 use vakint::stage_timing::StageSpan;
 
@@ -277,6 +277,147 @@ fn integer_exponent(exponent: &Rational) -> Option<i64> {
         .flatten()
 }
 
+/// Spenso's factor projectors. [`is_multilinear_head`] classifies each of them
+/// with an exhaustive `match`, which stops compiling when spenso adds a
+/// variant; add the new variant here as well.
+const FACTOR_PROJECTORS: [FactorProjector; 3] = [
+    FactorProjector::Symmetric,
+    FactorProjector::Antisymmetric,
+    FactorProjector::Cyclic,
+];
+
+/// Whether a function head is multilinear in its arguments.
+///
+/// Heads with Symbolica's `Linear` attribute (`chain`, `trace`, `gamma`, ...)
+/// are multilinear by declaration. Symbolica's normalization of such a head
+/// splits sums and moves scalar factors out of product arguments, but it
+/// keeps an argument that is a bare power of the rescaling, `f(.., 1/t, ..)`.
+/// Spenso's factor projectors (`sym`, `antisym` and `cyclic`, the last also
+/// the factor list of a trace) are normalized sums of products of all their
+/// factors, so they are multilinear too, but carry no `Linear` attribute.
+fn is_multilinear_head(head: Symbol) -> bool {
+    head.is_linear()
+        || FACTOR_PROJECTORS.into_iter().any(|projector| {
+            let multilinear = match projector {
+                FactorProjector::Symmetric
+                | FactorProjector::Antisymmetric
+                | FactorProjector::Cyclic => true,
+            };
+            multilinear && projector.symbol() == head
+        })
+}
+
+/// The orders of `expression` as a Laurent polynomial in `variable`: pairs of
+/// an integer exponent and a coefficient free of `variable`, one per exponent.
+/// `None` when `variable` occurs in another way, such as inside a function.
+fn laurent_orders(expression: AtomView<'_>, variable: Symbol) -> Option<Vec<(i64, Atom)>> {
+    if !expression.contains_symbol(variable) {
+        return Some(vec![(0, expression.to_owned())]);
+    }
+    let orders = match expression {
+        // A variable that contains `variable` is `variable` itself.
+        AtomView::Var(_) => vec![(1, Atom::num(1))],
+        AtomView::Pow(power) => {
+            let (base, exponent) = power.get_base_exp();
+            if !matches!(base, AtomView::Var(_)) || exponent.contains_symbol(variable) {
+                return None;
+            }
+            vec![(i64::try_from(exponent).ok()?, Atom::num(1))]
+        }
+        AtomView::Add(sum) => {
+            let mut orders = Vec::new();
+            for term in sum.iter() {
+                orders.extend(laurent_orders(term, variable)?);
+            }
+            orders
+        }
+        AtomView::Mul(product) => {
+            let mut orders = vec![(0, Atom::num(1))];
+            for factor in product.iter() {
+                let factor_orders = laurent_orders(factor, variable)?;
+                orders = orders
+                    .iter()
+                    .flat_map(|(exponent, coefficient)| {
+                        factor_orders
+                            .iter()
+                            .map(move |(factor_exponent, factor_coefficient)| {
+                                (exponent + factor_exponent, coefficient * factor_coefficient)
+                            })
+                    })
+                    .collect();
+            }
+            orders
+        }
+        _ => return None,
+    };
+    let mut merged: Vec<(i64, Atom)> = Vec::new();
+    for (exponent, coefficient) in orders {
+        match merged.iter_mut().find(|(known, _)| *known == exponent) {
+            Some((_, known)) => *known += coefficient,
+            None => merged.push((exponent, coefficient)),
+        }
+    }
+    // Orders whose coefficients cancel would otherwise reach a projector head
+    // as a zero argument, which Symbolica does not simplify to zero there.
+    merged.retain(|(_, coefficient)| !coefficient.is_zero());
+    Some(merged)
+}
+
+/// Move the powers of the rescaling parameter out of the arguments of
+/// multilinear heads (see [`is_multilinear_head`]).
+///
+/// The rescaling divides the loop momenta by `t` inside the Feynman rules.
+/// Symbolica moves a scalar factor out of the product arguments of a `Linear`
+/// head when it normalizes the head, but not out of a factor projector: a trace
+/// over `cyclic(gamma(..)/t, ..)` keeps the pole in the argument, which the
+/// series expansion in `t` rejects (and a positive power there would give
+/// unevaluated derivatives of the head). Each argument is split into its
+/// Laurent orders in `t` and the head is distributed over them,
+/// `f(.., sum_j t^j a_j, ..) = sum t^(j + ..) f(.., a_j, ..)`. A head whose
+/// arguments are not Laurent polynomials in `t` is left as it is.
+fn pull_rescale_out_of_multilinear_heads(expression: &Atom) -> Atom {
+    expression.replace_map_bottom_up(|part, _, out| {
+        let AtomView::Fun(function) = part else {
+            return;
+        };
+        if !is_multilinear_head(function.get_symbol()) || !part.contains_symbol(GS.rescale) {
+            return;
+        }
+        let Some(arguments) = function
+            .iter()
+            .map(|argument| laurent_orders(argument, GS.rescale))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        let mut terms = vec![(0, Vec::with_capacity(arguments.len()))];
+        for orders in &arguments {
+            terms = terms
+                .iter()
+                .flat_map(|(exponent, previous)| {
+                    orders.iter().map(move |(order, argument)| {
+                        let mut next: Vec<Atom> = previous.clone();
+                        next.push(argument.clone());
+                        (exponent + order, next)
+                    })
+                })
+                .collect();
+        }
+        let mut distributed = Atom::Zero;
+        for (exponent, arguments) in terms {
+            let head = arguments
+                .into_iter()
+                .fold(
+                    FunctionBuilder::new(function.get_symbol()),
+                    |builder, argument| builder.add_arg(argument),
+                )
+                .finish();
+            distributed += Atom::var(GS.rescale).pow(exponent) * head;
+        }
+        **out = distributed;
+    })
+}
+
 /// Truncate the Taylor expansion in the rescaling parameter before the tensor
 /// contraction.
 ///
@@ -389,19 +530,9 @@ fn contract_truncated(rescaled: &Atom) -> Result<Option<Atom>> {
     Ok(Some(scalars * contracted))
 }
 
-#[debug_instrument(
-        current = %current.log_display(),
-        given = %given.log_display(),
-    )]
-fn t<S: super::ForestNodeLike>(
-    rescaled: &Atom,
-    ctx: &UVCtx<'_>,
-    current: &S,
-    given: &S,
-) -> Result<Local4dCts> {
-    let _stage = StageSpan::new("gamma.local.taylor");
-    let _ = (ctx, current, given);
-
+/// The orders through zero of the expansion of `rescaled` in the rescaling
+/// parameter, contracted to dot products and evaluated at unit scale.
+fn taylor_at_unit_scale(rescaled: &Atom) -> Result<Atom> {
     let contraction_stage = StageSpan::new("gamma.local.contraction");
     let contracted = match contract_truncated(rescaled)? {
         Some(contracted) => contracted,
@@ -421,6 +552,23 @@ fn t<S: super::ForestNodeLike>(
     let evalutated = series.replace(GS.rescale).with(Atom::num(1));
     drop(substitution_stage);
     debug_tags!(#uv,#integrated,#series;log.res = evalutated, "Evaluated at t = 1");
+    Ok(evalutated)
+}
+
+#[debug_instrument(
+        current = %current.log_display(),
+        given = %given.log_display(),
+    )]
+fn t<S: super::ForestNodeLike>(
+    rescaled: &Atom,
+    ctx: &UVCtx<'_>,
+    current: &S,
+    given: &S,
+) -> Result<Local4dCts> {
+    let _stage = StageSpan::new("gamma.local.taylor");
+    let _ = (ctx, current, given);
+
+    let evalutated = taylor_at_unit_scale(rescaled)?;
 
     let algebra_stage = StageSpan::new("gamma.local.gamma_metric_algebra");
     let cooking = local_cooking();
@@ -483,11 +631,61 @@ pub(crate) fn uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
     marker_current: &M,
     marker_given: &M,
 ) -> Result<Local4dCts> {
+    uv_limit_with(
+        integrand,
+        ctx,
+        current,
+        given,
+        marker_current,
+        marker_given,
+        false,
+    )
+}
+
+/// [`uv_limit`] for the plain forest. Its Taylor step first moves the powers
+/// of the rescaling parameter out of multilinear heads
+/// ([`pull_rescale_out_of_multilinear_heads`]), so that a closed fermion loop
+/// whose trace factors sit in a `cyclic` projector, for instance one with
+/// chiral projectors, has a series in `t`. R*'s counterterm cache calls
+/// [`uv_limit`], which expands the grown integrand as it is.
+pub(crate) fn plain_forest_uv_limit<S: ForestNodeLike, M: ForestNodeLike>(
+    integrand: &Full4dCts,
+    ctx: &UVCtx<'_>,
+    current: &S,
+    given: &S,
+    marker_current: &M,
+    marker_given: &M,
+) -> Result<Local4dCts> {
+    uv_limit_with(
+        integrand,
+        ctx,
+        current,
+        given,
+        marker_current,
+        marker_given,
+        true,
+    )
+}
+
+fn uv_limit_with<S: ForestNodeLike, M: ForestNodeLike>(
+    integrand: &Full4dCts,
+    ctx: &UVCtx<'_>,
+    current: &S,
+    given: &S,
+    marker_current: &M,
+    marker_given: &M,
+    rescale_multilinear_heads: bool,
+) -> Result<Local4dCts> {
     let _stage = StageSpan::new("gamma.local.uv_limit");
     match current.renormalization_scheme() {
         ApproximationType::MUV | ApproximationType::PolePart => {
             let lmb = uv_lmb(ctx, current, given)?;
             let grown = grow(integrand, ctx, current, given, &lmb)?;
+            let grown = if rescale_multilinear_heads {
+                pull_rescale_out_of_multilinear_heads(&grown)
+            } else {
+                grown
+            };
             let result = -t(&grown, ctx, current, given)?;
             Ok(Local4dCts(UvMarker::new(ctx.settings).apply(
                 UvOperation::Approx,
@@ -508,7 +706,12 @@ mod tests {
         GenerationFilter, GenerationOptions, NumeratorGrouping, Process, VertexSelector,
     };
 
-    use idenso::{color::ColorSimplifySettings, tensor::ContractSettings};
+    use idenso::{bis, color::ColorSimplifySettings, dirac::AGS, gamma, tensor::ContractSettings};
+    use spenso::{
+        network::tags::SPENSO_TAG,
+        shadowing::{cyclic, trace},
+        structure::representation::{Minkowski, RepName},
+    };
 
     use crate::{
         feyngen::feynkit::FeynmanDiagramGammaLoopExt,
@@ -1070,6 +1273,105 @@ mod tests {
                 "Dressed two-loop gluon rescaling microbenchmark"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn rescaling_moves_out_of_multilinear_heads() -> Result<()> {
+        test_initialise()?;
+        let t = Atom::var(GS.rescale);
+        let [a, b, c] = ["a", "b", "c"].map(|name| {
+            function!(
+                symbol!(&format!("local_4d_multilinear_{name}")),
+                SPENSO_TAG.chain_in,
+                SPENSO_TAG.chain_out
+            )
+        });
+
+        // Laurent orders in a factor projector are distributed over the head.
+        let input = cyclic([&a / &t + &b * &t, c.clone()]);
+        let pulled = pull_rescale_out_of_multilinear_heads(&input);
+        assert_eq!(
+            pulled,
+            cyclic([a.clone(), c.clone()]) / &t + &t * cyclic([b.clone(), c.clone()])
+        );
+
+        // A trace head moves the pulled power out of its own arguments.
+        let traced = trace(
+            Atom::var(symbol!("local_4d_multilinear_rep")),
+            [&a / &t, c.clone()],
+        );
+        assert_eq!(
+            pull_rescale_out_of_multilinear_heads(&traced),
+            trace(
+                Atom::var(symbol!("local_4d_multilinear_rep")),
+                [a.clone(), c.clone()]
+            ) / &t
+        );
+
+        // An order whose coefficients cancel is dropped, not left as a zero
+        // argument of the head.
+        let x = Atom::var(symbol!("local_4d_multilinear_x"));
+        let cancelling = cyclic([(t.pow(-1) + &x) * (t.pow(-1) - &x) * &a, c.clone()]);
+        assert_eq!(
+            pull_rescale_out_of_multilinear_heads(&cancelling),
+            cyclic([a.clone(), c.clone()]) / t.pow(2) + cyclic([-(&x * &x * &a), c.clone()])
+        );
+
+        // A `Linear` head keeps a bare power of the rescaling as an argument:
+        // Symbolica moves scalar factors out of product arguments only.
+        let linear = symbol!("local_4d_multilinear_linear"; Linear);
+        let bare = function!(linear, t.pow(-1), &c);
+        let moved = function!(linear, 1, &c) / &t;
+        assert_ne!(bare, moved, "the fixture keeps 1/t inside the head");
+        assert_eq!(pull_rescale_out_of_multilinear_heads(&bare), moved);
+
+        // A power of the rescaling inside a head that is not multilinear stays.
+        let opaque = function!(symbol!("local_4d_multilinear_opaque"), &a / &t);
+        let untouched = cyclic([opaque, c]);
+        assert_eq!(pull_rescale_out_of_multilinear_heads(&untouched), untouched);
+        Ok(())
+    }
+
+    /// A closed fermion loop with chiral projectors. The factors of its trace
+    /// sit in a `cyclic` projector, so the rescaled loop momentum leaves `1/t`
+    /// in the projector's arguments, where the series expansion in `t` fails
+    /// with a pole in a function argument. The plain forest's Taylor step
+    /// moves it out first, which gives the expansion with `t^-2` moved out of
+    /// the trace by hand.
+    #[test]
+    fn taylor_of_chiral_trace_with_rescaled_momentum() -> Result<()> {
+        test_initialise()?;
+        let t = Atom::var(GS.rescale);
+        let momentum = function!(GS.emr_mom, 0, Minkowski {}.new_rep(GS.dim).to_symbolic([]));
+        let projm = function!(AGS.projm, SPENSO_TAG.chain_in, SPENSO_TAG.chain_out);
+        let projp = function!(AGS.projp, SPENSO_TAG.chain_in, SPENSO_TAG.chain_out);
+        let chiral_trace = |slashed: &Atom| {
+            trace(
+                bis!(4),
+                [
+                    gamma!(slashed.clone()),
+                    projm.clone(),
+                    gamma!(slashed.clone()),
+                    projp.clone(),
+                ],
+            )
+        };
+        let square = Atom::var(symbol!("local_4d_chiral_trace_q2"));
+        let mass = Atom::var(symbol!("local_4d_chiral_trace_m2"));
+        let scalars = t.pow(-4) / (&square + t.pow(2) * &mass).pow(2);
+
+        let rescaled = chiral_trace(&(&momentum / &t)) * &scalars;
+        let scaled_out = chiral_trace(&momentum) * t.pow(-2) * &scalars;
+        assert_ne!(
+            rescaled, scaled_out,
+            "the fixture keeps 1/t inside the trace"
+        );
+
+        let expected = taylor_at_unit_scale(&scaled_out)?;
+        assert!(!expected.is_zero());
+        let pulled = pull_rescale_out_of_multilinear_heads(&rescaled);
+        assert_eq!(taylor_at_unit_scale(&pulled)?, expected);
         Ok(())
     }
 }
