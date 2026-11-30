@@ -2017,8 +2017,12 @@ impl ForestTensorEvaluator {
                 ..Default::default()
             })?)
         })?;
-        let value: Atom = bound.resolved()?.iter().map(|(_, atom)| atom).sum();
+        let resolved = bound.resolved()?;
+        drop(bound);
+        let value = Atom::add_many(resolved.iter().map(|(_, atom)| atom));
+        drop(resolved);
         let mut network = value.parse_into_net()?;
+        drop(value);
         DirectForestFixture::materialize_library(&mut network)?;
         let evaluated = network
             .eval_tree(&builder.fn_map, &builder.pairs.additional_params.params)?
@@ -3363,9 +3367,10 @@ fn direct_soft_gluon_shared_families_agree_at_identical_point() -> Result<()> {
         false,
         ["1", "0", "0", "0"],
     )?;
-    let mut evaluator = ForestTensorEvaluator::new_shared(fixture, &graph, 1, &inputs[1])?;
-    let reference: Atom = inputs[1].resolved()?.iter().map(|(_, atom)| atom).sum();
-    let mut reference = ForestTensorEvaluator::new(fixture, &graph, 1, &reference)?;
+    let input = inputs
+        .into_iter()
+        .nth(1)
+        .expect("the fixture assembles the explicit direct route");
     let external = [Atom::num(5), Atom::Zero, Atom::Zero, Atom::Zero];
     let loops = [
         [Atom::num((1, 8)), Atom::Zero, Atom::Zero],
@@ -3373,8 +3378,13 @@ fn direct_soft_gluon_shared_families_agree_at_identical_point() -> Result<()> {
     ];
     // Both compilers receive the same factorized route and binding chart;
     // only this independent reference resolves the shared family catalog.
+    let actual = ForestTensorEvaluator::new_shared(fixture, &graph, 1, &input)?
+        .evaluate(&external, &loops)?;
+    let mut reference =
+        ForestTensorEvaluator::from_reference_integrands(fixture, &graph, 1, &input)?;
+    drop(input);
     let baseline = reference.evaluate(&external, &loops)?;
-    let actual = evaluator.evaluate(&external, &loops)?;
+    drop(reference);
     let slots = |values: &ForestComponents| {
         values
             .keys()
