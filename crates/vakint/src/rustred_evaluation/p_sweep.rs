@@ -678,7 +678,7 @@ fn sweep_units(
             && let Some(reductions) = library.sweep_read(&request, directory).map_err(native)?
         {
             with_stats(|stats| stats.sweep_results_read += 1);
-            results.push(Some(check(unit, reductions)?));
+            results.push(Some(check(reducer, unit, reductions)?));
             continue;
         }
         results.push(None);
@@ -832,11 +832,30 @@ fn run(
         stats.sweeps += 1;
         stats.sweep_seconds += started.elapsed().as_secs_f64();
     });
-    check(unit, reductions)
+    check(reducer, unit, reductions)
 }
 
-/// One reduction of the unit's loop count per right-hand side.
-fn check(unit: &Unit, reductions: Vec<PReduction>) -> Result<Vec<PReduction>, VakintError> {
+/// One reduction of the unit's loop count per right-hand side. With the
+/// coverage policy `Reject`, a terminal that the sweep left in the sector of a
+/// node that is not closed is refused, as the tables refuse its keys.
+fn check(
+    reducer: &ChannelReducer,
+    unit: &Unit,
+    reductions: Vec<PReduction>,
+) -> Result<Vec<PReduction>, VakintError> {
+    if reducer.options.uncovered == PUncoveredPolicy::Reject {
+        let library = &reducer.handle.library;
+        for term in reductions.iter().flat_map(|reduction| &reduction.terms) {
+            if let rustred::propagator::library::PBasis::Residual(id) = term.basis
+                && let Some(refusal) = library
+                    .residual_terminal(id)
+                    .map_err(|error| reduction_error(error, &unit.integrals))?
+                    .and_then(|terminal| terminal.retained)
+            {
+                return Err(reduction_error(refusal, &unit.integrals).into());
+            }
+        }
+    }
     if reductions.len() != unit.sums.len()
         || reductions
             .iter()

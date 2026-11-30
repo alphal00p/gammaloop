@@ -713,6 +713,36 @@ fn swept_refused_keys_of_an_open_node_equal_the_complete_library() {
     }
 }
 
+/// With the coverage policy `Reject` (the default), a terminal that the sweep
+/// leaves in the sector of a node that is not closed is refused as the tables
+/// refuse its keys; with `Retain` it stays `PResidual` (every three-loop class
+/// of a copy of the four-loop package declared not closed).
+#[test]
+fn swept_terminals_of_open_nodes_follow_the_coverage_policy() {
+    let Some(package) = std::env::var_os("VAKINT_TEST_P_LIBRARY_1_4") else {
+        eprintln!("VAKINT_TEST_P_LIBRARY_1_4 unset: skipped");
+        return;
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let copy = scratch.path().join("package");
+    copy_package(Path::new(&package), &copy);
+    let labels = owner_labels(&copy);
+    let all = open_nodes_engine(&copy, &labels);
+    let corner = parse("topo(P3L_LA(p(1),1,1,1,1,1,1,1,1))");
+    let reject = settings(RustRedPSweepPolicy::WhenRefused, f64::INFINITY, None);
+    let refused = all.evaluate(&reject, corner.as_view()).unwrap_err();
+    assert!(
+        matches!(&refused, VakintError::RustRedEvaluation(error)
+            if matches!(error.p_refusal(), Some(PError::NodeNotClosed { .. }))),
+        "{refused}"
+    );
+    assert!(last_stats().sweeps > 0);
+    let mut retain = reject.clone();
+    retain.rustred_p_uncovered = crate::RustRedPUncoveredPolicy::Retain;
+    let value = all.evaluate(&retain, corner.as_view()).unwrap();
+    assert!(value.to_string().contains("PResidual"), "{value}");
+}
+
 /// A four-loop top, when the four-loop package is given.
 #[test]
 #[ignore = "a four-loop sweep (VAKINT_TEST_P_LIBRARY_1_4)"]

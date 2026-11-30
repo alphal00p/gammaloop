@@ -779,8 +779,10 @@ Five-loop p-integrals (vk5l WP4):
     are of campaign size: they go through the campaign directory.
   - Builds: a five-loop key needs the arity-20 build (above). On a build without it the sweep is refused by name
     before anything runs (RustRed itself would otherwise work for hours and end in an `Unsupported`).
-  - Residual terminals: integrals of a node the package declares not closed stay `PResidual(node, k..)` as under the
-    tables; everything else is mapped to masters by RustRed, or the sweep is an error.
+  - Residual terminals: integrals of a node the package declares not closed are refused under
+    `rustred_p_uncovered = Reject` (the default), with the tables' typed refusal (`NodeNotClosed`) naming the terminal,
+    as the tables refuse its keys; under `Retain` they stay `PResidual(node, k..)`. Everything else is mapped to masters
+    by RustRed, or the sweep is an error.
 - Terminals: residual terminals render as `PResidual(node, k..)`; the finalizer resolves them through the p master
   source (`finalize_with`): five-loop channels use the engine's catalogue (`Vakint::set_p_master_catalogue`), one to
   four loops the Forcer table. Without a catalogue `Retain` returns them and `Symbolic`/`Numerical` refuse
