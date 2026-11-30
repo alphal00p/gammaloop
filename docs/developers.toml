@@ -909,7 +909,8 @@ anchor = "pub trait IndexTooling {"
 # Baseline review 2026-11-02: the syntax note now states that adjunction requires
 # published index history; mutated parts must pass finish_parts explicitly.
 # This replaces lazy admission, without changing the adjoint's algebra.
-digest = "79dbc8f06c529603f57613eec3b3e65477aabfb7"
+# Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
+digest = "55c60fc1e5de2165b85a72690ce2a3a52ae49617"
 
 [[section.note]]
 id = "spenso-architecture"
@@ -1076,7 +1077,8 @@ anchor = "pub trait IndexTooling {"
 # Baseline review 2026-11-02: the Idenso note now states that adjunction requires
 # published index history; mutated parts must pass finish_parts explicitly.
 # This replaces lazy admission, without changing the adjoint's algebra.
-digest = "79dbc8f06c529603f57613eec3b3e65477aabfb7"
+# Reviewed 2026-11-30: IndexTooling rustdoc clarifies existing opaque-call semantics.
+digest = "55c60fc1e5de2165b85a72690ce2a3a52ae49617"
 
 [[section.note.scope]]
 path = "crates/idenso/src/cook.rs"

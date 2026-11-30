@@ -41,7 +41,8 @@ use symbolica::symbol;
 impl SymbolicTensor<PartialStructure> {
     /// Canonically label internal indices while retaining the ordered external interface.
     ///
-    /// The shared network canonicalizer owns signed zeros and dummy labels. The
+    /// Untagged scalar calls retain their literal arguments, including any
+    /// index-shaped data. The shared network canonicalizer owns signed zeros and dummy labels. The
     /// tensor finisher preserves typed zeros. Debug builds check the user-normalizer
     /// free-index preservation contract.
     pub fn canonize(&self) -> Result<Self, CanonicalizationError> {

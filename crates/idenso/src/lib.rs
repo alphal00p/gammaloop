@@ -191,6 +191,9 @@ pub enum CanonicalizationError {
 /// This trait provides methods for conjugating expressions, wrapping indices, and identifying
 /// external ("dangling") indices.
 pub trait IndexTooling {
+    /// Canonically relabel contracted indices by their syntax, including index
+    /// arguments of untagged function calls. Use the typed tensor canonizer
+    /// when untagged calls represent opaque scalar data.
     fn canonize<Aind: AbsInd + ParseableAind + DummyAind>(
         &self,
         new_dummy: impl FnMut(usize) -> Aind,
