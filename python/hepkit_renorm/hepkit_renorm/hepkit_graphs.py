@@ -13,6 +13,8 @@ Generation settings: today's workarounds (scout_generation notes, sec. 5.2, and 
 orders):
 
 * ``loops = L``, 1PI (default bridges), ``self_energy = tadpoles = zero_snails = None``;
+* ``threads = 1``: one generator thread per call (the generator otherwise builds a thread pool of every logical CPU
+  on each call, which multiplies with the forked workers of a back-end);
 * coupling orders: the breaking order (``DELTA``) equal to the number of insertions, the source order (``SRC``)
   equal to the number of external sources (every source vertex is linear in the sources, so no source can be
   internal);
@@ -212,7 +214,14 @@ def generation_options(
     """The HepKIT generation options of a class (module docstring): the declared semantics for a model in format
     version 2, today's workarounds for a v1 file (the filter of internal sources is added by
     :func:`generated_keys`). ``order`` (default ``loops``) is the total loop order."""
-    common = {"loops": loops, "self_energy": None, "tadpoles": None, "zero_snails": None, "progress": None}
+    common = {
+        "loops": loops,
+        "self_energy": None,
+        "tadpoles": None,
+        "zero_snails": None,
+        "progress": None,
+        "threads": 1,
+    }
     ct = (loops if order is None else order) - loops
     if written.data.get("schema_version") == 2:
         return {
