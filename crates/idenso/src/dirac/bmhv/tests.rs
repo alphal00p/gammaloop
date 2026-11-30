@@ -916,6 +916,36 @@ fn two_gamma5_traces_use_the_bmhv_exchange_signs() {
     );
 }
 
+/// A word with a matrix of a dimension that is not `4`, `dh` or `d` is left to
+/// the generic algebra, whose `gamma5`-pair rule then lets `gamma5` cross only
+/// the matrices that anticommute with it in the scheme: barred matrices and
+/// `gamma0`, never a matrix of an unrelated dimension.
+#[test]
+fn two_gamma5_traces_outside_the_scheme_cross_only_barred_matrices() {
+    test_initialize();
+    let other = |name: &str| {
+        LibraryRep::from(Minkowski {})
+            .to_symbolic([Atom::var(symbol!("bmhv_test::D2")), index(name)])
+    };
+    let g = |name: &str| gamma!(other(name));
+    // tr(gamma5 g^mu gamma5 g^nu) in an unrelated dimension: gamma5 cannot cross
+    // g^mu, so the trace stays as it is (the default scheme gives -4 g^{mu nu}).
+    let unrelated = closed(vec![gamma5!(), g("mu"), gamma5!(), g("nu")]);
+    let unrelated_metric = ETS.metric_literal(other("mu"), other("nu"));
+    assert_same(&simplify(&unrelated), &unrelated);
+    assert_same(
+        &simplify_with(&unrelated, &default_settings()),
+        &(Atom::num(-4) * &unrelated_metric),
+    );
+    // tr(gamma5 gamma0 gamma5 g^mu) = -tr(gamma0 g^mu): gamma5 crosses gamma0
+    // with a sign; the mixed trace that remains is left as it is.
+    let temporal = closed(vec![gamma5!(), crate::gamma0!(), gamma5!(), g("mu")]);
+    assert_same(
+        &simplify(&temporal),
+        &(Atom::num(-1) * closed(vec![crate::gamma0!(), g("mu")])),
+    );
+}
+
 #[test]
 fn levi_civita_lives_on_the_barred_subspace() {
     test_initialize();

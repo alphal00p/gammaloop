@@ -27,8 +27,16 @@ use crate::{
 
 use super::{AGS, GammaScheme};
 
-/// The two embedding tensors of the BMHV scheme; see [`BmhvSpaces`] and the
-/// example of [`BMHV`].
+/// The two embedding tensors of the BMHV scheme; see [`BmhvSpaces`].
+///
+/// # Examples
+///
+/// ```
+/// use idenso::dirac::{BMHV, BmhvEmbeddings};
+///
+/// let embeddings: &BmhvEmbeddings = &BMHV;
+/// assert_ne!(embeddings.bar, embeddings.hat);
+/// ```
 pub struct BmhvEmbeddings {
     /// `spenso::PiBar(mink(d, mu), mink(4, x))`: the barred part of a full index.
     pub bar: Symbol,
@@ -225,9 +233,19 @@ pub struct BmhvSpaces {
     hat: Symbol,
 }
 
-/// Failures of the BMHV operations: see the examples of [`BmhvSpaces::new`]
-/// (equal dimension symbols) and of the refusal in
-/// [`BmhvSpaces::physical_projection`].
+/// Failures of the BMHV operations; the refusal of an open dummy is shown in
+/// the example of [`BmhvSpaces::physical_projection`].
+///
+/// # Examples
+///
+/// ```
+/// use idenso::dirac::{BmhvError, BmhvSpaces};
+/// use symbolica::symbol;
+///
+/// let d = symbol!("error_doc::d");
+/// let error = BmhvSpaces::new(d, d).unwrap_err();
+/// assert!(matches!(error, BmhvError::SameDimension(_)));
+/// ```
 #[derive(Debug, Error)]
 pub enum BmhvError {
     /// The full and hatted dimensions must be two different symbols.
@@ -254,7 +272,14 @@ impl BmhvSpaces {
     ///
     /// # Examples
     ///
-    /// See [`BmhvSpaces`].
+    /// ```
+    /// use idenso::dirac::BmhvSpaces;
+    /// use symbolica::symbol;
+    ///
+    /// let (d, dh) = (symbol!("new_doc::d"), symbol!("new_doc::dh"));
+    /// assert!(BmhvSpaces::new(d, dh).is_ok());
+    /// assert!(BmhvSpaces::new(dh, dh).is_err());
+    /// ```
     pub fn new(full: Symbol, hat: Symbol) -> Result<Self, BmhvError> {
         if full == hat {
             return Err(BmhvError::SameDimension(full.get_name().to_owned()));
@@ -262,18 +287,55 @@ impl BmhvSpaces {
         Ok(Self { full, hat })
     }
 
-    /// The symbol of the full dimension `d`. See [`BmhvSpaces`].
+    /// The symbol of the full dimension `d`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::BmhvSpaces;
+    /// use symbolica::symbol;
+    ///
+    /// let d = symbol!("full_doc::d");
+    /// let spaces = BmhvSpaces::new(d, symbol!("full_doc::dh"))?;
+    /// assert_eq!(spaces.full(), d);
+    /// # Ok::<(), idenso::dirac::BmhvError>(())
+    /// ```
     pub fn full(&self) -> Symbol {
         self.full
     }
 
-    /// The symbol of the hatted dimension `dh`. See [`BmhvSpaces`].
+    /// The symbol of the hatted dimension `dh`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::BmhvSpaces;
+    /// use symbolica::symbol;
+    ///
+    /// let dh = symbol!("hat_doc::dh");
+    /// let spaces = BmhvSpaces::new(symbol!("hat_doc::d"), dh)?;
+    /// assert_eq!(spaces.hat(), dh);
+    /// # Ok::<(), idenso::dirac::BmhvError>(())
+    /// ```
     pub fn hat(&self) -> Symbol {
         self.hat
     }
 
     /// The subspace of a Minkowski dimension, or `None` for a dimension that is
-    /// not `4`, `dh` or `d`. See [`LorentzSpace`].
+    /// not `4`, `dh` or `d`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::{BmhvSpaces, LorentzSpace};
+    /// use symbolica::{atom::Atom, symbol};
+    ///
+    /// let spaces = BmhvSpaces::new(symbol!("subspace_doc::d"), symbol!("subspace_doc::dh"))?;
+    /// assert_eq!(spaces.space(Atom::var(spaces.full()).as_view()), Some(LorentzSpace::Full));
+    /// assert_eq!(spaces.space(Atom::num(3).as_view()), None);
+    /// assert_eq!(spaces.space(Atom::var(symbol!("subspace_doc::D")).as_view()), None);
+    /// # Ok::<(), idenso::dirac::BmhvError>(())
+    /// ```
     pub fn space(&self, dimension: AtomView<'_>) -> Option<LorentzSpace> {
         match dimension {
             AtomView::Num(_) => {

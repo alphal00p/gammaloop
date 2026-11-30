@@ -233,6 +233,21 @@ impl GammaSimplifySettings {
     }
 
     /// Selects the dimensional scheme of the gamma algebra; see [`GammaScheme`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use idenso::dirac::{BmhvSpaces, GammaScheme, GammaSimplifySettings};
+    /// use symbolica::symbol;
+    ///
+    /// let (d, dh) = (symbol!("with_scheme_doc::d"), symbol!("with_scheme_doc::dh"));
+    /// let spaces = BmhvSpaces::new(d, dh)?;
+    /// let bmhv = GammaSimplifySettings::default().with_scheme(GammaScheme::Bmhv(spaces));
+    /// assert_eq!(bmhv.scheme, GammaScheme::Bmhv(spaces));
+    /// let back = bmhv.with_scheme(GammaScheme::FourDimensional);
+    /// assert_eq!(back, GammaSimplifySettings::default());
+    /// # Ok::<(), idenso::dirac::BmhvError>(())
+    /// ```
     pub fn with_scheme(mut self, scheme: GammaScheme) -> Self {
         self.scheme = scheme;
         self
