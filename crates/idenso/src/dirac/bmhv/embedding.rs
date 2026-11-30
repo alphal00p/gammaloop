@@ -207,11 +207,17 @@ impl<'a> MomentumEmbedding<'a> {
     /// scalar sums multiplying a vector, retain their original scope.
     fn linear_terms(&self, f: FunView<'_>) -> Result<Option<Vec<(Atom, Atom)>>, BmhvError> {
         let head = f.get_symbol();
+        let project_pair = [SPENSO_TAG.dot, ETS.metric].contains(&head)
+            && f.iter()
+                .any(|arg| self.carries_selected(arg, LinearPort::Lorentz));
         for (position, arg) in f.iter().enumerate() {
             let Some(port) = LinearPort::at(head, position) else {
                 continue;
             };
-            if !self.carries_selected(arg, port) {
+            // A dot needs both complete operands in the same subspace.
+            // Distribute a sum or weight in the partner even if only the
+            // other operand contains a selected vector.
+            if !(self.carries_selected(arg, port) || (project_pair && self.is_carrier(arg, port))) {
                 continue;
             }
             let terms = match arg {
@@ -222,9 +228,7 @@ impl<'a> MomentumEmbedding<'a> {
                 AtomView::Mul(product) => {
                     // Identify the vector/matrix carrier even when its shape
                     // is itself a sum, as in s*(p+k) or s*(slash(p)+slash(k)).
-                    let carrier = product
-                        .iter()
-                        .find(|part| self.carries_selected(*part, port));
+                    let carrier = product.iter().find(|part| self.is_carrier(*part, port));
                     let Some(carrier) = carrier else { continue };
                     let weight = product
                         .iter()
@@ -267,10 +271,39 @@ impl<'a> MomentumEmbedding<'a> {
         Ok(None)
     }
 
+    /// The matrix carrying a word's local spin endpoints can be multiplied
+    /// by a Lorentz scalar that contains the selected momentum. Decide which
+    /// factor carries the port independently of the momentum selection.
+    fn is_carrier(&self, node: AtomView<'_>, port: LinearPort) -> bool {
+        match node {
+            AtomView::Add(sum) => sum.iter().any(|term| self.is_carrier(term, port)),
+            AtomView::Mul(product) => product.iter().any(|factor| self.is_carrier(factor, port)),
+            AtomView::Fun(f) => match port {
+                LinearPort::Lorentz => self.spaces.compact_vector_space(node).is_some(),
+                LinearPort::Matrix => {
+                    if [*CYCLIC, *SYM, *ANTISYM].contains(&f.get_symbol()) {
+                        return f.iter().any(|factor| self.is_carrier(factor, port));
+                    }
+                    let endpoint = |symbol| {
+                        f.iter().any(
+                            |arg| matches!(arg, AtomView::Var(var) if var.get_symbol() == symbol),
+                        )
+                    };
+                    endpoint(SPENSO_TAG.chain_in) && endpoint(SPENSO_TAG.chain_out)
+                }
+            },
+            _ => false,
+        }
+    }
+
     fn carries_selected(&self, node: AtomView<'_>, port: LinearPort) -> bool {
         match node {
             AtomView::Add(sum) => sum.iter().any(|term| self.carries_selected(term, port)),
             AtomView::Mul(product) => product.iter().any(|term| self.carries_selected(term, port)),
+            AtomView::Pow(power) if matches!(port, LinearPort::Matrix) => {
+                self.carries_selected(power.get_base(), port)
+            }
+            AtomView::Fun(_) if self.selected(node) && matches!(port, LinearPort::Matrix) => true,
             AtomView::Fun(f) => match port {
                 LinearPort::Lorentz => {
                     self.selected(node) && self.spaces.vector_space(node).is_some()

@@ -272,3 +272,79 @@ fn scalar_momentum_dependence_keeps_an_unrelated_matrix_sum_factored() {
         "distributed the spectator matrix sum: {embedded}"
     );
 }
+
+#[test]
+fn loop_momentum_in_a_scalar_coefficient_leaves_its_matrix_word() {
+    test_initialize();
+    let k = vector("k", Hat);
+    let norm = ETS.metric_literal(&k, &k);
+    let component = FunctionBuilder::new(vector_symbol("k"))
+        .add_arg(slot(Hat, "component"))
+        .finish();
+    let p = gamma!(vector("p", Bar));
+    let q = gamma!(vector("q", Bar));
+    let kslash = gamma!(vector("k", Bar));
+    let embed = |expression| {
+        let source = SymbolicTensor::infer(expression).unwrap();
+        spaces()
+            .embed_in_full_space(&source, [vector("k", Full)])
+            .unwrap()
+            .into_expression()
+    };
+    for word in [open as fn(Vec<Atom>) -> Atom, closed] {
+        let apply = |first| word(vec![first, gamma!(vector("r", Bar))]);
+        for matrix in [p.clone(), kslash.clone(), &p + &kslash, &p + &q] {
+            let inside = embed(apply(&norm * &matrix));
+            let outside = embed(norm.clone()) * embed(apply(matrix));
+            inside.visitor(&mut |node| {
+                if matches!(node, AtomView::Fun(f) if [SPENSO_TAG.chain, SPENSO_TAG.trace].contains(&f.get_symbol())) {
+                    assert!(!node.contains_symbol(vector_symbol("k")), "{inside}");
+                }
+                true
+            });
+            assert_eq!(canonical(&inside), canonical(&outside));
+        }
+        let component_square = component.pow(2);
+        assert_eq!(
+            canonical(&embed(apply(&component_square * &p))),
+            canonical(&(embed(component_square) * apply(p.clone())))
+        );
+        let one_weighted_term = embed(apply(&norm * &p + &q));
+        let explicit = embed(norm.clone()) * apply(p.clone()) + apply(q.clone());
+        assert_eq!(canonical(&one_weighted_term), canonical(&explicit));
+    }
+}
+
+#[test]
+fn embedding_a_dot_distributes_the_other_vector_operand() {
+    test_initialize();
+    let k = vector("k", Bar);
+    let p = vector("p", Bar);
+    let q = vector("q", Bar);
+    let embed = |expression| {
+        let source = SymbolicTensor::infer(expression).unwrap();
+        spaces()
+            .embed_in_full_space(&source, [vector("k", Full)])
+            .unwrap()
+            .into_expression()
+    };
+    for head in [SPENSO_TAG.dot, ETS.metric] {
+        for swapped in [false, true] {
+            let dot = |other| {
+                let args = if swapped {
+                    [other, k.clone()]
+                } else {
+                    [k.clone(), other]
+                };
+                FunctionBuilder::new(head).add_args(args).finish()
+            };
+            let result = embed(dot(&p + &q));
+            let expected = embed(dot(p.clone())) + embed(dot(q.clone()));
+            assert_eq!(canonical(&result), canonical(&expected));
+            assert_same(
+                &canonical(&simplify(&result)),
+                &canonical(&simplify(&(dot(p.clone()) + dot(q.clone())))),
+            );
+        }
+    }
+}
