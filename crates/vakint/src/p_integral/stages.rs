@@ -4256,7 +4256,7 @@ pub fn reduce(
         // context reduced concurrently, the results taken below in context
         // and channel order, as the sequential loop makes them.
         let requests_total = input.groups.values().map(|group| group.folded.len()).sum();
-        let mut concurrent = match crate::rustred_evaluation::p_concurrency::plan(settings, requests_total) {
+        let mut concurrent = match crate::rustred_evaluation::p_concurrency::request_plan(settings, requests_total) {
             Some(plan) => Some(
                 rr::reduce_folded_groups_captured(
                     vakint,

@@ -673,8 +673,9 @@ Evaluation (`p_integral::evaluate_ordered_batch`):
   order: the values, captures, request statistics, digests and record texts equal the sequential run's for every
   completion order (RustRed's results do not depend on its thread count). On a failure the requests after the first
   failed one in request order are not started, the earlier ones finish, and that first error is returned, as on the
-  sequential path; requests after it may have run, which leaves only cache entries behind. With checkpoints or the
-  channel replay the call stays sequential. A bucket job (`stages::run_bucket_directory` / `run_bucket_manifest`)
+  sequential path; requests after it may have run, which leaves only cache entries behind. With checkpoints, the
+  channel replay or the tangent-field sweep (`rustred_p_sweep`, which groups a call's channels by presentation) the
+  call stays sequential. A bucket job (`stages::run_bucket_directory` / `run_bucket_manifest`)
   then also reads and parses its captures on `capture_readers` threads (default `n_cores`), at most four per reader
   ahead of the merge, which still absorbs them one at a time in file order, and combines the parts of the merge that
   grow with every capture (remnant value, dispositions, provenance) once at the end: the merged capture and the merge

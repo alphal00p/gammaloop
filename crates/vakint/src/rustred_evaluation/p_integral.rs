@@ -2520,7 +2520,7 @@ pub(crate) fn reduce_folded_channels(
 ) -> Result<BTreeMap<(usize, Atom), Vec<ReducedPropagatorValue>>, VakintError> {
     if settings.p_checkpoint_dir.is_none()
         && !(mode == FoldMode::Coefficient && FoldMode::channel_replay())
-        && let Some(plan) = super::p_concurrency::plan(settings, folded.len())
+        && let Some(plan) = super::p_concurrency::request_plan(settings, folded.len())
     {
         return reduce_folded_channels_concurrent(
             vakint, settings, handle, folded, progress, mode, factored, &plan,

@@ -193,6 +193,18 @@ fn plan_for(concurrency: PRequestConcurrency, n_cores: usize, jobs: usize) -> Op
     })
 }
 
+/// The concurrent plan of the requests of a reduction call ([`plan`]),
+/// `None` while the tangent-field sweep is on
+/// ([`crate::VakintSettings::rustred_p_sweep`]): the sweep groups the
+/// channels of one call into units by presentation, which a per-channel
+/// dispatch would split.
+pub(crate) fn request_plan(settings: &crate::VakintSettings, jobs: usize) -> Option<Plan> {
+    if super::p_sweep::active(settings) {
+        return None;
+    }
+    plan(settings, jobs)
+}
+
 /// The threads reading a bucket's `inputs` captures ahead of its merge
 /// ([`PRequestConcurrency::capture_readers`]); at most one (reading in turn)
 /// without a concurrent plan.
@@ -629,6 +641,20 @@ mod tests {
             PRequestConcurrency::sequential()
         );
         assert!(plan(&settings, 100).is_none());
+    }
+
+    #[test]
+    fn the_sweep_keeps_the_requests_sequential() {
+        let mut settings = crate::VakintSettings {
+            n_cores: 8,
+            p_request_concurrency: PRequestConcurrency::in_flight(4),
+            ..Default::default()
+        };
+        let licensed = plan(&settings, 10).is_some();
+        assert_eq!(request_plan(&settings, 10).is_some(), licensed);
+        settings.rustred_p_sweep.policy = crate::RustRedPSweepPolicy::WhenRefused;
+        assert!(request_plan(&settings, 10).is_none());
+        assert_eq!(plan(&settings, 10).is_some(), licensed);
     }
 
     #[test]
