@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import types
 import weakref
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -397,10 +398,11 @@ class Fingerprinter:
 
     @property
     def values(self) -> Mapping[str, object]:
-        """The parameter values of the fingerprinter by value key (do not modify): the symbol name of every scalar
-        parameter and coupling (``"symbolica::conj:<name>"`` for a conjugate) with its image in ``GF(p)``, the
-        dimension symbol ``d``, and the flavour matrices fixed by the constructor's ``values`` as arrays."""
-        return self._values
+        """The parameter values of the fingerprinter by value key, as a read-only view: the symbol name of every
+        scalar parameter and coupling (``"symbolica::conj:<name>"`` for a conjugate) with its image in ``GF(p)``, the
+        dimension symbol ``d``, and the flavour matrices fixed by the constructor's ``values`` as arrays (do not
+        modify them: they enter every evaluation and the cache key through ``samples_digest``)."""
+        return types.MappingProxyType(self._values)
 
     def replace(
         self,
