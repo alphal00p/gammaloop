@@ -3,6 +3,10 @@
 //! on [`BmhvSpaces`]; the word-level canonicalisation lives in
 //! `dirac::simplify::bmhv_words`.
 
+mod embedding;
+
+use self::embedding::MomentumEmbedding;
+use crate::tensor::composition::ExplicitIndexOccurrences;
 use std::collections::HashMap;
 
 use spenso::{
@@ -18,14 +22,18 @@ use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder, Symbol};
 use thiserror::Error;
 
 use crate::{
-    epsilon::EPSILON_SYMBOL,
-    tensor::{
-        AlgebraSettings, ContractSettings, ReductionStatus, SymbolicTensor,
-        inference::TensorInferenceError, simplification::ReductionRequest,
-    },
+    epsilon::{EPSILON_SYMBOL, EpsilonSimplifierPass},
+    tensor::{AlgebraSettings, ContractSettings, SymbolicTensor, inference::TensorInferenceError},
 };
 
-use super::{AGS, GammaOutput, GammaScheme, GammaSimplifySettings};
+use super::{AGS, GammaOutput, GammaScheme};
+
+#[derive(Clone, Copy)]
+struct TensorRules {
+    reduce_gammas: bool,
+    evaluate_traces: bool,
+    epsilon: bool,
+}
 
 /// The two embedding tensors of the BMHV scheme; see [`BmhvSpaces`] and the
 /// example of [`BMHV`].
@@ -240,6 +248,9 @@ pub enum BmhvError {
          {0} is still summed"
     )]
     OpenDummy(String),
+    /// A compact subspace vector appears outside a recognized linear Lorentz port.
+    #[error("cannot embed the compact vector {0} without a linear Lorentz port")]
+    UnsupportedVectorPosition(String),
     /// The tensor interface of an intermediate result could not be established.
     #[error(transparent)]
     Tensor(#[from] TensorInferenceError),
@@ -354,13 +365,18 @@ impl BmhvSpaces {
     /// # Ok::<(), idenso::dirac::BmhvError>(())
     /// ```
     pub fn vector_space(&self, vector: AtomView<'_>) -> Option<LorentzSpace> {
+        self.compact_vector_space(vector).flatten()
+    }
+
+    /// A compact Minkowski vector can carry a dimension outside this scheme.
+    fn compact_vector_space(&self, vector: AtomView<'_>) -> Option<Option<LorentzSpace>> {
         let AtomView::Fun(function) = vector else {
             return None;
         };
         if !function.get_symbol().has_tag(&SPENSO_TAG.rank1) || function.get_nargs() == 0 {
             return None;
         }
-        self.compact_space(function.iter().last()?)?
+        self.compact_space(function.iter().last()?)
     }
 
     /// Replace the final argument of a rank-one vector by `last`.
@@ -383,44 +399,37 @@ impl BmhvSpaces {
         )
     }
 
-    /// Run the shared algebra scheduler to a joint fixed point with the
-    /// tensor-level rules of the scheme (embedding contractions and the
-    /// barred Levi-Civita tensor).
-    pub(crate) fn simplify_algebra(
+    /// Apply one BMHV tensor pass. The shared planner schedules the next pass
+    /// and accounts for each change in its reduction budget.
+    pub(crate) fn tensor_step(
         &self,
         tensor: &SymbolicTensor<PartialStructure>,
         settings: &AlgebraSettings,
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
         let gamma = settings
             .gamma
-            .expect("BmhvSpaces::simplify_algebra requires gamma settings");
-        let mut current = self.apply_tensor_rules(tensor, gamma)?;
-        loop {
-            let reduced = current.plan_reduction(ReductionRequest::Algebra(settings))?;
-            if reduced.reduction_status() == ReductionStatus::Capped {
-                return Ok(reduced);
-            }
-            // Every round removes embedding tensors or full Levi-Civita slots and
-            // creates none that the next scheduler round cannot remove, so the
-            // joint fixed point is reached after finitely many rounds.
-            let next = self.apply_tensor_rules(&reduced, gamma)?;
-            if next == reduced {
-                return Ok(reduced);
-            }
-            current = next;
-        }
+            .expect("only the BMHV scheme enables this domain");
+        let reduce_gammas = gamma.output == GammaOutput::Reduced;
+        let rules = TensorRules {
+            reduce_gammas,
+            evaluate_traces: reduce_gammas && gamma.evaluate_traces,
+            epsilon: settings.epsilon,
+        };
+        let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
+        let next = self.tensor_rule_pass(tensor.expression.as_view(), &dummies, rules);
+        tensor.with_identity_result(next, None)
     }
 
     /// Apply the tensor-level rules to a fixed point of their own.
     fn apply_tensor_rules(
         &self,
         tensor: &SymbolicTensor<PartialStructure>,
-        gamma: GammaSimplifySettings,
+        rules: TensorRules,
     ) -> Result<SymbolicTensor<PartialStructure>, TensorInferenceError> {
         let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
         let mut expression = tensor.expression.clone();
         loop {
-            let next = self.tensor_rule_pass(expression.as_view(), &dummies, gamma);
+            let next = self.tensor_rule_pass(expression.as_view(), &dummies, rules);
             if next == expression {
                 break;
             }
@@ -435,50 +444,54 @@ impl BmhvSpaces {
         &self,
         expression: AtomView<'_>,
         dummies: &ParseState<AbstractIndex>,
-        gamma: GammaSimplifySettings,
+        rules: TensorRules,
     ) -> Atom {
-        let reduce_gammas = gamma.output == GammaOutput::Reduced;
-        let evaluate_traces = reduce_gammas && gamma.evaluate_traces;
         expression.replace_map(|node, _, out| match node {
             AtomView::Pow(power) => {
                 let (base, exponent) = power.get_base_exp();
-                let Ok(exponent) = i64::try_from(exponent) else {
-                    return;
-                };
-                if exponent < 2 {
-                    return;
-                }
                 if let Some((_, full, sub)) = self.embedding_parts(base)
-                    && exponent == 2
+                    && let Ok(multiplicity @ (-2 | 2)) = i64::try_from(exponent)
                     && self.slot_parts(full).is_some()
                 {
                     // An embedding contracted with itself over both ports.
-                    **out = ETS.metric_literal(sub, sub);
-                } else if self
-                    .rewrite_single_factor(base, dummies, evaluate_traces)
-                    .is_some()
+                    **out = ETS.metric_literal(sub, sub).pow(multiplicity / 2);
+                } else if rules.epsilon
+                    && let Some(inverse) =
+                        EpsilonSimplifierPass::inverse_squared_norm(base, exponent)
                 {
-                    // A power of a tensor repeats its indices: rewrite every
-                    // copy separately, each with its own fresh dummies.
-                    **out = (0..exponent).fold(Atom::one(), |product, _| {
-                        product
-                            * self
-                                .rewrite_single_factor(base, dummies, evaluate_traces)
-                                .expect("the rewrite applies to every copy")
-                    });
+                    **out = inverse;
+                } else {
+                    // Visiting a power's base just once would otherwise reuse
+                    // the same generated projector indices in every copy.
+                    let rewritten = self.tensor_rule_pass(base, dummies, rules);
+                    let exponent = self.tensor_rule_pass(exponent, dummies, rules);
+                    **out = if rewritten.as_view() == base {
+                        rewritten.pow(exponent)
+                    } else {
+                        ExplicitIndexOccurrences::rewritten_power(
+                            base,
+                            rewritten,
+                            exponent.as_view(),
+                            &mut || dummies.fresh_index(),
+                        )
+                        // Powers inside scalar metadata can be outside Idenso's
+                        // tensor language. Retain the original data in that case.
+                        .unwrap_or_else(|_| node.to_owned())
+                    };
                 }
             }
             AtomView::Mul(product) => {
                 let factors = product.iter().collect::<Vec<_>>();
-                if let Some(rewritten) = self.rewrite_factors(&factors, dummies, gamma) {
+                if let Some(rewritten) = self.rewrite_factors(&factors, dummies, rules) {
                     **out = rewritten;
                 }
             }
             AtomView::Fun(_) => {
-                if let Some(rewritten) = reduce_gammas
-                    .then(|| self.split_full_word(node, dummies, evaluate_traces))
+                if let Some(rewritten) = rules
+                    .reduce_gammas
+                    .then(|| self.split_full_word(node, dummies, rules.evaluate_traces))
                     .flatten()
-                    .or_else(|| self.rewrite_factors(&[node], dummies, gamma))
+                    .or_else(|| self.rewrite_factors(&[node], dummies, rules))
                 {
                     **out = rewritten;
                 }
@@ -492,9 +505,9 @@ impl BmhvSpaces {
         &self,
         factors: &[AtomView<'_>],
         dummies: &ParseState<AbstractIndex>,
-        gamma: GammaSimplifySettings,
+        rules: TensorRules,
     ) -> Option<Atom> {
-        let evaluate_traces = gamma.output == GammaOutput::Reduced && gamma.evaluate_traces;
+        let evaluate_traces = rules.evaluate_traces;
         // Closed cycles of separate full matrices (kernel in `4 + dh`), before the
         // single-factor split below would cut them into `2^n` terms.
         if evaluate_traces && let Some(rewritten) = self.full_cycles(factors, dummies) {
@@ -503,7 +516,7 @@ impl BmhvSpaces {
         // Single-factor rules: the Levi-Civita tensor on the barred subspace and
         // embeddings of compact vectors.
         for (position, factor) in factors.iter().enumerate() {
-            if let Some(rewritten) = self.rewrite_single_factor(*factor, dummies, evaluate_traces) {
+            if let Some(rewritten) = self.rewrite_single_factor(*factor, dummies, rules) {
                 return Some(Self::replace_factors(factors, &[position], rewritten));
             }
         }
@@ -519,7 +532,7 @@ impl BmhvSpaces {
                 if partner == position {
                     continue;
                 }
-                if let Some(rewritten) = self.absorb(space, full, sub, *other) {
+                if let Some(rewritten) = self.absorb(space, full, sub, *other, rules.epsilon) {
                     return Some(Self::replace_factors(
                         factors,
                         &[position, partner],
@@ -609,9 +622,11 @@ impl BmhvSpaces {
         &self,
         factor: AtomView<'_>,
         dummies: &ParseState<AbstractIndex>,
-        split_gammas: bool,
+        rules: TensorRules,
     ) -> Option<Atom> {
-        if split_gammas && let Some(split) = self.split_full_gamma(factor, dummies) {
+        if rules.evaluate_traces
+            && let Some(split) = self.split_full_gamma(factor, dummies)
+        {
             return Some(split);
         }
         if let Some((space, full, sub)) = self.embedding_parts(factor) {
@@ -630,7 +645,7 @@ impl BmhvSpaces {
         {
             return self.compact_scalar_product(function.get_symbol(), factor);
         }
-        if function.get_symbol() != *EPSILON_SYMBOL {
+        if !rules.epsilon || function.get_symbol() != *EPSILON_SYMBOL {
             return None;
         }
         let mut changed = false;
@@ -707,6 +722,7 @@ impl BmhvSpaces {
         full: AtomView<'_>,
         sub: AtomView<'_>,
         other: AtomView<'_>,
+        epsilon: bool,
     ) -> Option<Atom> {
         if let Some((other_space, other_full, other_sub)) = self.embedding_parts(other) {
             if other_full != full {
@@ -754,7 +770,8 @@ impl BmhvSpaces {
                     .finish(),
             );
         }
-        if symbol == *EPSILON_SYMBOL && function.iter().any(|argument| argument == full) {
+        if epsilon && symbol == *EPSILON_SYMBOL && function.iter().any(|argument| argument == full)
+        {
             if space == LorentzSpace::Hat {
                 return Some(Atom::Zero);
             }
@@ -912,10 +929,11 @@ impl BmhvSpaces {
     /// - a scalar product of compact vectors in the barred or hatted space,
     ///   `g(k(mink(4)), q(mink(4)))` or its `dot` form, becomes the product of
     ///   the components `k(mink(4, x)) q(mink(4, x))`, then as above;
-    /// - a compact occurrence inside any other factor (a slashed matrix, an
-    ///   argument of the Levi-Civita tensor or of an embedding, also inside a
-    ///   chain or a trace) is replaced by a fresh slot of its space and the
-    ///   factor is multiplied by the component, then as above.
+    /// - a compact vector in a linear Lorentz port (a slash, epsilon, metric or
+    ///   embedding) becomes a fresh slot contracted with the vector component.
+    ///   These components can move through a matrix word. In a scalar function
+    ///   such as `F(khat.khat)`, the contraction stays inside the argument of `F`.
+    ///   Scalar products of different subspaces use their common projection.
     ///
     /// Full components and scalar products of compact *full* vectors are
     /// kept: they are what the `d`-dimensional tensor reducer of `feynkit-tensor`
@@ -927,7 +945,8 @@ impl BmhvSpaces {
     ///
     /// # Errors
     ///
-    /// Propagates a failure to establish the unchanged tensor interface.
+    /// Returns [`BmhvError::UnsupportedVectorPosition`] when a compact subspace
+    /// vector has no recognized linear Lorentz port. Propagates tensor interface errors.
     ///
     /// # Examples
     ///
@@ -961,131 +980,9 @@ impl BmhvSpaces {
         tensor: &SymbolicTensor<PartialStructure>,
         vectors: impl IntoIterator<Item = Atom>,
     ) -> Result<SymbolicTensor<PartialStructure>, BmhvError> {
-        let vectors = vectors.into_iter().collect::<Vec<_>>();
-        let full_compact = LibraryRep::from(Minkowski {}).to_symbolic([Atom::var(self.full)]);
-        let is_vector = |node: AtomView<'_>| -> bool {
-            matches!(node, AtomView::Fun(function)
-                if function.get_symbol().has_tag(&SPENSO_TAG.rank1) && function.get_nargs() > 0)
-                && vectors.contains(&Self::with_last_argument(node, full_compact.clone()))
-        };
-        let dummies = SymbolicTensor::<PartialStructure>::reserved_dummies([tensor]);
-        // The component of `vector` (an occurrence of a selected vector or any
-        // other rank-one vector) in `space` with index `index`, embedded from
-        // the full space when it is a selected vector of a subspace.
-        let component = |vector: AtomView<'_>, space: LorentzSpace, index: Atom| -> Atom {
-            if !is_vector(vector) || space == LorentzSpace::Full {
-                return Self::with_last_argument(vector, self.slot(space, index));
-            }
-            let full = dummies.fresh_index().to_atom();
-            Self::embedding(
-                space,
-                self.slot(LorentzSpace::Full, full.clone()),
-                self.slot(space, index),
-            ) * Self::with_last_argument(vector, self.slot(LorentzSpace::Full, full))
-        };
-        let contains_vector = |node: AtomView<'_>| -> bool {
-            let mut found = false;
-            node.visitor(&mut |inner| {
-                if found {
-                    return false;
-                }
-                if is_vector(inner) {
-                    found = true;
-                    return false;
-                }
-                true
-            });
-            found
-        };
-        // The rewritten form of one factor of a product, or `None` if it has no
-        // occurrence to rewrite.
-        let rewrite = |factor: AtomView<'_>| -> Option<Atom> {
-            if !contains_vector(factor) {
-                return None;
-            }
-            let AtomView::Fun(function) = factor else {
-                return None;
-            };
-            if is_vector(factor) {
-                let last = function.iter().last()?;
-                return match self.slot_parts(last) {
-                    Some((Some(space @ (LorentzSpace::Bar | LorentzSpace::Hat)), index)) => {
-                        Some(component(factor, space, index.to_owned()))
-                    }
-                    _ => None,
-                };
-            }
-            let symbol = function.get_symbol();
-            if (symbol == ETS.metric || symbol == SPENSO_TAG.dot) && function.get_nargs() == 2 {
-                let arguments = function.iter().collect::<Vec<_>>();
-                let spaces = arguments
-                    .iter()
-                    .map(|argument| self.vector_space(*argument))
-                    .collect::<Vec<_>>();
-                if let [Some(left), Some(right)] = spaces[..]
-                    && left == right
-                {
-                    if left == LorentzSpace::Full {
-                        return None;
-                    }
-                    let index = dummies.fresh_index().to_atom();
-                    return Some(
-                        component(arguments[0], left, index.clone())
-                            * component(arguments[1], left, index),
-                    );
-                }
-            }
-            // Any other factor: every compact occurrence becomes a fresh slot of
-            // its space, contracted with the component outside the factor.
-            let mut components = Vec::new();
-            let replaced = factor.replace_map(|node, _, out| {
-                if is_vector(node)
-                    && let AtomView::Fun(occurrence) = node
-                    && let Some(last) = occurrence.iter().last()
-                    && let Some(Some(space)) = self.compact_space(last)
-                {
-                    let index = dummies.fresh_index().to_atom();
-                    components.push(component(node, space, index.clone()));
-                    **out = self.slot(space, index);
-                }
-            });
-            (!components.is_empty()).then(|| {
-                components
-                    .into_iter()
-                    .fold(replaced, |product, component| product * component)
-            })
-        };
-        let expanded = tensor.expression.expand();
-        let terms = match expanded.as_view() {
-            AtomView::Add(sum) => sum.iter().collect::<Vec<_>>(),
-            view => vec![view],
-        };
-        let mut rewritten = Vec::with_capacity(terms.len());
-        for term in terms {
-            let factors = match term {
-                AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
-                view => vec![view],
-            };
-            let mut product = Atom::one();
-            for factor in factors {
-                if let AtomView::Pow(power) = factor
-                    && let (base, exponent) = power.get_base_exp()
-                    && let Ok(exponent @ 2..) = i64::try_from(exponent)
-                    && rewrite(base).is_some()
-                {
-                    // Every copy of a repeated factor gets its own dummies.
-                    for _ in 0..exponent {
-                        product *= rewrite(base).expect("the rewrite applies to every copy");
-                    }
-                } else if let Some(replacement) = rewrite(factor) {
-                    product *= replacement;
-                } else {
-                    product *= factor;
-                }
-            }
-            rewritten.push(product);
-        }
-        Ok(tensor.with_identity_result(Atom::add_many(&rewritten), None)?)
+        let embedding = MomentumEmbedding::new(self, vectors, tensor);
+        let expression = embedding.rewrite(tensor.expression.as_view())?;
+        Ok(tensor.with_identity_result(expression, None)?)
     }
 
     /// The physical projection `P`, the four-dimensional limit of an
@@ -1129,9 +1026,10 @@ impl BmhvSpaces {
         // Embeddings in their canonical forms first (without evaluating traces or splitting gammas).
         let tensor = &self.apply_tensor_rules(
             tensor,
-            GammaSimplifySettings {
-                output: GammaOutput::Chains,
-                ..Default::default()
+            TensorRules {
+                reduce_gammas: false,
+                evaluate_traces: false,
+                epsilon: true,
             },
         )?;
         // Per expanded term (a product of sums repeats a free index once per
