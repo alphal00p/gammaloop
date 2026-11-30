@@ -39,9 +39,9 @@ use std::sync::Arc;
 use feynkit_graph::FeynmanDiagram;
 use symbolica::atom::{Atom, AtomCore, AtomView, Symbol};
 use vakint::p_integral::factorized::{
-    Endpoint, FactorizedEdge, FactorizedVertex, FromFeynkitOptions, LineKind, MAX_OPEN_PORTS,
-    Prefactor, Projector, ProjectorChoice, evaluate_factorized, evaluate_factorized_ports,
-    evaluate_factorized_vacuum,
+    Endpoint, FactorizedEdge, FactorizedKind, FactorizedVertex, FromFeynkitOptions, LineKind,
+    MAX_OPEN_PORTS, Prefactor, Projector, ProjectorChoice, evaluate_factorized,
+    evaluate_factorized_ports, evaluate_factorized_vacuum,
 };
 use vakint::p_integral::{FactorizedError, FactorizedNumerator, FactorizedParts};
 use vakint::refpath;
@@ -253,6 +253,15 @@ fn hard_as_vacuum(text: &str) -> FactorizedNumerator {
         "open_slot",
         "taylor",
         "depth",
+        // the expansion section of a pre-expanded closure record (R* hands
+        // records over pre-expanded since vakint's Taylor step was removed):
+        // like the Taylor step, not applied here
+        "expansion",
+        "tag",
+        "numerator",
+        "block",
+        "pattern",
+        "pterm",
     ];
     let mut loops = 0;
     let mut externals = 0;
@@ -476,7 +485,11 @@ fn open_hard_part_slots_close_to_the_contracted_route() {
         "hard-L3-012034.txt", // 2 loops, 3 crown vectors, 4 slots
         "hard-L3-000993.txt", // 1 loop, 4 crown vectors, 4 slots
         "k3-hs.input.txt", // the beta's k3-hs record (L3 #36), its shape: 1 loop, 3 vectors, 3 slots
-        "k3-dirac.input.txt", // k3-dirac (L4 #4966): bispinor pair closed by gamma, fresh nu open
+        // k3-dirac (L4 #4966): bispinor pair closed by gamma, fresh nu open. Its
+        // record BEFORE R*'s pre-expansion: there edge 11 carries the crown
+        // momentum (the vector that closes nu); the pre-expanded record keeps
+        // it only in the expansion numerator, which this conversion drops
+        "k3-dirac.pre-step.input.txt",
     ] {
         let text = std::fs::read_to_string(fixtures().join(name)).unwrap();
         let value = hard_as_vacuum(&text);
@@ -1254,15 +1267,20 @@ fn the_compact_slash_is_written_out_on_read() {
         text.contains("slash(7,0)") && text.contains("slash(7,1)"),
         "{text}"
     );
-    // under a Taylor step: refused (the beta's k3-hs closure record, degree 1)
+    // in a closure record (the beta's k3-hs record, pre-expanded: `taylor none`
+    // and an expansion section): written out like any other projector
     let k3 = std::fs::read_to_string(fixtures().join("k3-hs.input.txt")).unwrap();
-    let mut taylor = FactorizedNumerator::parse_text(&k3).unwrap();
-    taylor.projector = Some(Projector {
+    let mut closure = FactorizedNumerator::parse_text(&k3).unwrap();
+    assert!(matches!(closure.kind, FactorizedKind::Closure(_)));
+    closure.projector = Some(Projector {
         tensor: compact.clone(),
         p2_power: 0,
     });
-    assert!(matches!(
-        taylor.expand_compact_slashes(),
-        Err(FactorizedError::Ports { .. })
-    ));
+    closure.expand_compact_slashes().unwrap();
+    let tensor = &closure.projector.as_ref().unwrap().tensor;
+    assert_ne!(tensor, &compact);
+    assert_eq!(
+        tensor,
+        &vakint::p_integral::factorized::expand_compact_slash(&compact, -1)
+    );
 }
