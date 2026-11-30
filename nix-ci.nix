@@ -50,12 +50,7 @@
       "packages.x86_64-linux.crate-test-binaries-gammaloop-integration-tests"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-linnet" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-test-binaries-kurvst"
-      "packages.x86_64-linux.crate-test-binaries-linnest"
-      "packages.x86_64-linux.crate-test-binaries-linnet"
-      "packages.x86_64-linux.crate-test-binaries-linnet-py"
-      "packages.x86_64-linux.crate-test-binaries-linnet-render-py"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-python-api" = [
       "packages.x86_64-linux.cargoArtifacts"
@@ -73,8 +68,7 @@
       "packages.x86_64-linux.crate-test-binaries-symbolica-utils"
     ];
     "checks.x86_64-linux.gammaloop-nextest-binaries-vakint" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-test-binaries-vakint"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
     "packages.x86_64-linux.alphal00p-docs-cargo-artifacts" = [
       "packages.x86_64-linux.cargoArtifacts"
@@ -155,18 +149,6 @@
     "packages.x86_64-linux.crate-test-binaries-idenso" = [
       "packages.x86_64-linux.crate-test-dependencies-idenso"
     ];
-    "packages.x86_64-linux.crate-test-binaries-kurvst" = [
-      "packages.x86_64-linux.crate-test-dependencies-kurvst"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-linnest" = [
-      "packages.x86_64-linux.crate-test-dependencies-linnest"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-linnet" = [
-      "packages.x86_64-linux.crate-test-dependencies-linnet"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-linnet-py" = [
-      "packages.x86_64-linux.crate-test-dependencies-linnet-py"
-    ];
     "packages.x86_64-linux.crate-test-binaries-linnet-render-py" = [
       "packages.x86_64-linux.crate-test-dependencies-linnet-render-py"
     ];
@@ -193,9 +175,6 @@
     ];
     "packages.x86_64-linux.crate-test-binaries-three-dimensional-reps" = [
       "packages.x86_64-linux.crate-test-dependencies-three-dimensional-reps"
-    ];
-    "packages.x86_64-linux.crate-test-binaries-vakint" = [
-      "packages.x86_64-linux.crate-test-dependencies-vakint"
     ];
     "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-builder" = [
       "packages.x86_64-linux.cargoArtifacts"
@@ -509,14 +488,14 @@
     ];
     "packages.x86_64-linux.gammaloop" = [
       "checks.x86_64-linux.gammaloop-fmt"
-      "packages.x86_64-linux.gammaloopApiPackageArtifacts"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
+      "packages.x86_64-linux.linnest-wasm"
     ];
     "packages.x86_64-linux.gammaloop-python-module" = [
-      "packages.x86_64-linux.crate-test-dependencies-gammaloop-api"
+      "packages.x86_64-linux.dyndrv-ci-shared-units"
     ];
-    "packages.x86_64-linux.gammaloopApiPackageArtifacts" = [
-      "packages.x86_64-linux.cargoArtifacts"
-      "packages.x86_64-linux.crate-deps-gammaloop-workspace-hack"
+    "packages.x86_64-linux.linnest-wasm" = [
+      "packages.x86_64-linux.linnestWasmCargoArtifacts"
     ];
     "packages.x86_64-linux.nix-ci-check-alphal00p-docs" = [
       "packages.x86_64-linux.alphal00p-docs-cargo-artifacts"
@@ -631,10 +610,6 @@
     "packages.x86_64-linux.crate-test-binaries-gammaloop-tracing-filter-macros"
     "packages.x86_64-linux.crate-test-binaries-gammalooprs"
     "packages.x86_64-linux.crate-test-binaries-idenso"
-    "packages.x86_64-linux.crate-test-binaries-kurvst"
-    "packages.x86_64-linux.crate-test-binaries-linnest"
-    "packages.x86_64-linux.crate-test-binaries-linnet"
-    "packages.x86_64-linux.crate-test-binaries-linnet-py"
     "packages.x86_64-linux.crate-test-binaries-linnet-render-py"
     "packages.x86_64-linux.crate-test-binaries-spenso"
     "packages.x86_64-linux.crate-test-binaries-spenso-hep-lib"
@@ -644,7 +619,6 @@
     "packages.x86_64-linux.crate-test-binaries-symbolica-notation"
     "packages.x86_64-linux.crate-test-binaries-symbolica-utils"
     "packages.x86_64-linux.crate-test-binaries-three-dimensional-reps"
-    "packages.x86_64-linux.crate-test-binaries-vakint"
     "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-builder"
     "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-catalogs"
     "packages.x86_64-linux.crate-test-dependencies-alphal00p-docs-examples"
@@ -682,11 +656,13 @@
     "packages.x86_64-linux.crate-test-dependencies-symbolica-utils"
     "packages.x86_64-linux.crate-test-dependencies-three-dimensional-reps"
     "packages.x86_64-linux.crate-test-dependencies-vakint"
+    "packages.x86_64-linux.dyndrv-ci-shared-units"
     "packages.x86_64-linux.gammaloop"
     "packages.x86_64-linux.gammaloop-python-module"
     "packages.x86_64-linux.gammaloop-render-data"
     "packages.x86_64-linux.gammaloop-ufo-python-runtime"
-    "packages.x86_64-linux.gammaloopApiPackageArtifacts"
+    "packages.x86_64-linux.linnest-wasm"
+    "packages.x86_64-linux.linnestWasmCargoArtifacts"
     "packages.x86_64-linux.nix-ci-check-alphal00p-docs"
     "packages.x86_64-linux.nix-ci-check-gammaloop-doctest"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-browser"

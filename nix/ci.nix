@@ -243,9 +243,17 @@
     (builtins.filter (name: name != "integration") (map (group: group.name) groups))
     ++ map (index: "integration-${toString index}") integrationPartitions;
   nextestArchiveAttr = target: "checks.${system}.gammaloop-nextest-binaries-${target}";
+  useStaticCargoDyndrv = system == "x86_64-linux";
+  dyndrvSharedUnitsAttr = "packages.${system}.dyndrv-ci-shared-units";
+  dyndrvNextestGroupNames =
+    if useStaticCargoDyndrv
+    then ["linnet" "vakint"]
+    else [];
   nextestArchiveDependenciesFor = target:
-    ["packages.${system}.cargoArtifacts"]
-    ++ unique (map crateTestBinaryAttr nextestPackageGroups.${target});
+    if builtins.elem target dyndrvNextestGroupNames
+    then [dyndrvSharedUnitsAttr]
+    else ["packages.${system}.cargoArtifacts"]
+      ++ unique (map crateTestBinaryAttr nextestPackageGroups.${target});
   # The Hakari workspace-hack deps artifact is the root for the
   # Symbolica-containing cache DAG. Higher-level crate cache jobs reach it
   # through their Guppy-resolved workspace cache dependencies.
@@ -288,15 +296,17 @@
       })
       integrationPartitions))
     {
-      "packages.${system}.gammaloop" = [
-        gammaloopApiPackageArtifactsAttr
-        "checks.${system}.gammaloop-fmt"
-      ];
+      "packages.${system}.gammaloop" =
+        ["checks.${system}.gammaloop-fmt"]
+        ++ (if useStaticCargoDyndrv
+          then [dyndrvSharedUnitsAttr "packages.${system}.linnest-wasm"]
+          else [gammaloopApiPackageArtifactsAttr]);
       "checks.${system}.gammaloop" = ["packages.${system}.gammaloop"];
       "packages.${system}.default" = ["packages.${system}.gammaloop"];
-      "packages.${system}.gammaloop-python-module" = [
-        (crateTestDependencyAttr (workspaceTestComponentRepresentativeFor "gammaloop-api"))
-      ];
+      "packages.${system}.gammaloop-python-module" =
+        if useStaticCargoDyndrv
+        then [dyndrvSharedUnitsAttr]
+        else [ (crateTestDependencyAttr (workspaceTestComponentRepresentativeFor "gammaloop-api")) ];
       ${gammaloopApiPackageArtifactsAttr} = [(cratePackageAttr "gammaloop-api")];
       "packages.${system}.cargoArtifacts" = [workspaceHackCacheAttr];
       "packages.${system}.cargoCheckArtifacts" = ["packages.${system}.cargoArtifacts"];
@@ -460,6 +470,8 @@ in {
   inherit
     groups
     integrationPartitions
+    dyndrvNextestGroupNames
+    useStaticCargoDyndrv
     testFeatures
     ufoWheelTags
     workspaceDependencyClosureFor
@@ -471,7 +483,8 @@ in {
   publication = {
     local = onlyBuild;
     # The docs runner embeds flake metadata that differs in tracked-path previews.
-    sourceRevisionDependent = ["packages.${system}.nix-ci-check-alphal00p-docs"];
+    sourceRevisionDependent = ["packages.${system}.nix-ci-check-alphal00p-docs"]
+      ++ (if useStaticCargoDyndrv then [dyndrvSharedUnitsAttr] else []);
     producers = builtins.filter (job: !(builtins.elem job primaryChecks)) onlyBuild;
     github = [
       "packages.${system}.crane-ci-prebuild"

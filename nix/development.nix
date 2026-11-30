@@ -4,6 +4,7 @@
   workspace,
   workspaceRoot,
   injectWheelDataDirectory ? true,
+  preparedWheelArtifact ? null,
   spec ? let
     rawSpec = builtins.getEnv "GAMMALOOP_DEVELOP_SPEC";
   in
@@ -417,9 +418,10 @@ in
             wheelArgs
             // {
               pname = "${commonArgs.pname}-wheel";
-              cargoArtifacts = wheelDependencies;
+              cargoArtifacts = if preparedWheelArtifact == null then wheelDependencies else null;
               doInstallCargoArtifacts = false;
-              nativeBuildInputs = wheelArgs.nativeBuildInputs ++ [pkgs.maturin];
+              nativeBuildInputs = wheelArgs.nativeBuildInputs ++ [pkgs.maturin]
+                ++ lib.optional (preparedWheelArtifact != null) python.pkgs.wheel;
               buildPhaseCargoCommand = ''
                 project_root="$PWD"
                 export CARGO_TARGET_DIR="$project_root/target"
@@ -447,12 +449,23 @@ in
                 PY
                 ''}
                 cd ${lib.escapeShellArg pyprojectRoot}
+                ${if preparedWheelArtifact == null then ''
                 maturin build --locked --offline \
                   --profile ${lib.escapeShellArg profile} \
                   --interpreter ${python}/bin/python3 \
                   --out "$project_root/wheels" \
                   ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux "--compatibility linux --auditwheel skip"} \
                   ${lib.escapeShellArgs (featureArgs ++ args)}
+                '' else ''
+                  wheel_tree="$project_root/wheel-tree"
+                  mkdir -p "$wheel_tree" "$project_root/wheels"
+                  cp -RL ${lib.escapeShellArg pythonSource}/. "$wheel_tree/"
+                  install -D -m 0755 ${preparedWheelArtifact} "$wheel_tree/symbolica/core.abi3.so"
+                  maturin pep517 write-dist-info --locked --offline \
+                    --metadata-directory "$wheel_tree" --interpreter ${python}/bin/python3 \
+                    --compatibility linux --auditwheel skip
+                  wheel pack "$wheel_tree" --dest-dir "$project_root/wheels"
+                ''}
                 cd "$project_root"
               '';
               installPhaseCommand = ''

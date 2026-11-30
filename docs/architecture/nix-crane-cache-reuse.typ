@@ -49,6 +49,29 @@ feature, ABI or interpreter differences. The contributor guide owns the
 #link("../../CONTRIBUTING.typ#development-commands")[development commands] and
 #link("../../CONTRIBUTING.typ#native-python")[wheel installation and GC-root rules].
 
+== Static cargo-dyndrv qualification on x86_64 Linux
+
+The `dyndrv-ci-*` outputs exercise a second producer graph on stock Nix.
+`just ci-update` exports Cargo unit graphs and the pinned cargo-dyndrv
+compiler plans for the CLI, Python module, notebook host wheel and Nextest
+package contexts.
+The workspace graph check compares the regenerated JSON with the committed
+copy. Evaluation reads that copy directly. Each unit hashes its compiler plan,
+profile, features and dependency identities. Ordinary Nix derivations bind
+those plans to filtered source trees, compiler inputs and build-script
+outputs. Shared exact recipes map to the same derivation.
+
+The Nextest packager feeds the prebuilt executable inventory to the pinned
+Nextest archive command and stages the resulting archive for the existing
+licensed runtime launcher. The compiler derivations exchange immutable
+artifacts directly. Nextest still compresses the terminal distribution
+archive. The notebook host uses Maturin to write wheel metadata and packs
+the prepared native library with the Python package. The scheduled CLI,
+Python module, Linnet archive and Vakint archive use the static producers
+on x86_64 Linux. A revision-scoped job realizes their shared units before
+separate consumer jobs start. The other scheduled jobs use the existing
+Crane producers during qualification.
+
 == Current source boundaries and archive merges
 
 Crate-owned unit test modules and their fixtures belong to the owner test and

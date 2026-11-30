@@ -94,13 +94,21 @@ ci-checks-and-upload:
 ci-graph-check:
     nix build .#checks.$(nix eval --impure --raw --expr 'builtins.currentSystem').gammaloop-guppy-workspace-graph
 
-# Regenerate both committed CI definitions after changing workspace manifests or groups.
+# Regenerate committed CI definitions after changing workspace manifests or groups.
 ci-update:
     #!/usr/bin/env bash
     set -euo pipefail
-    graph=$(nix build --no-link --print-out-paths .#ci-workspace-graph-json)
+    ci_ref="${GAMMALOOP_CI_FLAKE_REF:-.}"
+    build_args=(--max-jobs 8 --cores 16 --no-link --print-out-paths)
+    graph=$(nix build "${build_args[@]}" "$ci_ref#ci-workspace-graph-json")
     cp "$graph" nix/ci-workspace-graph.json
-    configuration=$(nix build --no-link --print-out-paths .#nix-ci-config)
+    if [[ $(nix eval --impure --raw --expr builtins.currentSystem) == x86_64-linux ]]; then
+        dyndrv_graph=$(nix build "${build_args[@]}" "$ci_ref#dyndrv-ci-graph-json")
+        cp "$dyndrv_graph" nix/dyndrv-ci-graph.json
+    fi
+    # Local regeneration sees the updated Guppy graph. An explicit revision
+    # already contains the Guppy graph used for its scheduling configuration.
+    configuration=$(nix build "${build_args[@]}" "$ci_ref#nix-ci-config")
     cp "$configuration" nix-ci.nix
 
 # Pin a compatible application revision for per-crate compiler-state reuse.

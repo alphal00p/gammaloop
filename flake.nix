@@ -131,8 +131,8 @@
         inherit pkgs craneLib workspace;
         workspaceRoot = ./.;
       };
-      notebookHost = import ./nix/development.nix {
-        inherit pkgs craneLib workspace;
+      notebookHostFor = preparedWheelArtifact: import ./nix/development.nix {
+        inherit pkgs craneLib workspace preparedWheelArtifact;
         workspaceRoot = ./.;
         injectWheelDataDirectory = false;
         spec = {
@@ -140,6 +140,7 @@
           profile = "ci-optim";
         };
       };
+      notebookHost = notebookHostFor null;
       developmentTools = import ./nix/development-tools.nix {inherit pkgs;};
       developmentDispatchPython = pkgs.python313.withPackages (ps: [ps.tomli-w]);
       developmentDispatchTools = [
@@ -415,8 +416,21 @@
           "nix-ci-passed" = nixCiPassed;
         }
         // lib.optionalAttrs (system == "x86_64-linux") {
+          "dyndrv-ci-gammaloop" = workspace.dyndrvCiCli;
+          "dyndrv-ci-gammaloop-python-module" = workspace.dyndrvCiPythonModule;
+          "dyndrv-ci-notebook-host-wheel" = (notebookHostFor workspace.dyndrvCiNotebookLibrary).wheel;
+          "dyndrv-ci-graph-json" = workspace.dyndrvCiGraphJson;
+          "dyndrv-ci-shared-units" = workspace.dyndrvCiSharedUnits;
+          "dyndrv-ci-linnet-test-binaries" = workspace.dyndrvCiTestBinaries.linnet;
+          "dyndrv-ci-vakint-test-binaries" = workspace.dyndrvCiTestBinaries.vakint;
+          "dyndrv-ci-run-nextest-linnet" = workspace.dyndrvCiNextestRunners.linnet;
+          "dyndrv-ci-run-nextest-vakint" = workspace.dyndrvCiNextestRunners.vakint;
           "gammaloop-os-mass-reference-runtime" = osMassReferenceLauncher;
         }
+        // lib.optionalAttrs (system == "x86_64-linux") (
+          lib.mapAttrs' (group: value: lib.nameValuePair "dyndrv-ci-nextest-binaries-${group}" value.archives) workspace.dyndrvNextestGroups
+          // lib.mapAttrs' (group: value: lib.nameValuePair "dyndrv-ci-nextest-${group}" value.runner) workspace.dyndrvNextestGroups
+        )
         // cranePackageDependencyOutputs
         // cranePackageOutputs
         // craneTestDependencyOutputs
