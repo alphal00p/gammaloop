@@ -4238,7 +4238,7 @@ dependencies = [
 [[package]]
 name = "rustred"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/rustred?rev=727c73d6f45346586ac16b74c30d959ef298483f#727c73d6f45346586ac16b74c30d959ef298483f"
+source = "git+https://github.com/alphal00p/rustred?rev=f4f6ac60ca214b87eec631dc708f0d18a555fed7#f4f6ac60ca214b87eec631dc708f0d18a555fed7"
 dependencies = [
  "bincode",
  "blake3",
@@ -4259,7 +4259,7 @@ dependencies = [
 [[package]]
 name = "rustred-app"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/rustred?rev=727c73d6f45346586ac16b74c30d959ef298483f#727c73d6f45346586ac16b74c30d959ef298483f"
+source = "git+https://github.com/alphal00p/rustred?rev=f4f6ac60ca214b87eec631dc708f0d18a555fed7#f4f6ac60ca214b87eec631dc708f0d18a555fed7"
 dependencies = [
  "bincode",
  "blake3",
@@ -4275,7 +4275,7 @@ dependencies = [
 [[package]]
 name = "rustred-campaign-contract"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/rustred?rev=727c73d6f45346586ac16b74c30d959ef298483f#727c73d6f45346586ac16b74c30d959ef298483f"
+source = "git+https://github.com/alphal00p/rustred?rev=f4f6ac60ca214b87eec631dc708f0d18a555fed7#f4f6ac60ca214b87eec631dc708f0d18a555fed7"
 dependencies = [
  "blake3",
  "serde",
@@ -4285,12 +4285,12 @@ dependencies = [
 [[package]]
 name = "rustred-order"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/rustred?rev=727c73d6f45346586ac16b74c30d959ef298483f#727c73d6f45346586ac16b74c30d959ef298483f"
+source = "git+https://github.com/alphal00p/rustred?rev=f4f6ac60ca214b87eec631dc708f0d18a555fed7#f4f6ac60ca214b87eec631dc708f0d18a555fed7"
 
 [[package]]
 name = "rustred-topology"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/rustred?rev=727c73d6f45346586ac16b74c30d959ef298483f#727c73d6f45346586ac16b74c30d959ef298483f"
+source = "git+https://github.com/alphal00p/rustred?rev=f4f6ac60ca214b87eec631dc708f0d18a555fed7#f4f6ac60ca214b87eec631dc708f0d18a555fed7"
 dependencies = [
  "graphica",
  "serde",
