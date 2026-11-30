@@ -5063,7 +5063,7 @@ class TensorExpression(Expression):
         >>> gamma.shape[:2]
         (4, 4)
         """
-    def simplify_algebra(self, *, gamma: builtins.bool = True, color: builtins.bool = True, epsilon: builtins.bool = False, contract: typing.Literal['fully', 'minimal', 'dots', 'selected', 'none'] = "fully", representations: typing.Optional[typing.Sequence[Representation | RepresentationName]] = None, collect_coefficients: builtins.bool = True, gamma_output: typing.Optional[typing.Literal['reduced', 'chains']] = None, gamma_ordering: typing.Optional[typing.Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: typing.Optional[builtins.bool] = None, gamma0: typing.Optional[builtins.bool] = None, gamma_conjugate: typing.Optional[builtins.bool] = None, gamma_expand_three_gamma_epsilon: typing.Optional[builtins.bool] = None, color_evaluate_traces: typing.Optional[builtins.bool] = None, color_expand_fierz: typing.Optional[builtins.bool] = None, color_substitute_cof_dimension_invariants: typing.Optional[builtins.bool] = None, max_steps_per_domain: typing.Optional[builtins.int] = None) -> TensorExpression:
+    def simplify_algebra(self, *, gamma: builtins.bool = True, color: builtins.bool = True, epsilon: builtins.bool = False, contract: typing.Literal['fully', 'minimal', 'dots', 'selected', 'none'] = "fully", representations: typing.Optional[typing.Sequence[Representation | RepresentationName]] = None, collect_coefficients: builtins.bool = True, gamma_output: typing.Optional[typing.Literal['reduced', 'chains']] = None, gamma_ordering: typing.Optional[typing.Literal['repeated_pairs', 'canonical']] = None, gamma_evaluate_traces: typing.Optional[builtins.bool] = None, gamma0: typing.Optional[builtins.bool] = None, gamma_conjugate: typing.Optional[builtins.bool] = None, gamma_expand_three_gamma_epsilon: typing.Optional[builtins.bool] = None, gamma_scheme: typing.Optional[typing.Literal['four_dimensional', 'anticommuting_gamma5_pairs']] = None, color_evaluate_traces: typing.Optional[builtins.bool] = None, color_expand_fierz: typing.Optional[builtins.bool] = None, color_substitute_cof_dimension_invariants: typing.Optional[builtins.bool] = None, max_steps_per_domain: typing.Optional[builtins.int] = None) -> TensorExpression:
         r"""
         Reduce enabled tensor identities and their required index contractions.
 
@@ -5144,6 +5144,14 @@ class TensorExpression(Expression):
             With reduced output, expand three compatible four-dimensional gammas
             in a gamma5/epsilon basis; defaults to False. This can introduce sums
             and epsilon tensors, but does not enable epsilon identities.
+        gamma_scheme : {"four_dimensional", "anticommuting_gamma5_pairs"}, optional
+            Dimensional scheme of gamma5; defaults to "four_dimensional", where
+            gamma5 anticommutes only with gammas of dimension 4, so a trace whose
+            two gamma5 are separated on both sides by gammas of another dimension
+            stays unevaluated. "anticommuting_gamma5_pairs" lets gamma5 anticommute
+            with gammas of any Lorentz dimension before a pair in a trace cancels:
+            naive dimensional regularization for traces with an even number of
+            gamma5.
         color_evaluate_traces : bool, optional
             Evaluate supported closed color traces; defaults to True. False retains
             unevaluated traces, but enabled Fierz identities may still join or change

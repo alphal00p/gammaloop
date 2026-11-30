@@ -272,7 +272,16 @@ for variant, lorentz, local_coupling in [
                 for label, projector in probes:
                     trace = (
                         TensorExpression((numerator * projector).expand())
-                        .simplify_algebra(gamma=True, epsilon=True)
+                        # FeynCalc's reference anticommutes gamma5 in D dimensions.
+                        .simplify_algebra(
+                            gamma=True,
+                            epsilon=True,
+                            gamma_scheme=(
+                                "anticommuting_gamma5_pairs"
+                                if variant == "Pseudoscalar"
+                                else "four_dimensional"
+                            ),
+                        )
                         .contract(collect_chains=False, collect_traces=False)
                         .expand()
                         .to_dots()

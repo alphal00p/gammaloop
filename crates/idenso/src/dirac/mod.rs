@@ -635,6 +635,6 @@ pub fn id_atom(i: impl Into<Atom>, j: impl Into<Atom>) -> Atom {
 mod macros;
 mod simplify;
 pub(crate) use simplify::DiracSimplifier;
-pub use simplify::{GammaChainOrdering, GammaOutput, GammaSimplifySettings};
+pub use simplify::{GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings};
 #[cfg(test)]
 mod test;
