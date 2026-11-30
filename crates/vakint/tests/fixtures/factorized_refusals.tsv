@@ -98,6 +98,7 @@ refusal	Evaluation	no massive line: a massless vacuum integral is scaleless
 refusal	Evaluation	outside the vacuum scope (metrics and momenta with open indices) after idenso: <>
 refusal	Evaluation	port <>: only Lorentz ports mink(D, index) are in the vacuum scope
 refusal	Evaluation	result check: <> in the value of <>
+refusal	Evaluation	spectators with one massive line among massless ones (the massive closure back end): not supported
 refusal	Evaluation	streamed contraction, before piece <> of <>: <>
 refusal	Evaluation	streamed contraction: <>
 refusal	Evaluation	the contraction left tensor notation: <>

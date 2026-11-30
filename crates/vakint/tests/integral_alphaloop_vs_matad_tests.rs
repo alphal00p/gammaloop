@@ -307,6 +307,134 @@ fn test_integrate_3l_rank_4_with_mode(mode: ThreeLoopPeerMode) {
     );
 }
 
+/// The massive tetrahedron of a forest node whose three lines in series were
+/// merged into one line of power three, with a rank-four numerator built
+/// from its terms (two external vectors). Its finite part was once reported
+/// to differ between RustRed and MATAD; the three backends agree at every
+/// order, the finite one included.
+const TETRAHEDRON_WITH_MERGED_SERIES_LINES: &str = "(
+          (k(3,11)-k(2,11))*p(1,11)*(k(3,22)-k(2,22))*p(2,22)*k(1,33)*k(1,33)
+        + k(1,11)*p(1,11)*k(1,22)*k(2,22)*k(2,33)*p(2,33)
+     )
+    *topo(\
+         prop(1,edge(1,2),k(1),muvsq,1)\
+        *prop(2,edge(2,3),k(2),muvsq,1)\
+        *prop(3,edge(3,1),k(3),muvsq,3)\
+        *prop(4,edge(1,4),k(3)-k(1),muvsq,1)\
+        *prop(5,edge(2,4),k(1)-k(2),muvsq,1)\
+        *prop(6,edge(3,4),k(2)-k(3),muvsq,1)\
+    )";
+
+fn tetrahedron_reference_point() -> (
+    HashMap<String, symbolica::domains::float::Float>,
+    HashMap<usize, vakint::Momentum>,
+) {
+    (
+        test_utils::params_at_reference_point(
+            &[("muvsq".into(), 1.0), ("mursq".into(), 2.0)]
+                .iter()
+                .cloned()
+                .collect(),
+            N_DIGITS_ANLYTICAL_EVALUATION,
+        ),
+        test_utils::externals_at_reference_point(
+            &(1..=2)
+                .map(|i| {
+                    (
+                        i,
+                        (
+                            0.17 * ((i + 1) as f64),
+                            0.4 * ((i + 2) as f64),
+                            0.3 * ((i + 3) as f64),
+                            0.12 * ((i + 4) as f64),
+                        ),
+                    )
+                })
+                .collect(),
+            N_DIGITS_ANLYTICAL_EVALUATION,
+        ),
+    )
+}
+
+#[test]
+fn rustred_numerical_parity_3l_tetrahedron_with_merged_series_lines() {
+    let (params, externals) = tetrahedron_reference_point();
+    compare_three_loop_peers(
+        ThreeLoopPeerMode::RustRedNumericalParity,
+        VakintSettings {
+            run_time_decimal_precision: N_DIGITS_ANLYTICAL_EVALUATION,
+            number_of_terms_in_epsilon_expansion: 4,
+            ..VakintSettings::default()
+        },
+        TensorPrepass::FeynKit,
+        vakint_parse!(TETRAHEDRON_WITH_MERGED_SERIES_LINES)
+            .unwrap()
+            .as_view(),
+        params,
+        externals,
+        COMPARISON_REL_THRESHOLD,
+        MAX_PULL,
+        true,
+    );
+}
+
+/// A finite order that changed with the requested depth would be a
+/// truncation defect: RustRed's orders through eps^0 must not move when one
+/// more order is requested.
+#[test]
+fn rustred_finite_order_of_the_tetrahedron_does_not_depend_on_the_requested_depth() {
+    let vakint = Vakint::new().unwrap();
+    let input = vakint_parse!(TETRAHEDRON_WITH_MERGED_SERIES_LINES).unwrap();
+    let (params, externals) = tetrahedron_reference_point();
+    let orders = |terms: i64| {
+        let settings = VakintSettings {
+            run_time_decimal_precision: N_DIGITS_ANLYTICAL_EVALUATION,
+            number_of_terms_in_epsilon_expansion: terms,
+            ..test_utils::rustred_support::rustred_only(
+                vakint::RustRedMasterMode::Numerical,
+                "/this/path/must/not/be/invoked/by/rustred",
+            )
+        };
+        let value = vakint.evaluate(&settings, input.as_view()).unwrap();
+        vakint
+            .numerical_evaluation(
+                &settings,
+                value.as_view(),
+                &params,
+                &HashMap::default(),
+                Some(&externals),
+            )
+            .unwrap()
+            .0
+            .get_epsilon_coefficients()
+    };
+    let requested = orders(4);
+    let deeper = orders(5);
+    assert_eq!(
+        requested
+            .iter()
+            .map(|(power, _)| *power)
+            .collect::<Vec<_>>(),
+        vec![-2, -1, 0],
+        "the integral starts at eps^-2 and four terms reach eps^0"
+    );
+    for (power, value) in &requested {
+        let (_, deeper_value) = deeper
+            .iter()
+            .find(|(deeper_power, _)| deeper_power == power)
+            .unwrap_or_else(|| panic!("eps^{power} missing at the larger depth"));
+        use symbolica::domains::float::{Float, Real};
+        let difference = (value.re.clone() - deeper_value.re.clone()).norm()
+            + (value.im.clone() - deeper_value.im.clone()).norm();
+        let scale = value.re.norm() + value.im.norm();
+        let threshold = Float::with_val(scale.prec(), COMPARISON_REL_THRESHOLD);
+        assert!(
+            difference <= threshold * scale,
+            "eps^{power}: {value} at four terms, {deeper_value} at five"
+        );
+    }
+}
+
 #[test_log::test]
 fn test_integrate_3l_rank_4_different_scales() {
     test_integrate_3l_rank_4_different_scales_with_mode(ThreeLoopPeerMode::Legacy);

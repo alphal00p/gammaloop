@@ -1122,7 +1122,7 @@ fn after() { let _ = symbol!("witness::kept_b"); }
     /// as that constructor). A site missing here, a count that differs and an
     /// entry no site matches all fail.
     #[rustfmt::skip]
-    const REVIEWED_SITES: [(&str, &str, &str, usize, &str); 178] = [
+    const REVIEWED_SITES: [(&str, &str, &str, usize, &str); 179] = [
         ("display.rs", "NamespacedSymbol::parse", "&self.name", 1, "data"),
         ("display.rs", "NamespacedSymbol::parse", "full_name", 1, "data"),
         ("display.rs", "SymbolBuilder::new", "NamespacedSymbol::parse(&self.name)", 1, "data"),
@@ -1216,7 +1216,8 @@ fn after() { let _ = symbol!("witness::kept_b"); }
         ("p_integral/factorized/graph.rs", "vk_symbol!", "&settings.epsilon_symbol", 1, "settings"),
         ("p_integral/factorized/graph.rs", "vk_symbol!", "settings.epsilon_symbol.as_str()", 1, "settings"),
         ("p_integral/factorized/text.rs", "vk_parse!", "text", 1, "caller"),
-        ("p_integral/factorized/vacuum.rs", "vk_symbol!", "&settings.epsilon_symbol", 4, "settings"),
+        ("p_integral/factorized/vacuum.rs", "vk_symbol!", "&settings.epsilon_symbol", 5, "settings"),
+        ("p_integral/factorized/vacuum/expanded.rs", "vk_symbol!", "&settings.epsilon_symbol", 3, "settings"),
         ("p_integral/finalize.rs", "vk_parse!", "&format!( \"(𝑖*𝜋^(2-({eps}))*Gamma(1+{eps})*Gamma(1-{eps})^2/Gamma(2-2*{eps}))^{l}\\ *exp(-logQ2mu-log_mu_sq)^({eps}*{l})\", eps = settings.epsilon_symbol )", 1, "settings"),
         ("p_integral/finalize.rs", "vk_symbol!", "&settings.epsilon_symbol", 2, "settings"),
         ("p_integral/finalize.rs", "vk_symbol!", "&settings.mu_r_sq_symbol", 1, "settings"),

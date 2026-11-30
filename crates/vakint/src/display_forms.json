@@ -1282,6 +1282,14 @@
   {
    "name": "vakint::cr_x",
    "reason": "test"
+   },
+   {
+   "name": "vakint::vacuum_index",
+   "reason": "the vacuum entry's dummy Lorentz index of a loop momentum taken out of a spectator (vakint::vacuum_index(n)); with spectators Opaque it can remain, summed, inside a returned open word: a dummy for the caller"
+  },
+  {
+   "name": "vakint::vacuum_spectator",
+   "reason": "the vacuum entry's opaque alias of an object with a Minkowski slot of another dimension (vakint::vacuum_spectator(n)); restored after the integration, never in a returned value"
   }
  ]
 }
