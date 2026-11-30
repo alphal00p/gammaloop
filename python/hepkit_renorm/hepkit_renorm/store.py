@@ -219,7 +219,7 @@ dimensions of orders ``>= 2``). Every dimension must be at least 6 (at ``D = 4``
 at least 8 (a class with four hatted vector objects needs four hatted dimensions to separate its hatted structures)."""
 
 _FORMS = ("b", "e")
-_HERMITIAN = ("self", "pair")
+_HERMITIAN = ("self", "pair", "complex")
 _PROJECTED_HEADS = frozenset(h.get_name() for h in (tn.gbar, tn.ghat, tn.gammabar, tn.gammahat, tn.eps))
 _FULL_HEADS = (tn.g, tn.gamma, tn.sp, tn.p)
 _NO_CLASS_LEG = ("antighost", "auxiliary")
@@ -299,10 +299,11 @@ class BasisRecord:
     ``ghost_number``: the ghost number of every leg class of the definition; ``form``: ``"b"`` (barred
     representative of a four-dimensional element: no hatted object, every Lorentz index barred) or ``"e"`` (hatted
     element: every monomial contains a hatted object), checked against the definition on construction;
-    ``hermitian``: the hermiticity kind of the class, which fixes how the flavour components relate to those of the
-    conjugate class: ``"self"`` (one hermitian matrix of flavour components) or ``"pair"`` (the two hermitian
-    combinations of a class and its conjugate class, every component its own coefficient); whether a coefficient is
-    real or complex is not part of the record; ``sterile``: the fermion leg that is the sterile component (ghost number
+    ``hermitian``: the hermiticity kind, as ``hermiticity`` of :class:`hepkit_renorm.bases.AllOrderElement`, which
+    fixes the flavour components and the coefficient type: ``"self"`` (ghost number 0, a self-conjugate class: one
+    hermitian matrix of components, ``i <= j``), ``"pair"`` (ghost number 0, a class and its conjugate class: the two
+    hermitian combinations, real coefficients, all ``i, j``) or ``"complex"`` (ghost number not 0: complex
+    coefficients, all ``i, j``); checked against the ghost number and the leg classes; ``sterile``: the fermion leg that is the sterile component (ghost number
     1 only), or ``None``; ``flavour_legs``: the fields of the legs that carry an open flavour index, in the order of
     the flavour component indices. :meth:`check_fields` checks the ghost number, the sterile leg and the flavour legs
     against the definition's leg classes. :attr:`digest` (12 hexadecimal digits of the sha256 of ``definition``) is
@@ -328,6 +329,11 @@ class BasisRecord:
             raise ValueError(f"basis element {self.name!r}: the ghost number is an integer, got {self.ghost_number!r}")
         if self.form not in _FORMS:
             raise ValueError(f"basis element {self.name!r}: form is one of {_FORMS}, got {self.form!r}")
+        if (self.hermitian == "complex") != (self.ghost_number != 0):
+            raise ValueError(
+                f"basis element {self.name!r}: hermiticity 'complex' is the kind of every element of ghost number not "
+                f"0 and of no other, got {self.hermitian!r} at ghost number {self.ghost_number}"
+            )
         form = _form_of(parsed)
         if form != self.form:
             what = "neither barred nor hatted" if form is None else f"of form {form!r}"
@@ -375,8 +381,9 @@ class BasisRecord:
     def check_fields(self, fields: FieldTable) -> None:
         """The record against ``fields`` and its own definition: every field it names (sterile leg, flavour legs,
         fields of the definition) is in ``fields``; the definition is not zero; every leg class of the definition has
-        the record's ghost number; the sterile leg is a fermion leg of every leg class, at ghost number 1 only; the
-        flavour legs are legs with a flavour index of every leg class (a sub-multiset)."""
+        the record's ghost number; ``"self"`` only on self-conjugate leg classes, ``"pair"`` only on others; the sterile
+        leg is a fermion leg of every leg class, at ghost number 1 only; the flavour legs are legs with a flavour
+        index of every leg class (a sub-multiset)."""
         named = ([self.sterile] if self.sterile is not None else []) + list(self.flavour_legs)
         unknown = [x for x in named if x not in fields]
         if unknown:
@@ -397,6 +404,13 @@ class BasisRecord:
                     f"basis element {self.name!r}: ghost number {self.ghost_number}, but its leg class {cls} has "
                     f"ghost number {ghost}"
                 )
+            if self.hermitian != "complex":
+                self_conjugate = sorted(fields[x].conjugate for x in cls) == sorted(cls)
+                if self_conjugate != (self.hermitian == "self"):
+                    raise ValueError(
+                        f"basis element {self.name!r}: hermiticity {self.hermitian!r}, but its leg class {cls} is "
+                        f"{'' if self_conjugate else 'not '}self-conjugate"
+                    )
         if self.sterile is not None:
             if self.ghost_number != 1:
                 raise ValueError(f"basis element {self.name!r}: a sterile leg exists only at ghost number 1")

@@ -189,7 +189,8 @@ def test_basis_records(sm, gluon_basis):
         dict(name="G G_b1"),
         dict(form="d"),
         dict(hermitian="yes"),
-        dict(hermitian="none"),  # the kind is "self" or "pair"; complexity is not a hermiticity kind
+        dict(hermitian="none"),  # the kinds are those of bases.AllOrderElement.hermiticity
+        dict(hermitian="complex"),  # the kind of every element of ghost number not 0, and of no other
         dict(ghost_number=True),
         dict(ghost_number=0.0),
         dict(sterile=""),
@@ -225,7 +226,7 @@ def test_record_fields_are_those_of_the_definition(sm, sm3, gluon_basis):
     """Ghost number, sterile leg and flavour legs are checked against the definition's leg classes."""
     element = breaking_basis(sm3, classes=[("gh_G", "Q", "Qbar")]).elements[0].functional
     sterile = BasisRecord.from_functional(
-        "gh_G_Q~s_Qbar_b1", element, 1, "b", "pair", sterile="Q", flavour_legs=["Q", "Qbar"]
+        "gh_G_Q~s_Qbar_b1", element, 1, "b", "complex", sterile="Q", flavour_legs=["Q", "Qbar"]
     )
     assert sterile.flavour_legs == ("Q", "Qbar")
     assert BasisRecord.from_dict(json.loads(json.dumps(sterile.to_dict()))) == sterile
@@ -235,13 +236,13 @@ def test_record_fields_are_those_of_the_definition(sm, sm3, gluon_basis):
     fresh = OrderStore(sm3.fields)  # the same definition under another name would be refused for that alone
     bad = [
         (fresh, BasisRecord.from_functional("gh_b", element, 0, "b", "pair"), "ghost number"),
-        (fresh, BasisRecord.from_functional("gh_b", element, 2, "b", "pair"), "ghost number"),
-        (fresh, BasisRecord.from_functional("gh_b", element, 1, "b", "pair", sterile="gh_G"), "not a fermion"),
-        (fresh, BasisRecord.from_functional("gh_b", element, 1, "b", "pair", sterile="L"), "not a leg"),
-        (fresh, BasisRecord.from_functional("gh_b", element, 1, "b", "pair", flavour_legs=["L"]), "not legs"),
-        (fresh, BasisRecord.from_functional("gh_b", element, 1, "b", "pair", flavour_legs=["Q", "Q"]), "not legs"),
-        (fresh, BasisRecord.from_functional("gh_b", element, 1, "b", "pair", flavour_legs=["gh_G"]), "flavour"),
-        (OrderStore(sm.fields), BasisRecord("G_G_b9", gluon.definition, 7, "b", "self"), "ghost number"),
+        (fresh, BasisRecord.from_functional("gh_b", element, 2, "b", "complex"), "ghost number"),
+        (fresh, BasisRecord.from_functional("gh_b", element, 1, "b", "complex", sterile="gh_G"), "not a fermion"),
+        (fresh, BasisRecord.from_functional("gh_b", element, 1, "b", "complex", sterile="L"), "not a leg"),
+        (fresh, BasisRecord.from_functional("gh_b", element, 1, "b", "complex", flavour_legs=["L"]), "not legs"),
+        (fresh, BasisRecord.from_functional("gh_b", element, 1, "b", "complex", flavour_legs=["Q", "Q"]), "not legs"),
+        (fresh, BasisRecord.from_functional("gh_b", element, 1, "b", "complex", flavour_legs=["gh_G"]), "flavour"),
+        (OrderStore(sm.fields), BasisRecord("G_G_b9", gluon.definition, 7, "b", "complex"), "ghost number"),
         (OrderStore(sm.fields), BasisRecord("G_G_b9", gluon.definition, 0, "b", "self", sterile="Q"), "ghost number"),
         (OrderStore(sm.fields), BasisRecord("G_G_b9", gluon.definition, 0, "b", "self", flavour_legs=["G"]), "flav"),
     ]
@@ -249,6 +250,18 @@ def test_record_fields_are_those_of_the_definition(sm, sm3, gluon_basis):
         with pytest.raises(ValueError, match=match):
             target.add_basis(record)
     assert list(store.basis) == [sterile.name]
+    # the hermiticity kind: "complex" iff the ghost number is not 0; "self" iff the classes are self-conjugate
+    with pytest.raises(ValueError, match="complex"):
+        BasisRecord.from_functional("gh_c", element, 1, "b", "pair")
+    pair_element = counterterm_basis(sm, classes=[("gh_W", "H", "src_H")]).elements[0].functional
+    pair = BasisRecord.from_functional("gh_W_H_src_H_b1", pair_element, 0, "b", "pair")
+    OrderStore(sm.fields).add_basis(pair)
+    for record in [
+        BasisRecord.from_functional("gh_W_H_src_H_b1", pair_element, 0, "b", "self"),
+        BasisRecord("G_G_b9", gluon.definition, 0, "b", "pair"),
+    ]:
+        with pytest.raises(ValueError, match="self-conjugate"):
+            OrderStore(sm.fields).add_basis(record)
 
 
 def test_store_basis_refusals(sm, gluon_basis):
@@ -368,7 +381,7 @@ def test_wrong_decomposition_fails(sm, one_family, gluon_basis, three_gluon, mon
     monkeypatch.undo()
     # a record handed in that contradicts its definition is refused (not only those of a store)
     some = sorted(coords[key])[0]
-    lying = BasisRecord(some, basis[some].definition, 7, basis[some].form, "self")
+    lying = BasisRecord(some, basis[some].definition, 7, basis[some].form, "complex")
     with pytest.raises(ValueError, match="ghost number"):
         entry.check_decomposition(sm, {**basis, some: lying})
 
