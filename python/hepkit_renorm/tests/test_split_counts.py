@@ -88,9 +88,12 @@ def test_four_dimensional_counts_equal_the_package_counts(sm, ghost_number, coun
 
 @pytest.mark.parametrize("ghost_number", [0, 1])
 def test_split_counts_are_stable_in_the_hatted_rank(ghost_number, counts_one_family):
-    """Gate (i): ``r = 4`` and ``r = 5`` give the same split counts on every class and sterile variant; the
-    totals (109 + 100 at ghost number 0, 353 + 484 + 110 sterile at ghost number 1 in ``general/m_basis.md``) are
-    those of the ``r = 5`` count."""
+    """Gate (i): ``r = 4`` and ``r = 5`` give the same split counts on every class and sterile variant, and so the
+    same totals. Over the classes of ``leg_classes(physical=False)`` these are 109 + 100 at ghost number 0 and
+    353 + 484 + 110 sterile at ghost number 1 (``general/m_basis.md``); the all-order basis has 487 hatted ghost-1
+    elements, because three ghost-1 classes have only a hatted structure and are not leg classes
+    (``test_bases_complete.py::test_classes_with_only_hatted_structures_are_covered``). The totals are pinned by the
+    golden manifest of ``test_bases_complete.py``, not typed here."""
     tot4, per4 = counts_one_family[(ghost_number, 4)]
     tot5, per5 = counts_one_family[(ghost_number, 5)]
     assert per4 == per5
