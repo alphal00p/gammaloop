@@ -258,14 +258,9 @@ For KKS, use `sp.kks_trace(spin, *factors, reading_point=i)` on the ordered matr
 Index zero selects the first factor supplied, index one the second, and so on.
 Choose the reading point while the fermion line still has an orientation and a
 known vertex order. Calling `sp.trace` first identifies cyclic rotations.
-If a diagram calls for an average of two admissible readings, evaluate the
-two positions on the same oriented input:
-
-```python
-first = sp.kks_trace(spin, *factors, reading_point=incoming_position)
-second = sp.kks_trace(spin, *factors, reading_point=outgoing_position)
-average = (first + second) / 2
-```
+If a diagram prescribes two equally weighted readings, call `sp.kks_trace`
+twice on the same ordered factors, once at each admissible position. Combine
+the two results as `(first + second) / 2`.
 
 Trace collection and evaluation are separate requests:
 
