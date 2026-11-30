@@ -54,8 +54,10 @@ def _q(x) -> Expression:
 def setup(sm):
     brst = BRST(sm)
     action = brst.action
-    props = {p.fields: GraphPropagator.from_rule(p, {sm.gauge_fixing.xi: Expression.num(1)})
-             for p in rules.propagators(action, sm)}
+    props = {
+        p.fields: GraphPropagator.from_rule(p, {sm.gauge_fixing.xi: Expression.num(1)})
+        for p in rules.propagators(action, sm)
+    }
     return rules.tree_rules(action, sm), rules.tree_rules(brst.breaking, sm), props
 
 
@@ -114,7 +116,7 @@ def test_embedded_samples_keep_tree_values(sm, setup):
 def test_laurent_operators(field):
     one = np.array([1, 2], dtype=np.int64)
     lau = Laurent(2, field, 2, {(0, 2): one, (1, 2): 3 * one, (2, 2): 5 * one, (1, 1): 7 * one})
-    assert set(lau.K()) == {2, 1} and np.array_equal(lau.K()[1], 3 * one)      # eta/eps^2 -> 1/eps
+    assert set(lau.K()) == {2, 1} and np.array_equal(lau.K()[1], 3 * one)  # eta/eps^2 -> 1/eps
     assert np.array_equal(lau.K()[2], one)
     assert set(lau.Kf()) == {(0, 2), (1, 2), (2, 2), (1, 1)}
     ke = lau.Ke()
@@ -140,28 +142,48 @@ def _toolkit_cases(sm, setup):
             val = tn.gamma(lb, sbar, se)
         else:
             val = tn.gammabar(lb, sbar, tn.spin(7)) * tn.PL(tn.spin(7), se)
-        return GraphVertex(legs, val, (ends[0], ends[2], ends[1]))       # ends given as (B, E, Ebar)
+        return GraphVertex(legs, val, (ends[0], ends[2], ends[1]))  # ends given as (B, E, Ebar)
 
     def rec(fields, verts, props_):
         return GraphRecord(tuple(standard_legs(sm.fields, fields)), tuple(verts), tuple(props_))
 
     out = {}
-    for name, kind, photon in (("qed_self_energy", "vec", pB), ("chiral_self_energy", "chi", pB),
-                               ("qed_self_energy_massive_photon", "vec", mB),
-                               ("qed_self_energy_squared_massive_photon", "vec", mB2)):
-        out[name] = rec(["Ebar", "E"], [vertex(kind, [Pe(1, 0), E(1), Pe(0, 1)]),
-                                        vertex(kind, [Pe(1, 1), Pe(0, 0), E(0)])], [pE, photon])
+    for name, kind, photon in (
+        ("qed_self_energy", "vec", pB),
+        ("chiral_self_energy", "chi", pB),
+        ("qed_self_energy_massive_photon", "vec", mB),
+        ("qed_self_energy_squared_massive_photon", "vec", mB2),
+    ):
+        out[name] = rec(
+            ["Ebar", "E"],
+            [vertex(kind, [Pe(1, 0), E(1), Pe(0, 1)]), vertex(kind, [Pe(1, 1), Pe(0, 0), E(0)])],
+            [pE, photon],
+        )
     for name, kind in (("qed_vacuum_polarisation", "vec"), ("chiral_vacuum_polarisation", "chi")):
-        out[name] = rec(["B", "B"], [vertex(kind, [E(0), Pe(0, 0), Pe(1, 1)]), vertex(kind, [E(1), Pe(1, 0), Pe(0, 1)])],
-                        [pE, pE])
+        out[name] = rec(
+            ["B", "B"], [vertex(kind, [E(0), Pe(0, 0), Pe(1, 1)]), vertex(kind, [E(1), Pe(1, 0), Pe(0, 1)])], [pE, pE]
+        )
     for name, kind in (("qed_vertex", "vec"), ("chiral_vertex", "chi")):
-        out[name] = rec(["B", "Ebar", "E"], [vertex(kind, [Pe(2, 0), E(2), Pe(0, 1)]),
-                                             vertex(kind, [E(0), Pe(0, 0), Pe(1, 1)]),
-                                             vertex(kind, [Pe(2, 1), Pe(1, 0), E(1)])], [pE, pE, pB])
+        out[name] = rec(
+            ["B", "Ebar", "E"],
+            [
+                vertex(kind, [Pe(2, 0), E(2), Pe(0, 1)]),
+                vertex(kind, [E(0), Pe(0, 0), Pe(1, 1)]),
+                vertex(kind, [Pe(2, 1), Pe(1, 0), E(1)]),
+            ],
+            [pE, pE, pB],
+        )
     for name, kind in (("qed_box", "vec"), ("chiral_box", "chi")):
-        out[name] = rec(["B"] * 4, [vertex(kind, [E(0), Pe(0, 0), Pe(1, 1)]), vertex(kind, [E(1), Pe(1, 0), Pe(2, 1)]),
-                                    vertex(kind, [E(2), Pe(2, 0), Pe(3, 1)]), vertex(kind, [E(3), Pe(3, 0), Pe(0, 1)])],
-                        [pE] * 4)
+        out[name] = rec(
+            ["B"] * 4,
+            [
+                vertex(kind, [E(0), Pe(0, 0), Pe(1, 1)]),
+                vertex(kind, [E(1), Pe(1, 0), Pe(2, 1)]),
+                vertex(kind, [E(2), Pe(2, 0), Pe(3, 1)]),
+                vertex(kind, [E(3), Pe(3, 0), Pe(0, 1)]),
+            ],
+            [pE] * 4,
+        )
     return out
 
 
@@ -188,21 +210,58 @@ def _vv_graphs(sm, setup, X):
 
     for f in {"G": ["Q", "U", "D"], "W": ["Q", "L"]}[X]:
         fb = f + "bar"
-        out.append(GraphRecord(legs, (V((X, f, fb), [E(0), Pe(0, 0), Pe(1, 1)]), V((X, f, fb), [E(1), Pe(1, 0), Pe(0, 1)])),
-                               (props[(f, fb)],) * 2, name=f"fermion {f}"))
-    out.append(GraphRecord(legs, (V((X, X, X), [E(0), Pe(0, 0), Pe(1, 0)]), V((X, X, X), [E(1), Pe(0, 1), Pe(1, 1)])),
-                           (props[(X, X)],) * 2, symmetry_factor=Fraction(1, 2), name="gauge bubble"))
-    out.append(GraphRecord(legs, (V((X, X, X, X), [E(0), E(1), Pe(0, 0), Pe(0, 1)]),), (props[(X, X)],),
-                           symmetry_factor=Fraction(1, 2), name="gauge tadpole"))
+        out.append(
+            GraphRecord(
+                legs,
+                (V((X, f, fb), [E(0), Pe(0, 0), Pe(1, 1)]), V((X, f, fb), [E(1), Pe(1, 0), Pe(0, 1)])),
+                (props[(f, fb)],) * 2,
+                name=f"fermion {f}",
+            )
+        )
+    out.append(
+        GraphRecord(
+            legs,
+            (V((X, X, X), [E(0), Pe(0, 0), Pe(1, 0)]), V((X, X, X), [E(1), Pe(0, 1), Pe(1, 1)])),
+            (props[(X, X)],) * 2,
+            symmetry_factor=Fraction(1, 2),
+            name="gauge bubble",
+        )
+    )
+    out.append(
+        GraphRecord(
+            legs,
+            (V((X, X, X, X), [E(0), E(1), Pe(0, 0), Pe(0, 1)]),),
+            (props[(X, X)],),
+            symmetry_factor=Fraction(1, 2),
+            name="gauge tadpole",
+        )
+    )
     gh, agh = "gh_" + X, "agh_" + X
-    out.append(GraphRecord(legs, (V((X, gh, agh), [E(0), Pe(0, 0), Pe(1, 1)]), V((X, gh, agh), [E(1), Pe(1, 0), Pe(0, 1)])),
-                           (props[(gh, agh)],) * 2, name="ghost loop"))
+    out.append(
+        GraphRecord(
+            legs,
+            (V((X, gh, agh), [E(0), Pe(0, 0), Pe(1, 1)]), V((X, gh, agh), [E(1), Pe(1, 0), Pe(0, 1)])),
+            (props[(gh, agh)],) * 2,
+            name="ghost loop",
+        )
+    )
     if X == "W":
-        out.append(GraphRecord(legs, (V((X, "H", "Hdag"), [E(0), Pe(0, 0), Pe(1, 1)]),
-                                      V((X, "H", "Hdag"), [E(1), Pe(1, 0), Pe(0, 1)])),
-                               (props[("H", "Hdag")],) * 2, name="Higgs bubble"))
-        out.append(GraphRecord(legs, (V((X, X, "H", "Hdag"), [E(0), E(1), Pe(0, 0), Pe(0, 1)]),), (props[("H", "Hdag")],),
-                               name="Higgs seagull"))
+        out.append(
+            GraphRecord(
+                legs,
+                (V((X, "H", "Hdag"), [E(0), Pe(0, 0), Pe(1, 1)]), V((X, "H", "Hdag"), [E(1), Pe(1, 0), Pe(0, 1)])),
+                (props[("H", "Hdag")],) * 2,
+                name="Higgs bubble",
+            )
+        )
+        out.append(
+            GraphRecord(
+                legs,
+                (V((X, X, "H", "Hdag"), [E(0), E(1), Pe(0, 0), Pe(0, 1)]),),
+                (props[("H", "Hdag")],),
+                name="Higgs seagull",
+            )
+        )
     return legs, out
 
 
@@ -214,10 +273,15 @@ def test_g0_vv_class(sm, setup, factor, bosonic):
     (mu, a1), (nu, a2) = legs[0].labels, legs[1].labels
     x, y = tn.lor(1), tn.lor(2)
     pbmu, pbnu = tn.p(1, x) * tn.gbar(x, mu), tn.p(1, y) * tn.gbar(y, nu)
-    expected = sm.coupling(factor) ** 2 * tn.delta(a1, a2) * (
-        _q(bosonic) * (tn.sp(1, 1) * tn.g(mu, nu) - tn.p(1, mu) * tn.p(1, nu))
-        - _q(Fraction(4, 3)) * (tn.spbar(1, 1) * tn.gbar(mu, nu) - pbmu * pbnu)
-        - _q(Fraction(2, 3)) * tn.sphat(1, 1) * tn.gbar(mu, nu))
+    expected = (
+        sm.coupling(factor) ** 2
+        * tn.delta(a1, a2)
+        * (
+            _q(bosonic) * (tn.sp(1, 1) * tn.g(mu, nu) - tn.p(1, mu) * tn.p(1, nu))
+            - _q(Fraction(4, 3)) * (tn.spbar(1, 1) * tn.gbar(mu, nu) - pbmu * pbnu)
+            - _q(Fraction(2, 3)) * tn.sphat(1, 1) * tn.gbar(mu, nu)
+        )
+    )
     prepared = [BACKEND.prepare(g, sm) for g in graphs]
     for D in (4, 6):
         fp = Fingerprinter(sm, dimension=D, seed=5)
@@ -229,7 +293,7 @@ def test_g0_vv_class(sm, setup, factor, bosonic):
         assert np.array_equal(total.N0, fp.evaluate(expected, smp[(factor, factor)]))
         for g, v in zip(graphs, values):
             if g.name.startswith("fermion"):
-                assert not v.N1.any()               # four-dimensional fermion numerators: N1 = 0
+                assert not v.N1.any()  # four-dimensional fermion numerators: N1 = 0
 
 
 # ---------------------------------------------------------------------------------------------- g1_cV
@@ -238,9 +302,15 @@ def test_g1_cv_omega_a(sm, setup):
     qbar^nu delta^ab, S_Q = g_s^2; the full N1 also agrees in D = 6 for this graph."""
     props = setup[2]
     legs = tuple(standard_legs(sm.fields, ["gh_G", "G"]))
-    g = GraphRecord(legs, (_vertex(setup, ("gh_G", "Q", "Qbar"), [E(0), Pe(0, 0), Pe(1, 1)], delta=True),
-                           _vertex(setup, ("G", "Q", "Qbar"), [E(1), Pe(1, 0), Pe(0, 1)])),
-                    (props[("Q", "Qbar")],) * 2, name="cA Q")
+    g = GraphRecord(
+        legs,
+        (
+            _vertex(setup, ("gh_G", "Q", "Qbar"), [E(0), Pe(0, 0), Pe(1, 1)], delta=True),
+            _vertex(setup, ("G", "Q", "Qbar"), [E(1), Pe(1, 0), Pe(0, 1)]),
+        ),
+        (props[("Q", "Qbar")],) * 2,
+        name="cA Q",
+    )
     (a1,), (nu, a2) = legs[0].labels, legs[1].labels
     x = tn.lor(1)
     pre = I / 3 * sm.coupling("G") ** 2 * tn.p(1, x) * tn.gbar(x, nu) * tn.delta(a1, a2)
@@ -257,42 +327,87 @@ def _cff(sm, setup):
     x, s0 = tn.lor(1), tn.spin(1)
     tg = gs * tn.T(a, ib, iq) * tn.delta(jb, jq)
 
-    def sl(k, head, proj, sign=1):                 # sign * p(k).head proj, row Qbar, column Q
+    def sl(k, head, proj, sign=1):  # sign * p(k).head proj, row Qbar, column Q
         return sign * tn.p(k, x) * head(x, sb, s0) * proj(s0, sq)
 
     q_b = sl(1, tn.gammabar, tn.PL)
-    pb, ppb = sl(3, tn.gammabar, tn.PL), sl(2, tn.gammabar, tn.PL, -1)        # p = p3, p' = -p2
+    pb, ppb = sl(3, tn.gammabar, tn.PL), sl(2, tn.gammabar, tn.PL, -1)  # p = p3, p' = -p2
     ph_r, pph_l = sl(3, tn.gammahat, tn.PR), sl(2, tn.gammahat, tn.PL, -1)
 
     def V(cls, ends, delta=False):
         return _vertex(setup, cls, ends, delta)
 
-    cad = 3 * gs ** 2
+    cad = 3 * gs**2
     graphs = {}
-    for X, c in (("G", -gs ** 2 / 6), ("W", _q(Fraction(3, 4)) * g2 ** 2), ("B", gp ** 2 / 36)):
-        graphs["a " + X] = (GraphRecord(legs, (V(("gh_G", "Q", "Qbar"), [E(0), Pe(0, 0), Pe(1, 1)], True),
-                                               V((X, "Q", "Qbar"), [Pe(2, 0), E(2), Pe(0, 1)]),
-                                               V((X, "Q", "Qbar"), [Pe(2, 1), Pe(1, 0), E(1)])),
-                                        (props[("Q", "Qbar")],) * 2 + (props[(X, X)],)), 0, -I * c * tg * q_b)
-    graphs["b U"] = (GraphRecord(legs, (V(("gh_G", "U", "Ubar"), [E(0), Pe(0, 0), Pe(1, 1)], True),
-                                        V(("Q", "Ubar", "H"), [E(2), Pe(0, 1), Pe(2, 0)]),
-                                        V(("Qbar", "U", "Hdag"), [E(1), Pe(1, 0), Pe(2, 1)])),
-                                 (props[("U", "Ubar")],) * 2 + (props[("H", "Hdag")],)), 0, -I / 2 * yu ** 2 * tg * q_b)
-    graphs["b D"] = (GraphRecord(legs, (V(("gh_G", "D", "Dbar"), [E(0), Pe(0, 0), Pe(1, 1)], True),
-                                        V(("Q", "Dbar", "Hdag"), [E(2), Pe(0, 1), Pe(2, 1)]),
-                                        V(("Qbar", "D", "H"), [E(1), Pe(1, 0), Pe(2, 0)])),
-                                 (props[("D", "Dbar")],) * 2 + (props[("H", "Hdag")],)), 0, -I / 2 * yd ** 2 * tg * q_b)
+    for X, c in (("G", -(gs**2) / 6), ("W", _q(Fraction(3, 4)) * g2**2), ("B", gp**2 / 36)):
+        graphs["a " + X] = (
+            GraphRecord(
+                legs,
+                (
+                    V(("gh_G", "Q", "Qbar"), [E(0), Pe(0, 0), Pe(1, 1)], True),
+                    V((X, "Q", "Qbar"), [Pe(2, 0), E(2), Pe(0, 1)]),
+                    V((X, "Q", "Qbar"), [Pe(2, 1), Pe(1, 0), E(1)]),
+                ),
+                (props[("Q", "Qbar")],) * 2 + (props[(X, X)],),
+            ),
+            0,
+            -I * c * tg * q_b,
+        )
+    graphs["b U"] = (
+        GraphRecord(
+            legs,
+            (
+                V(("gh_G", "U", "Ubar"), [E(0), Pe(0, 0), Pe(1, 1)], True),
+                V(("Q", "Ubar", "H"), [E(2), Pe(0, 1), Pe(2, 0)]),
+                V(("Qbar", "U", "Hdag"), [E(1), Pe(1, 0), Pe(2, 1)]),
+            ),
+            (props[("U", "Ubar")],) * 2 + (props[("H", "Hdag")],),
+        ),
+        0,
+        -I / 2 * yu**2 * tg * q_b,
+    )
+    graphs["b D"] = (
+        GraphRecord(
+            legs,
+            (
+                V(("gh_G", "D", "Dbar"), [E(0), Pe(0, 0), Pe(1, 1)], True),
+                V(("Q", "Dbar", "Hdag"), [E(2), Pe(0, 1), Pe(2, 1)]),
+                V(("Qbar", "D", "H"), [E(1), Pe(1, 0), Pe(2, 0)]),
+            ),
+            (props[("D", "Dbar")],) * 2 + (props[("H", "Hdag")],),
+        ),
+        0,
+        -I / 2 * yd**2 * tg * q_b,
+    )
     ghost = (props[("gh_G", "agh_G")], props[("Q", "Qbar")], props[("G", "G")])
-    graphs["c1"] = (GraphRecord(legs, (V(("G", "gh_G", "agh_G"), [Pe(2, 0), E(0), Pe(0, 1)]),
-                                       V(("gh_G", "Q", "Qbar"), [Pe(0, 0), E(2), Pe(1, 1)], True),
-                                       V(("G", "Q", "Qbar"), [Pe(2, 1), Pe(1, 0), E(1)])), ghost),
-                    -I / 2 * cad * tg * ph_r, I / 12 * cad * tg * (2 * pb - ppb))
-    graphs["c2"] = (GraphRecord(legs, (V(("G", "gh_G", "agh_G"), [Pe(2, 0), E(0), Pe(0, 1)]),
-                                       V(("gh_G", "Q", "Qbar"), [Pe(0, 0), Pe(1, 0), E(1)], True),
-                                       V(("G", "Q", "Qbar"), [Pe(2, 1), E(2), Pe(1, 1)])), ghost),
-                    I / 2 * cad * tg * pph_l, I / 12 * cad * tg * (pb - 2 * ppb))
-    pole = -I * _q(Fraction(3, 2)) * gs ** 2 * tg * (ph_r - pph_l)
-    finite = I * (27 * g2 ** 2 + 21 * gs ** 2 + gp ** 2 + 18 * yd ** 2 + 18 * yu ** 2) / 36 * tg * (pb - ppb)
+    graphs["c1"] = (
+        GraphRecord(
+            legs,
+            (
+                V(("G", "gh_G", "agh_G"), [Pe(2, 0), E(0), Pe(0, 1)]),
+                V(("gh_G", "Q", "Qbar"), [Pe(0, 0), E(2), Pe(1, 1)], True),
+                V(("G", "Q", "Qbar"), [Pe(2, 1), Pe(1, 0), E(1)]),
+            ),
+            ghost,
+        ),
+        -I / 2 * cad * tg * ph_r,
+        I / 12 * cad * tg * (2 * pb - ppb),
+    )
+    graphs["c2"] = (
+        GraphRecord(
+            legs,
+            (
+                V(("G", "gh_G", "agh_G"), [Pe(2, 0), E(0), Pe(0, 1)]),
+                V(("gh_G", "Q", "Qbar"), [Pe(0, 0), Pe(1, 0), E(1)], True),
+                V(("G", "Q", "Qbar"), [Pe(2, 1), E(2), Pe(1, 1)]),
+            ),
+            ghost,
+        ),
+        I / 2 * cad * tg * pph_l,
+        I / 12 * cad * tg * (pb - 2 * ppb),
+    )
+    pole = -I * _q(Fraction(3, 2)) * gs**2 * tg * (ph_r - pph_l)
+    finite = I * (27 * g2**2 + 21 * gs**2 + gp**2 + 18 * yd**2 + 18 * yu**2) / 36 * tg * (pb - ppb)
     return graphs, pole, finite
 
 
@@ -334,9 +449,16 @@ def test_rejects_two_loops(sm, setup):
     legs = tuple(standard_legs(sm.fields, ["G", "G"]))
     q = props[("Q", "Qbar")]
     V = lambda ends: _vertex(setup, ("G", "Q", "Qbar"), ends)
-    g = GraphRecord(legs, (V([E(0), Pe(0, 0), Pe(1, 1)]), V([E(1), Pe(3, 0), Pe(0, 1)]),
-                           V([Pe(4, 0), Pe(1, 0), Pe(2, 1)]), V([Pe(4, 1), Pe(2, 0), Pe(3, 1)])),
-                    (q, q, q, q, props[("G", "G")]))
+    g = GraphRecord(
+        legs,
+        (
+            V([E(0), Pe(0, 0), Pe(1, 1)]),
+            V([E(1), Pe(3, 0), Pe(0, 1)]),
+            V([Pe(4, 0), Pe(1, 0), Pe(2, 1)]),
+            V([Pe(4, 1), Pe(2, 0), Pe(3, 1)]),
+        ),
+        (q, q, q, q, props[("G", "G")]),
+    )
     assert not BACKEND.supports(g)
     with pytest.raises(NotImplementedError):
         BACKEND.prepare(g, sm)
