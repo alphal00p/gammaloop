@@ -31,12 +31,15 @@ from hepkit_renorm.matching import (
 )
 from hepkit_renorm.st_solve import AnomalyError, solve_restoring
 
-TOY = {"name": "toy", "gauge": {"X": {"group": "SU(2)", "coupling": "gx"}, "Y": {"group": "U(1)", "coupling": "gy"}},
-       "fermions": {"P": {"chirality": "L", "X": "F", "Y": "1/3"}, "N": {"chirality": "R", "Y": "1/3"}},
-       "scalars": {"phi": {"complex": False, "X": "A"}},
-       "parameters": {"mphi": {}},
-       "potential": [{"coupling": "mphi", "bilinears": [["phi", "phi"]]}],
-       "gauge_fixing": {"kind": "linear_covariant", "xi": "1"}}
+TOY = {
+    "name": "toy",
+    "gauge": {"X": {"group": "SU(2)", "coupling": "gx"}, "Y": {"group": "U(1)", "coupling": "gy"}},
+    "fermions": {"P": {"chirality": "L", "X": "F", "Y": "1/3"}, "N": {"chirality": "R", "Y": "1/3"}},
+    "scalars": {"phi": {"complex": False, "X": "A"}},
+    "parameters": {"mphi": {}},
+    "potential": [{"coupling": "mphi", "bilinears": [["phi", "phi"]]}],
+    "gauge_fixing": {"kind": "linear_covariant", "xi": "1"},
+}
 
 
 def q(a, b=1):
@@ -85,20 +88,28 @@ def directions(toy, brst, ctx):
 def counterterm(toy, ctx, directions):
     """C = sum of directions with polynomial coefficients of the right grade, plus two evanescent operators."""
     gx, gy, m = toy.param("gx"), toy.param("gy"), toy.param("mphi")
-    coeff = {"Z[X]": q(3) * gx**2 - gy**2 / 7, "Z[gh_X]": q(5, 2) * gx**2, "Z[Y]": -gy**2, "Z[P]": gx**2 + gy**2,
-             "Z[N]": q(-2, 3) * gy**2, "Z[phi]": q(4) * gx**2, "d[gx]": q(-7, 6) * gx**3, "d[gy]": q(1, 3) * gy**3,
-             "d[mphi]": q(5) * gx**2 * m}
+    coeff = {
+        "Z[X]": q(3) * gx**2 - gy**2 / 7,
+        "Z[gh_X]": q(5, 2) * gx**2,
+        "Z[Y]": -(gy**2),
+        "Z[P]": gx**2 + gy**2,
+        "Z[N]": q(-2, 3) * gy**2,
+        "Z[phi]": q(4) * gx**2,
+        "d[gx]": q(-7, 6) * gx**3,
+        "d[gy]": q(1, 3) * gy**3,
+        "d[mphi]": q(5) * gx**2 * m,
+    }
     total = Density(toy.fields)
     simp = toy.simplifier()
     for d in directions:
         if d.name in coeff:
             c = coeff[d.name] / 2 if d.kind == "field" else coeff[d.name]
             f = d.functional
-            if d.name in ("Z[P]", "Z[N]"):      # without the evanescent kinetic term psibar dhat chi (not rescaled)
+            if d.name in ("Z[P]", "Z[N]"):  # without the evanescent kinetic term psibar dhat chi (not rescaled)
                 f = LocalFunctional.integrate(f.physical(simp))
             total = total + f.scale(c)
     ev = ctx.singular.evanescent
-    total = total + ev[0].functional.scale(q(2, 3) * gx**2) + ev[-1].functional.scale(-gy**2)
+    total = total + ev[0].functional.scale(q(2, 3) * gx**2) + ev[-1].functional.scale(-(gy**2))
     return LocalFunctional.integrate(total), coeff, (ev[0].name, ev[-1].name)
 
 
@@ -112,10 +123,10 @@ def test_singular_counterterm_recovers_the_constants(ctx, singular, counterterm)
     space = ctx.space
     for name, value in coeff.items():
         assert space.expression(singular.constants[name]) == value.expand(), name
-    assert not singular.constants["Z[gh_Y]"]            # no ghost-Y term was put in
+    assert not singular.constants["Z[gh_Y]"]  # no ghost-Y term was put in
     gx, gy = ctx.model.param("gx"), ctx.model.param("gy")
     ev = {k: space.expression(v[0]) for k, v in singular.evanescent.items()}
-    assert ev == {e_first: (q(2, 3) * gx**2).expand(), e_last: (-gy**2).expand()}
+    assert ev == {e_first: (q(2, 3) * gx**2).expand(), e_last: (-(gy**2)).expand()}
     assert singular.relative("gx") == (q(-7, 6) * gx**2).expand()
     # the four-dimensional limit is b-closed (all relations of b on the coefficients hold) and the d-dimensional
     # functional is the input
@@ -128,8 +139,11 @@ def test_singular_rejects_data_outside_the_span(ctx, brst, toy):
     with its class."""
     mu, nu = tn.fresh(tn.LORENTZ), tn.fresh(tn.LORENTZ)
     a = tn.fresh(toy.factors["X"].adjoint_space())
-    bad = LocalFunctional.integrate(Density.monomial(toy.fields, toy.param("gx") ** 2 * tn.ghat(mu, nu),
-                                                     Occurrence("X", (mu, a)), Occurrence("X", (nu, a))))
+    bad = LocalFunctional.integrate(
+        Density.monomial(
+            toy.fields, toy.param("gx") ** 2 * tn.ghat(mu, nu), Occurrence("X", (mu, a)), Occurrence("X", (nu, a))
+        )
+    )
     with pytest.raises(MatchingError) as err:
         match_singular(ctx, FunctionalData(brst, counterterm=bad))
     assert ("X", "X") in err.value.classes
@@ -160,9 +174,15 @@ def test_breaking_exact_and_anomalous(ctx, brst, toy):
     # the abelian anomaly of the toy content: eps omega_Y dY dY is b-closed and not b-exact
     gy = toy.param("gy")
     mu, nu, al, be = (tn.fresh(tn.LORENTZ) for _ in range(4))
-    anom = LocalFunctional.integrate(Density.monomial(toy.fields, gy**3 * tn.eps(mu, nu, al, be),
-                                                      Occurrence("gh_Y"), Occurrence("Y", (nu,), (mu,)),
-                                                      Occurrence("Y", (be,), (al,))))
+    anom = LocalFunctional.integrate(
+        Density.monomial(
+            toy.fields,
+            gy**3 * tn.eps(mu, nu, al, be),
+            Occurrence("gh_Y"),
+            Occurrence("Y", (nu,), (mu,)),
+            Occurrence("Y", (be,), (al,)),
+        )
+    )
     Xa = LocalFunctional.integrate(X + anom.scale(q(1, 9)))
     data = FunctionalData(brst, breaking=Xa)
     ra = match_breaking(ctx, data, cohomology=True)
@@ -186,8 +206,10 @@ def test_combined_data(ctx, brst, counterterm):
     assert res.constants == match_singular(ctx, FunctionalData(brst, counterterm=C)).constants
     # doubled data in the X two-point class: still in the span of the basis, but the four-dimensional limit is no
     # longer b-closed (the two- and three-point coefficients of the X field direction no longer match)
-    off = CombinedData(FunctionalData(brst, counterterm=C),
-                       {("X", "X"): FunctionalData(brst, counterterm=LocalFunctional.integrate(C.scale(2)))})
+    off = CombinedData(
+        FunctionalData(brst, counterterm=C),
+        {("X", "X"): FunctionalData(brst, counterterm=LocalFunctional.integrate(C.scale(2)))},
+    )
     with pytest.raises(MatchingError, match="not b-closed"):
         match_singular(ctx, off)
 
@@ -199,3 +221,26 @@ def test_fixed_point_space(toy, brst, counterterm):
     res = match_singular(ctx, FunctionalData(brst, counterterm=counterterm[0]))
     assert res.constants["Z[X]"] == {(): Fraction(3) * Fraction(9, 4) - Fraction(1, 4) / 7}
     assert res.constants["d[gx]"] == {(): Fraction(-7, 6) * Fraction(27, 8)}
+
+
+def test_order_one_through_the_order_l_interfaces(ctx, brst, singular, counterterm):
+    """At order 1 the order-``l`` interfaces give the one-loop results: ``FunctionalData`` with ``{1: C}`` equals
+    ``FunctionalData(C)`` (also through ``KeyData`` with ``c[0, 1] = -V_C``), the simple pole is ``poles[1]``, the pole
+    identity with an empty quadratic piece is the one-loop check, the optional verification on independent samples
+    passes, and pole orders above 1 are refused."""
+    from hepkit_renorm.laurent import Readout
+    from hepkit_renorm.matching import KeyData
+
+    C = counterterm[0]
+    by_order = match_singular(ctx, FunctionalData(brst, counterterm={1: C}), verify=True)
+    assert by_order.coefficients == singular.coefficients and by_order.constants == singular.constants
+    assert set(by_order.poles) == {1} and by_order.poles[1].coefficients == singular.coefficients
+    assert not by_order.diagnostics and by_order.pole_order == 1
+    keyed = match_singular(ctx, KeyData(1, {(0, 1): LocalFunctional.integrate(C.scale(-1))}))
+    assert keyed.coefficients == singular.coefficients
+    data = FunctionalData(brst, counterterm=C)
+    assert pole_identity(ctx, singular, data, quadratic={}).holds
+    with pytest.raises(ValueError, match="simple pole only"):
+        match_singular(ctx, data, pole_order=2)
+    with pytest.raises(ValueError, match="pole"):
+        FunctionalData(brst, counterterm=C).values(Readout.kf(0, 1), ("X", "X"), None, None)
