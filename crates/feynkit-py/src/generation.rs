@@ -916,7 +916,8 @@ impl PyProcess {
     /// symmetrize_left_right : bool, optional
     ///     Identify cross-section graphs related by exchanging amplitude sides.
     /// symmetrize_external_fermions : bool, optional
-    ///     Include amplitude fermions in enabled external-state symmetry classes.
+    ///     Include amplitude fermions and ghosts (anticommuting legs) in enabled
+    ///     external-state symmetry classes.
     /// threads : int or None, optional
     ///     Number of worker threads; None uses the generator default.
     /// max_vertices : int or None, optional
@@ -1131,7 +1132,8 @@ impl PyProcess {
     /// symmetrize_left_right : bool, optional
     ///     Identify cross-section graphs related by exchanging amplitude sides.
     /// symmetrize_external_fermions : bool, optional
-    ///     Include amplitude fermions in enabled external-state symmetry classes.
+    ///     Include amplitude fermions and ghosts (anticommuting legs) in enabled
+    ///     external-state symmetry classes.
     /// threads : int or None, optional
     ///     Number of worker threads; None uses the generator default.
     /// max_vertices : int or None, optional
@@ -1355,7 +1357,8 @@ impl PyProcess {
     /// symmetrize_left_right : bool, optional
     ///     Identify cross-section graphs related by exchanging amplitude sides.
     /// symmetrize_external_fermions : bool, optional
-    ///     Include amplitude fermions in enabled external-state symmetry classes.
+    ///     Include amplitude fermions and ghosts (anticommuting legs) in enabled
+    ///     external-state symmetry classes.
     /// threads : int or None, optional
     ///     Number of worker threads; None uses the generator default.
     /// max_vertices : int or None, optional
@@ -1594,6 +1597,13 @@ impl PyProcess {
 #[derive(Clone, Default)]
 pub struct PyCancellationToken {
     inner: CancellationToken,
+}
+
+impl PyCancellationToken {
+    /// Borrow the shared token. Clone it to poll for cancellation outside the GIL.
+    pub fn token(&self) -> &CancellationToken {
+        &self.inner
+    }
 }
 
 #[cfg_attr(feature = "python-stubs", gen_stub_pymethods)]
@@ -3208,6 +3218,15 @@ mod tests {
     use pyo3::types::{PyDict, PyDictMethods};
 
     use super::*;
+
+    #[test]
+    fn rust_token_observes_python_cancellation() {
+        let wrapper = PyCancellationToken::default();
+        let token = wrapper.token().clone();
+        assert!(!token.is_cancelled());
+        wrapper.cancel();
+        assert!(token.is_cancelled());
+    }
 
     #[test]
     fn group_member_wrapper_fits_wasm_allocator_alignment() {

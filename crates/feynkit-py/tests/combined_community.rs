@@ -28,6 +28,24 @@ const MODEL_JSON: &str = include_str!("fixtures/scalars_2p_3p.json");
 const SPENSO_WRAPPER: &str = "from ..tensor_native import *\n\ninitialize_module()\n";
 
 #[test]
+fn external_binding_records_feynkit_citations() {
+    FeynkitModule::record_usage();
+    assert!(
+        FeynkitModule::get_citations()
+            .iter()
+            .any(|citation| citation.id == "https://github.com/alphal00p/gammaloop#feynkit")
+    );
+
+    FeynkitModule::record_tensor_usage();
+    assert!(
+        FeynkitModule::get_citations()
+            .iter()
+            .any(|citation| citation.id == "arXiv:0903.5143")
+    );
+    assert!(!SpensoModule::get_citations().is_empty());
+}
+
+#[test]
 fn squared_amplitude_tensor_pager() {
     Python::initialize();
     Python::attach(|py| -> PyResult<()> {

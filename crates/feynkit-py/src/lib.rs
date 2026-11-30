@@ -75,6 +75,18 @@ mod symbols;
 
 pub struct FeynkitModule;
 
+impl FeynkitModule {
+    /// Record FeynKit operations performed through another community binding.
+    pub fn record_usage() {
+        record_usage();
+    }
+
+    /// Record tensor reduction and its FeynKit and Spenso citations.
+    pub fn record_tensor_usage() {
+        record_tensor_usage();
+    }
+}
+
 #[cfg(feature = "python-stubs")]
 impl FeynkitModule {
     /// Render overloads in the form recognized by notebook language servers.
