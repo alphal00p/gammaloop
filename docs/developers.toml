@@ -1857,7 +1857,7 @@ reviewed_at = "2026-11-18"
 review_ref = "8a91e0742ceac3f730d2426273956071fe2ef72d"
 products = ["gammaloop"]
 topics = ["nix", "ci", "cache", "testing"]
-review_triggers = ["flake.nix", "flake.lock", "nix/**", "nix-ci.nix", "just/ci.just", ".github/scripts/ci-report.mjs", ".github/scripts/performance_gate.py", ".github/scripts/run_performance.py", ".github/workflows/performance.yml", "benchmarks/performance/**", "CONTRIBUTING.typ"]
+review_triggers = ["flake.nix", "flake.lock", "nix/**", "nix-ci.nix", "just/ci.just", "scripts/develop*.sh", "scripts/with_dev_env.sh", ".github/scripts/ci-report.mjs", ".github/scripts/performance_gate.py", ".github/scripts/run_performance.py", ".github/workflows/performance.yml", "benchmarks/performance/**", "CONTRIBUTING.typ"]
 
 [[section.note.scope]]
 path = "just/ci.just"

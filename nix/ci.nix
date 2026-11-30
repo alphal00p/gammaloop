@@ -238,6 +238,10 @@
       value = group.packages;
     })
     groups);
+  integrationPartitions = [1 2 3 4];
+  scheduledNextestNames =
+    (builtins.filter (name: name != "integration") (map (group: group.name) groups))
+    ++ map (index: "integration-${toString index}") integrationPartitions;
   nextestArchiveAttr = target: "checks.${system}.gammaloop-nextest-binaries-${target}";
   nextestArchiveDependenciesFor = target:
     ["packages.${system}.cargoArtifacts"]
@@ -278,6 +282,11 @@
           );
       })
       groups))
+    (builtins.listToAttrs (map (index: {
+        name = "packages.${system}.nix-ci-check-gammaloop-nextest-integration-${toString index}";
+        value = [(nextestArchiveAttr "integration")];
+      })
+      integrationPartitions))
     {
       "packages.${system}.gammaloop" = [
         gammaloopApiPackageArtifactsAttr
@@ -368,6 +377,7 @@
       "packages.${system}.workspaceBuildArtifacts"
       "packages.${system}.gammaloop-llvm-coverage"
       "packages.${system}.nix-ci-check-gammaloop-nextest"
+      "packages.${system}.nix-ci-check-gammaloop-nextest-integration"
     ]
     ++ [
       (crateTestBinaryAttr workspaceHackPackage)
@@ -392,7 +402,7 @@
       "packages.${system}.nix-ci-check-gammaloop-doctest"
       "packages.${system}.nix-ci-passed"
     ]
-    ++ map (group: "packages.${system}.nix-ci-check-gammaloop-nextest-${group.name}") groups;
+    ++ map (name: "packages.${system}.nix-ci-check-gammaloop-nextest-${name}") scheduledNextestNames;
   readinessPackages = [
     "packages.${system}.gammaloop"
     "packages.${system}.notebook-host-wheel"
@@ -449,6 +459,7 @@
 in {
   inherit
     groups
+    integrationPartitions
     testFeatures
     ufoWheelTags
     workspaceDependencyClosureFor
@@ -506,7 +517,7 @@ in {
         # Keep the legacy repository key available to branches on older Symbolica.
         secrets = ["SYMBOLICA_LICENSE_SIGNED"];
       };
-    }) (["alphal00p-docs" "gammaloop-doctest"] ++ map (group: "gammaloop-nextest-${group.name}") groups));
+    }) (["alphal00p-docs" "gammaloop-doctest"] ++ map (name: "gammaloop-nextest-${name}") scheduledNextestNames));
     deploy = {
       ci-passed = {
         package = "packages.${system}.nix-ci-passed";

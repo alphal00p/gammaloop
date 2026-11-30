@@ -39,9 +39,12 @@ the removed licensed `checks.*.gammaloop-nextest-*` attributes. Current executio
 uses the runners documented in the CI guide. The retained
 `checks.*.gammaloop-nextest-binaries-*` attributes prepare archives only.
 
-Native command dispatch defaults to `backend=auto`, selecting Nix when available
-and Cargo/Maturin otherwise. A Nix failure is not retried through Cargo. Native builds and
-wheels share `.config/build-profile`; matching profiles alone do not erase
+Native command dispatch defaults to `backend=auto`. It uses Hybrid dyndrv for
+local Rust iteration on configured Linux system-store hosts, and falls back to
+backend selection by Nix availability elsewhere. The dyndrv bootstrap and the
+ordinary Cargo launcher each retain a lockfile-keyed Nix environment.
+Their source inputs are independent of the per-crate CI producers. Native builds
+and wheels share `.config/build-profile`; matching profiles alone do not erase
 feature, ABI or interpreter differences. The contributor guide owns the
 #link("../../CONTRIBUTING.typ#development-commands")[development commands] and
 #link("../../CONTRIBUTING.typ#native-python")[wheel installation and GC-root rules].

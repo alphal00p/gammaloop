@@ -19,6 +19,11 @@
       url = "github:ipetkov/crane";
     };
 
+    cargo-dyndrv = {
+      url = "github:lcnbr/cargo-dyndrv/5e78b5ef19ae3dcba3fb3301b76e75a13e3f55bc";
+      flake = false;
+    };
+
     # Refresh deliberately with `just ci-cache-base REVISION` after a green run.
     ci-cache-base = {
       url = "github:alphal00p/gammaloop/9935a2b52d047daf5bbe6616c798fa07e364da6a";
@@ -175,6 +180,9 @@
           ./tydenso/Justfile
           ./scripts/develop.sh
           ./scripts/develop_nix.sh
+          ./scripts/develop_cache.sh
+          ./scripts/develop_dyndrv.sh
+          ./scripts/with_dev_env.sh
           ./scripts/python_wheel.py
           ./scripts/cache_publication.py
           ./nix/browser-check.py
@@ -185,6 +193,8 @@
           ./.github/workflows/docs-pages.yml
           ./.github/scripts/test_cache_publication.py
           ./.github/scripts/test_develop.py
+          ./.github/scripts/test_dyndrv_extensions.py
+          ./.github/scripts/test_dyndrv_integration.py
           ./.github/scripts/test_python_wheel.py
           ./.github/scripts/test_nix_crate_runner.py
         ];
@@ -202,7 +212,7 @@
           python3 ${developmentDispatchSource}/.github/scripts/test_export_test_timings.py
           (
             cd ${developmentDispatchSource}
-            shellcheck scripts/develop*.sh .github/scripts/run-nix-ci-check.sh
+            shellcheck scripts/develop*.sh scripts/with_dev_env.sh .github/scripts/run-nix-ci-check.sh
           )
           test -e ${workspace.allChecks.gammaloop-guppy-workspace-graph}
           mkdir -p "$out"
@@ -435,7 +445,7 @@
               python3 .github/scripts/test_cache_publication.py "$@"
               python3 .github/scripts/test_nix_crate_runner.py BrowserSelectionTests "$@"
               python3 .github/scripts/test_export_test_timings.py "$@"
-              shellcheck scripts/develop*.sh .github/scripts/run-nix-ci-check.sh
+              shellcheck scripts/develop*.sh scripts/with_dev_env.sh .github/scripts/run-nix-ci-check.sh
             '';
           };
         };

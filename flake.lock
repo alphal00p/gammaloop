@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "cargo-dyndrv": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796050616,
+        "narHash": "sha256-Kkv9EYRveL8i+9Bcini85NgMVPqKk+l36THtL0MC/KE=",
+        "owner": "lcnbr",
+        "repo": "cargo-dyndrv",
+        "rev": "5e78b5ef19ae3dcba3fb3301b76e75a13e3f55bc",
+        "type": "github"
+      },
+      "original": {
+        "owner": "lcnbr",
+        "repo": "cargo-dyndrv",
+        "rev": "5e78b5ef19ae3dcba3fb3301b76e75a13e3f55bc",
+        "type": "github"
+      }
+    },
     "ci-cache-base": {
       "flake": false,
       "locked": {
@@ -105,6 +122,7 @@
     },
     "root": {
       "inputs": {
+        "cargo-dyndrv": "cargo-dyndrv",
         "ci-cache-base": "ci-cache-base",
         "crane": "crane",
         "fenix": "fenix",

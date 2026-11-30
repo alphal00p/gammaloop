@@ -548,7 +548,16 @@
       "checks.x86_64-linux.gammaloop-nextest-binaries-feynkit"
       "packages.x86_64-linux.gammaloop-render-data"
     ];
-    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration" = [
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-1" = [
+      "checks.x86_64-linux.gammaloop-nextest-binaries-integration"
+    ];
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-2" = [
+      "checks.x86_64-linux.gammaloop-nextest-binaries-integration"
+    ];
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-3" = [
+      "checks.x86_64-linux.gammaloop-nextest-binaries-integration"
+    ];
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-4" = [
       "checks.x86_64-linux.gammaloop-nextest-binaries-integration"
     ];
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-linnet" = [
@@ -685,7 +694,10 @@
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-core"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-docs"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-feynkit"
-    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration"
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-1"
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-2"
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-3"
+    "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-4"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-linnet"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-python-api"
     "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-spenso"
@@ -753,9 +765,33 @@
       ];
       system = "x86_64-linux";
     };
-    gammaloop-nextest-integration = {
+    gammaloop-nextest-integration-1 = {
       in-repo = true;
-      package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration";
+      package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-1";
+      secrets = [
+        "SYMBOLICA_LICENSE_SIGNED"
+      ];
+      system = "x86_64-linux";
+    };
+    gammaloop-nextest-integration-2 = {
+      in-repo = true;
+      package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-2";
+      secrets = [
+        "SYMBOLICA_LICENSE_SIGNED"
+      ];
+      system = "x86_64-linux";
+    };
+    gammaloop-nextest-integration-3 = {
+      in-repo = true;
+      package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-3";
+      secrets = [
+        "SYMBOLICA_LICENSE_SIGNED"
+      ];
+      system = "x86_64-linux";
+    };
+    gammaloop-nextest-integration-4 = {
+      in-repo = true;
+      package = "packages.x86_64-linux.nix-ci-check-gammaloop-nextest-integration-4";
       secrets = [
         "SYMBOLICA_LICENSE_SIGNED"
       ];

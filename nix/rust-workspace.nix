@@ -1365,15 +1365,7 @@
     cargoToml = (workspaceRoot + "/crates/clinnet/Cargo.toml");
   };
 
-  # Host Rust target triple, e.g. x86_64-unknown-linux-gnu
-  rustTarget = pkgs.stdenv.hostPlatform.rust.rustcTarget;
-
-  # Env var name Cargo uses to pick the linker for this target
-  cargoLinkerVar = "CARGO_TARGET_${lib.toUpper (lib.replaceStrings ["-"] ["_"] rustTarget)}_LINKER";
-
-  # Force GCC as both C/C++ compiler and Rust linker.
-  nixCc = "${pkgs.gcc}/bin/gcc";
-  nixCxx = "${pkgs.gcc}/bin/g++";
+  inherit (import ./native-linker.nix {inherit pkgs;}) cargoLinkerVar nixCc nixCxx rustFlags;
 
   # Runtime library search path for locally-built binaries and for maturin/auditwheel
   runtimeLibPath = lib.makeLibraryPath [
@@ -1495,10 +1487,7 @@
     CC = nixCc;
     CXX = nixCxx;
     "${cargoLinkerVar}" = nixCc;
-    # Use the wrapped mold so Nix's library search and RUNPATH flags still apply.
-    RUSTFLAGS = "-C linker=${nixCc}"
-      + lib.optionalString pkgs.stdenv.hostPlatform.isLinux
-        " -C link-arg=-fuse-ld=mold -C link-arg=-B${pkgs.mold}/bin";
+    RUSTFLAGS = rustFlags;
 
     LD_LIBRARY_PATH = runtimeLibPath;
     DYLD_LIBRARY_PATH = runtimeLibPath;
@@ -3440,6 +3429,20 @@
     })
     checkedNextestPackageGroups);
 
+  integrationPartitionChecks = lib.listToAttrs (map (index: let
+    name = "gammaloop-nextest-integration-${toString index}";
+  in {
+    inherit name;
+    value = nextestCheckFor {
+      inherit name;
+      target =
+        lib.findFirst (target: target.name == "integration")
+        (throw "integration test partitions require the integration group")
+        checkedNextestPackageGroups;
+      partition = "hash:${toString index}/${toString (builtins.length ci.integrationPartitions)}";
+    };
+  }) ci.integrationPartitions);
+
   nextestChecks =
     {
       gammaloop-nextest-binaries = nextestBinarySetAggregate;
@@ -3464,11 +3467,14 @@
     '';
   };
 
-  licensedRunChecks = nextestRunChecks // {
-    alphal00p-docs = documentation.alphal00pDocsCheck;
-    gammaloop-doctest = workspaceChecks.doctest;
-    gammaloop-nextest = nextestAggregate;
-  };
+  licensedRunChecks =
+    nextestRunChecks
+    // integrationPartitionChecks
+    // {
+      alphal00p-docs = documentation.alphal00pDocsCheck;
+      gammaloop-doctest = workspaceChecks.doctest;
+      gammaloop-nextest = nextestAggregate;
+    };
   licensedCheckNames = builtins.attrNames licensedRunChecks;
   runtimeCheckRunnerFor = name: check: pkgs.writeShellApplication {
     name = "nix-ci-check-${name}";
@@ -3559,6 +3565,7 @@
       "gammaloop-nextest-binaries"
     ]
     ++ map (target: "gammaloop-nextest-binaries-${target.name}") checkedNextestPackageGroups
+    ++ builtins.attrNames integrationPartitionChecks
   );
   # Main includes unmeasured slow tests in every package. Integration's fast
   # check and four long-test partitions cover the same full selection while
