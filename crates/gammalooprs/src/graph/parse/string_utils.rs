@@ -1,7 +1,9 @@
+use feynkit_graph::symbols;
+use feynkit_model::Model;
 use symbolica::prelude::*;
 
 use color_eyre::Result;
-use eyre::eyre;
+use eyre::{WrapErr, eyre};
 
 fn escaped_dot_string(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
@@ -56,16 +58,13 @@ where
     A: AtomCore,
 {
     fn to_quoted(&self) -> String {
-        // let mut opts = PrintOptions::file();
-        // opts.hide_namespace = Some("gammalooprs");
+        // An explicit graph-local name can coincide with a tensor or active-model alias.
         self.to_canonically_ordered_string(
             CanonicalOrderingSettings::new()
                 .include_namespace(true)
                 .include_attributes(false)
-                .hide_namespace(Some("gammalooprs")),
+                .hide_namespace(None),
         )
-        .to_string()
-        //.printer(opts))
     }
 }
 
@@ -103,14 +102,37 @@ impl FromStripedStr for String {
     }
 }
 
-impl FromStripedStr for Atom {
-    fn strip_from(string: &str) -> Result<Self> {
-        let a = string
-            .strip_prefix('"')
-            .unwrap_or(string)
-            .strip_suffix('"')
-            .unwrap_or(string);
-        try_parse!(a).map_err(|e| eyre!("Symbolica parsing error: {e}"))
+fn strip_outer_quotes(source: &str) -> &str {
+    source
+        .strip_prefix('"')
+        .and_then(|quoted| quoted.strip_suffix('"'))
+        .unwrap_or(source)
+}
+
+pub(crate) fn parse_expression_in_scope(
+    source: &str,
+    model: &Model,
+    local_scalars: &[&str],
+) -> Result<Atom> {
+    symbols::parse_expression_in_scope(
+        strip_outer_quotes(source),
+        "gammalooprs",
+        Some(model),
+        local_scalars,
+    )
+    .wrap_err("Symbolica parsing error")
+}
+
+pub(crate) fn declared_local_scalar_name(source: &str) -> Option<String> {
+    let expression = strip_outer_quotes(source).trim();
+    let atom =
+        symbols::parse_expression_in_scope(expression, "gammalooprs", None, &[expression]).ok()?;
+    match atom.as_view() {
+        AtomView::Var(var) => {
+            let symbol = var.get_symbol();
+            (symbol.get_namespace() == "gammalooprs").then(|| symbol.get_stripped_name().to_owned())
+        }
+        _ => None,
     }
 }
 

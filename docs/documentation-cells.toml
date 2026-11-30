@@ -134,6 +134,9 @@ reason = "Requires the user-provided models/sm UFO model and derived diagram/amp
 [cell."docs/products/feynkit/content/tutorial.typ:17"]
 reason = "Requires the user-provided models/sm UFO model and derived diagram/amplitude or counterterm inputs introduced in this tutorial. The external model is not included in the published browser filesystem."
 
+[cell."docs/products/feynkit/content/tutorial.typ:18"]
+reason = "Requires the user-provided models/sm UFO model and derived diagram/amplitude or counterterm inputs introduced in this tutorial. The external model is not included in the published browser filesystem."
+
 [cell."docs/products/gammaloop/content/api.typ:1"]
 reason = "Requires native GammaLoopAPI and its generated evaluator/state files; the browser Symbolica host does not contain gammaloop."
 

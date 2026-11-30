@@ -210,6 +210,18 @@ index and its existing endpoint indices; their function forms, such as `source(0
 corresponding tensor-index identities. This local shorthand is resolved for edge numerators,
 not for an arbitrary graph or vertex expression.
 
+For example, `num="GC_11*Q(0,cind(0))"` multiplies a Standard Model coupling by
+the time component of edge 0. Graph, tensor, Dirac, and color function names
+such as `Q`, `cind`, `g`, `mink`, `gamma`, and `t` resolve to their registered
+definitions (`cos(...)` remains the cosine function; write `spenso::cos` for
+the color sextet). Bare scalar names resolve `dim` (`gammalooprs::dim`), `Nc`
+(`spenso::Nc`), and parameters or couplings of the loaded model unless shadowed
+by a graph-local `params` declaration or an edge-local `eid`, `source`, or
+`sink`. An explicit namespace such as `example::GC_11` or `UFO::MT` always
+selects that exact symbol. CLI generation prefactors and projectors resolve the
+same model and tensor names in the command parser's FeynKit frame (where `dot`
+denotes `spenso::dot` rather than runtime DOT's `gammalooprs::dot`).
+
 By contrast, generated `hedge(h)` or `hedge(h, k)` expressions contain explicit tensor-index
 identities: `h` is not a local port number within the statement. Preserve the exported topology,
 indices, and numerator expressions together. Sewing can move graph records without renaming

@@ -598,6 +598,41 @@ This returns a new expression and preserves the stored named coefficients. Seria
 `FeynmanDiagram.from_dot_set(model, text)` returns a list in document order.
 It accepts compact physics DOT and annotated exports; exports preserve each
 diagram's momentum basis and physical cuts. An invalid graph fails the whole import.
+
+In a DOT numerator, `Q(0,cind(0))` selects the time component of edge 0's
+momentum. FeynKit resolves `Q` to `gammalooprs::Q` and `cind` to
+`spenso::cind`. Parameters and couplings from the diagram's model, along with
+the spacetime dimension `dim` (`gammalooprs::dim`) and color count `Nc`
+(`spenso::Nc`), also have short names. For example, with the Standard Model
+loaded, `num="GC_11*Q(0,cind(0))"` uses the model coupling `UFO::GC_11`.
+Use an explicit namespace such as `example::GC_11` to supply your own symbol
+with the same name. Diagram JSON expressions use the same notation.
+
+Recognized function heads cover graph momenta and propagators (`Q`, `Q3`, `K`,
+`P`, `denom`), external wavefunctions (`u`, `ubar`, `v`, `vbar`, `ϵ`, `ϵbar`),
+attachment indices (`edge`, `vertex`, `hedge`), Spenso tensor, slot, and
+representation constructors (`g`, `dot`, `chain`, `trace`, `♭`, `δ`, `aind`,
+`uind`, `dind`, `sind`, `open_index`, `index_scope`, `cind`, `find`,
+`mink`, `lor`, `euc`, `bis`, `spf`, `cof`, `coad`), Dirac and Lorentz heads
+(`gamma`, `gammaconj`, `gammaadj`, `gamma0`, `gamma5`, `projp`, `projm`,
+`charge_conjugation`, `sigma`, `epsilon`), and color heads (`t`, `f`, `d`,
+`gram`, `cas`, `idx`).
+In `g*g(i,j)`, the first `g` is a scalar and
+the function call selects the metric; write `custom::f(x)` when a user function
+shares a reserved head such as `f` or `d`. Symbolica mathematical functions
+keep their usual meaning, so `cos(...)` is always the cosine function; write
+`spenso::cos` for the color sextet representation.
+
+In Python, pass the same string to `model.parse_expression` to obtain a
+Symbolica `Expression`. Other unknown names use the calling module's Symbolica
+namespace, just as they do with `E(...)`.
+
+// docs-example: compile
+```python
+weight = model.parse_expression("GC_11*Q(0,cind(0))")
+analytic_weight = model.expand_couplings(weight)
+```
+
 The model fingerprint and structural validation protect the
 interpretation of stored IDs. Model serialization keeps `UFO` implicit and
 preserves all other Symbolica namespaces, so custom gauge symbols and tensor
