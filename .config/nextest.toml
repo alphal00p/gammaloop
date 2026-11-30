@@ -103,6 +103,20 @@ test(=uv::approx::direct_3d::kernel::on_shell_soft_tests::complete_os_in_os_fore
     test(=integrations::scalar_sunrise) or
     test(=test_dis_isr) or
     test(=ym_ggg_zero_color_L3) or
+    test(=printed_numerators_do_not_depend_on_threads) or
+    test(=classes::mass_selective_vetoes_preserve_physical_content) or
+    test(=outputs_do_not_depend_on_index_registration_order_generation_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_generation_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_generation_32) or
+    test(=outputs_do_not_depend_on_index_registration_order_increasing_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_increasing_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_increasing_32) or
+    test(=outputs_do_not_depend_on_index_registration_order_decreasing_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_decreasing_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_decreasing_32) or
+    test(=outputs_do_not_depend_on_index_registration_order_shuffled_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_shuffled_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_shuffled_32) or
     test(=scalar_3l_cross_section_inspects::slow::quartic_energy_numerators::scalar_3l_cross_section_gl16_quartic_energy_inspects_match::q7_quartic) or
     test(=inspect::slow::test_qqx_aaa_ir_subtracted_inspect) or
     test(=integrations::slow::scalar_mercedes_with_extra_loop) or
@@ -165,6 +179,13 @@ filter = '''
 (package(gammalooprs) and (
     (binary(=gammalooprs) and test(=integrands::process::amplitude::sampling_tests::generated_kite_sampling_uses_physical_six_dimensional_surfaces)) or
     (binary(=test_renormalization) and (test(=finite_part_ghost_3loop_d35) or test(=finite_part_ghost_3loop_d54) or test(=finite_part_ghost_3loop_d75)))
+)) or
+(package(feynkit-generator) and (
+    test(=xs_sm_eemm_L2) or
+    test(=printed_numerators_do_not_depend_on_threads) or
+    test(=ids_do_not_depend_on_threads_or_symbol_registration) or
+    test(/^outputs_do_not_depend_on_index_registration_order_/) or
+    test(=classes::mass_selective_vetoes_preserve_physical_content)
 ))
 '''
 threads-required = "num-test-threads"
@@ -429,6 +450,20 @@ test(=gamma_star_ttx::gamma_star_ttx_os_nlo_matches_the_analytic_inclusive_cross
     test(=integrations::scalar_sunrise) or
     test(=test_dis_isr) or
     test(=ym_ggg_zero_color_L3) or
+    test(=printed_numerators_do_not_depend_on_threads) or
+    test(=classes::mass_selective_vetoes_preserve_physical_content) or
+    test(=outputs_do_not_depend_on_index_registration_order_generation_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_generation_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_generation_32) or
+    test(=outputs_do_not_depend_on_index_registration_order_increasing_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_increasing_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_increasing_32) or
+    test(=outputs_do_not_depend_on_index_registration_order_decreasing_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_decreasing_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_decreasing_32) or
+    test(=outputs_do_not_depend_on_index_registration_order_shuffled_1) or
+    test(=outputs_do_not_depend_on_index_registration_order_shuffled_8) or
+    test(=outputs_do_not_depend_on_index_registration_order_shuffled_32) or
     test(=scalar_3l_cross_section_inspects::slow::quartic_energy_numerators::scalar_3l_cross_section_gl16_quartic_energy_inspects_match::q7_quartic) or
     test(=inspect::slow::test_qqx_aaa_ir_subtracted_inspect) or
     test(=integrations::slow::test_integrate_dotted_bubble) or
