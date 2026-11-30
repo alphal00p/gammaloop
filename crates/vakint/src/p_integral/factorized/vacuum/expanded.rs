@@ -7,17 +7,27 @@
 //! `SUM_P SUM_{(b, c) in P.terms} c * N_b / PROD_e D_e^(power_e + P.raise_e)`,
 //! `N_b` the coefficient of the tag monomial `blocks[b]` in the contracted
 //! numerator. The numerator is contracted ONCE (Idenso, the options'
-//! algebra), mapped to vakint's notation once and split by tag monomial; the
-//! coefficients `c` may hold compact scalar products of the value's momenta
-//! and are mapped by the same step; all patterns go to ONE `Vakint::evaluate`.
-//! Every line of every pattern is massive with the one mass (vakint's
-//! single-scale families); the massive closure is not used here.
+//! algebra), mapped to vakint's notation once and split by tag monomial; all
+//! patterns go to ONE `Vakint::evaluate`. Every line of every pattern is
+//! massive with the one mass (vakint's single-scale families); the massive
+//! closure is not used here.
+//!
+//! The coefficients `c` are scalars mapped by the same step. They may hold
+//! compact scalar products of the value's momenta, LOOP momenta included,
+//! and are integrated with the block they multiply, as written: a Taylor
+//! step of a line in an external momentum produces exactly such terms
+//! (`1/((k+p)^2 - m^2) = 1/P - (2 k.p + p^2)/P^2 + ...` puts `k.p` into the
+//! coefficient of the raised pattern), so they are accepted and belong to
+//! the value `SUM c N_b / D`. A coefficient is a scalar of the value's
+//! momenta, masses and constants (no open index).
 
 use std::time::Instant;
 
 use symbolica::atom::{Atom, AtomCore};
 
-use super::super::{Expansion, FactorLocation, FactorizedKind, FactorizedNumerator, Result};
+use super::super::{
+    Expansion, FactorLocation, FactorizedError, FactorizedKind, FactorizedNumerator, Result,
+};
 use super::{
     SpectatorPolicy, VacuumBackend, VacuumOptions, VacuumValue, distributed_lorentz_monomials,
     error, map_to_vakint_vacuum_with, merge_equal_momenta, spectators, to_caller_notation,
@@ -54,7 +64,12 @@ pub fn evaluate_factorized_vacuum_expanded(
     )?;
     super::super::check_entry_names(value, prefactor, settings)?;
     validate_vacuum_with(value, options.spectators)?;
-    value.validate_expansion(expansion)?;
+    // the expansion's checks are the closure kind's; their refusals named for
+    // this entry
+    value.validate_expansion(expansion).map_err(|e| match e {
+        FactorizedError::Closure { detail } => error(format!("expansion: {detail}")),
+        other => other,
+    })?;
     // the external vectors of the expansion's numerator and coefficients are
     // the value's too (vakint's `p(j)` are numbered from the vectors of the
     // factors): a carrier of the value with them in its first vertex factor,

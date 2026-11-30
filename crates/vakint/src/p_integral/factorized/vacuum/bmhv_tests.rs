@@ -145,13 +145,13 @@ fn khat_square() -> Atom {
     atom(&format!("{DOT}({},{})", compact(K, DH), compact(K, DH)))
 }
 
-/// T5: the hatted one-loop child `int (lhat + khat)^2 / ((l^2 + M^2)((l + k)^2 + M^2))`
-/// Taylor-expanded to degree 2 in `k`, piece by piece (the seven pieces of the
-/// boundary probe): each equals its `D`-dimensional average exactly, its pole
-/// over the pole of `int 1/P^2` is the probe's ratio, and the toy child's pole
-/// is `(khat^2/3 + eta k^2/6 + eta M^2)/eps` (Euclidean).
+/// The hatted one-loop child `int (lhat + khat)^2 / ((l^2 + M^2)((l + k)^2 + M^2))`
+/// Taylor-expanded to degree 2 in `k`, piece by piece (seven pieces): each
+/// equals its `D`-dimensional average exactly, its pole over the pole of
+/// `int 1/P^2` is the independently derived ratio, and the child's pole is
+/// `(khat^2/3 + eta k^2/6 + eta M^2)/eps` (Euclidean).
 #[test]
-fn t5_the_hatted_one_loop_child_piece_by_piece() {
+fn the_hatted_one_loop_child_piece_by_piece() {
     let lhat2 = hat_square(1, 1, 101);
     let lk = format!("{DOT}({},{})", compact(1, DIM), compact(K, DIM));
     let kk = format!("{DOT}({},{})", compact(K, DIM), compact(K, DIM));
@@ -168,16 +168,23 @@ fn t5_the_hatted_one_loop_child_piece_by_piece() {
     // (label, factor, power, exact value, pole ratio to int 1/P^2, weight in the toy)
     let pieces = [
         (
-            "T1",
+            "lhat^2",
             lhat2.clone(),
             2,
             &dh * conventional(&format!("{ll}/{DIM}"), 2),
             &m2 * &dh / Atom::num(2),
             1,
         ),
-        ("T2", format!("{lhat2}*{lk}"), 3, Atom::Zero, Atom::Zero, -2),
         (
-            "T3",
+            "lhat^2 l.k",
+            format!("{lhat2}*{lk}"),
+            3,
+            Atom::Zero,
+            Atom::Zero,
+            -2,
+        ),
+        (
+            "lhat^2 k.k",
             format!("{lhat2}*{kk}"),
             3,
             &dh * conventional(&format!("{ll}*{kk}/{DIM}"), 3),
@@ -185,7 +192,7 @@ fn t5_the_hatted_one_loop_child_piece_by_piece() {
             -1,
         ),
         (
-            "T4",
+            "lhat^2 (l.k)^2",
             format!("{lhat2}*({lk})^2"),
             4,
             (&dh * &d_f + Atom::num(2) * &d_h)
@@ -193,16 +200,16 @@ fn t5_the_hatted_one_loop_child_piece_by_piece() {
             &d_h / Atom::num(12) + &d_f * &dh / Atom::num(24),
             4,
         ),
-        ("T5", lhatkhat.clone(), 2, Atom::Zero, Atom::Zero, 2),
+        ("lhat.khat", lhatkhat.clone(), 2, Atom::Zero, Atom::Zero, 2),
         (
-            "T6",
+            "lhat.khat l.k",
             format!("{lhatkhat}*{lk}"),
             3,
             &d_h * conventional(&format!("{ll}/{DIM}"), 3),
             &d_h / Atom::num(4),
             -4,
         ),
-        ("T7", khat2, 2, &d_h * &calibration, d_h.clone(), 1),
+        ("khat^2", khat2, 2, &d_h * &calibration, d_h.clone(), 1),
     ];
     let mut toy = Atom::Zero;
     for (label, factor, power, exact, ratio, weight) in pieces {
@@ -227,11 +234,11 @@ fn t5_the_hatted_one_loop_child_piece_by_piece() {
     );
 }
 
-/// T6: open split ports come back untouched: spectator ports of `dh` and 4
+/// Open split ports come back untouched: spectator ports of `dh` and 4
 /// (as under the defaults), and a hatted component of the loop momentum on an
 /// open `dh` port, `int lhat^y l^b = PiHat(b, y) int l^2 / D`.
 #[test]
-fn t6_open_split_ports_back_untouched() {
+fn open_split_ports_come_back_untouched() {
     let factor = format!(
         "{}*{}*{METRIC}({},{})*{}*{}",
         q(1, &port(DIM, 10)),
@@ -285,10 +292,10 @@ fn t6_open_split_ports_back_untouched() {
     );
 }
 
-/// T7: the open word `gamma_mu gamma^mu` (full index) on `int 1/P^2` is
+/// The open word `gamma_mu gamma^mu` (full index) on `int 1/P^2` is
 /// `(4 + dh) 1/eps` at the pole under BMHV and `D 1` conventionally.
 #[test]
-fn t7_an_open_word_gamma_mu_gamma_mu() {
+fn the_open_word_gamma_mu_gamma_mu() {
     let m = format!("{BIS}(4,{EDGE}(1,3))");
     let u = dummy(DIM, 1);
     let factor = format!(
@@ -319,12 +326,12 @@ fn t7_an_open_word_gamma_mu_gamma_mu() {
     );
 }
 
-/// T8: `(kbar^2 - khat^2 + M^2)/P^3` averages to `((4 - dh)/D l^2 + M^2)/P^3`,
+/// `(kbar^2 - khat^2 + M^2)/P^3` averages to `((4 - dh)/D l^2 + M^2)/P^3`,
 /// pole `(1 + eta/2)/eps` (Euclidean); the closed bosonic trace
 /// `g_D(a, a) int khat^2 / P^3` stays `D` (not `4 + dh`): `dh int l^2/P^3`,
 /// pole `-2 eta/eps`.
 #[test]
-fn t8_barred_minus_hatted_and_a_closed_bosonic_trace() {
+fn barred_minus_hatted_and_a_closed_bosonic_trace() {
     let ll = format!("{DOT}({},{})", compact(1, DIM), compact(1, DIM));
     let bar2 = format!(
         "{}*{}",
@@ -376,11 +383,11 @@ fn sunrise(label: &str, factor: &str) -> FactorizedNumerator {
     v
 }
 
-/// T9: rank four on two loops, `v = k + 2 l` averaged jointly:
+/// Rank four on two loops, `v = k + 2 l` averaged jointly:
 /// `(vhat^2)^2 -> dh (dh + 2) (v^2)^2 / (D (D + 2))` and
 /// `vbar^2 vhat^2 -> 4 dh (v^2)^2 / (D (D + 2))`.
 #[test]
-fn t9_rank_four_averages_on_two_loops() {
+fn rank_four_averages_on_two_loops() {
     // the component of v = Q(1) + 2 Q(2) in a subspace through `embedding`
     let component = |embedding: Symbol, a: usize, slot: &str| {
         format!(
@@ -442,21 +449,21 @@ fn t9_rank_four_averages_on_two_loops() {
     assert_equal("vbar^2 vhat^2", &got, &(Atom::num(4) * dh() * &average));
 }
 
-/// T10 (two loops): the counterterm of toy graph (a),
+/// Two loops: the counterterm of a toy graph,
 /// `int_k (k.p) gamma(k) / ((k^2)^2 (k+p)^2)`, `gamma(k) = int_l (lhat + khat)^2 / (l^2 (l+k)^2)`,
 /// with every line of mass `M` (the parent's `T^(2)`) and the child's
-/// counterterm carrying `M` (`Z = -K T^(2) gamma_M`, T5's pole):
+/// counterterm carrying `M` (`Z = -K T^(2) gamma_M`, the pole of the hatted one-loop child):
 /// `K Rbar = K [ int 2 (k.p)^2 qhat^2 / (P_l P_q P_k^4) + int 2 (k.p)^2 Z(k) / P_k^4 ]`
 /// (vakint's signs, `q = l + k`). Over the square of the pole of `int 1/P^2`
 /// it is the Euclidean `(eta/(72 eps^2) - 17 eta/(432 eps)) p^2 + (1/(36 eps^2) - 1/(108 eps)) phat^2`,
 /// free of `log M` and `log mu`.
 #[test]
-fn t10_the_counterterm_of_a_two_loop_toy_graph() {
+fn the_counterterm_of_a_two_loop_toy_graph() {
     const P: usize = 21;
     let kp = format!("{DOT}({},{})", compact(3, DIM), compact(P, DIM));
     // the parent: l (edge 1) and k (edge 3) from vertex 0 to 1, q = l + k (edge 2) back
     let mut parent = tadpole(
-        "toy (a)",
+        "toy graph",
         1,
         &format!("2*({kp})^2*{}", hat_square(2, 1, 101)),
         &[],
@@ -485,7 +492,7 @@ fn t10_the_counterterm_of_a_two_loop_toy_graph() {
     let kk = format!("{DOT}({},{})", compact(1, DIM), compact(1, DIM));
     let reduced = |insertion: &str| {
         by_bmhv(
-            "toy (a) reduced",
+            "toy graph reduced",
             4,
             &format!("2*({kp})^2*{insertion}"),
             &[],
@@ -516,14 +523,14 @@ fn t10_the_counterterm_of_a_two_loop_toy_graph() {
             !got.to_canonical_string().contains("log"),
             "eps^{order}: {got}"
         );
-        assert_zero(&format!("toy (a) eps^{order}"), &(got - &kappa2 * value));
+        assert_zero(&format!("toy graph eps^{order}"), &(got - &kappa2 * value));
     }
 }
 
-/// T10 (three loops): the basketball with a hatted line,
+/// Three loops: the basketball with a hatted line,
 /// `int khat_1^2 / (P_1^2 P_2 P_3 P_4)`, equals `dh/D int k_1^2 / (P_1^2 P_2 P_3 P_4)`.
 #[test]
-fn t10_a_hatted_three_loop_basketball() {
+fn a_hatted_three_loop_basketball() {
     let basketball = |factor: &str| {
         let mut v = tadpole("basketball", 1, factor, &[]);
         v.loop_edges = vec![Some(1), Some(2), Some(3)];

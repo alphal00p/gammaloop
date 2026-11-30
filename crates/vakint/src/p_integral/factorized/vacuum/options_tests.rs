@@ -152,7 +152,7 @@ pub(super) fn assert_equal(label: &str, got: &Atom, expected: &Atom) {
     assert!(!expected.is_zero(), "{label}: zero reference");
 }
 
-/// LIMIT 4d: a loop momentum in another Minkowski space is refused by name,
+/// A loop momentum in another Minkowski space is refused by name,
 /// under every policy (it used to be integrated as the full momentum), in a
 /// compact scalar product and with an open slot.
 #[test]
@@ -187,7 +187,7 @@ fn a_loop_momentum_in_another_space_is_refused_under_every_policy() {
 /// used to become a full one) and rides along under `Opaque`.
 #[test]
 fn objects_of_other_spaces() {
-    // open ports in dh and 4 (gamma5's cases (c), (d)) with k^a k^b
+    // open ports in dh and 4 with k^a k^b
     let factor = format!(
         "{}*{}*{METRIC}({},{})*{}*{}",
         q(1, &port(DIM, 10)),
@@ -254,7 +254,7 @@ fn objects_of_other_spaces() {
     assert_equal("p7.p8 (dh) k.k", &got.value, &reference);
 }
 
-/// Rule P2 and P5: an open Dirac word with two slashed loop momenta,
+/// An open Dirac word with two slashed loop momenta,
 /// `gamma^u k_u gamma^a gamma^w k_w` between open spinor ports i, j and the open
 /// Lorentz port a: `k^u k^w -> g^{uw} k^2 / D` gives `(2/D - 1) gamma^a k^2`,
 /// i.e. vakint's value of `(2 - D)/D k^2` times the open word `gamma^a_{ij}`.
@@ -290,7 +290,7 @@ fn an_open_dirac_word_with_slashed_loop_momenta() {
     assert_equal("open word", &reduce(&got.value), &reduce(&reference));
 }
 
-/// Rule P5 with a slashed external momentum (a quark self-energy's word):
+/// A slashed external momentum in an open word (a quark self-energy's word):
 /// `gamma^u k_u pslash gamma^w k_w` between open spinor ports gives
 /// `(2 - D)/D k^2 pslash`; the slash comes back in `mink(D)`.
 #[test]
@@ -343,7 +343,7 @@ fn an_open_word_with_a_slashed_external_momentum() {
     );
 }
 
-/// Rule P4: colour rides along. `f(c20, x, y) f(c21, x, y) k^a k^b` with open
+/// Colour rides along under `Opaque`. `f(c20, x, y) f(c21, x, y) k^a k^b` with open
 /// adjoint ports: after colour algebra, `N_A delta(c20, c21)` times the value of
 /// `k^a k^b`.
 #[test]
@@ -381,7 +381,7 @@ fn colour_rides_along() {
     );
 }
 
-/// LIMIT 4c: external invariants come back in the caller's notation without
+/// External invariants come back in the caller's notation without
 /// any Lorentz port, with dot-product notation and with vakint's index notation.
 #[test]
 fn external_invariants_without_a_port_in_both_notations() {
@@ -414,7 +414,7 @@ fn external_invariants_without_a_port_in_both_notations() {
     assert_equal("both notations", &values[0], &values[1]);
 }
 
-/// LIMIT 4a: the lines reach vakint numbered 1..n whatever the caller's ids;
+/// The lines reach vakint numbered 1..n whatever the caller's ids;
 /// the value does not depend on them.
 #[test]
 fn lines_are_numbered_one_to_n() {
@@ -526,7 +526,7 @@ fn an_expansion_equals_its_patterns() {
     }
 }
 
-/// LIMIT 4b: a three-loop ring of two massive bubbles joined by two lines that
+/// A three-loop ring of two massive bubbles joined by two lines that
 /// carry the same momentum (no vertex of their own between them, so no
 /// series merging) is evaluated: the entry merges the two lines into one of
 /// power 2, which vakint identifies; the value equals vakint's value of the

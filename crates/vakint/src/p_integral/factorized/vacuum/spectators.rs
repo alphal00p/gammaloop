@@ -1,30 +1,47 @@
 //! Objects of a vacuum value that are not Lorentz tensors in the value's
 //! dimension `D` ([`super::VacuumOptions`], [`super::SpectatorPolicy`]).
 //!
-//! Under every policy, a LOOP momentum (an edge momentum with a loop
-//! component) in a Minkowski slot of another dimension is refused by name
-//! ([`check_foreign_loop_momenta`]): the vacuum integration knows loop
-//! momenta in `D` only, and such a momentum used to be integrated as the full
-//! one. Embedding it into `D` is the caller's (e.g. Idenso's
-//! `embed_in_full_space`); under an algebra with the BMHV scheme, whose
-//! contraction absorbs the embeddings again, the entry embeds the loop
-//! momenta after the contraction ([`embed_loop_momenta`]).
+//! Loop momenta of another Minkowski space. The vacuum integration knows loop
+//! momenta in `D` only (such a momentum used to be integrated silently as the
+//! full one):
+//! - with an algebra WITHOUT the BMHV scheme (the default and any other), a
+//!   loop momentum (an edge momentum with a loop component) in a Minkowski
+//!   slot of another dimension is refused by name under every spectator
+//!   policy ([`check_foreign_loop_momenta`]); embedding it into `D` is the
+//!   caller's (Idenso's `embed_in_full_space`);
+//! - with an algebra WITH the BMHV scheme, whose contraction absorbs the
+//!   embeddings into the vectors they meet, the entry writes every loop
+//!   momentum through its full components after the contraction
+//!   ([`embed_loop_momenta`]): a bare hatted or barred loop momentum
+//!   (`mink(dh)`, `mink(4)`) is integrated as the scheme says
+//!   (`khat^2 -> dh/D k^2`, `kbar^2 -> 4/D k^2`), not refused. The policy must
+//!   then be `Opaque` (the embedding tensors are spectators).
 //!
 //! Under [`super::SpectatorPolicy::Opaque`] the other objects ride along:
-//! - P1 ports of any slot (`mink` of any dimension, `bis`, colour) keep the
+//! - ports of any slot (`mink` of any dimension, `bis`, colour) keep the
 //!   raw-index treatment of the Lorentz ports and come back from the port
 //!   atoms;
-//! - P2 a loop momentum contracted into a spectator through a dummy index of
-//!   `D` (a slashed momentum in an open Dirac word) becomes vakint's
-//!   `k(l, index)` ([`map_spectator_momenta`]); the spectator keeps its slot;
-//! - P3 every rank-one vector, metric or scalar product with a Minkowski slot
-//!   of another dimension is replaced by an opaque `vacuum_spectator(n)`
+//! - a loop momentum contracted into a spectator through a dummy index of `D`
+//!   (a slashed momentum in an open Dirac word, an embedding tensor) becomes
+//!   vakint's `k(l, index)` ([`map_spectator_momenta`], [`unslash_loop_momenta`]);
+//!   the spectator keeps its slot;
+//! - every rank-one vector, metric or scalar product with a Minkowski slot of
+//!   another dimension is replaced by an opaque `vakint::vacuum_spectator(n)`
 //!   before the integration and restored after it ([`Shield`]): the
 //!   integration never meets a metric of another dimension;
-//! - P4 colour objects pass as they are;
-//! - P5 after the integration, vakint's metrics and external vectors with
-//!   dummy indices become spenso objects again and the caller's Idenso
-//!   algebra closes the open words once ([`finish_open_words`]).
+//! - colour objects pass as they are (slow: see the speed note of
+//!   [`super::SpectatorPolicy::Opaque`]);
+//! - after the integration, vakint's metrics and external vectors with dummy
+//!   indices become spenso objects again and the caller's Idenso algebra
+//!   closes the open words once ([`finish_open_words`]).
+//!
+//! The dummy index of a loop momentum taken out of a spectator is
+//! `mink(D, vakint::vacuum_index(n))`. A pair of them that the final Idenso
+//! pass cannot contract (e.g. between chiral projectors in the
+//! four-dimensional scheme) stays, SUMMED, in the returned open word: it is
+//! part of the returned value and the caller must treat it as a dummy (rename
+//! it before multiplying two such values or inserting the value next to an
+//! object carrying the same label).
 
 use std::collections::HashMap;
 
@@ -63,9 +80,10 @@ pub(super) fn is_loop_edge(value: &FactorizedNumerator, id: i64) -> bool {
         .is_some_and(|e| !e.is_external() && e.momentum[..loops].iter().any(|c| *c != 0))
 }
 
-/// LIMIT 4d, under every policy: the first loop momentum `Q(e, mink(d', ..))`
-/// (in a slot or a compact scalar product) with `d'` not the value's
-/// dimension, as a refusal naming it.
+/// Under every policy (after [`embed_loop_momenta`], so never under the BMHV
+/// scheme): the first loop momentum `Q(e, mink(d', ..))` (in a slot or a
+/// compact scalar product) with `d'` not the value's dimension, as a refusal
+/// naming it.
 pub(super) fn check_foreign_loop_momenta(
     value: &FactorizedNumerator,
     contracted: &Atom,
@@ -101,8 +119,8 @@ pub(super) fn check_foreign_loop_momenta(
 /// Under that algebra every loop momentum of `contracted` is written through
 /// its full components again (Idenso's `embed_in_full_space`, the inverse of
 /// the absorption): the integration reduces them in `D`, the embedding
-/// tensors ride along (P2, P3) and close after it (P5). Any other algebra:
-/// `contracted` unchanged.
+/// tensors ride along as spectators and close in the final Idenso pass. Any
+/// other algebra: `contracted` unchanged.
 pub(super) fn embed_loop_momenta(
     value: &FactorizedNumerator,
     contracted: &Atom,
@@ -142,7 +160,7 @@ pub(super) fn embed_loop_momenta(
     Ok(cooking.uncook(embedded.expression().as_view()).expand())
 }
 
-/// P2: every edge momentum `Q(e, mink(D, x))` whose index `x` is not an open
+/// Every edge momentum `Q(e, mink(D, x))` whose index `x` is not an open
 /// slot (a dummy shared with a spectator) becomes the vakint momentum of `e`
 /// with the index atom `x` (`k(l, x)`, `p(j, x)`).
 pub(super) fn map_spectator_momenta(
@@ -175,7 +193,7 @@ pub(super) fn map_spectator_momenta(
     Ok(mapped)
 }
 
-/// P2 (explicit words): Idenso returns open Dirac words in its chain and
+/// Explicit words: Idenso returns open Dirac words in its chain and
 /// trace shorthands (`chain(bis i, bis j, gamma(in, out, ..), ..)`), which the
 /// integration does not read; they are written out as explicit products of
 /// gamma matrices with spinor dummies (Idenso's `undo_trace`, `undo_chain`).
@@ -205,7 +223,7 @@ pub(super) fn explicit_words(expression: &Atom) -> Result<Atom> {
     Ok(cooking.uncook(explicit.expression().as_view()).expand())
 }
 
-/// P2 (compact form): Idenso writes a loop momentum contracted into a
+/// Compact slashes: Idenso writes a loop momentum contracted into a
 /// spectator compactly, `gamma(i, j, Q(e, mink(D)))` (also inside a chain or a
 /// trace). Every top-level factor of a term other than a scalar product gets
 /// each such compact LOOP momentum replaced by a fresh slot `mink(D, x_n)` and
@@ -297,7 +315,7 @@ pub(super) fn check_hidden_loop_momenta(value: &FactorizedNumerator, mapped: &At
     }
 }
 
-/// P3: the opaque replacements of the objects of another dimension, and their
+/// The opaque replacements of the objects of another dimension, and their
 /// restoration.
 #[derive(Default)]
 pub(super) struct Shield {
@@ -407,7 +425,7 @@ pub(super) fn has_open_words(value: &Atom) -> bool {
     found
 }
 
-/// P5: vakint's metrics `g(x, y)` and external vectors `p(j, x)` with an
+/// The final pass: vakint's metrics `g(x, y)` and external vectors `p(j, x)` with an
 /// index that no port owns become spenso's metric of `mink(D, ..)` slots and
 /// `Q(x_j, mink(D, x))`; slots `mink(4 - 2 eps, x)` (the integration's cast)
 /// become `mink(D, x)`; then ONE Idenso pass with `algebra` contracts the
@@ -555,7 +573,7 @@ fn epsilon_power(term: AtomView<'_>, epsilon: Symbol) -> i64 {
     }
 }
 
-/// LIMIT 4c (pairs): vakint's external vectors `p(a, x)` contracted with
+/// External invariants in index notation: vakint's external vectors `p(a, x)` contracted with
 /// each other through an index `x` no port owns (vakint's index notation of
 /// an external invariant, `p(1, x)^2`) become the caller's scalar product
 /// `dot(Q(x_a, rep), Q(x_b, rep))`; anything else stays.

@@ -93,8 +93,8 @@ pub use graph::{GraphIntegral, GraphRoute, GraphValue, evaluate_graph, evaluate_
 pub use oracle::contract_with_idenso;
 pub use text::{parse_factorized_records, read_factorized_records};
 pub use vacuum::{
-    SpectatorPolicy, VacuumOptions, VacuumValue, evaluate_factorized_vacuum, evaluate_factorized_vacuum_expanded,
-    evaluate_factorized_vacuum_with,
+    SpectatorPolicy, VacuumOptions, VacuumValue, evaluate_factorized_vacuum,
+    evaluate_factorized_vacuum_expanded, evaluate_factorized_vacuum_with,
 };
 
 /// Schema line of the text form (first line of every record).
