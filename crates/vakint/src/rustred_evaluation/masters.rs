@@ -1221,6 +1221,106 @@ impl MasterCatalog {
         expression.expand()
     }
 
+    /// `expression.coefficient_list::<i32>(masters)`, in one pass when the
+    /// shape allows it ([`Self::master_coefficient_list`]).
+    fn master_terms(expression: &Atom, masters: &[Atom]) -> Vec<(Atom, Atom)> {
+        Self::master_coefficient_list(expression, masters)
+            .unwrap_or_else(|| expression.coefficient_list::<i32>(masters))
+    }
+
+    /// `raw.coefficient_list::<i32>(masters)` of an expanded sum in one pass.
+    /// Symbolica's collection adds every term to the running coefficient of
+    /// its master monomial and renormalizes that growing sum at each addition,
+    /// which is quadratic in the terms of one master (minutes for the large
+    /// spectator sums of fermion numerators). Here the parts of each monomial
+    /// are normalized once, as one sum: the same keys in the same order (the
+    /// lexicographic order of the exponent vectors), the same normalized
+    /// coefficients, a literal zero dropped as there. A term whose master
+    /// factors are not plain positive integer powers, or with a master inside
+    /// a sum or a positive power that Symbolica would expand, keeps Symbolica's
+    /// collection.
+    fn master_coefficient_list(raw: &Atom, masters: &[Atom]) -> Option<Vec<(Atom, Atom)>> {
+        // Whether the polynomial conversion would reach a master in `factor`:
+        // through sums, products and positive integer powers, not through
+        // function arguments or negative powers (those are constants there).
+        fn reaches_master(
+            factor: AtomView<'_>,
+            index: &std::collections::HashMap<AtomView<'_>, usize>,
+        ) -> bool {
+            match factor {
+                AtomView::Num(_) | AtomView::Var(_) => false,
+                AtomView::Fun(_) => index.contains_key(&factor),
+                AtomView::Add(sum) => sum.iter().any(|term| reaches_master(term, index)),
+                AtomView::Mul(product) => product.iter().any(|term| reaches_master(term, index)),
+                AtomView::Pow(power) => {
+                    let (base, exponent) = power.get_base_exp();
+                    get_integer_from_atom(exponent).is_some_and(|exponent| exponent > 0)
+                        && reaches_master(base, index)
+                }
+            }
+        }
+        let terms = match raw.as_view() {
+            AtomView::Add(sum) => sum.iter().collect::<Vec<_>>(),
+            term => vec![term],
+        };
+        let index = masters
+            .iter()
+            .enumerate()
+            .map(|(position, master)| (master.as_view(), position))
+            .collect::<std::collections::HashMap<_, _>>();
+        let mut monomials = BTreeMap::<Vec<i32>, Vec<Atom>>::new();
+        for term in terms {
+            let factors = match term {
+                AtomView::Mul(product) => product.iter().collect::<Vec<_>>(),
+                factor => vec![factor],
+            };
+            let mut exponents = vec![0i32; masters.len()];
+            let mut rest = Vec::with_capacity(factors.len());
+            for factor in factors {
+                if let Some(position) = index.get(&factor) {
+                    exponents[*position] = exponents[*position].checked_add(1)?;
+                    continue;
+                }
+                if let AtomView::Pow(power) = factor {
+                    let (base, exponent) = power.get_base_exp();
+                    if let Some(position) = index.get(&base) {
+                        let exponent = get_integer_from_atom(exponent)
+                            .filter(|exponent| *exponent > 0)
+                            .and_then(|exponent| i32::try_from(exponent).ok())?;
+                        exponents[*position] = exponents[*position].checked_add(exponent)?;
+                        continue;
+                    }
+                }
+                if reaches_master(factor, &index) {
+                    return None;
+                }
+                rest.push(factor);
+            }
+            monomials
+                .entry(exponents)
+                .or_default()
+                .push(Atom::mul_many(rest));
+        }
+        Some(
+            monomials
+                .into_iter()
+                .filter_map(|(exponents, parts)| {
+                    let coefficient = Atom::add_many(parts);
+                    (!coefficient.is_zero()).then(|| {
+                        let monomial = Atom::mul_many(
+                            exponents
+                                .iter()
+                                .zip(masters)
+                                .filter(|(exponent, _)| **exponent != 0)
+                                .map(|(exponent, master)| master.pow(Atom::num(*exponent as i64))),
+                        );
+                        (monomial, coefficient)
+                    })
+                })
+                .collect(),
+        )
+    }
+
     /// Combine the scalar coefficient of every master product exactly, on up
     /// to `threads` workers. Coefficients are combined independently and
     /// summed in collection order, so the result is independent of `threads`.
@@ -1231,7 +1331,7 @@ impl MasterCatalog {
             return raw;
         }
         let symbols: Vec<_> = Self::referenced_masters(&raw).into_iter().collect();
-        let terms = raw.coefficient_list::<i32>(&symbols);
+        let terms = Self::master_terms(&raw, &symbols);
         // Collection leaves opaque functions and composite denominators in the
         // coefficients. Master-dependent coefficients are not independent, so
         // their cancellations still require general rational combination.
@@ -1780,7 +1880,7 @@ impl MasterCatalog {
         let expanded = Self::expand_on(&raw, threads);
         let floating = Self::has_floating_coefficients(&expanded);
         let symbols: Vec<_> = Self::referenced_masters(&expanded).into_iter().collect();
-        let terms = expanded.coefficient_list::<i32>(&symbols);
+        let terms = Self::master_terms(&expanded, &symbols);
         if !floating
             && terms
                 .iter()
@@ -1788,8 +1888,7 @@ impl MasterCatalog {
         {
             let combined = combine_exact(expanded);
             let symbols: Vec<_> = Self::referenced_masters(&combined).into_iter().collect();
-            let terms = combined
-                .coefficient_list::<i32>(&symbols)
+            let terms = Self::master_terms(&combined, &symbols)
                 .into_iter()
                 .map(|(monomial, coefficient)| (monomial, combine_exact(coefficient)))
                 .collect();
