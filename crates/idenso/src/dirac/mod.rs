@@ -707,6 +707,9 @@ mod macros;
 mod simplify;
 pub use bmhv::{BMHV, BmhvEmbeddings, BmhvError, BmhvSpaces, LorentzSpace};
 pub(crate) use simplify::DiracSimplifier;
-pub use simplify::{GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings};
+pub use simplify::{
+    GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings, KksTrace, KksTraceError,
+    Larin,
+};
 #[cfg(test)]
 mod test;
