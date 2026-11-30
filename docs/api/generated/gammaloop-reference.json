@@ -16447,6 +16447,67 @@
       "possible_values": []
     },
     {
+      "path": "cli.global.generation.uv.lorentz_scheme.insertion_roles",
+      "value_type": "array<string>",
+      "description": "Vertex roles (serde names of the model's vertex roles) of insertion vertices, which carry ghost number one.",
+      "required": false,
+      "default": [
+        "breaking"
+      ],
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.max_split_gammas",
+      "value_type": "integer",
+      "description": "Refuse a term that splits more full-dimensional gamma matrices than this.",
+      "required": false,
+      "default": 12,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.scheme",
+      "value_type": "string",
+      "description": "Selects the Lorentz scheme: `conventional` (default) or `bmhv`.",
+      "required": true,
+      "default": "conventional",
+      "possible_values": [
+        "bmhv",
+        "conventional"
+      ]
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.symbols.dimension",
+      "value_type": "string",
+      "description": "The full Lorentz dimension `d`.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.symbols.epsilon",
+      "value_type": "string",
+      "description": "The dimensional regulator, `d = 4 - 2 epsilon`.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.symbols.evanescent_tag",
+      "value_type": "string",
+      "description": "The evanescent tag `eta` of closed hatted cycles.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
+      "path": "cli.global.generation.uv.lorentz_scheme.symbols.hat_dimension",
+      "value_type": "string",
+      "description": "The hatted dimension `d - 4`.",
+      "required": false,
+      "default": null,
+      "possible_values": []
+    },
+    {
       "path": "cli.global.generation.uv.orchestrator",
       "value_type": "UVOrchestrator",
       "description": "Algorithm used to enumerate and combine nested ultraviolet counterterms.",
