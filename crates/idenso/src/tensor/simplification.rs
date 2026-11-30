@@ -4,7 +4,9 @@
 
 use super::{ContractSettings, SymbolicTensor, inference::TensorInferenceError};
 use crate::{
-    color::ColorSimplifySettings, dirac::GammaSimplifySettings, epsilon::EpsilonSimplifierPass,
+    color::ColorSimplifySettings,
+    dirac::{BmhvSpaces, GammaSimplifySettings},
+    epsilon::EpsilonSimplifierPass,
 };
 use spenso::structure::{partial::PartialStructure, representation::RepName};
 use std::{collections::HashMap, sync::Arc};
@@ -272,11 +274,19 @@ impl SymbolicTensor<PartialStructure> {
     /// preserving unrelated scalar factorization. Enabled identities authorize
     /// their required contractions, including under [`AlgebraContraction::Minimal`].
     /// The shared contraction planner reports completion relative to this policy.
+    ///
+    /// Under [`GammaScheme::Bmhv`](crate::dirac::GammaScheme::Bmhv) the
+    /// scheduler alternates with the tensor-level rules of the scheme
+    /// (embedding contractions, the barred Levi-Civita tensor) until both are
+    /// at a fixed point; see [`BmhvSpaces`].
     pub fn simplify_algebra(
         &self,
         settings: &AlgebraSettings,
     ) -> Result<Self, TensorInferenceError> {
-        self.plan_reduction(ReductionRequest::Algebra(settings))
+        match BmhvSpaces::of(settings) {
+            Some(spaces) => spaces.simplify_algebra(self, settings),
+            None => self.plan_reduction(ReductionRequest::Algebra(settings)),
+        }
     }
 
     pub fn reduction_status(&self) -> ReductionStatus {

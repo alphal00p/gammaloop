@@ -632,8 +632,10 @@ pub fn id_atom(i: impl Into<Atom>, j: impl Into<Atom>) -> Atom {
     function!(ETS.metric, i.into(), j.into())
 }
 
+mod bmhv;
 mod macros;
 mod simplify;
+pub use bmhv::{BMHV, BmhvEmbeddings, BmhvError, BmhvSpaces, LorentzSpace};
 pub(crate) use simplify::DiracSimplifier;
 pub use simplify::{GammaChainOrdering, GammaOutput, GammaScheme, GammaSimplifySettings};
 #[cfg(test)]
