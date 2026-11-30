@@ -1696,9 +1696,10 @@ fn build_direct(
     }
     // the writer validates first and returns exactly validation's error (as
     // in `build`, helper VH's f88183dbed): a refusal of vakint's frozen list,
-    // matched as from_text's is (a designed row declines by name, any other
-    // refusal is the error vakint:<variant>); `text` is kept for a writer
-    // failure on a record that validates
+    // matched as from_text's is (a designed row declines by name, a colour
+    // tensor in a factor is the error colour_not_factored, any other refusal
+    // is the error vakint:<variant>); `text` is kept for a writer failure on
+    // a record that validates
     let (text, record) = super::write_record(record)?;
     // what vakint's reader returns for `text`, as in `build`
     let record = super::read_back(record, &text, Kind::Surrogate, mode, &graph.name, 0)?;

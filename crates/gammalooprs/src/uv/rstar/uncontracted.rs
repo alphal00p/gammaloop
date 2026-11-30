@@ -3230,15 +3230,33 @@ pub(super) fn read_back(
 /// vakint's writer with the token ([`ValidatedRecord::write`]: validate, then
 /// write, the error exactly validation's) for every writer of ours: a refusal
 /// is routed as `to_text`'s was (validation's error is vakint's frozen list,
-/// matched as `from_text`'s is; a writer failure on a record that validates
-/// is `text`).
+/// matched as `from_text`'s is, except `ColourInFactor`, which is
+/// `colour_not_factored`; a writer failure on a record that validates is
+/// `text`).
 pub(super) fn write_record(
     record: FactorizedNumerator,
 ) -> std::result::Result<(String, ValidatedRecord), Decline> {
     ValidatedRecord::write(record).map_err(|(error, record)| match record.validate() {
+        Err(_) if matches!(error, FactorizedError::ColourInFactor { .. }) => {
+            colour_not_factored(&error)
+        }
         Err(_) => Decline::vakint(&error),
         Ok(()) => Decline::new("text", error.to_string()),
     })
+}
+
+/// The refusal `colour_not_factored`: vakint's `ColourInFactor`, a colour
+/// tensor in a factor of the record. The factorised entry takes colour-free
+/// numerators, so a graph with its colour left in its vertex and propagator
+/// rules (a QCD diagram as generated) cannot take this route; the refusal
+/// names the remedy instead of vakint's variant.
+fn colour_not_factored(error: &FactorizedError) -> Decline {
+    Decline::new(
+        "colour_not_factored",
+        format!(
+            "{error}; the uncontracted route takes colour-free numerators: factor the colour out of the graph before R* or set {VARIABLE}=off"
+        ),
+    )
 }
 
 /// `GAMMALOOP_UNCONTRACTED_READBACK=1`: one `UNCONTRACTED_READBACK` line per
@@ -4186,8 +4204,9 @@ fn build(
         return Err(uvind_head_decline(&field));
     }
     // the writer validates first and returns exactly validation's error: a
-    // refusal of vakint's frozen list, matched as from_text's is; `text` is
-    // kept for a writer failure on a record that validates; ONE validation
+    // refusal of vakint's frozen list, matched as from_text's is (except
+    // ColourInFactor, which is `colour_not_factored`); `text` is kept for a
+    // writer failure on a record that validates; ONE validation
     // for the writer and the token (`ValidatedRecord::write`)
     let (text, record) = write_record(record)?;
     // what vakint's reader returns for `text` (on: the record itself for a
