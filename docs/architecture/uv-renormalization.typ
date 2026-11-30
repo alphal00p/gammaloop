@@ -166,6 +166,29 @@ uses a bounded, call-local replacement cache to avoid rebuilding repeated
 results across numerator terms. This cache does not retain graph identities or
 counterterms between calls.
 
+== Lorentz schemes
+<lorentz-schemes>
+`UVgenerationSettings::lorentz_scheme` selects how the forest treats Lorentz
+dimensions and the Dirac algebra. Every such decision lives in `uv::lorentz`:
+each kernel site resolves a `LorentzCtx` from the settings and the model and
+asks it for the node numerator's Lorentz dimensions, the local Taylor algebra,
+the algebra before integration, the numerator handed to Vakint's topology
+canonicalization, the cleanup after integration, and the scalar dimension
+symbols that the truncation guard (`DimensionAtTruncation`) refuses before any
+expansion in the regulator.
+
+`conventional` is the default and the only implemented scheme: one
+$d$-dimensional Lorentz space, Idenso's default gamma algebra locally and its
+canonical algebra around the integration, and $d$ as the only scalar dimension.
+It is omitted from serialized settings, so settings texts and every cache key
+derived from them are unchanged. `bmhv` (BMHV, with the evanescent tag) is
+accepted by the settings but its kernel is not implemented: the orchestrator
+entry points refuse it with a named `LorentzError`, as do R\* and the complete
+counterterm cache, whose slot identity maps every Lorentz slot to $d$. Under a
+non-conventional scheme only the hedge-poset `renormalization_part` is
+admitted; the legacy and compare orchestrators and parametric (3D) integrands
+are refused.
+
 == Marker Representation
 <marker-representation>
 UV markers are diagnostic symbolic structure. Approximation,
