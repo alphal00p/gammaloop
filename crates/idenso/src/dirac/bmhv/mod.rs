@@ -1169,10 +1169,10 @@ impl BmhvSpaces {
 
     /// Whether the scheme of `settings` is BMHV, and its spaces.
     pub(crate) fn of(settings: &AlgebraSettings) -> Option<Self> {
-        match settings.gamma?.scheme {
-            GammaScheme::Bmhv(spaces) => Some(spaces),
-            GammaScheme::FourDimensional | GammaScheme::AnticommutingGamma5Pairs => None,
-        }
+        let GammaScheme::Bmhv(spaces) = settings.gamma?.scheme else {
+            return None;
+        };
+        Some(spaces)
     }
 }
 
