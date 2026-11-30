@@ -4019,6 +4019,106 @@ fn local_os_fixed_boosted_rotation_policy_survives_state_reload() -> Result<()> 
 }
 
 #[test]
+fn staged_massive_fermion_os_counterterm_survives_state_reload() -> Result<()> {
+    let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
+    use gammalooprs::settings::runtime::RotationSetting;
+
+    const STAGED_OS_NAME: &str = "staged_os_top";
+    let artifacts = gammaloop_integration_tests::new_test_artifact_dir("staged_os_top_state")?;
+    let state_path = artifacts.join("state");
+    let mut cli = get_test_cli(
+        Some("local_os_top_self_energy_boosted.toml".into()),
+        &state_path,
+        None,
+        true,
+    )?;
+    cli.run_command("import model sm-default")?;
+    cli.run_command("set model MT=173.0 WT=0.0")?;
+    cli.run_command("remove processes")?;
+    cli.run_command(&format!(
+        "generate amp t > t | g t t~ [{{1}}] --filter-tadpoles true --global-prefactor-projector '1/3*gammalooprs::u(0,spenso::bis(4,gammalooprs::hedge(0,1)))*gammalooprs::ubar(1,spenso::bis(4,gammalooprs::hedge(1,1)))*spenso::g(spenso::cof(3,gammalooprs::hedge(1,1)),spenso::dind(spenso::cof(3,gammalooprs::hedge(0,1))))' -p {STAGED_OS_NAME} -i {STAGED_OS_NAME}"
+    ))?;
+
+    let point = [19.0, -29.0, 37.0];
+    let expected = evaluate_momentum_sample(
+        &mut cli,
+        STAGED_OS_NAME,
+        STAGED_OS_NAME,
+        &point,
+        None,
+        f64::EPSILON,
+    )?;
+    let scale = expected.value.re.hypot(expected.value.im);
+    assert!(scale.is_finite() && scale > 0.0, "scale={scale}");
+
+    cli.save_state()?;
+    let manifest = std::fs::read_to_string(state_path.join("state_manifest.toml"))?;
+    assert!(
+        manifest.contains("version = 26"),
+        "expected state manifest version 26, got:\n{manifest}"
+    );
+
+    let loaded = StateLoadOption {
+        state_folder: Some(state_path.clone()),
+        ..Default::default()
+    }
+    .load()?;
+    assert!(loaded.state_load_summary.is_some());
+    let mut loaded = CLIState {
+        state: loaded.state,
+        cli_settings: loaded.cli_settings,
+        default_runtime_settings: loaded.default_runtime_settings,
+        run_history: loaded.run_history,
+        session_state: loaded.session_state,
+    };
+    let actual = evaluate_momentum_sample(
+        &mut loaded,
+        STAGED_OS_NAME,
+        STAGED_OS_NAME,
+        &point,
+        None,
+        f64::EPSILON,
+    )?;
+    let difference =
+        (actual.value.re - expected.value.re).hypot(actual.value.im - expected.value.im);
+    assert!(
+        difference
+            <= INSPECT_DEPENDENCE_ACCURACY_FACTOR
+                * actual.relative_accuracy.max(expected.relative_accuracy)
+                * scale,
+        "expected={:?}, actual={:?}",
+        expected.value,
+        actual.value
+    );
+    for state in [&mut cli, &mut loaded] {
+        let process = state
+            .state
+            .resolve_process_ref(Some(&ProcessRef::Unqualified(STAGED_OS_NAME.into())))?;
+        let model = state.state.model.clone();
+        let mut integrand = state
+            .state
+            .process_list
+            .get_integrand_mut(process, STAGED_OS_NAME)?
+            .clone();
+        integrand.get_mut_settings().stability.rotation_axis = vec![RotationSetting::EulerAngles {
+            alpha: 0.1,
+            beta: 0.2,
+            gamma: 0.3,
+        }];
+        let error = integrand.warm_up(&model).expect_err(
+            "a probe moving the generated OS reference must be rejected before evaluation",
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("fixed on-shell subtraction velocity")
+        );
+    }
+    clean_test(state_path);
+    Ok(())
+}
+
+#[test]
 fn local_os_nested_generation_agrees_across_three_routes() -> Result<()> {
     let _serial_guard = gammaloop_integration_tests::SERIAL_TEST_LOCK.lock();
     OsRouteFixture::AppendixB1NestedOsChild

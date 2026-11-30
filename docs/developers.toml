@@ -78,7 +78,12 @@ anchor = "load_state_manifest(&save_path)?"
 # Reviewed 2026-11-28 (pending owner confirmation): state version 25 adds amplitude
 # left/right symmetrization to the stored generation request and process definitions move
 # to their version 5 layout; architecture-current records regeneration of version-24 states.
-digest = "bd9d1ec7fd344eb54b7c5a643d06781f3e794226"
+# Reviewed 2026-11-30 (pending owner confirmation): state version 26 combines the on-shell
+# massive-fermion layout with staged generation requests and amplitude left/right
+# symmetrization (rejecting both version-24 and pre-merge version-25 layouts before
+# decoding), and State::generate_integrand validates stored grouping compatibility in
+# non-vacuum media before mutating process state.
+digest = "8a782e5d2072e4ac662387d3e74878053146047b"
 
 [[section.note.scope]]
 path = "crates/gammaloop-api/src/commands/integrate.rs"
@@ -151,7 +156,9 @@ anchor = "pub fn warm_up(&mut self, model"
 # Reviewed 2026-11-28. Rebinding term graphs to the state model invalidates
 # their runtime caches; warm-up still checks generated fixed OS velocities.
 # Post-stack source reconciliation. The current note follows staged requests and checked indexed DOT import.
-digest = "de330b5f184af9cd9ef7874dd3f426788e2dcd66"
+# No-impact attestation 2026-11-30 (rebase over PR #388; pending owner confirmation):
+# removed duplicate post-rebase import; ProcessIntegrand runtime and warm-up contracts are unchanged.
+digest = "e7b7104f86c2e54854604676a27bf5e874aa4a06"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/observables/events.rs"
@@ -569,7 +576,9 @@ anchor = "impl Graph {"
 # Reviewed 2026-11-28. Both UV entry points validate that the graph is bound
 # to the supplied model before constructing the same OS forest operators.
 # Post-stack source reconciliation. The UV note describes indexed graph admission and comparison normalization.
-digest = "99a05b68ebd43eeb01a1d323b0b1aca3df590e0a"
+# No-impact attestation 2026-11-30 (rebase over PR #388; pending owner confirmation):
+# adapted test fixtures to compact DOT and staged Graph API; UV orchestrator runtime behavior is unchanged.
+digest = "42c1e429e76b27a50120b1379f062fa2732a9eb3"
 
 [[section.note.scope]]
 path = "crates/gammalooprs/src/uv/approx/integrated.rs"
@@ -2217,7 +2226,10 @@ end_anchor = "workspacePackageExtraSourceRootsForSourcePackages ="
 # tiers are unchanged.
 # No-impact attestation 2026-11-29 (pending owner confirmation): linnet's DOT corpus test no
 # longer lists the removed renormalization fixture directory among its runtime inputs.
-digest = "32f0e0cc55679a01610ca5c80d478503f0523258"
+# No-impact attestation 2026-11-30 (rebase over PR #388; pending owner confirmation):
+# workspace source tiers include both PR #388's on-shell reference fixtures and staged
+# generation fixtures; Crane cache and source-tier ownership are unchanged.
+digest = "11e2460425a0866d2010c5a3f4a1476ef3179c4d"
 
 [[section.note.scope]]
 path = "nix/documentation.nix"
