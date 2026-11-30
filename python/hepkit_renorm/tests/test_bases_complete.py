@@ -150,8 +150,9 @@ def _expected_targets(model, basis: AllOrderBasis) -> dict:
 
 def _check_targets(model, basis: AllOrderBasis) -> None:
     """Gate (ii): per (class, sterile legs, degree) the elements of each form reach the split count; the hatted
-    elements have that rank in every fingerprint dimension of the selection; every hatted monomial contains a hatted
-    object, no four-dimensional one does."""
+    elements have that rank in every fingerprint dimension of the selection and already in ``D = 6`` (two hatted
+    dimensions: every hatted structure of the class is separated there, so a fit in ``D >= 6`` sees each of them;
+    outside review, risk 4); every hatted monomial contains a hatted object, no four-dimensional one does."""
     expected = _expected_targets(model, basis)
     found: dict[tuple, list[int]] = {}
     for e in basis:
@@ -160,7 +161,7 @@ def _check_targets(model, basis: AllOrderBasis) -> None:
         assert tuple(found.get(key, (0, 0))) == target, key
         assert basis.targets[key] == target, key
         if target[1]:
-            for D in basis.dimensions:
+            for D in (6, *basis.dimensions):
                 assert basis.separation[key][D] == target[1], (key, D)
     for e in basis:
         monomials = e.functional.monomials()
