@@ -433,6 +433,7 @@ pub fn contract_to_vakint_vacuum_with(
     validate_vacuum_with(value, options.spectators)?;
     let started = Instant::now();
     let contracted = value.contract_naively_with(options.algebra.as_ref())?;
+    let contracted = spectators::embed_loop_momenta(value, &contracted, options.algebra.as_ref())?;
     let seconds = started.elapsed().as_secs_f64();
     Ok((
         map_to_vakint_vacuum_with(value, &contracted, options.spectators)?,
@@ -466,6 +467,7 @@ pub fn contract_to_vakint_vacuum_streamed_with(
     }
     let (contracted, contracted_pieces) =
         contract_streamed_with(settings, &network, pieces, options.algebra.as_ref())?;
+    let contracted = spectators::embed_loop_momenta(value, &contracted, options.algebra.as_ref())?;
     let seconds = started.elapsed().as_secs_f64();
     Ok((
         map_to_vakint_vacuum_with(value, &contracted, options.spectators)?,
@@ -2082,6 +2084,10 @@ mod tests;
 
 #[cfg(test)]
 mod options_tests;
+
+#[cfg(test)]
+mod bmhv_tests;
+
 
 /// lane-sites4's finding (INBOX 185/190): the closed form of a returned value.
 #[cfg(test)]

@@ -6,7 +6,9 @@
 //! ([`check_foreign_loop_momenta`]): the vacuum integration knows loop
 //! momenta in `D` only, and such a momentum used to be integrated as the full
 //! one. Embedding it into `D` is the caller's (e.g. Idenso's
-//! `embed_in_full_space`).
+//! `embed_in_full_space`); under an algebra with the BMHV scheme, whose
+//! contraction absorbs the embeddings again, the entry embeds the loop
+//! momenta after the contraction ([`embed_loop_momenta`]).
 //!
 //! Under [`super::SpectatorPolicy::Opaque`] the other objects ride along:
 //! - P1 ports of any slot (`mink` of any dimension, `bis`, colour) keep the
@@ -87,6 +89,52 @@ pub(super) fn check_foreign_loop_momenta(value: &FactorizedNumerator, contracted
         ))),
         None => Ok(()),
     }
+}
+
+/// The BMHV scheme absorbs an embedding into the vector it meets
+/// (`PiHat(mink(D, a), mink(dh, y)) k_a = khat_y`), so the contraction with an
+/// algebra of that scheme turns a caller's embedded loop momentum, and the
+/// loop momenta of the traces it evaluates, into components of a subspace.
+/// Under that algebra every loop momentum of `contracted` is written through
+/// its full components again (Idenso's `embed_in_full_space`, the inverse of
+/// the absorption): the integration reduces them in `D`, the embedding
+/// tensors ride along (P2, P3) and close after it (P5). Any other algebra:
+/// `contracted` unchanged.
+pub(super) fn embed_loop_momenta(
+    value: &FactorizedNumerator,
+    contracted: &Atom,
+    algebra: Option<&idenso::tensor::AlgebraSettings>,
+) -> Result<Atom> {
+    let Some(idenso::dirac::GammaScheme::Bmhv(spaces)) = algebra.and_then(|a| a.gamma).map(|g| g.scheme) else {
+        return Ok(contracted.clone());
+    };
+    if spaces.full() != value.dimension {
+        return Err(error(format!(
+            "the BMHV scheme's full dimension {} is not the value's dimension {}",
+            Atom::var(spaces.full()),
+            Atom::var(value.dimension)
+        )));
+    }
+    let q = symbolica::symbol!(names::MOMENTUM);
+    let compact = function!(symbolica::symbol!(names::MINK), Atom::var(value.dimension));
+    let loop_vectors = value
+        .edges
+        .iter()
+        .filter(|e| is_loop_edge(value, e.id as i64))
+        .map(|e| function!(q, Atom::num(e.id as i64), compact.clone()))
+        .collect::<Vec<_>>();
+    let cooking = idenso::CookSettings::indices()
+        .with_mode(idenso::CookMode::ReversibleEncoding)
+        .with_representation_payloads(true, true);
+    let cooked = cooking
+        .try_cook(contracted.as_view())
+        .map_err(|e| error(format!("BMHV embedding: cooking: {e}")))?;
+    let tensor = idenso::tensor::SymbolicTensor::infer(cooked)
+        .map_err(|e| error(format!("BMHV embedding: {e}")))?;
+    let embedded = spaces
+        .embed_in_full_space(&tensor, loop_vectors)
+        .map_err(|e| error(format!("BMHV embedding: {e}")))?;
+    Ok(cooking.uncook(embedded.expression().as_view()).expand())
 }
 
 /// P2: every edge momentum `Q(e, mink(D, x))` whose index `x` is not an open
@@ -327,7 +375,8 @@ impl Shield {
 }
 
 /// Whether anything of an open word is left in `value` (a spinor slot, a
-/// spenso metric, or one of vakint's indexed objects).
+/// spenso metric, an embedding tensor of the BMHV scheme, or one of vakint's
+/// indexed objects).
 pub(super) fn has_open_words(value: &Atom) -> bool {
     let mut found = false;
     value.as_view().visitor(&mut |part| {
@@ -336,6 +385,8 @@ pub(super) fn has_open_words(value: &Atom) -> bool {
             let name = symbol.get_name();
             found |= name == names::BIS
                 || name == names::GAMMA
+                || symbol == idenso::dirac::BMHV.hat
+                || symbol == idenso::dirac::BMHV.bar
                 || symbol == S.g
                 || (symbol == S.p && f.get_nargs() == 2)
                 || (name == names::METRIC && f.get_nargs() == 2);
@@ -421,7 +472,62 @@ pub(super) fn finish_open_words(
             spenso.to_canonical_string().chars().take(4000).collect::<String>()
         ))
     })?;
-    Ok(closed)
+    if !closed.contains_symbol(value.dimension) {
+        return Ok(closed);
+    }
+    // a closed cycle of the open words gives the integration's dimension
+    // (`gamma^u gamma^a gamma_u = (2 - D) gamma^a`): cast as the integrand was,
+    // and kept to the highest order of `eps` of the integrated value (its
+    // coefficients times a polynomial in `eps` are complete up to that order)
+    let expanded_caller = caller.expand();
+    let top = terms(expanded_caller.as_view())
+        .into_iter()
+        .map(|term| epsilon_power(term, epsilon))
+        .max();
+    // the scalar D only: slots mink(D, x) stay
+    let cast_value = closed
+        .replace_map(|part, _, out| match part {
+            AtomView::Fun(f) if f.get_symbol() == mink => **out = part.to_owned(),
+            AtomView::Var(v) if v.get_symbol() == value.dimension => **out = cast.clone(),
+            _ => {}
+        })
+        .expand();
+    Ok(match top {
+        None => cast_value,
+        Some(top) => {
+            let kept = terms(cast_value.as_view())
+                .into_iter()
+                .filter(|term| epsilon_power(*term, epsilon) <= top)
+                .map(|term| term.to_owned())
+                .collect::<Vec<_>>();
+            Atom::add_many(kept.iter())
+        }
+    })
+}
+
+fn terms(view: AtomView<'_>) -> Vec<AtomView<'_>> {
+    match view {
+        AtomView::Add(sum) => sum.iter().collect(),
+        other => vec![other],
+    }
+}
+
+/// The power of `epsilon` in one term of an expanded sum (0 without it).
+fn epsilon_power(term: AtomView<'_>, epsilon: Symbol) -> i64 {
+    let factor_power = |factor: AtomView<'_>| -> i64 {
+        match factor {
+            AtomView::Var(v) if v.get_symbol() == epsilon => 1,
+            AtomView::Pow(p) => match p.get_base_exp() {
+                (AtomView::Var(v), exponent) if v.get_symbol() == epsilon => i64::try_from(exponent).unwrap_or(0),
+                _ => 0,
+            },
+            _ => 0,
+        }
+    };
+    match term {
+        AtomView::Mul(m) => m.iter().map(factor_power).sum(),
+        other => factor_power(other),
+    }
 }
 
 /// LIMIT 4c (pairs): vakint's external vectors `p(a, x)` contracted with

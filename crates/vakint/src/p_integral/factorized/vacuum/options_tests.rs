@@ -17,45 +17,45 @@ use crate::{
     RustRedMasterMode,
 };
 
-const MINK: &str = "spenso::{spenso::representation,spenso::self_dual}::mink";
-const BIS: &str = "spenso::{spenso::representation,spenso::self_dual}::bis";
-const COAD: &str = "spenso::{spenso::representation,spenso::self_dual}::coad";
-const METRIC: &str = "spenso::{symmetric,linear,real,spenso::tensor}::g";
-const GAMMA: &str = "spenso::{linear,spenso::tensor}::gamma";
-const F: &str = "spenso::{antisymmetric,real,spenso::tensor}::f";
-const MOMENTUM: &str = "gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q";
-const DOT: &str = "spenso::dot";
-const HEDGE: &str = "gammalooprs::{spenso::index}::hedge";
-const EDGE: &str = "gammalooprs::{spenso::index,spenso::index-label:e}::edge";
-const DIM: &str = "gammalooprs::{}::dim";
-const DH: &str = "vacuum_options_test::dh";
+pub(super) const MINK: &str = "spenso::{spenso::representation,spenso::self_dual}::mink";
+pub(super) const BIS: &str = "spenso::{spenso::representation,spenso::self_dual}::bis";
+pub(super) const COAD: &str = "spenso::{spenso::representation,spenso::self_dual}::coad";
+pub(super) const METRIC: &str = "spenso::{symmetric,linear,real,spenso::tensor}::g";
+pub(super) const GAMMA: &str = "spenso::{linear,spenso::tensor}::gamma";
+pub(super) const F: &str = "spenso::{antisymmetric,real,spenso::tensor}::f";
+pub(super) const MOMENTUM: &str = "gammalooprs::{spenso::rank1,spenso::tensor,spenso::component-labels:subscript,spenso::tensor-label:q}::Q";
+pub(super) const DOT: &str = "spenso::dot";
+pub(super) const HEDGE: &str = "gammalooprs::{spenso::index}::hedge";
+pub(super) const EDGE: &str = "gammalooprs::{spenso::index,spenso::index-label:e}::edge";
+pub(super) const DIM: &str = "gammalooprs::{}::dim";
+pub(super) const DH: &str = "vacuum_options_test::dh";
 
-fn atom(text: &str) -> Atom {
+pub(super) fn atom(text: &str) -> Atom {
     crate::Vakint::initialize_vakint_symbols();
     vk_parse!(text).unwrap_or_else(|e| panic!("{e}: {text}"))
 }
 
 /// A slot `mink(dim, hedge(h, 1))` (a port) or `mink(dim, edge(e, k))` (a dummy).
-fn port(dim: &str, h: usize) -> String {
+pub(super) fn port(dim: &str, h: usize) -> String {
     format!("{MINK}({dim},{HEDGE}({h},1))")
 }
-fn dummy(dim: &str, k: usize) -> String {
+pub(super) fn dummy(dim: &str, k: usize) -> String {
     format!("{MINK}({dim},{EDGE}(1,{k}))")
 }
-fn spinor(h: usize) -> String {
+pub(super) fn spinor(h: usize) -> String {
     format!("{BIS}(4,{HEDGE}({h},1))")
 }
-fn adjoint(index: &str) -> String {
+pub(super) fn adjoint(index: &str) -> String {
     format!("{COAD}(8,{index})")
 }
-fn q(e: usize, slot: &str) -> String {
+pub(super) fn q(e: usize, slot: &str) -> String {
     format!("{MOMENTUM}({e},{slot})")
 }
-fn compact(e: usize, dim: &str) -> String {
+pub(super) fn compact(e: usize, dim: &str) -> String {
     format!("{MOMENTUM}({e},{MINK}({dim}))")
 }
 
-fn line(id: usize, s: usize, t: usize, momentum: &[i64], power: i64) -> FactorizedEdge {
+pub(super) fn line(id: usize, s: usize, t: usize, momentum: &[i64], power: i64) -> FactorizedEdge {
     FactorizedEdge {
         id,
         source: Endpoint::Vertex(s),
@@ -73,7 +73,7 @@ fn line(id: usize, s: usize, t: usize, momentum: &[i64], power: i64) -> Factoriz
 
 /// A one-loop tadpole (line 1 of power `power`) with the numerator `factor`
 /// on its vertex and the open slots `ports`.
-fn tadpole(label: &str, power: i64, factor: &str, ports: &[String]) -> FactorizedNumerator {
+pub(super) fn tadpole(label: &str, power: i64, factor: &str, ports: &[String]) -> FactorizedNumerator {
     let mut ports = ports.iter().map(|p| atom(p)).collect::<Vec<_>>();
     ports.sort_by_key(|p| p.to_canonical_string());
     FactorizedNumerator {
@@ -97,7 +97,7 @@ fn tadpole(label: &str, power: i64, factor: &str, ports: &[String]) -> Factorize
     }
 }
 
-fn settings() -> VakintSettings {
+pub(super) fn settings() -> VakintSettings {
     VakintSettings {
         evaluation_order: EvaluationOrder(vec![EvaluationMethod::RustRed(
             RustRedEvaluationOptions {
@@ -113,27 +113,27 @@ fn settings() -> VakintSettings {
     }
 }
 
-fn opaque() -> VacuumOptions {
+pub(super) fn opaque() -> VacuumOptions {
     VacuumOptions {
         spectators: SpectatorPolicy::Opaque,
         ..VacuumOptions::default()
     }
 }
 
-fn evaluate(value: &FactorizedNumerator, options: &VacuumOptions) -> Result<VacuumValue> {
+pub(super) fn evaluate(value: &FactorizedNumerator, options: &VacuumOptions) -> Result<VacuumValue> {
     let vakint = Vakint::new().unwrap();
     evaluate_factorized_vacuum_with(&vakint, &settings(), value, &Atom::num(1), options)
 }
 
 /// vakint's own evaluation of `numerator` (vakint notation) on the tadpole of
 /// power `power`.
-fn by_vakint(numerator: &str, power: i64) -> Atom {
+pub(super) fn by_vakint(numerator: &str, power: i64) -> Atom {
     let vakint = Vakint::new().unwrap();
     let input = atom(&format!("({numerator})*topo(prop(1,edge(0,0),k(1),muvsq,{power}))"));
     vakint.evaluate(&settings(), input.as_view()).unwrap()
 }
 
-fn assert_equal(label: &str, got: &Atom, expected: &Atom) {
+pub(super) fn assert_equal(label: &str, got: &Atom, expected: &Atom) {
     assert!(
         (got - expected).expand().is_zero(),
         "{label}:\ngot      {got}\nexpected {expected}"
@@ -239,7 +239,9 @@ fn an_open_dirac_word_with_slashed_loop_momenta() {
     let got = evaluate(&value, &opaque()).unwrap();
     let word = atom(&format!("{GAMMA}({},{},{a})", spinor(20), spinor(21)));
     let reference = word * by_vakint("(2-(4-2*ε))/(4-2*ε)*dot(k(1),k(1))", 3);
-    assert_equal("open word", &got.value, &reference);
+    // the open word comes back in Idenso's chain form
+    let reduce = |x: &Atom| super::super::contract_with_idenso(x, false).unwrap();
+    assert_equal("open word", &reduce(&got.value), &reduce(&reference));
 }
 
 /// Rule P4: colour rides along. `f(c20, x, y) f(c21, x, y) k^a k^b` with open

@@ -85,6 +85,7 @@ pub fn evaluate_factorized_vacuum_expanded(
         None => super::super::contract_with_idenso(&network, false)?,
         Some(algebra) => super::super::oracle::contract_with_idenso_settings(&network, algebra)?,
     };
+    let contracted = spectators::embed_loop_momenta(value, &contracted, options.algebra.as_ref())?;
     let contract_seconds = started.elapsed().as_secs_f64();
     let mapped = map_to_vakint_vacuum_with(value, &contracted, options.spectators)?;
 
