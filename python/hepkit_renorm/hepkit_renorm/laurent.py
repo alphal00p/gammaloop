@@ -37,7 +37,7 @@ The quantities the recipe reads from the class sums ``c[r, k]`` of order ``l`` (
 ``Readout.pole(j)``        ``K`` (``eta = eps`` first) at ``eps^-j``: ``sum_{k - r = j} c[r, k]``, ``j >= 1``
 ``Readout.finite()``       the finite read-off of bookkeeping B (eq:m-X2B, before ``Pphys``): ``sum_{r = k >= 1}
                            c[r, k]``
-``Readout.kf(r, k)``       one key ``c[r, k]`` (``K_f``, the tag kept)
+``Readout.kf(r, k)``       one key ``c[r, k]`` (``K_f``, the tag kept); for ``k <= 0`` it needs exact data
 ``Readout.at_eta_eps(n)``  the coefficient of ``eps^n`` at ``eta = eps``: ``sum_{r - k = n} c[r, k]`` (``k <= 0``
                            included); for ``n >= 0`` it needs exact data (:attr:`Laurent.exact`), ``n = 0`` is the
                            read-off of bookkeeping A (eq:m-Xl); for ``n < 0`` it is ``pole(-n)``
@@ -310,8 +310,9 @@ class Readout:
         return sorted(rk for rk in available if rk[0] - rk[1] == self.n)
 
     def needs_exact(self) -> bool:
-        """True for the readouts that need complete finite parts (``at_eta_eps(n)``, ``n >= 0``)."""
-        return self.kind == "eta_eps" and self.n >= 0
+        """True for the readouts that need complete finite parts: ``at_eta_eps(n)`` with ``n >= 0`` and ``kf(r, k)``
+        with ``k <= 0`` (a key an ultraviolet back-end does not return, so its absence is not a zero)."""
+        return (self.kind == "eta_eps" and self.n >= 0) or (self.kind == "kf" and self.k <= 0)
 
     def apply(self, lau: Laurent, allowed: frozenset[str] = frozenset()) -> dict[str, np.ndarray]:
         """``{"1": rational part, t: part of each allowed monomial t}`` of the readout on ``lau`` (a monomial that is

@@ -82,6 +82,12 @@ def test_synthetic_readouts_and_the_negative_control():
     with pytest.raises(BookkeepingError):
         Readout.at_eta_eps(0).value(inexact)
     assert _value(Readout.at_eta_eps(-1), inexact) == _value(Readout.pole(1), inexact)
+    # so does a key k <= 0: on ultraviolet data its absence is not a zero; a key k >= 1 does not
+    for r, k in ((0, 0), (1, 0), (2, -1)):
+        with pytest.raises(BookkeepingError):
+            Readout.kf(r, k).value(inexact)
+        assert _value(Readout.kf(r, k), lau) == F(c.get((r, k), 0))
+    assert _value(Readout.kf(2, 1), inexact) == F(c[2, 1])
     # the named quantities
     assert Readout.of("pole") == POLE == Readout.pole(1) and Readout.of("breaking") == BREAKING == Readout.finite()
     assert Readout.of(POLE) is POLE
