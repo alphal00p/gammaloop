@@ -146,6 +146,15 @@ and not binary(p_integral_rustred_battery4)
 [profile.test_vakint.junit]
 path = "junit.xml"
 
+[[profile.test_vakint.overrides]]
+# One single-threaded five-loop load + reduction (11.5 GB): 1559 s measured on
+# a host at load ~460 (384 cores), where the profile's 600 s kills it (also on
+# p_integral's own commits). The test has no clock of its own: only this cap.
+# 40 min, no retry (a retry would only double a real hang).
+filter = "binary(rustred_monitor_tests) and test(=five_loop_monitor_preserves_full_results_and_final_substitution_errors)"
+slow-timeout = { period = "300s", terminate-after = 8 }
+retries = 0
+
 [profile.ci]
 slow-timeout = { period = "120s", terminate-after = 2 }
 # Use all available cores in CI for faster execution

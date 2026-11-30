@@ -74,7 +74,7 @@ fn read_in_crate(path: &str) -> Option<Vec<u8>> {
 #[test]
 fn the_vendored_fixtures_match_their_manifest() {
     let rows = manifest();
-    assert_eq!(rows.len(), 55, "manifest rows");
+    assert_eq!(rows.len(), 57, "manifest rows");
     let listed = rows.iter().map(|r| r.path.clone()).collect::<BTreeSet<_>>();
     assert_eq!(listed.len(), rows.len(), "a path is listed twice");
     let bad = mismatches(&rows, &read_in_crate);

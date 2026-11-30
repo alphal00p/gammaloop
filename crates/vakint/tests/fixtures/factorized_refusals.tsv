@@ -2,31 +2,34 @@
 # (VAKINT_TEST_WRITE_REFUSALS=<path>); replace the file to regenerate.
 refusal	Closure	<> records and <> prefactors
 refusal	Closure	<>: not a closure record (kind direct: evaluate_factorized / evaluate_factorized_vacuum)
-refusal	Closure	a closure record has at least one loop (a zero-loop term, e.g. an inserted counterterm alone, stays with the caller)
+refusal	Closure	<>: the line marker <>: <>
+refusal	Closure	<>: the line marker of edge <> sits on a line without loop momentum: its analytic weight is not a power of the closing mass (linear form)
 refusal	Closure	a closure value carries a direct record (record must be None: a closure's provenance is its ClosureSpec)
 refusal	Closure	a flavour symbol in the record (n_f stays with the caller)
-refusal	Closure	a pre-expanded sector (taylor none) has no auxiliary mass: it must equal the closing mass
+refusal	Closure	a record has no auxiliary mass (R* rearranges the mass): it must equal the closing mass
+refusal	Closure	an expansion without a pattern
 refusal	Closure	closing edge <> does not exist
 refusal	Closure	closing edge <> is an external leg
 refusal	Closure	closing edge <>: mass <> is zero or differs from the closure line's <>
 refusal	Closure	closing edge <>: power <> differs from the closure line's <> (or < 1)
-refusal	Closure	constant external vectors <> (edges outside the graph) with a Taylor step: which momenta scale is not defined
 refusal	Closure	edge <>: mass <> is neither 0 nor a plain symbol
-refusal	Closure	edge <>: power <> is too large for a Taylor step of degree <> (its coefficients overflow i64)
 refusal	Closure	edge id <>: the ids (with fresh loop-vector ids up to <> + <> above them) must not exceed i64::MAX
 refusal	Closure	every line is massive: not a closure (after series merging the closing line is the only line)
+refusal	Closure	expansion block <>: <> is not a monomial of the tags
+refusal	Closure	expansion block <>: <> twice
+refusal	Closure	expansion pattern <>: no block <>
+refusal	Closure	expansion pattern <>: raise <>:<> is not an internal line raised by >= 1
+refusal	Closure	expansion: a tag in <> (tags occur only in the numerator)
+refusal	Closure	expansion: a tag twice
+refusal	Closure	expansion: locations not sorted or repeated
+refusal	Closure	expansion: no factor at <>
+refusal	Closure	internal edge <> carries an external momentum (R* expands in the external momenta: a pre-expanded record carries the loop momenta only)
 refusal	Closure	mUVexp in the record (the producer maps it to mUV)
+refusal	Closure	not a closure record
 refusal	Closure	open slot <> is not a Lorentz slot (open bispinor ports are not supported; close the line with the projector)
-refusal	Closure	orders=<> is not supported: only orders=all is evaluated (the top-mass drop modes have no verified record)
-refusal	Closure	orders=<> keeps no order up to degree <>
-refusal	Closure	p(<>) has no external leg: the Taylor step needs Q(x_j) for every scaled momentum
 refusal	Closure	p2_power without an external momentum
-refusal	Closure	scaled_edges: <> is not an external leg
-refusal	Closure	scaled_edges: <> twice
-refusal	Closure	scaled_edges=<> scale p<>: every independent external momentum p(1..<>) must be scaled
 refusal	Closure	several massive lines (<>): a closure record has exactly one, the closing edge
 refusal	Closure	soft line <> edge <>: not the leg of p(<>)
-refusal	Closure	taylor none (lambda^0 denominators): internal edge <> carries an external momentum
 refusal	Closure	the auxiliary mass <> is not a plain symbol
 refusal	Closure	the auxiliary mass is zero
 refusal	Closure	the carried graph and its insertions have <> fermion and <> ghost cycles, more than original_cycles fermion=<> ghost=<>
@@ -35,7 +38,6 @@ refusal	Closure	the closure's vacuum lines are not one closing line among massle
 refusal	Closure	the depth <> is out of range: no truncation order for <> loops
 refusal	Closure	the depth <> is out of range: with the insertions' raise <> a marked value asks for at most <> ε terms
 refusal	Closure	the insertions' cycles overflow u32
-refusal	Closure	the projector <> is not homogeneous in the external momenta (every summand must carry the same number)
 refusal	Closure	the projector contains the momentum of internal edge <>
 refusal	Closure	the reference mass <> in the prefactor (it is substituted in the integrand only)
 refusal	Closure	the reference mass <> is not a symbol (it is substituted everywhere)
@@ -75,6 +77,8 @@ refusal	Constructor	the diagram stores a projector; v1 attaches its own (FromFey
 refusal	Constructor	the model is not the diagram's model
 refusal	Constructor	the transverse projector needs an external edge
 refusal	Evaluation	<> massive lines among <> lines (after series merging): neither a single-scale family (every line massive) nor one closing line
+refusal	Evaluation	<>: <>
+refusal	Evaluation	<>: the value vakint returns is not closed: <>
 refusal	Evaluation	a dot of unknown edges <>, <>
 refusal	Evaluation	a massive line (p-integrals are massless)
 refusal	Evaluation	a two-point value with one independent external momentum, not <>
@@ -100,6 +104,7 @@ refusal	Evaluation	the contraction left tensor notation: <>
 refusal	Evaluation	the external leg <> of p(1) is not an edge
 refusal	Evaluation	the first external leg does not carry ±p
 refusal	Evaluation	the leg <> of p(1) does not carry ±p(1)
+refusal	Evaluation	the line marker of edge <>: no routed momentum
 refusal	Evaluation	the uncontracted network distributes to D = <> Lorentz monomials; its contraction is bounded by <> bytes, above the budget of <> bytes
 refusal	Evaluation	the vacuum tensor reduction left <> in a scalar coefficient
 refusal	Evaluation	two mass scales (<> and <>): single-scale vacua only
@@ -111,6 +116,7 @@ refusal	FermionOrientation	gamma <> index <> is on the spectator <>, the far end
 refusal	FermionOrientation	gamma column index <> is not the incoming side of a fermion line
 refusal	FermionOrientation	gamma row index <> is not the outgoing side of a fermion line
 refusal	Graph	<> contains <>
+refusal	Graph	<>: the line marker <>
 refusal	Graph	edge <>: <> vertex <> does not exist
 refusal	Graph	edge <>: bad particle name
 refusal	Graph	edge <>: both ends external
@@ -134,8 +140,8 @@ refusal	Insertion	a denominator vanishes identically<> (undefined, not a pole of
 refusal	Insertion	a fractional power of ε
 refusal	Insertion	a non-integer exponent in insertion <> <>: <>
 refusal	Insertion	a number beyond <> bits in insertion <> <>: <>
-refusal	Insertion	a one-hedge surrogate coefficient vertex (rule <>): its hedge <> is on the internal edge <>; the hedge of a hole the record cuts is on an external leg (the chain's boundary edge at its first vertex)
 refusal	Insertion	a one-hedge surrogate coefficient vertex (rule <>): its <> has the momentum Q(<>) of an edge that is not in the record (only the momentum of its hedge's edge <> may stand there)
+refusal	Insertion	a one-hedge surrogate coefficient vertex (rule <>): its hedge <> is on the internal edge <>; the hedge of a hole the record cuts is on an external leg (the chain's boundary edge at its first vertex)
 refusal	Insertion	a one-hedge surrogate coefficient vertex (rule <>): its slots are on the half-edges <>; a one-hedge insertion carries no slot, or slots on its hedge <> and on exactly one half-edge outside the record (the spectator, a declared port)
 refusal	Insertion	a surrogate coefficient vertex (rule <>) has <> hedges, not the two inner boundary half-edges (or one, when the far end of the chain is outside the record)
 refusal	Insertion	an ε power out of range
@@ -179,7 +185,6 @@ refusal	OverallFactor	the supplied weight <> is not a non-zero rational
 refusal	Ports	<> is not a Lorentz or spinor slot
 refusal	Ports	<> is not a slot
 refusal	Ports	<> open slots; a propagator-type value keeps at most <> open Lorentz slots (close the others with a projector)
-refusal	Ports	a compact slash gamma(a, b, Q(x, mink(D))) in the projector of a record with a Taylor step (write it out, or close after the Taylor step)
 refusal	Ports	a port is listed twice
 refusal	Ports	open port <> has an integer index: vakint would read a metric g(i, j) of integer indices as a vector; name the index (hedge(h, k) or a symbol)
 refusal	Ports	open port <> is not a Lorentz slot: the p-integral route returns open Lorentz indices only (close the spinor line first)

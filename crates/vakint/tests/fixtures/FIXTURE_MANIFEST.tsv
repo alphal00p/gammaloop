@@ -36,6 +36,7 @@ src/p_integral/factorized/fixtures/wh-k1-root-rc0.record.txt	cd1a34abaab5ab337f2
 src/p_integral/factorized/fixtures/wh-k1-root-rc0.value.txt	61347ab6282e99047be360b6c7148ef9564a70fe1ab132006b63ee7f9e10d7e7	wh-fixtures:k1-root-rc/raw/control-rc0-value.txt
 src/p_integral/factorized/fixtures/l3-185-insertions.txt	2501f5a1b5e73f7edfc6ab15b3aea32658028c464e36067a4dcfe8eb1673ebfe	derived:the producer's three-loop record B_self_energy_L3_185 remainder 3 (two contracted children) as a direct-kind v3 record, closure section removed
 tests/fixtures/wh_ports/k3-dirac.input.txt	2c10eb3485cf40ac3543ec7f38f17d2907e8e2199cd3df1336cfa55053a2c60f	wh-fixtures:k3-dirac/input.txt
+tests/fixtures/wh_ports/k3-dirac.pre-step.input.txt	6baf8b8cb45c0dc07f90566cb484aec7c8b729bd23ebee0a8c296b383dd8e458	derived:k3-dirac.input.txt as it was before R*'s pre-expansion (94889d1366^), kept for the vacuum-shape test open_hard_part_slots_close_to_the_contracted_route: its routed edge 11 carries the crown momentum that closes the open slot
 tests/fixtures/wh_ports/k3-hs.input.txt	a0842fd309b4f4e8da86cefa1bb22144cf44a1749b53374fec3eb4628978c25a	wh-fixtures:k3-hs/input.txt
 tests/fixtures/wh_ports/k6-bubble.input.txt	e2c2e09aa9b0cdfe43f4830d20767e16479bc28be5168b7b7cb16e5a8c71ebc2	wh-fixtures:k6-norm/bubble/input.txt
 tests/fixtures/wh_ports/k6-bubble.value.txt	4c83a2a954804c9375135f4a0211c9cb6012968cd1f15fe0677c34b983aef0c0	wh-fixtures:k6-norm/bubble/value.txt
@@ -69,3 +70,4 @@ src/p_integral/factorized/fixtures/gg-l5-59943-child-9-10.record.txt	030ebcdd437
 src/p_integral/factorized/fixtures/gg-l5-59943-child-9-10.value.txt	fca0f940bdbb1df944da323d669cfd01cb713d2d31e5bb748214384fbbdb4269	hole-cut-cases:l5-59943-child-9-10/value.txt
 src/p_integral/factorized/fixtures/gg-l5-120364-id1-000070.record.txt	df47bf5403a9d57e81849ba2450940fcf0c357c19970f0eb44d8c6f2900350e4	record-roots:pick8/review/dump/surrogate/B_self_energy_L5_120364_scalar_insertion-id1-4143076-000070.record.txt
 src/p_integral/factorized/fixtures/gg-l5-120364-id1-000070.value.txt	611676a7c4ab8db08e48b40aa791ac4ded6da95e7461e9363872deb5d5a06e78	record-roots:pick8/review/dump/surrogate/B_self_energy_L5_120364_scalar_insertion-id1-4143076-000070.value.txt
+src/p_integral/factorized/fixtures/b5-094268-child-zero-insertion.record.txt	0eb43c7ac29b2ac7b53830ba72c58f33a38c7f56a1c2716473923387f66949a8	recorded:GammaLoop's dump of the five-loop B capture's refused closure record (B_self_energy_L5_094268, 3-loop UV child H2Cqq, 2-loop remainder; vendored by 5cf191ff11, which added no manifest row)
