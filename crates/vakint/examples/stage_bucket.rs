@@ -15,8 +15,16 @@
 //! ```text
 //! cargo run --profile ci-optim -p vakint --example stage_bucket -- \
 //!     (--input DIR | --manifest FILE) --output DIR --bucket NAME --required-order N \
-//!     [--threads N] [--master-mode symbolic|retain] [--require-stated-inputs]
+//!     [--threads N] [--master-mode symbolic|retain] [--require-stated-inputs] \
+//!     [--requests-in-flight K [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R]]]
 //! ```
+//!
+//! `--requests-in-flight K` (default 1: one request after another) runs up to
+//! `K` RustRed requests of the bucket at once, with `T` threads each (default
+//! `N / K`), and reads the captures on `N` threads ahead of the merge
+//! ([`vakint::PRequestConcurrency`]); with `--memory-budget-gib M` a request
+//! is started only while the resident memory plus `R` GiB (default `M / K`)
+//! stays within `M` GiB. The outputs are identical for every setting.
 //!
 //! Prints the statistics path; exits nonzero with the error on a refusal.
 
@@ -25,12 +33,13 @@ use std::process::ExitCode;
 
 use vakint::stages::{self, FinalizeOptions, ReduceOptions};
 use vakint::{
-    EvaluationMethod, EvaluationOrder, RustRedEvaluationOptions, RustRedMasterMode, Vakint,
-    VakintSettings,
+    EvaluationMethod, EvaluationOrder, PRequestConcurrency, RustRedEvaluationOptions,
+    RustRedMasterMode, Vakint, VakintSettings,
 };
 
 const USAGE: &str = "usage: stage_bucket (--input DIR | --manifest FILE) --output DIR --bucket NAME \
-                     --required-order N [--threads N] [--master-mode symbolic|retain] [--require-stated-inputs]";
+                     --required-order N [--threads N] [--master-mode symbolic|retain] [--require-stated-inputs] \
+                     [--requests-in-flight K [--threads-per-request T] [--memory-budget-gib M [--request-memory-gib R]]]";
 
 struct Arguments {
     /// `--input DIR` ([`stages::run_bucket_directory`]) or `--manifest FILE`
@@ -43,6 +52,7 @@ struct Arguments {
     threads: usize,
     master_mode: RustRedMasterMode,
     require_stated_inputs: bool,
+    concurrency: PRequestConcurrency,
 }
 
 fn arguments() -> Result<Arguments, String> {
@@ -54,6 +64,7 @@ fn arguments() -> Result<Arguments, String> {
     let mut threads = 1;
     let mut master_mode = RustRedMasterMode::Symbolic;
     let mut require_stated_inputs = false;
+    let mut concurrency = PRequestConcurrency::sequential();
     let mut arguments = std::env::args().skip(1);
     while let Some(flag) = arguments.next() {
         let mut value = || {
@@ -89,6 +100,33 @@ fn arguments() -> Result<Arguments, String> {
                 }
             }
             "--require-stated-inputs" => require_stated_inputs = true,
+            "--requests-in-flight" | "--threads-per-request" => {
+                let text = value()?;
+                let number = text
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|number| *number > 0)
+                    .ok_or_else(|| format!("{flag} {text:?} is no positive integer"))?;
+                if flag == "--requests-in-flight" {
+                    concurrency.max_in_flight = number;
+                } else {
+                    concurrency.threads_per_request = number;
+                }
+            }
+            "--memory-budget-gib" | "--request-memory-gib" => {
+                let text = value()?;
+                let gib = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|gib| gib.is_finite() && *gib > 0.0)
+                    .ok_or_else(|| format!("{flag} {text:?} is no positive number"))?;
+                let bytes = (gib * (1u64 << 30) as f64) as u64;
+                if flag == "--memory-budget-gib" {
+                    concurrency.memory_budget_bytes = bytes;
+                } else {
+                    concurrency.request_memory_bytes = bytes;
+                }
+            }
             "--help" | "-h" => return Err(USAGE.to_owned()),
             other => return Err(format!("unknown argument {other:?}\n{USAGE}")),
         }
@@ -108,6 +146,7 @@ fn arguments() -> Result<Arguments, String> {
         threads,
         master_mode,
         require_stated_inputs,
+        concurrency,
     })
 }
 
@@ -126,6 +165,7 @@ fn run() -> Result<PathBuf, String> {
             },
         )]),
         n_cores: arguments.threads,
+        p_request_concurrency: arguments.concurrency,
         ..VakintSettings::default()
     };
     eprintln!(
@@ -137,6 +177,9 @@ fn run() -> Result<PathBuf, String> {
         arguments.threads,
         arguments.master_mode
     );
+    if !arguments.concurrency.is_sequential() {
+        eprintln!("stage_bucket: {:?}", arguments.concurrency);
+    }
     let run = if arguments.manifest {
         stages::run_bucket_manifest
     } else {

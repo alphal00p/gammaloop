@@ -107,6 +107,7 @@ pub use rustred_evaluation::{
     RustRedOrderedStepCacheSaveReport, RustRedOrderedStepCacheShardStatistics,
     RustRedOrderedStepCacheStatistics,
 };
+pub use rustred_evaluation::PRequestConcurrency;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 pub use rustred_evaluation::{
     ExternalDataLoadReport, ExternalDataLoopReport, OfficialExternalDataOptions,
@@ -2697,6 +2698,12 @@ pub struct VakintSettings {
     /// cores than this process may use, and more than one core without a
     /// Symbolica license are rejected. Results are identical for every value.
     pub n_cores: usize,
+    /// Request-level concurrency of the p reductions of one call (the
+    /// requests of a bucket): how many run at once, their share of
+    /// [`Self::n_cores`] and a memory budget. The default runs them one after
+    /// another with `n_cores` threads each. Results are identical for every
+    /// value: [`PRequestConcurrency`].
+    pub p_request_concurrency: PRequestConcurrency,
     /// Frontier weight arithmetic of Ordered RustRed requests, defaulting to
     /// [`DEFAULT_ORDERED_WEIGHT_ARITHMETIC`]. Every arithmetic returns the same
     /// exact result; modular ones run on `n_cores` workers unless the selection
@@ -3206,6 +3213,7 @@ impl Default for VakintSettings {
             rustred_artifact_path: None,
             rustred_resources: ResourceLimits::default(),
             n_cores: default_n_cores(),
+            p_request_concurrency: PRequestConcurrency::sequential(),
             ordered_weight_arithmetic: OrderedWeightArithmetic::default(),
             rustred_application_options: rustred_app::SavedApplicationOptions {
                 reduction_strategy: rustred::reduction::ReductionStrategy::Ordered,
@@ -10603,6 +10611,7 @@ mod tests {
             evaluation_order: _,
             rustred_artifact_path: _,
             n_cores: _,
+            p_request_concurrency: _,
             p_checkpoint_dir: _,
             rustred_p_uncovered: _,
             rustred_p_sweep: _,
@@ -10640,6 +10649,8 @@ mod tests {
             evaluation_order: EvaluationOrder::forcer_only(),
             rustred_artifact_path: Some("/the-normalization-key-test/artifact".into()),
             n_cores: base.n_cores + 7,
+            p_request_concurrency: PRequestConcurrency::in_flight(4)
+                .with_memory_budget(1 << 40, 1 << 34),
             p_checkpoint_dir: Some("/the-normalization-key-test/checkpoints".into()),
             rustred_p_uncovered: RustRedPUncoveredPolicy::Retain,
             rustred_p_sweep: RustRedPSweepSettings {

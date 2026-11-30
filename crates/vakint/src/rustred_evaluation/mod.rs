@@ -26,6 +26,7 @@ pub use cache::{
     RustRedOrderedStepCacheSaveReport, RustRedOrderedStepCacheShardStatistics,
     RustRedOrderedStepCacheStatistics,
 };
+pub use p_concurrency::PRequestConcurrency;
 pub use p_data::PTerminalRecord;
 pub use p_relations::{
     P_PACKAGE_RELATIONS_DIRECTORY, P_RELATION_CACHE_DIRECTORY, PDispatchCounters,
@@ -49,6 +50,7 @@ mod materialize;
 pub(crate) mod monitor;
 mod numerator;
 mod ordered;
+pub(crate) mod p_concurrency;
 pub(crate) mod p_data;
 pub mod p_gate;
 // Used by refpath::direct (feature feynkit-ingress) today; shared lowering for later callers.

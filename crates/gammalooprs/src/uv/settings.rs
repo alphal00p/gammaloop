@@ -472,6 +472,7 @@ impl VakintSettings {
             rustred_artifact_path: None,
             rustred_resources: Default::default(),
             n_cores: self.n_cores,
+            p_request_concurrency: Default::default(),
             ordered_weight_arithmetic: Default::default(),
             rustred_application_options: Default::default(),
             ordered_cache: Default::default(),

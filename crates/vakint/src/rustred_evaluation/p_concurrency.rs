@@ -1,0 +1,729 @@
+//! Request-level concurrency of the p reductions of one call
+//! ([`crate::VakintSettings::p_request_concurrency`]).
+//!
+//! A call of `reduce_folded_channels` (and of its captured variant, and the
+//! stage-d reduction of a bucket over all its contexts) sends one RustRed
+//! request per folded channel. By default they run one after another on the
+//! calling thread, each with `n_cores` threads inside RustRed. With
+//! `max_in_flight > 1` up to that many requests run at once, each on its own
+//! thread with `threads_per_request` RustRed threads (by default
+//! `n_cores / max_in_flight`), so that the requests in flight never hold more
+//! than `n_cores` RustRed threads together. A memory budget, when set, holds
+//! back the next request while the process's resident memory plus one
+//! request's expected peak would exceed it (one request is always allowed).
+//!
+//! Requests are dispatched largest first (an estimate from the size of their
+//! inputs: it shortens the makespan, nothing else), and their results are
+//! returned in the fixed request order. Every request is reduced exactly as on
+//! the sequential path (RustRed's results do not depend on its thread count),
+//! and the caller assembles the results in request order, so reductions,
+//! captures, statistics counters and digests equal the sequential run's. On a
+//! failure the requests after the first failed one in request order are not
+//! started, those before it all finish, and the error of the first failed
+//! request in request order is returned: the sequential run's error (requests
+//! after it may have run, which the sequential run would not have done; their
+//! only trace is in caches whose entries never change a value).
+
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use symbolica::utils::resources::ResourceBudget;
+
+/// Request-level concurrency of the p reductions of one call
+/// ([`crate::VakintSettings::p_request_concurrency`]). The default,
+/// `max_in_flight = 1`, runs the requests one after another on the calling
+/// thread with [`crate::VakintSettings::n_cores`] threads each, exactly as
+/// before this setting existed. Results never depend on this setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PRequestConcurrency {
+    /// The most requests of one call in flight at once (capped at
+    /// `n_cores`); `0` and `1` run them one after another.
+    pub max_in_flight: usize,
+    /// RustRed threads of each request in flight; `0` (the default) takes
+    /// `n_cores / max_in_flight` (at least one). The number in flight is
+    /// lowered so that `in flight × threads ≤ n_cores`.
+    pub threads_per_request: usize,
+    /// The resident-memory budget of the process in bytes, `0` for none: a
+    /// request is started only while the resident memory plus
+    /// `request_memory_bytes` stays within it, or when no request is in
+    /// flight. Requests already running are never stopped, so the budget
+    /// bounds admission, not the peak: it is exceeded when the requests in
+    /// flight together grow past it.
+    pub memory_budget_bytes: u64,
+    /// The expected peak of one request in bytes (the headroom a new request
+    /// needs); `0` takes `memory_budget_bytes / max_in_flight`.
+    pub request_memory_bytes: u64,
+}
+
+impl Default for PRequestConcurrency {
+    fn default() -> Self {
+        Self::sequential()
+    }
+}
+
+impl PRequestConcurrency {
+    /// One request at a time (the default).
+    pub const fn sequential() -> Self {
+        Self {
+            max_in_flight: 1,
+            threads_per_request: 0,
+            memory_budget_bytes: 0,
+            request_memory_bytes: 0,
+        }
+    }
+
+    /// Up to `max_in_flight` requests at once, `n_cores / max_in_flight`
+    /// threads each, no memory budget.
+    pub const fn in_flight(max_in_flight: usize) -> Self {
+        Self {
+            max_in_flight,
+            ..Self::sequential()
+        }
+    }
+
+    /// The same with a resident-memory budget (bytes) and the expected peak
+    /// of one request (`0`: the budget's share of one request in flight).
+    pub const fn with_memory_budget(self, budget_bytes: u64, request_bytes: u64) -> Self {
+        Self {
+            memory_budget_bytes: budget_bytes,
+            request_memory_bytes: request_bytes,
+            ..self
+        }
+    }
+
+    /// The same with a fixed number of RustRed threads per request.
+    pub const fn with_threads_per_request(self, threads: usize) -> Self {
+        Self {
+            threads_per_request: threads,
+            ..self
+        }
+    }
+
+    /// Whether the requests run one after another (the default path).
+    pub fn is_sequential(&self) -> bool {
+        self.max_in_flight <= 1
+    }
+}
+
+/// How one call runs its requests concurrently ([`plan`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Plan {
+    /// Requests in flight at most.
+    pub in_flight: usize,
+    /// RustRed threads of each request.
+    pub threads: usize,
+    /// Admission budget and headroom of one request (bytes).
+    memory: Option<(u64, u64)>,
+}
+
+impl Plan {
+    /// Whether the resident memory leaves room for one more request.
+    fn memory_allows(&self) -> bool {
+        match self.memory {
+            None => true,
+            Some((budget, request)) => resident_bytes().saturating_add(request) <= budget,
+        }
+    }
+}
+
+/// The concurrent plan of a call with `jobs` requests under `settings`, or
+/// `None` for the sequential path: the setting off, one core (unlicensed
+/// Symbolica allows one thread), or fewer than two requests.
+pub(crate) fn plan(settings: &crate::VakintSettings, jobs: usize) -> Option<Plan> {
+    if settings.p_request_concurrency.is_sequential() || settings.n_cores <= 1 || jobs <= 1 {
+        return None;
+    }
+    let cores = symbolica::license::LicenseManager::max_threads(settings.n_cores).max(1);
+    plan_for(settings.p_request_concurrency, cores, jobs)
+}
+
+fn plan_for(concurrency: PRequestConcurrency, n_cores: usize, jobs: usize) -> Option<Plan> {
+    if concurrency.is_sequential() {
+        return None;
+    }
+    let cores = n_cores.max(1);
+    let wanted = concurrency.max_in_flight.min(cores).min(jobs);
+    if wanted <= 1 {
+        return None;
+    }
+    let threads = if concurrency.threads_per_request > 0 {
+        concurrency.threads_per_request.min(cores)
+    } else {
+        (cores / wanted).max(1)
+    };
+    let in_flight = wanted.min(cores / threads);
+    if in_flight <= 1 {
+        return None;
+    }
+    let memory = (concurrency.memory_budget_bytes > 0).then(|| {
+        let request = if concurrency.request_memory_bytes > 0 {
+            concurrency.request_memory_bytes
+        } else {
+            concurrency.memory_budget_bytes / concurrency.max_in_flight.max(1) as u64
+        };
+        (concurrency.memory_budget_bytes, request)
+    });
+    Some(Plan {
+        in_flight,
+        threads,
+        memory,
+    })
+}
+
+/// The settings one request of a concurrent call runs with: the plan's
+/// threads as `n_cores` and the requests inside it sequential. Nothing else
+/// changes; no key, digest or record reads either field.
+pub(crate) fn request_settings(settings: &crate::VakintSettings, plan: &Plan) -> crate::VakintSettings {
+    crate::VakintSettings {
+        n_cores: plan.threads,
+        p_request_concurrency: PRequestConcurrency::sequential(),
+        ..settings.clone()
+    }
+}
+
+/// The resident memory of the process (bytes, `VmRSS`), 0 when it cannot be
+/// read.
+pub(crate) fn resident_bytes() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find(|line| line.starts_with("VmRSS:"))
+                .and_then(|line| line.split_whitespace().nth(1)?.parse::<u64>().ok())
+        })
+        .map_or(0, |kib| kib * 1024)
+}
+
+/// The CPU seconds of the calling thread (`/proc/thread-self/schedstat`), 0
+/// when they cannot be read.
+fn thread_cpu_seconds() -> f64 {
+    std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()
+        .and_then(|text| text.split_whitespace().next()?.parse::<u64>().ok())
+        .map_or(0.0, |ns| ns as f64 * 1e-9)
+}
+
+/// The stack of a request thread: `RUST_MIN_STACK` when set, at least 64 MiB
+/// (a request runs on the calling thread on the sequential path).
+fn stack_bytes() -> usize {
+    std::env::var("RUST_MIN_STACK")
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(0)
+        .max(64 << 20)
+}
+
+/// The diagnostic trace of the concurrent calls (`VAKINT_P_REQUEST_TRACE` =
+/// a file the JSON lines are appended to; diagnostics only, read once).
+static TRACE: std::sync::LazyLock<Option<std::sync::Mutex<std::fs::File>>> =
+    std::sync::LazyLock::new(|| {
+        let path = std::env::var_os("VAKINT_P_REQUEST_TRACE")?;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
+            .map(std::sync::Mutex::new)
+    });
+
+pub(crate) fn trace_line(line: &serde_json::Value) {
+    if let Some(file) = TRACE.as_ref() {
+        use std::io::Write as _;
+        let mut text = line.to_string();
+        text.push('\n');
+        let _ = file
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .write_all(text.as_bytes());
+    }
+}
+
+pub(crate) fn tracing() -> bool {
+    TRACE.is_some()
+}
+
+/// One finished request: its index, the task's value and route counts (or
+/// the panic), and its timings.
+struct Finished<T> {
+    index: usize,
+    outcome: std::thread::Result<(T, crate::p_integral::route_census::Counts)>,
+    started: f64,
+    ended: f64,
+    cpu: f64,
+    resident_start: u64,
+    resident_end: u64,
+}
+
+/// Run `task(index, threads)` for every request `0..costs.len()` under
+/// `plan`: requests dispatched by decreasing `costs` (ties in request order),
+/// at most `plan.in_flight` at once and while the memory budget allows, each
+/// on its own thread with the caller's Symbolica resource budgets, request
+/// scope ([`crate::Cancellation`]), strict scope and route counts
+/// (`p_integral::route_census`) and key-dump context. `failed` says whether a
+/// result is a failure: requests after the first failed one in request order
+/// are then not started (`None` in the result). `done` is called on the
+/// calling thread after each request with the number finished. A panic of a
+/// request is raised here once every request in flight has finished.
+/// `label` names the call in the trace.
+pub(crate) fn run<T: Send>(
+    plan: &Plan,
+    label: &str,
+    costs: &[u64],
+    task: impl Fn(usize, usize) -> T + Sync,
+    failed: impl Fn(&T) -> bool,
+    mut done: impl FnMut(usize),
+) -> Vec<Option<T>> {
+    let jobs = costs.len();
+    let mut order: Vec<usize> = (0..jobs).collect();
+    order.sort_by_key(|&index| (std::cmp::Reverse(costs[index]), index));
+    let budget = ResourceBudget::capture_current();
+    let request = crate::Cancellation::current();
+    let census = crate::p_integral::route_census::Inherited::capture();
+    let key_context = super::p_integral::key_dump_context_now();
+    let clock = Instant::now();
+    let stack = stack_bytes();
+    let (sender, receiver) = mpsc::channel::<Finished<T>>();
+    let mut results: Vec<Option<T>> = (0..jobs).map(|_| None).collect();
+    let mut first_failure: Option<usize> = None;
+    let mut panic = None;
+    let mut finished = 0usize;
+    let mut held_by_memory = 0usize;
+    let mut peak_in_flight = 0usize;
+    let task = &task;
+    let budget = &budget;
+    let request = &request;
+    let key_context = &key_context;
+    std::thread::scope(|scope| {
+        let mut next = 0usize;
+        let mut in_flight = 0usize;
+        loop {
+            let mut memory_blocked = false;
+            while in_flight < plan.in_flight && next < jobs && panic.is_none() {
+                let index = order[next];
+                if first_failure.is_some_and(|failure| index > failure) {
+                    next += 1;
+                    continue;
+                }
+                if in_flight > 0 && !plan.memory_allows() {
+                    memory_blocked = true;
+                    held_by_memory += 1;
+                    break;
+                }
+                next += 1;
+                in_flight += 1;
+                peak_in_flight = peak_in_flight.max(in_flight);
+                let sender = sender.clone();
+                let threads = plan.threads;
+                std::thread::Builder::new()
+                    .name(format!("vakint-p-request-{index}"))
+                    .stack_size(stack)
+                    .spawn_scoped(scope, move || {
+                        let started = clock.elapsed().as_secs_f64();
+                        let resident_start = if tracing() { resident_bytes() } else { 0 };
+                        let cpu_start = thread_cpu_seconds();
+                        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            census.run(|| {
+                                budget.run_captured(|| {
+                                    let _keys = super::p_integral::key_dump_context_set(
+                                        key_context.clone(),
+                                    );
+                                    match request {
+                                        Some(request) => request.run(|| task(index, threads)),
+                                        None => task(index, threads),
+                                    }
+                                })
+                            })
+                        }));
+                        let cpu = thread_cpu_seconds() - cpu_start;
+                        let _ = sender.send(Finished {
+                            index,
+                            outcome,
+                            started,
+                            ended: clock.elapsed().as_secs_f64(),
+                            cpu,
+                            resident_start,
+                            resident_end: if tracing() { resident_bytes() } else { 0 },
+                        });
+                    })
+                    .expect("spawn a p request thread");
+            }
+            if in_flight == 0 {
+                break;
+            }
+            let message = if memory_blocked {
+                match receiver.recv_timeout(Duration::from_millis(200)) {
+                    Ok(message) => message,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            } else {
+                match receiver.recv() {
+                    Ok(message) => message,
+                    Err(_) => break,
+                }
+            };
+            in_flight -= 1;
+            finished += 1;
+            let Finished {
+                index,
+                outcome,
+                started,
+                ended,
+                cpu,
+                resident_start,
+                resident_end,
+            } = message;
+            if tracing() {
+                trace_line(&serde_json::json!({
+                    "call": label,
+                    "index": index,
+                    "cost": costs[index],
+                    "threads": plan.threads,
+                    "start": started,
+                    "end": ended,
+                    "wall": ended - started,
+                    "calling_thread_cpu": cpu,
+                    "resident_start": resident_start,
+                    "resident_end": resident_end,
+                    "in_flight_after": in_flight,
+                }));
+            }
+            match outcome {
+                Ok((value, counts)) => {
+                    crate::p_integral::route_census::merge(&counts);
+                    if failed(&value) {
+                        first_failure = Some(first_failure.map_or(index, |f| f.min(index)));
+                    }
+                    results[index] = Some(value);
+                }
+                Err(payload) => {
+                    panic.get_or_insert(payload);
+                }
+            }
+            done(finished);
+        }
+    });
+    if tracing() {
+        trace_line(&serde_json::json!({
+            "call": label,
+            "summary": true,
+            "jobs": jobs,
+            "in_flight": plan.in_flight,
+            "threads": plan.threads,
+            "memory": plan.memory,
+            "peak_in_flight": peak_in_flight,
+            "held_by_memory": held_by_memory,
+            "finished": finished,
+            "wall": clock.elapsed().as_secs_f64(),
+        }));
+    }
+    if let Some(payload) = panic {
+        std::panic::resume_unwind(payload);
+    }
+    results
+}
+
+/// The state shared by an [`OrderedReader`] and its threads.
+struct ReaderState<R> {
+    /// Items read and not yet taken, by index.
+    ready: std::sync::Mutex<std::collections::BTreeMap<usize, std::thread::Result<R>>>,
+    arrived: std::sync::Condvar,
+    /// The number of items taken by the consumer.
+    taken: std::sync::Mutex<usize>,
+    room: std::sync::Condvar,
+    next: std::sync::atomic::AtomicUsize,
+    stop: std::sync::atomic::AtomicBool,
+}
+
+/// The items `0..count`, read by `read` on reader threads at most `window`
+/// items ahead of the consumer and yielded in item order
+/// ([`OrderedReader::spawn`]). Dropping the reader stops its threads (an item
+/// being read is finished first). A panic of `read` is raised by the
+/// iterator when it reaches that item.
+pub(crate) struct OrderedReader<R> {
+    state: std::sync::Arc<ReaderState<R>>,
+    count: usize,
+    position: usize,
+}
+
+impl<R: Send> OrderedReader<R> {
+    /// Start `workers` reader threads in `scope` (each with the caller's
+    /// Symbolica resource budgets).
+    pub(crate) fn spawn<'scope, 'env, F>(
+        scope: &'scope std::thread::Scope<'scope, 'env>,
+        count: usize,
+        workers: usize,
+        window: usize,
+        read: &'scope F,
+    ) -> Self
+    where
+        F: Fn(usize) -> R + Sync,
+        R: 'scope,
+    {
+        use std::sync::atomic::Ordering;
+        let window = window.max(workers).max(1);
+        let state = std::sync::Arc::new(ReaderState {
+            ready: std::sync::Mutex::new(std::collections::BTreeMap::new()),
+            arrived: std::sync::Condvar::new(),
+            taken: std::sync::Mutex::new(0),
+            room: std::sync::Condvar::new(),
+            next: std::sync::atomic::AtomicUsize::new(0),
+            stop: std::sync::atomic::AtomicBool::new(false),
+        });
+        let budget = std::sync::Arc::new(ResourceBudget::capture_current());
+        for _ in 0..workers.min(count) {
+            let state = std::sync::Arc::clone(&state);
+            let budget = std::sync::Arc::clone(&budget);
+            std::thread::Builder::new()
+                .name("vakint-capture-reader".to_owned())
+                .stack_size(stack_bytes())
+                .spawn_scoped(scope, move || {
+                    budget.run_captured(|| {
+                        loop {
+                            if state.stop.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let index = state.next.fetch_add(1, Ordering::Relaxed);
+                            if index >= count {
+                                break;
+                            }
+                            {
+                                let mut taken =
+                                    state.taken.lock().unwrap_or_else(|p| p.into_inner());
+                                while index >= *taken + window
+                                    && !state.stop.load(Ordering::Relaxed)
+                                {
+                                    taken = state.room.wait(taken).unwrap_or_else(|p| p.into_inner());
+                                }
+                            }
+                            if state.stop.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let item = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                                || read(index),
+                            ));
+                            state
+                                .ready
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .insert(index, item);
+                            state.arrived.notify_all();
+                        }
+                    })
+                })
+                .expect("spawn a capture reader");
+        }
+        Self {
+            state,
+            count,
+            position: 0,
+        }
+    }
+}
+
+impl<R> Iterator for OrderedReader<R> {
+    type Item = R;
+
+    fn next(&mut self) -> Option<R> {
+        if self.position >= self.count {
+            return None;
+        }
+        let index = self.position;
+        let item = {
+            let mut items = self.state.ready.lock().unwrap_or_else(|p| p.into_inner());
+            loop {
+                if let Some(item) = items.remove(&index) {
+                    break item;
+                }
+                items = self
+                    .state
+                    .arrived
+                    .wait(items)
+                    .unwrap_or_else(|p| p.into_inner());
+            }
+        };
+        self.position += 1;
+        {
+            *self.state.taken.lock().unwrap_or_else(|p| p.into_inner()) = self.position;
+            self.state.room.notify_all();
+        }
+        match item {
+            Ok(item) => Some(item),
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    }
+}
+
+impl<R> Drop for OrderedReader<R> {
+    fn drop(&mut self) {
+        self.state
+            .stop
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let _taken = self.state.taken.lock().unwrap_or_else(|p| p.into_inner());
+        self.state.room.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_is_sequential_and_plans_nothing() {
+        let settings = crate::VakintSettings {
+            n_cores: 8,
+            ..Default::default()
+        };
+        assert_eq!(settings.p_request_concurrency, PRequestConcurrency::sequential());
+        assert!(plan(&settings, 100).is_none());
+    }
+
+    #[test]
+    fn plans_share_the_thread_budget() {
+        let plan = plan_for(PRequestConcurrency::in_flight(4), 32, 100).unwrap();
+        assert_eq!((plan.in_flight, plan.threads), (4, 8));
+        let plan = plan_for(PRequestConcurrency::in_flight(64), 32, 100).unwrap();
+        assert_eq!((plan.in_flight, plan.threads), (32, 1));
+        let plan = plan_for(PRequestConcurrency::in_flight(8), 32, 3).unwrap();
+        assert_eq!((plan.in_flight, plan.threads), (3, 10));
+        let plan = plan_for(
+            PRequestConcurrency::in_flight(8).with_threads_per_request(6),
+            32,
+            100,
+        )
+        .unwrap();
+        assert_eq!((plan.in_flight, plan.threads), (5, 6));
+        assert!(plan_for(PRequestConcurrency::in_flight(8), 1, 100).is_none());
+        assert!(plan_for(PRequestConcurrency::in_flight(8), 32, 1).is_none());
+        assert!(
+            plan_for(
+                PRequestConcurrency::in_flight(8).with_threads_per_request(32),
+                32,
+                100
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn results_come_back_in_request_order_and_stop_after_the_first_failure() {
+        let plan = plan_for(PRequestConcurrency::in_flight(4), 4, 40).unwrap();
+        let costs: Vec<u64> = (0..40).map(|i| (i * 7 % 11) as u64).collect();
+        let started = std::sync::Mutex::new(Vec::new());
+        let mut seen = 0;
+        let results = run(
+            &plan,
+            "test",
+            &costs,
+            |index, threads| {
+                assert_eq!(threads, 1);
+                started.lock().unwrap().push(index);
+                std::thread::sleep(Duration::from_millis((costs[index] % 3) as u64));
+                index * 2
+            },
+            |_| false,
+            |finished| seen = finished,
+        );
+        assert_eq!(seen, 40);
+        assert_eq!(
+            results.into_iter().map(Option::unwrap).collect::<Vec<_>>(),
+            (0..40).map(|i| i * 2).collect::<Vec<_>>()
+        );
+        // The first four started are among the largest.
+        let started = started.into_inner().unwrap();
+        assert!(started[..4].iter().all(|&i| costs[i] >= 9));
+
+        // Index 5 fails: every index before it runs, none after it is
+        // started once the failure is seen.
+        let results = run(
+            &plan,
+            "test",
+            &vec![0; 40],
+            |index, _| {
+                std::thread::sleep(Duration::from_millis(2));
+                if index == 5 { Err(index) } else { Ok(index) }
+            },
+            |value| value.is_err(),
+            |_| {},
+        );
+        assert!(results[..5].iter().all(|r| matches!(r, Some(Ok(_)))));
+        assert!(matches!(results[5], Some(Err(5))));
+        assert!(results[12..].iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_memory_budget_admits_one_request_at_least() {
+        let plan = plan_for(
+            PRequestConcurrency::in_flight(4).with_memory_budget(1, 1),
+            4,
+            10,
+        )
+        .unwrap();
+        let in_flight = std::sync::atomic::AtomicUsize::new(0);
+        let peak = std::sync::atomic::AtomicUsize::new(0);
+        let results = run(
+            &plan,
+            "test",
+            &[0; 10],
+            |index, _| {
+                let now = in_flight.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                peak.fetch_max(now, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(2));
+                in_flight.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                index
+            },
+            |_| false,
+            |_| {},
+        );
+        assert_eq!(results.iter().flatten().count(), 10);
+        assert_eq!(peak.into_inner(), 1);
+    }
+
+    #[test]
+    fn a_panic_is_raised_after_the_requests_in_flight() {
+        let plan = plan_for(PRequestConcurrency::in_flight(3), 3, 6).unwrap();
+        let caught = std::panic::catch_unwind(|| {
+            run(
+                &plan,
+                "test",
+                &[0; 6],
+                |index, _| {
+                    if index == 2 {
+                        panic!("request {index}");
+                    }
+                    index
+                },
+                |_| false,
+                |_| {},
+            )
+        });
+        assert!(caught.is_err());
+    }
+
+    #[test]
+    fn ordered_reading_keeps_the_order_and_stops_when_dropped() {
+        for workers in [1, 2, 7] {
+            let read = |index: usize| {
+                std::thread::sleep(Duration::from_micros(((index * 13) % 5) as u64 * 100));
+                index * 3
+            };
+            let seen = std::thread::scope(|scope| {
+                OrderedReader::spawn(scope, 50, workers, 4, &read).collect::<Vec<_>>()
+            });
+            assert_eq!(seen, (0..50).map(|i| i * 3).collect::<Vec<_>>());
+            let read_count = std::sync::atomic::AtomicUsize::new(0);
+            let read = |index: usize| {
+                read_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                index
+            };
+            let first = std::thread::scope(|scope| {
+                OrderedReader::spawn(scope, 500, workers, 4, &read)
+                    .take(10)
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(first, (0..10).collect::<Vec<_>>());
+            // At most the window (and one claimed item per reader) ahead.
+            assert!(read_count.into_inner() <= 10 + 4 + workers);
+        }
+    }
+}
