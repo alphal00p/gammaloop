@@ -6,13 +6,14 @@
 //! one space ever crosses.
 
 use spenso::{
-    network::{parsing::ParseState, tags::SPENSO_TAG},
+    network::{library::symbolic::ETS, parsing::ParseState, tags::SPENSO_TAG},
+    shadowing,
     structure::{
         abstract_index::{AIND_SYMBOLS, AbstractIndex},
         slot::ParseableAind,
     },
 };
-use symbolica::atom::{Atom, AtomCore, AtomView};
+use symbolica::atom::{Atom, AtomCore, AtomView, FunctionBuilder};
 
 use super::{
     DiracFactor, DiracWord, endpoint_factor, gamma_factor, has_four_dimensional_spin_endpoints,
@@ -111,6 +112,281 @@ struct Term {
 }
 
 impl BmhvSpaces {
+    /// Every Dirac matrix in `4 + dh`, ahead of the algebra: a chain or trace node with a full
+    /// matrix, in its canonical BMHV form (split, ordered, factorised), or
+    /// `None` for any other node. The tensor-level pass of the scheme applies it
+    /// before every scheduler round, because the scheduler's direct trace
+    /// kernels evaluate a word of one space in that space's own dimension
+    /// without reaching `normalize_word`, which for full matrices would
+    /// be `d`. Splitting the open chains too means that no trace the scheduler
+    /// closes from chains can carry a full matrix.
+    pub(crate) fn split_full_word(
+        &self,
+        node: AtomView<'_>,
+        dummies: &ParseState<AbstractIndex>,
+    ) -> Option<Atom> {
+        let AtomView::Fun(function) = node else {
+            return None;
+        };
+        let symbol = function.get_symbol();
+        let (word, factors) = if symbol == SPENSO_TAG.chain {
+            let mut arguments = function.iter();
+            let (start, end) = (arguments.next()?, arguments.next()?);
+            (DiracWord::Chain(start, end), arguments.collect::<Vec<_>>())
+        } else if symbol == SPENSO_TAG.trace {
+            let (rep, factors) = shadowing::trace_parts(function)?;
+            (DiracWord::Trace(rep), factors)
+        } else {
+            return None;
+        };
+        let parsed: Vec<_> = factors
+            .iter()
+            .map(|factor| self.parse_factor(*factor))
+            .collect();
+        let full = parsed.iter().flatten().any(|letters| {
+            letters
+                .iter()
+                .any(|(_, letter)| letter.space() == Some(LorentzSpace::Full))
+        });
+        if !full {
+            return None;
+        }
+        if let DiracWord::Trace(rep) = word
+            && has_four_dimensional_trace_rep(rep)
+        {
+            // A trace of full matrices alone (no weighted slash, no other
+            // letter): the kernel in `4 + dh`, without the `2^n` split.
+            let arguments: Option<Vec<_>> = parsed
+                .iter()
+                .map(|letters| match letters.as_deref()? {
+                    [(coefficient, Letter::Gamma { space, argument })]
+                        if *space == LorentzSpace::Full && coefficient.is_one() =>
+                    {
+                        Some(argument.as_view())
+                    }
+                    _ => None,
+                })
+                .collect();
+            if let Some(arguments) = arguments
+                && let Some(trace) = self.full_trace(&arguments, dummies)
+            {
+                return Some(trace);
+            }
+        }
+        self.normalize_word(word, &factors, dummies)
+    }
+
+    /// Every Dirac matrix in `4 + dh`, for a gamma matrix outside a word: a full matrix with
+    /// four-dimensional spinor slots, `gamma^mu = PiBar(mu, x) gammabar^x +
+    /// PiHat(mu, y) gammahat^y` or `kslash = kbar-slash + khat-slash`, or `None`
+    /// for any other factor. Separate matrices that the scheduler would join
+    /// into a word (a trace written with explicit spinor indices) are split
+    /// before it does, so the joined word carries no full matrix either. A
+    /// closed cycle of separate full matrices alone never reaches this split:
+    /// [`Self::full_cycles`] evaluates it first.
+    pub(crate) fn split_full_gamma(
+        &self,
+        factor: AtomView<'_>,
+        dummies: &ParseState<AbstractIndex>,
+    ) -> Option<Atom> {
+        let (start, end, argument) = self.full_gamma_parts(factor)?;
+        let slot = self.slot_parts(argument).is_some();
+        let gamma = |argument: Atom| {
+            FunctionBuilder::new(AGS.gamma)
+                .add_arg(start)
+                .add_arg(end)
+                .add_arg(argument)
+                .finish()
+        };
+        let parts = [LorentzSpace::Bar, LorentzSpace::Hat].map(|space| {
+            if slot {
+                let sub = self.slot(space, dummies.fresh_index().to_atom());
+                Self::embedding(space, argument.to_owned(), sub.clone()) * gamma(sub)
+            } else {
+                gamma(self.compact_vector_in(argument, space))
+            }
+        });
+        let [bar, hat] = parts;
+        Some(bar + hat)
+    }
+
+    /// The spinor slots and the argument of a separate full gamma matrix with
+    /// four-dimensional spinor slots and an abstract full index or a full
+    /// slashed vector, or `None` for any other factor. A concrete component
+    /// (`cind`/`find`) has no barred-hatted split here.
+    fn full_gamma_parts<'a>(
+        &self,
+        factor: AtomView<'a>,
+    ) -> Option<(AtomView<'a>, AtomView<'a>, AtomView<'a>)> {
+        let AtomView::Fun(function) = factor else {
+            return None;
+        };
+        if function.get_symbol() != AGS.gamma || function.get_nargs() != 3 {
+            return None;
+        }
+        let mut arguments = function.iter();
+        let (start, end, argument) = (arguments.next()?, arguments.next()?, arguments.next()?);
+        if !has_four_dimensional_spin_endpoints(start, end) {
+            return None;
+        }
+        let full = match self.slot_parts(argument) {
+            Some((Some(LorentzSpace::Full), index)) => !matches!(index, AtomView::Fun(function)
+                if [AIND_SYMBOLS.cind, AIND_SYMBOLS.find].contains(&function.get_symbol())),
+            Some(_) => false,
+            None => self.vector_space(argument) == Some(LorentzSpace::Full),
+        };
+        full.then_some((start, end, argument))
+    }
+
+    /// Every Dirac matrix in `4 + dh`, for the closed cycles of separate full matrices in one
+    /// product (a fermion loop of full vertices and propagators written with
+    /// explicit spinor indices): each cycle is replaced by its trace from
+    /// [`Self::full_trace`], or `None` if the product has no such cycle. A
+    /// cycle is a sequence of full matrices whose spinor slots join end to
+    /// start and close, each spinor index occurring exactly twice in the
+    /// product; any other matrix in the cycle (barred, hatted, `gamma5`, a
+    /// projector) leaves it to the split.
+    pub(crate) fn full_cycles(
+        &self,
+        factors: &[AtomView<'_>],
+        dummies: &ParseState<AbstractIndex>,
+    ) -> Option<Atom> {
+        let gammas: Vec<_> = factors
+            .iter()
+            .enumerate()
+            .filter_map(|(position, factor)| {
+                self.full_gamma_parts(*factor)
+                    .map(|(start, end, argument)| (position, start, end, argument))
+            })
+            .collect();
+        if gammas.is_empty() {
+            return None;
+        }
+        let occurrences = |needle: AtomView<'_>| {
+            let mut count = 0;
+            for factor in factors {
+                factor.visitor(&mut |node| {
+                    if node == needle {
+                        count += 1;
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            count
+        };
+        let mut used = vec![false; gammas.len()];
+        let mut replaced = Vec::new();
+        let mut traces = Atom::one();
+        for first in 0..gammas.len() {
+            if used[first] {
+                continue;
+            }
+            let mut cycle = vec![first];
+            let mut current = first;
+            let closed = loop {
+                let end = gammas[current].2;
+                if occurrences(end) != 2 {
+                    break false;
+                }
+                if end == gammas[first].1 {
+                    break true;
+                }
+                let Some(next) = gammas
+                    .iter()
+                    .position(|gamma| gamma.1 == end)
+                    .filter(|next| !cycle.contains(next) && !used[*next])
+                else {
+                    break false;
+                };
+                cycle.push(next);
+                current = next;
+            };
+            if !closed {
+                continue;
+            }
+            let arguments: Vec<_> = cycle.iter().map(|&at| gammas[at].3).collect();
+            let Some(trace) = self.full_trace(&arguments, dummies) else {
+                continue;
+            };
+            for &at in &cycle {
+                used[at] = true;
+                replaced.push(gammas[at].0);
+            }
+            traces *= trace;
+        }
+        (!replaced.is_empty()).then(|| {
+            factors
+                .iter()
+                .enumerate()
+                .filter(|(position, _)| !replaced.contains(position))
+                .fold(traces, |product, (_, factor)| product * *factor)
+        })
+    }
+
+    /// Every Dirac matrix in `4 + dh`, for a trace of full matrices alone, given by their
+    /// arguments (abstract full slots and full slashed vectors), without the
+    /// `2^n` split: the dimension-generic trace kernel in the Dirac dimension
+    /// `4 + dh`. A summed pair gives `4 + dh`; the pairing of two arguments is
+    /// the metric of the Dirac space, `gbar + ghat`, written through the
+    /// embeddings for a free full index (`PiBar(mu, x) PiBar(nu, x) +
+    /// PiHat(mu, y) PiHat(nu, y)`) and as `kbar.pbar + khat.phat` for slashed
+    /// vectors, which is what the split word gives term by term. `None` if a
+    /// slot occurs more than twice.
+    fn full_trace(
+        &self,
+        arguments: &[AtomView<'_>],
+        dummies: &ParseState<AbstractIndex>,
+    ) -> Option<Atom> {
+        if arguments.iter().any(|argument| {
+            arguments.iter().filter(|other| *other == argument).count() > 2
+                && self.slot_parts(*argument).is_some()
+        }) {
+            return None;
+        }
+        let dirac_dimension = Atom::num(4) + self.dimension(LorentzSpace::Hat);
+        let unit = Atom::num(4);
+        let part = |space: LorentzSpace, argument: AtomView<'_>, sub: &Atom| {
+            if self.slot_parts(argument).is_some() {
+                (
+                    Self::embedding(space, argument.to_owned(), sub.clone()),
+                    sub.clone(),
+                )
+            } else {
+                (Atom::one(), self.compact_vector_in(argument, space))
+            }
+        };
+        let metric = |left: AtomView<'_>, right: AtomView<'_>| {
+            if left == right && self.slot_parts(left).is_some() {
+                return Some(dirac_dimension.clone());
+            }
+            Some(Atom::add_many([LorentzSpace::Bar, LorentzSpace::Hat].map(
+                |space| {
+                    let sub = self.slot(space, dummies.fresh_index().to_atom());
+                    let (left_embedding, left) = part(space, left, &sub);
+                    let (right_embedding, right) = part(space, right, &sub);
+                    if self.slot_parts(left.as_view()).is_some()
+                        && self.slot_parts(right.as_view()).is_some()
+                    {
+                        // Two free full indices meet through the subspace slot.
+                        left_embedding * right_embedding
+                    } else {
+                        left_embedding * right_embedding * ETS.metric_literal(&left, &right)
+                    }
+                },
+            )))
+        };
+        super::trace_kernel::evaluate_generic_with_metrics(
+            arguments,
+            unit.as_view(),
+            true,
+            super::trace_kernel::TraceOutput::Factored,
+            None,
+            metric,
+        )
+    }
+
     /// Rewrite a word into its canonical BMHV form, or `None` if the word does
     /// not need the scheme, contains a factor the scheme does not know (charge
     /// conjugation, transposed matrices, matrices of an unrelated dimension),
@@ -142,8 +418,13 @@ impl BmhvSpaces {
                 None => chiral = true,
             }
         }
-        let needs_scheme =
-            spaces.len() > 1 || (chiral && spaces.iter().any(|space| *space != LorentzSpace::Bar));
+        // Every Dirac matrix lives in the space of dimension
+        // `4 + dh`, so a word with a full matrix is split even without a
+        // chiral letter; words of barred or of hatted matrices alone keep the
+        // algebra of their space (with a chiral letter, hatted ones need it).
+        let needs_scheme = spaces.contains(&LorentzSpace::Full)
+            || spaces.len() > 1
+            || (chiral && spaces.contains(&LorentzSpace::Hat));
         if !needs_scheme {
             return None;
         }
