@@ -31,7 +31,7 @@ import pytest
 from hepkit_renorm import builtin_model
 from hepkit_renorm import tensors as tn
 from hepkit_renorm.brst import BRST
-from hepkit_renorm.class_results import ClassComputer, FlavourContraction, ResultCache, _shift
+from hepkit_renorm.class_results import ClassComputer, FlavourContraction, ResultCache
 from hepkit_renorm.classes import leg_classes
 from hepkit_renorm.fingerprint import Fingerprinter
 from hepkit_renorm.flavour import Structure, rotated_samples
@@ -172,14 +172,14 @@ def complex_matrices(model, fp: Fingerprinter, seed: int) -> dict[str, np.ndarra
 def brute_force(computer: ClassComputer, fields, fp: Fingerprinter, samples) -> Laurent:
     """The unsplit multiplet-level graphs on the full samples (matrices fixed in ``fp``): every flavour component
     summed by the dense contraction of the back-end."""
-    enum, recs = computer.records(fields)
+    _, recs = computer.records(fields)
     be = computer.backend
     vals = evaluate_jobs(
         [(be.prepare(g, computer.model), fp, samples) for g in recs], backend=be, processes=computer.processes
     )
-    total = Laurent(1, fp.field, samples.n, {})
-    for top, lau in zip(enum.topologies, vals):
-        total = total + _shift(lau, top.power)
+    total = Laurent(computer.order, fp.field, samples.n, {})
+    for lau in vals:  # the class sum in the units of the order (Laurent.in_order; the back-end applies couplings)
+        total = total + lau.in_order(computer.order, fp)
     return total
 
 
