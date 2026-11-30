@@ -1257,6 +1257,41 @@ fn staged_preconditions_refuse() {
     ));
 }
 
+/// Orchestrator ruling 2026-11-30 (owner's universal-bucket rule): the
+/// master catalogue is a reduction-side input. Stages d) and e) take a
+/// capture whose header names another catalogue (the lowering process's);
+/// a merge of two captures still compares the line, and any other field
+/// still refuses at d) / e).
+#[test]
+fn stages_d_and_e_take_a_capture_of_another_master_catalogue() {
+    let settings = rustred(4, LoopNormalizationFactor::MSbar);
+    let own = StageHeader::of(&VAKINT, &settings).unwrap();
+    let mut capture = own.clone();
+    capture.finalizer = format!(
+        "{} catalogue sha256:{}",
+        super::super::massive::MASSIVE_FINALIZER_VERSION,
+        "b787f265e70ff4eb82e72d3655ac14c56c83c2849b4736f96df03f3f4065161d"
+    );
+    assert_ne!(capture.finalizer, own.finalizer);
+    capture.check_stage(&own, &settings).unwrap();
+    match own.check_compatible(&capture) {
+        Err(StageError::Incompatible { field, .. }) => assert_eq!(field, "finalizer"),
+        other => panic!("{other:?}"),
+    }
+    let mut other = capture.clone();
+    other.normalization = "GScheme".into();
+    match other.check_stage(&own, &settings) {
+        Err(StageError::Incompatible { field, .. }) => assert_eq!(field, "normalization"),
+        other => panic!("{other:?}"),
+    }
+    // the digest a stage e) call records is the one in this process's line
+    let digest = p_master_catalogue_sha256(&VAKINT);
+    match &digest {
+        Some(digest) => assert!(own.finalizer.ends_with(&format!("catalogue sha256:{digest}")), "{}", own.finalizer),
+        None => assert!(own.finalizer.ends_with("catalogue none"), "{}", own.finalizer),
+    }
+}
+
 #[test]
 fn stage_header_and_capture_helpers() {
     let settings = rustred(4, LoopNormalizationFactor::MSbar);

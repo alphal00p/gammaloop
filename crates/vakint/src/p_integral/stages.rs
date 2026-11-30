@@ -749,15 +749,25 @@ fn symbol_name(name: &str) -> String {
     settings_symbol(name).get_name().to_string()
 }
 
+/// The sha256 content digest of the p master catalogue `vakint` finalises
+/// with (the package's `p-master-catalogue.json`, else the built-in one; for
+/// an extension, its digest), or `None` without one: the catalogue a stage
+/// e) call of this process uses ([`FinalizeStats::master_catalogue`]).
+pub fn p_master_catalogue_sha256(vakint: &Vakint) -> Option<String> {
+    vakint
+        .p_master_catalogue()
+        .map(|catalogue| catalogue.content_digest().to_owned())
+}
+
 /// `<finalizer version> catalogue <sha256 content digest of the catalogue,
 /// or none>`: the catalogue's stable content digest (its file text; for an
 /// extension, the base digest and the added masters), the same in every
 /// process whatever the symbol registration order (external review 3,
 /// finding 9; the Debug rendering of its Atoms was not).
 fn finalizer_line(vakint: &Vakint) -> String {
-    let catalogue = match vakint.p_master_catalogue() {
+    let catalogue = match p_master_catalogue_sha256(vakint) {
         None => "none".to_owned(),
-        Some(catalogue) => format!("sha256:{}", catalogue.content_digest()),
+        Some(digest) => format!("sha256:{digest}"),
     };
     format!(
         "{} catalogue {catalogue}",
@@ -832,15 +842,16 @@ impl StageHeader {
     /// the remnant modes agree unless one side has no remnant leaf (`none`).
     /// Otherwise [`StageError::Incompatible`] names the first difference.
     pub fn check_compatible(&self, other: &Self) -> Result<(), StageError> {
-        self.check_fields(other, true)?;
+        self.check_fields(other, true, true)?;
         self.check_tensors(other)?;
         self.check_scalars(other)?;
         self.combined_remnant_mode(other).map(|_| ())
     }
 
     /// The fields of [`Self::check_compatible`] without the remnant mode;
-    /// the lowering-only fields (`zero_prune`, `fold`) only when `lowering`.
-    fn check_fields(&self, other: &Self, lowering: bool) -> Result<(), StageError> {
+    /// the lowering-only fields (`zero_prune`, `fold`) only when `lowering`,
+    /// the finalizer line only when `finalizer`.
+    fn check_fields(&self, other: &Self, lowering: bool, finalizer: bool) -> Result<(), StageError> {
         let fields: [(&'static str, String, String); 12] = [
             ("semantics", self.semantics.clone(), other.semantics.clone()),
             ("library", self.library.clone(), other.library.clone()),
@@ -877,6 +888,9 @@ impl StageHeader {
         ];
         for (field, left, right) in fields {
             if !lowering && (field == "zero_prune" || field == "fold") {
+                continue;
+            }
+            if !finalizer && field == "finalizer" {
                 continue;
             }
             if left != right {
@@ -1102,7 +1116,11 @@ impl StageHeader {
     /// `Ok` when stage d) or e) with `settings` (whose header is `own`) may
     /// take a capture with this header: every field d) and e) depend on
     /// agrees (not the lowering-only `zero_prune` and `fold`, which the
-    /// lowering process's environment sets), and a capture with a remnant
+    /// lowering process's environment sets, and not the finalizer line: the
+    /// master catalogue is a reduction-side input of THIS process, recorded
+    /// on its output, [`FinalizeStats::master_catalogue`]; the capture's line
+    /// stays in its header and value fingerprints; orchestrator ruling
+    /// 2026-11-30 under the owner's universal-bucket rule), and a capture with a remnant
     /// leaf was evaluated in the master mode and coverage policy of
     /// `settings` (a remnant of another mode would be added to rows
     /// finalised in this one).
@@ -1111,7 +1129,7 @@ impl StageHeader {
         own: &Self,
         settings: &VakintSettings,
     ) -> Result<(), StageError> {
-        own.check_fields(self, false)?;
+        own.check_fields(self, false, false)?;
         let mode = remnant_mode_line(settings);
         if self.remnant_mode != NO_REMNANT_MODE && self.remnant_mode != mode {
             return Err(StageError::Incompatible {
@@ -3762,6 +3780,13 @@ pub struct FinalizeStats {
     pub required_order: i64,
     /// Seconds rendering the native reductions at `d = 4 − 2ε`.
     pub render_seconds: f64,
+    /// The master catalogue this call finalised with: `sha256:<content
+    /// digest>` ([`p_master_catalogue_sha256`]) or `none`; empty in a record
+    /// written before the field existed. A capture header's finalizer line
+    /// names the catalogue of the LOWERING process, which stage e) does not
+    /// compare.
+    #[serde(default)]
+    pub master_catalogue: String,
 }
 
 /// The master mode of the first RustRed method of `settings` (Symbolic when
@@ -3916,7 +3941,9 @@ fn additive_terms(value: &Atom) -> usize {
 /// coefficients refused once, on the sum (as the inline public entries do).
 ///
 /// Refused before any rendering: settings whose library, ε, μ²,
-/// normalisation, dot notation or finaliser differ from the header, or a
+/// normalisation or dot notation differ from the header (the master
+/// catalogue is this process's, recorded in [`FinalizeStats::master_catalogue`];
+/// the header's finalizer line is the lowering process's and not compared), or a
 /// capture with a remnant leaf evaluated in another master mode or coverage
 /// policy than the settings' ([`StageHeader::remnant_mode`])
 /// (`Incompatible`), the numerical master mode (`Precondition`), a capture
@@ -4186,6 +4213,8 @@ pub fn finalize(
         exact_through: series.exact_through,
         required_order: required,
         render_seconds,
+        master_catalogue: p_master_catalogue_sha256(vakint)
+            .map_or_else(|| "none".to_owned(), |digest| format!("sha256:{digest}")),
     };
     Ok((series, stats))
 }
